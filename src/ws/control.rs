@@ -105,9 +105,9 @@ fn initial_messages(mgr: &crate::session::manager::SessionManager) -> Vec<String
     if let Some(status) = crate::connect::status() {
         messages.push(serde_json::to_string(&ServerMessage::Connect { status }).unwrap());
     }
-    if let Some(status) = crate::update_check::status(mgr) {
-        messages.push(serde_json::to_string(&ServerMessage::Update { status }).unwrap());
-    }
+    // Sent when unknown too, so a restarted server drops what tabs kept.
+    let status = crate::update_check::status(mgr);
+    messages.push(serde_json::to_string(&ServerMessage::Update { status }).unwrap());
     // Sent when empty too, replacing what a tab kept from before.
     let health = crate::multipass::health();
     messages.push(serde_json::to_string(&ServerMessage::Sandbox { health }).unwrap());
@@ -1286,10 +1286,10 @@ pub enum ServerMessage {
     Tailscale {
         status: crate::tailscale::TailscaleStatus,
     },
-    /// How this version compares to the latest release; sent on connect,
-    /// after each fetch, and on config reload, once known.
+    /// How this version compares to the latest release, `None` until
+    /// fetched; sent on connect, after each fetch, and on config reload.
     Update {
-        status: crate::update_check::UpdateStatus,
+        status: Option<crate::update_check::UpdateStatus>,
     },
     /// Sent on connect and on change while btmux connect is set up.
     Connect {
@@ -1445,11 +1445,16 @@ mod tests {
             Err(tokio::sync::broadcast::error::RecvError::Lagged(_))
         ));
         let state = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
-        let [config, snapshot, sandbox, github, popups, widgets] =
+        let [config, snapshot, update, sandbox, github, popups, widgets] =
             &resynchronize(&mut events, &state).await[..]
         else {
-            panic!("expected config, state, sandbox, github, popups, and widgets");
+            panic!("expected config, state, update, sandbox, github, popups, and widgets");
         };
+        // Sent unknown too, so tabs drop a status from before a restart.
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(update).unwrap(),
+            serde_json::json!({"type": "update", "status": null})
+        );
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(sandbox).unwrap(),
             serde_json::json!({"type": "sandbox", "health": null})

@@ -45,7 +45,8 @@ printed per file as it ends. Stacks put a fake
 `multipass` (`frontend/test-bin`) first on the server's `PATH`, logging its calls
 to the stack's `multipass` dir (`sandbox-browser-test.ts`), so no test starts a VM,
 and a fake `agy`, whose `--version` waits while the stack's `agy/hold` exists;
-its `test-editor` is the server's `$EDITOR`. Stack shells read `shrc` in the
+its `test-editor` is the server's `$EDITOR`. They set `BTMUX_NO_UPDATE_CHECK`,
+so no stack asks GitHub for releases (tests set update status themselves). Stack shells read `shrc` in the
 stack's config dir (`ENV`) if a file writes one. Async page predicates must
 use `waitForAsync` (`browser-test-utils.ts`): `page.waitForFunction` treats a
 returned Promise as truthy and doesn't wait.

@@ -97,11 +97,10 @@ pub fn status(mgr: &SessionManager) -> Option<UpdateStatus> {
 
 /// Push the current status to every control socket (on fetch and config reload).
 pub fn broadcast(mgr: &SessionManager) {
-    if let Some(status) = status(mgr) {
-        let _ = mgr
-            .events()
-            .send(serde_json::to_string(&ServerMessage::Update { status }).unwrap());
-    }
+    let status = status(mgr);
+    let _ = mgr
+        .events()
+        .send(serde_json::to_string(&ServerMessage::Update { status }).unwrap());
 }
 
 /// For `/api/update`: how the running version compares to the latest release.
