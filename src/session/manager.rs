@@ -732,8 +732,12 @@ impl SessionManager {
             .collect()
     }
 
+    /// `check-for-updates`, unless the hidden `BTMUX_NO_UPDATE_CHECK` (test
+    /// stacks) is set.
     pub fn check_for_updates(&self) -> bool {
-        self.file_config.check_for_updates
+        static OFF: std::sync::LazyLock<bool> =
+            std::sync::LazyLock::new(|| std::env::var_os("BTMUX_NO_UPDATE_CHECK").is_some());
+        self.file_config.check_for_updates && !*OFF
     }
 
     /// Install a freshly-read config file. Session-only overrides are **dropped**:

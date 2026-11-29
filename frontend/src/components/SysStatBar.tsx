@@ -176,7 +176,10 @@ export function SysStatBar({ c, barH, font, animations }: Props) {
   const iconSize = Math.max(11, font + 1);
   const cpuAverage = Math.round(stats.cpu.reduce((a, b) => a + b, 0) / Math.max(1, stats.cpu.length));
   const cpuBusiest = Math.round(Math.max(0, ...stats.cpu));
-  const cpuDetail = `CPU: ${cpuAverage}% average across ${stats.cpu.length} cores, busiest ${cpuBusiest}%`;
+  const cpuDetail =
+    stats.cpu.length === 1
+      ? `CPU: ${cpuAverage}%`
+      : `CPU: ${cpuAverage}% average across ${stats.cpu.length} cores, busiest ${cpuBusiest}%`;
   const netDetail = `Network: ↓ ${fmtBytes(stats.net_rx)}/s received, ↑ ${fmtBytes(stats.net_tx)}/s sent`;
   const netRxSaturation = networkSaturation(stats.net_rx);
   const netTxSaturation = networkSaturation(stats.net_tx);
@@ -246,7 +249,7 @@ export function SysStatBar({ c, barH, font, animations }: Props) {
             >
               ↓
             </span>
-            <span style={{ color: VALUE_COLOR, minWidth: '4ch', fontVariantNumeric: 'tabular-nums' }}>
+            <span aria-hidden style={{ color: VALUE_COLOR, minWidth: '4ch', fontVariantNumeric: 'tabular-nums' }}>
               {fmtBytes(stats.net_rx)}
             </span>
           </div>
@@ -262,7 +265,7 @@ export function SysStatBar({ c, barH, font, animations }: Props) {
             >
               ↑
             </span>
-            <span style={{ color: VALUE_COLOR, minWidth: '4ch', fontVariantNumeric: 'tabular-nums' }}>
+            <span aria-hidden style={{ color: VALUE_COLOR, minWidth: '4ch', fontVariantNumeric: 'tabular-nums' }}>
               {fmtBytes(stats.net_tx)}
             </span>
           </div>

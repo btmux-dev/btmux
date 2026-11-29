@@ -103,9 +103,6 @@ try {
   await page.getByLabel('Access token').fill(token);
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
   await page.waitForFunction(() => !document.querySelector('#access-token'));
-  await page.route('**/api/update', (route) =>
-    route.fulfill({ json: { state: 'available', latest: '99.0.0', url: 'https://example.invalid/' } }),
-  );
   await page.goto(`${url}/s/${encodeURIComponent(session.name)}`);
   await page.locator('.astryx-side-nav').waitFor();
   await waitForAsync(
@@ -137,18 +134,65 @@ try {
     assert.match((await meter.getAttribute('aria-valuetext')) ?? '', text);
   }
   console.log('PASS status bar memory and disk meters');
-  await page.getByRole('meter', { name: 'Memory', exact: true }).hover();
-  await page.getByRole('tooltip').filter({ hasText: /^Memory: \d+%, .* used$/ }).waitFor();
-  await page.getByRole('img', { name: /^CPU: \d+% average/ }).hover();
-  await page.getByRole('tooltip').filter({ hasText: /^CPU: \d+% average/ }).waitFor();
+  for (const [target, tooltip] of [
+    [page.getByRole('meter', { name: 'Memory', exact: true }), /^Memory: \d+%, .* used$/],
+    [page.getByRole('meter', { name: 'Server home volume', exact: true }), /^Server home volume: \d+%, .* free of /],
+    [page.getByRole('img', { name: /^CPU: \d+%/ }), /^CPU: \d+%/],
+    [page.getByRole('img', { name: /^Network: / }), /^Network: ↓ .*\/s received, ↑ .*\/s sent$/],
+  ] as const) {
+    await target.hover();
+    await page.getByRole('tooltip').filter({ hasText: tooltip }).waitFor();
+  }
   await page.mouse.move(0, 0);
-  const updateLabel = 'btmux 99.0.0 is available';
-  await page.getByRole('img', { name: updateLabel, exact: true }).waitFor();
-  await page.getByRole('button', { name: `About btmux (${updateLabel})`, exact: true }).click();
+
+  // Stacks set BTMUX_NO_UPDATE_CHECK, so the server pushes `disabled`.
+  await waitForAsync(page, async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    return useStore.getState().updateStatus?.state === 'disabled';
+  });
+  let apiUpdate: object = { state: 'disabled' };
+  await page.route('**/api/update', (route) => route.fulfill({ json: apiUpdate }));
+  const setUpdate = (status: object) =>
+    page.evaluate(async (status) => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      useStore.getState().setUpdateStatus(status);
+    }, status);
   const about = page.getByRole('dialog');
-  await about.getByRole('img', { name: updateLabel, exact: true }).waitFor();
-  await page.keyboard.press('Escape');
-  await about.waitFor({ state: 'hidden' });
+  const closeAbout = async () => {
+    await page.keyboard.press('Escape');
+    await about.waitFor({ state: 'hidden' });
+  };
+  const dot = page.locator('[data-update-dot]');
+  const versionIcon = about.locator('[data-update-state]');
+
+  await page.getByRole('button', { name: 'About btmux', exact: true }).click();
+  await about.getByText('Version', { exact: true }).waitFor();
+  assert.equal(await dot.count(), 0, 'no dot while checks are off');
+  assert.equal(await versionIcon.count(), 0, 'no version icon while checks are off');
+  await closeAbout();
+
+  const available = { state: 'available', latest: '99.0.0', url: 'https://example.invalid/' };
+  const updateLabel = 'btmux 99.0.0 is available';
+  apiUpdate = available;
+  await setUpdate(available);
+  await dot.waitFor();
+  const aboutButton = page.getByRole('button', { name: `About btmux (${updateLabel})`, exact: true });
+  await aboutButton.hover();
+  await page.getByRole('tooltip').filter({ hasText: `About btmux: ${updateLabel}` }).waitFor();
+  await aboutButton.click();
+  await about.locator('[data-update-state="available"]').waitFor();
+  await about.getByText(updateLabel).waitFor();
+  await closeAbout();
+
+  const current = { state: 'current', latest: '0.0.1' };
+  apiUpdate = current;
+  await setUpdate(current);
+  await dot.waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: 'About btmux', exact: true }).click();
+  await about.locator('[data-update-state="current"]').waitFor();
+  await about.getByText('Up to date (latest release: 0.0.1)').waitFor();
+  await closeAbout();
+  await page.mouse.move(0, 0);
   await page.unroute('**/api/update');
   console.log('PASS status bar tooltips and update indicators');
   const theme = await page.evaluate(async () => {

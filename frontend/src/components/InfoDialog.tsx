@@ -7,7 +7,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { Icon } from '@astryxdesign/core/Icon';
 import { HStack } from '@astryxdesign/core/HStack';
 import { CircleArrowUp, CircleCheck } from 'lucide-react';
-import { useUpdateStatus } from '../hooks/useUpdateStatus';
+import { useStore } from '../state/store';
 import { useDesktopVersion } from '../hooks/useDesktopVersion';
 import { desktopVersionMismatch } from '../lib/desktopApp';
 import { Layout, LayoutContent, LayoutHeader, VStack } from '@astryxdesign/core/Layout';
@@ -23,7 +23,10 @@ export function InfoDialog({ initialTab = 'about', onClose }: { initialTab?: Inf
   const [tab, setTab] = useState<InfoTab>(initialTab);
   const [info, setInfo] = useState<ServerInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const update = useUpdateStatus();
+  const [fetched, setFetched] = useState<UpdateStatus | null>(null);
+  const pushed = useStore((state) => state.updateStatus);
+  // The server pushes what it last fetched; About asks again for a fresh one.
+  const update = fetched ?? pushed;
   const desktopVersion = useDesktopVersion();
 
   useEffect(() => {
@@ -36,6 +39,20 @@ export function InfoDialog({ initialTab = 'about', onClose }: { initialTab?: Inf
       .catch((error: unknown) => {
         if (!controller.signal.aborted)
           setError(error instanceof Error ? error.message : 'Could not load server information.');
+      });
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch('/api/update', { signal: controller.signal, cache: 'no-store' })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        setFetched(await response.json());
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted)
+          setFetched({ state: 'error', message: error instanceof Error ? error.message : String(error) });
       });
     return () => controller.abort();
   }, []);
@@ -143,9 +160,11 @@ export function InfoDialog({ initialTab = 'about', onClose }: { initialTab?: Inf
 }
 
 function VersionIcon({ update }: { update: UpdateStatus | null }) {
-  if (update?.state === 'current') return <Icon icon={CircleCheck} size="sm" color="success" label="Up to date" />;
+  // Decorative: the line below says the same.
+  if (update?.state === 'current')
+    return <Icon icon={CircleCheck} size="sm" color="success" data-update-state="current" />;
   if (update?.state === 'available')
-    return <Icon icon={CircleArrowUp} size="sm" color="warning" label={`btmux ${update.latest} is available`} />;
+    return <Icon icon={CircleArrowUp} size="sm" color="warning" data-update-state="available" />;
   return null;
 }
 

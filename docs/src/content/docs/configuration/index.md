@@ -53,8 +53,9 @@ The command palette's color and font pickers work like Apply.
 
 ## Updates
 
-btmux checks GitHub about once a day and shows a toast when an update is
-available. See [Upgrading](../start/installation.mdx#upgrading). Set
+btmux checks GitHub about once a day, and again when About btmux opens. When
+an update is available, it shows a toast and a dot on the About btmux button,
+and About marks the version with an arrow (a check when it is up to date). See [Upgrading](../start/installation.mdx#upgrading). Set
 `check-for-updates = false` to disable checks.
 
 ## Where things are set

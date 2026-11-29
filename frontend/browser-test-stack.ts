@@ -152,6 +152,8 @@ async function withStack(
         BTMUX_FAKE_AGY: path.join(dir, 'agy'),
         BTMUX_FAKE_LSP: path.join(dir, 'lsp'),
         BTMUX_AUTH_TOKEN: token,
+        // Never ask GitHub for releases; tests fake update status.
+        BTMUX_NO_UPDATE_CHECK: '1',
         ENV: path.join(xdg.XDG_CONFIG_HOME, 'shrc'),
         GIT_CONFIG_GLOBAL: '/dev/null',
         GIT_CONFIG_NOSYSTEM: '1',

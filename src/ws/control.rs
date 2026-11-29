@@ -105,6 +105,9 @@ fn initial_messages(mgr: &crate::session::manager::SessionManager) -> Vec<String
     if let Some(status) = crate::connect::status() {
         messages.push(serde_json::to_string(&ServerMessage::Connect { status }).unwrap());
     }
+    if let Some(status) = crate::update_check::status(mgr) {
+        messages.push(serde_json::to_string(&ServerMessage::Update { status }).unwrap());
+    }
     // Sent when empty too, replacing what a tab kept from before.
     let health = crate::multipass::health();
     messages.push(serde_json::to_string(&ServerMessage::Sandbox { health }).unwrap());
@@ -1282,6 +1285,11 @@ pub enum ServerMessage {
     /// Sent on connect and on change while `--tailscale` is on.
     Tailscale {
         status: crate::tailscale::TailscaleStatus,
+    },
+    /// How this version compares to the latest release; sent on connect,
+    /// after each fetch, and on config reload, once known.
+    Update {
+        status: crate::update_check::UpdateStatus,
     },
     /// Sent on connect and on change while btmux connect is set up.
     Connect {
