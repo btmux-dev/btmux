@@ -3,6 +3,8 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { AppShell } from '@astryxdesign/core/AppShell';
 import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from '@astryxdesign/core/SideNav';
 import { IconButton } from '@astryxdesign/core/IconButton';
+import { StatusDot } from '@astryxdesign/core/StatusDot';
+import { useUpdateStatus } from '../hooks/useUpdateStatus';
 import { Command, Plus, Search, Settings2, Keyboard, Info, Grid2X2, Zap, ZapOff } from 'lucide-react';
 import { useStore } from '../state/store';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
@@ -73,6 +75,8 @@ export function WorkspaceShell({ children, send }: { children: ReactNode; send: 
   const appearance = APPEARANCES[appearanceIndex];
   const nextAppearance = APPEARANCES[(appearanceIndex + 1) % APPEARANCES.length];
   const animations = getAnimations(config);
+  const update = useUpdateStatus();
+  const updateLabel = update?.state === 'available' ? `btmux ${update.latest} is available` : null;
   const newSession = () => {
     closeSurfaces();
     setOverlay({ mode: 'prompt', title: 'New session', value: '', action: 'new-session' });
@@ -210,16 +214,25 @@ export function WorkspaceShell({ children, send }: { children: ReactNode; send: 
                   setOverlay({ mode: 'keys', title: 'Key bindings', binds: config?.binds ?? [] });
                 }}
               />
-              <IconButton
-                label="About btmux"
-                tooltip="About btmux"
-                variant="ghost"
-                icon={<Info />}
-                onClick={() => {
-                  closeSurfaces();
-                  setOverlay({ mode: 'info', title: 'About btmux' });
-                }}
-              />
+              <span className="relative inline-flex">
+                <IconButton
+                  label={updateLabel ? `About btmux (${updateLabel})` : 'About btmux'}
+                  tooltip={updateLabel ? `About btmux: ${updateLabel}` : 'About btmux'}
+                  variant="ghost"
+                  icon={<Info />}
+                  onClick={() => {
+                    closeSurfaces();
+                    setOverlay({ mode: 'info', title: 'About btmux' });
+                  }}
+                />
+                {updateLabel && (
+                  <StatusDot
+                    variant="warning"
+                    label={updateLabel}
+                    className="pointer-events-none absolute end-0.5 top-0.5"
+                  />
+                )}
+              </span>
             </>
           }
         >

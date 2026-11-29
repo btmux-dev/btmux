@@ -103,6 +103,9 @@ try {
   await page.getByLabel('Access token').fill(token);
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
   await page.waitForFunction(() => !document.querySelector('#access-token'));
+  await page.route('**/api/update', (route) =>
+    route.fulfill({ json: { state: 'available', latest: '99.0.0', url: 'https://example.invalid/' } }),
+  );
   await page.goto(`${url}/s/${encodeURIComponent(session.name)}`);
   await page.locator('.astryx-side-nav').waitFor();
   await waitForAsync(
@@ -134,6 +137,20 @@ try {
     assert.match((await meter.getAttribute('aria-valuetext')) ?? '', text);
   }
   console.log('PASS status bar memory and disk meters');
+  await page.getByRole('meter', { name: 'Memory', exact: true }).hover();
+  await page.getByRole('tooltip').filter({ hasText: /^Memory: \d+%, .* used$/ }).waitFor();
+  await page.getByRole('img', { name: /^CPU: \d+% average/ }).hover();
+  await page.getByRole('tooltip').filter({ hasText: /^CPU: \d+% average/ }).waitFor();
+  await page.mouse.move(0, 0);
+  const updateLabel = 'btmux 99.0.0 is available';
+  await page.getByRole('img', { name: updateLabel, exact: true }).waitFor();
+  await page.getByRole('button', { name: `About btmux (${updateLabel})`, exact: true }).click();
+  const about = page.getByRole('dialog');
+  await about.getByRole('img', { name: updateLabel, exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await about.waitFor({ state: 'hidden' });
+  await page.unroute('**/api/update');
+  console.log('PASS status bar tooltips and update indicators');
   const theme = await page.evaluate(async () => {
     const { useStore } = await import('/src/state/store.tsx' as string);
     const config = useStore.getState().config;

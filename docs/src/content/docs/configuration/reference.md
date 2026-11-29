@@ -40,9 +40,9 @@ Every option with its default, as `btmux generate-config` prints it. Uncomment a
 # tag) above each pane. Disabled by default.
 # show-pane-titles = false
 
-# Check GitHub for a newer release: periodically, with a toast when one is
-# available, and when About btmux opens. btmux never updates itself; upgrade
-# with your usual package manager.
+# Check GitHub for a newer release: periodically, with a toast and a dot on
+# the About btmux button when one is available, and when About btmux opens.
+# btmux never updates itself; upgrade with your usual package manager.
 # check-for-updates = true
 
 # Background wallpaper image displayed behind all terminal panes.
