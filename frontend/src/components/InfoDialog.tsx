@@ -4,6 +4,10 @@ import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Link } from '@astryxdesign/core/Link';
 import { Text } from '@astryxdesign/core/Text';
+import { Icon } from '@astryxdesign/core/Icon';
+import { HStack } from '@astryxdesign/core/HStack';
+import { CircleArrowUp, CircleCheck } from 'lucide-react';
+import { useStore } from '../state/store';
 import { useDesktopVersion } from '../hooks/useDesktopVersion';
 import { desktopVersionMismatch } from '../lib/desktopApp';
 import { Layout, LayoutContent, LayoutHeader, VStack } from '@astryxdesign/core/Layout';
@@ -19,7 +23,10 @@ export function InfoDialog({ initialTab = 'about', onClose }: { initialTab?: Inf
   const [tab, setTab] = useState<InfoTab>(initialTab);
   const [info, setInfo] = useState<ServerInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [update, setUpdate] = useState<UpdateStatus | null>(null);
+  const [fetched, setFetched] = useState<UpdateStatus | null>(null);
+  const pushed = useStore((state) => state.updateStatus);
+  // The server pushes what it last fetched; About asks again for a fresh one.
+  const update = fetched ?? pushed;
   const desktopVersion = useDesktopVersion();
 
   useEffect(() => {
@@ -41,11 +48,11 @@ export function InfoDialog({ initialTab = 'about', onClose }: { initialTab?: Inf
     fetch('/api/update', { signal: controller.signal, cache: 'no-store' })
       .then(async (response) => {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        setUpdate(await response.json());
+        setFetched(await response.json());
       })
       .catch((error: unknown) => {
         if (!controller.signal.aborted)
-          setUpdate({ state: 'error', message: error instanceof Error ? error.message : String(error) });
+          setFetched({ state: 'error', message: error instanceof Error ? error.message : String(error) });
       });
     return () => controller.abort();
   }, []);
@@ -130,9 +137,12 @@ export function InfoDialog({ initialTab = 'about', onClose }: { initialTab?: Inf
                         {rows.map(([label, value]) => (
                           <VStack key={label} gap={1}>
                             <Text color="secondary">{label}</Text>
-                            <Text type="code" className="break-all select-text">
-                              {value ?? 'Unavailable'}
-                            </Text>
+                            <HStack gap={1.5} vAlign="center">
+                              <Text type="code" className="break-all select-text">
+                                {value ?? 'Unavailable'}
+                              </Text>
+                              {label === 'Version' && <VersionIcon update={update} />}
+                            </HStack>
                             {label === 'Version' && <UpdateLine update={update} />}
                           </VStack>
                         ))}
@@ -147,6 +157,15 @@ export function InfoDialog({ initialTab = 'about', onClose }: { initialTab?: Inf
       />
     </Dialog>
   );
+}
+
+function VersionIcon({ update }: { update: UpdateStatus | null }) {
+  // Decorative: the line below says the same.
+  if (update?.state === 'current')
+    return <Icon icon={CircleCheck} size="sm" color="success" data-update-state="current" />;
+  if (update?.state === 'available')
+    return <Icon icon={CircleArrowUp} size="sm" color="warning" data-update-state="available" />;
+  return null;
 }
 
 function UpdateLine({ update }: { update: UpdateStatus | null }) {

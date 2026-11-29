@@ -195,6 +195,8 @@ export function useControlSocket() {
         } else if (msg.type === 'editor_shut_down') {
           if (useStore.getState().editorShutDown(msg.editor, msg.id) && !msg.replay)
             showToast(`${msg.editor === 'vscode' ? 'VS Code' : 'Neovim'} shut down`, 'info');
+        } else if (msg.type === 'update') {
+          useStore.getState().setUpdateStatus(msg.status);
         } else if (msg.type === 'tailscale') {
           useStore.getState().setTailscale(msg.status);
         } else if (msg.type === 'sandbox') {

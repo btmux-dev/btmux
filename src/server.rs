@@ -190,7 +190,7 @@ pub fn create_app(state: AppState) -> Router {
             "/api/multipass/{action}",
             axum::routing::post(crate::multipass::api_action),
         )
-        .route("/api/update", get(crate::update_check::status))
+        .route("/api/update", get(crate::update_check::api_status))
         .route("/api/system", get(crate::system_info::handle))
         .route("/api/health", get(crate::health::handle))
         .route("/api/health/stream", get(crate::health::stream))

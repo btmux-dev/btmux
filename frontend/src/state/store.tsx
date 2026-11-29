@@ -12,6 +12,7 @@ import type {
   PopupSummary,
   TailscaleStatus,
   SandboxHealth,
+  UpdateStatus,
   WidgetSummary,
 } from '../generated/protocol';
 import { mergeTelemetry } from '../lib/agentUsage';
@@ -59,6 +60,8 @@ interface AppStore {
   updateAgentTelemetry: (panes: AgentTelemetry[], replace?: boolean, removed?: string[]) => void;
   // The server's `--tailscale` status; null without it.
   tailscale: TailscaleStatus | null;
+  // How the server's version compares to the latest release; null until known.
+  updateStatus: UpdateStatus | null;
   // The Multipass sandbox's heartbeat, while a session uses it.
   sandboxHealth: SandboxHealth | null;
   // The server's btmux connect status; null without a registration.
@@ -142,6 +145,7 @@ interface AppStore {
   setPopups: (popups: PopupSummary[]) => void;
   setPopupShown: (popup: PopupSummary | null) => void;
   setTailscale: (status: TailscaleStatus | null) => void;
+  setUpdateStatus: (status: UpdateStatus | null) => void;
   setSandboxHealth: (health: SandboxHealth | null) => void;
   setConnect: (status: ConnectStatus | null) => void;
   setPaneNumbersVisible: (visible: boolean) => void;
@@ -281,6 +285,7 @@ export const useStore = create<AppStore>((set, get) => ({
       return { agentTelemetry };
     }),
   tailscale: null,
+  updateStatus: null,
   sandboxHealth: null,
   connect: null,
   paneNumbersVisible: false,
@@ -350,6 +355,7 @@ export const useStore = create<AppStore>((set, get) => ({
   setPopups: (popups) => set({ popups }),
   setPopupShown: (popupShown) => set({ popupShown }),
   setTailscale: (tailscale) => set({ tailscale }),
+  setUpdateStatus: (updateStatus) => set({ updateStatus }),
   setSandboxHealth: (sandboxHealth) => set({ sandboxHealth }),
   setConnect: (connect) => set({ connect }),
   setPaneNumbersVisible: (visible) => set({ paneNumbersVisible: visible }),

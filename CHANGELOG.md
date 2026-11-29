@@ -8,6 +8,18 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Added
+
+- The About btmux button shows a dot when a newer release is available, and
+  About marks the version with a check when it is up to date or an arrow when
+  it isn't. ([#212](https://github.com/btmux-dev/btmux/pull/212))
+
+### Changed
+
+- The status bar's CPU, memory, disk, and network meters show their details
+  in tooltips that appear right away, instead of the browser's slow native
+  ones. ([#212](https://github.com/btmux-dev/btmux/pull/212))
+
 ## [0.0.226] - 2026-11-27
 
 ### Changed

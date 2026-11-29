@@ -1107,6 +1107,7 @@ async fn install_config(
     let mgr = state.read().await;
     let _ = mgr.events().send(json);
     let _ = mgr.events().send(toast_json);
+    update_check::broadcast(&mgr);
     drop(mgr);
     browser::set_blocking(blocking.0, blocking.1).await;
 }
