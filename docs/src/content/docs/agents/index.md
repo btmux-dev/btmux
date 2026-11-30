@@ -65,15 +65,62 @@ requests, so btmux sees those on the screen.
 
 To paste the status hooks yourself instead, print them with
 `btmux generate-claude-code-hooks`, `generate-codex-hooks`,
-`generate-gemini-cli-hooks`, or `generate-antigravity-hooks`. The same guide is in the repository as
-[`skills/btmux`](../../../../../skills/btmux/SKILL.md), which
-`npx skills add btmux-dev/btmux` installs as a copy that doesn't follow
-upgrades.
+`generate-gemini-cli-hooks`, or `generate-antigravity-hooks`.
 
 :::note
 Codex runs hooks in a shared background daemon, which reports every turn to the
 pane that started it. Run `codex --no-daemon` to report to the right pane.
 :::
+
+## Skills
+
+The repository has two skills for agents running in btmux:
+
+| Skill                                                                   | For                                                                              |
+| ----------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| [`btmux`](../../../../../skills/btmux/SKILL.md)                         | Using btmux from the shell: panes, windows, other agents, the user               |
+| [`btmux-orchestrate`](../../../../../skills/btmux-orchestrate/SKILL.md) | Having your agent run other agents on tasks, each with its own PR (experimental) |
+
+`btmux skill setup` installs the `btmux` skill (see [Setup](#setup)), and
+it follows upgrades. To install either skill as a copy instead, run:
+
+```sh
+npx skills add btmux-dev/btmux
+```
+
+It asks which skills to add and for which agents. A copy doesn't change when
+btmux does; run the command again to update it.
+
+### Orchestrating agents
+
+:::caution
+`btmux-orchestrate` is experimental: its steps and parameters may change.
+:::
+
+`btmux-orchestrate` makes your agent an orchestrator that hands each task to
+other agents and keeps you posted. Each task gets a Git worktree and a window.
+One agent writes the code and opens a pull request. A second agent reviews it
+in a pane beside it and writes down its findings, which the first addresses
+before reviewing its own pull request. The orchestrator never merges.
+
+The skill runs only when you start it, so the agents it starts don't take it
+up. Start it with the agents, models, and effort you want, then give it tasks:
+
+```
+/btmux-orchestrate implementer=codex reviewer=claude reviewer-effort=high
+```
+
+| Parameter            | Default  | Sets                                 |
+| -------------------- | -------- | ------------------------------------ |
+| `implementer`        | `claude` | The agent that writes the code       |
+| `implementer-model`  | Default  | Its model                            |
+| `implementer-effort` | Default  | Its reasoning effort                 |
+| `reviewer`           | `agy`    | The agent that reviews pull requests |
+| `reviewer-model`     | Default  | Its model                            |
+| `reviewer-effort`    | Default  | Its reasoning effort                 |
+
+It knows how to start Claude Code, Codex, and Antigravity CLI with a model and
+effort. For other agents, it reads their `--help`.
 
 ## States
 
