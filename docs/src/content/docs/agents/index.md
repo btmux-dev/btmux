@@ -70,6 +70,14 @@ To paste the status hooks yourself instead, print them with
 `npx skills add btmux-dev/btmux` installs as a copy that doesn't follow
 upgrades.
 
+The same command also offers
+[`skills/btmux-orchestrate`](../../../../../skills/btmux-orchestrate/SKILL.md),
+which makes your agent an orchestrator. Each task gets a Git worktree and a
+window. One agent writes the code and opens a pull request, a second reviews it
+beside it, and the first addresses the findings. You pick the agents, their
+models, and their effort when you start it:
+`/btmux-orchestrate implementer=codex reviewer=claude reviewer-effort=high`.
+
 :::note
 Codex runs hooks in a shared background daemon, which reports every turn to the
 pane that started it. Run `codex --no-daemon` to report to the right pane.
