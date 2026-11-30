@@ -942,7 +942,12 @@ export function AgentGrid({ send }: Props) {
           }
         }}
       />
-      <AgentBroadcastDialog isOpen={open && broadcasting} targets={broadcastTargets} onClose={closeBroadcast} />
+      <AgentBroadcastDialog
+        isOpen={open && broadcasting}
+        targets={broadcastTargets}
+        scope={sessionFilter}
+        onClose={closeBroadcast}
+      />
       <Layout
         header={
           <>

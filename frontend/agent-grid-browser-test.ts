@@ -794,6 +794,34 @@ try {
   assert.equal(await promptBox.inputValue(), '');
   await page.keyboard.press('Escape');
   await broadcast.waitFor({ state: 'hidden', timeout: 5000 });
+  // Changing the session filter ticks every eligible agent again, keeping the draft's text.
+  const eligibleRows = () => broadcast.getByRole('checkbox', { disabled: false }).count();
+  const chooseSession = async (name: string) => {
+    await page.getByRole('combobox', { name: 'Session' }).click();
+    await page.getByRole('option', { name, exact: true }).click();
+    await waitForAsync(page, () => document.activeElement?.matches('dialog[open]') ?? false);
+  };
+  await openBroadcast();
+  await broadcast.getByRole('button', { name: 'Select none', exact: true }).click();
+  assert.equal(await checkedRows(), 0);
+  await promptBox.fill('kept draft');
+  await page.keyboard.press('Escape');
+  await broadcast.waitFor({ state: 'hidden', timeout: 5000 });
+  await chooseSession('agent-c');
+  await openBroadcast();
+  assert.equal(await promptBox.inputValue(), 'kept draft');
+  assert.equal(await broadcast.getByRole('checkbox').count(), 1);
+  assert.equal(await checkedRows(), 1, 'the filtered session is ticked');
+  await page.keyboard.press('Escape');
+  await broadcast.waitFor({ state: 'hidden', timeout: 5000 });
+  await chooseSession('All sessions');
+  await openBroadcast();
+  assert.equal(await promptBox.inputValue(), 'kept draft');
+  assert(await eligibleRows() > 1);
+  assert.equal(await checkedRows(), await eligibleRows(), 'all sessions are ticked');
+  await promptBox.fill('');
+  await page.keyboard.press('Escape');
+  await broadcast.waitFor({ state: 'hidden', timeout: 5000 });
   await setOpen(page, false);
 
   // Tiles of mixed heights take the largest scale any ordered rows allow, where greedy
