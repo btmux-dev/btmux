@@ -103,7 +103,9 @@ One agent writes the code and opens a pull request. A second agent reviews it
 in a pane beside it and writes down its findings, which the first addresses
 before reviewing its own pull request. Design decisions, trade-offs, and
 findings the first agent disagrees with come to you; the orchestrator
-doesn't decide them, and never merges.
+doesn't decide them. Once the pull requests are ready, it offers to merge them
+in an order it proposes, removing each worktree and window after its merge,
+and merges only once you agree.
 
 The skill runs only when you start it, so the agents it starts don't take it
 up. Start it with the agents, models, and effort you want, then give it tasks:

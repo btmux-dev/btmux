@@ -93,8 +93,31 @@ Work items in parallel: start a new one while others run. For each:
    for this.
 
 6. **Report** the PR's URL and what changed to the user, and leave the window
-   open for them. Remove the worktree (`btmux remove-worktree -t "$impl"`)
-   only when the user asks, for example once the PR is merged.
+   open for them.
+
+## Merging
+
+When every item's PR is ready, offer to merge them all. Propose an order:
+PRs others build on first, then those whose changes overlap least with the
+rest, so later ones rebase over less. Give the order with a reason per PR,
+and ask the user to approve or change it, and whether to wait for CI. Merge
+only once they agree, and only the PRs they approved, with the method the
+repo's history uses (`gh pr merge N --merge`, `--squash`, or `--rebase`).
+
+Then, one PR at a time:
+
+1. If it conflicts with the default branch or must be up to date to merge,
+   have its implementer rebase onto the default branch, resolve the
+   conflicts, rerun the tests, and push. A conflict whose resolution is a
+   design decision goes to the user, as in *Monitoring*.
+2. Merge it, waiting for its checks if the user asked.
+3. Clean up: exit both agents in its window (each agent's quit command, such
+   as `/exit`), then `btmux remove-worktree -t "$impl"`, which closes the
+   window and keeps the branch. Delete the local branch (`git branch -D
+   "$branch"`, since the PR is merged) and the remote one if GitHub didn't.
+   Tell the user in one line.
+
+A user can also ask to merge or clean up a single item; follow the same steps.
 
 ## Monitoring
 
@@ -119,4 +142,5 @@ with another prompt if it didn't.
 Keep the user posted: a short status line per item (step, PR, anything
 blocked) when a step finishes or something needs them, and a table of all
 items when they ask. `btmux send-notification` reaches them when they aren't
-watching this pane. Never merge a PR or push to the default branch yourself.
+watching this pane. Merge only as the user approved under *Merging*, and
+never push to the default branch yourself.
