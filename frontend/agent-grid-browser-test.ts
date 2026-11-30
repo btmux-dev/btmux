@@ -439,12 +439,23 @@ try {
   const filtered = await sessionIdOf(rowIds[1]);
   const filteredName = await sessionOf(rowIds[1]);
   await sessionMenu.click();
+  // Session names are identifiers, in the terminal font; All sessions isn't.
+  assert.equal(await page.getByRole('option', { name: filteredName, exact: true }).locator('.btm-mono').count(), 1);
+  assert.equal(await page.getByRole('option', { name: 'All sessions', exact: true }).locator('.btm-mono').count(), 0);
   await page.getByRole('option', { name: filteredName, exact: true }).click();
+  assert.equal(await sessionMenu.locator('.btm-mono').count(), 1);
   await rowsAre(1);
   await tilesAre(1);
   assert.equal(await page.locator('[data-agent-row]').getAttribute('data-agent-row'), rowIds[1]);
   assert.equal(await storedSession(), filtered);
   assert.equal(await page.locator('dialog[open]').count(), 1, 'choosing a session must not leave the grid');
+  // The grid gets its keys back from the menu, without a refocus: Space hides and shows the tile.
+  const focusIsDialog = () => waitForAsync(page, () => document.activeElement?.matches('dialog[open]') ?? false);
+  await focusIsDialog();
+  await page.keyboard.press(' ');
+  await tilesAre(0);
+  await page.keyboard.press(' ');
+  await tilesAre(1);
   // Hide all hides only the listed agents.
   await page.getByRole('button', { name: 'Hide all', exact: true }).click();
   await tilesAre(0);
@@ -460,7 +471,10 @@ try {
     const { useStore } = await import('/src/state/store.tsx' as string);
     return useStore.getState().allSessions.length as number;
   });
-  await page.locator('dialog[open]').focus();
+  // `s` from a row that leaves the list keeps focus in the grid.
+  await page.locator(`[data-agent-row="${rowIds[1]}"] button:not([aria-pressed])`).focus();
+  await page.keyboard.press('s');
+  await focusIsDialog();
   for (let i = 0; i <= sessionCount && !/All sessions/.test((await sessionMenu.textContent())!); i++)
     await page.keyboard.press('s');
   await rowsAre(4);
@@ -476,15 +490,26 @@ try {
   });
   assert(created.ok);
   const agentless = (await created.json()).id as string;
-  await sessionMenu.click();
-  await page.getByRole('option', { name: 'agentless', exact: true }).click();
+  // The chevron opens the menu with focus on it, so Esc closes only the menu.
+  const box = (await sessionMenu.locator('..').boundingBox())!;
+  await page.mouse.click(box.x + box.width - 8, box.y + box.height / 2);
+  await page.getByRole('listbox').waitFor();
+  await waitForAsync(page, () => document.activeElement?.getAttribute('role') === 'combobox');
+  await page.keyboard.press('Escape');
+  await page.getByRole('listbox').waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('dialog[open]').count(), 1, 'Esc in the menu must not close the grid');
+  // Choosing by keyboard also gives the grid its keys back.
+  await page.keyboard.press('Enter');
+  await page.getByRole('listbox').waitFor();
+  await page.keyboard.type('agentless');
+  await page.keyboard.press('Enter');
   await rowsAre(0);
+  await focusIsDialog();
   await page.getByText('No agents in this session', { exact: false }).first().waitFor();
   assert((await fetch(`${url}/api/sessions/${agentless}`, { method: 'DELETE', headers })).ok);
   await rowsAre(4);
   await waitForAsync(page, () => /All sessions/.test(document.querySelector('[role="combobox"]')?.textContent ?? ''));
   await replaysShown(page, 4);
-  await page.locator('dialog[open]').focus();
   await pressAndExpect('1', rowIds[0]);
 
   const leavesFor = async (pane: string, go: () => Promise<unknown>) => {

@@ -23,7 +23,7 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
-import { Selector } from '@astryxdesign/core/Selector';
+import { Selector, SelectorOption } from '@astryxdesign/core/Selector';
 import { Bot, Eye, EyeOff, RotateCcw, X } from 'lucide-react';
 import { githubKey, useStore } from '../state/store';
 import { ClientMessage } from '../protocol/messages';
@@ -95,6 +95,10 @@ function buildEntries(
   }
   return entries;
 }
+
+/** Session names are identifiers, so they take the terminal font. */
+const sessionLabel = (option: { value: string; label?: string }) =>
+  option.value === ALL_SESSIONS ? option.label : <Text className="btm-mono">{option.label}</Text>;
 
 const paneLabel = (entry: AgentPaneEntry) =>
   entry.paneTitle ||
@@ -266,6 +270,8 @@ export function AgentGrid({ send }: Props) {
   const cycleSession = () => {
     const next = allSessions[allSessions.findIndex((s) => s.id === sessionFilter) + 1];
     setSessionFilter(next?.id ?? null);
+    // The focused row or button may leave the list, which would drop focus out of the dialog.
+    dialogRef.current?.focus();
   };
   // Everything below lists, numbers, and acts on the filtered agents only.
   const entries = useMemo(
@@ -589,23 +595,33 @@ export function AgentGrid({ send }: Props) {
 
   const sidebar = (
     <VStack gap={3}>
-      <Selector
-        label="Session"
-        isLabelHidden
-        size="sm"
-        variant="secondary"
-        width="100%"
-        options={[
-          { value: ALL_SESSIONS, label: 'All sessions' },
-          ...allSessions.map((session) => ({ value: session.id, label: session.name })),
-        ]}
-        value={sessionFilter ?? ALL_SESSIONS}
-        onChange={(value) => {
-          setSessionFilter(value === ALL_SESSIONS ? null : value);
-          // A focused selector would take the grid's keys.
-          dialogRef.current?.focus();
+      {/* A click outside the trigger's button (the chevron; anywhere in WebKit) leaves focus on the dialog. */}
+      <VStack
+        onClick={(e) => {
+          if (e.currentTarget.contains(e.target as Node))
+            e.currentTarget.querySelector<HTMLElement>('[role="combobox"]')?.focus();
         }}
-      />
+      >
+        <Selector
+          label="Session"
+          isLabelHidden
+          size="sm"
+          variant="secondary"
+          width="100%"
+          options={[
+            { value: ALL_SESSIONS, label: 'All sessions' },
+            ...allSessions.map((session) => ({ value: session.id, label: session.name })),
+          ]}
+          renderOption={(option) => <SelectorOption label={sessionLabel(option)} />}
+          renderValue={sessionLabel}
+          value={sessionFilter ?? ALL_SESSIONS}
+          onChange={(value) => {
+            setSessionFilter(value === ALL_SESSIONS ? null : value);
+            // After the selector returns focus to its trigger, which would take the grid's keys.
+            requestAnimationFrame(() => dialogRef.current?.focus());
+          }}
+        />
+      </VStack>
       <HStack gap={2} vAlign="center" hAlign="between">
         <Text type="supporting" hasTabularNumbers>
           {shown.length ? `${shown.length} of ${entries.length} shown` : `${entries.length} agents`}
