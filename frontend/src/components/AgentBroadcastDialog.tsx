@@ -21,6 +21,8 @@ export interface BroadcastTarget {
 interface Props {
   isOpen: boolean;
   targets: BroadcastTarget[];
+  /** Which agents `targets` lists (agent view's session filter); a change ticks every eligible one at the next opening. */
+  scope: string | null;
   onClose: () => void;
 }
 
@@ -29,6 +31,10 @@ const keyOf = (target: BroadcastTarget) => `${target.paneId}:${target.agentId}`;
 
 /** Typed text would answer a blocked agent's question, so the server refuses it. */
 const eligible = (target: BroadcastTarget) => target.agentId != null && target.status.state !== 'blocked';
+
+/** Every eligible agent, except ones that may have received the draft already. */
+const pickAll = (targets: BroadcastTarget[], unknown: ReadonlySet<string>) =>
+  targets.filter((target) => eligible(target) && !unknown.has(keyOf(target))).map(keyOf);
 
 /** `failed`: nothing reached the agent. `unknown`: it may have; resending could repeat it. */
 /** The server waits behind another caller's prompt to the same agent, which can take a whole turn. */
@@ -57,7 +63,7 @@ async function sendPrompt(target: BroadcastTarget, prompt: string): Promise<Outc
 }
 
 /** A prompt typed once and sent to several agents. */
-export function AgentBroadcastDialog({ isOpen, targets, onClose }: Props) {
+export function AgentBroadcastDialog({ isOpen, targets, scope, onClose }: Props) {
   const [prompt, setPrompt] = useState('');
   // The draft's recipients, kept with it; null picks every eligible agent at the next opening.
   const [chosen, setChosen] = useState<string[] | null>(null);
@@ -71,11 +77,21 @@ export function AgentBroadcastDialog({ isOpen, targets, onClose }: Props) {
 
   useEffect(() => {
     if (isOpen && !wasOpen.current) {
-      if (chosen === null) setChosen(targets.filter(eligible).map(keyOf));
+      if (chosen === null) setChosen(pickAll(targets, unknown));
       requestAnimationFrame(() => promptRef.current?.focus());
     }
     wasOpen.current = isOpen;
-  }, [isOpen, targets, chosen]);
+  }, [isOpen, targets, chosen, unknown]);
+
+  // Ticks from another scope would name agents no longer listed; the draft's text stays.
+  // Open (the filtered session closed), only still-listed ticks stay, so recipients never widen unseen.
+  const lastScope = useRef(scope);
+  useEffect(() => {
+    if (lastScope.current === scope) return;
+    lastScope.current = scope;
+    const listed = new Set(targets.map(keyOf));
+    setChosen((prev) => (openRef.current ? (prev ?? []).filter((key) => listed.has(key)) : null));
+  }, [scope, targets]);
 
   const byKey = new Map(targets.map((t) => [keyOf(t), t]));
   const recipients = (chosen ?? []).flatMap((key) => {

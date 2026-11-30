@@ -23,6 +23,7 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
+import { Selector, SelectorOption } from '@astryxdesign/core/Selector';
 import { Bot, Eye, EyeOff, RotateCcw, X } from 'lucide-react';
 import { githubKey, useStore } from '../state/store';
 import { ClientMessage } from '../protocol/messages';
@@ -95,6 +96,10 @@ function buildEntries(
   return entries;
 }
 
+/** Session names are identifiers, so they take the terminal font. */
+const sessionLabel = (option: { value: string; label?: string }) =>
+  option.value === ALL_SESSIONS ? option.label : <Text className="btm-mono">{option.label}</Text>;
+
 const paneLabel = (entry: AgentPaneEntry) =>
   entry.paneTitle ||
   (entry.agentStatus.agent && (AGENTS.get(entry.agentStatus.agent)?.name ?? entry.agentStatus.agent)) ||
@@ -120,6 +125,27 @@ function saveShown(ids: ReadonlySet<string>) {
     localStorage.setItem(SHOWN_KEY, JSON.stringify([...ids]));
   } catch {
     // Storage may be unavailable; showing still works for this page.
+  }
+}
+
+// The session whose agents are listed, per browser, by ID so renames keep it; none is all.
+const SESSION_KEY = 'btmux-agent-session';
+const ALL_SESSIONS = 'all';
+
+function loadSessionFilter(): string | null {
+  try {
+    return localStorage.getItem(SESSION_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function saveSessionFilter(id: string | null) {
+  try {
+    if (id) localStorage.setItem(SESSION_KEY, id);
+    else localStorage.removeItem(SESSION_KEY);
+  } catch {
+    // Storage may be unavailable; filtering still works for this page.
   }
 }
 
@@ -232,7 +258,26 @@ export function AgentGrid({ send }: Props) {
   const navigate = useNavigate();
   const isNarrow = useMediaQuery(NARROW_QUERY);
   const now = useNow(open);
-  const entries = useMemo(() => buildEntries(allSessions, agentPanes), [allSessions, agentPanes]);
+  const allEntries = useMemo(() => buildEntries(allSessions, agentPanes), [allSessions, agentPanes]);
+  // A stored session that is gone lists all, without forgetting it.
+  const [storedSession, setStoredSession] = useState(loadSessionFilter);
+  const sessionFilter = allSessions.some((s) => s.id === storedSession) ? storedSession : null;
+  const setSessionFilter = (id: string | null) => {
+    setStoredSession(id);
+    saveSessionFilter(id);
+  };
+  // All → each session → all.
+  const cycleSession = () => {
+    const next = allSessions[allSessions.findIndex((s) => s.id === sessionFilter) + 1];
+    setSessionFilter(next?.id ?? null);
+    // The focused row or button may leave the list, which would drop focus out of the dialog.
+    dialogRef.current?.focus();
+  };
+  // Everything below lists, numbers, and acts on the filtered agents only.
+  const entries = useMemo(
+    () => (sessionFilter ? allEntries.filter((entry) => entry.sessionId === sessionFilter) : allEntries),
+    [allEntries, sessionFilter],
+  );
   const terminalBg = chromePalette(config?.theme ?? null).bodyBg;
   // The list, numbers, and selection go by urgency; tiles keep pane order, so they don't move.
   const groups = useMemo(
@@ -248,9 +293,14 @@ export function AgentGrid({ send }: Props) {
 
   // Live panes are opt-in; hidden agents stay in the sidebar without a mirror.
   const [shownIds, setShownState] = useState<ReadonlySet<string>>(loadShown);
+  // Sets which panes of the listed sessions are shown; filtered-out sessions keep theirs.
   const setShown = (ids: Iterable<string>) => {
-    const panes = new Set(allSessions.flatMap((s) => s.windows.flatMap((w) => w.panes.map((p) => p.id))));
-    const next = new Set([...ids].filter((id) => panes.has(id)));
+    const panesOf = (sessions: typeof allSessions) =>
+      new Set(sessions.flatMap((s) => s.windows.flatMap((w) => w.panes.map((p) => p.id))));
+    const panes = panesOf(allSessions);
+    const listed = sessionFilter ? panesOf(allSessions.filter((s) => s.id === sessionFilter)) : panes;
+    const kept = [...shownIds].filter((id) => !listed.has(id));
+    const next = new Set([...kept, ...ids].filter((id) => panes.has(id)));
     setShownState(next);
     saveShown(next);
   };
@@ -409,7 +459,7 @@ export function AgentGrid({ send }: Props) {
 
   // The agent the confirmation names, while it still runs.
   const killTarget =
-    open && killing ? entries.find((e) => e.paneId === killing.paneId && e.agentId === killing.agentId) : undefined;
+    open && killing ? allEntries.find((e) => e.paneId === killing.paneId && e.agentId === killing.agentId) : undefined;
   useEffect(() => {
     if (killing && !killTarget) setKilling(null);
   }, [killing, killTarget]);
@@ -449,6 +499,9 @@ export function AgentGrid({ send }: Props) {
   const onKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
     e.stopPropagation();
     const n = entries.length;
+    // The session menu keeps its keys, but Esc on its closed trigger closes the grid.
+    const menu = (e.target as Element).closest('[role="combobox"], [role="listbox"]');
+    if (menu && !(e.key === 'Escape' && menu.getAttribute('aria-expanded') === 'false')) return;
     if (e.key === 'Escape') {
       e.preventDefault();
       cancel();
@@ -460,6 +513,11 @@ export function AgentGrid({ send }: Props) {
       return;
     }
     if (TAB_KEYS.has(e.key) && (e.target as Element).closest('[role="tablist"]')) return;
+    if (e.key === 's' && !e.metaKey && !e.ctrlKey && !e.altKey && allEntries.length) {
+      e.preventDefault();
+      cycleSession();
+      return;
+    }
     if (n === 0 || !selected) return;
     if (e.key === 'b' && !e.metaKey && !e.ctrlKey && !e.altKey) {
       e.preventDefault();
@@ -539,20 +597,54 @@ export function AgentGrid({ send }: Props) {
 
   const sidebar = (
     <VStack gap={3}>
+      {/* A click outside the trigger's button (the chevron; anywhere in WebKit) leaves focus on the dialog. */}
+      <VStack
+        onClick={(e) => {
+          if (e.currentTarget.contains(e.target as Node))
+            e.currentTarget.querySelector<HTMLElement>('[role="combobox"]')?.focus();
+        }}
+      >
+        <Selector
+          label="Session"
+          isLabelHidden
+          size="sm"
+          variant="secondary"
+          width="100%"
+          options={[
+            { value: ALL_SESSIONS, label: 'All sessions' },
+            ...allSessions.map((session) => ({ value: session.id, label: session.name })),
+          ]}
+          renderOption={(option) => <SelectorOption label={sessionLabel(option)} />}
+          renderValue={sessionLabel}
+          value={sessionFilter ?? ALL_SESSIONS}
+          onChange={(value) => {
+            setSessionFilter(value === ALL_SESSIONS ? null : value);
+            // After the selector returns focus to its trigger, which would take the grid's keys.
+            requestAnimationFrame(() => dialogRef.current?.focus());
+          }}
+        />
+      </VStack>
       <HStack gap={2} vAlign="center" hAlign="between">
         <Text type="supporting" hasTabularNumbers>
           {shown.length ? `${shown.length} of ${entries.length} shown` : `${entries.length} agents`}
         </Text>
-        <Button
-          label={allShown ? 'Hide all' : 'Show all'}
-          variant="ghost"
-          size="sm"
-          onClick={() => {
-            setShown(allShown ? [] : entries.map((entry) => entry.paneId));
-            dialogRef.current?.focus();
-          }}
-        />
+        {entries.length > 0 && (
+          <Button
+            label={allShown ? 'Hide all' : 'Show all'}
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setShown(allShown ? [] : entries.map((entry) => entry.paneId));
+              dialogRef.current?.focus();
+            }}
+          />
+        )}
       </HStack>
+      {entries.length === 0 && (
+        <Text type="supporting" color="secondary">
+          No agents in this session. Press s for the next one.
+        </Text>
+      )}
       {groups.map(([group, members]) => (
         <List
           key={group}
@@ -662,13 +754,20 @@ export function AgentGrid({ send }: Props) {
       // Tailwind emits plain centering before the safe kind, which browsers without `safe` drop.
       className={`h-full min-h-0 min-w-0 flex-1 content-center content-center-safe justify-center justify-center-safe gap-x-3 ${tilesShown || allSized ? '' : 'opacity-0'}`}
     >
-      {shown.length === 0 && (
-        <EmptyState
-          icon={<Icon icon={Eye} size="lg" color="secondary" />}
-          title="No live panes shown"
-          description="Use an agent's eye button, or select it and press Space, to watch it here."
-        />
-      )}
+      {shown.length === 0 &&
+        (entries.length ? (
+          <EmptyState
+            icon={<Icon icon={Eye} size="lg" color="secondary" />}
+            title="No live panes shown"
+            description="Use an agent's eye button, or select it and press Space, to watch it here."
+          />
+        ) : (
+          <EmptyState
+            icon={<Icon icon={Bot} size="lg" color="secondary" />}
+            title="No agents in this session"
+            description="Choose another session, or All sessions, in the session menu."
+          />
+        ))}
       {packed &&
         shown.flatMap((entry, i) => {
           const n = number(entry);
@@ -806,7 +905,7 @@ export function AgentGrid({ send }: Props) {
     </HStack>
   );
 
-  const hasSidebar = view === 'panes' && entries.length > 0;
+  const hasSidebar = view === 'panes' && allEntries.length > 0;
 
   return (
     <Dialog
@@ -845,7 +944,12 @@ export function AgentGrid({ send }: Props) {
           }
         }}
       />
-      <AgentBroadcastDialog isOpen={open && broadcasting} targets={broadcastTargets} onClose={closeBroadcast} />
+      <AgentBroadcastDialog
+        isOpen={open && broadcasting}
+        targets={broadcastTargets}
+        scope={sessionFilter}
+        onClose={closeBroadcast}
+      />
       <Layout
         header={
           <>
@@ -885,7 +989,7 @@ export function AgentGrid({ send }: Props) {
               gap={2}
               className={view === 'panes' ? 'h-full min-h-0' : 'hidden'}
             >
-              {entries.length === 0 ? (
+              {allEntries.length === 0 ? (
                 <VStack hAlign="center" vAlign="center" className="h-full">
                   <EmptyState
                     icon={<Icon icon={Bot} size="lg" color="secondary" />}
@@ -917,9 +1021,11 @@ export function AgentGrid({ send }: Props) {
         footer={
           <LayoutFooter hasDivider>
             <HStack gap={4} wrap="wrap">
-              {(view === 'panes' && entries.length ? HINTS : CLOSE_HINTS).map(([keys, label]) => (
-                <KeyHint key={label} keys={keys} label={label} onPress={pressHint} />
-              ))}
+              {(view !== 'panes' || !allEntries.length ? CLOSE_HINTS : entries.length ? HINTS : SESSION_HINTS).map(
+                ([keys, label]) => (
+                  <KeyHint key={label} keys={keys} label={label} onPress={pressHint} />
+                ),
+              )}
             </HStack>
           </LayoutFooter>
         }
@@ -936,6 +1042,7 @@ const HINTS: [string[], string][] = [
   [['enter'], 'go to pane'],
   [['space'], 'show/hide'],
   [['o'], 'only'],
+  [['s'], 'next session'],
   [['b'], 'broadcast prompt'],
   [['r'], 'reset agent state'],
   [['x'], 'kill agent session'],
@@ -944,5 +1051,12 @@ const HINTS: [string[], string][] = [
 
 const CLOSE_HINTS: [string[], string][] = [
   [['tab'], 'next tab'],
+  [['esc'], 'close'],
+];
+
+// A chosen session without agents.
+const SESSION_HINTS: [string[], string][] = [
+  [['tab'], 'next tab'],
+  [['s'], 'next session'],
   [['esc'], 'close'],
 ];

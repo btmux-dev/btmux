@@ -156,6 +156,12 @@ Each row shows the pane title, agent message, time in state, session, window,
 and Git branch. Click a row to go to its pane. The eye button opens a live
 tile with GitHub status and reported cost. Each client remembers its tiles.
 
+To focus on one project, pick a session in the menu above the list, or press
+`s` to step through the sessions and back to **All sessions**. The list,
+tiles, **Show all**, and broadcasts then cover only that session's agents.
+Each client remembers its choice, and a session that closes returns it to
+all sessions. The [Usage](usage.md) tab always shows every session.
+
 ![The agent view with three agents: working, blocked, and done](../../../assets/screenshots/agent-view-dark.png)
 ![The agent view with three agents: working, blocked, and done](../../../assets/screenshots/agent-view-light.png)
 
@@ -167,6 +173,7 @@ tile with GitHub status and reported cost. Each client remembers its tiles.
 | `Enter`              | Go to that pane                                 |
 | `Space`              | Show or hide its tile                           |
 | `o`                  | Show only this agent's tile, and back to all    |
+| `s`                  | Show the next session's agents, then all again  |
 | `r`                  | Reset the agent's state                         |
 | `x`                  | End the agent's session (asks first)            |
 | `b`                  | Send one prompt to several agents               |

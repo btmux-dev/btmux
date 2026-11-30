@@ -423,6 +423,98 @@ try {
         .allSessions.find((s: any) => s.windows.some((w: any) => w.panes.some((p: any) => p.id === pane)))
         .name as string;
     }, pane);
+  // The session menu lists one session's agents; `s` cycles all → each session → all.
+  const sessionMenu = page.getByRole('combobox', { name: 'Session' });
+  const storedSession = () => page.evaluate(() => localStorage.getItem('btmux-agent-session'));
+  const sessionIdOf = (pane: string) =>
+    page.evaluate(async (pane) => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      return useStore
+        .getState()
+        .allSessions.find((s: any) => s.windows.some((w: any) => w.panes.some((p: any) => p.id === pane))).id as string;
+    }, pane);
+  const rowsAre = (count: number) =>
+    waitForAsync(page, (count) => document.querySelectorAll('[data-agent-row]').length === count, count);
+  assert.match((await sessionMenu.textContent())!, /All sessions/);
+  const filtered = await sessionIdOf(rowIds[1]);
+  const filteredName = await sessionOf(rowIds[1]);
+  await sessionMenu.click();
+  // Session names are identifiers, in the terminal font; All sessions isn't.
+  assert.equal(await page.getByRole('option', { name: filteredName, exact: true }).locator('.btm-mono').count(), 1);
+  assert.equal(await page.getByRole('option', { name: 'All sessions', exact: true }).locator('.btm-mono').count(), 0);
+  await page.getByRole('option', { name: filteredName, exact: true }).click();
+  assert.equal(await sessionMenu.locator('.btm-mono').count(), 1);
+  await rowsAre(1);
+  await tilesAre(1);
+  assert.equal(await page.locator('[data-agent-row]').getAttribute('data-agent-row'), rowIds[1]);
+  assert.equal(await storedSession(), filtered);
+  assert.equal(await page.locator('dialog[open]').count(), 1, 'choosing a session must not leave the grid');
+  // The grid gets its keys back from the menu, without a refocus: Space hides and shows the tile.
+  const focusIsDialog = () => waitForAsync(page, () => document.activeElement?.matches('dialog[open]') ?? false);
+  await focusIsDialog();
+  await page.keyboard.press(' ');
+  await tilesAre(0);
+  await page.keyboard.press(' ');
+  await tilesAre(1);
+  // Hide all hides only the listed agents.
+  await page.getByRole('button', { name: 'Hide all', exact: true }).click();
+  await tilesAre(0);
+  // A renamed session stays chosen.
+  const rename = (name: string) =>
+    fetch(`${url}/api/sessions/${filtered}/rename`, { method: 'POST', headers, body: JSON.stringify({ name }) });
+  assert((await rename('renamed-b')).ok);
+  await waitForAsync(page, () => /renamed-b/.test(document.querySelector('[role="combobox"]')?.textContent ?? ''));
+  await rowsAre(1);
+  assert((await rename(filteredName)).ok);
+  // Cycling ends back at all sessions, with the others' tiles kept.
+  const sessionCount = await page.evaluate(async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    return useStore.getState().allSessions.length as number;
+  });
+  // `s` from a row that leaves the list keeps focus in the grid.
+  await page.locator(`[data-agent-row="${rowIds[1]}"] button:not([aria-pressed])`).focus();
+  await page.keyboard.press('s');
+  await focusIsDialog();
+  for (let i = 0; i <= sessionCount && !/All sessions/.test((await sessionMenu.textContent())!); i++)
+    await page.keyboard.press('s');
+  await rowsAre(4);
+  assert.equal(await storedSession(), null);
+  await tilesAre(3);
+  await page.getByRole('button', { name: 'Show all', exact: true }).click();
+  await replaysShown(page, 4);
+  // A chosen session that closes falls back to all sessions.
+  const created = await fetch(`${url}/api/sessions`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ name: 'agentless' }),
+  });
+  assert(created.ok);
+  const agentless = (await created.json()).id as string;
+  // The chevron opens the menu with focus on it, so Esc closes only the menu.
+  const box = (await sessionMenu.locator('..').boundingBox())!;
+  await page.mouse.click(box.x + box.width - 8, box.y + box.height / 2);
+  await page.getByRole('listbox').waitFor();
+  await waitForAsync(page, () => document.activeElement?.getAttribute('role') === 'combobox');
+  await page.keyboard.press('Escape');
+  await page.getByRole('listbox').waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('dialog[open]').count(), 1, 'Esc in the menu must not close the grid');
+  // Choosing by keyboard also gives the grid its keys back.
+  await page.keyboard.press('Enter');
+  await page.getByRole('listbox').waitFor();
+  await page.keyboard.type('agentless');
+  await page.keyboard.press('Enter');
+  await rowsAre(0);
+  await focusIsDialog();
+  await page.getByText('No agents in this session', { exact: false }).first().waitFor();
+  // The footer offers only the keys that still do something.
+  assert.equal(await page.getByText('go to pane', { exact: true }).count(), 0);
+  assert.equal(await page.getByText('next session', { exact: true }).count(), 1);
+  assert((await fetch(`${url}/api/sessions/${agentless}`, { method: 'DELETE', headers })).ok);
+  await rowsAre(4);
+  await waitForAsync(page, () => /All sessions/.test(document.querySelector('[role="combobox"]')?.textContent ?? ''));
+  await replaysShown(page, 4);
+  await pressAndExpect('1', rowIds[0]);
+
   const leavesFor = async (pane: string, go: () => Promise<unknown>) => {
     const session = await sessionOf(pane);
     await go();
@@ -703,6 +795,34 @@ try {
   // Sending clears the draft.
   await openBroadcast();
   assert.equal(await promptBox.inputValue(), '');
+  await page.keyboard.press('Escape');
+  await broadcast.waitFor({ state: 'hidden', timeout: 5000 });
+  // Changing the session filter ticks every eligible agent again, keeping the draft's text.
+  const eligibleRows = () => broadcast.getByRole('checkbox', { disabled: false }).count();
+  const chooseSession = async (name: string) => {
+    await page.getByRole('combobox', { name: 'Session' }).click();
+    await page.getByRole('option', { name, exact: true }).click();
+    await waitForAsync(page, () => document.activeElement?.matches('dialog[open]') ?? false);
+  };
+  await openBroadcast();
+  await broadcast.getByRole('button', { name: 'Select none', exact: true }).click();
+  assert.equal(await checkedRows(), 0);
+  await promptBox.fill('kept draft');
+  await page.keyboard.press('Escape');
+  await broadcast.waitFor({ state: 'hidden', timeout: 5000 });
+  await chooseSession('agent-c');
+  await openBroadcast();
+  assert.equal(await promptBox.inputValue(), 'kept draft');
+  assert.equal(await broadcast.getByRole('checkbox').count(), 1);
+  assert.equal(await checkedRows(), 1, 'the filtered session is ticked');
+  await page.keyboard.press('Escape');
+  await broadcast.waitFor({ state: 'hidden', timeout: 5000 });
+  await chooseSession('All sessions');
+  await openBroadcast();
+  assert.equal(await promptBox.inputValue(), 'kept draft');
+  assert(await eligibleRows() > 1);
+  assert.equal(await checkedRows(), await eligibleRows(), 'all sessions are ticked');
+  await promptBox.fill('');
   await page.keyboard.press('Escape');
   await broadcast.waitFor({ state: 'hidden', timeout: 5000 });
   await setOpen(page, false);
