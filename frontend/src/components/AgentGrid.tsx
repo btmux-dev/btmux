@@ -293,10 +293,12 @@ export function AgentGrid({ send }: Props) {
 
   // Live panes are opt-in; hidden agents stay in the sidebar without a mirror.
   const [shownIds, setShownState] = useState<ReadonlySet<string>>(loadShown);
-  // Sets which listed agents are shown; filtered-out ones keep theirs.
+  // Sets which panes of the listed sessions are shown; filtered-out sessions keep theirs.
   const setShown = (ids: Iterable<string>) => {
-    const panes = new Set(allSessions.flatMap((s) => s.windows.flatMap((w) => w.panes.map((p) => p.id))));
-    const listed = new Set(entries.map((entry) => entry.paneId));
+    const panesOf = (sessions: typeof allSessions) =>
+      new Set(sessions.flatMap((s) => s.windows.flatMap((w) => w.panes.map((p) => p.id))));
+    const panes = panesOf(allSessions);
+    const listed = sessionFilter ? panesOf(allSessions.filter((s) => s.id === sessionFilter)) : panes;
     const kept = [...shownIds].filter((id) => !listed.has(id));
     const next = new Set([...kept, ...ids].filter((id) => panes.has(id)));
     setShownState(next);
@@ -1019,9 +1021,11 @@ export function AgentGrid({ send }: Props) {
         footer={
           <LayoutFooter hasDivider>
             <HStack gap={4} wrap="wrap">
-              {(view === 'panes' && allEntries.length ? HINTS : CLOSE_HINTS).map(([keys, label]) => (
-                <KeyHint key={label} keys={keys} label={label} onPress={pressHint} />
-              ))}
+              {(view !== 'panes' || !allEntries.length ? CLOSE_HINTS : entries.length ? HINTS : SESSION_HINTS).map(
+                ([keys, label]) => (
+                  <KeyHint key={label} keys={keys} label={label} onPress={pressHint} />
+                ),
+              )}
             </HStack>
           </LayoutFooter>
         }
@@ -1047,5 +1051,12 @@ const HINTS: [string[], string][] = [
 
 const CLOSE_HINTS: [string[], string][] = [
   [['tab'], 'next tab'],
+  [['esc'], 'close'],
+];
+
+// A chosen session without agents.
+const SESSION_HINTS: [string[], string][] = [
+  [['tab'], 'next tab'],
+  [['s'], 'next session'],
   [['esc'], 'close'],
 ];

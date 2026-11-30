@@ -506,6 +506,9 @@ try {
   await rowsAre(0);
   await focusIsDialog();
   await page.getByText('No agents in this session', { exact: false }).first().waitFor();
+  // The footer offers only the keys that still do something.
+  assert.equal(await page.getByText('go to pane', { exact: true }).count(), 0);
+  assert.equal(await page.getByText('next session', { exact: true }).count(), 1);
   assert((await fetch(`${url}/api/sessions/${agentless}`, { method: 'DELETE', headers })).ok);
   await rowsAre(4);
   await waitForAsync(page, () => /All sessions/.test(document.querySelector('[role="combobox"]')?.textContent ?? ''));

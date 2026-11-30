@@ -21,7 +21,7 @@ export interface BroadcastTarget {
 interface Props {
   isOpen: boolean;
   targets: BroadcastTarget[];
-  /** Which agents `targets` lists (agent view's session filter); a change ticks every eligible one. */
+  /** Which agents `targets` lists (agent view's session filter); a change ticks every eligible one at the next opening. */
   scope: string | null;
   onClose: () => void;
 }
@@ -84,12 +84,14 @@ export function AgentBroadcastDialog({ isOpen, targets, scope, onClose }: Props)
   }, [isOpen, targets, chosen, unknown]);
 
   // Ticks from another scope would name agents no longer listed; the draft's text stays.
+  // Open (the filtered session closed), only still-listed ticks stay, so recipients never widen unseen.
   const lastScope = useRef(scope);
   useEffect(() => {
     if (lastScope.current === scope) return;
     lastScope.current = scope;
-    setChosen(openRef.current ? pickAll(targets, unknown) : null);
-  }, [scope, targets, unknown]);
+    const listed = new Set(targets.map(keyOf));
+    setChosen((prev) => (openRef.current ? (prev ?? []).filter((key) => listed.has(key)) : null));
+  }, [scope, targets]);
 
   const byKey = new Map(targets.map((t) => [keyOf(t), t]));
   const recipients = (chosen ?? []).flatMap((key) => {
