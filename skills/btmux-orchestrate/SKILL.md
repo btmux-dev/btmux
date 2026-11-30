@@ -65,7 +65,9 @@ Work items in parallel: start a new one while others run. For each:
    `btmux prompt "$impl" --no-wait` with the item: what to build, that it
    works on branch `$branch` in `$wt`, should follow the repo's own
    instructions (AGENTS.md, CLAUDE.md), commit, push, and open a PR, and
-   should reply with the PR's URL.
+   should reply with the PR's URL. Tell it to stop and ask, with the options
+   and its recommendation, whenever a design decision or trade-off isn't
+   settled by the item or the repo's instructions, rather than pick one.
 
 3. **Review.** Once the implementer is done and the PR exists, open the
    reviewer beside it and start the reviewer there the same way:
@@ -81,8 +83,10 @@ Work items in parallel: start a new one while others run. For each:
    on the PR.
 
 4. **Address the findings.** Have the implementer read `REVIEW.md`, fix the
-   findings it agrees with, say why it rejects the others, and push. Neither
-   agent may commit `REVIEW.md`; delete it once this step is done.
+   findings it agrees with, and push. It must not fix or dismiss the others
+   on its own: have it list them with its reasons, and pass that list to the
+   user, who decides which to fix. Neither agent may commit `REVIEW.md`;
+   delete it once this step is done.
 
 5. **Self-review.** Have the implementer review its own PR's full diff and fix
    what it finds, then push. A Claude implementer can run `/code-review --fix`
@@ -100,9 +104,14 @@ or run `btmux events --json` in the background and react to
 (`btmux capture-pane -p -t PANE -S -200`) to check it did the step; follow up
 with another prompt if it didn't.
 
+- **Questions go to the user.** Design decisions and trade-offs are the
+  user's to make, never yours. When an agent asks one, whether it is
+  blocked at a prompt or ended its turn with the question, ask the user,
+  naming the item, the options, and the agent's recommendation, then pass
+  the answer on. Don't prompt the agent onward in the meantime.
 - **blocked:** the agent waits for approval or input. Read its screen and
-  ask the user, naming the item and the question, unless the answer is
-  plainly within the item (such as permission to run the tests). Answer with
+  ask the user, unless it only needs a routine permission plainly within the
+  item (such as running the tests or reading files). Answer with
   `send-keys`.
 - **Stuck or failing** (repeated errors, no progress over several turns, CI
   failing for reasons outside the item): stop prompting it and tell the user.
