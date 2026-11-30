@@ -101,7 +101,9 @@ btmux does; run the command again to update it.
 other agents and keeps you posted. Each task gets a Git worktree and a window.
 One agent writes the code and opens a pull request. A second agent reviews it
 in a pane beside it and writes down its findings, which the first addresses
-before reviewing its own pull request. The orchestrator never merges.
+before reviewing its own pull request. Design decisions, trade-offs, and
+findings the first agent disagrees with come to you; the orchestrator
+doesn't decide them, and never merges.
 
 The skill runs only when you start it, so the agents it starts don't take it
 up. Start it with the agents, models, and effort you want, then give it tasks:
