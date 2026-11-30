@@ -12,7 +12,7 @@ actions, saved state, and API types can change in any release.
 
 - Agent view can list one session's agents: pick it in the menu above the
   list, or press `s` to step through sessions. Each client remembers the
-  choice. ([#PR](https://github.com/btmux-dev/btmux/pull/PR))
+  choice. ([#216](https://github.com/btmux-dev/btmux/pull/216))
 - The About btmux button shows a dot when a newer release is available, and
   About marks the version with a check when it is up to date or an arrow when
   it isn't. ([#212](https://github.com/btmux-dev/btmux/pull/212))
