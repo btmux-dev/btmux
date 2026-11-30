@@ -8,6 +8,8 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+## [0.0.227] - 2026-11-30
+
 ### Added
 
 - Agent view can list one session's agents: pick it in the menu above the
