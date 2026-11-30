@@ -13,7 +13,7 @@ actions, saved state, and API types can change in any release.
 - The About btmux button shows a dot when a newer release is available, and
   About marks the version with a check when it is up to date or an arrow when
   it isn't. ([#212](https://github.com/btmux-dev/btmux/pull/212))
-- A `btmux-orchestrate` skill has your agent run each task in its own
+- An experimental `btmux-orchestrate` skill has your agent run each task in its own
   worktree and window, with one agent opening a pull request and another
   reviewing it; the agents, models, and effort are parameters.
   ([#213](https://github.com/btmux-dev/btmux/pull/213))

@@ -76,10 +76,10 @@ pane that started it. Run `codex --no-daemon` to report to the right pane.
 
 The repository has two skills for agents running in btmux:
 
-| Skill                                                                   | For                                                                |
-| ----------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| [`btmux`](../../../../../skills/btmux/SKILL.md)                         | Using btmux from the shell: panes, windows, other agents, the user |
-| [`btmux-orchestrate`](../../../../../skills/btmux-orchestrate/SKILL.md) | Having your agent run other agents on tasks, each with its own PR  |
+| Skill                                                                   | For                                                                              |
+| ----------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| [`btmux`](../../../../../skills/btmux/SKILL.md)                         | Using btmux from the shell: panes, windows, other agents, the user               |
+| [`btmux-orchestrate`](../../../../../skills/btmux-orchestrate/SKILL.md) | Having your agent run other agents on tasks, each with its own PR (experimental) |
 
 `btmux skill setup` installs the `btmux` skill (see [Setup](#setup)), and
 it follows upgrades. To install either skill as a copy instead, run:
@@ -92,6 +92,10 @@ It asks which skills to add and for which agents. A copy doesn't change when
 btmux does; run the command again to update it.
 
 ### Orchestrating agents
+
+:::caution
+`btmux-orchestrate` is experimental: its steps and parameters may change.
+:::
 
 `btmux-orchestrate` makes your agent an orchestrator that hands each task to
 other agents and keeps you posted. Each task gets a Git worktree and a window.

@@ -1,11 +1,14 @@
 ---
 name: btmux-orchestrate
-description: Orchestrate coding agents in btmux. Each work item gets a git worktree and a window, an implementer agent that opens a PR, and a reviewer agent whose findings the implementer addresses. Run only when the user invokes it.
+description: Experimental. Orchestrate coding agents in btmux. Each work item gets a git worktree and a window, an implementer agent that opens a PR, and a reviewer agent whose findings the implementer addresses. Run only when the user invokes it.
 argument-hint: "[implementer=claude] [implementer-model=M] [implementer-effort=E] [reviewer=agy] [reviewer-model=M] [reviewer-effort=E] [first item]"
 disable-model-invocation: true
 ---
 
 # btmux orchestrator
+
+This skill is experimental. If a step doesn't work as written, adapt it and
+tell the user what you changed.
 
 You orchestrate the rest of this session. You don't write the code yourself:
 for each item the user gives you, you start agents in btmux, drive them through
