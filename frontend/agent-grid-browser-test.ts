@@ -423,6 +423,70 @@ try {
         .allSessions.find((s: any) => s.windows.some((w: any) => w.panes.some((p: any) => p.id === pane)))
         .name as string;
     }, pane);
+  // The session menu lists one session's agents; `s` cycles all → each session → all.
+  const sessionMenu = page.getByRole('combobox', { name: 'Session' });
+  const storedSession = () => page.evaluate(() => localStorage.getItem('btmux-agent-session'));
+  const sessionIdOf = (pane: string) =>
+    page.evaluate(async (pane) => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      return useStore
+        .getState()
+        .allSessions.find((s: any) => s.windows.some((w: any) => w.panes.some((p: any) => p.id === pane))).id as string;
+    }, pane);
+  const rowsAre = (count: number) =>
+    waitForAsync(page, (count) => document.querySelectorAll('[data-agent-row]').length === count, count);
+  assert.match((await sessionMenu.textContent())!, /All sessions/);
+  const filtered = await sessionIdOf(rowIds[1]);
+  const filteredName = await sessionOf(rowIds[1]);
+  await sessionMenu.click();
+  await page.getByRole('option', { name: filteredName, exact: true }).click();
+  await rowsAre(1);
+  await tilesAre(1);
+  assert.equal(await page.locator('[data-agent-row]').getAttribute('data-agent-row'), rowIds[1]);
+  assert.equal(await storedSession(), filtered);
+  assert.equal(await page.locator('dialog[open]').count(), 1, 'choosing a session must not leave the grid');
+  // Hide all hides only the listed agents.
+  await page.getByRole('button', { name: 'Hide all', exact: true }).click();
+  await tilesAre(0);
+  // A renamed session stays chosen.
+  const rename = (name: string) =>
+    fetch(`${url}/api/sessions/${filtered}/rename`, { method: 'POST', headers, body: JSON.stringify({ name }) });
+  assert((await rename('renamed-b')).ok);
+  await waitForAsync(page, () => /renamed-b/.test(document.querySelector('[role="combobox"]')?.textContent ?? ''));
+  await rowsAre(1);
+  assert((await rename(filteredName)).ok);
+  // Cycling ends back at all sessions, with the others' tiles kept.
+  const sessionCount = await page.evaluate(async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    return useStore.getState().allSessions.length as number;
+  });
+  await page.locator('dialog[open]').focus();
+  for (let i = 0; i <= sessionCount && !/All sessions/.test((await sessionMenu.textContent())!); i++)
+    await page.keyboard.press('s');
+  await rowsAre(4);
+  assert.equal(await storedSession(), null);
+  await tilesAre(3);
+  await page.getByRole('button', { name: 'Show all', exact: true }).click();
+  await replaysShown(page, 4);
+  // A chosen session that closes falls back to all sessions.
+  const created = await fetch(`${url}/api/sessions`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ name: 'agentless' }),
+  });
+  assert(created.ok);
+  const agentless = (await created.json()).id as string;
+  await sessionMenu.click();
+  await page.getByRole('option', { name: 'agentless', exact: true }).click();
+  await rowsAre(0);
+  await page.getByText('No agents in this session', { exact: false }).first().waitFor();
+  assert((await fetch(`${url}/api/sessions/${agentless}`, { method: 'DELETE', headers })).ok);
+  await rowsAre(4);
+  await waitForAsync(page, () => /All sessions/.test(document.querySelector('[role="combobox"]')?.textContent ?? ''));
+  await replaysShown(page, 4);
+  await page.locator('dialog[open]').focus();
+  await pressAndExpect('1', rowIds[0]);
+
   const leavesFor = async (pane: string, go: () => Promise<unknown>) => {
     const session = await sessionOf(pane);
     await go();
