@@ -473,6 +473,25 @@ try {
     fetch(`${url}/api/sessions/${filtered}/rename`, { method: 'POST', headers, body: JSON.stringify({ name }) });
   assert((await rename('renamed-b')).ok);
   await waitForAsync(page, () => /renamed-b/.test(document.querySelector('[role="combobox"]')?.textContent ?? ''));
+  // A long name ellipsizes, keeping at least half the row, and the short summary stays whole.
+  const long = 'renamed-b-with-a-much-longer-name-than-the-menu-fits';
+  assert((await rename(long)).ok);
+  await waitForAsync(page, (long) => document.querySelector('[role="combobox"]')?.textContent?.includes(long), long);
+  const fit = await sessionMenu.evaluate((menu) => {
+    const name = menu.querySelector<HTMLElement>('.btm-mono')!;
+    const summary = [...menu.querySelectorAll<HTMLElement>('*')].find((el) => el.textContent === '(1 working)')!;
+    const row = name.parentElement!.parentElement!;
+    return {
+      row: row.clientWidth,
+      name: name.clientWidth,
+      cut: name.scrollWidth > name.clientWidth,
+      summary: summary.clientWidth,
+      summaryCut: summary.scrollWidth > summary.clientWidth,
+      inside: row.getBoundingClientRect().right <= menu.getBoundingClientRect().right,
+    };
+  });
+  assert(fit.cut && fit.inside && fit.name >= fit.row / 2 - 1, JSON.stringify(fit));
+  assert(fit.summary > 0 && !fit.summaryCut, JSON.stringify(fit));
   await rowsAre(1);
   assert((await rename(filteredName)).ok);
   // Cycling ends back at all sessions, with the others' tiles kept.

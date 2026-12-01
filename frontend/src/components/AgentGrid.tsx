@@ -96,12 +96,23 @@ function buildEntries(
   return entries;
 }
 
-/** Session names are identifiers, so they take the terminal font; their agents' states follow. */
+/**
+ * Session names are identifiers, so they take the terminal font; their agents' states follow.
+ * SelectorOption's inline layout never shrinks the label, so the row is our own: the name
+ * ellipsizes first, down to half the row (its width sets that floor), then the summary.
+ */
 const sessionLabel = (option: SelectorOptionData) => (
   <SelectorOption
-    layout="inline"
-    label={option.value === ALL_SESSIONS ? option.label : <Text className="btm-mono">{option.label}</Text>}
-    description={option.description}
+    label={
+      <span className="flex w-full min-w-0 items-baseline gap-2" title={`${option.label} ${option.description}`}>
+        <span className="w-1/2 shrink-[1000000] basis-[max-content]">
+          <span className={`block truncate ${option.value === ALL_SESSIONS ? '' : 'btm-mono'}`}>{option.label}</span>
+        </span>
+        <Text type="supporting" color="secondary" maxLines={1} className="min-w-0">
+          {option.description}
+        </Text>
+      </span>
+    }
   />
 );
 
