@@ -8,6 +8,12 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Changed
+
+- Language servers that leave out `textDocumentSync` no longer get document
+  notifications from the native editor, as the LSP spec says; they used to get
+  the full text. ([#219](https://github.com/btmux-dev/btmux/pull/219))
+
 ### Fixed
 
 - The native editor sends language servers only the document notifications
