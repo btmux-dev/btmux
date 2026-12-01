@@ -126,8 +126,9 @@ enum Change {
 }
 
 impl Sync {
-    /// A bare kind means open/close unless `None`, and no saves; omitted
-    /// is `None`. Changes need open/close, as they go to open documents.
+    /// A bare kind other than `None` means open/close and saves without
+    /// text, as in VS Code and Neovim; omitted is `None`. Changes need
+    /// open/close, as they go to open documents.
     fn parse(sync: &Value) -> Self {
         let change = |kind: Option<u64>| match kind {
             Some(1) => Change::Full,
@@ -136,10 +137,11 @@ impl Sync {
         };
         if let Some(kind) = sync.as_u64() {
             let change = change(Some(kind));
+            let synced = change != Change::None;
             return Sync {
-                open_close: change != Change::None,
+                open_close: synced,
                 change,
-                save: None,
+                save: synced.then_some(false),
             };
         }
         let save = match &sync["save"] {
@@ -1789,7 +1791,7 @@ mod tests {
             Sync {
                 open_close: true,
                 change: Change::Full,
-                save: None
+                save: Some(false)
             }
         );
         assert_eq!(sync(json!(0)), Sync::default());
@@ -1800,6 +1802,7 @@ mod tests {
             sync(json!({ "openClose": false, "change": 1 })),
             Sync::default()
         );
+        assert_eq!(sync(json!(2)).save, Some(false));
         // An unknown kind syncs nothing.
         assert_eq!(sync(json!(3)), Sync::default());
     }
