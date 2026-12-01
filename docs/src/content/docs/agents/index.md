@@ -157,7 +157,8 @@ and Git branch. Click a row to go to its pane. The eye button opens a live
 tile with GitHub status and reported cost. Each client remembers its tiles.
 
 To focus on one project, pick a session in the menu above the list, or press
-`s` to step through the sessions and back to **All sessions**. The list,
+`s` to step through the sessions and back to **All sessions**. The menu counts
+each session's agents by state, such as "(1 done, 2 working)". The list,
 tiles, **Show all**, and broadcasts then cover only that session's agents.
 Each client remembers its choice, and a session that closes returns it to
 all sessions. The [Usage](usage.md) tab always shows every session.

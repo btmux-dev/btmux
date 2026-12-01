@@ -438,12 +438,21 @@ try {
   assert.match((await sessionMenu.textContent())!, /All sessions/);
   const filtered = await sessionIdOf(rowIds[1]);
   const filteredName = await sessionOf(rowIds[1]);
+  // Options are named by session, then their agents' states.
+  const sessionOption = (name: string) => page.getByRole('option', { name: new RegExp(`^${name} \\(`) });
+  const agentCount = (summary: string) =>
+    [...summary.matchAll(/(\d+) (?:blocked|done|working|waiting|idle)/g)].reduce((n, [, count]) => n + +count, 0);
   await sessionMenu.click();
   // Session names are identifiers, in the terminal font; All sessions isn't.
-  assert.equal(await page.getByRole('option', { name: filteredName, exact: true }).locator('.btm-mono').count(), 1);
-  assert.equal(await page.getByRole('option', { name: 'All sessions', exact: true }).locator('.btm-mono').count(), 0);
-  await page.getByRole('option', { name: filteredName, exact: true }).click();
+  assert.equal(await sessionOption(filteredName).locator('.btm-mono').count(), 1);
+  assert.equal(await sessionOption('All sessions').locator('.btm-mono').count(), 0);
+  // Each session sums its agents' states, and All sessions every agent's.
+  assert.equal(agentCount((await sessionOption(filteredName).textContent())!), 1);
+  assert.equal(agentCount((await sessionOption('All sessions').textContent())!), 4);
+  assert.match((await sessionMenu.textContent())!, /All sessions\s*\(\d+ working\)/);
+  await sessionOption(filteredName).click();
   assert.equal(await sessionMenu.locator('.btm-mono').count(), 1);
+  assert.equal(agentCount((await sessionMenu.textContent())!), 1);
   await rowsAre(1);
   await tilesAre(1);
   assert.equal(await page.locator('[data-agent-row]').getAttribute('data-agent-row'), rowIds[1]);
@@ -505,6 +514,7 @@ try {
   await page.keyboard.press('Enter');
   await rowsAre(0);
   await focusIsDialog();
+  assert.match((await sessionMenu.textContent())!, /agentless\s*\(no agents\)/);
   await page.getByText('No agents in this session', { exact: false }).first().waitFor();
   // The footer offers only the keys that still do something.
   assert.equal(await page.getByText('go to pane', { exact: true }).count(), 0);
@@ -801,7 +811,7 @@ try {
   const eligibleRows = () => broadcast.getByRole('checkbox', { disabled: false }).count();
   const chooseSession = async (name: string) => {
     await page.getByRole('combobox', { name: 'Session' }).click();
-    await page.getByRole('option', { name, exact: true }).click();
+    await page.getByRole('option', { name: new RegExp(`^${name} \\(`) }).click();
     await waitForAsync(page, () => document.activeElement?.matches('dialog[open]') ?? false);
   };
   await openBroadcast();

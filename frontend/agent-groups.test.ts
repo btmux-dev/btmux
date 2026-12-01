@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { formatSince, groupAgents } from './src/lib/agentGroups';
+import { formatSince, groupAgents, summarizeAgents } from './src/lib/agentGroups';
 import type { AgentState } from './src/state/types';
 
 describe('groupAgents', () => {
@@ -51,5 +51,15 @@ describe('formatSince', () => {
 
   test('treats a clock behind the server as now', () => {
     expect(formatSince(200, 100)).toBe('<1m');
+  });
+});
+
+describe('summarizeAgents', () => {
+  test('counts states in urgency order, idle including unknown', () => {
+    expect(summarizeAgents(['idle', 'working', 'unknown', 'done', 'working'])).toBe('1 done, 2 working, 2 idle');
+  });
+
+  test('says when there are none', () => {
+    expect(summarizeAgents([])).toBe('no agents');
   });
 });
