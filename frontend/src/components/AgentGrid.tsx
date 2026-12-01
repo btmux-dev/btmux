@@ -23,7 +23,7 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
-import { Selector, SelectorOption } from '@astryxdesign/core/Selector';
+import { Selector, SelectorOption, type SelectorOptionData } from '@astryxdesign/core/Selector';
 import { Bot, Eye, EyeOff, RotateCcw, X } from 'lucide-react';
 import { githubKey, useStore } from '../state/store';
 import { ClientMessage } from '../protocol/messages';
@@ -32,7 +32,7 @@ import { AgentStatusBadge } from './PaneTitleBar';
 import { AGENTS } from './AgentIcon';
 import { AGENT_DOT_VARIANT } from './AgentNavItem';
 import { GithubBadge } from './GithubBadge';
-import { AGENT_GROUP_LABELS, formatSince, groupAgents } from '../lib/agentGroups';
+import { AGENT_GROUP_LABELS, formatSince, groupAgents, summarizeAgents } from '../lib/agentGroups';
 import { formatCost, formatTokens, recentUsage } from '../lib/agentUsage';
 import { MirrorPane } from './MirrorPane';
 import { KeyHint } from './KeyHint';
@@ -96,9 +96,25 @@ function buildEntries(
   return entries;
 }
 
-/** Session names are identifiers, so they take the terminal font. */
-const sessionLabel = (option: { value: string; label?: string }) =>
-  option.value === ALL_SESSIONS ? option.label : <Text className="btm-mono">{option.label}</Text>;
+/**
+ * Session names are identifiers, so they take the terminal font; their agents' states follow.
+ * SelectorOption's inline layout never shrinks the label, so the row is our own: the name
+ * ellipsizes first, down to half the row (its width sets that floor), then the summary.
+ */
+const sessionLabel = (option: SelectorOptionData) => (
+  <SelectorOption
+    label={
+      <span className="flex w-full min-w-0 items-baseline gap-2" title={`${option.label} ${option.description}`}>
+        <span className="w-1/2 shrink-[1000000] basis-[max-content]">
+          <span className={`block truncate ${option.value === ALL_SESSIONS ? '' : 'btm-mono'}`}>{option.label}</span>
+        </span>
+        <Text type="supporting" color="secondary" maxLines={1} className="min-w-0">
+          {option.description}
+        </Text>
+      </span>
+    }
+  />
+);
 
 const paneLabel = (entry: AgentPaneEntry) =>
   entry.paneTitle ||
@@ -273,6 +289,17 @@ export function AgentGrid({ send }: Props) {
     // The focused row or button may leave the list, which would drop focus out of the dialog.
     dialogRef.current?.focus();
   };
+  const sessionOptions = useMemo(() => {
+    const summary = (entries: AgentPaneEntry[]) => `(${summarizeAgents(entries.map((e) => e.agentStatus.state))})`;
+    return [
+      { value: ALL_SESSIONS, label: 'All sessions', description: summary(allEntries) },
+      ...allSessions.map((session) => ({
+        value: session.id,
+        label: session.name,
+        description: summary(allEntries.filter((entry) => entry.sessionId === session.id)),
+      })),
+    ];
+  }, [allSessions, allEntries]);
   // Everything below lists, numbers, and acts on the filtered agents only.
   const entries = useMemo(
     () => (sessionFilter ? allEntries.filter((entry) => entry.sessionId === sessionFilter) : allEntries),
@@ -610,11 +637,8 @@ export function AgentGrid({ send }: Props) {
           size="sm"
           variant="secondary"
           width="100%"
-          options={[
-            { value: ALL_SESSIONS, label: 'All sessions' },
-            ...allSessions.map((session) => ({ value: session.id, label: session.name })),
-          ]}
-          renderOption={(option) => <SelectorOption label={sessionLabel(option)} />}
+          options={sessionOptions}
+          renderOption={sessionLabel}
           renderValue={sessionLabel}
           value={sessionFilter ?? ALL_SESSIONS}
           onChange={(value) => {

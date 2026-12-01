@@ -160,7 +160,8 @@ To focus on one project, pick a session in the menu above the list, or press
 `s` to step through the sessions and back to **All sessions**. The list,
 tiles, **Show all**, and broadcasts then cover only that session's agents.
 Each client remembers its choice, and a session that closes returns it to
-all sessions. The [Usage](usage.md) tab always shows every session.
+all sessions. The menu counts each session's agents by state, such as
+"(1 done, 2 working)". The [Usage](usage.md) tab always shows every session.
 
 ![The agent view with three agents: working, blocked, and done](../../../assets/screenshots/agent-view-dark.png)
 ![The agent view with three agents: working, blocked, and done](../../../assets/screenshots/agent-view-light.png)

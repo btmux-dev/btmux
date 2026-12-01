@@ -8,6 +8,11 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Added
+
+- Agent view's session menu counts each session's agents by state, such as
+  "(1 done, 2 working)". ([#217](https://github.com/btmux-dev/btmux/pull/217))
+
 ## [0.0.227] - 2026-11-30
 
 ### Added

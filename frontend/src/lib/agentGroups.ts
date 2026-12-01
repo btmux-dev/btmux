@@ -15,6 +15,13 @@ export const AGENT_GROUP_LABELS: Record<AgentGroup, string> = {
 
 export const agentGroup = (state: AgentState): AgentGroup => (state === 'unknown' ? 'idle' : state);
 
+/** Counts per state in urgency order, e.g. "1 done, 2 working", or "no agents". */
+export function summarizeAgents(states: readonly AgentState[]): string {
+  const counts = AGENT_GROUPS.map((group) => [group, states.filter((s) => agentGroup(s) === group).length] as const);
+  const parts = counts.filter(([, n]) => n > 0).map(([group, n]) => `${n} ${group}`);
+  return parts.length ? parts.join(', ') : 'no agents';
+}
+
 /**
  * Groups in urgency order; within one, the longest in its state first, so
  * agents keep their place until their state changes. Ties keep input order.
