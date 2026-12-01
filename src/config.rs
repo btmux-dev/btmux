@@ -572,12 +572,12 @@ pub enum SessionSort {
 #[serde(rename_all = "kebab-case")]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub enum WindowSort {
-    /// Windows appear in creation order.
+    /// Windows appear in creation order (default).
+    #[default]
     Created,
     /// Most recently visited window appears first.
     Mru,
-    /// Windows sorted alphabetically by name (default).
-    #[default]
+    /// Windows sorted alphabetically by name.
     Alphabetical,
 }
 
@@ -2204,9 +2204,9 @@ pub fn generate_config_toml() -> String {
 # Sort order for the window list (status bar, choose-tree, switcher). Windows
 # are renumbered to match the displayed order, so the prefix+0-9 hotkeys and
 # next/prev-window follow what you see.
-# "created" = creation order, "mru" = most recently visited first,
-# "alphabetical" = sorted by name (default).
-# window-sort = "alphabetical"
+# "created" = creation order (default), "mru" = most recently visited first,
+# "alphabetical" = sorted by name.
+# window-sort = "created"
 
 # The editor prefix + e, prefix + [, the file browser, and Git mode open.
 # "native" = btmux's own editor (default),
@@ -3386,7 +3386,7 @@ palette:
         assert_eq!(resolved.toolbar_blur, 40.0);
         assert_eq!(resolved.toolbar_saturate, 1.0);
         assert_eq!(resolved.window_grid_count, 4);
-        assert_eq!(resolved.window_sort, WindowSort::Alphabetical);
+        assert_eq!(resolved.window_sort, WindowSort::Created);
         assert_eq!(resolved.session_sort, SessionSort::Mru);
         assert_eq!(resolved.editor, Editor::Native);
         assert_eq!(resolved.pane_switch_border.as_deref(), Some("wipe"));
@@ -3660,7 +3660,7 @@ palette:
                 show_pane_titles: Some(true),
                 keys: Some(keys),
                 session_sort: Some(SessionSort::Alphabetical),
-                window_sort: Some(WindowSort::Created),
+                window_sort: Some(WindowSort::Alphabetical),
                 editor: Some(Editor::Pane),
                 vim_mode: Some(true),
                 virtual_text: Some(true),
@@ -3691,7 +3691,7 @@ palette:
             Some("N")
         );
         assert_eq!(resolved.session_sort, SessionSort::Alphabetical);
-        assert_eq!(resolved.window_sort, WindowSort::Created);
+        assert_eq!(resolved.window_sort, WindowSort::Alphabetical);
         assert_eq!(resolved.editor, Editor::Pane);
         assert!(resolved.vim_mode);
         assert!(resolved.virtual_text);

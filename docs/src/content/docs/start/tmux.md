@@ -44,8 +44,9 @@ Rebind any of them under [`[keys]`](../configuration/keybindings.md).
 ## Behaviors that differ
 
 - **Window order.** Windows are numbered by display order, which defaults to
-  alphabetical (`window-sort`). `n`, `p` and `0`-`9` follow that order, not
-  creation order. Set `window-sort = "created"` for tmux numbering.
+  creation order, as in tmux, but without gaps: closing a window renumbers the
+  ones after it. `window-sort` can order them by name or most recent use
+  instead; `n`, `p` and `0`-`9` follow that order.
 - **Sessions are per client.** Two clients can show different sessions, while
   window and pane selection is shared by all of them. `L` goes back to that
   client's previous session.

@@ -13,6 +13,12 @@ actions, saved state, and API types can change in any release.
 - Agent view's session menu counts each session's agents by state, such as
   "(1 done, 2 working)". ([#217](https://github.com/btmux-dev/btmux/pull/217))
 
+### Changed
+
+- Windows are listed and numbered in creation order by default, as in tmux;
+  set `window-sort = "alphabetical"` for the old order.
+  ([#218](https://github.com/btmux-dev/btmux/pull/218))
+
 ## [0.0.227] - 2026-11-30
 
 ### Added
