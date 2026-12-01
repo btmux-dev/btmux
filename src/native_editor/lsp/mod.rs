@@ -127,7 +127,7 @@ enum Change {
 
 impl Sync {
     /// A bare kind means open/close unless `None`, and no saves; omitted
-    /// is `None`.
+    /// is `None`. Changes need open/close, as they go to open documents.
     fn parse(sync: &Value) -> Self {
         let change = |kind: Option<u64>| match kind {
             Some(1) => Change::Full,
@@ -135,9 +135,10 @@ impl Sync {
             _ => Change::None,
         };
         if let Some(kind) = sync.as_u64() {
+            let change = change(Some(kind));
             return Sync {
-                open_close: kind != 0,
-                change: change(Some(kind)),
+                open_close: change != Change::None,
+                change,
                 save: None,
             };
         }
@@ -146,9 +147,14 @@ impl Sync {
             Value::Object(o) => Some(o.get("includeText") == Some(&Value::Bool(true))),
             _ => None,
         };
+        let open_close = sync["openClose"] == true;
         Sync {
-            open_close: sync["openClose"] == true,
-            change: change(sync["change"].as_u64()),
+            open_close,
+            change: if open_close {
+                change(sync["change"].as_u64())
+            } else {
+                Change::None
+            },
             save,
         }
     }
@@ -1788,7 +1794,14 @@ mod tests {
         );
         assert_eq!(sync(json!(0)), Sync::default());
         assert_eq!(sync(Value::Null), Sync::default());
-        assert!(!sync(json!({ "change": 2 })).open_close);
+        // Changes go only to opened documents.
+        assert_eq!(sync(json!({ "change": 2 })), Sync::default());
+        assert_eq!(
+            sync(json!({ "openClose": false, "change": 1 })),
+            Sync::default()
+        );
+        // An unknown kind syncs nothing.
+        assert_eq!(sync(json!(3)), Sync::default());
     }
 
     #[test]
