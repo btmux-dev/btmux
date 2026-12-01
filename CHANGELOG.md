@@ -16,7 +16,8 @@ actions, saved state, and API types can change in any release.
 ### Changed
 
 - Windows are listed and numbered in creation order by default, as in tmux;
-  set `window-sort = "alphabetical"` for the old order. (PR)
+  set `window-sort = "alphabetical"` for the old order.
+  ([#218](https://github.com/btmux-dev/btmux/pull/218))
 
 ## [0.0.227] - 2026-11-30
 
