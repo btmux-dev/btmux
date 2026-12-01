@@ -89,7 +89,7 @@ enum Pending {
     /// A tab's request, by its own id.
     Tab(SocketId, Value),
     /// btmux's pull of a document's diagnostics: its buffer, at a version.
-    Pull(String, Uuid, u64),
+    Pull(String, Uuid, Option<u64>),
     /// btmux's own request, answered with the response.
     Btmux(tokio::sync::oneshot::Sender<Value>),
 }
@@ -175,6 +175,8 @@ pub(super) struct Server {
     init: Option<Value>,
     sync: Sync,
     buffers: HashSet<Uuid>,
+    /// Without changes, the buffer version last opened or saved.
+    seen: HashMap<Uuid, u64>,
     /// Tabs whose clients connected.
     sockets: HashSet<SocketId>,
     /// Tabs' `initialize` requests waiting for the server's.
@@ -598,6 +600,15 @@ impl Server {
     fn ready(&self) -> bool {
         self.state == ServerState::Ready
     }
+
+    /// The version of a buffer (now at `current`) the server has, if any.
+    fn version_of(&self, buffer: Uuid, current: u64) -> Option<u64> {
+        if self.sync.change == Change::None {
+            self.seen.get(&buffer).copied()
+        } else {
+            Some(current)
+        }
+    }
 }
 
 impl Inner {
@@ -658,6 +669,7 @@ impl Inner {
                             init: None,
                             sync: Sync::default(),
                             buffers: HashSet::new(),
+                            seen: HashMap::new(),
                             sockets: HashSet::new(),
                             waiting: Vec::new(),
                             pending: HashMap::new(),
@@ -752,14 +764,16 @@ impl Inner {
         server.handle = Some(handle);
     }
 
-    fn did_open(&self, server: u64, buffer: Uuid) {
-        let (Some(server), Some(b)) = (self.lsp.servers.get(&server), self.buffers.get(&buffer))
+    fn did_open(&mut self, server: u64, buffer: Uuid) {
+        let (Some(server), Some(b)) =
+            (self.lsp.servers.get_mut(&server), self.buffers.get(&buffer))
         else {
             return;
         };
         if !server.sync.open_close {
             return;
         }
+        server.seen.insert(buffer, b.version);
         server.send(notification(
             "textDocument/didOpen",
             json!({ "textDocument": {
@@ -795,7 +809,7 @@ impl Inner {
             return;
         };
         let params = json!({ "textDocument": { "uri": uri } });
-        let version = b.version;
+        let version = server.version_of(buffer, b.version);
         server.request(
             Pending::Pull(uri, buffer, version),
             "textDocument/diagnostic",
@@ -827,7 +841,7 @@ impl Inner {
             // The server's version if it gives one, else the last it was
             // sent: a guess, wrong for a publish computed before that,
             // which the server's next publish corrects.
-            Some(b) => version.or(Some(b.version)),
+            Some(b) => version.or(server.version_of(b.id, b.version)),
             None => None,
         };
         let entry = server.diagnostics.entry(uri.to_owned()).or_default();
@@ -894,6 +908,8 @@ impl Inner {
             // Other files' diagnostics may depend on this one: those tabs
             // follow, not every buffer renames or automation loaded.
             let others: Vec<Uuid> = match self.lsp.servers.get(&id) {
+                // It never sees the change.
+                Some(s) if s.sync.change == Change::None => continue,
                 Some(s) if s.inter_file => s
                     .buffers
                     .iter()
@@ -910,12 +926,12 @@ impl Inner {
         }
     }
 
-    pub(super) fn lsp_saved(&self, buffer: Uuid) {
+    pub(super) fn lsp_saved(&mut self, buffer: Uuid) {
         let Some(b) = self.buffers.get(&buffer) else {
             return;
         };
         for id in &b.servers {
-            let Some(server) = self.lsp.servers.get(id).filter(|s| s.ready()) else {
+            let Some(server) = self.lsp.servers.get_mut(id).filter(|s| s.ready()) else {
                 continue;
             };
             let Some(text) = server.sync.save else {
@@ -924,6 +940,10 @@ impl Inner {
             let mut params = json!({ "textDocument": { "uri": config::uri(&b.path) } });
             if text {
                 params["text"] = b.rope.to_string().into();
+            }
+            if server.seen.contains_key(&buffer) {
+                let version = if text { b.version } else { b.saved_version };
+                server.seen.insert(buffer, version);
             }
             server.send(notification("textDocument/didSave", params));
         }
@@ -936,6 +956,7 @@ impl Inner {
                 continue;
             };
             server.buffers.remove(&buffer);
+            server.seen.remove(&buffer);
             // A reopened buffer's versions start over.
             if let Some(entry) = server.diagnostics.get_mut(&config::uri(path)) {
                 entry.pushed.1 = None;
@@ -1288,7 +1309,7 @@ impl super::Hub {
                     Some(Pending::Pull(uri, buffer, version)) => {
                         // Not if the buffer closed meanwhile: a reopened one's
                         // versions start over.
-                        let version = inner.buffers.contains_key(&buffer).then_some(version);
+                        let version = version.filter(|_| inner.buffers.contains_key(&buffer));
                         let result = &message["result"];
                         if result["kind"] == "full" {
                             let items = result["items"].clone();
