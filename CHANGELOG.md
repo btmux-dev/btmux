@@ -8,6 +8,8 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+## [0.0.228] - 2026-12-01
+
 ### Added
 
 - Agent view's session menu counts each session's agents by state, such as
