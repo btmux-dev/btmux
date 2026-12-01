@@ -107,9 +107,9 @@ Every option with its default, as `btmux generate-config` prints it. Uncomment a
 # Sort order for the window list (status bar, choose-tree, switcher). Windows
 # are renumbered to match the displayed order, so the prefix+0-9 hotkeys and
 # next/prev-window follow what you see.
-# "created" = creation order, "mru" = most recently visited first,
-# "alphabetical" = sorted by name (default).
-# window-sort = "alphabetical"
+# "created" = creation order (default), "mru" = most recently visited first,
+# "alphabetical" = sorted by name.
+# window-sort = "created"
 
 # The editor prefix + e, prefix + [, the file browser, and Git mode open.
 # "native" = btmux's own editor (default),

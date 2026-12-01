@@ -32,7 +32,7 @@ export const CONFIG_DEFAULTS = {
   paneSwitchBorder: 'wipe' as string | null,
   paneSwitchBorderSpeed: 0.15,
   sessionSort: 'mru' as const,
-  windowSort: 'alphabetical' as const,
+  windowSort: 'created' as const,
   windowGridCount: 4,
   terminal: {
     cursorBlink: true,
