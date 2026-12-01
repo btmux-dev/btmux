@@ -153,6 +153,9 @@ const stopWatching = (page: Page) =>
     return state.layouts as { x: number; y: number; w: number; h: number }[][];
   });
 
+// Session menu options are named by session, then their agents' states.
+const optionName = (session: string) => new RegExp(`^${session.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\(`);
+
 /** All of a tile count's mirrors have shown their replay. */
 const replaysShown = (page: Page, count: number) =>
   waitForAsync(
@@ -439,7 +442,7 @@ try {
   const filtered = await sessionIdOf(rowIds[1]);
   const filteredName = await sessionOf(rowIds[1]);
   // Options are named by session, then their agents' states.
-  const sessionOption = (name: string) => page.getByRole('option', { name: new RegExp(`^${name} \\(`) });
+  const sessionOption = (name: string) => page.getByRole('option', { name: optionName(name) });
   const agentCount = (summary: string) =>
     [...summary.matchAll(/(\d+) (?:blocked|done|working|waiting|idle)/g)].reduce((n, [, count]) => n + +count, 0);
   await sessionMenu.click();
@@ -830,7 +833,7 @@ try {
   const eligibleRows = () => broadcast.getByRole('checkbox', { disabled: false }).count();
   const chooseSession = async (name: string) => {
     await page.getByRole('combobox', { name: 'Session' }).click();
-    await page.getByRole('option', { name: new RegExp(`^${name} \\(`) }).click();
+    await page.getByRole('option', { name: optionName(name) }).click();
     await waitForAsync(page, () => document.activeElement?.matches('dialog[open]') ?? false);
   };
   await openBroadcast();
