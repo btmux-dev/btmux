@@ -8,6 +8,8 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+## [0.0.229] - 2026-12-01
+
 ### Changed
 
 - Language servers that leave out `textDocumentSync` no longer get document
