@@ -89,7 +89,7 @@ enum Pending {
     /// A tab's request, by its own id.
     Tab(SocketId, Value),
     /// btmux's pull of a document's diagnostics: its buffer, at a version.
-    Pull(String, Uuid, u64),
+    Pull(String, Uuid, Option<u64>),
     /// btmux's own request, answered with the response.
     Btmux(tokio::sync::oneshot::Sender<Value>),
 }
@@ -108,6 +108,60 @@ enum Prompt {
 /// After a change, wait this long for more before pulling diagnostics.
 const PULL_DELAY: Duration = Duration::from_millis(250);
 
+/// The document sync notifications a server asked for (`textDocumentSync`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Sync {
+    open_close: bool,
+    change: Change,
+    /// `didSave`, and whether with the text.
+    save: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Change {
+    #[default]
+    None,
+    Full,
+    Incremental,
+}
+
+impl Sync {
+    /// A bare kind other than `None` means open/close and saves without
+    /// text, as in VS Code and Neovim; omitted is `None`. Changes need
+    /// open/close, as they go to open documents.
+    fn parse(sync: &Value) -> Self {
+        let change = |kind: Option<u64>| match kind {
+            Some(1) => Change::Full,
+            Some(2) => Change::Incremental,
+            _ => Change::None,
+        };
+        if let Some(kind) = sync.as_u64() {
+            let change = change(Some(kind));
+            let synced = change != Change::None;
+            return Sync {
+                open_close: synced,
+                change,
+                save: synced.then_some(false),
+            };
+        }
+        let save = match &sync["save"] {
+            Value::Bool(true) => Some(false),
+            Value::Object(o) => Some(o.get("includeText") == Some(&Value::Bool(true))),
+            _ => None,
+        };
+        let open_close = sync["openClose"] == true;
+        Sync {
+            open_close,
+            change: if open_close {
+                change(sync["change"].as_u64())
+            } else {
+                Change::None
+            },
+            save,
+        }
+    }
+}
+
 pub(super) struct Server {
     id: u64,
     name: String,
@@ -119,9 +173,10 @@ pub(super) struct Server {
     message: Option<String>,
     /// The `initialize` result, given to each tab's client.
     init: Option<Value>,
-    full_sync: bool,
-    save_text: bool,
+    sync: Sync,
     buffers: HashSet<Uuid>,
+    /// Without changes, the buffer version last opened or saved.
+    seen: HashMap<Uuid, u64>,
     /// Tabs whose clients connected.
     sockets: HashSet<SocketId>,
     /// Tabs' `initialize` requests waiting for the server's.
@@ -545,6 +600,15 @@ impl Server {
     fn ready(&self) -> bool {
         self.state == ServerState::Ready
     }
+
+    /// The version of a buffer (now at `current`) the server has, if any.
+    fn version_of(&self, buffer: Uuid, current: u64) -> Option<u64> {
+        if self.sync.change == Change::None {
+            self.seen.get(&buffer).copied()
+        } else {
+            Some(current)
+        }
+    }
 }
 
 impl Inner {
@@ -603,9 +667,9 @@ impl Inner {
                             state: ServerState::Starting,
                             message: None,
                             init: None,
-                            full_sync: false,
-                            save_text: false,
+                            sync: Sync::default(),
                             buffers: HashSet::new(),
+                            seen: HashMap::new(),
                             sockets: HashSet::new(),
                             waiting: Vec::new(),
                             pending: HashMap::new(),
@@ -700,11 +764,16 @@ impl Inner {
         server.handle = Some(handle);
     }
 
-    fn did_open(&self, server: u64, buffer: Uuid) {
-        let (Some(server), Some(b)) = (self.lsp.servers.get(&server), self.buffers.get(&buffer))
+    fn did_open(&mut self, server: u64, buffer: Uuid) {
+        let (Some(server), Some(b)) =
+            (self.lsp.servers.get_mut(&server), self.buffers.get(&buffer))
         else {
             return;
         };
+        if !server.sync.open_close {
+            return;
+        }
+        server.seen.insert(buffer, b.version);
         server.send(notification(
             "textDocument/didOpen",
             json!({ "textDocument": {
@@ -740,7 +809,7 @@ impl Inner {
             return;
         };
         let params = json!({ "textDocument": { "uri": uri } });
-        let version = b.version;
+        let version = server.version_of(buffer, b.version);
         server.request(
             Pending::Pull(uri, buffer, version),
             "textDocument/diagnostic",
@@ -772,7 +841,7 @@ impl Inner {
             // The server's version if it gives one, else the last it was
             // sent: a guess, wrong for a publish computed before that,
             // which the server's next publish corrects.
-            Some(b) => version.or(Some(b.version)),
+            Some(b) => version.or(server.version_of(b.id, b.version)),
             None => None,
         };
         let entry = server.diagnostics.entry(uri.to_owned()).or_default();
@@ -806,7 +875,10 @@ impl Inner {
             let Some(server) = self.lsp.servers.get(id).filter(|s| s.ready()) else {
                 continue;
             };
-            if server.full_sync {
+            if server.sync.change == Change::None {
+                continue;
+            }
+            if server.sync.change == Change::Full {
                 let text = full.get_or_insert_with(|| b.rope.to_string());
                 server.send(notification(
                     "textDocument/didChange",
@@ -836,6 +908,8 @@ impl Inner {
             // Other files' diagnostics may depend on this one: those tabs
             // follow, not every buffer renames or automation loaded.
             let others: Vec<Uuid> = match self.lsp.servers.get(&id) {
+                // It never sees the change.
+                Some(s) if s.sync.change == Change::None => continue,
                 Some(s) if s.inter_file => s
                     .buffers
                     .iter()
@@ -852,17 +926,24 @@ impl Inner {
         }
     }
 
-    pub(super) fn lsp_saved(&self, buffer: Uuid) {
+    pub(super) fn lsp_saved(&mut self, buffer: Uuid) {
         let Some(b) = self.buffers.get(&buffer) else {
             return;
         };
         for id in &b.servers {
-            let Some(server) = self.lsp.servers.get(id).filter(|s| s.ready()) else {
+            let Some(server) = self.lsp.servers.get_mut(id).filter(|s| s.ready()) else {
+                continue;
+            };
+            let Some(text) = server.sync.save else {
                 continue;
             };
             let mut params = json!({ "textDocument": { "uri": config::uri(&b.path) } });
-            if server.save_text {
+            if text {
                 params["text"] = b.rope.to_string().into();
+            }
+            if server.seen.contains_key(&buffer) {
+                let version = if text { b.version } else { b.saved_version };
+                server.seen.insert(buffer, version);
             }
             server.send(notification("textDocument/didSave", params));
         }
@@ -875,12 +956,13 @@ impl Inner {
                 continue;
             };
             server.buffers.remove(&buffer);
+            server.seen.remove(&buffer);
             // A reopened buffer's versions start over.
             if let Some(entry) = server.diagnostics.get_mut(&config::uri(path)) {
                 entry.pushed.1 = None;
                 entry.pulled.1 = None;
             }
-            if server.ready() {
+            if server.ready() && server.sync.open_close {
                 server.send(notification(
                     "textDocument/didClose",
                     json!({ "textDocument": { "uri": config::uri(path) } }),
@@ -1227,7 +1309,7 @@ impl super::Hub {
                     Some(Pending::Pull(uri, buffer, version)) => {
                         // Not if the buffer closed meanwhile: a reopened one's
                         // versions start over.
-                        let version = inner.buffers.contains_key(&buffer).then_some(version);
+                        let version = version.filter(|_| inner.buffers.contains_key(&buffer));
                         let result = &message["result"];
                         if result["kind"] == "full" {
                             let items = result["items"].clone();
@@ -1421,13 +1503,7 @@ impl Inner {
             return;
         }
         let result = message["result"].clone();
-        let sync = &result["capabilities"]["textDocumentSync"];
-        let kind = sync
-            .as_u64()
-            .or_else(|| sync["change"].as_u64())
-            .unwrap_or(1);
-        server.full_sync = kind == 1;
-        server.save_text = sync["save"]["includeText"].as_bool().unwrap_or(false);
+        server.sync = Sync::parse(&result["capabilities"]["textDocumentSync"]);
         let provider = &result["capabilities"]["diagnosticProvider"];
         server.pull = !provider.is_null();
         server.inter_file = provider["interFileDependencies"] == true;
@@ -1703,6 +1779,53 @@ mod tests {
         let params = d.params("file:///x");
         assert_eq!(params["diagnostics"].as_array().unwrap().len(), 3);
         assert_eq!(params["versions"], json!([3, 3, null]));
+    }
+
+    #[test]
+    fn sync_follows_capabilities() {
+        let sync = |v: Value| Sync::parse(&v);
+        // nil: no `save`, so no `didSave`.
+        assert_eq!(
+            sync(json!({ "openClose": true, "change": 2 })),
+            Sync {
+                open_close: true,
+                change: Change::Incremental,
+                save: None
+            }
+        );
+        assert_eq!(
+            sync(json!({ "openClose": true, "change": 1, "save": true })),
+            Sync {
+                open_close: true,
+                change: Change::Full,
+                save: Some(false)
+            }
+        );
+        assert_eq!(
+            sync(json!({ "save": { "includeText": true } })).save,
+            Some(true)
+        );
+        assert_eq!(sync(json!({ "save": {} })).save, Some(false));
+        assert_eq!(sync(json!({ "save": false })).save, None);
+        assert_eq!(
+            sync(json!(1)),
+            Sync {
+                open_close: true,
+                change: Change::Full,
+                save: Some(false)
+            }
+        );
+        assert_eq!(sync(json!(0)), Sync::default());
+        assert_eq!(sync(Value::Null), Sync::default());
+        // Changes go only to opened documents.
+        assert_eq!(sync(json!({ "change": 2 })), Sync::default());
+        assert_eq!(
+            sync(json!({ "openClose": false, "change": 1 })),
+            Sync::default()
+        );
+        assert_eq!(sync(json!(2)).save, Some(false));
+        // An unknown kind syncs nothing.
+        assert_eq!(sync(json!(3)), Sync::default());
     }
 
     #[test]
