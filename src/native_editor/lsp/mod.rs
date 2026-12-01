@@ -108,6 +108,52 @@ enum Prompt {
 /// After a change, wait this long for more before pulling diagnostics.
 const PULL_DELAY: Duration = Duration::from_millis(250);
 
+/// The document sync notifications a server asked for (`textDocumentSync`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Sync {
+    open_close: bool,
+    change: Change,
+    /// `didSave`, and whether with the text.
+    save: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Change {
+    #[default]
+    None,
+    Full,
+    Incremental,
+}
+
+impl Sync {
+    /// A bare kind means open/close unless `None`, and no saves; omitted
+    /// is `None`.
+    fn parse(sync: &Value) -> Self {
+        let change = |kind: Option<u64>| match kind {
+            Some(1) => Change::Full,
+            Some(2) => Change::Incremental,
+            _ => Change::None,
+        };
+        if let Some(kind) = sync.as_u64() {
+            return Sync {
+                open_close: kind != 0,
+                change: change(Some(kind)),
+                save: None,
+            };
+        }
+        let save = match &sync["save"] {
+            Value::Bool(true) => Some(false),
+            Value::Object(o) => Some(o.get("includeText") == Some(&Value::Bool(true))),
+            _ => None,
+        };
+        Sync {
+            open_close: sync["openClose"] == true,
+            change: change(sync["change"].as_u64()),
+            save,
+        }
+    }
+}
+
 pub(super) struct Server {
     id: u64,
     name: String,
@@ -119,8 +165,7 @@ pub(super) struct Server {
     message: Option<String>,
     /// The `initialize` result, given to each tab's client.
     init: Option<Value>,
-    full_sync: bool,
-    save_text: bool,
+    sync: Sync,
     buffers: HashSet<Uuid>,
     /// Tabs whose clients connected.
     sockets: HashSet<SocketId>,
@@ -603,8 +648,7 @@ impl Inner {
                             state: ServerState::Starting,
                             message: None,
                             init: None,
-                            full_sync: false,
-                            save_text: false,
+                            sync: Sync::default(),
                             buffers: HashSet::new(),
                             sockets: HashSet::new(),
                             waiting: Vec::new(),
@@ -705,6 +749,9 @@ impl Inner {
         else {
             return;
         };
+        if !server.sync.open_close {
+            return;
+        }
         server.send(notification(
             "textDocument/didOpen",
             json!({ "textDocument": {
@@ -806,7 +853,10 @@ impl Inner {
             let Some(server) = self.lsp.servers.get(id).filter(|s| s.ready()) else {
                 continue;
             };
-            if server.full_sync {
+            if server.sync.change == Change::None {
+                continue;
+            }
+            if server.sync.change == Change::Full {
                 let text = full.get_or_insert_with(|| b.rope.to_string());
                 server.send(notification(
                     "textDocument/didChange",
@@ -860,8 +910,11 @@ impl Inner {
             let Some(server) = self.lsp.servers.get(id).filter(|s| s.ready()) else {
                 continue;
             };
+            let Some(text) = server.sync.save else {
+                continue;
+            };
             let mut params = json!({ "textDocument": { "uri": config::uri(&b.path) } });
-            if server.save_text {
+            if text {
                 params["text"] = b.rope.to_string().into();
             }
             server.send(notification("textDocument/didSave", params));
@@ -880,7 +933,7 @@ impl Inner {
                 entry.pushed.1 = None;
                 entry.pulled.1 = None;
             }
-            if server.ready() {
+            if server.ready() && server.sync.open_close {
                 server.send(notification(
                     "textDocument/didClose",
                     json!({ "textDocument": { "uri": config::uri(path) } }),
@@ -1421,13 +1474,7 @@ impl Inner {
             return;
         }
         let result = message["result"].clone();
-        let sync = &result["capabilities"]["textDocumentSync"];
-        let kind = sync
-            .as_u64()
-            .or_else(|| sync["change"].as_u64())
-            .unwrap_or(1);
-        server.full_sync = kind == 1;
-        server.save_text = sync["save"]["includeText"].as_bool().unwrap_or(false);
+        server.sync = Sync::parse(&result["capabilities"]["textDocumentSync"]);
         let provider = &result["capabilities"]["diagnosticProvider"];
         server.pull = !provider.is_null();
         server.inter_file = provider["interFileDependencies"] == true;
@@ -1703,6 +1750,45 @@ mod tests {
         let params = d.params("file:///x");
         assert_eq!(params["diagnostics"].as_array().unwrap().len(), 3);
         assert_eq!(params["versions"], json!([3, 3, null]));
+    }
+
+    #[test]
+    fn sync_follows_capabilities() {
+        let sync = |v: Value| Sync::parse(&v);
+        // nil: no `save`, so no `didSave`.
+        assert_eq!(
+            sync(json!({ "openClose": true, "change": 2 })),
+            Sync {
+                open_close: true,
+                change: Change::Incremental,
+                save: None
+            }
+        );
+        assert_eq!(
+            sync(json!({ "openClose": true, "change": 1, "save": true })),
+            Sync {
+                open_close: true,
+                change: Change::Full,
+                save: Some(false)
+            }
+        );
+        assert_eq!(
+            sync(json!({ "save": { "includeText": true } })).save,
+            Some(true)
+        );
+        assert_eq!(sync(json!({ "save": {} })).save, Some(false));
+        assert_eq!(sync(json!({ "save": false })).save, None);
+        assert_eq!(
+            sync(json!(1)),
+            Sync {
+                open_close: true,
+                change: Change::Full,
+                save: None
+            }
+        );
+        assert_eq!(sync(json!(0)), Sync::default());
+        assert_eq!(sync(Value::Null), Sync::default());
+        assert!(!sync(json!({ "change": 2 })).open_close);
     }
 
     #[test]

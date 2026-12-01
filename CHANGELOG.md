@@ -8,6 +8,11 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Fixed
+
+- The native editor sends language servers only the document notifications
+  they ask for, so nil no longer crashes on save notifications.
+
 ## [0.0.228] - 2026-12-01
 
 ### Added
