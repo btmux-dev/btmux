@@ -12,6 +12,7 @@ actions, saved state, and API types can change in any release.
 
 - The native editor sends language servers only the document notifications
   they ask for, so nil no longer crashes on save notifications.
+  ([#219](https://github.com/btmux-dev/btmux/pull/219))
 
 ## [0.0.228] - 2026-12-01
 
