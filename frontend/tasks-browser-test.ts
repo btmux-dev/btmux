@@ -31,8 +31,10 @@ git('add', '.');
 git('commit', '-qm', 'Initial');
 // The first reviewer waits, as if for the user's answer.
 writeFileSync(path.join(agents, 'ask'), '');
+// The second stops without reporting, so btmux reminds it to decide.
+writeFileSync(path.join(agents, 'stall'), '');
 
-type Task = { id: number; phase: string; attention: { reason: string } | null; worktree: string | null };
+type Task = { id: number; phase: string; attention: { reason: string } | null; worktree: string | null; steps: { reminded: boolean }[] };
 const tasks = (page: Page) =>
   page.evaluate(async () => {
     const { useStore } = await import('/src/state/store.tsx' as string);
@@ -115,6 +117,12 @@ try {
     await field.getByText(value).waitFor();
     assert(await field.isDisabled(), `${name} is the implementer's`);
   }
+  // The implementer asks by default, and reviewers don't.
+  const asks = form.getByRole('combobox', { name: "Implementer's questions" });
+  await asks.getByText('Ask me').waitFor();
+  await form.getByRole('combobox', { name: "Reviewers' questions" }).getByText("Don't ask me").waitFor();
+  await asks.click();
+  await page.getByRole('option', { name: 'Decide itself' }).click();
   // Escape closes a pinned info tip, not the dialog under it.
   const tip = page.getByRole('tooltip');
   await form.getByRole('button', { name: 'About review stages' }).click();
@@ -175,7 +183,13 @@ try {
     await detail.getByText(step, { exact: true }).waitFor();
   }
   await detail.getByText('1. hello.txt:1 greets nobody; say hello to the world.').waitFor();
+  await detail.getByText('Decided and noted it.').waitFor();
   assert.equal((await tasks(page))[0].attention, null);
+  assert.deepEqual(
+    (await tasks(page))[0].steps.map((step) => step.reminded),
+    [false, false, false, true, false],
+    'only the reviewer that stopped was reminded',
+  );
   assert.equal(await page.getByText(/without reporting|isn't running/).count(), 0, 'only the question needed the user');
 
   // Each step's work is on the branch: the agents' commits, and btmux's for what was left.
@@ -198,6 +212,10 @@ try {
   assert.equal(claude.length, 1, 'the implementer fixes the findings and reviews in its own session');
   assert.equal(codex.length, 2, 'a reviewer per stage, but for the implementer’s own');
   assert.deepEqual(claude[0].slice(1, 8), ['--permission-mode', 'auto', '--model', 'fake-opus', '--effort', 'max', '--']);
+  // Each is told what to do with questions, and reviewers what the implementer reported.
+  assert.match(claude[0].join('\n'), /decide it yourself/);
+  assert(codex.some((args) => /put them in your findings/.test(args.join('\n'))));
+  for (const args of codex) assert.match(args.join('\n'), /<summary>\nAdds hello\.txt\.\n<\/summary>/);
   // As with `btmux codex`, telemetry's exporter comes first.
   assert.equal(codex[0][1], '-c');
   assert.match(codex[0][2], /^otel\.exporter=.*\/telemetry\/v1\/logs/);

@@ -4,7 +4,8 @@
 # saves its arguments in $BTMUX_FAKE_AGENTS, does what the prompt asks, reports
 # with `btmux task report`, and then, as an interactive agent, takes pasted
 # prompts. A reviewer waits while $BTMUX_FAKE_AGENTS/ask exists, as if for the
-# user's answer. Asked to fix failed checks, it adds ci-fixed.txt, which the
+# user's answer. One that fixes stops without reporting, until reminded, if
+# $BTMUX_FAKE_AGENTS/stall exists. Asked to fix failed checks, it adds ci-fixed.txt, which the
 # fake `gh` passes, unless $BTMUX_FAKE_AGENTS/flaky exists.
 # Status comes from hooks, as for real agents.
 set -euo pipefail
@@ -54,6 +55,9 @@ hook() {
 turn() {
   hook UserPromptSubmit
   case "$1" in
+  *"is waiting for you to finish this step"*)
+    report done "Decided and noted it."
+    ;;
   *"Checks failed on pull request"*)
     if [ -e "$dir/flaky" ]; then
       report done "The failure is flaky."
@@ -94,7 +98,12 @@ turn() {
   *reviewer*)
     echo "Reviewed." >>hello.txt
     # Left uncommitted: btmux commits it.
-    report done "Reviewed and noted it."
+    if [ -e "$dir/stall" ]; then
+      rm "$dir/stall"
+      echo "Is this fine?"
+    else
+      report done "Reviewed and noted it."
+    fi
     ;;
   esac
   hook Stop

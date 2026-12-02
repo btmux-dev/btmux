@@ -29,6 +29,7 @@ Choose **New task** and fill in:
 | Base branch   | Where the work starts and the pull request goes; by default the remote's default branch       |
 | Implementer   | Claude Code, Codex, or Antigravity CLI, with a model and effort, or their defaults            |
 | Review stages | Up to 8 reviews, each by an agent or the implementer itself, and who fixes what it finds      |
+| Questions     | Whether the implementer, and the reviewers, ask you or decide themselves                      |
 | Merging       | By you, or automatically once checks pass                                                     |
 
 The model menu lists the models the agent's CLI offers, and the effort menu
@@ -88,6 +89,28 @@ Without one, a task stops at **Ready** with its work on the branch, and
 **Clean up** removes the worktree and window but keeps the branch. btmux names
 the repository from `origin`'s URL in every `gh` command, so `gh`'s default
 repository and `GH_REPO` don't change which pull request a task acts on.
+
+## Questions
+
+Two settings say what agents do when something is unclear:
+
+| Setting                 | Choices                                                              |
+| ----------------------- | -------------------------------------------------------------------- |
+| Implementer's questions | **Ask me** (default), or **Decide itself**                           |
+| Reviewers' questions    | **Ask me**, or **Don't ask me** (default), for all review stages     |
+
+An implementer that decides itself lists its decisions in its summary, which
+becomes the pull request's description. Its setting also covers its fixes and
+reviews of its own work. Reviewers told not to ask put questions in their
+findings when the implementer fixes them, for it to settle, and otherwise
+decide themselves and say so in their report. Reviewers also get the
+implementer's summary.
+
+An agent told not to ask that stops without reporting is reminded once to
+decide and report. If it stops again, the task waits for you. Permission
+prompts and other dialogs always come to you.
+
+## Reporting
 
 Each agent ends its step by running `btmux task report`, which is how btmux
 knows the step is done; agents are told how in their prompt.

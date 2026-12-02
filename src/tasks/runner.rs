@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use super::{
     git, now, prompts, Attention, AttentionReason, ChecksStatus, Fixer, MergeMode, Phase, PrStatus,
-    ReportKind, Step, StepKind, Task, TaskId, TaskPr,
+    Questions, ReportKind, Step, StepKind, Task, TaskId, TaskPr,
 };
 use crate::session::{AgentState, NotificationLevel};
 use crate::ws::control::{broadcast_state, ServerMessage};
@@ -99,6 +99,7 @@ pub(super) async fn resume_interrupted(state: &AppState) {
                 step.launched = false;
                 step.started_at = now();
                 step.restarted = true;
+                step.reminded = false;
             }
         });
     }
@@ -241,9 +242,65 @@ resolved, or choose Clean up to discard the worktree's changes."
             self.watches.remove(&(task.id, index));
             return finish(state, task, index).await;
         }
-        let need = self.observe(state, task, index).await;
+        let mut need = self.observe(state, task, index).await;
+        let asks = matches!(need, Some((AttentionReason::Question, ..)));
+        if asks
+            && !step.reminded
+            && task.questions(step) == Questions::Decide
+            && !self.remind(state, task, index).await
+        {
+            need = None;
+        }
         attend(state, task, need).await;
         Ok(())
+    }
+
+    /// Reminds an agent that stopped without reporting, though told to decide
+    /// itself, to do so: once, after a while, as the user may have stopped it.
+    /// Returns whether the user is needed after all.
+    async fn remind(&mut self, state: &AppState, task: &Task, index: usize) -> bool {
+        let Some(watch) = self.watches.get_mut(&(task.id, index)) else {
+            return true;
+        };
+        if watch
+            .settled_since
+            .is_none_or(|since| since.elapsed() < SETTLE_GRACE)
+        {
+            return false;
+        }
+        let step = &task.steps[index];
+        let Some(pane) = step.pane_id else {
+            return true;
+        };
+        let current = state.read().await.tasks.update(task.id, |task| {
+            let running = task.phase == Phase::Running && task.steps.len() == index + 1;
+            let step = task.steps.get_mut(index)?;
+            let current = running && step.pane_id == Some(pane) && step.report.is_none();
+            step.reminded |= current;
+            current.then_some(())
+        });
+        if current.flatten().is_none() {
+            return false;
+        }
+        // Its next turn counts, not the one it ended.
+        watch.seen_working = false;
+        watch.settled_since = None;
+        let prompt = prompts::nudge(task, step);
+        match crate::automation::send_prompt(
+            state,
+            pane,
+            &prompt,
+            false,
+            crate::automation::DEFAULT_WAIT,
+        )
+        .await
+        {
+            Ok(_) => false,
+            Err(error) => {
+                tracing::warn!("task #{}: can't remind its agent: {error}", task.id);
+                true
+            }
+        }
     }
 
     /// Whether the step's agent waits for the user, and why.
@@ -1264,6 +1321,8 @@ mod tests {
                 })
                 .collect(),
             merge: MergeMode::Manual,
+            implementer_questions: Questions::Ask,
+            reviewer_questions: Questions::Ask,
             created_at: 0,
             finished_at: None,
             phase: Phase::Running,

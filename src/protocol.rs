@@ -119,6 +119,7 @@ fn generated_protocol_is_current() {
         crate::tasks::Fixer::decl(&config),
         crate::tasks::ReviewStage::decl(&config),
         crate::tasks::MergeMode::decl(&config),
+        crate::tasks::Questions::decl(&config),
         crate::tasks::TaskSpec::decl(&config),
         crate::tasks::Phase::decl(&config),
         crate::tasks::StepKind::decl(&config),

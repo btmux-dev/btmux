@@ -279,7 +279,9 @@ from `prompts.rs`) from `GET /api/panes/{id}/task-agent` and execs through
 `agent_launch`; agy gets session-only trust in a worktree of a repository it
 trusts (`trust.rs`), as Claude Code and Codex carry trust to worktrees
 themselves. Agents end a step with `btmux task report` (`POST
-.../task-report`, a guest route); agent states without a report become
+.../task-report`, a guest route); `implementer_questions` and
+`reviewer_questions` pick what prompts say about questions (`prompts::questions`),
+and with `Decide` an agent that stops without a report is reminded once (`remind`); agent states without a report become
 attention (question, blocked, exited), which notifies. After each step btmux
 commits leftovers and pushes; after the implementation it opens a draft PR
 with `gh` (`git.rs`, GitHub `origin` only), marks it ready after the last

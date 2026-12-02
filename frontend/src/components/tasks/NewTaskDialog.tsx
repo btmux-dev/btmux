@@ -11,7 +11,7 @@ import { Banner } from '@astryxdesign/core/Banner';
 import { InfoTip } from '@astryxdesign/core/InfoTip';
 import { layerTakesEscape } from '../../lib/layerEscape';
 import { Plus, X } from 'lucide-react';
-import type { AgentCli, AgentModels, AgentSpec, Fixer, MergeMode, TaskSpec } from '../../generated/protocol';
+import type { AgentCli, AgentModels, AgentSpec, Fixer, MergeMode, Questions, TaskSpec } from '../../generated/protocol';
 import type { ClientMessage } from '../../protocol/messages';
 import { useStore } from '../../state/store';
 import { AGENT_CLIS, EFFORTS, defaultAgent, emptySpec } from '../../lib/tasks';
@@ -22,7 +22,7 @@ interface Props {
   request: (msg: ClientMessage) => Promise<string | null>;
 }
 
-// The last submitted agents, stages, merge mode, and repository, per browser.
+// The last submitted agents, stages, questions, merge mode, and repository, per browser.
 const DEFAULTS_KEY = 'btmux-task-defaults';
 const MAX_STAGES = 8;
 const DEFAULT_EFFORT = '';
@@ -54,6 +54,8 @@ function loadDefaults(): TaskSpec {
         implementer: saved.implementer ?? spec.implementer,
         stages: Array.isArray(saved.stages) ? saved.stages : spec.stages,
         merge: saved.merge === 'auto' ? 'auto' : 'manual',
+        implementer_questions: saved.implementer_questions ?? spec.implementer_questions,
+        reviewer_questions: saved.reviewer_questions ?? spec.reviewer_questions,
       };
     }
   } catch {
@@ -64,8 +66,11 @@ function loadDefaults(): TaskSpec {
 
 function saveDefaults(spec: TaskSpec) {
   try {
-    const { repo, implementer, stages, merge } = spec;
-    localStorage.setItem(DEFAULTS_KEY, JSON.stringify({ repo, implementer, stages, merge }));
+    const { repo, implementer, stages, merge, implementer_questions, reviewer_questions } = spec;
+    localStorage.setItem(
+      DEFAULTS_KEY,
+      JSON.stringify({ repo, implementer, stages, merge, implementer_questions, reviewer_questions }),
+    );
   } catch {
     // Storage full or disabled; nothing to keep.
   }
@@ -311,12 +316,25 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
                     content="Writes and commits the change in the task's worktree and names its branch. Its summary becomes the pull request's description."
                   />
                 </HStack>
-                <AgentFields
-                  label="Implementer"
-                  agent={spec.implementer}
-                  models={models[spec.implementer.cli]}
-                  onChange={(implementer) => update({ implementer })}
-                />
+                <HStack gap={2} vAlign="end" wrap="wrap">
+                  <AgentFields
+                    label="Implementer"
+                    agent={spec.implementer}
+                    models={models[spec.implementer.cli]}
+                    onChange={(implementer) => update({ implementer })}
+                  />
+                  <Selector
+                    label="Implementer's questions"
+                    labelTooltip="Decide itself: it settles what's unclear, lists its decisions in the pull request's description, and asks only when it can't go on without you. Permission prompts still come to you."
+                    width={190}
+                    options={[
+                      { value: 'ask', label: 'Ask me' },
+                      { value: 'decide', label: 'Decide itself' },
+                    ]}
+                    value={spec.implementer_questions}
+                    onChange={(value) => update({ implementer_questions: value as Questions })}
+                  />
+                </HStack>
               </VStack>
               <VStack gap={2}>
                 <HStack gap={2} vAlign="center" hAlign="between">
@@ -385,6 +403,19 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
                   </HStack>
                 ))}
               </VStack>
+              {spec.stages.some((stage) => stage.reviewer) && (
+                <Selector
+                  label="Reviewers' questions"
+                  labelTooltip="Don't ask me: reviewers whose findings the implementer fixes put questions in their findings, for it to settle; the others decide themselves. The implementer reviewing its own work follows its own setting."
+                  width={320}
+                  options={[
+                    { value: 'ask', label: 'Ask me' },
+                    { value: 'decide', label: "Don't ask me" },
+                  ]}
+                  value={spec.reviewer_questions}
+                  onChange={(value) => update({ reviewer_questions: value as Questions })}
+                />
+              )}
               <Selector
                 label="Merging"
                 labelTooltip="Merging uses [tasks] merge-method, squash by default. Afterward btmux removes the worktree, its window, and the branch."

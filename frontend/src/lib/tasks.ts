@@ -147,5 +147,7 @@ export function emptySpec(): TaskSpec {
     implementer: defaultAgent(),
     stages: [{ reviewer: defaultAgent('codex'), fixer: 'reviewer' }],
     merge: 'manual',
+    implementer_questions: 'ask',
+    reviewer_questions: 'decide',
   };
 }

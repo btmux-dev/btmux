@@ -16,6 +16,8 @@ function task(id: number, change: Partial<Task> = {}): Task {
     implementer: spec.implementer,
     stages: spec.stages,
     merge: 'manual',
+    implementer_questions: spec.implementer_questions,
+    reviewer_questions: spec.reviewer_questions,
     created_at: 0,
     finished_at: null,
     phase: 'running',

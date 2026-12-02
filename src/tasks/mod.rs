@@ -93,6 +93,19 @@ pub enum MergeMode {
     Auto,
 }
 
+/// What agents do with questions.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub enum Questions {
+    /// Ask the user.
+    #[default]
+    Ask,
+    /// Decide and say so in the report; a reviewer whose findings the
+    /// implementer fixes passes them on as findings.
+    Decide,
+}
+
 /// A task as the user submits it.
 #[derive(Deserialize, Clone, Debug)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -109,6 +122,10 @@ pub struct TaskSpec {
     pub stages: Vec<ReviewStage>,
     #[serde(default)]
     pub merge: MergeMode,
+    #[serde(default)]
+    pub implementer_questions: Questions,
+    #[serde(default)]
+    pub reviewer_questions: Questions,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -203,6 +220,9 @@ pub struct Step {
     /// An earlier agent started the step and was stopped.
     #[serde(default)]
     pub restarted: bool,
+    /// btmux reminded the agent to decide and report.
+    #[serde(default)]
+    pub reminded: bool,
 }
 
 impl Step {
@@ -219,6 +239,7 @@ impl Step {
             reported_at: None,
             head: None,
             restarted: false,
+            reminded: false,
         }
     }
 }
@@ -325,6 +346,10 @@ pub struct Task {
     pub implementer: AgentSpec,
     pub stages: Vec<ReviewStage>,
     pub merge: MergeMode,
+    #[serde(default)]
+    pub implementer_questions: Questions,
+    #[serde(default)]
+    pub reviewer_questions: Questions,
     #[cfg_attr(test, ts(type = "number"))]
     pub created_at: u64,
     #[cfg_attr(test, ts(type = "number | null"))]
@@ -372,6 +397,15 @@ impl Task {
             return None;
         }
         self.steps.last_mut()
+    }
+
+    /// What `step`'s agent does with questions.
+    fn questions(&self, step: &Step) -> Questions {
+        if step.kind.by_implementer() {
+            self.implementer_questions
+        } else {
+            self.reviewer_questions
+        }
     }
 
     /// Panes running this task's agents.
@@ -648,6 +682,8 @@ pub fn create(
         implementer,
         stages,
         merge: spec.merge,
+        implementer_questions: spec.implementer_questions,
+        reviewer_questions: spec.reviewer_questions,
         created_at: now(),
         finished_at: None,
         phase: Phase::Setup,
@@ -746,6 +782,7 @@ pub async fn act(state: &AppState, id: TaskId, action: TaskAction) -> Result<(),
                     step.reported_at = None;
                     step.started_at = now();
                     step.restarted = true;
+                    step.reminded = false;
                 }
                 task.attention = None;
             });
@@ -944,6 +981,8 @@ mod tests {
                 fixer: Fixer::Implementer,
             }],
             merge: MergeMode::Manual,
+            implementer_questions: Questions::Ask,
+            reviewer_questions: Questions::Ask,
         }
     }
 
