@@ -27,6 +27,9 @@ const DEFAULTS_KEY = 'btmux-task-defaults';
 const MAX_STAGES = 8;
 const DEFAULT_EFFORT = '';
 const DEFAULT_MODEL = '';
+// The reviewer choice for the implementer itself.
+const IMPLEMENTER = 'implementer';
+const AS_IMPLEMENTER = "The implementer's";
 // Longer menus get a search field.
 const SEARCH_FROM = 9;
 
@@ -71,14 +74,20 @@ function saveDefaults(spec: TaskSpec) {
 function AgentFields({
   label,
   agent,
+  isImplementer,
   models,
   onChange,
+  onImplementer,
 }: {
   label: string;
   agent: AgentSpec;
+  /** A reviewer that is the implementer, whose model and effort are fixed. */
+  isImplementer?: boolean;
   /** Undefined while loading. */
   models: AgentModels | undefined;
   onChange: (a: AgentSpec) => void;
+  /** Offers the implementer as a reviewer. */
+  onImplementer?: () => void;
 }) {
   const list = models?.models ?? [];
   const modelOf = (id: string | null) => (id ? list.find((m) => m.id === id) : (models?.default ?? undefined));
@@ -96,18 +105,27 @@ function AgentFields({
       <Selector
         label={`${label} agent`}
         width={180}
-        options={AGENT_CLIS.map(({ value, label }) => ({ value, label }))}
-        value={agent.cli}
+        options={[
+          ...AGENT_CLIS.map(({ value, label }) => ({ value: value as string, label })),
+          ...(onImplementer ? [{ value: IMPLEMENTER, label: 'Implementer' }] : []),
+        ]}
+        value={isImplementer ? IMPLEMENTER : agent.cli}
         onChange={(value) => {
+          if (value === IMPLEMENTER) {
+            onImplementer?.();
+            return;
+          }
           const cli = value as AgentCli;
           // Models and effort names differ between CLIs.
-          const effort = agent.effort && EFFORTS[cli].includes(agent.effort) ? agent.effort : null;
+          const effort = !isImplementer && agent.effort && EFFORTS[cli].includes(agent.effort) ? agent.effort : null;
           onChange({ cli, model: null, effort });
         }}
       />
       <Selector
         label="Model"
         width={200}
+        isDisabled={isImplementer}
+        disabledMessage={AS_IMPLEMENTER}
         options={modelOptions}
         hasSearch={modelOptions.length >= SEARCH_FROM}
         isLoading={models === undefined}
@@ -123,6 +141,8 @@ function AgentFields({
       <Selector
         label="Effort"
         width={140}
+        isDisabled={isImplementer}
+        disabledMessage={AS_IMPLEMENTER}
         options={[
           { value: DEFAULT_EFFORT, label: 'Default' },
           ...efforts.map((value) => ({ value, label: value })),
@@ -155,7 +175,11 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
   // Each CLI's models, asked for once per opening.
   const [models, setModels] = useState<Partial<Record<AgentCli, AgentModels>>>({});
   const requested = useRef(new Set<AgentCli>());
-  const clis = [...new Set([spec.implementer.cli, ...spec.stages.map((stage) => stage.reviewer.cli)])].sort().join(' ');
+  const clis = [
+    ...new Set([spec.implementer.cli, ...spec.stages.map((stage) => (stage.reviewer ?? spec.implementer).cli)]),
+  ]
+    .sort()
+    .join(' ');
   useEffect(() => {
     if (!isOpen) {
       requested.current.clear();
@@ -198,7 +222,7 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
     onClose();
   };
 
-  const setStage = (index: number, change: { reviewer?: AgentSpec; fixer?: Fixer }) =>
+  const setStage = (index: number, change: { reviewer?: AgentSpec | null; fixer?: Fixer }) =>
     update({ stages: spec.stages.map((stage, i) => (i === index ? { ...stage, ...change } : stage)) });
 
   return (
@@ -208,7 +232,7 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
         if (!value) onClose();
       }}
       purpose="form"
-      width={720}
+      width={860}
       maxHeight="90dvh"
       onKeyDown={(e: React.KeyboardEvent) => {
         if (layerTakesEscape(e)) return;
@@ -300,7 +324,7 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
                     <Text type="label">Review stages</Text>
                     <InfoTip
                       label="About review stages"
-                      content="Stages run one at a time, each reviewing everything since the base branch. Reviewer fixes: it fixes what it finds. Implementer fixes: it reports findings, and the implementer fixes them."
+                      content="Stages run one at a time, each reviewing everything since the base branch. Reviewer fixes: it fixes what it finds. Implementer fixes: it reports findings, and the implementer fixes them. With the implementer as reviewer, its session is asked to review its own work and fix what it finds."
                     />
                   </HStack>
                   <Button
@@ -331,26 +355,33 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
                     </Text>
                     <AgentFields
                       label={`Stage ${index + 1} reviewer`}
-                      agent={stage.reviewer}
-                      models={models[stage.reviewer.cli]}
+                      agent={stage.reviewer ?? spec.implementer}
+                      isImplementer={!stage.reviewer}
+                      models={models[(stage.reviewer ?? spec.implementer).cli]}
                       onChange={(reviewer) => setStage(index, { reviewer })}
+                      onImplementer={() => setStage(index, { reviewer: null })}
                     />
-                    <Selector
-                      label="Fixes"
-                      width={190}
-                      options={[
-                        { value: 'reviewer', label: 'Reviewer fixes' },
-                        { value: 'implementer', label: 'Implementer fixes' },
-                      ]}
-                      value={stage.fixer}
-                      onChange={(fixer) => setStage(index, { fixer: fixer as Fixer })}
-                    />
-                    <IconButton
-                      label={`Remove stage ${index + 1}`}
-                      icon={<X />}
-                      variant="ghost"
-                      onClick={() => update({ stages: spec.stages.filter((_, i) => i !== index) })}
-                    />
+                    <HStack gap={2} vAlign="end">
+                      <Selector
+                        label="Fixes"
+                        width={190}
+                        options={[
+                          { value: 'reviewer', label: 'Reviewer fixes' },
+                          { value: 'implementer', label: 'Implementer fixes' },
+                        ]}
+                        isDisabled={!stage.reviewer}
+                        disabledMessage="The implementer fixes what it finds in its own work"
+                        // The stage's own choice comes back with another reviewer.
+                        value={stage.reviewer ? stage.fixer : 'implementer'}
+                        onChange={(fixer) => setStage(index, { fixer: fixer as Fixer })}
+                      />
+                      <IconButton
+                        label={`Remove stage ${index + 1}`}
+                        icon={<X />}
+                        variant="ghost"
+                        onClick={() => update({ stages: spec.stages.filter((_, i) => i !== index) })}
+                      />
+                    </HStack>
                   </HStack>
                 ))}
               </VStack>

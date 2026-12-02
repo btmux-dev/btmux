@@ -69,6 +69,11 @@ turn() {
     git commit -qam "Greet the world"
     report done "Fixed the greeting."
     ;;
+  *"Review your own work"*)
+    echo "Checked." >>hello.txt
+    git commit -qam "Check the greeting"
+    report done "Reviewed my own work."
+    ;;
   *"You are the implementer"*)
     git branch -m "$task-hello"
     echo "Hello." >hello.txt

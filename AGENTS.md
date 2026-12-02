@@ -270,8 +270,9 @@ saved state, so restarts and upgrades need no handoff: setup (clone,
 `worktree::create_in`, branch `task-N`), then steps (implement, then per
 stage a review and, when the implementer fixes, a fix pasted to it with
 `send_prompt`, else a new implementer, never one beside an implementer still
-running). Sessions are local ones, as btmux runs Git on the host in the
-worktree. A step's pane runs the hidden `btmux
+running; a stage without a `reviewer` is one `SelfReview` step, where the
+implementer reviews and fixes, sent as a fix is). Sessions are local ones, as
+btmux runs Git on the host in the worktree. A step's pane runs the hidden `btmux
 task run-agent`, typed into its shell so the agent gets the user's
 environment; it fetches its argv (`[tasks] *-args`, model, effort, the prompt
 from `prompts.rs`) from `GET /api/panes/{id}/task-agent` and execs through

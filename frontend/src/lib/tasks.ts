@@ -58,6 +58,7 @@ export function stepLabel(step: Pick<Step, 'kind' | 'stage'>): string {
     case 'implement':
       return 'Implement';
     case 'review':
+    case 'self_review':
       return `Review ${stage}`;
     case 'fix':
       return `Fix review ${stage}`;
@@ -70,8 +71,9 @@ export function stepLabel(step: Pick<Step, 'kind' | 'stage'>): string {
 export function plannedSteps(task: Pick<Task, 'stages'>): Pick<Step, 'kind' | 'stage'>[] {
   const steps: Pick<Step, 'kind' | 'stage'>[] = [{ kind: 'implement', stage: null }];
   task.stages.forEach((stage: ReviewStage, index) => {
-    steps.push({ kind: 'review', stage: index });
-    if (stage.fixer === 'implementer') steps.push({ kind: 'fix', stage: index });
+    steps.push({ kind: stage.reviewer ? 'review' : 'self_review', stage: index });
+    // The implementer fixes what it finds itself as it reviews.
+    if (stage.reviewer && stage.fixer === 'implementer') steps.push({ kind: 'fix', stage: index });
   });
   return steps;
 }

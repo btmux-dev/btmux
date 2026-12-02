@@ -28,7 +28,7 @@ Choose **New task** and fill in:
 | Repository    | A directory in a Git repository, or a URL to clone; the menu lists repositories open in panes |
 | Base branch   | Where the work starts and the pull request goes; by default the remote's default branch       |
 | Implementer   | Claude Code, Codex, or Antigravity CLI, with a model and effort, or their defaults            |
-| Review stages | Up to 8 reviewers, each with its agent, and who fixes what it finds                           |
+| Review stages | Up to 8 reviews, each by an agent or the implementer itself, and who fixes what it finds      |
 | Merging       | By you, or automatically once checks pass                                                     |
 
 The model menu lists the models the agent's CLI offers, and the effort menu
@@ -55,6 +55,10 @@ Tasks are numbered 1, 2, 3, and so on.
      sends them to the implementer, which fixes the ones it agrees with. If
      the implementer has stopped, a new one takes over; if it can't take a
      prompt, such as while it shows a dialog, btmux waits and asks you.
+
+   Choose **Implementer** as the reviewer to have the implementer review its
+   own work: btmux asks for it in the implementer's session, with the model
+   and effort it already runs, and it fixes what it finds.
 
    A reviewer's pane closes when its stage ends. btmux commits anything an
    agent left uncommitted and pushes after every step. The implementer names

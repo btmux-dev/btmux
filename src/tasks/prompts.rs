@@ -45,6 +45,9 @@ fn short(commit: Option<&str>) -> &str {
 const ASK: &str = "If something is unclear, or a decision belongs to the user, ask the user \
 and wait for the answer rather than guessing.";
 
+const CRITERIA: &str = "whether it does what the task asks, correctness, edge cases, error \
+handling, tests, and code quality. Verify your findings rather than guessing.";
+
 const TAIL: &str = "Stay on the task's branch: don't create or switch to another. Write the task number without `#` in commits and reports (\"task 12\", not \
 \"#12\"): GitHub links `#12` to issue or pull request 12. Run `btmux` as `\"$BTMUX_BIN\"` if \
 it isn't on PATH. The report is how btmux knows you're finished, so always end with it, then \
@@ -63,7 +66,7 @@ pub fn start(task: &Task, step: &Step) -> String {
     match step.kind {
         StepKind::Implement => implement(task, step),
         StepKind::Review => review(task, step),
-        StepKind::Fix | StepKind::FixChecks => {
+        StepKind::SelfReview | StepKind::Fix | StepKind::FixChecks => {
             let mut text = header(task, "implementer");
             text.push('\n');
             text.push_str(&place(task, step));
@@ -76,9 +79,10 @@ pub fn start(task: &Task, step: &Step) -> String {
     }
 }
 
-/// What a fix step sends the implementer.
+/// What a follow-up step sends the implementer.
 pub fn follow_up(task: &Task, step: &Step) -> String {
     match step.kind {
+        StepKind::SelfReview => self_review(task, step),
         StepKind::FixChecks => fix_checks(task),
         _ => fix(task, step),
     }
@@ -156,9 +160,7 @@ fn review(task: &Task, step: &Step) -> String {
     text.push_str(&place(task, step));
     text.push_str(&format!(
         " An implementer carried out the task{}. {}\n\n\
-Review the work carefully and independently: whether it does what the task asks, \
-correctness, edge cases, error handling, tests, and code quality. Verify your findings \
-rather than guessing.\n\n",
+Review the work carefully and independently: {CRITERIA}\n\n",
         if stage > 0 {
             ", and earlier review stages checked and fixed it"
         } else {
@@ -181,6 +183,21 @@ If you found nothing worth fixing, report done instead, saying what you checked:
         )),
     }
     text
+}
+
+/// Sent to the implementer to review its own work.
+fn self_review(task: &Task, step: &Step) -> String {
+    format!(
+        "Review your own work on task {} (review stage {} of {}). {}\n\n\
+Look at it afresh, carefully and critically: {CRITERIA}\n\n\
+Then fix what you found. Commit each fix with a clear message and leave the working tree \
+clean. Don't push.\n\n{ASK}\n\n\
+When you're finished, report what you found and fixed:\n\n{REPORT_DONE}\n\n{TAIL}\n",
+        task.id,
+        step.stage.unwrap_or(0) + 1,
+        task.stages.len(),
+        diff(task),
+    )
 }
 
 /// Sent to the implementer with a review stage's findings.
@@ -247,7 +264,7 @@ mod tests {
             base_commit: Some("0123456789abcdef".into()),
             implementer: agent.clone(),
             stages: vec![ReviewStage {
-                reviewer: agent.clone(),
+                reviewer: Some(agent.clone()),
                 fixer,
             }],
             merge: MergeMode::Manual,
@@ -287,7 +304,12 @@ mod tests {
         // GitHub would link `#12`, which agents copy into commits and summaries.
         for fixer in [Fixer::Reviewer, Fixer::Implementer] {
             let task = task(fixer);
-            for kind in [StepKind::Implement, StepKind::Review, StepKind::Fix] {
+            for kind in [
+                StepKind::Implement,
+                StepKind::Review,
+                StepKind::SelfReview,
+                StepKind::Fix,
+            ] {
                 let step = Step::new(kind, Some(0), task.implementer.clone());
                 for text in [
                     start(&task, &step),
@@ -310,6 +332,18 @@ mod tests {
         assert!(own.contains("git diff 0123456789ab...HEAD"));
         let theirs = start(&task(Fixer::Implementer), &step);
         assert!(theirs.contains("Don't change any files") && theirs.contains("report findings"));
+    }
+
+    #[test]
+    fn implementers_review_and_fix_their_own_work() {
+        let task = task(Fixer::Implementer);
+        let step = Step::new(StepKind::SelfReview, Some(0), task.implementer.clone());
+        let text = follow_up(&task, &step);
+        assert!(text.contains("Review your own work on task 12 (review stage 1 of 1)"));
+        assert!(text.contains("git diff 0123456789ab...HEAD"));
+        assert!(text.contains("fix what you found") && !text.contains("report findings"));
+        assert!(!nudge(&task, &step).contains("findings"));
+        assert!(start(&task, &step).contains("you take over"));
     }
 
     #[test]

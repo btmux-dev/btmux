@@ -102,6 +102,19 @@ try {
   await form.getByRole('button', { name: 'Add stage' }).click();
   await form.getByRole('combobox', { name: 'Fixes' }).nth(1).click();
   await page.getByRole('option', { name: 'Reviewer fixes' }).click();
+  // The implementer reviews in its own session, with its model and effort, and fixes what it finds.
+  await form.getByRole('button', { name: 'Add stage' }).click();
+  await form.getByRole('combobox', { name: 'Stage 3 reviewer agent' }).click();
+  await page.getByRole('option', { name: 'Implementer', exact: true }).click();
+  for (const [name, index, value] of [
+    ['Model', 3, 'Fake Opus'],
+    ['Effort', 3, 'max'],
+    ['Fixes', 2, 'Implementer fixes'],
+  ] as const) {
+    const field = form.getByRole('combobox', { name }).nth(index);
+    await field.getByText(value).waitFor();
+    assert(await field.isDisabled(), `${name} is the implementer's`);
+  }
   // Escape closes a pinned info tip, not the dialog under it.
   const tip = page.getByRole('tooltip');
   await form.getByRole('button', { name: 'About review stages' }).click();
@@ -158,7 +171,7 @@ try {
     return useStore.getState().tasks[0]?.phase === 'ready';
   }, undefined, 90_000);
   await detail.getByText('Done; no pull request').first().waitFor();
-  for (const step of ['Implement', 'Review 1', 'Fix review 1', 'Review 2']) {
+  for (const step of ['Implement', 'Review 1', 'Fix review 1', 'Review 2', 'Review 3']) {
     await detail.getByText(step, { exact: true }).waitFor();
   }
   await detail.getByText('1. hello.txt:1 greets nobody; say hello to the world.').waitFor();
@@ -169,11 +182,12 @@ try {
   const [task] = await tasks(page);
   assert(task.worktree);
   assert.deepEqual(git('log', '--format=%s', 'main..1-hello').split('\n'), [
+    'Check the greeting',
     'Task 1: review 2',
     'Greet the world',
     'Add hello.txt',
   ]);
-  assert.equal(readFileSync(path.join(task.worktree, 'hello.txt'), 'utf8'), 'Hello, world.\nReviewed.\n');
+  assert.equal(readFileSync(path.join(task.worktree, 'hello.txt'), 'utf8'), 'Hello, world.\nReviewed.\nChecked.\n');
 
   // Each CLI got its default permission flags, the chosen model and effort, and the prompt last.
   const calls = readdirSync(agents)
@@ -181,8 +195,8 @@ try {
     .map((file) => readFileSync(path.join(agents, file), 'utf8').split('\n'));
   const claude = calls.filter((args) => args[0] === 'claude');
   const codex = calls.filter((args) => args[0] === 'codex');
-  assert.equal(claude.length, 1, 'the implementer fixes the findings itself');
-  assert.equal(codex.length, 2, 'a reviewer per stage');
+  assert.equal(claude.length, 1, 'the implementer fixes the findings and reviews in its own session');
+  assert.equal(codex.length, 2, 'a reviewer per stage, but for the implementer’s own');
   assert.deepEqual(claude[0].slice(1, 8), ['--permission-mode', 'auto', '--model', 'fake-opus', '--effort', 'max', '--']);
   // As with `btmux codex`, telemetry's exporter comes first.
   assert.equal(codex[0][1], '-c');

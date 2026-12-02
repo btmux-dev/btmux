@@ -76,7 +76,9 @@ pub enum Fixer {
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ReviewStage {
-    pub reviewer: AgentSpec,
+    /// `None` has the implementer review its own work, in its session.
+    pub reviewer: Option<AgentSpec>,
+    /// Always the implementer when it reviews.
     pub fixer: Fixer,
 }
 
@@ -137,6 +139,8 @@ impl Phase {
 pub enum StepKind {
     Implement,
     Review,
+    /// The implementer reviews its own work and fixes what it finds.
+    SelfReview,
     /// The implementer fixes a review stage's findings.
     Fix,
     /// The implementer fixes the pull request's failed checks.
@@ -146,12 +150,12 @@ pub enum StepKind {
 impl StepKind {
     /// Carried out by the implementer.
     pub fn by_implementer(self) -> bool {
-        matches!(self, Self::Implement | Self::Fix | Self::FixChecks)
+        self == Self::Implement || self.follows_up()
     }
 
     /// Sent to the implementer's pane while it runs, rather than to a new one.
     pub fn follows_up(self) -> bool {
-        matches!(self, Self::Fix | Self::FixChecks)
+        matches!(self, Self::SelfReview | Self::Fix | Self::FixChecks)
     }
 }
 
@@ -623,9 +627,13 @@ pub fn create(
         .stages
         .iter()
         .map(|stage| {
+            let reviewer = stage.reviewer.as_ref().map(check_agent).transpose()?;
             Ok(ReviewStage {
-                reviewer: check_agent(&stage.reviewer)?,
-                fixer: stage.fixer,
+                fixer: match reviewer {
+                    Some(_) => stage.fixer,
+                    None => Fixer::Implementer,
+                },
+                reviewer,
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -720,7 +728,7 @@ pub async fn act(state: &AppState, id: TaskId, action: TaskAction) -> Result<(),
         TaskAction::RestartStep => {
             let step = task.current_step().ok_or("No step is running")?.clone();
             let mut mgr = state.write().await;
-            // A fix reuses the implementer's pane; anything else gets a new one.
+            // A follow-up reuses the implementer's pane; anything else gets a new one.
             if let Some(pane) = step.pane_id {
                 if mgr.find_pane(pane).is_some() && !step.kind.follows_up() {
                     let _ = mgr.kill_pane_by_id(pane);
@@ -932,7 +940,7 @@ mod tests {
             base: Some(" ".into()),
             implementer: agent(),
             stages: vec![ReviewStage {
-                reviewer: agent(),
+                reviewer: Some(agent()),
                 fixer: Fixer::Implementer,
             }],
             merge: MergeMode::Manual,
@@ -952,6 +960,19 @@ mod tests {
         assert_eq!(task.phase, Phase::Setup);
         let message: serde_json::Value = serde_json::from_str(&events.try_recv().unwrap()).unwrap();
         assert_eq!(message["type"], "tasks");
+    }
+
+    #[test]
+    fn implementers_fix_what_they_review() {
+        let mgr = manager();
+        let mut spec = spec();
+        spec.stages = vec![ReviewStage {
+            reviewer: None,
+            fixer: Fixer::Reviewer,
+        }];
+        let id = create(&mgr, spec).unwrap();
+        let stages = mgr.tasks.get(id).unwrap().stages;
+        assert_eq!(stages[0].fixer, Fixer::Implementer);
     }
 
     #[tokio::test]
@@ -1140,6 +1161,15 @@ mod tests {
         let report = mgr.tasks.get(id).unwrap().steps[1].report.clone().unwrap();
         assert_eq!(report.kind, ReportKind::Findings);
         assert_eq!(report.findings.as_deref(), Some("1. bug"));
+
+        // Reviewing its own work, the implementer has no one to report findings to.
+        mgr.tasks.update(id, |task| {
+            let mut step = Step::new(StepKind::SelfReview, Some(0), agent());
+            step.pane_id = Some(pane);
+            task.steps.push(step);
+        });
+        assert!(super::report(&mgr, pane, ReportKind::Findings, "", Some("1. bug")).is_err());
+        super::report(&mgr, pane, ReportKind::Done, "Fixed it", None).unwrap();
     }
 
     #[test]

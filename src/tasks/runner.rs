@@ -761,7 +761,7 @@ fn window_of(mgr: &crate::session::manager::SessionManager, pane_id: Uuid) -> Op
         .map(|w| w.id)
 }
 
-/// Starts the step's agent: a fix goes to the implementer still running,
+/// Starts the step's agent: a follow-up goes to the implementer still running,
 /// anything else to a new pane, whose shell runs `btmux task run-agent`.
 async fn launch(state: &AppState, task: &Task, index: usize) -> Result<(), String> {
     let step = &task.steps[index];
@@ -902,7 +902,7 @@ fn step_label(step: &Step) -> String {
     let stage = step.stage.map(|s| s + 1).unwrap_or(1);
     match step.kind {
         StepKind::Implement => "implementation".into(),
-        StepKind::Review => format!("review {stage}"),
+        StepKind::Review | StepKind::SelfReview => format!("review {stage}"),
         StepKind::Fix => format!("fixes from review {stage}"),
         StepKind::FixChecks => "fixes for failed checks".into(),
     }
@@ -911,9 +911,10 @@ fn step_label(step: &Step) -> String {
 /// The step after `finished`, or `None` when the task is ready.
 fn next_step(task: &Task, finished: &Step) -> Option<Step> {
     let review = |stage: usize| {
-        task.stages
-            .get(stage)
-            .map(|s| Step::new(StepKind::Review, Some(stage), s.reviewer.clone()))
+        task.stages.get(stage).map(|s| match &s.reviewer {
+            Some(reviewer) => Step::new(StepKind::Review, Some(stage), reviewer.clone()),
+            None => Step::new(StepKind::SelfReview, Some(stage), task.implementer.clone()),
+        })
     };
     let stage = finished.stage.unwrap_or(0);
     match finished.kind {
@@ -934,7 +935,7 @@ fn next_step(task: &Task, finished: &Step) -> Option<Step> {
                 review(stage + 1)
             }
         }
-        StepKind::Fix => review(stage + 1),
+        StepKind::SelfReview | StepKind::Fix => review(stage + 1),
         // Back to waiting for the checks.
         StepKind::FixChecks => None,
     }
@@ -1258,7 +1259,7 @@ mod tests {
             stages: fixers
                 .iter()
                 .map(|&fixer| ReviewStage {
-                    reviewer: agent(AgentCli::Codex),
+                    reviewer: Some(agent(AgentCli::Codex)),
                     fixer,
                 })
                 .collect(),
@@ -1312,6 +1313,16 @@ mod tests {
         // A reviewer that fixes its own findings ends its stage.
         assert!(next_step(&task, &reported(second, ReportKind::Done)).is_none());
         assert!(next_step(&task_of(&[]), &implement).is_none());
+
+        // The implementer's own review has no fix step.
+        let mut task = task_of(&[Fixer::Implementer, Fixer::Implementer]);
+        task.stages[0].reviewer = None;
+        let own = next_step(&task, &implement).unwrap();
+        assert_eq!((own.kind, own.stage), (StepKind::SelfReview, Some(0)));
+        assert_eq!(own.agent, task.implementer);
+        assert!(own.kind.follows_up() && own.kind.by_implementer());
+        let second = next_step(&task, &reported(own, ReportKind::Done)).unwrap();
+        assert_eq!((second.kind, second.stage), (StepKind::Review, Some(1)));
     }
 
     /// A repository on `main` with a worktree on `task-1`, whose task has

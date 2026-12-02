@@ -920,7 +920,15 @@ export type AgentSpec = { cli: AgentCli, model: string | null, effort: string | 
 export type Fixer = "reviewer" | "implementer";
 
 // prettier-ignore
-export type ReviewStage = { reviewer: AgentSpec, fixer: Fixer, };
+export type ReviewStage = {
+/**
+ * `None` has the implementer review its own work, in its session.
+ */
+reviewer: AgentSpec | null,
+/**
+ * Always the implementer when it reviews.
+ */
+fixer: Fixer, };
 
 // prettier-ignore
 export type MergeMode = "manual" | "auto";
@@ -940,7 +948,7 @@ base: string | null, implementer: AgentSpec, stages: Array<ReviewStage>, merge: 
 export type Phase = "setup" | "running" | "ready" | "merged" | "done" | "canceled";
 
 // prettier-ignore
-export type StepKind = "implement" | "review" | "fix" | "fix_checks";
+export type StepKind = "implement" | "review" | "self_review" | "fix" | "fix_checks";
 
 // prettier-ignore
 export type ReportKind = "done" | "findings";
