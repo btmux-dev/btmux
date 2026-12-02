@@ -56,15 +56,17 @@ Tasks are numbered 1, 2, 3, and so on.
      the implementer has stopped, a new one takes over.
 
    A reviewer's pane closes when its stage ends. btmux commits anything an
-   agent left uncommitted and pushes after every step.
+   agent left uncommitted and pushes after every step. The implementer names
+   the branch; if an agent switches to another, or renames it once the pull
+   request is open, btmux commits and pushes nothing and asks you.
 4. **Ready.** After the last stage, the pull request is marked ready for
    review. Automatic merging waits for checks to pass on the commit btmux
    pushed (with no checks at all, 5 minutes after the push); otherwise
    choose **Merge**. Either asks GitHub to merge that commit, and the task
    shows **Merging** until GitHub has: a branch with a merge queue only
    queues it. A pull request merged on GitHub counts too.
-5. **Fix checks**, if they fail. The implementer is told which checks
-   failed, reads their logs with `gh`, fixes and commits, and btmux pushes,
+5. **Fix checks**, if any fail once all have finished. The implementer is
+   told which checks failed, reads their logs with `gh`, fixes and commits, and btmux pushes,
    so the checks run again. This repeats up to `fix-checks` times (3 by
    default). A failure the change didn't cause, such as a flaky test, gets
    no fix: the implementer says so, and the task waits for you.
@@ -111,7 +113,7 @@ itself once the agent works again. Other actions:
 | Restart step       | Closes the step's pane and starts a new agent for it                      |
 | Retry              | Tries again after an error, or after you reopen a closed pull request     |
 | Merge              | Asks GitHub to merge the pull request at the commit last checked          |
-| Fix checks         | Has the implementer fix the failed checks once more                       |
+| Fix checks         | Has the implementer fix the failed checks once more, or before the rest end |
 | Cancel task        | Stops its agents and any auto-merge btmux turned on, keeping the rest     |
 | Clean up           | Removes the worktree, discarding changes in it, and its window            |
 | Delete             | Removes a finished task from the list                                     |
@@ -131,7 +133,7 @@ clone, still asks once.
 
 ```toml
 [tasks]
-clone-dir = "~/repos"                         # where URLs are cloned
+clone-dir = "~/src"                           # where URLs are cloned
 merge-method = "squash"                       # "squash", "merge", or "rebase"
 claude-args = ["--permission-mode", "auto"]   # each agent's arguments
 codex-args = ["--approve-for-me"]

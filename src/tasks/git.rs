@@ -72,13 +72,22 @@ pub fn clone_name(url: &str) -> Option<String> {
         .then(|| name.to_string())
 }
 
+fn same_url(a: &str, b: &str) -> bool {
+    let plain = |url: &str| {
+        let url = url.trim_end_matches('/');
+        url.strip_suffix(".git").unwrap_or(url).to_owned()
+    };
+    plain(a) == plain(b)
+}
+
 /// Clones `url` into `parent`, or reuses an earlier clone of it there.
 pub async fn clone(url: &str, parent: &Path) -> Result<PathBuf, String> {
     let name = clone_name(url).ok_or_else(|| format!("Can't name a clone of {url}"))?;
     let dir = parent.join(name);
     if dir.exists() {
-        let origin = git(&dir, &["remote", "get-url", "origin"]).await.ok();
-        if origin.as_deref() == Some(url) {
+        // As configured, before any `insteadOf` rewrite.
+        let origin = git(&dir, &["config", "--get", "remote.origin.url"]).await;
+        if origin.is_ok_and(|origin| same_url(&origin, url)) {
             return Ok(dir);
         }
         return Err(format!(
@@ -111,7 +120,7 @@ pub async fn default_branch(repo: &Path) -> Result<String, String> {
             return Ok(branch.to_string());
         }
     }
-    git(repo, &["symbolic-ref", "--short", "HEAD"])
+    branch(repo)
         .await
         .map_err(|_| "Can't tell the base branch; name one".to_string())
 }
@@ -183,9 +192,46 @@ pub async fn head(worktree: &Path) -> Result<String, String> {
 }
 
 pub async fn branch(worktree: &Path) -> Result<String, String> {
-    git(worktree, &["symbolic-ref", "--short", "HEAD"])
+    // Not `--short`, which says `heads/main` beside a tag of that name.
+    let head = git(worktree, &["symbolic-ref", "HEAD"]).await.ok();
+    head.as_deref()
+        .and_then(|head| head.strip_prefix("refs/heads/"))
+        .map(str::to_owned)
+        .ok_or_else(|| "The worktree isn't on a branch".to_string())
+}
+
+/// Whether `to` is `from` renamed, perhaps more than once, by its reflog.
+pub async fn renamed(repo: &Path, from: &str, to: &str) -> bool {
+    let entry = format!("Branch: renamed refs/heads/{from} to ");
+    git(
+        repo,
+        &[
+            "reflog",
+            "show",
+            "--format=%gs",
+            &format!("refs/heads/{to}"),
+            "--",
+        ],
+    )
+    .await
+    .is_ok_and(|log| log.lines().any(|line| line.starts_with(&entry)))
+}
+
+/// Unregisters a worktree whose directory is gone, so its branch can be
+/// deleted. Returns that branch. Other missing worktrees stay registered.
+pub async fn forget_worktree(repo: &Path, worktree: &Path) -> Option<String> {
+    let dir = repo.to_path_buf();
+    let records = tokio::task::spawn_blocking(move || crate::worktree::records(&dir))
         .await
-        .map_err(|_| "The worktree isn't on a branch".to_string())
+        .ok()?
+        .ok()?;
+    let record = records
+        .into_iter()
+        .find(|record| Path::new(&record.path) == worktree)?;
+    if let Err(error) = git(repo, &["worktree", "remove", "--", &record.path]).await {
+        tracing::warn!("task: {error}");
+    }
+    record.branch
 }
 
 /// Commits whatever the agent left uncommitted. Returns whether it did.
@@ -259,26 +305,34 @@ fn check_state(item: &serde_json::Value) -> &str {
 fn is_failure(state: &str) -> bool {
     matches!(
         state,
-        "FAILURE" | "ERROR" | "CANCELLED" | "TIMED_OUT" | "ACTION_REQUIRED" | "STARTUP_FAILURE"
+        "FAILURE"
+            | "ERROR"
+            | "CANCELLED"
+            | "TIMED_OUT"
+            | "ACTION_REQUIRED"
+            | "STARTUP_FAILURE"
+            // Given up on by GitHub: it will neither pass nor fail.
+            | "STALE"
     )
 }
 
-/// The rollup's overall state, grouped as `gh pr checks` does.
+/// The rollup's overall state. A failure counts once nothing is pending, so a
+/// fix sees every failed check.
 fn checks(rollup: &serde_json::Value) -> Option<ChecksStatus> {
     let items = rollup.as_array()?;
     if items.is_empty() {
         return None;
     }
-    let mut pending = false;
+    let mut failure = false;
     for item in items {
         match check_state(item) {
-            state if is_failure(state) => return Some(ChecksStatus::Failure),
+            state if is_failure(state) => failure = true,
             "SUCCESS" | "NEUTRAL" | "SKIPPED" => {}
-            _ => pending = true,
+            _ => return Some(ChecksStatus::Pending),
         }
     }
-    Some(if pending {
-        ChecksStatus::Pending
+    Some(if failure {
+        ChecksStatus::Failure
     } else {
         ChecksStatus::Success
     })
@@ -412,7 +466,7 @@ mod tests {
     }
 
     #[test]
-    fn groups_checks_as_gh_does() {
+    fn groups_checks() {
         assert_eq!(checks(&json!([])), None);
         assert_eq!(
             checks(
@@ -425,8 +479,18 @@ mod tests {
             Some(ChecksStatus::Pending)
         );
         assert_eq!(
-            checks(&json!([{"status": "IN_PROGRESS"}, {"state": "FAILURE"}])),
+            checks(&json!([{"state": "FAILURE"}, {"status": "IN_PROGRESS"}])),
+            Some(ChecksStatus::Pending),
+            "the rest may fail too"
+        );
+        assert_eq!(
+            checks(&json!([{"state": "FAILURE"}, {"state": "SUCCESS"}])),
             Some(ChecksStatus::Failure)
+        );
+        assert_eq!(
+            checks(&json!([{"status": "COMPLETED", "conclusion": "STALE"}, {"state": "SUCCESS"}])),
+            Some(ChecksStatus::Failure),
+            "neither passed nor pending forever"
         );
     }
 
@@ -498,6 +562,26 @@ mod tests {
         // A tag of the same name doesn't stand in for the branch.
         git(&dir, &["tag", "main", "HEAD"]).await.unwrap();
         assert_eq!(start_point(&dir, "main").await.unwrap(), "refs/heads/main");
+        assert_eq!(branch(&dir).await.unwrap(), "main");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn reuses_a_clone_by_its_configured_url() {
+        let parent = std::env::temp_dir().join(format!("btmux-task-git-{}", uuid::Uuid::new_v4()));
+        let dir = parent.join("b");
+        std::fs::create_dir_all(&dir).unwrap();
+        git(&dir, &["init", "-q"]).await.unwrap();
+        for (key, value) in [
+            ("remote.origin.url", "https://github.com/a/b.git"),
+            ("url.git@github.com:.insteadOf", "https://github.com/"),
+        ] {
+            git(&dir, &["config", key, value]).await.unwrap();
+        }
+        for url in ["https://github.com/a/b.git", "https://github.com/a/b/"] {
+            assert_eq!(clone(url, &parent).await.unwrap(), dir);
+        }
+        assert!(clone("https://github.com/other/b", &parent).await.is_err());
+        std::fs::remove_dir_all(parent).unwrap();
     }
 }

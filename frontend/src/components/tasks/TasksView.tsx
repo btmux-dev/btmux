@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Button } from '@astryxdesign/core/Button';
@@ -20,6 +20,7 @@ import { useStore } from '../../state/store';
 import { formatSince } from '../../lib/agentGroups';
 import {
   TASK_GROUP_LABELS,
+  activeStep,
   agentLabel,
   focusPane,
   groupTasks,
@@ -80,8 +81,20 @@ export function TasksView({ request, onGoToPane }: Props) {
   const paneExists = (paneId: string | null) =>
     !!paneId && allSessions.some((s) => s.windows.some((w) => w.panes.some((p) => p.id === paneId)));
 
+  // Actions awaiting their result, so a second click doesn't send another.
+  const sent = useRef(new Set<string>());
+  const [busy, setBusy] = useState<ReadonlySet<string>>(sent.current);
   const act = async (id: number, action: TaskAction) => {
-    await request({ type: 'task_action', id, action });
+    const key = `${id}:${action.type}`;
+    if (sent.current.has(key)) return;
+    sent.current.add(key);
+    setBusy(new Set(sent.current));
+    try {
+      await request({ type: 'task_action', id, action });
+    } finally {
+      sent.current.delete(key);
+      setBusy(new Set(sent.current));
+    }
   };
 
   const list = (
@@ -179,6 +192,7 @@ export function TasksView({ request, onGoToPane }: Props) {
               task={selected}
               now={now}
               act={(action) => act(selected.id, action)}
+              isBusy={(type) => busy.has(`${selected.id}:${type}`)}
               confirm={(c) => setConfirm({ ...c, id: selected.id })}
               onGoToPane={onGoToPane}
               paneExists={paneExists}
@@ -203,16 +217,18 @@ interface DetailProps {
   task: Task;
   now: number;
   act: (action: TaskAction) => Promise<void>;
+  isBusy: (type: TaskAction['type']) => boolean;
   confirm: (confirm: Confirm) => void;
   onGoToPane: (paneId: string) => void;
   paneExists: (paneId: string | null) => boolean;
 }
 
-function TaskDetail({ task, now, act, confirm, onGoToPane, paneExists }: DetailProps) {
+function TaskDetail({ task, now, act, isBusy, confirm, onGoToPane, paneExists }: DetailProps) {
   const finished = task.phase === 'done' || task.phase === 'canceled';
   const current = task.phase === 'running' ? task.steps[task.steps.length - 1] : undefined;
   const pane = focusPane(task);
   const attention = task.attention;
+  const prOpen = task.pr?.status === 'draft' || task.pr?.status === 'open';
 
   const actions = (
     <HStack gap={2} wrap="wrap">
@@ -224,14 +240,21 @@ function TaskDetail({ task, now, act, confirm, onGoToPane, paneExists }: DetailP
           onClick={() => pane && onGoToPane(pane)}
         />
       )}
-      {attention && (attention.reason === 'question' || attention.reason === 'agent_exited') && current?.launched && (
-        <Button label="Remind to report" size="sm" variant="secondary" onClick={() => void act({ type: 'nudge' })} />
+      {attention?.reason === 'question' && current?.launched && (
+        <Button
+          label="Remind to report"
+          size="sm"
+          variant="secondary"
+          isDisabled={isBusy('nudge')}
+          onClick={() => void act({ type: 'nudge' })}
+        />
       )}
       {current && (
         <Button
           label="Mark step done"
           size="sm"
           variant="secondary"
+          isDisabled={isBusy('mark_done')}
           onClick={() => void act({ type: 'mark_done', summary: null })}
         />
       )}
@@ -240,12 +263,13 @@ function TaskDetail({ task, now, act, confirm, onGoToPane, paneExists }: DetailP
           label="Restart step"
           size="sm"
           variant="secondary"
+          isDisabled={isBusy('restart_step')}
           onClick={() =>
             confirm({
               title: `Restart ${stepLabel(current)}?`,
               description:
-                current.kind === 'fix'
-                  ? 'Sends the findings to the implementer again, or starts a new implementer if it stopped.'
+                current.kind === 'fix' || current.kind === 'fix_checks'
+                  ? `Sends the ${current.kind === 'fix' ? 'findings' : 'failed checks'} to the implementer again, or starts a new implementer if it stopped or its pane was closed.`
                   : 'Closes the step’s pane, stopping its agent, and starts a new agent for the step. Changes it committed stay.',
               actionLabel: 'Restart step',
               action: { type: 'restart_step' },
@@ -254,21 +278,29 @@ function TaskDetail({ task, now, act, confirm, onGoToPane, paneExists }: DetailP
         />
       )}
       {attention && (attention.reason === 'error' || attention.reason === 'pr_closed') && (
-        <Button label="Retry" size="sm" variant="secondary" onClick={() => void act({ type: 'retry' })} />
+        <Button
+          label="Retry"
+          size="sm"
+          variant="secondary"
+          isDisabled={isBusy('retry')}
+          onClick={() => void act({ type: 'retry' })}
+        />
       )}
-      {task.phase === 'ready' && task.pr?.checks === 'failure' && (
+      {task.phase === 'ready' && prOpen && (task.pr?.checks === 'failure' || !!task.pr?.failed.length) && (
         <Button
           label="Fix checks"
           size="sm"
           variant={attention ? 'primary' : 'secondary'}
+          isDisabled={isBusy('fix_checks')}
           onClick={() => void act({ type: 'fix_checks' })}
         />
       )}
-      {task.phase === 'ready' && task.pr && task.pr.status !== 'merged' && task.merge_requested_at == null && (
+      {task.phase === 'ready' && prOpen && task.merge_requested_at == null && (
         <Button
           label="Merge"
           size="sm"
           variant="secondary"
+          isDisabled={isBusy('merge')}
           onClick={() =>
             confirm({
               title: `Merge pull request #${task.pr?.number}?`,
@@ -285,6 +317,7 @@ function TaskDetail({ task, now, act, confirm, onGoToPane, paneExists }: DetailP
           label="Cancel task"
           size="sm"
           variant="secondary"
+          isDisabled={isBusy('cancel')}
           onClick={() =>
             confirm({
               title: `Cancel task #${task.id}?`,
@@ -300,6 +333,7 @@ function TaskDetail({ task, now, act, confirm, onGoToPane, paneExists }: DetailP
           label="Clean up"
           size="sm"
           variant="secondary"
+          isDisabled={isBusy('clean_up')}
           onClick={() =>
             confirm({
               title: 'Remove the worktree?',
@@ -315,6 +349,7 @@ function TaskDetail({ task, now, act, confirm, onGoToPane, paneExists }: DetailP
           label="Delete"
           size="sm"
           variant="ghost"
+          isDisabled={isBusy('delete')}
           onClick={() =>
             confirm({
               title: `Delete task #${task.id}?`,
@@ -435,15 +470,15 @@ function TaskFacts({ task }: { task: Task }) {
     ],
     [
       'Failed checks',
-      task.pr?.checks === 'failure' && task.pr.failed.length > 0 && (
+      !!task.pr?.failed.length && (
         <VStack gap={0.5} className="min-w-0">
-          {task.pr.failed.map((check) =>
+          {task.pr.failed.map((check, index) =>
             check.url ? (
-              <Link key={check.name} href={check.url} isExternalLink>
+              <Link key={`${check.name}-${check.url}-${index}`} href={check.url} isExternalLink>
                 {check.name}
               </Link>
             ) : (
-              <Text key={check.name}>{check.name}</Text>
+              <Text key={`${check.name}-${index}`}>{check.name}</Text>
             ),
           )}
         </VStack>
@@ -478,8 +513,7 @@ function TaskSteps({ task, now }: { task: Task; now: number }) {
       !(p.kind === 'fix' && taken.some((s) => s.kind === 'review' && s.stage === p.stage && s.ended_at != null)),
   );
   const rows: (Step | Pick<Step, 'kind' | 'stage'>)[] = [...taken, ...rest];
-  const done = taken.filter((s) => s.ended_at != null).length;
-  const active = task.phase === 'running' ? done : rows.length;
+  const active = activeStep(task, rows.length);
   const status = (step: Step | Pick<Step, 'kind' | 'stage'>, index: number) => {
     if (index === active && task.attention) return 'warning' as const;
     if ('ended_at' in step && step.ended_at != null) return 'success' as const;

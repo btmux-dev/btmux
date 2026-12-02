@@ -286,7 +286,13 @@ commands name the repository (`--repo`, from origin's configured URL through
 become a `fix_checks` step for the implementer (`judge_checks`), up to
 `fix-checks` times or until one changes nothing; checks count only for the
 head btmux pushed (`headRefOid`, for 2 minutes), and none yet means pending
-for 5 minutes after a push. A merge passes `--match-head-commit` and only
+for 5 minutes after a push or after the runner first saw that head, as others
+push too. A failure counts once no check is pending; `STALE` is a failure, as
+the check never finished. `finish` refuses a worktree on a branch that isn't
+the task's (`owns_branch`: its own, or, before its PR, that renamed by its
+reflog), and cleanup deletes no other. The runner works on snapshots, so what
+it writes back checks the task is still where it was (`finishing`, `attend`,
+`mark_launched`). A merge passes `--match-head-commit` and only
 sets `merge_requested_at`, as GitHub may queue it; the task is merged once a
 poll says so, and its cleanup doesn't force, so edits in the worktree wait
 for the user. `merge` claims the task (`merge_in_flight`, not saved) under the

@@ -1,7 +1,7 @@
 // Run with `just test-frontend` (bun test).
 import { expect, test } from 'bun:test';
 import type { Task } from './src/generated/protocol';
-import { emptySpec, focusPane, groupTasks, needsYouCount, plannedSteps, taskStatus } from './src/lib/tasks';
+import { activeStep, emptySpec, focusPane, groupTasks, needsYouCount, plannedSteps, taskStatus } from './src/lib/tasks';
 
 function task(id: number, change: Partial<Task> = {}): Task {
   const spec = emptySpec();
@@ -93,4 +93,11 @@ test('goes to the pane the task waits in, else the current agent, else the shell
   const pr = { number: 7, url: 'u', status: 'open' as const, checks: 'success' as const, failed: [], head: 'a' };
   expect(taskStatus(task(1, { phase: 'ready', pr }))).toBe('Ready to merge');
   expect(taskStatus(task(1, { phase: 'ready', pr, merge_requested_at: 5 }))).toBe('Merging');
+});
+
+test('steps a task never ran are not shown as done', () => {
+  expect(activeStep(task(1, { phase: 'setup' }), 3)).toBe(-1);
+  expect(activeStep(task(1, { phase: 'canceled' }), 3)).toBe(-1);
+  expect(activeStep(task(1), 3)).toBe(0);
+  expect(activeStep(task(1, { phase: 'ready' }), 3)).toBe(3);
 });

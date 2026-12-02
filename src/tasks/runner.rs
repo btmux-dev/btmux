@@ -122,8 +122,17 @@ impl Watch {
 #[derive(Default)]
 struct Runner {
     watches: HashMap<(TaskId, usize), Watch>,
-    /// When each ready task's pull request was last polled, also in Unix seconds.
-    polled: HashMap<TaskId, (Instant, u64)>,
+    polled: HashMap<TaskId, Poll>,
+}
+
+/// The last poll of a ready task's pull request.
+struct Poll {
+    at: Instant,
+    /// The merge request it knew of.
+    merge_requested_at: Option<u64>,
+    head: Option<String>,
+    /// Unix seconds when that head was first seen.
+    head_since: u64,
 }
 
 type Need = Option<(AttentionReason, Option<String>, Option<Uuid>)>;
@@ -146,7 +155,7 @@ impl Runner {
                 tracing::warn!("task #{}: {error}", task.id);
                 attend(
                     state,
-                    task.id,
+                    &task,
                     Some((AttentionReason::Error, Some(error), None)),
                 )
                 .await;
@@ -206,7 +215,7 @@ resolved, or choose Clean up to discard the worktree's changes."
             return finish(state, task, index).await;
         }
         let need = self.observe(state, task, index).await;
-        attend(state, task.id, need).await;
+        attend(state, task, need).await;
         Ok(())
     }
 
@@ -281,23 +290,43 @@ resolved, or choose Clean up to discard the worktree's changes."
             return Ok(());
         };
         // A merge requested since the last poll is looked at right away.
-        let requested = task.merge_requested_at.unwrap_or(0);
-        if self
-            .polled
-            .get(&task.id)
-            .is_some_and(|(at, unix)| at.elapsed() < PR_POLL && requested < *unix)
-        {
+        let requested = task.merge_requested_at;
+        let last = self.polled.get(&task.id);
+        if last.is_some_and(|last| {
+            last.at.elapsed() < PR_POLL
+                && (requested.is_none() || requested == last.merge_requested_at)
+        }) {
             return Ok(());
         }
-        self.polled.insert(task.id, (Instant::now(), now()));
+        let (head, head_since) = match last {
+            Some(last) => (last.head.clone(), last.head_since),
+            None => (None, now()),
+        };
+        self.polled.insert(
+            task.id,
+            Poll {
+                at: Instant::now(),
+                merge_requested_at: requested,
+                head: head.clone(),
+                head_since,
+            },
+        );
         let shell = state.read().await.shell().to_owned();
         let dir = task_dir(task)?;
         // By URL, which names its repository.
         let Some(current) = git::pr_view(&shell, &dir, &pr.url, None).await? else {
             return Ok(());
         };
+        let mut seen_since = head_since;
+        if current.head != head {
+            seen_since = now();
+            if let Some(poll) = self.polled.get_mut(&task.id) {
+                poll.head = current.head.clone();
+                poll.head_since = seen_since;
+            }
+        }
         let fix_limit = state.read().await.tasks_config().fix_checks;
-        let judged = judge_checks(task, &current, fix_limit, now());
+        let judged = judge_checks(task, &current, seen_since, fix_limit, now());
         if judged == Checks::Stale && matches!(current.status, PrStatus::Draft | PrStatus::Open) {
             return Ok(());
         }
@@ -322,18 +351,19 @@ resolved, or choose Clean up to discard the worktree's changes."
                 let message = "The pull request was closed without being merged.";
                 attend(
                     state,
-                    task.id,
+                    task,
                     Some((AttentionReason::PrClosed, Some(message.into()), None)),
                 )
                 .await;
             }
             PrStatus::Draft | PrStatus::Open => match judged {
-                Checks::Stale | Checks::Pending => attend(state, task.id, None).await,
+                Checks::Stale | Checks::Pending => attend(state, task, None).await,
                 Checks::Passed => {
-                    attend(state, task.id, None).await;
+                    attend(state, task, None).await;
                     // Once asked, GitHub merges when it can; nothing to repeat.
                     let auto = task.merge == MergeMode::Auto && task.merge_requested_at.is_none();
                     if auto && current.status == PrStatus::Open {
+                        // Not if the user acted meanwhile.
                         merge(state, task.id).await?;
                     }
                 }
@@ -349,7 +379,7 @@ resolved, or choose Clean up to discard the worktree's changes."
                     });
                     attend(
                         state,
-                        task.id,
+                        task,
                         Some((AttentionReason::ChecksFailed, Some(message), None)),
                     )
                     .await;
@@ -373,7 +403,9 @@ enum Checks {
     Failed(String),
 }
 
-fn judge_checks(task: &Task, pr: &TaskPr, fix_limit: u32, now: u64) -> Checks {
+/// `head_since` is when the pull request's head was first seen, as someone
+/// else may have pushed it.
+fn judge_checks(task: &Task, pr: &TaskPr, head_since: u64, fix_limit: u32, now: u64) -> Checks {
     let pushed = task.steps.iter().rev().find(|s| s.head.is_some());
     let pushed_at = pushed.and_then(|s| s.ended_at).unwrap_or(0);
     let pushed = pushed.and_then(|s| s.head.as_deref());
@@ -384,7 +416,7 @@ fn judge_checks(task: &Task, pr: &TaskPr, fix_limit: u32, now: u64) -> Checks {
     match pr.checks {
         Some(ChecksStatus::Pending) => Checks::Pending,
         // Checks may not have started on a new commit yet.
-        None if now < pushed_at + CHECKS_GRACE => Checks::Pending,
+        None if now < pushed_at.max(head_since) + CHECKS_GRACE => Checks::Pending,
         None | Some(ChecksStatus::Success) => Checks::Passed,
         Some(ChecksStatus::Failure) => {
             let steps = &task.steps;
@@ -419,7 +451,7 @@ fn judge_checks(task: &Task, pr: &TaskPr, fix_limit: u32, now: u64) -> Checks {
 
 /// Sends a ready task back to its implementer to fix failed checks.
 pub fn fix_checks(task: &mut Task) {
-    if task.phase != Phase::Ready {
+    if task.phase != Phase::Ready || task.merge_in_flight {
         return;
     }
     let step = Step::new(StepKind::FixChecks, None, task.implementer.clone());
@@ -429,12 +461,17 @@ pub fn fix_checks(task: &mut Task) {
     task.attention = None;
 }
 
-/// Sets what the task waits on, notifying when that's new.
-async fn attend(state: &AppState, id: TaskId, need: Need) {
+/// Sets what the task waits on, notifying when that's new. Does nothing once
+/// the task left the phase it was `seen` in, as when the user canceled it.
+async fn attend(state: &AppState, seen: &Task, need: Need) {
+    let id = seen.id;
     let mgr = state.read().await;
     let mut notify = None;
-    mgr.tasks
-        .update(id, |task| match (need, task.attention.as_mut()) {
+    mgr.tasks.update(id, |task| {
+        if task.phase != seen.phase {
+            return;
+        }
+        match (need, task.attention.as_mut()) {
             (None, _) => task.attention = None,
             (Some((reason, message, pane_id)), Some(current)) if current.reason == reason => {
                 current.message = message;
@@ -449,7 +486,8 @@ async fn attend(state: &AppState, id: TaskId, need: Need) {
                     since: now(),
                 });
             }
-        });
+        }
+    });
     if let Some((title, message)) = notify {
         let msg = ServerMessage::Notification {
             level: NotificationLevel::Attention,
@@ -641,7 +679,13 @@ async fn launch(state: &AppState, task: &Task, index: usize) -> Result<(), Strin
         (pane_id, format!(" {} task run-agent", pane.pty.shell_bin()))
     };
     let implementer = step.kind.by_implementer();
-    mark_launched(state, task.id, index, pane_id, implementer).await;
+    if !mark_launched(state, task.id, index, pane_id, implementer).await {
+        // Canceled while the pane was made, so nothing else would close it.
+        let mut mgr = state.write().await;
+        let _ = mgr.kill_pane_by_id(pane_id);
+        broadcast_state(&mgr);
+        return Ok(());
+    }
     // Typed into the shell, so the agent gets the user's environment.
     crate::automation::send_keys(
         state,
@@ -658,10 +702,17 @@ async fn launch(state: &AppState, task: &Task, index: usize) -> Result<(), Strin
     Ok(())
 }
 
-async fn mark_launched(state: &AppState, id: TaskId, index: usize, pane: Uuid, implementer: bool) {
-    state.read().await.tasks.update(id, |task| {
+/// Records the step's pane, unless the task moved on meanwhile.
+async fn mark_launched(
+    state: &AppState,
+    id: TaskId,
+    index: usize,
+    pane: Uuid,
+    implementer: bool,
+) -> bool {
+    let marked = state.read().await.tasks.update(id, |task| {
         if task.phase != Phase::Running || task.steps.len() != index + 1 {
-            return;
+            return false;
         }
         if implementer {
             task.implementer_pane = Some(pane);
@@ -670,7 +721,9 @@ async fn mark_launched(state: &AppState, id: TaskId, index: usize, pane: Uuid, i
         step.pane_id = Some(pane);
         step.launched = true;
         step.started_at = now();
+        true
     });
+    marked == Some(true)
 }
 
 fn step_label(step: &Step) -> String {
@@ -721,24 +774,72 @@ async fn github_repo(state: &AppState, worktree: &Path) -> Option<String> {
     git::github_repo(worktree, &hosts).await
 }
 
+/// Whether `branch` is the task's: the one it has, or that renamed before its
+/// pull request, which tracks the name.
+async fn owns_branch(repo: &Path, task: &Task, branch: &str) -> bool {
+    let Some(own) = task.branch.as_deref() else {
+        return false;
+    };
+    branch == own
+        || (task.pr.is_none()
+            && task.base.as_deref() != Some(branch)
+            && git::renamed(repo, own, branch).await)
+}
+
+/// Whether the reported step `index` is still the task's current one.
+fn finishing(task: &Task, index: usize) -> bool {
+    task.phase == Phase::Running
+        && task.steps.len() == index + 1
+        && task.steps[index].report.is_some()
+}
+
 /// Commits and pushes what the step left, opens the draft pull request after
 /// the implementation, closes a reviewer's pane, and moves on.
 async fn finish(state: &AppState, task: &Task, index: usize) -> Result<(), String> {
     let step = &task.steps[index];
     let worktree = PathBuf::from(task.worktree.as_deref().ok_or("The task has no worktree")?);
+    let branch = git::branch(&worktree).await?;
+    // Before committing: another branch, such as the base, isn't the task's to push.
+    if !owns_branch(&worktree, task, &branch).await {
+        let own = task.branch.as_deref().unwrap_or("its branch");
+        return Err(format!(
+            "The worktree is on {branch}, not the task's branch {own}, so nothing was committed \
+or pushed. Switch it back to {own}, then retry."
+        ));
+    }
+    if task.branch.as_deref() != Some(branch.as_str()) {
+        let mut mgr = state.write().await;
+        mgr.tasks
+            .update(task.id, |t| t.branch = Some(branch.clone()));
+        if let Some(window) = task.window_id {
+            mgr.rename_window_by_id(window, branch.clone());
+            broadcast_state(&mgr);
+        }
+    }
     let message = format!("Task {}: {}", task.id, step_label(step));
     git::commit_leftovers(&worktree, &message).await?;
     let head = git::head(&worktree).await?;
-    let branch = git::branch(&worktree).await?;
+    let current = || async {
+        let mgr = state.read().await;
+        mgr.tasks
+            .get(task.id)
+            .is_some_and(|task| finishing(&task, index))
+    };
     let shell = state.read().await.shell().to_owned();
     let mut pr = task.pr.clone();
     if git::has_origin(&worktree).await {
+        if !current().await {
+            return Ok(());
+        }
         git::push(&worktree, &branch).await?;
         let repo = match pr {
             None => github_repo(state, &worktree).await,
             Some(_) => None,
         };
         if let Some(repo) = repo {
+            if !current().await {
+                return Ok(());
+            }
             let summary = task.steps[0]
                 .report
                 .as_ref()
@@ -750,39 +851,27 @@ async fn finish(state: &AppState, task: &Task, index: usize) -> Result<(), Strin
             pr = Some(
                 git::pr_create(&shell, &worktree, &repo, &branch, base, &task.title, &body).await?,
             );
+            // Kept even if the task was canceled meanwhile.
+            let mgr = state.read().await;
+            mgr.tasks.update(task.id, |t| t.pr = pr.clone());
         }
     }
     let next = next_step(task, step);
     if next.is_none() {
         if let Some(open) = pr.as_mut().filter(|pr| pr.status == PrStatus::Draft) {
+            if !current().await {
+                return Ok(());
+            }
             git::pr_ready(&shell, &worktree, &open.url).await?;
             open.status = PrStatus::Open;
         }
     }
-    {
-        let mut mgr = state.write().await;
-        if let Some(window) = task.window_id {
-            if task.branch.as_deref() != Some(branch.as_str()) {
-                mgr.rename_window_by_id(window, branch.clone());
-            }
+    // The lock keeps a cancel or restart from coming between.
+    let mut mgr = state.write().await;
+    let moved_on = mgr.tasks.update(task.id, |t| {
+        if !finishing(t, index) {
+            return false;
         }
-        // A reviewer is done; the implementer stays for fixes.
-        if let Some(pane) = step.pane_id {
-            if step.kind == StepKind::Review
-                && Some(pane) != task.implementer_pane
-                && mgr.find_pane(pane).is_some()
-            {
-                let _ = mgr.kill_pane_by_id(pane);
-            }
-        }
-        broadcast_state(&mgr);
-    }
-    let mgr = state.read().await;
-    mgr.tasks.update(task.id, |t| {
-        if t.phase != Phase::Running || t.steps.len() != index + 1 {
-            return;
-        }
-        t.branch = Some(branch);
         t.pr = pr;
         t.attention = None;
         let step = &mut t.steps[index];
@@ -792,14 +881,29 @@ async fn finish(state: &AppState, task: &Task, index: usize) -> Result<(), Strin
             Some(next) => t.steps.push(next),
             None => t.phase = Phase::Ready,
         }
+        true
     });
+    if moved_on != Some(true) {
+        return Ok(());
+    }
+    // A reviewer is done; the implementer stays for fixes.
+    if let Some(pane) = step.pane_id {
+        if step.kind == StepKind::Review
+            && Some(pane) != task.implementer_pane
+            && mgr.find_pane(pane).is_some()
+        {
+            let _ = mgr.kill_pane_by_id(pane);
+            broadcast_state(&mgr);
+        }
+    }
     mgr.tasks.wake();
     Ok(())
 }
 
 /// Asks GitHub to merge the task's pull request at the commit last checked.
 /// The task is merged once a poll sees it: GitHub may only queue it.
-pub async fn merge(state: &AppState, id: TaskId) -> Result<(), String> {
+/// Returns whether the task was ready to merge.
+pub async fn merge(state: &AppState, id: TaskId) -> Result<bool, String> {
     // Claimed against the current task, so a cancel can't slip in.
     let claimed = state.read().await.tasks.update(id, |task| {
         if task.phase != Phase::Ready || task.merge_in_flight {
@@ -813,7 +917,9 @@ pub async fn merge(state: &AppState, id: TaskId) -> Result<(), String> {
         task.merge_in_flight = true;
         Some((pr, dir))
     });
-    let (pr, dir) = claimed.flatten().ok_or("The task isn't ready to merge")?;
+    let Some((pr, dir)) = claimed.flatten() else {
+        return Ok(false);
+    };
     let (shell, method) = {
         let mgr = state.read().await;
         (mgr.shell().to_owned(), mgr.tasks_config().merge_method)
@@ -828,7 +934,7 @@ pub async fn merge(state: &AppState, id: TaskId) -> Result<(), String> {
         }
     });
     mgr.tasks.wake();
-    result
+    result.map(|()| true)
 }
 
 /// Stops the task's agents, removes its worktree and window (with its
@@ -850,28 +956,47 @@ pub async fn clean_up(
         }
         broadcast_state(&mgr);
     }
+    let root = task.repo_root.as_deref().map(Path::new);
+    let mut checked_out = None;
     if let Some(worktree) = task.worktree.as_deref().map(Path::new) {
         if worktree.exists() {
-            crate::worktree::remove_at(state, worktree, force)
+            checked_out = crate::worktree::remove_at(state, worktree, force)
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| e.to_string())?
+                .branch;
+        } else if let Some(root) = root {
+            checked_out = git::forget_worktree(root, worktree).await;
         }
     }
-    if let (Some(root), Some(branch)) = (task.repo_root.as_deref(), task.branch.as_deref()) {
-        let root = Path::new(root);
-        if !keep_branch {
-            if let Err(error) = git::git(root, &["branch", "-D", "--", branch]).await {
-                tracing::warn!("task #{}: {error}", task.id);
-            }
-            let merged = task
-                .pr
-                .as_ref()
-                .is_some_and(|pr| pr.status == PrStatus::Merged)
-                || task.phase == Phase::Merged;
-            if merged && git::has_origin(root).await {
-                // GitHub may have deleted it already.
-                let _ = git::git(root, &["push", "origin", "--delete", "--", branch]).await;
-            }
+    // Left open if its directory was elsewhere, or gone.
+    if let Some(pane) = task.shell_pane {
+        let mut mgr = state.write().await;
+        let idle = mgr
+            .find_pane(pane)
+            .is_some_and(|pane| pane.pty.foreground_program().is_none());
+        if idle {
+            mgr.close_pane(pane).await;
+        }
+    }
+    // The agent may have renamed it. Never a branch that isn't the task's.
+    let mut branch = task.branch.clone();
+    if let (Some(root), Some(found)) = (root, checked_out) {
+        if owns_branch(root, task, &found).await {
+            branch = Some(found);
+        }
+    }
+    if let (Some(root), Some(branch), false) = (root, branch.as_deref(), keep_branch) {
+        if let Err(error) = git::git(root, &["branch", "-D", "--", branch]).await {
+            tracing::warn!("task #{}: {error}", task.id);
+        }
+        let merged = task
+            .pr
+            .as_ref()
+            .is_some_and(|pr| pr.status == PrStatus::Merged)
+            || task.phase == Phase::Merged;
+        if merged && git::has_origin(root).await {
+            // GitHub may have deleted it already.
+            let _ = git::git(root, &["push", "origin", "--delete", "--", branch]).await;
         }
     }
     {
@@ -896,7 +1021,10 @@ pub async fn clean_up(
             }
         }
         broadcast_state(&mgr);
-        mgr.tasks.update(task.id, |task| task.cleaned_up = true);
+        mgr.tasks.update(task.id, |task| {
+            task.branch = branch;
+            task.cleaned_up = true;
+        });
     }
     Ok(())
 }
@@ -982,6 +1110,181 @@ mod tests {
         assert!(next_step(&task_of(&[]), &implement).is_none());
     }
 
+    /// A repository on `main` with a worktree on `task-1`, whose task has
+    /// reported its implementation. The window's shell is elsewhere.
+    async fn repository() -> (PathBuf, AppState, TaskId) {
+        let parent = std::env::temp_dir().join(format!("btmux-task-run-{}", Uuid::new_v4()));
+        let repo = parent.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let parent = parent.canonicalize().unwrap();
+        let (repo, worktree) = (parent.join("repo"), parent.join("worktree"));
+        let path = worktree.to_str().unwrap();
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["config", "user.name", "t"],
+            &["config", "user.email", "t@t"],
+            &["commit", "-q", "--allow-empty", "-m", "a"],
+            &["worktree", "add", "-q", "-b", "task-1", path],
+            // Free for the worktree to check out.
+            &["checkout", "-q", "--detach"],
+        ] {
+            git::git(&repo, args).await.unwrap();
+        }
+        let mut mgr = super::super::tests::manager();
+        mgr.create_session(Some("other".into())).await;
+        let session = mgr.create_session(Some("repo".into())).await;
+        let window = &mgr
+            .sessions
+            .iter()
+            .find(|s| s.id == session)
+            .unwrap()
+            .windows[0];
+        let (window_id, shell) = (window.id, window.panes[0].id);
+        let id = create(&mgr, super::super::tests::spec()).unwrap();
+        mgr.tasks.update(id, |t| {
+            t.phase = Phase::Running;
+            t.repo_root = Some(repo.to_str().unwrap().into());
+            t.worktree = Some(path.into());
+            t.base = Some("main".into());
+            t.branch = Some("task-1".into());
+            t.window_id = Some(window_id);
+            t.shell_pane = Some(shell);
+            t.steps = vec![reported(
+                Step::new(StepKind::Implement, None, t.implementer.clone()),
+                ReportKind::Done,
+            )];
+        });
+        (
+            parent,
+            std::sync::Arc::new(tokio::sync::RwLock::new(mgr)),
+            id,
+        )
+    }
+
+    async fn get(state: &AppState, id: TaskId) -> Task {
+        state.read().await.tasks.get(id).unwrap()
+    }
+
+    #[tokio::test]
+    async fn finishes_only_on_the_tasks_branch() {
+        let (parent, state, id) = repository().await;
+        let worktree = parent.join("worktree");
+        std::fs::write(worktree.join("new.txt"), "x").unwrap();
+        // The base, then another branch: nothing is committed there.
+        for args in [
+            &["switch", "-q", "main"][..],
+            &["switch", "-q", "-c", "other"],
+        ] {
+            git::git(&worktree, args).await.unwrap();
+            let before = git::head(&worktree).await.unwrap();
+            let error = finish(&state, &get(&state, id).await, 0).await.unwrap_err();
+            assert!(error.contains("not the task's branch task-1"), "{error}");
+            assert_eq!(git::head(&worktree).await.unwrap(), before);
+        }
+        // Renamed, as agents are told to.
+        git::git(&worktree, &["switch", "-q", "task-1"])
+            .await
+            .unwrap();
+        git::git(&worktree, &["branch", "-m", "1-fix"])
+            .await
+            .unwrap();
+        // Canceled meanwhile: nothing moves on.
+        let seen = get(&state, id).await;
+        let update = async |f: fn(&mut Task)| {
+            state.read().await.tasks.update(id, f);
+        };
+        update(|t| t.phase = Phase::Canceled).await;
+        finish(&state, &seen, 0).await.unwrap();
+        assert_eq!(get(&state, id).await.steps[0].ended_at, None);
+        update(|t| t.phase = Phase::Running).await;
+        finish(&state, &get(&state, id).await, 0).await.unwrap();
+        let task = get(&state, id).await;
+        assert_eq!(task.branch.as_deref(), Some("1-fix"));
+        assert!(task.steps[0].ended_at.is_some());
+        // Not once a pull request tracks the name.
+        git::git(&worktree, &["branch", "-m", "1-other"])
+            .await
+            .unwrap();
+        assert!(owns_branch(&worktree, &task, "1-other").await);
+        let tracked = Task {
+            pr: Some(pr("a", None)),
+            ..task
+        };
+        assert!(!owns_branch(&worktree, &tracked, "1-other").await);
+        std::fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[tokio::test]
+    async fn cleans_up_renamed_branches_and_missing_worktrees() {
+        for missing in [false, true] {
+            let (parent, state, id) = repository().await;
+            let (repo, worktree) = (parent.join("repo"), parent.join("worktree"));
+            git::git(&worktree, &["branch", "-m", "1-fix"])
+                .await
+                .unwrap();
+            if missing {
+                std::fs::remove_dir_all(&worktree).unwrap();
+            }
+            let task = get(&state, id).await;
+            clean_up(&state, &task, false, true).await.unwrap();
+            let branches = git::git(&repo, &["branch", "--format=%(refname:short)"]).await;
+            let branches = branches.unwrap();
+            assert!(!branches.contains("1-fix"), "{missing}: {branches}");
+            let listed = git::git(&repo, &["worktree", "list"]).await.unwrap();
+            assert_eq!(listed.lines().count(), 1, "{listed}");
+            let mgr = state.read().await;
+            assert!(mgr.find_pane(task.shell_pane.unwrap()).is_none());
+            std::fs::remove_dir_all(parent).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn clean_up_keeps_branches_that_are_not_the_tasks() {
+        let (parent, state, id) = repository().await;
+        let (repo, worktree) = (parent.join("repo"), parent.join("worktree"));
+        git::git(&worktree, &["switch", "-q", "-c", "other"])
+            .await
+            .unwrap();
+        clean_up(&state, &get(&state, id).await, false, true)
+            .await
+            .unwrap();
+        let branches = git::git(&repo, &["branch"]).await.unwrap();
+        assert!(branches.contains("other"), "{branches}");
+        assert!(!branches.contains("task-1"), "{branches}");
+        std::fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[tokio::test]
+    async fn canceled_tasks_get_no_attention_or_panes() {
+        let (parent, state, id) = repository().await;
+        state.read().await.tasks.update(id, |t| {
+            t.steps[0].report = None;
+        });
+        let seen = get(&state, id).await;
+        state
+            .read()
+            .await
+            .tasks
+            .update(id, |t| t.phase = Phase::Canceled);
+        let mut events = state.read().await.events().subscribe();
+        let need = Some((AttentionReason::Error, Some("late".into()), None));
+        attend(&state, &seen, need).await;
+        assert!(get(&state, id).await.attention.is_none());
+        assert!(events.try_recv().is_err());
+        let panes = async || {
+            let mgr = state.read().await;
+            mgr.sessions
+                .iter()
+                .flat_map(|s| &s.windows)
+                .map(|w| w.panes.len())
+                .sum::<usize>()
+        };
+        let before = panes().await;
+        launch(&state, &seen, 0).await.unwrap();
+        assert_eq!(panes().await, before);
+        std::fs::remove_dir_all(parent).unwrap();
+    }
+
     /// A ready task whose implementation was pushed as `a` at time 1000.
     fn ready_task() -> Task {
         let mut task = task_of(&[]);
@@ -1027,9 +1330,12 @@ mod tests {
     fn failed_checks_go_back_to_the_implementer_a_few_times() {
         let failure = Some(ChecksStatus::Failure);
         let task = ready_task();
-        assert_eq!(judge_checks(&task, &pr("a", failure), 3, 1010), Checks::Fix);
+        assert_eq!(
+            judge_checks(&task, &pr("a", failure), 0, 3, 1010),
+            Checks::Fix
+        );
         assert!(matches!(
-            judge_checks(&task, &pr("a", failure), 0, 1010),
+            judge_checks(&task, &pr("a", failure), 0, 0, 1010),
             Checks::Failed(m) if m == "Checks failed on the pull request."
         ));
 
@@ -1046,22 +1352,28 @@ mod tests {
         // GitHub still shows the last head's failure right after a push.
         let once = fixed(task.clone(), "b", 2000);
         assert_eq!(
-            judge_checks(&once, &pr("a", failure), 3, 2010),
+            judge_checks(&once, &pr("a", failure), 0, 3, 2010),
             Checks::Stale
         );
-        assert_eq!(judge_checks(&once, &pr("b", failure), 3, 2010), Checks::Fix);
+        assert_eq!(
+            judge_checks(&once, &pr("b", failure), 0, 3, 2010),
+            Checks::Fix
+        );
         // Long after, a head btmux didn't push (the user's) counts.
-        assert_eq!(judge_checks(&once, &pr("z", failure), 3, 9000), Checks::Fix);
+        assert_eq!(
+            judge_checks(&once, &pr("z", failure), 0, 3, 9000),
+            Checks::Fix
+        );
 
         // The limit, and a fix that changed nothing, leave it to the user.
         let thrice = fixed(fixed(once.clone(), "c", 3000), "d", 4000);
         assert!(matches!(
-            judge_checks(&thrice, &pr("d", failure), 3, 4010),
+            judge_checks(&thrice, &pr("d", failure), 0, 3, 4010),
             Checks::Failed(m) if m.contains("after 3 fixes")
         ));
         let unchanged = fixed(once, "b", 3000);
         assert!(matches!(
-            judge_checks(&unchanged, &pr("b", failure), 3, 3010),
+            judge_checks(&unchanged, &pr("b", failure), 0, 3, 3010),
             Checks::Failed(m) if m.ends_with("changed nothing: The test is flaky.")
         ));
     }
@@ -1070,23 +1382,37 @@ mod tests {
     fn checks_yet_to_start_are_waited_for() {
         // Even on a first push, CI may not have started.
         let none = pr("a", None);
-        assert_eq!(judge_checks(&ready_task(), &none, 3, 1010), Checks::Pending);
+        assert_eq!(
+            judge_checks(&ready_task(), &none, 0, 3, 1010),
+            Checks::Pending
+        );
         let task = fixed(ready_task(), "b", 2000);
         let none = pr("b", None);
-        assert_eq!(judge_checks(&task, &none, 3, 2010), Checks::Pending);
+        assert_eq!(judge_checks(&task, &none, 0, 3, 2010), Checks::Pending);
         // Not forever: a repository may have no checks.
         assert_eq!(
-            judge_checks(&task, &none, 3, 2000 + CHECKS_GRACE),
+            judge_checks(&task, &none, 0, 3, 2000 + CHECKS_GRACE),
             Checks::Passed
         );
         let pending = Some(ChecksStatus::Pending);
         assert_eq!(
-            judge_checks(&task, &pr("b", pending), 3, 2010),
+            judge_checks(&task, &pr("b", pending), 0, 3, 2010),
             Checks::Pending
         );
         let success = Some(ChecksStatus::Success);
         assert_eq!(
-            judge_checks(&task, &pr("b", success), 3, 2010),
+            judge_checks(&task, &pr("b", success), 0, 3, 2010),
+            Checks::Passed
+        );
+        // Someone else's push, long after btmux's.
+        let none = pr("z", None);
+        let seen = 9000;
+        assert_eq!(
+            judge_checks(&task, &none, seen, 3, seen + 10),
+            Checks::Pending
+        );
+        assert_eq!(
+            judge_checks(&task, &none, seen, 3, seen + CHECKS_GRACE),
             Checks::Passed
         );
     }

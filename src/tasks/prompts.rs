@@ -45,7 +45,7 @@ fn short(commit: Option<&str>) -> &str {
 const ASK: &str = "If something is unclear, or a decision belongs to the user, ask the user \
 and wait for the answer rather than guessing.";
 
-const TAIL: &str = "Write the task number without `#` in commits and reports (\"task 12\", not \
+const TAIL: &str = "Stay on the task's branch: don't create or switch to another. Write the task number without `#` in commits and reports (\"task 12\", not \
 \"#12\"): GitHub links `#12` to issue or pull request 12. Run `btmux` as `\"$BTMUX_BIN\"` if \
 it isn't on PATH. The report is how btmux knows you're finished, so always end with it, then \
 stop.";

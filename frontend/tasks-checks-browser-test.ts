@@ -150,6 +150,18 @@ try {
     return task?.phase === 'ready' && task.attention && task.steps.filter((s: { kind: string }) => s.kind === 'fix_checks').length === 2;
   }, undefined, 60_000);
 
+  // A closed pull request can't be fixed or merged.
+  await second.getByRole('button', { name: 'Merge' }).waitFor();
+  await page.evaluate(async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    const tasks = useStore.getState().tasks.map((t: { id: number; pr: object | null }) =>
+      t.id === 2 ? { ...t, pr: { ...t.pr, status: 'closed' } } : t,
+    );
+    useStore.setState({ tasks });
+  });
+  await second.getByRole('button', { name: 'Merge' }).waitFor({ state: 'detached' });
+  assert.equal(await second.getByRole('button', { name: 'Fix checks' }).count(), 0);
+
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

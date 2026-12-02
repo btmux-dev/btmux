@@ -462,7 +462,11 @@ impl Tasks {
         let task = inner.saved.tasks.iter_mut().find(|t| t.id == id)?;
         let before = task.clone();
         let result = f(task);
-        let changed = *task != before;
+        // Neither saved nor sent.
+        let changed = Task {
+            merge_in_flight: task.merge_in_flight,
+            ..before
+        } != *task;
         if changed {
             Self::save(&inner);
             drop(inner);
@@ -646,6 +650,8 @@ pub fn create(
     }))
 }
 
+const MERGING: &str = "btmux is asking GitHub to merge the pull request; try again in a moment";
+
 /// Runs a user action on a task.
 pub async fn act(state: &AppState, id: TaskId, action: TaskAction) -> Result<(), String> {
     let task = state
@@ -662,10 +668,7 @@ pub async fn act(state: &AppState, id: TaskId, action: TaskAction) -> Result<(),
                     return Err("The task already ended".to_string());
                 }
                 if task.merge_in_flight {
-                    return Err(
-                        "btmux is asking GitHub to merge the pull request; try again in a moment"
-                            .into(),
-                    );
+                    return Err(MERGING.into());
                 }
                 task.phase = Phase::Canceled;
                 task.attention = None;
@@ -673,6 +676,8 @@ pub async fn act(state: &AppState, id: TaskId, action: TaskAction) -> Result<(),
                 Ok(task.merge_requested_at.take().and(task.pr.clone()))
             });
             let requested = canceled.ok_or_else(|| format!("No task #{id}"))??;
+            // With any pane launched since the action was asked for.
+            let task = state.read().await.tasks.get(id).unwrap_or(task);
             {
                 let mut mgr = state.write().await;
                 for pane in task.agent_panes() {
@@ -765,19 +770,31 @@ pub async fn act(state: &AppState, id: TaskId, action: TaskAction) -> Result<(),
             .map_err(|e| e.to_string())
         }
         TaskAction::FixChecks => {
-            let failed = task
-                .pr
-                .as_ref()
-                .is_some_and(|pr| pr.checks == Some(ChecksStatus::Failure));
-            if task.phase != Phase::Ready || !failed {
-                return Err("The pull request's checks haven't failed".into());
-            }
             let mgr = state.read().await;
-            mgr.tasks.update(id, runner::fix_checks);
+            let started = mgr.tasks.update(id, |task| {
+                let Some(pr) = task.pr.as_ref().filter(|_| task.phase == Phase::Ready) else {
+                    return Err("The task has no pull request waiting");
+                };
+                if !matches!(pr.status, PrStatus::Draft | PrStatus::Open) {
+                    return Err("The pull request isn't open");
+                }
+                if pr.checks != Some(ChecksStatus::Failure) && pr.failed.is_empty() {
+                    return Err("The pull request's checks haven't failed");
+                }
+                if task.merge_in_flight {
+                    return Err(MERGING);
+                }
+                runner::fix_checks(task);
+                Ok(())
+            });
+            started.ok_or_else(|| format!("No task #{id}"))??;
             mgr.tasks.wake();
             Ok(())
         }
-        TaskAction::Merge => runner::merge(state, id).await,
+        TaskAction::Merge => match runner::merge(state, id).await? {
+            true => Ok(()),
+            false => Err("The task isn't ready to merge".into()),
+        },
         TaskAction::CleanUp { keep_branch } => {
             if !matches!(
                 task.phase,
@@ -881,7 +898,7 @@ mod tests {
         }
     }
 
-    fn manager() -> crate::session::manager::SessionManager {
+    pub(super) fn manager() -> crate::session::manager::SessionManager {
         let (exit_tx, _) = tokio::sync::mpsc::unbounded_channel();
         let (meta_tx, _) = tokio::sync::mpsc::unbounded_channel();
         crate::session::manager::SessionManager::new(
@@ -894,7 +911,7 @@ mod tests {
         )
     }
 
-    fn spec() -> TaskSpec {
+    pub(super) fn spec() -> TaskSpec {
         TaskSpec {
             title: " Fix it ".into(),
             body: "Details".into(),
@@ -944,7 +961,7 @@ mod tests {
         // A merge being requested holds off a cancel, and a second merge.
         let refused = act(&state, id, TaskAction::Cancel).await.unwrap_err();
         assert!(refused.contains("merge"), "{refused}");
-        assert!(runner::merge(&state, id).await.is_err());
+        assert_eq!(runner::merge(&state, id).await, Ok(false));
         // Once canceled, a poll that saw passing checks can't merge it.
         state
             .read()
@@ -952,11 +969,64 @@ mod tests {
             .tasks
             .update(id, |task| task.merge_in_flight = false);
         act(&state, id, TaskAction::Cancel).await.unwrap();
-        assert!(runner::merge(&state, id).await.is_err());
+        assert_eq!(runner::merge(&state, id).await, Ok(false));
         assert_eq!(
             state.read().await.tasks.get(id).unwrap().phase,
             Phase::Canceled
         );
+    }
+
+    #[tokio::test]
+    async fn fixes_checks_only_on_an_open_pull_request() {
+        let mgr = manager();
+        let id = create(&mgr, spec()).unwrap();
+        let state: crate::AppState = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
+        let set = async |status, checks| {
+            state.read().await.tasks.update(id, |task| {
+                task.phase = Phase::Ready;
+                task.pr = Some(TaskPr {
+                    number: 7,
+                    url: "u".into(),
+                    status,
+                    checks,
+                    failed: vec![FailedCheck {
+                        name: "lint".into(),
+                        url: None,
+                    }],
+                    head: None,
+                });
+            });
+        };
+        set(PrStatus::Closed, Some(ChecksStatus::Failure)).await;
+        assert!(act(&state, id, TaskAction::FixChecks).await.is_err());
+        // Asked for while other checks still run.
+        set(PrStatus::Open, Some(ChecksStatus::Pending)).await;
+        state
+            .read()
+            .await
+            .tasks
+            .update(id, |task| task.merge_in_flight = true);
+        assert!(act(&state, id, TaskAction::FixChecks).await.is_err());
+        state
+            .read()
+            .await
+            .tasks
+            .update(id, |task| task.merge_in_flight = false);
+        act(&state, id, TaskAction::FixChecks).await.unwrap();
+        assert_eq!(
+            state.read().await.tasks.get(id).unwrap().phase,
+            Phase::Running
+        );
+    }
+
+    #[test]
+    fn merge_claims_are_not_sent() {
+        let mgr = manager();
+        let id = create(&mgr, spec()).unwrap();
+        let mut events = mgr.events().subscribe();
+        mgr.tasks.update(id, |task| task.merge_in_flight = true);
+        assert!(mgr.tasks.get(id).unwrap().merge_in_flight);
+        assert!(events.try_recv().is_err());
     }
 
     #[tokio::test]

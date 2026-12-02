@@ -51,9 +51,11 @@ pub fn launch_args(
             } else {
                 let mut args = config.agy_args.clone();
                 // The user's own `--settings` wins.
-                if let Some(settings) =
-                    agy_settings.filter(|_| !args.iter().any(|a| a == "--settings"))
-                {
+                if let Some(settings) = agy_settings.filter(|_| {
+                    !args
+                        .iter()
+                        .any(|a| a == "--settings" || a.starts_with("--settings="))
+                }) {
                     args.extend(["--settings".into(), settings]);
                 }
                 args
@@ -77,7 +79,9 @@ pub fn launch_args(
                 args.extend(["--model".into(), model]);
             }
             if let Some(effort) = effort {
-                args.extend(["-c".into(), format!("model_reasoning_effort=\"{effort}\"")]);
+                // JSON's quoting is also TOML's.
+                let effort = serde_json::to_string(&effort).unwrap();
+                args.extend(["-c".into(), format!("model_reasoning_effort={effort}")]);
             }
             args.extend(["--".into(), prompt]);
             args
@@ -206,6 +210,17 @@ mod tests {
                 "p"
             ]
         );
+        let quoted = AgentSpec {
+            cli: AgentCli::Codex,
+            model: None,
+            effort: Some("a\"b\\c".into()),
+        };
+        let args = launch_args(&config, &quoted, "p".into(), None);
+        let parsed: toml::Table = toml::from_str(&args[2]).unwrap();
+        assert_eq!(
+            parsed["model_reasoning_effort"].as_str(),
+            quoted.effort.as_deref()
+        );
         let bare = AgentSpec {
             cli: AgentCli::Claude,
             model: None,
@@ -241,6 +256,11 @@ mod tests {
         assert_eq!(
             launch_args(&config, &agy, "p".into(), trust()),
             ["--settings", "/mine.json", "--prompt-interactive", "p"]
+        );
+        config.agy_args = vec!["--settings=/mine.json".into()];
+        assert_eq!(
+            launch_args(&config, &agy, "p".into(), trust()),
+            ["--settings=/mine.json", "--prompt-interactive", "p"]
         );
     }
 }

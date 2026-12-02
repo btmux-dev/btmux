@@ -86,6 +86,21 @@ export const ATTENTION_LABELS: Record<AttentionReason, string> = {
   pr_closed: 'Pull request closed',
 };
 
+/** The step shown as underway, of `count`; -1 when none is, which completes none either. */
+export function activeStep(task: Task, count: number): number {
+  switch (task.phase) {
+    case 'running':
+      return task.steps.filter((s) => s.ended_at != null).length;
+    case 'ready':
+    case 'merged':
+    case 'done':
+      return count;
+    case 'setup':
+    case 'canceled':
+      return -1;
+  }
+}
+
 /** What the task is doing, in a few words. */
 export function taskStatus(task: Task): string {
   if (task.attention) return ATTENTION_LABELS[task.attention.reason];

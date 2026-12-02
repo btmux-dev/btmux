@@ -262,7 +262,7 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
                     hasSearch
                     options={knownRepos.map((root) => ({
                       value: root,
-                      label: root.split('/').pop() || root,
+                      label: root.split(/[\\/]/).pop() || root,
                       description: root,
                     }))}
                     value={knownRepos.includes(spec.repo) ? spec.repo : undefined}
