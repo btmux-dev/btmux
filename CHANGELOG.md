@@ -15,6 +15,13 @@ actions, saved state, and API types can change in any release.
   btmux skill teaches agents how. A task's own agents can't create tasks.
   [PR 232](https://github.com/btmux-dev/btmux/pull/232)
 
+### Changed
+
+- A task's live preview resizes its pane while shown, so the agent draws for
+  the preview rather than for a small split. The pane gets its own size back
+  afterward, and another client can take it with **Fit to this screen**, a
+  click, or typing. ([#233](https://github.com/btmux-dev/btmux/pull/233))
+
 ## [0.0.230] - 2026-12-02
 
 ### Added

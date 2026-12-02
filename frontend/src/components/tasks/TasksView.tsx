@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Button } from '@astryxdesign/core/Button';
@@ -408,15 +408,12 @@ function TaskDetail({ task, now, act, isBusy, confirm, onGoToPane, paneExists }:
   );
 }
 
-/** A live, read-only mirror of the pane the task most wants seen; a click goes there. */
+/**
+ * A live, read-only mirror of the pane the task most wants seen; a click goes there.
+ * It sizes the pane to its box, so the box's shape mustn't depend on the pane's grid.
+ */
 function TaskPreview({ paneId, onGoToPane }: { paneId: string; onGoToPane: (paneId: string) => void }) {
-  const [natural, setNatural] = useState<{ width: number; height: number } | null>(null);
   const background = useStore((s) => s.config?.theme?.background) ?? STARTUP_THEME.background;
-  const style: CSSProperties = {
-    background,
-    // A typical terminal's shape until the pane reports its own.
-    aspectRatio: natural ? `${natural.width} / ${natural.height}` : '16 / 10',
-  };
   return (
     <VStack gap={1}>
       <Text type="label">Live preview</Text>
@@ -426,10 +423,10 @@ function TaskPreview({ paneId, onGoToPane }: { paneId: string; onGoToPane: (pane
         data-task-preview={paneId}
         title="Go to pane"
         className="rounded-card-inset-2 relative max-h-[70vh] w-full cursor-pointer overflow-hidden"
-        style={style}
+        style={{ background, aspectRatio: '16 / 10' }}
         onClick={() => onGoToPane(paneId)}
       >
-        <MirrorPane paneId={paneId} visible onNaturalSize={(width, height) => setNatural({ width, height })} />
+        <MirrorPane paneId={paneId} visible sizesPane />
       </div>
     </VStack>
   );

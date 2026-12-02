@@ -35,7 +35,9 @@ have been folded into a checkpoint.
 - A client whose window is too small for that size shows the pane clipped,
   with a **Fit to this screen** button that takes over the size.
 - Thumbnails, in the window grid and the agent view, only watch. They never
-  set the size or send input.
+  set the size or send input. The Tasks tab's live preview sends no input
+  either, but takes over the size while shown. When it goes away, the previous
+  owner gets the size back.
 
 Resizing never clears history: resizes are part of the journal, so a replay
 walks through them in order.

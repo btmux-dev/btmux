@@ -11,6 +11,7 @@ use serde::Deserialize;
 use std::sync::atomic::Ordering;
 use uuid::Uuid;
 
+use crate::pty::{validate_size, PtyHandle};
 use crate::{config, AppState};
 
 #[derive(Deserialize)]
@@ -28,6 +29,82 @@ pub struct PaneParams {
     /// only accepts `true`/`false` for `bool`, and a parse failure would reject the
     /// whole query and fail the WebSocket upgrade. `is_truthy` treats `1`/`true` as set.
     mirror: Option<String>,
+    /// On a mirror: may claim the PTY's size (the Tasks preview), still read-only.
+    preview: Option<String>,
+}
+
+/// How a socket takes part in the PTY's size.
+#[derive(Debug, PartialEq)]
+enum Sizing {
+    Viewer,
+    Mirror,
+    /// Not a viewer until it first claims, since the first viewer owns the size.
+    Preview {
+        size: Option<(u16, u16)>,
+        registered: bool,
+    },
+}
+
+impl Sizing {
+    fn new(mirror: bool, preview: bool) -> Self {
+        match (mirror, preview) {
+            (false, _) => Self::Viewer,
+            (true, false) => Self::Mirror,
+            (true, true) => Self::Preview {
+                size: None,
+                registered: false,
+            },
+        }
+    }
+
+    fn attach(&self, pty: &mut PtyHandle, id: Uuid, cols: u16, rows: u16) {
+        if *self == Self::Viewer {
+            pty.attach_viewer(id, cols, rows);
+        }
+    }
+
+    fn resize(&mut self, pty: &mut PtyHandle, id: Uuid, cols: u16, rows: u16) {
+        match self {
+            Self::Viewer => pty.resize_viewer(id, cols, rows),
+            Self::Mirror => {}
+            Self::Preview { size, registered } => {
+                if validate_size(cols, rows).is_err() {
+                    return;
+                }
+                *size = Some((cols, rows));
+                if *registered {
+                    pty.resize_viewer(id, cols, rows);
+                }
+            }
+        }
+    }
+
+    fn claim(&mut self, pty: &mut PtyHandle, id: Uuid) {
+        match self {
+            Self::Viewer => pty.claim_viewer(id),
+            Self::Mirror | Self::Preview { size: None, .. } => {}
+            Self::Preview {
+                size: Some((cols, rows)),
+                registered,
+            } => {
+                if !*registered {
+                    pty.attach_viewer(id, *cols, *rows);
+                    *registered = true;
+                }
+                pty.claim_viewer(id);
+            }
+        }
+    }
+
+    fn detach(&self, pty: &mut PtyHandle, id: Uuid) {
+        if let Self::Viewer
+        | Self::Preview {
+            registered: true, ..
+        } = self
+        {
+            pty.detach_viewer(id);
+        }
+    }
 }
 
 /// Whether a query flag string means "enabled" (`1` or `true`, case-insensitive).
@@ -47,12 +124,12 @@ pub async fn handle(
 ) -> impl IntoResponse {
     let cols = params.cols.unwrap_or(config::DEFAULT_PTY_COLS);
     let rows = params.rows.unwrap_or(config::DEFAULT_PTY_ROWS);
-    let mirror = is_truthy(&params.mirror);
+    let sizing = Sizing::new(is_truthy(&params.mirror), is_truthy(&params.preview));
     // Relay bandwidth is what compression saves; locally it would only cost CPU.
     let deflater = tunneled.map(|_| crate::connect::PaneDeflater::new());
 
     ws.max_message_size(64 * 1024).on_upgrade(move |socket| {
-        handle_socket(socket, pane_id, cols, rows, mirror, deflater, state)
+        handle_socket(socket, pane_id, cols, rows, sizing, deflater, state)
     })
 }
 
@@ -86,20 +163,21 @@ async fn handle_socket(
     pane_id: Uuid,
     cols: u16,
     rows: u16,
-    mirror: bool,
+    mut sizing: Sizing,
     mut deflater: Option<crate::connect::PaneDeflater>,
     state: AppState,
 ) {
     use crate::pty::replay::Output;
     let viewer_id = Uuid::new_v4();
+    // Mirrors and previews never write to the PTY.
+    let mirror = sizing != Sizing::Viewer;
+    let sends_owner = sizing != Sizing::Mirror;
     let (mut ws_tx, mut ws_rx) = socket.split();
     let attachment = {
         let mut mgr = state.write().await;
         let attachment = mgr.find_pty_mut(pane_id).map(|pty| {
             pty.ensure_spawned(cols, rows)?;
-            if !mirror {
-                pty.attach_viewer(viewer_id, cols, rows);
-            }
+            sizing.attach(pty, viewer_id, cols, rows);
             let (rx, replay) = pty.subscribe_replay();
             // After subscribing, so a later resize arrives as a live frame.
             let size = pty.size();
@@ -144,7 +222,7 @@ async fn handle_socket(
                 return;
             }
         };
-    let is_owner = |owner: &Option<Uuid>| !mirror && *owner == Some(viewer_id);
+    let is_owner = |owner: &Option<Uuid>| *owner == Some(viewer_id);
     // The key overlay asks whether the terminal hides input, as of each input
     // frame and before the output of a prompt that hides it.
     let watching = std::sync::atomic::AtomicBool::new(false);
@@ -258,7 +336,7 @@ async fn handle_socket(
                         return;
                     }
                 }
-                changed = owner_rx.changed(), if !mirror => {
+                changed = owner_rx.changed(), if sends_owner => {
                     if changed.is_err() {
                         return;
                     }
@@ -286,11 +364,8 @@ async fn handle_socket(
                     continue;
                 }
             }
-            if mirror {
-                continue;
-            }
             match msg {
-                Message::Binary(data) => {
+                Message::Binary(data) if !mirror => {
                     // Checked around queueing it: a program can turn echo off
                     // without output, or back on as it reads the input.
                     let watched = watching.load(Ordering::Relaxed);
@@ -315,13 +390,16 @@ async fn handle_socket(
                         input_checked.notify_one();
                     }
                 }
-                Message::Text(text) => {
+                Message::Text(text) if sends_owner => {
                     // Input is binary, so other text never reaches the shell.
                     let Ok(control) = serde_json::from_str::<ControlMsg>(&text) else {
                         tracing::debug!(%pane_id, "ignored invalid pane control frame");
                         continue;
                     };
                     if let ControlMsg::WatchInput { on } = control {
+                        if mirror {
+                            continue;
+                        }
                         watching.store(on, Ordering::Relaxed);
                         // Before checking, so the reader keeps the mode current.
                         _watch = on.then(|| hidden_input.watch());
@@ -335,9 +413,9 @@ async fn handle_socket(
                     if let Some(pty) = mgr.find_pty_mut(pane_id) {
                         match control {
                             ControlMsg::Resize { cols, rows } => {
-                                pty.resize_viewer(viewer_id, cols, rows)
+                                sizing.resize(pty, viewer_id, cols, rows)
                             }
-                            ControlMsg::Claim => pty.claim_viewer(viewer_id),
+                            ControlMsg::Claim => sizing.claim(pty, viewer_id),
                             ControlMsg::WatchInput { .. } | ControlMsg::Ping => {}
                         }
                     }
@@ -347,10 +425,10 @@ async fn handle_socket(
         }
     };
     tokio::select! { _ = send => {}, _ = receive => {} }
-    if !mirror {
+    if sends_owner {
         let mut mgr = state.write().await;
         if let Some(pty) = mgr.find_pty_mut(pane_id) {
-            pty.detach_viewer(viewer_id);
+            sizing.detach(pty, viewer_id);
         }
     }
 }
@@ -405,6 +483,96 @@ mod tests {
     use crate::pty::replay::Output;
     use axum::body::Bytes;
 
+    fn pane() -> PtyHandle {
+        let env = crate::pty::PtyEnv {
+            exit_tx: tokio::sync::mpsc::unbounded_channel().0,
+            meta_tx: tokio::sync::mpsc::unbounded_channel().0,
+            port: 8044,
+            palette: Default::default(),
+            reap_gate: Default::default(),
+        };
+        PtyHandle::new_with_cwd("/bin/sh", Uuid::new_v4(), &env, None, 100)
+    }
+
+    #[tokio::test]
+    async fn preview_sizes_the_pty_only_while_it_claims() {
+        let mut pane = pane();
+        let (viewer, id) = (Uuid::new_v4(), Uuid::new_v4());
+        let owner = pane.subscribe_owner();
+        let initial = pane.size();
+        let mut preview = Sizing::new(true, true);
+        // Alone, it owns nothing before it claims.
+        preview.attach(&mut pane, id, 120, 40);
+        preview.claim(&mut pane, id);
+        preview.resize(&mut pane, id, 120, 40);
+        assert_eq!(pane.size(), initial);
+        assert_eq!(*owner.borrow(), None);
+
+        Sizing::Viewer.attach(&mut pane, viewer, 60, 20);
+        preview.claim(&mut pane, id);
+        assert_eq!((pane.size(), *owner.borrow()), ((120, 40), Some(id)));
+        preview.resize(&mut pane, id, 130, 50);
+        assert_eq!(pane.size(), (130, 50));
+        // The viewer's size applies once the preview goes.
+        Sizing::Viewer.resize(&mut pane, viewer, 70, 25);
+        assert_eq!(pane.size(), (130, 50));
+        preview.detach(&mut pane, id);
+        assert_eq!((pane.size(), *owner.borrow()), ((70, 25), Some(viewer)));
+
+        // One that loses the size to a claim leaves it there.
+        let mut preview = Sizing::new(true, true);
+        preview.resize(&mut pane, id, 120, 40);
+        preview.claim(&mut pane, id);
+        Sizing::Viewer.claim(&mut pane, viewer);
+        preview.resize(&mut pane, id, 140, 45);
+        assert_eq!((pane.size(), *owner.borrow()), ((70, 25), Some(viewer)));
+        preview.detach(&mut pane, id);
+        assert_eq!((pane.size(), *owner.borrow()), ((70, 25), Some(viewer)));
+
+        // With no other viewer, its size stays.
+        Sizing::Viewer.detach(&mut pane, viewer);
+        let mut preview = Sizing::new(true, true);
+        preview.resize(&mut pane, id, 120, 40);
+        preview.claim(&mut pane, id);
+        preview.detach(&mut pane, id);
+        assert_eq!((pane.size(), *owner.borrow()), ((120, 40), None));
+    }
+
+    #[tokio::test]
+    async fn preview_refuses_invalid_sizes() {
+        let mut pane = pane();
+        let id = Uuid::new_v4();
+        let owner = pane.subscribe_owner();
+        let initial = pane.size();
+        let mut preview = Sizing::new(true, true);
+        for (cols, rows) in [(0, 24), (80, 0), (501, 24), (80, 201)] {
+            preview.resize(&mut pane, id, cols, rows);
+            preview.claim(&mut pane, id);
+        }
+        assert_eq!((pane.size(), *owner.borrow()), (initial, None));
+        // An invalid size doesn't replace a valid one.
+        preview.resize(&mut pane, id, 100, 30);
+        preview.resize(&mut pane, id, 0, 0);
+        preview.claim(&mut pane, id);
+        preview.resize(&mut pane, id, 501, 30);
+        assert_eq!((pane.size(), *owner.borrow()), ((100, 30), Some(id)));
+    }
+
+    #[tokio::test]
+    async fn mirrors_never_size_the_pty() {
+        let mut pane = pane();
+        let id = Uuid::new_v4();
+        let owner = pane.subscribe_owner();
+        let initial = pane.size();
+        let mut mirror = Sizing::new(true, false);
+        mirror.attach(&mut pane, id, 100, 30);
+        mirror.resize(&mut pane, id, 100, 30);
+        mirror.claim(&mut pane, id);
+        assert_eq!((pane.size(), *owner.borrow()), (initial, None));
+        // `preview` alone changes nothing.
+        assert_eq!(Sizing::new(false, true), Sizing::Viewer);
+    }
+
     #[test]
     fn coalesce_merges_output_runs_around_sizes() {
         let data = |s: &'static [u8]| Output::Data(Bytes::from_static(s));
@@ -447,7 +615,7 @@ enum ControlMsg {
         cols: u16,
         rows: u16,
     },
-    /// User input in this viewer: make its size drive the PTY.
+    /// User input in this viewer, or a preview being shown: make its size drive the PTY.
     Claim,
     /// Report whether the terminal hides input (`input_mode` frames).
     WatchInput {
