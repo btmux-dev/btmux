@@ -264,6 +264,27 @@ try {
   await until('the answer', () => log().includes('answer window/showMessageRequest {"title":"Fetch"}'));
   console.log('PASS server prompts wait for the editor');
 
+  // A shown question goes back to waiting when another pane becomes active,
+  // unanswered, and comes back with the editor.
+  const fetches = () =>
+    log()
+      .split('\n')
+      .filter((l) => l === 'answer window/showMessageRequest {"title":"Fetch"}').length;
+  const asked = fetches();
+  writeFileSync(join(dir, 'ask.fake'), 'y\n');
+  const question = page.getByText('Fetch the inputs?');
+  await question.waitFor();
+  const terminal = (await api(`/api/panes/${paneId}/split`, 'POST', { direction: 'right' })).pane_id;
+  await question.waitFor({ state: 'hidden' });
+  await page.waitForTimeout(300);
+  assert.equal(fetches(), asked);
+  assert(!log().includes('answer window/showMessageRequest null'), 'the question was answered');
+  await api(`/api/panes/${paneId}/select`, 'POST');
+  await page.getByText('Fetch', { exact: true }).click();
+  await until('the answer', () => fetches() === asked + 1);
+  await api(`/api/panes/${terminal}`, 'DELETE');
+  console.log('PASS a shown question waits again over a terminal');
+
   // Workspace symbols open the other file in this pane.
   await page.locator(`[data-native-editor][data-pane-id="${paneId}"]`).click();
   await page.keyboard.press('ControlOrMeta+Alt+o');
@@ -1026,6 +1047,27 @@ try {
   }
   await until('the late errors', async () => (await errorTexts()).join() === 'bad,bad');
   console.log("PASS a reopened file doesn't show diagnostics for its earlier text");
+
+  // A tab attaching to the server later gets the questions still waiting,
+  // which outlive the tab they came up in.
+  await api(`/api/panes/${paneId}/open-editor`, 'POST', { path: main, line: 1, editor: 'native' });
+  await until('main.fake', async () => (await lines(page, paneId))?.startsWith('let thing') ?? false);
+  await editorRoot.focus();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await editorRoot.waitFor({ state: 'hidden' });
+  writeFileSync(join(dir, 'ask.fake'), 'z\n');
+  await page.waitForTimeout(500);
+  const later = await page.context().newPage();
+  await later.goto(page.url());
+  await until('the hidden file in the later tab', async () => (await lines(later, paneId))?.startsWith('let') ?? false);
+  // Its client attaches to the server.
+  await later.waitForTimeout(1000);
+  await page.close();
+  await api(`/api/panes/${paneId}/open-editor`, 'POST', { path: main, line: 1, editor: 'native' });
+  await later.getByText('Fetch', { exact: true }).click();
+  await until('the answer', () => fetches() === asked + 2);
+  console.log('PASS questions reach tabs attaching later');
 } catch (error) {
   const shot = process.env.TEST_SHOT;
   if (shot) for (const context of browser.contexts()) await context.pages()[0]?.screenshot({ path: shot });

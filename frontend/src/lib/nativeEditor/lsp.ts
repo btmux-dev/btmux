@@ -733,7 +733,7 @@ type Prompt = Extract<EditorServerMessage, { type: 'lsp_prompt' }>;
  * showing a file of their server, or for the one shown.
  */
 let prompts: Prompt[] = [];
-let shown: { prompt: Prompt; close: () => void } | null = null;
+let shown: { prompt: Prompt; close: () => void; requeue: () => void } | null = null;
 /** The servers of the file shown in the active pane's editor, if any. */
 let shownServers: readonly number[] = [];
 
@@ -745,7 +745,12 @@ export function showPromptsFor(servers: readonly number[]): () => void {
   shownServers = servers;
   showPrompts();
   return () => {
-    if (shownServers === servers) shownServers = [];
+    if (shownServers !== servers) return;
+    shownServers = [];
+    // After the effects of this render, which may show another of its files.
+    queueMicrotask(() => {
+      if (shown && !shownServers.includes(shown.prompt.server)) shown.requeue();
+    });
   };
 }
 
@@ -766,6 +771,7 @@ function showPrompts() {
       continue;
     }
     let answered = false;
+    let requeued = false;
     const overlay: Overlay = {
       mode: 'picker',
       title: prompt.message,
@@ -783,14 +789,23 @@ function showPrompts() {
       if (s.overlay === overlay) return;
       stop();
       shown = null;
-      if (!answered) editorConnection.answerPrompt(prompt.server, prompt.token, null);
+      if (requeued) prompts.unshift(prompt);
+      else if (!answered) editorConnection.answerPrompt(prompt.server, prompt.token, null);
       showPrompts();
     });
+    const hide = () => {
+      if (useStore.getState().overlay === overlay) useStore.getState().setOverlay(null);
+    };
     shown = {
       prompt,
       close: () => {
         answered = true;
-        if (useStore.getState().overlay === overlay) useStore.getState().setOverlay(null);
+        hide();
+      },
+      // No editor it belongs to is active: it waits for one again, unanswered.
+      requeue: () => {
+        requeued = true;
+        hide();
       },
     };
     store.setOverlay(overlay);
@@ -809,6 +824,8 @@ editorConnection.onConnection((open) => {
 // The first tab focused acts on what a server asks of the user.
 editorConnection.serverUi = (msg) => {
   if (msg.type === 'lsp_prompt') {
+    // Replayed to a socket attaching to another of this tab's servers.
+    if (prompts.some((p) => samePrompt(p, msg)) || (shown && samePrompt(shown.prompt, msg))) return;
     prompts.push(msg);
     showPrompts();
     return;

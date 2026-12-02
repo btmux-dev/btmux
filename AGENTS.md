@@ -671,8 +671,9 @@ takes an inotify watch, at most 4096 that Git doesn't ignore); turns
 `showMessageRequest` and `showDocument` into `lsp_prompt` and
 `lsp_show_document`, which only a focused tab acts on; a prompt waits in each
 tab for focus and an editor in the active pane showing a file of its server
-(servers ask when files they watch change, as nil does for `flake.lock`),
-the first answer (a dismissal answers too) wins, and
+(servers ask when files they watch change, as nil does for `flake.lock`;
+one shown goes back to waiting once no such editor is active, and tabs
+attaching to the server later get those still waiting), the first answer (a dismissal answers too) wins, and
 `lsp_prompt_done` withdraws it from the others; and
 forwards `*/refresh` requests to tabs as `$/btmux/refresh`. Files under a
 sandboxed session's mount (`set_sandboxes`, from `broadcast_state`) get servers

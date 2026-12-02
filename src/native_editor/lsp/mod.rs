@@ -205,8 +205,9 @@ pub(super) struct Server {
     /// `workspace/didChangeWatchedFiles` registrations, by id.
     watchers: Vec<(String, Vec<watch::FileWatcher>)>,
     root_watch: Option<watch::RootWatch>,
-    /// Prompts waiting for a tab, by token.
-    prompts: HashMap<u64, Prompt>,
+    /// Prompts waiting for a tab, by token, with the `lsp_prompt` sent for
+    /// each, which tabs attaching later get too.
+    prompts: BTreeMap<u64, (Prompt, String)>,
     next_prompt: u64,
 }
 
@@ -687,7 +688,7 @@ impl Inner {
                             next_pull: 0,
                             watchers: Vec::new(),
                             root_watch: None,
-                            prompts: HashMap::new(),
+                            prompts: BTreeMap::new(),
                             next_prompt: 0,
                         },
                     );
@@ -987,8 +988,7 @@ impl Inner {
                 .retain(|_, r| !matches!(r.pending, Pending::Tab(s, _) if s == socket));
             // Nobody is left to answer.
             if had && server.sockets.is_empty() {
-                let prompts: Vec<_> = server.prompts.drain().collect();
-                for (_, prompt) in prompts {
+                for (prompt, _) in std::mem::take(&mut server.prompts).into_values() {
                     server.send(match prompt {
                         Prompt::Message(rid, _) => response(rid, Value::Null),
                         Prompt::Edit(rid, ..) => not_applied(rid, NO_TAB),
@@ -1072,7 +1072,16 @@ impl Inner {
         };
         match (method.as_deref(), request_id) {
             (Some("initialize"), Some(rid)) => {
-                server.sockets.insert(socket);
+                // Prompts still waiting reach tabs attaching after them.
+                if server.sockets.insert(socket) {
+                    let prompts: Vec<_> = server.prompts.values().map(|(_, m)| m.clone()).collect();
+                    for msg in prompts {
+                        self.send_raw(socket, msg);
+                    }
+                }
+                let Some(server) = self.lsp.servers.get_mut(&id) else {
+                    return;
+                };
                 match (&server.state, &server.init) {
                     (ServerState::Ready, Some(init)) => {
                         let reply = response(rid, init.clone());
@@ -1217,7 +1226,7 @@ impl super::Hub {
         let Some(server) = inner.lsp.servers.get_mut(&id) else {
             return;
         };
-        let Some(prompt) = server.prompts.remove(&token) else {
+        let Some((prompt, _)) = server.prompts.remove(&token) else {
             return;
         };
         let apply = match prompt {
@@ -1359,7 +1368,7 @@ impl super::Hub {
         // one registers again, under its own generation.
         server.watchers.clear();
         server.root_watch = None;
-        let prompts: Vec<u64> = server.prompts.drain().map(|(token, _)| token).collect();
+        let prompts: Vec<u64> = std::mem::take(&mut server.prompts).into_keys().collect();
         let now = Instant::now();
         server.crashes.push_back(now);
         while server
@@ -1683,7 +1692,6 @@ impl Inner {
         };
         let token = server.next_prompt;
         server.next_prompt += 1;
-        server.prompts.insert(token, prompt);
         let msg = super::to_json(&EditorServerMessage::LspPrompt {
             server: id,
             token,
@@ -1691,6 +1699,7 @@ impl Inner {
             message,
             actions,
         });
+        server.prompts.insert(token, (prompt, msg.clone()));
         let sockets: Vec<_> = server.sockets.iter().copied().collect();
         for socket in sockets {
             self.send_raw(socket, msg.clone());
@@ -1716,7 +1725,7 @@ impl Inner {
             // The server withdrew a prompt.
             "$/cancelRequest" => {
                 let canceled = &message["params"]["id"];
-                let token = server.prompts.iter().find_map(|(token, prompt)| {
+                let token = server.prompts.iter().find_map(|(token, (prompt, _))| {
                     let (Prompt::Message(rid, _) | Prompt::Edit(rid, ..)) = prompt;
                     (rid == canceled).then_some(*token)
                 });
