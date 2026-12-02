@@ -3351,7 +3351,12 @@
             "name": "task_id",
             "in": "path",
             "description": "Task number",
-            "required": true
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
           }
         ],
         "responses": {
@@ -3414,7 +3419,12 @@
             "name": "task_id",
             "in": "path",
             "description": "Task number",
-            "required": true
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
           },
           {
             "name": "states",
@@ -3497,7 +3507,12 @@
             "name": "task_id",
             "in": "path",
             "description": "Task number",
-            "required": true
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
           }
         ],
         "requestBody": {

@@ -89,7 +89,7 @@ pub(crate) async fn create_task(
     summary = "Get a task",
     description = "A task with its description, steps, and their reports.",
     params(
-        ("task_id", description = "Task number"),
+        ("task_id" = u64, Path, description = "Task number"),
     ),
     responses(
         (status = 200, description = "The task", body = super::Task),
@@ -119,7 +119,7 @@ pub(crate) struct TaskWaitQuery {
     summary = "Wait for a task",
     description = "Waits until the task needs the user, is ready, or is finished.",
     params(
-        ("task_id", description = "Task number"),
+        ("task_id" = u64, Path, description = "Task number"),
         TaskWaitQuery,
     ),
     responses(
@@ -153,7 +153,7 @@ pub(crate) async fn wait_for_task(
     summary = "Act on a task",
     description = "Cancels, retries, or merges a task, or does anything else its buttons in the app do.",
     params(
-        ("task_id", description = "Task number"),
+        ("task_id" = u64, Path, description = "Task number"),
     ),
     responses(
         (status = 204, description = "Done; a merge may only be queued"),
