@@ -37,7 +37,7 @@ fi
 if [ -z "$dir" ] || [ $# -eq 0 ]; then exit 2; fi
 prompt="${*: -1}"
 name="${FAKE_AGENT_NAME:-claude}"
-task=$(printf '%s\n' "$prompt" | sed -n 's/.*btmux task #\([0-9][0-9]*\).*/\1/p' | head -n 1)
+task=$(printf '%s\n' "$prompt" | sed -n 's/.*btmux task \([0-9][0-9]*\).*/\1/p' | head -n 1)
 [ -n "$task" ] || exit 2
 mkdir -p "$dir"
 printf "%s\n" "$name" "$@" >"$dir/$name-$$.args"

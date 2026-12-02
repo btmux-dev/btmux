@@ -148,7 +148,7 @@ async fn report(
         Ok(task) => Json(ReportReply {
             task,
             message: format!(
-                "Reported to task #{task}. This step is done: stop here, without further changes."
+                "Reported to task {task}. This step is done: stop here, without further changes."
             ),
         })
         .into_response(),

@@ -169,7 +169,7 @@ try {
   const [task] = await tasks(page);
   assert(task.worktree);
   assert.deepEqual(git('log', '--format=%s', 'main..1-hello').split('\n'), [
-    'Task #1: review 2',
+    'Task 1: review 2',
     'Greet the world',
     'Add hello.txt',
   ]);

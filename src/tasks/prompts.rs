@@ -8,7 +8,7 @@ const REPORT_FINDINGS: &str = "btmux task report findings <<'EOF'\n<findings>\nE
 
 fn header(task: &Task, role: &str) -> String {
     let mut text = format!(
-        "You are the {role} for btmux task #{}: {}\n\n",
+        "You are the {role} for btmux task {}: {}\n\n",
         task.id, task.title
     );
     if task.body.is_empty() {
@@ -38,8 +38,10 @@ fn short(commit: Option<&str>) -> &str {
 const ASK: &str = "If something is unclear, or a decision belongs to the user, ask the user \
 and wait for the answer rather than guessing.";
 
-const TAIL: &str = "Run `btmux` as `\"$BTMUX_BIN\"` if it isn't on PATH. The report is how \
-btmux knows you're finished, so always end with it, then stop.";
+const TAIL: &str = "Write the task number without `#` in commits and reports (\"task 12\", not \
+\"#12\"): GitHub links `#12` to issue or pull request 12. Run `btmux` as `\"$BTMUX_BIN\"` if \
+it isn't on PATH. The report is how btmux knows you're finished, so always end with it, then \
+stop.";
 
 fn diff(task: &Task) -> String {
     format!(
@@ -139,7 +141,7 @@ pub fn fix(task: &Task, step: &Step) -> String {
         .and_then(|r| r.findings.as_deref())
         .unwrap_or("(none recorded)");
     format!(
-        "The reviewer of stage {} found these problems in your work on task #{}:\n\n\
+        "The reviewer of stage {} found these problems in your work on task {}:\n\n\
 {findings}\n\n\
 Fix the ones you agree with, commit with clear messages, and leave the working tree clean. \
 Don't push. If you disagree with a finding, don't change it, and say why in your summary. \
@@ -164,7 +166,7 @@ pub fn nudge(task: &Task, step: &Step) -> String {
         _ => format!("`{REPORT_DONE}`"),
     };
     format!(
-        "btmux is waiting for you to finish this step of task #{}. If you're done, report \
+        "btmux is waiting for you to finish this step of task {}. If you're done, report \
 with {report}. If you're waiting for an answer, say what you need.",
         task.id
     )
@@ -217,10 +219,25 @@ mod tests {
         let task = task(Fixer::Reviewer);
         let step = Step::new(StepKind::Implement, None, task.implementer.clone());
         let text = start(&task, &step);
-        assert!(text.contains("task #12: Fix login"));
+        assert!(text.contains("task 12: Fix login"));
         assert!(text.contains("Logins time out."));
         assert!(text.contains("git branch -m 12-"));
         assert!(text.contains("btmux task report done"));
+    }
+
+    #[test]
+    fn task_numbers_have_no_hash() {
+        // GitHub would link `#12`, which agents copy into commits and summaries.
+        for fixer in [Fixer::Reviewer, Fixer::Implementer] {
+            let task = task(fixer);
+            for kind in [StepKind::Implement, StepKind::Review, StepKind::Fix] {
+                let step = Step::new(kind, Some(0), task.implementer.clone());
+                for text in [start(&task, &step), fix(&task, &step), nudge(&task, &step)] {
+                    // Apart from the instruction showing what not to write.
+                    assert!(!text.replace(TAIL, "").contains("#12"), "{text}");
+                }
+            }
+        }
     }
 
     #[test]

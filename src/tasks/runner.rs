@@ -585,7 +585,7 @@ async fn on_github(state: &AppState, worktree: &Path) -> bool {
 async fn finish(state: &AppState, task: &Task, index: usize) -> Result<(), String> {
     let step = &task.steps[index];
     let worktree = PathBuf::from(task.worktree.as_deref().ok_or("The task has no worktree")?);
-    let message = format!("Task #{}: {}", task.id, step_label(step));
+    let message = format!("Task {}: {}", task.id, step_label(step));
     git::commit_leftovers(&worktree, &message).await?;
     let head = git::head(&worktree).await?;
     let branch = git::branch(&worktree).await?;
@@ -599,7 +599,8 @@ async fn finish(state: &AppState, task: &Task, index: usize) -> Result<(), Strin
                 .as_ref()
                 .map(|r| r.summary.as_str())
                 .unwrap_or("");
-            let body = format!("{summary}\n\n---\nbtmux task #{}", task.id);
+            // No `#`, which GitHub would link to another issue or pull request.
+            let body = format!("{summary}\n\n---\nbtmux task {}", task.id);
             let base = task.base.as_deref().ok_or("The task has no base branch")?;
             pr = Some(git::pr_create(&shell, &worktree, &branch, base, &task.title, &body).await?);
         }
