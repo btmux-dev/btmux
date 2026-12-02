@@ -176,7 +176,13 @@ async fn handle_socket(
     let attachment = {
         let mut mgr = state.write().await;
         let attachment = mgr.find_pty_mut(pane_id).map(|pty| {
-            pty.ensure_spawned(cols, rows)?;
+            // A preview can set a size only by claiming it.
+            let spawn_size = if matches!(sizing, Sizing::Preview { .. }) {
+                (config::DEFAULT_PTY_COLS, config::DEFAULT_PTY_ROWS)
+            } else {
+                (cols, rows)
+            };
+            pty.ensure_spawned(spawn_size.0, spawn_size.1)?;
             sizing.attach(pty, viewer_id, cols, rows);
             let (rx, replay) = pty.subscribe_replay();
             // After subscribing, so a later resize arrives as a live frame.
@@ -248,7 +254,9 @@ async fn handle_socket(
         let mut ping = super::keepalive::ticker();
         let mut pending = replay;
         let mut replaying = true;
-        let mut owner = is_owner(&owner_rx.borrow_and_update());
+        // If a preview claims before this loop starts, deliver that change
+        // after the mirror's initial size frame and replay.
+        let mut owner = !mirror && is_owner(&owner_rx.borrow_and_update());
         let mut first = vec![if mirror {
             current_size_frame(size)
         } else {
