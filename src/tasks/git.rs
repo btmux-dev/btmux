@@ -1,0 +1,402 @@
+//! Git and GitHub CLI commands the runner needs, run off the lock.
+
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+
+use tokio::process::Command;
+
+use super::{ChecksStatus, PrStatus, TaskPr};
+
+const GIT_TIMEOUT: Duration = Duration::from_secs(120);
+const CLONE_TIMEOUT: Duration = Duration::from_secs(1800);
+const GH_TIMEOUT: Duration = Duration::from_secs(60);
+
+async fn output(mut command: Command, what: &str, timeout: Duration) -> Result<String, String> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GH_PROMPT_DISABLED", "1")
+        .kill_on_drop(true);
+    let output = tokio::time::timeout(timeout, command.output())
+        .await
+        .map_err(|_| format!("{what} timed out"))?
+        .map_err(|e| format!("Could not run {what}: {e}"))?;
+    if output.status.success() {
+        return Ok(String::from_utf8_lossy(&output.stdout).trim().to_string());
+    }
+    let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    Err(if message.is_empty() {
+        format!("{what} failed")
+    } else {
+        format!("{what}: {message}")
+    })
+}
+
+pub async fn git<S: AsRef<OsStr>>(dir: &Path, args: &[S]) -> Result<String, String> {
+    let mut command = Command::new("git");
+    command.arg("-C").arg(dir).args(args);
+    output(command, "git", GIT_TIMEOUT).await
+}
+
+/// The main worktree of the repository containing `dir`.
+pub async fn main_worktree(dir: &Path) -> Result<PathBuf, String> {
+    if !dir.is_dir() {
+        return Err(format!("{} isn't a directory", dir.display()));
+    }
+    let list = git(dir, &["worktree", "list", "--porcelain"])
+        .await
+        .map_err(|_| format!("{} isn't in a Git repository", dir.display()))?;
+    list.lines()
+        .find_map(|line| line.strip_prefix("worktree "))
+        .map(PathBuf::from)
+        .ok_or_else(|| format!("{} has no worktree", dir.display()))
+}
+
+/// Whether `repo` names a repository to clone rather than a directory.
+pub fn is_url(repo: &str) -> bool {
+    repo.contains("://") || (repo.contains('@') && repo.contains(':') && !repo.starts_with('/'))
+}
+
+/// The directory name a clone of `url` gets.
+pub fn clone_name(url: &str) -> Option<String> {
+    let name = url
+        .trim_end_matches('/')
+        .rsplit(['/', ':'])
+        .next()?
+        .trim_end_matches(".git");
+    (!name.is_empty() && name != "." && name != ".." && !name.starts_with('-'))
+        .then(|| name.to_string())
+}
+
+/// Clones `url` into `parent`, or reuses an earlier clone of it there.
+pub async fn clone(url: &str, parent: &Path) -> Result<PathBuf, String> {
+    let name = clone_name(url).ok_or_else(|| format!("Can't name a clone of {url}"))?;
+    let dir = parent.join(name);
+    if dir.exists() {
+        let origin = git(&dir, &["remote", "get-url", "origin"]).await.ok();
+        if origin.as_deref() == Some(url) {
+            return Ok(dir);
+        }
+        return Err(format!(
+            "{} exists and isn't a clone of {url}",
+            dir.display()
+        ));
+    }
+    tokio::fs::create_dir_all(parent)
+        .await
+        .map_err(|e| format!("Can't create {}: {e}", parent.display()))?;
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(parent)
+        .args(["clone", "--", url])
+        .arg(&dir);
+    output(command, "git clone", CLONE_TIMEOUT).await?;
+    Ok(dir)
+}
+
+/// The remote's default branch, else the branch checked out in `repo`.
+pub async fn default_branch(repo: &Path) -> Result<String, String> {
+    if let Ok(head) = git(
+        repo,
+        &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+    )
+    .await
+    {
+        if let Some(branch) = head.strip_prefix("origin/") {
+            return Ok(branch.to_string());
+        }
+    }
+    git(repo, &["symbolic-ref", "--short", "HEAD"])
+        .await
+        .map_err(|_| "Can't tell the base branch; name one".to_string())
+}
+
+pub async fn has_origin(repo: &Path) -> bool {
+    git(repo, &["remote", "get-url", "origin"]).await.is_ok()
+}
+
+/// Fetches `base` and returns the ref to start from: the remote's, else the local branch.
+pub async fn start_point(repo: &Path, base: &str) -> Result<String, String> {
+    if has_origin(repo).await {
+        if let Err(error) = git(repo, &["fetch", "origin", "--", base]).await {
+            tracing::warn!("task: {error}");
+        }
+        let remote = format!("refs/remotes/origin/{base}");
+        if git(repo, &["show-ref", "--verify", "--quiet", &remote])
+            .await
+            .is_ok()
+        {
+            return Ok(format!("origin/{base}"));
+        }
+    }
+    let local = format!("refs/heads/{base}");
+    git(repo, &["show-ref", "--verify", "--quiet", &local])
+        .await
+        .map_err(|_| format!("No branch {base}"))?;
+    Ok(base.to_string())
+}
+
+/// Creates `task-<id>` (or `task-<id>-2`, …) at `start` and returns its name.
+pub async fn create_branch(repo: &Path, id: u64, start: &str) -> Result<String, String> {
+    for n in 1..100 {
+        let name = if n == 1 {
+            format!("task-{id}")
+        } else {
+            format!("task-{id}-{n}")
+        };
+        let exists = git(
+            repo,
+            &[
+                "show-ref",
+                "--verify",
+                "--quiet",
+                &format!("refs/heads/{name}"),
+            ],
+        )
+        .await
+        .is_ok();
+        if !exists {
+            git(repo, &["branch", "--no-track", &name, start]).await?;
+            return Ok(name);
+        }
+    }
+    Err("Can't find a free branch name".into())
+}
+
+pub async fn head(worktree: &Path) -> Result<String, String> {
+    git(worktree, &["rev-parse", "HEAD"]).await
+}
+
+pub async fn branch(worktree: &Path) -> Result<String, String> {
+    git(worktree, &["symbolic-ref", "--short", "HEAD"])
+        .await
+        .map_err(|_| "The worktree isn't on a branch".to_string())
+}
+
+/// Commits whatever the agent left uncommitted. Returns whether it did.
+pub async fn commit_leftovers(worktree: &Path, message: &str) -> Result<bool, String> {
+    if git(worktree, &["status", "--porcelain"]).await?.is_empty() {
+        return Ok(false);
+    }
+    git(worktree, &["add", "-A"]).await?;
+    git(worktree, &["commit", "-m", message]).await?;
+    Ok(true)
+}
+
+pub async fn push(worktree: &Path, branch: &str) -> Result<(), String> {
+    git(
+        worktree,
+        &[
+            "push",
+            "--set-upstream",
+            "origin",
+            &format!("HEAD:refs/heads/{branch}"),
+        ],
+    )
+    .await
+    .map(|_| ())
+}
+
+/// The GitHub CLI, found as the GitHub status finds it.
+async fn gh(shell: &str, dir: &Path) -> Result<Command, String> {
+    let gh = crate::github::gh(shell)
+        .await
+        .ok_or("The GitHub CLI (gh) isn't installed")?;
+    let mut command = Command::new(&gh.program);
+    if let Some(path) = &gh.path {
+        command.env("PATH", path);
+    }
+    command.current_dir(dir);
+    Ok(command)
+}
+
+fn parse_pr(value: &serde_json::Value) -> Option<TaskPr> {
+    let number = value["number"].as_u64()? as u32;
+    let url = value["url"].as_str()?.to_string();
+    let status = match value["state"].as_str()? {
+        "MERGED" => PrStatus::Merged,
+        "CLOSED" => PrStatus::Closed,
+        _ if value["isDraft"].as_bool() == Some(true) => PrStatus::Draft,
+        _ => PrStatus::Open,
+    };
+    Some(TaskPr {
+        number,
+        url,
+        status,
+        checks: checks(&value["statusCheckRollup"]),
+    })
+}
+
+/// The rollup's overall state, grouped as `gh pr checks` does.
+fn checks(rollup: &serde_json::Value) -> Option<ChecksStatus> {
+    let items = rollup.as_array()?;
+    if items.is_empty() {
+        return None;
+    }
+    let mut pending = false;
+    for item in items {
+        // Check runs have a status and conclusion; status contexts a state.
+        let state = item["conclusion"]
+            .as_str()
+            .filter(|c| !c.is_empty())
+            .or_else(|| item["state"].as_str())
+            .unwrap_or("");
+        match state {
+            "FAILURE" | "ERROR" | "CANCELLED" | "TIMED_OUT" | "ACTION_REQUIRED"
+            | "STARTUP_FAILURE" => return Some(ChecksStatus::Failure),
+            "SUCCESS" | "NEUTRAL" | "SKIPPED" => {}
+            _ => pending = true,
+        }
+    }
+    Some(if pending {
+        ChecksStatus::Pending
+    } else {
+        ChecksStatus::Success
+    })
+}
+
+const PR_FIELDS: &str = "number,url,state,isDraft,statusCheckRollup";
+
+/// The pull request `selector` (a number or branch) names, if any.
+pub async fn pr_view(shell: &str, dir: &Path, selector: &str) -> Result<Option<TaskPr>, String> {
+    let mut command = gh(shell, dir).await?;
+    command.args(["pr", "view", selector, "--json", PR_FIELDS]);
+    match output(command, "gh pr view", GH_TIMEOUT).await {
+        Ok(json) => {
+            let value: serde_json::Value =
+                serde_json::from_str(&json).map_err(|e| format!("gh pr view: {e}"))?;
+            Ok(parse_pr(&value))
+        }
+        Err(error) if error.contains("no pull requests found") => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Opens a draft pull request for `branch`, or finds the one already open.
+pub async fn pr_create(
+    shell: &str,
+    worktree: &Path,
+    branch: &str,
+    base: &str,
+    title: &str,
+    body: &str,
+) -> Result<TaskPr, String> {
+    if let Some(pr) = pr_view(shell, worktree, branch).await? {
+        if matches!(pr.status, PrStatus::Draft | PrStatus::Open) {
+            return Ok(pr);
+        }
+    }
+    let mut command = gh(shell, worktree).await?;
+    command.args([
+        "pr", "create", "--draft", "--head", branch, "--base", base, "--title", title, "--body",
+        body,
+    ]);
+    output(command, "gh pr create", GH_TIMEOUT).await?;
+    pr_view(shell, worktree, branch)
+        .await?
+        .ok_or_else(|| "gh created no pull request".to_string())
+}
+
+pub async fn pr_ready(shell: &str, worktree: &Path, number: u32) -> Result<(), String> {
+    let mut command = gh(shell, worktree).await?;
+    command.args(["pr", "ready", &number.to_string()]);
+    output(command, "gh pr ready", GH_TIMEOUT).await.map(|_| ())
+}
+
+pub async fn pr_merge(
+    shell: &str,
+    dir: &Path,
+    number: u32,
+    method: crate::config::MergeMethod,
+) -> Result<(), String> {
+    let mut command = gh(shell, dir).await?;
+    command.args(["pr", "merge", &number.to_string(), method.flag()]);
+    output(command, "gh pr merge", GH_TIMEOUT).await.map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn tells_urls_from_paths() {
+        assert!(is_url("https://github.com/a/b.git"));
+        assert!(is_url("git@github.com:a/b.git"));
+        assert!(!is_url("/home/me/b"));
+        assert!(!is_url("~/src/b"));
+        assert_eq!(clone_name("git@github.com:a/b.git").as_deref(), Some("b"));
+        assert_eq!(clone_name("https://github.com/a/b/").as_deref(), Some("b"));
+        assert_eq!(clone_name("https://x/-rf"), None);
+    }
+
+    #[test]
+    fn groups_checks_as_gh_does() {
+        assert_eq!(checks(&json!([])), None);
+        assert_eq!(
+            checks(
+                &json!([{"status": "COMPLETED", "conclusion": "SUCCESS"}, {"state": "SUCCESS"}])
+            ),
+            Some(ChecksStatus::Success)
+        );
+        assert_eq!(
+            checks(&json!([{"status": "IN_PROGRESS", "conclusion": ""}, {"state": "SUCCESS"}])),
+            Some(ChecksStatus::Pending)
+        );
+        assert_eq!(
+            checks(&json!([{"status": "IN_PROGRESS"}, {"state": "FAILURE"}])),
+            Some(ChecksStatus::Failure)
+        );
+    }
+
+    #[test]
+    fn parses_pull_requests() {
+        let pr = parse_pr(&json!({
+            "number": 7, "url": "https://github.com/a/b/pull/7", "state": "OPEN",
+            "isDraft": true, "statusCheckRollup": []
+        }))
+        .unwrap();
+        assert_eq!(pr.status, PrStatus::Draft);
+        assert_eq!(pr.checks, None);
+        let pr = parse_pr(&json!({"number": 7, "url": "u", "state": "MERGED", "isDraft": false}))
+            .unwrap();
+        assert_eq!(pr.status, PrStatus::Merged);
+    }
+
+    #[tokio::test]
+    async fn branches_from_the_base() {
+        let dir = std::env::temp_dir().join(format!("btmux-task-git-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "a",
+            ],
+        ] {
+            git(&dir, args).await.unwrap();
+        }
+        assert_eq!(
+            main_worktree(&dir).await.unwrap(),
+            dir.canonicalize().unwrap()
+        );
+        assert_eq!(default_branch(&dir).await.unwrap(), "main");
+        assert_eq!(start_point(&dir, "main").await.unwrap(), "main");
+        assert!(start_point(&dir, "nope").await.is_err());
+        assert_eq!(create_branch(&dir, 3, "main").await.unwrap(), "task-3");
+        assert_eq!(create_branch(&dir, 3, "main").await.unwrap(), "task-3-2");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

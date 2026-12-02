@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# A fake coding agent, also run as `codex`, so browser tests never start a real
+# one. Outside a task step it exits 2. In one, it saves its arguments in
+# $BTMUX_FAKE_AGENTS, does what the prompt asks, reports with `btmux task
+# report`, and then, as an interactive agent, takes pasted prompts. A reviewer
+# waits while $BTMUX_FAKE_AGENTS/ask exists, as if for the user's answer.
+# Status comes from hooks, as for real agents.
+set -euo pipefail
+dir="${BTMUX_FAKE_AGENTS:-}"
+if [ "${1:-}" = --version ]; then
+  echo "0.0.0 (fake)"
+  exit 0
+fi
+if [ -z "$dir" ] || [ $# -eq 0 ]; then exit 2; fi
+prompt="${*: -1}"
+name="${FAKE_AGENT_NAME:-claude}"
+task=$(printf '%s\n' "$prompt" | sed -n 's/.*btmux task #\([0-9][0-9]*\).*/\1/p' | head -n 1)
+[ -n "$task" ] || exit 2
+mkdir -p "$dir"
+printf "%s\n" "$name" "$@" >"$dir/$name-$$.args"
+report() { "$BTMUX_BIN" task report "$@"; }
+# Status hooks, as `btmux skill setup` installs them.
+hook() {
+  curl -sS --fail -X POST -H "X-Btmux-Agent-Pid: $$" -H "Authorization: Bearer $BTMUX_AUTH_TOKEN" \
+    -H 'Content-Type: application/json' --data-binary "{\"hook_event_name\":\"$1\",\"session_id\":\"fake-$$\"${2:-}}" \
+    "$BTMUX_API_URL/api/panes/$BTMUX_PANE_ID/notify" >/dev/null
+}
+
+turn() {
+  hook UserPromptSubmit
+  case "$1" in
+  *"found these problems"*)
+    echo "Hello, world." >hello.txt
+    git commit -qam "Greet the world"
+    report done "Fixed the greeting."
+    ;;
+  *"You are the implementer"*)
+    git branch -m "$task-hello"
+    echo "Hello." >hello.txt
+    git add hello.txt
+    git commit -qm "Add hello.txt"
+    report done "Adds hello.txt."
+    ;;
+  *"Don't change any files"*)
+    echo "$BTMUX_PANE_ID" >"$dir/reviewer-pane"
+    if [ -e "$dir/ask" ]; then
+      hook PermissionRequest ',"tool_name":"AskUserQuestion","tool_input":{"description":"Which greeting?"}'
+      while [ -e "$dir/ask" ]; do sleep 0.1; done
+      hook UserPromptSubmit
+    fi
+    report findings "1. hello.txt:1 greets nobody; say hello to the world."
+    ;;
+  *reviewer*)
+    echo "Reviewed." >>hello.txt
+    # Left uncommitted: btmux commits it.
+    report done "Reviewed and noted it."
+    ;;
+  esac
+  hook Stop
+}
+
+turn "$prompt"
+# Later prompts are pasted, then submitted with Enter.
+stty -icanon -echo
+printf '\e[?2004h'
+while :; do
+  text='' pasted=''
+  while IFS= read -r -n 1 -d '' c; do
+    [ -n "$pasted" ] && [ "$c" = $'\n' ] && break
+    text+="$c"
+    case "$text" in *$'\e[201~') pasted=1 ;; esac
+  done
+  turn "$text"
+done

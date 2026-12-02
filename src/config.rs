@@ -452,6 +452,11 @@ pub enum SubCommand {
         #[command(subcommand)]
         command: crate::skill::SkillCommand,
     },
+    /// Report the end of a task step from an agent in a task's pane.
+    Task {
+        #[command(subcommand)]
+        command: crate::tasks::cli::TaskCommand,
+    },
     /// Print the panes running a coding agent, with their states, as JSON.
     /// Inside a btmux pane this targets that pane's server; otherwise the
     /// `--profile` server.
@@ -861,6 +866,54 @@ impl Default for GithubConfig {
     }
 }
 
+/// `[tasks]`: tasks in agent view, carried out by coding agents in their own
+/// worktree and reviewed in stages.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
+pub struct TasksConfig {
+    /// Where repositories a task names by URL are cloned.
+    pub clone_dir: String,
+    /// How a task's pull request is merged.
+    pub merge_method: MergeMethod,
+    /// Arguments every task's Claude Code gets, before its model and effort.
+    pub claude_args: Vec<String>,
+    /// Arguments every task's Codex gets.
+    pub codex_args: Vec<String>,
+    /// Arguments every task's Antigravity CLI gets.
+    pub agy_args: Vec<String>,
+}
+
+impl Default for TasksConfig {
+    fn default() -> Self {
+        Self {
+            clone_dir: "~/src".into(),
+            merge_method: MergeMethod::Squash,
+            claude_args: vec!["--permission-mode".into(), "auto".into()],
+            codex_args: vec!["--approve-for-me".into()],
+            agy_args: vec!["--mode".into(), "auto".into()],
+        }
+    }
+}
+
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum MergeMethod {
+    Squash,
+    Merge,
+    Rebase,
+}
+
+impl MergeMethod {
+    /// `gh pr merge`'s flag.
+    pub fn flag(self) -> &'static str {
+        match self {
+            Self::Squash => "--squash",
+            Self::Merge => "--merge",
+            Self::Rebase => "--rebase",
+        }
+    }
+}
+
 /// `[browser]`: the browser surface.
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
@@ -1070,6 +1123,8 @@ pub struct FileConfig {
     pub multipass: MultipassConfig,
     /// Pull request and CI status on panes.
     pub github: GithubConfig,
+    /// Tasks in agent view.
+    pub tasks: TasksConfig,
     /// The native editor.
     #[serde(rename = "native-editor")]
     pub native_editor: NativeEditorConfig,
@@ -1160,6 +1215,7 @@ impl Default for FileConfig {
             browser: BrowserConfig::default(),
             multipass: MultipassConfig::default(),
             github: GithubConfig::default(),
+            tasks: TasksConfig::default(),
             native_editor: NativeEditorConfig::default(),
             key_overlay: KeyOverlayConfig::default(),
             language_servers: BTreeMap::new(),
@@ -2306,6 +2362,16 @@ pub fn generate_config_toml() -> String {
 # [github]
 # enabled = true
 # hosts = ["github.example.com"]   # GitHub Enterprise hosts to ask too; others never are
+
+# Tasks in the agent view: an implementer agent carries out a task in its own Git
+# worktree, review stages check the work, and it ends in a pull request (through
+# the GitHub CLI, `gh`). Agent arguments come before the model, effort, and prompt.
+# [tasks]
+# clone-dir = "~/src"   # where repositories given by URL are cloned
+# merge-method = "squash"   # "squash", "merge", or "rebase"
+# claude-args = ["--permission-mode", "auto"]
+# codex-args = ["--approve-for-me"]
+# agy-args = ["--mode", "auto"]
 
 # Language servers for the native editor. Built in: rust-analyzer,
 # typescript-language-server, ty and ruff, gopls, clangd, lua-language-server, nil,

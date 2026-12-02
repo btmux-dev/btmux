@@ -1,10 +1,10 @@
 ---
 title: "Usage and plan limits"
 sidebar:
-  order: 2
+  order: 3
 ---
 
-Open **Usage** in the agent view (`<prefix> + a`, then Tab) to see plan limits
+Open **Usage** in the agent view (`<prefix> + a`, then Tab twice) to see plan limits
 and per-model totals for tokens, completed requests, tool calls, and reported cost.
 
 ## Collecting usage

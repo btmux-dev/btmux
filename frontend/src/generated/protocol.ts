@@ -893,6 +893,124 @@ export type ConfigPreview = { toml: string,
 nix: string, };
 
 // prettier-ignore
+export type AgentCli = "claude" | "codex" | "agy";
+
+// prettier-ignore
+export type AgentSpec = { cli: AgentCli, model: string | null, effort: string | null, };
+
+// prettier-ignore
+export type Fixer = "reviewer" | "implementer";
+
+// prettier-ignore
+export type ReviewStage = { reviewer: AgentSpec, fixer: Fixer, };
+
+// prettier-ignore
+export type MergeMode = "manual" | "auto";
+
+// prettier-ignore
+export type TaskSpec = { title: string, body: string,
+/**
+ * A local repository's directory, or a URL to clone.
+ */
+repo: string,
+/**
+ * The branch to start from and merge into; the remote's default when absent.
+ */
+base: string | null, implementer: AgentSpec, stages: Array<ReviewStage>, merge: MergeMode, };
+
+// prettier-ignore
+export type Phase = "setup" | "running" | "ready" | "merged" | "done" | "canceled";
+
+// prettier-ignore
+export type StepKind = "implement" | "review" | "fix";
+
+// prettier-ignore
+export type ReportKind = "done" | "findings";
+
+// prettier-ignore
+export type Report = { kind: ReportKind, summary: string, findings: string | null,
+/**
+ * Marked done by the user rather than reported by the agent.
+ */
+by_user: boolean, };
+
+// prettier-ignore
+export type Step = { kind: StepKind,
+/**
+ * The review stage, for reviews and fixes.
+ */
+stage: number | null, agent: AgentSpec, pane_id: string | null,
+/**
+ * The agent was started (or, for a fix, prompted).
+ */
+launched: boolean,
+/**
+ * Unix seconds.
+ */
+started_at: number, ended_at: number | null, report: Report | null, reported_at: number | null,
+/**
+ * The commit the step ended on.
+ */
+head: string | null, };
+
+// prettier-ignore
+export type AttentionReason = "question" | "blocked" | "agent_exited" | "pane_closed" | "error" | "checks_failed" | "pr_closed";
+
+// prettier-ignore
+export type Attention = { reason: AttentionReason, message: string | null,
+/**
+ * The pane to go to.
+ */
+pane_id: string | null, since: number, };
+
+// prettier-ignore
+export type PrStatus = "draft" | "open" | "merged" | "closed";
+
+// prettier-ignore
+export type ChecksStatus = "pending" | "success" | "failure";
+
+// prettier-ignore
+export type TaskPr = { number: number, url: string, status: PrStatus,
+/**
+ * `None` without checks.
+ */
+checks: ChecksStatus | null, };
+
+// prettier-ignore
+export type Task = { id: number, title: string, body: string,
+/**
+ * As submitted; `repo_root` once resolved.
+ */
+repo: string, repo_root: string | null,
+/**
+ * The base branch, once resolved.
+ */
+base: string | null,
+/**
+ * What the worktree started from, which reviews diff against.
+ */
+base_commit: string | null, implementer: AgentSpec, stages: Array<ReviewStage>, merge: MergeMode, created_at: number, finished_at: number | null, phase: Phase, steps: Array<Step>, session_id: string | null, window_id: string | null,
+/**
+ * The window's first pane, a shell in the worktree.
+ */
+shell_pane: string | null,
+/**
+ * The pane the implementer runs in, for fixes.
+ */
+implementer_pane: string | null, worktree: string | null, branch: string | null,
+/**
+ * The session was created for this task, and goes with it if empty.
+ */
+created_session: boolean, pr: TaskPr | null, attention: Attention | null,
+/**
+ * The worktree and window were removed.
+ */
+cleaned_up: boolean, };
+
+// prettier-ignore
+export type TaskAction = { "type": "cancel" } | { "type": "retry" } | { "type": "restart_step" } | { "type": "mark_done", summary: string | null, } | { "type": "nudge" } | { "type": "merge" } | { "type": "clean_up", keep_branch: boolean, } | { "type": "delete" };
+
+// prettier-ignore
 export type ConfigUpdate = { prefix?: string, shell?: string, show_pane_titles?: boolean, keys?: { [key in string]: string }, session_sort?: SessionSort, window_sort?: WindowSort, editor?: Editor,
 /**
  * `[native-editor] vim`.
@@ -924,7 +1042,7 @@ folder: string | null, } | { "type": "kill_agent", pane_id: string, agent_id: nu
 /**
  * The workspace of the window to open it in; all windows without one.
  */
-folder: string | null, } | { "type": "editor_view", pane_id: string, op: EditorViewOp, } | { "type": "shut_down_editor", editor: Editor, } | { "type": "run_command", command: string, session_id: string, } | { "type": "create_worktree", pane_id: string, branch: string, } | { "type": "remove_worktree", pane_id: string, } | { "type": "update_config", update: ConfigUpdate, } | { "type": "save_config", update: ConfigUpdate, } | { "type": "reset_config" };
+folder: string | null, } | { "type": "editor_view", pane_id: string, op: EditorViewOp, } | { "type": "shut_down_editor", editor: Editor, } | { "type": "run_command", command: string, session_id: string, } | { "type": "create_worktree", pane_id: string, branch: string, } | { "type": "remove_worktree", pane_id: string, } | { "type": "create_task", task: TaskSpec, } | { "type": "task_action", id: number, action: TaskAction, } | { "type": "update_config", update: ConfigUpdate, } | { "type": "save_config", update: ConfigUpdate, } | { "type": "reset_config" };
 
 // prettier-ignore
 export type ServerMessage = { "type": "agent_telemetry", panes: Array<AgentTelemetry>, removed_panes: Array<string>, replace: boolean, } | { "type": "command_result", request_id: string | null, error: string | null, } | { "type": "state", sessions: Array<SessionSummary>, all_sessions: Array<SessionSnapshot>, agent_panes: Array<string>, } | { "type": "config", config: ClientConfig, } | { "type": "toast", message: string, level: NotificationLevel,
@@ -939,7 +1057,7 @@ os_client: number | null, } | { "type": "notification", level: NotificationLevel
 /**
  * The client that should show an OS notification; `None` lets every client decide.
  */
-os_client: number | null, } | { "type": "client", id: number, } | { "type": "open_file_browser", pane_id: string, path: string, mode: FileBrowserMode, focus_file: string | null, } | { "type": "focus_pane", pane_id: string, } | { "type": "editor_reveal", pane_id: string, path: string, line: number, } | { "type": "open_nvim", pane_id: string, } | { "type": "open_vscode", pane_id: string, path: string | null, line: number | null, explicit: boolean, } | { "type": "editor_shut_down", editor: Editor, id: string | null, replay: boolean, } | { "type": "tailscale", status: TailscaleStatus, } | { "type": "update", status: UpdateStatus | null, } | { "type": "connect", status: ConnectStatus, } | { "type": "widgets", widgets: Array<WidgetSummary>, } | { "type": "popups", popups: Array<PopupSummary>, } | { "type": "sandbox", health: SandboxHealth | null, } | { "type": "github", statuses: Array<GithubStatus>, };
+os_client: number | null, } | { "type": "client", id: number, } | { "type": "open_file_browser", pane_id: string, path: string, mode: FileBrowserMode, focus_file: string | null, } | { "type": "focus_pane", pane_id: string, } | { "type": "editor_reveal", pane_id: string, path: string, line: number, } | { "type": "open_nvim", pane_id: string, } | { "type": "open_vscode", pane_id: string, path: string | null, line: number | null, explicit: boolean, } | { "type": "editor_shut_down", editor: Editor, id: string | null, replay: boolean, } | { "type": "tailscale", status: TailscaleStatus, } | { "type": "update", status: UpdateStatus | null, } | { "type": "connect", status: ConnectStatus, } | { "type": "widgets", widgets: Array<WidgetSummary>, } | { "type": "popups", popups: Array<PopupSummary>, } | { "type": "sandbox", health: SandboxHealth | null, } | { "type": "github", statuses: Array<GithubStatus>, } | { "type": "tasks", tasks: Array<Task>, };
 
 // prettier-ignore
 export type FileBrowserMode = "files" | "git" | "process";

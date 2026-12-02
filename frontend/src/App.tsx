@@ -295,7 +295,7 @@ function AppInner({
             {/* Live window-grid thumbnails (prefix + w). Sits above the pane region
             like the Overlay; mounts lazily on first open and stays warm. */}
             {!settingsOpen && <WindowGrid send={send} />}
-            {!settingsOpen && <AgentGrid send={send} />}
+            {!settingsOpen && <AgentGrid send={send} request={request} />}
             {/* Session/window switcher modal (prefix + s). Also above the pane region;
             lazily mounted on first open and kept warm like the grid. */}
             {!settingsOpen && <SessionSwitcher send={send} />}

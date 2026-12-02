@@ -1,0 +1,115 @@
+---
+title: "Tasks"
+sidebar:
+  order: 2
+---
+
+A task hands a change to agents from start to finish. An implementer agent
+writes it in a worktree of its own, review stages check it one after another,
+and it ends in a pull request that btmux merges, or you do. The **Tasks** tab
+in the agent view (`<prefix> + a`, then Tab) shows where each task stands,
+and puts the ones waiting for you at the top.
+
+btmux runs tasks itself, so they keep going while no browser is open, and
+after a restart or `btmux upgrade`. To have an agent coordinate other agents
+instead, use the [`btmux-orchestrate`](index.md#orchestrating-agents) skill.
+
+## Creating a task
+
+Choose **New task** and fill in:
+
+| Field         | What it is                                                                                    |
+| ------------- | --------------------------------------------------------------------------------------------- |
+| Title         | A short name, used in notifications                                                           |
+| Description   | What should be accomplished; the agents read it as written                                    |
+| Repository    | A directory in a Git repository, or a URL to clone; the menu lists repositories open in panes |
+| Base branch   | Where the work starts and the pull request goes; by default the remote's default branch       |
+| Implementer   | Claude Code, Codex, or Antigravity CLI, with a model and effort, or their defaults            |
+| Review stages | Up to 8 reviewers, each with its agent, and who fixes what it finds                           |
+| Merging       | By you, or automatically once checks pass                                                     |
+
+A repository given as a URL is cloned into `clone-dir` (`~/src` by default),
+or reused if it is already there. Tasks are numbered 1, 2, 3, and so on.
+
+## How a task runs
+
+1. **Setup.** btmux finds or creates a session named after the repository,
+   then a worktree on branch `task-<number>` from the base branch, with a
+   window of its own.
+2. **Implement.** The implementer starts in a pane beside the window's shell.
+   It's told the task number and renames the branch to a descriptive name
+   starting with it, such as `12-fix-login-timeout`; the window takes that
+   name. It commits its work, and btmux pushes the branch and opens a draft
+   pull request, so CI runs during the reviews. The implementer's summary
+   becomes the pull request's description.
+3. **Review stages**, one at a time. Each reviewer starts in a pane under the
+   implementer and reviews everything since the base. Per stage, choose who
+   fixes what it finds:
+   - **Reviewer fixes**: the reviewer fixes and commits its findings itself.
+   - **Implementer fixes**: the reviewer only reports its findings, and btmux
+     sends them to the implementer, which fixes the ones it agrees with. If
+     the implementer has stopped, a new one takes over.
+
+   A reviewer's pane closes when its stage ends. btmux commits anything an
+   agent left uncommitted and pushes after every step.
+4. **Ready.** After the last stage, the pull request is marked ready for
+   review. Automatic merging waits for checks to pass; otherwise choose
+   **Merge**. A pull request merged on GitHub counts too.
+5. **Clean up.** After the merge, btmux removes the worktree, its window, and
+   the branch, local and remote. It also closes the session if the task
+   created it and nothing else runs there.
+
+Pull requests need a GitHub `origin` and [`gh`](https://cli.github.com).
+Without one, a task stops at **Ready** with its work on the branch, and
+**Clean up** removes the worktree and window but keeps the branch.
+
+Each agent ends its step by running `btmux task report`, which is how btmux
+knows the step is done; agents are told how in their prompt.
+
+## When a task needs you
+
+A task that waits for you moves to **Needs you** and sends a notification,
+and the Tasks tab shows how many tasks are waiting. That happens when:
+
+| Reason                | What happened                                                     |
+| --------------------- | ----------------------------------------------------------------- |
+| Waiting for an answer | The agent stopped without reporting; it's likely asking something |
+| Waiting for a decision | The agent asked for a permission or a choice                     |
+| Agent stopped         | The agent exited, or never started                                |
+| Pane closed           | The step's pane was closed                                        |
+| Checks failed         | The pull request's checks failed                                  |
+| Pull request closed   | The pull request was closed without merging                       |
+| Error                 | Setup, a push, or `gh` failed; the message says what              |
+
+Choose **Go to pane** to answer in the agent's pane. The task carries on by
+itself once the agent works again. Other actions:
+
+| Action             | Does                                                                      |
+| ------------------ | ------------------------------------------------------------------------- |
+| Remind to report   | Asks the agent to report if it's done                                     |
+| Mark step done     | Ends the step without the agent's report                                  |
+| Restart step       | Closes the step's pane and starts a new agent for it                      |
+| Retry              | Tries again after an error, or after you reopen a closed pull request     |
+| Cancel task        | Stops its agents, keeping the worktree, branch, and pull request          |
+| Clean up           | Removes the worktree and window of a canceled or finished task            |
+| Delete             | Removes a finished task from the list                                     |
+
+Claude Code and Codex ask whether to trust each new folder they start in, and
+each task's worktree is new, so the first agent of a task usually needs you
+once.
+
+## Configuration
+
+```toml
+[tasks]
+clone-dir = "~/repos"                         # where URLs are cloned
+merge-method = "squash"                       # "squash", "merge", or "rebase"
+claude-args = ["--permission-mode", "auto"]   # each agent's arguments
+codex-args = ["--approve-for-me"]
+agy-args = ["--mode", "auto"]
+```
+
+The arguments shown are the defaults. They come before the model, effort, and
+prompt, so they set how much an agent may do without asking. Claude Code
+and Codex start as `btmux claude` and `btmux codex` would start them, so their
+[usage](usage.md) is counted.

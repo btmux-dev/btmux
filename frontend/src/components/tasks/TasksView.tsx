@@ -1,0 +1,444 @@
+import { useEffect, useMemo, useState } from 'react';
+import { HStack, VStack } from '@astryxdesign/core/Layout';
+import { List, ListItem } from '@astryxdesign/core/List';
+import { Button } from '@astryxdesign/core/Button';
+import { Text } from '@astryxdesign/core/Text';
+import { Banner } from '@astryxdesign/core/Banner';
+import { Link } from '@astryxdesign/core/Link';
+import { EmptyState } from '@astryxdesign/core/EmptyState';
+import { Icon } from '@astryxdesign/core/Icon';
+import { StatusDot } from '@astryxdesign/core/StatusDot';
+import { Stepper, Step as StepperStep } from '@astryxdesign/core/Stepper';
+import { AlertDialog } from '@astryxdesign/core/AlertDialog';
+import { ListTodo, Plus } from 'lucide-react';
+import type { Step, Task, TaskAction } from '../../generated/protocol';
+import type { ClientMessage } from '../../protocol/messages';
+import { useStore } from '../../state/store';
+import { formatSince } from '../../lib/agentGroups';
+import {
+  TASK_GROUP_LABELS,
+  agentLabel,
+  focusPane,
+  groupTasks,
+  plannedSteps,
+  stepLabel,
+  taskStatus,
+  type TaskGroup,
+} from '../../lib/tasks';
+import { NewTaskDialog } from './NewTaskDialog';
+
+interface Props {
+  request: (msg: ClientMessage) => Promise<string | null>;
+  /** Shows the pane and closes agent view. */
+  onGoToPane: (paneId: string) => void;
+}
+
+const GROUP_DOT: Record<TaskGroup, 'warning' | 'accent' | 'success' | 'neutral'> = {
+  attention: 'warning',
+  running: 'accent',
+  ready: 'success',
+  finished: 'neutral',
+};
+
+interface Confirm {
+  title: string;
+  description: string;
+  actionLabel: string;
+  action: TaskAction;
+}
+
+function useNow(intervalMs: number) {
+  const [now, setNow] = useState(() => Date.now() / 1000);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now() / 1000), intervalMs);
+    return () => window.clearInterval(timer);
+  }, [intervalMs]);
+  return now;
+}
+
+/** Tasks in agent view: what each is doing, what it waits on, and its steps. */
+export function TasksView({ request, onGoToPane }: Props) {
+  const tasks = useStore((s) => s.tasks);
+  const allSessions = useStore((s) => s.allSessions);
+  const now = useNow(15_000);
+  const groups = useMemo(() => groupTasks(tasks), [tasks]);
+  const ordered = useMemo(() => groups.flatMap(([, members]) => members), [groups]);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [confirm, setConfirm] = useState<(Confirm & { id: number }) | null>(null);
+  const selected = ordered.find((task) => task.id === selectedId) ?? ordered[0];
+
+  const paneExists = (paneId: string | null) =>
+    !!paneId && allSessions.some((s) => s.windows.some((w) => w.panes.some((p) => p.id === paneId)));
+
+  const act = async (id: number, action: TaskAction) => {
+    await request({ type: 'task_action', id, action });
+  };
+
+  const list = (
+    <VStack gap={3}>
+      <Button label="New task" icon={<Plus />} variant="primary" onClick={() => setCreating(true)} />
+      {groups.map(([group, members]) => (
+        <List
+          key={group}
+          density="compact"
+          data-task-group={group}
+          header={
+            <HStack gap={2} vAlign="center">
+              <StatusDot variant={GROUP_DOT[group]} label={TASK_GROUP_LABELS[group]} />
+              <Text type="label">{TASK_GROUP_LABELS[group]}</Text>
+              <Text type="supporting" color="secondary" hasTabularNumbers>
+                {members.length}
+              </Text>
+            </HStack>
+          }
+        >
+          {members.map((task) => (
+            <ListItem
+              key={task.id}
+              data-task-row={task.id}
+              isSelected={task === selected}
+              align="start"
+              label={
+                <Text maxLines={1}>
+                  <Text type="inherit" color="secondary" hasTabularNumbers>
+                    #{task.id}
+                  </Text>{' '}
+                  {task.title}
+                </Text>
+              }
+              description={
+                <VStack gap={0.5}>
+                  <Text type="supporting" maxLines={2}>
+                    {taskStatus(task)}
+                  </Text>
+                  <Text type="supporting" color="secondary" maxLines={1} className="btm-mono">
+                    {task.branch ?? task.repo}
+                  </Text>
+                </VStack>
+              }
+              endContent={
+                <Text type="supporting" color="secondary" hasTabularNumbers>
+                  {formatSince(task.attention?.since ?? task.created_at, now)}
+                </Text>
+              }
+              onClick={() => setSelectedId(task.id)}
+            />
+          ))}
+        </List>
+      ))}
+    </VStack>
+  );
+
+  return (
+    <HStack gap={4} className="h-full min-h-0" vAlign="stretch">
+      <AlertDialog
+        isOpen={confirm !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirm(null);
+        }}
+        title={confirm?.title ?? ''}
+        description={confirm?.description ?? ''}
+        actionLabel={confirm?.actionLabel ?? ''}
+        onAction={() => {
+          if (confirm) void act(confirm.id, confirm.action);
+          setConfirm(null);
+        }}
+        onKeyDown={(e) => e.stopPropagation()}
+      />
+      <NewTaskDialog isOpen={creating} onClose={() => setCreating(false)} request={request} />
+      <VStack className="w-80 shrink-0 overflow-auto" gap={3}>
+        {list}
+      </VStack>
+      <VStack className="min-w-0 flex-1 overflow-auto" gap={4}>
+        {selected ? (
+          <TaskDetail
+            key={selected.id}
+            task={selected}
+            now={now}
+            act={(action) => act(selected.id, action)}
+            confirm={(c) => setConfirm({ ...c, id: selected.id })}
+            onGoToPane={onGoToPane}
+            paneExists={paneExists}
+          />
+        ) : (
+          <VStack hAlign="center" vAlign="center" className="h-full">
+            <EmptyState
+              icon={<Icon icon={ListTodo} size="lg" color="secondary" />}
+              title="No tasks yet"
+              description="A task is carried out by an implementer agent in its own worktree, checked by review stages, and ends in a pull request."
+              actions={<Button label="New task" icon={<Plus />} onClick={() => setCreating(true)} />}
+            />
+          </VStack>
+        )}
+      </VStack>
+    </HStack>
+  );
+}
+
+interface DetailProps {
+  task: Task;
+  now: number;
+  act: (action: TaskAction) => Promise<void>;
+  confirm: (confirm: Confirm) => void;
+  onGoToPane: (paneId: string) => void;
+  paneExists: (paneId: string | null) => boolean;
+}
+
+function TaskDetail({ task, now, act, confirm, onGoToPane, paneExists }: DetailProps) {
+  const finished = task.phase === 'done' || task.phase === 'canceled';
+  const current = task.phase === 'running' ? task.steps[task.steps.length - 1] : undefined;
+  const pane = focusPane(task);
+  const attention = task.attention;
+
+  const actions = (
+    <HStack gap={2} wrap="wrap">
+      {paneExists(pane) && (
+        <Button
+          label="Go to pane"
+          variant={attention ? 'primary' : 'secondary'}
+          size="sm"
+          onClick={() => pane && onGoToPane(pane)}
+        />
+      )}
+      {attention && (attention.reason === 'question' || attention.reason === 'agent_exited') && current?.launched && (
+        <Button label="Remind to report" size="sm" variant="secondary" onClick={() => void act({ type: 'nudge' })} />
+      )}
+      {current && (
+        <Button
+          label="Mark step done"
+          size="sm"
+          variant="secondary"
+          onClick={() => void act({ type: 'mark_done', summary: null })}
+        />
+      )}
+      {current && (
+        <Button
+          label="Restart step"
+          size="sm"
+          variant="secondary"
+          onClick={() =>
+            confirm({
+              title: `Restart ${stepLabel(current)}?`,
+              description:
+                current.kind === 'fix'
+                  ? 'Sends the findings to the implementer again, or starts a new implementer if it stopped.'
+                  : 'Closes the step’s pane, stopping its agent, and starts a new agent for the step. Changes it committed stay.',
+              actionLabel: 'Restart step',
+              action: { type: 'restart_step' },
+            })
+          }
+        />
+      )}
+      {attention && (attention.reason === 'error' || attention.reason === 'pr_closed') && (
+        <Button label="Retry" size="sm" variant="secondary" onClick={() => void act({ type: 'retry' })} />
+      )}
+      {task.phase === 'ready' && task.pr && task.pr.status !== 'merged' && (
+        <Button
+          label="Merge"
+          size="sm"
+          variant="secondary"
+          onClick={() =>
+            confirm({
+              title: `Merge pull request #${task.pr?.number}?`,
+              description: 'Merges it now, then removes the task’s worktree, window, and branch.',
+              actionLabel: 'Merge',
+              action: { type: 'merge' },
+            })
+          }
+        />
+      )}
+      {!finished && (
+        <Button
+          label="Cancel task"
+          size="sm"
+          variant="secondary"
+          onClick={() =>
+            confirm({
+              title: `Cancel task #${task.id}?`,
+              description: 'Stops its agents. The worktree, branch, and any pull request stay until you clean up.',
+              actionLabel: 'Cancel task',
+              action: { type: 'cancel' },
+            })
+          }
+        />
+      )}
+      {(finished || task.phase === 'ready') && !task.cleaned_up && task.worktree && (
+        <Button
+          label="Clean up"
+          size="sm"
+          variant="secondary"
+          onClick={() =>
+            confirm({
+              title: 'Remove the worktree?',
+              description: `Removes ${task.worktree}, its window, and uncommitted changes in it. The branch ${task.branch ?? ''} stays.`,
+              actionLabel: 'Remove worktree',
+              action: { type: 'clean_up', keep_branch: true },
+            })
+          }
+        />
+      )}
+      {finished && (
+        <Button
+          label="Delete"
+          size="sm"
+          variant="ghost"
+          onClick={() =>
+            confirm({
+              title: `Delete task #${task.id}?`,
+              description: 'Removes it from the list. Its branch and pull request are not touched.',
+              actionLabel: 'Delete',
+              action: { type: 'delete' },
+            })
+          }
+        />
+      )}
+    </HStack>
+  );
+
+  return (
+    <VStack gap={4} data-task-detail={task.id}>
+      <VStack gap={1}>
+        <Text type="large" hasTabularNumbers>
+          #{task.id} {task.title}
+        </Text>
+        <Text type="supporting" color="secondary">
+          {taskStatus(task)} · created {formatSince(task.created_at, now)} ago
+        </Text>
+      </VStack>
+      {attention && (
+        <Banner
+          status={attention.reason === 'error' || attention.reason === 'checks_failed' ? 'error' : 'warning'}
+          title={attentionTitle(task)}
+          description={attention.message ?? undefined}
+        />
+      )}
+      {actions}
+      <TaskFacts task={task} />
+      <TaskSteps task={task} now={now} />
+      {task.body && (
+        <VStack gap={1}>
+          <Text type="label">Description</Text>
+          <Text className="whitespace-pre-wrap">{task.body}</Text>
+        </VStack>
+      )}
+    </VStack>
+  );
+}
+
+function attentionTitle(task: Task): string {
+  const step = task.phase === 'running' ? task.steps[task.steps.length - 1] : undefined;
+  const where = step ? ` (${stepLabel(step)})` : '';
+  switch (task.attention?.reason) {
+    case 'question':
+      return `The agent may be asking you something${where}`;
+    case 'blocked':
+      return `The agent is waiting for a decision${where}`;
+    case 'agent_exited':
+      return `The agent stopped${where}`;
+    case 'pane_closed':
+      return `The step's pane was closed${where}`;
+    case 'checks_failed':
+      return 'Checks failed on the pull request';
+    case 'pr_closed':
+      return 'The pull request was closed';
+    default:
+      return 'Something went wrong';
+  }
+}
+
+function TaskFacts({ task }: { task: Task }) {
+  const facts: [string, React.ReactNode][] = [
+    ['Repository', task.repo_root ?? task.repo],
+    ['Branch', task.branch && `${task.branch}${task.base ? ` from ${task.base}` : ''}`],
+    ['Worktree', !task.cleaned_up && task.worktree],
+    [
+      'Pull request',
+      task.pr && (
+        <HStack gap={2} vAlign="center">
+          <Link href={task.pr.url} isExternalLink>
+            #{task.pr.number}
+          </Link>
+          <Text type="supporting" color="secondary">
+            {task.pr.status}
+            {task.pr.checks && ` · checks ${task.pr.checks}`}
+          </Text>
+        </HStack>
+      ),
+    ],
+    ['Merging', <Text key="merge">{task.merge === 'auto' ? 'Automatic, once checks pass' : 'By you'}</Text>],
+  ];
+  return (
+    <VStack gap={1}>
+      {facts.map(
+        ([label, value]) =>
+          value && (
+            <HStack key={label} gap={2} vAlign="start">
+              <Text type="supporting" color="secondary" className="w-28 shrink-0">
+                {label}
+              </Text>
+              {typeof value === 'string' ? <Text className="btm-mono min-w-0 break-all">{value}</Text> : value}
+            </HStack>
+          ),
+      )}
+    </VStack>
+  );
+}
+
+function TaskSteps({ task, now }: { task: Task; now: number }) {
+  // Steps taken, then those still planned (a fix only if its review finds something).
+  const planned = plannedSteps(task);
+  const taken = task.steps;
+  const rest = planned.filter(
+    (p) =>
+      !taken.some((s) => s.kind === p.kind && s.stage === p.stage) &&
+      !(p.kind === 'fix' && taken.some((s) => s.kind === 'review' && s.stage === p.stage && s.ended_at != null)),
+  );
+  const rows: (Step | Pick<Step, 'kind' | 'stage'>)[] = [...taken, ...rest];
+  const done = taken.filter((s) => s.ended_at != null).length;
+  const active = task.phase === 'running' ? done : rows.length;
+  const status = (step: Step | Pick<Step, 'kind' | 'stage'>, index: number) => {
+    if (index === active && task.attention) return 'warning' as const;
+    if ('ended_at' in step && step.ended_at != null) return 'success' as const;
+    return undefined;
+  };
+  return (
+    <VStack gap={1}>
+      <Text type="label">Steps</Text>
+      <Stepper activeStep={active} orientation="vertical" density="compact" label={`Task #${task.id} steps`}>
+        {rows.map((step, index) => {
+          const real = 'agent' in step ? step : undefined;
+          const agent =
+            real?.agent ?? (step.kind === 'review' ? task.stages[step.stage ?? 0]?.reviewer : task.implementer);
+          const time = real?.launched
+            ? formatSince(real.started_at, real.ended_at ?? now)
+            : real
+              ? 'starting'
+              : 'planned';
+          return (
+            <StepperStep
+              key={`${step.kind}-${step.stage}-${index}`}
+              step={index}
+              label={stepLabel(step)}
+              description={agent ? `${agentLabel(agent)} · ${time}` : time}
+              status={status(step, index)}
+            >
+              {real?.report && (
+                <VStack gap={1}>
+                  <Text type="supporting" className="whitespace-pre-wrap">
+                    {real.report.summary}
+                  </Text>
+                  {real.report.findings && (
+                    <Text type="supporting" color="secondary" className="whitespace-pre-wrap">
+                      {real.report.findings}
+                    </Text>
+                  )}
+                </VStack>
+              )}
+            </StepperStep>
+          );
+        })}
+      </Stepper>
+    </VStack>
+  );
+}

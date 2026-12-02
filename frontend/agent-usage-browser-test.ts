@@ -260,6 +260,8 @@ try {
   await page.getByText('next tab', { exact: true }).click();
   assert.equal(await selectedView(), 'Live panes');
   await page.getByText('next tab', { exact: true }).click();
+  assert.equal(await selectedView(), 'Tasks');
+  await page.getByText('next tab', { exact: true }).click();
   assert.equal(await selectedView(), 'Usage');
   await page.getByRole('table', { name: 'Agent usage by pane' }).waitFor();
   // Re-exporting the same batch leaves totals unchanged.

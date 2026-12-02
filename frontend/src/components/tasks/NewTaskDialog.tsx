@@ -1,0 +1,318 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import { Layout, LayoutContent, LayoutFooter, HStack, VStack } from '@astryxdesign/core/Layout';
+import { TextInput } from '@astryxdesign/core/TextInput';
+import { TextArea } from '@astryxdesign/core/TextArea';
+import { Selector } from '@astryxdesign/core/Selector';
+import { Button } from '@astryxdesign/core/Button';
+import { IconButton } from '@astryxdesign/core/IconButton';
+import { Text } from '@astryxdesign/core/Text';
+import { Banner } from '@astryxdesign/core/Banner';
+import { Plus, X } from 'lucide-react';
+import type { AgentCli, AgentSpec, Fixer, MergeMode, TaskSpec } from '../../generated/protocol';
+import type { ClientMessage } from '../../protocol/messages';
+import { useStore } from '../../state/store';
+import { AGENT_CLIS, EFFORTS, defaultAgent, emptySpec } from '../../lib/tasks';
+
+interface Props {
+  isOpen: boolean;
+  onClose: () => void;
+  request: (msg: ClientMessage) => Promise<string | null>;
+}
+
+// The last submitted agents, stages, merge mode, and repository, per browser.
+const DEFAULTS_KEY = 'btmux-task-defaults';
+const MAX_STAGES = 8;
+const DEFAULT_EFFORT = '';
+
+function loadDefaults(): TaskSpec {
+  const spec = emptySpec();
+  try {
+    const saved = JSON.parse(localStorage.getItem(DEFAULTS_KEY) ?? 'null');
+    if (saved && typeof saved === 'object') {
+      return {
+        ...spec,
+        repo: typeof saved.repo === 'string' ? saved.repo : spec.repo,
+        implementer: saved.implementer ?? spec.implementer,
+        stages: Array.isArray(saved.stages) ? saved.stages : spec.stages,
+        merge: saved.merge === 'auto' ? 'auto' : 'manual',
+      };
+    }
+  } catch {
+    // Use the built-in defaults.
+  }
+  return spec;
+}
+
+function saveDefaults(spec: TaskSpec) {
+  try {
+    const { repo, implementer, stages, merge } = spec;
+    localStorage.setItem(DEFAULTS_KEY, JSON.stringify({ repo, implementer, stages, merge }));
+  } catch {
+    // Storage full or disabled; nothing to keep.
+  }
+}
+
+function AgentFields({
+  label,
+  agent,
+  onChange,
+}: {
+  label: string;
+  agent: AgentSpec;
+  onChange: (a: AgentSpec) => void;
+}) {
+  return (
+    <HStack gap={2} vAlign="end" wrap="wrap">
+      <Selector
+        label={`${label} agent`}
+        width={180}
+        options={AGENT_CLIS.map(({ value, label }) => ({ value, label }))}
+        value={agent.cli}
+        onChange={(value) => {
+          const cli = value as AgentCli;
+          // Effort names differ between CLIs.
+          const effort = agent.effort && EFFORTS[cli].includes(agent.effort) ? agent.effort : null;
+          onChange({ ...agent, cli, effort });
+        }}
+      />
+      <TextInput
+        label="Model"
+        width={180}
+        placeholder="Default"
+        value={agent.model ?? ''}
+        onChange={(value) => onChange({ ...agent, model: value.trim() ? value : null })}
+      />
+      <Selector
+        label="Effort"
+        width={140}
+        options={[
+          { value: DEFAULT_EFFORT, label: 'Default' },
+          ...EFFORTS[agent.cli].map((value) => ({ value, label: value })),
+        ]}
+        value={agent.effort ?? DEFAULT_EFFORT}
+        onChange={(value) => onChange({ ...agent, effort: value || null })}
+      />
+    </HStack>
+  );
+}
+
+/** A task to queue: what to do, where, and which agents implement and review it. */
+export function NewTaskDialog({ isOpen, onClose, request }: Props) {
+  const [spec, setSpec] = useState<TaskSpec>(loadDefaults);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const titleRef = useRef<HTMLDivElement>(null);
+  const allSessions = useStore((s) => s.allSessions);
+
+  // Main worktrees of panes' repos, for picking one quickly.
+  const knownRepos = useMemo(() => {
+    const roots = new Set<string>();
+    for (const session of allSessions)
+      for (const window of session.windows)
+        for (const pane of window.panes) if (pane.git?.main_worktree) roots.add(pane.git.worktree_root);
+    return [...roots].sort();
+  }, [allSessions]);
+
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (isOpen && !wasOpen.current) {
+      setError(null);
+      requestAnimationFrame(() => titleRef.current?.querySelector('input')?.focus());
+    }
+    wasOpen.current = isOpen;
+  }, [isOpen]);
+
+  const update = (change: Partial<TaskSpec>) => setSpec((prev) => ({ ...prev, ...change }));
+  const canSubmit = !submitting && spec.title.trim() !== '' && spec.repo.trim() !== '';
+
+  const submit = async () => {
+    if (!canSubmit) return;
+    setSubmitting(true);
+    setError(null);
+    const task = { ...spec, base: spec.base?.trim() || null };
+    const failure = await request({ type: 'create_task', task });
+    setSubmitting(false);
+    if (failure) {
+      setError(failure);
+      return;
+    }
+    saveDefaults(task);
+    useStore.getState().showToast(`Task queued: ${task.title.trim()}`, 'success');
+    setSpec({ ...loadDefaults(), title: '', body: '' });
+    onClose();
+  };
+
+  const setStage = (index: number, change: { reviewer?: AgentSpec; fixer?: Fixer }) =>
+    update({ stages: spec.stages.map((stage, i) => (i === index ? { ...stage, ...change } : stage)) });
+
+  return (
+    <Dialog
+      isOpen={isOpen}
+      onOpenChange={(value) => {
+        if (!value) onClose();
+      }}
+      purpose="form"
+      width={720}
+      maxHeight="90dvh"
+      onKeyDown={(e: React.KeyboardEvent) => {
+        // React bubbles portal events to agent view's handler.
+        e.stopPropagation();
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          onClose();
+        }
+      }}
+    >
+      <Layout
+        header={<DialogHeader title="New task" onOpenChange={(value) => !value && onClose()} />}
+        content={
+          <LayoutContent padding={4}>
+            <VStack gap={4}>
+              <VStack ref={titleRef}>
+                <TextInput
+                  label="Title"
+                  isRequired
+                  value={spec.title}
+                  onChange={(title) => update({ title })}
+                  placeholder="Fix the login timeout"
+                />
+              </VStack>
+              <TextArea
+                label="Description"
+                description="What should be accomplished. The agents read it as written."
+                value={spec.body}
+                onChange={(body) => update({ body })}
+                rows={8}
+              />
+              <HStack gap={2} vAlign="end" wrap="wrap">
+                <TextInput
+                  label="Repository"
+                  isRequired
+                  description="A directory in a Git repository, or a URL to clone"
+                  value={spec.repo}
+                  onChange={(repo) => update({ repo })}
+                  placeholder="~/src/project or https://github.com/owner/project"
+                  width="100%"
+                  containerClassName="min-w-0 flex-1"
+                  controlClassName="btm-mono"
+                />
+                {knownRepos.length > 0 && (
+                  <Selector
+                    label="Known repositories"
+                    isLabelHidden
+                    variant="secondary"
+                    placeholder="Open repositories"
+                    hasSearch
+                    options={knownRepos.map((root) => ({
+                      value: root,
+                      label: root.split('/').pop() || root,
+                      description: root,
+                    }))}
+                    value={knownRepos.includes(spec.repo) ? spec.repo : undefined}
+                    onChange={(repo) => update({ repo })}
+                  />
+                )}
+              </HStack>
+              <TextInput
+                label="Base branch"
+                isOptional
+                description="Where the work starts and its pull request goes"
+                value={spec.base ?? ''}
+                onChange={(base) => update({ base })}
+                placeholder="The remote's default branch"
+                width={320}
+              />
+              <VStack gap={2}>
+                <Text type="label">Implementer</Text>
+                <AgentFields
+                  label="Implementer"
+                  agent={spec.implementer}
+                  onChange={(implementer) => update({ implementer })}
+                />
+              </VStack>
+              <VStack gap={2}>
+                <HStack gap={2} vAlign="center" hAlign="between">
+                  <Text type="label">Review stages</Text>
+                  <Button
+                    label="Add stage"
+                    variant="ghost"
+                    size="sm"
+                    icon={<Plus />}
+                    isDisabled={spec.stages.length >= MAX_STAGES}
+                    onClick={() =>
+                      update({
+                        stages: [
+                          ...spec.stages,
+                          spec.stages[spec.stages.length - 1] ?? { reviewer: defaultAgent('codex'), fixer: 'reviewer' },
+                        ],
+                      })
+                    }
+                  />
+                </HStack>
+                {spec.stages.length === 0 && (
+                  <Text type="supporting" color="secondary">
+                    No reviews: the implementation goes straight to a pull request.
+                  </Text>
+                )}
+                {spec.stages.map((stage, index) => (
+                  <HStack key={index} gap={2} vAlign="end" wrap="wrap">
+                    <Text type="supporting" color="secondary" hasTabularNumbers>
+                      {index + 1}.
+                    </Text>
+                    <AgentFields
+                      label={`Stage ${index + 1} reviewer`}
+                      agent={stage.reviewer}
+                      onChange={(reviewer) => setStage(index, { reviewer })}
+                    />
+                    <Selector
+                      label="Fixes"
+                      width={190}
+                      options={[
+                        { value: 'reviewer', label: 'Reviewer fixes' },
+                        { value: 'implementer', label: 'Implementer fixes' },
+                      ]}
+                      value={stage.fixer}
+                      onChange={(fixer) => setStage(index, { fixer: fixer as Fixer })}
+                    />
+                    <IconButton
+                      label={`Remove stage ${index + 1}`}
+                      icon={<X />}
+                      variant="ghost"
+                      onClick={() => update({ stages: spec.stages.filter((_, i) => i !== index) })}
+                    />
+                  </HStack>
+                ))}
+              </VStack>
+              <Selector
+                label="Merging"
+                width={320}
+                options={[
+                  { value: 'manual', label: 'I merge the pull request' },
+                  { value: 'auto', label: 'Merge once checks pass' },
+                ]}
+                value={spec.merge}
+                onChange={(merge) => update({ merge: merge as MergeMode })}
+              />
+              {error && <Banner status="error" title="Can't create the task" description={error} />}
+            </VStack>
+          </LayoutContent>
+        }
+        footer={
+          <LayoutFooter hasDivider>
+            <HStack gap={2} hAlign="end">
+              <Button label="Cancel" variant="secondary" onClick={onClose} />
+              <Button
+                label="Create task"
+                variant="primary"
+                isDisabled={!canSubmit}
+                isLoading={submitting}
+                onClick={() => void submit()}
+              />
+            </HStack>
+          </LayoutFooter>
+        }
+      />
+    </Dialog>
+  );
+}

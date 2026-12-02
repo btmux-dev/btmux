@@ -667,6 +667,56 @@ Options:
       --timeout <TIMEOUT>  Seconds to wait, at most 3600 [default: 600]
 ```
 
+### `btmux task`
+
+Report the end of a task step from an agent in a task's pane
+
+```text
+Usage: btmux task <COMMAND>
+
+Commands:
+  report  End this pane's task step: `done` with a summary, or (for a reviewer whose findings the implementer fixes) `findings`. Text is read from stdin when not given
+  help    Print this message or the help of the given subcommand(s)
+```
+
+#### `btmux task report`
+
+End this pane's task step: `done` with a summary, or (for a reviewer whose findings the implementer fixes) `findings`. Text is read from stdin when not given
+
+```text
+Usage: btmux task report <COMMAND>
+
+Commands:
+  done      The step is done. SUMMARY says what was done and why; after the implementation, it becomes the pull request's description
+  findings  The review found problems for the implementer to fix
+  help      Print this message or the help of the given subcommand(s)
+```
+
+##### `btmux task report done`
+
+The step is done. SUMMARY says what was done and why; after the implementation, it becomes the pull request's description
+
+```text
+Usage: btmux task report done [SUMMARY]
+
+Arguments:
+  [SUMMARY]  Read from stdin if omitted or `-`
+```
+
+##### `btmux task report findings`
+
+The review found problems for the implementer to fix
+
+```text
+Usage: btmux task report findings [OPTIONS] [FINDINGS]
+
+Arguments:
+  [FINDINGS]  Numbered findings; read from stdin if omitted or `-`
+
+Options:
+      --summary <SUMMARY>  A one-line summary
+```
+
 ### `btmux events`
 
 Print server events as they happen, one line each, until interrupted: sessions, windows, and panes created, renamed, selected, or closed; agent state changes; notifications; widgets and popups. Inside a btmux pane this targets that pane's server; otherwise the `--profile` server. Reconnects after the server restarts or upgrades. Sandboxed panes can't use it

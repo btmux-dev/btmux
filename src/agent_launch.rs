@@ -7,6 +7,8 @@ use std::process::Command;
 pub enum Agent {
     Claude,
     Codex,
+    /// Antigravity CLI, which reports no telemetry to btmux.
+    Agy,
 }
 
 impl Agent {
@@ -14,6 +16,7 @@ impl Agent {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
+            Self::Agy => "agy",
         }
     }
 }
@@ -93,7 +96,11 @@ fn command(
     env: impl Fn(&str) -> Option<OsString>,
 ) -> Result<Command, String> {
     let mut command = Command::new(program(agent, &env));
-    if let Some(telemetry) = Telemetry::from_env(&env)? {
+    let telemetry = match agent {
+        Agent::Agy => None,
+        _ => Telemetry::from_env(&env)?,
+    };
+    if let Some(telemetry) = telemetry {
         match agent {
             Agent::Claude => {
                 command
@@ -145,6 +152,7 @@ fn command(
                         ),
                     ]);
             }
+            Agent::Agy => {}
         }
     }
     command.args(args);
@@ -154,9 +162,12 @@ fn command(
 /// Unix replaces the wrapper so PTY process detection and signals see the agent.
 pub fn run(agent: Agent, args: &[OsString]) -> i32 {
     let argv: Vec<_> = std::env::args_os().collect();
-    let mut command = match command(agent, forwarded_args(&argv, args), |name| {
-        std::env::var_os(name)
-    }) {
+    exec(agent, forwarded_args(&argv, args))
+}
+
+/// Runs the agent with exactly `args`, as `run` does.
+pub fn exec(agent: Agent, args: &[OsString]) -> i32 {
+    let mut command = match command(agent, args, |name| std::env::var_os(name)) {
         Ok(command) => command,
         Err(error) => {
             eprintln!("btmux: {error}");

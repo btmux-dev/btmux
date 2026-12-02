@@ -128,6 +128,7 @@ fn initial_messages(mgr: &crate::session::manager::SessionManager) -> Vec<String
         })
         .unwrap(),
     );
+    messages.push(mgr.tasks.message());
     messages
 }
 
@@ -281,6 +282,13 @@ async fn handle_command(cmd: ClientMessage, state: &AppState) -> Result<(), Stri
     } = &cmd
     {
         return run_palette_command(command, *session_id, state).await;
+    }
+
+    if let ClientMessage::CreateTask { task } = cmd {
+        return crate::tasks::create(&*state.read().await, task).map(|_| ());
+    }
+    if let ClientMessage::TaskAction { id, action } = cmd {
+        return crate::tasks::act(state, id, action).await;
     }
 
     // Worktree commands run git off the lock and broadcast their own state.
@@ -570,6 +578,8 @@ async fn handle_command(cmd: ClientMessage, state: &AppState) -> Result<(), Stri
         ClientMessage::RunCommand { .. }
         | ClientMessage::CreateWorktree { .. }
         | ClientMessage::RemoveWorktree { .. }
+        | ClientMessage::CreateTask { .. }
+        | ClientMessage::TaskAction { .. }
         | ClientMessage::UpdateConfig { .. }
         | ClientMessage::SaveConfig { .. }
         | ClientMessage::ResetConfig
@@ -1188,6 +1198,15 @@ pub(crate) enum ClientMessage {
     RemoveWorktree {
         pane_id: Uuid,
     },
+    /// Queue a task for agents to carry out.
+    CreateTask {
+        task: crate::tasks::TaskSpec,
+    },
+    TaskAction {
+        #[cfg_attr(test, ts(type = "number"))]
+        id: u64,
+        action: crate::tasks::TaskAction,
+    },
     UpdateConfig {
         update: Box<crate::config::ConfigUpdate>,
     },
@@ -1311,6 +1330,10 @@ pub enum ServerMessage {
     /// Pull request and CI status of pane branches; sent on connect and on change.
     Github {
         statuses: Vec<crate::github::GithubStatus>,
+    },
+    /// Every task; sent on connect and on change.
+    Tasks {
+        tasks: Vec<crate::tasks::Task>,
     },
 }
 
@@ -1445,11 +1468,15 @@ mod tests {
             Err(tokio::sync::broadcast::error::RecvError::Lagged(_))
         ));
         let state = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
-        let [config, snapshot, update, sandbox, github, popups, widgets] =
+        let [config, snapshot, update, sandbox, github, popups, widgets, tasks] =
             &resynchronize(&mut events, &state).await[..]
         else {
-            panic!("expected config, state, update, sandbox, github, popups, and widgets");
+            panic!("expected config, state, update, sandbox, github, popups, widgets, and tasks");
         };
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(tasks).unwrap(),
+            serde_json::json!({"type": "tasks", "tasks": []})
+        );
         // Sent unknown too, so tabs drop a status from before a restart.
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(update).unwrap(),

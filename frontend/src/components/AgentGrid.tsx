@@ -39,15 +39,19 @@ import { KeyHint } from './KeyHint';
 import { usePressHint } from '../hooks/usePressHint';
 import { chromePalette } from '../lib/chrome-colors';
 import { AgentUsageView } from './AgentUsageView';
+import { TasksView } from './tasks/TasksView';
+import { needsYouCount } from '../lib/tasks';
+import { Badge } from '@astryxdesign/core/Badge';
 import { AgentBroadcastDialog, type BroadcastTarget } from './AgentBroadcastDialog';
 import { cycleTabs, enterTabPanel } from '../lib/tabKeys';
 import { NARROW_QUERY } from '../lib/touch';
 
 interface Props {
   send: (msg: ClientMessage) => void;
+  request: (msg: ClientMessage) => Promise<string | null>;
 }
 
-const VIEWS = ['panes', 'usage'] as const;
+const VIEWS = ['panes', 'tasks', 'usage'] as const;
 type AgentView = (typeof VIEWS)[number];
 
 /** Keys a focused tab handles itself; the rest still reach the grid. */
@@ -260,8 +264,9 @@ function SizeDeadline({ paneId, onExpire }: { paneId: string; onExpire: (paneId:
 }
 
 /** Every agent, grouped by state, with live mirrors of the ones chosen. */
-export function AgentGrid({ send }: Props) {
+export function AgentGrid({ send, request }: Props) {
   const [view, setView] = useState<AgentView>('panes');
+  const needsYou = useStore((s) => needsYouCount(s.tasks));
   const open = useStore((s) => s.agentGridOpen);
   const mounted = useStore((s) => s.agentGridMounted);
   const setOpen = useStore((s) => s.setAgentGridOpen);
@@ -474,6 +479,21 @@ export function AgentGrid({ send }: Props) {
     const session = allSessions.find((item) => item.id === entry.sessionId);
     navigate(`/s/${encodeURIComponent(session?.name ?? entry.sessionName)}/w/${encodeURIComponent(entry.windowName)}`);
     setOpen(false);
+  };
+
+  // Any pane, such as a task's, whether or not an agent runs in it.
+  const goToPane = (paneId: string) => {
+    for (const session of allSessions) {
+      const windowIndex = session.windows.findIndex((w) => w.panes.some((p) => p.id === paneId));
+      if (windowIndex < 0) continue;
+      const window = session.windows[windowIndex];
+      send({ type: 'switch_window', session_id: session.id, index: windowIndex });
+      send({ type: 'select_pane', session_id: session.id, pane_id: paneId });
+      navigate(`/s/${encodeURIComponent(session.name)}/w/${encodeURIComponent(window.name)}`);
+      setOpen(false);
+      return;
+    }
+    useStore.getState().showToast('That pane is gone', 'error');
   };
 
   const reset = (entry: AgentPaneEntry | undefined) => {
@@ -992,6 +1012,12 @@ export function AgentGrid({ send }: Props) {
                 isFullBleed
               >
                 <Tab value="panes" label="Live panes" panelId="agents-panes" />
+                <Tab
+                  value="tasks"
+                  label="Tasks"
+                  panelId="agents-tasks"
+                  endContent={needsYou > 0 ? <Badge variant="warning" label={needsYou} /> : undefined}
+                />
                 <Tab value="usage" label="Usage" panelId="agents-usage" />
               </TabList>
             </LayoutHeader>
@@ -1035,6 +1061,11 @@ export function AgentGrid({ send }: Props) {
                 </>
               )}
             </VStack>
+            {view === 'tasks' && open && (
+              <VStack id="agents-tasks" role="tabpanel" aria-label="Tasks" className="h-full">
+                <TasksView request={request} onGoToPane={goToPane} />
+              </VStack>
+            )}
             {view === 'usage' && open && (
               <VStack id="agents-usage" role="tabpanel" aria-label="Usage" className="h-full">
                 <AgentUsageView />

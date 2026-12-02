@@ -1,0 +1,251 @@
+//! What agents are told at each step. They end every step with
+//! `btmux task report`, which is how the runner knows a step is done.
+
+use super::{Fixer, Step, StepKind, Task};
+
+const REPORT_DONE: &str = "btmux task report done <<'EOF'\n<summary>\nEOF";
+const REPORT_FINDINGS: &str = "btmux task report findings <<'EOF'\n<findings>\nEOF";
+
+fn header(task: &Task, role: &str) -> String {
+    let mut text = format!(
+        "You are the {role} for btmux task #{}: {}\n\n",
+        task.id, task.title
+    );
+    if task.body.is_empty() {
+        text.push_str("The task has no further description.\n");
+    } else {
+        text.push_str("The task:\n\n");
+        text.push_str(&task.body);
+        text.push('\n');
+    }
+    text
+}
+
+fn place(task: &Task) -> String {
+    format!(
+        "You work in the Git worktree {}, on branch {}, which started from {} ({}).",
+        task.worktree.as_deref().unwrap_or("?"),
+        task.branch.as_deref().unwrap_or("?"),
+        task.base.as_deref().unwrap_or("?"),
+        short(task.base_commit.as_deref()),
+    )
+}
+
+fn short(commit: Option<&str>) -> &str {
+    commit.map(|c| &c[..c.len().min(12)]).unwrap_or("?")
+}
+
+const ASK: &str = "If something is unclear, or a decision belongs to the user, ask the user \
+and wait for the answer rather than guessing.";
+
+const TAIL: &str = "Run `btmux` as `\"$BTMUX_BIN\"` if it isn't on PATH. The report is how \
+btmux knows you're finished, so always end with it, then stop.";
+
+fn diff(task: &Task) -> String {
+    format!(
+        "Review the changes since the base: `git diff {}...HEAD` and `git log {}..HEAD`.",
+        short(task.base_commit.as_deref()),
+        short(task.base_commit.as_deref()),
+    )
+}
+
+/// The prompt that starts `step`'s agent.
+pub fn start(task: &Task, step: &Step) -> String {
+    match step.kind {
+        StepKind::Implement => implement(task),
+        StepKind::Review => review(task, step),
+        StepKind::Fix => {
+            let mut text = header(task, "implementer");
+            text.push('\n');
+            text.push_str(&place(task));
+            text.push_str(
+                " An earlier agent implemented the task there; you take over from it.\n\n",
+            );
+            text.push_str(&fix(task, step));
+            text
+        }
+    }
+}
+
+fn implement(task: &Task) -> String {
+    let mut text = header(task, "implementer");
+    text.push('\n');
+    text.push_str(&place(task));
+    text.push_str(&format!(
+        "\n\nFirst rename the branch to a short descriptive name that starts with the task \
+number, for example `git branch -m {}-fix-login-timeout`.\n\n\
+Implement the task completely, with tests where the project has them. Commit your work with \
+clear messages and leave the working tree clean. Don't push or open a pull request: btmux \
+does that, using your summary as the pull request's description.\n\n{ASK}\n\n\
+When you're finished, report a summary of what you changed and why, written as a pull \
+request description:\n\n{REPORT_DONE}\n\n{TAIL} Reviewers will check your work next, and \
+you may be asked to fix what they find.\n",
+        task.id
+    ));
+    text
+}
+
+fn review(task: &Task, step: &Step) -> String {
+    let stage = step.stage.unwrap_or(0);
+    let fixer = task
+        .stages
+        .get(stage)
+        .map(|s| s.fixer)
+        .unwrap_or(Fixer::Reviewer);
+    let mut text = header(
+        task,
+        &format!("reviewer for stage {} of {}", stage + 1, task.stages.len()),
+    );
+    text.push('\n');
+    text.push_str(&place(task));
+    text.push_str(&format!(
+        " An implementer carried out the task{}. {}\n\n\
+Review the work carefully and independently: whether it does what the task asks, \
+correctness, edge cases, error handling, tests, and code quality. Verify your findings \
+rather than guessing.\n\n",
+        if stage > 0 {
+            ", and earlier review stages checked and fixed it"
+        } else {
+            ""
+        },
+        diff(task),
+    ));
+    match fixer {
+        Fixer::Reviewer => text.push_str(&format!(
+            "Then fix what you found. Commit each fix with a clear message and leave the \
+working tree clean. Don't push.\n\n{ASK}\n\n\
+When you're finished, report what you found and fixed:\n\n{REPORT_DONE}\n\n{TAIL}\n"
+        )),
+        Fixer::Implementer => text.push_str(&format!(
+            "Don't change any files: the implementer fixes what you find. {ASK}\n\n\
+When you're finished, report your findings for the implementer, numbered, each with the \
+file and line, the problem, and a suggested fix:\n\n{REPORT_FINDINGS}\n\n\
+If you found nothing worth fixing, report done instead, saying what you checked:\n\n\
+{REPORT_DONE}\n\n{TAIL}\n"
+        )),
+    }
+    text
+}
+
+/// Sent to the implementer with a review stage's findings.
+pub fn fix(task: &Task, step: &Step) -> String {
+    let stage = step.stage.unwrap_or(0);
+    let findings = task
+        .steps
+        .iter()
+        .rev()
+        .find(|s| s.kind == StepKind::Review && s.stage == Some(stage))
+        .and_then(|s| s.report.as_ref())
+        .and_then(|r| r.findings.as_deref())
+        .unwrap_or("(none recorded)");
+    format!(
+        "The reviewer of stage {} found these problems in your work on task #{}:\n\n\
+{findings}\n\n\
+Fix the ones you agree with, commit with clear messages, and leave the working tree clean. \
+Don't push. If you disagree with a finding, don't change it, and say why in your summary. \
+{ASK}\n\n\
+When you're finished, report what you fixed and what you declined:\n\n{REPORT_DONE}\n\n{TAIL}\n",
+        stage + 1,
+        task.id,
+    )
+}
+
+/// Reminds an agent that stopped without reporting.
+pub fn nudge(task: &Task, step: &Step) -> String {
+    let report = match step.kind {
+        StepKind::Review
+            if step
+                .stage
+                .and_then(|s| task.stages.get(s))
+                .is_some_and(|s| s.fixer == Fixer::Implementer) =>
+        {
+            format!("`{REPORT_FINDINGS}` with your findings, or `{REPORT_DONE}` if there are none")
+        }
+        _ => format!("`{REPORT_DONE}`"),
+    };
+    format!(
+        "btmux is waiting for you to finish this step of task #{}. If you're done, report \
+with {report}. If you're waiting for an answer, say what you need.",
+        task.id
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::*;
+    use super::*;
+
+    fn task(fixer: Fixer) -> Task {
+        let agent = AgentSpec {
+            cli: AgentCli::Codex,
+            model: None,
+            effort: None,
+        };
+        Task {
+            id: 12,
+            title: "Fix login".into(),
+            body: "Logins time out.".into(),
+            repo: "/r".into(),
+            repo_root: Some("/r".into()),
+            base: Some("main".into()),
+            base_commit: Some("0123456789abcdef".into()),
+            implementer: agent.clone(),
+            stages: vec![ReviewStage {
+                reviewer: agent.clone(),
+                fixer,
+            }],
+            merge: MergeMode::Manual,
+            created_at: 0,
+            finished_at: None,
+            phase: Phase::Running,
+            steps: Vec::new(),
+            session_id: None,
+            window_id: None,
+            shell_pane: None,
+            implementer_pane: None,
+            worktree: Some("/r-task-12".into()),
+            branch: Some("task-12".into()),
+            created_session: false,
+            pr: None,
+            attention: None,
+            cleaned_up: false,
+        }
+    }
+
+    #[test]
+    fn implementer_learns_the_task_number_and_how_to_report() {
+        let task = task(Fixer::Reviewer);
+        let step = Step::new(StepKind::Implement, None, task.implementer.clone());
+        let text = start(&task, &step);
+        assert!(text.contains("task #12: Fix login"));
+        assert!(text.contains("Logins time out."));
+        assert!(text.contains("git branch -m 12-"));
+        assert!(text.contains("btmux task report done"));
+    }
+
+    #[test]
+    fn reviewers_report_findings_only_when_the_implementer_fixes() {
+        let step = Step::new(StepKind::Review, Some(0), task(Fixer::Reviewer).implementer);
+        let own = start(&task(Fixer::Reviewer), &step);
+        assert!(own.contains("fix what you found") && !own.contains("report findings"));
+        assert!(own.contains("git diff 0123456789ab...HEAD"));
+        let theirs = start(&task(Fixer::Implementer), &step);
+        assert!(theirs.contains("Don't change any files") && theirs.contains("report findings"));
+    }
+
+    #[test]
+    fn fixes_quote_the_findings() {
+        let mut task = task(Fixer::Implementer);
+        let mut review = Step::new(StepKind::Review, Some(0), task.implementer.clone());
+        review.report = Some(Report {
+            kind: ReportKind::Findings,
+            summary: "s".into(),
+            findings: Some("1. Off by one in a.rs:3".into()),
+            by_user: false,
+        });
+        task.steps.push(review);
+        let step = Step::new(StepKind::Fix, Some(0), task.implementer.clone());
+        assert!(fix(&task, &step).contains("1. Off by one in a.rs:3"));
+        assert!(start(&task, &step).contains("you take over"));
+    }
+}

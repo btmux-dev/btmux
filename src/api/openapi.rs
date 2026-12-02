@@ -257,6 +257,9 @@ const UNDOCUMENTED: &[&str] = &[
     "/api/vscode/license",
     "/api/wallpaper/check",
     "/api/widgets/{id}",
+    // `btmux task`, in a task's panes.
+    "/api/panes/{pane_id}/task-agent",
+    "/api/panes/{pane_id}/task-report",
     // `btmux pick`, `confirm`, and `input`, and sandboxed shells.
     "/api/panes/{pane_id}/widget",
     "/api/multipass/bridge",

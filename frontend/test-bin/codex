@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# The fake agent (`claude`) as Codex.
+FAKE_AGENT_NAME=codex exec "$(dirname "$0")/claude" "$@"

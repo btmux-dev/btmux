@@ -365,13 +365,13 @@ impl Poller {
     }
 }
 
-struct Gh {
-    program: OsString,
+pub(crate) struct Gh {
+    pub program: OsString,
     /// Replaces the server's `PATH`.
-    path: Option<OsString>,
+    pub path: Option<OsString>,
 }
 
-async fn gh(shell: &str) -> Option<Gh> {
+pub(crate) async fn gh(shell: &str) -> Option<Gh> {
     use crate::agent_limits::{programs_paths, AskShell};
     // Polling never starts a shell after the first time; the Health tab can.
     let [path] = programs_paths(shell, [OsString::from("gh")], AskShell::Once).await;
