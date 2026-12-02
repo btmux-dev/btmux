@@ -179,16 +179,13 @@ pub async fn wait(
         changed.borrow_and_update();
         let task = state.read().await.tasks.get(id)?;
         let reached = states.contains(&TaskState::of(&task));
-        if reached
-            || tokio::time::timeout_at(deadline, changed.changed())
-                .await
-                .is_err()
-        {
+        if reached || tokio::time::Instant::now() >= deadline {
             return Some(TaskWait {
                 task: (&task).into(),
                 timed_out: !reached,
             });
         }
+        let _ = tokio::time::timeout_at(deadline, changed.changed()).await;
     }
 }
 
@@ -354,6 +351,8 @@ mod tests {
         let none = Duration::ZERO;
         let outcome = wait(&state, id, &SETTLED, none).await.unwrap();
         assert!(outcome.timed_out);
+        let outcome = wait(&state, id, &[TaskState::Running], none).await.unwrap();
+        assert!(!outcome.timed_out);
         assert!(wait(&state, id + 1, &SETTLED, none).await.is_none());
 
         let waiting = tokio::spawn({
@@ -375,6 +374,26 @@ mod tests {
         tokio::task::yield_now().await;
         tasks().await.tasks.remove(id);
         assert!(waiting.await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn cancel_stops_the_agent_after_the_request_is_dropped() {
+        let (state, id, pane) = app().await;
+        let mut mgr = state.write().await;
+        mgr.create_session(None).await;
+        mgr.tasks
+            .update(id, |task| task.implementer_pane = Some(pane));
+        {
+            let request = super::super::act(&state, id, super::super::TaskAction::Cancel);
+            tokio::pin!(request);
+            assert!(futures_util::poll!(request).is_pending());
+        }
+        drop(mgr);
+        let outcome = wait(&state, id, &[TaskState::Finished], Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert_eq!(outcome.task.phase, Phase::Canceled);
+        assert!(state.read().await.find_pane(pane).is_none());
     }
 
     #[tokio::test]

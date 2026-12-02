@@ -778,6 +778,14 @@ const MERGING: &str = "btmux is asking GitHub to merge the pull request; try aga
 
 /// Runs a user action on a task.
 pub async fn act(state: &AppState, id: TaskId, action: TaskAction) -> Result<(), String> {
+    // A disconnected client must not interrupt a task mutation halfway through.
+    let state = state.clone();
+    tokio::spawn(async move { act_inner(&state, id, action).await })
+        .await
+        .map_err(|error| format!("Task action failed: {error}"))?
+}
+
+async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(), String> {
     let task = state
         .read()
         .await
@@ -786,32 +794,32 @@ pub async fn act(state: &AppState, id: TaskId, action: TaskAction) -> Result<(),
         .ok_or_else(|| format!("No task #{id}"))?;
     match action {
         TaskAction::Cancel => {
-            // Against the current task, so no merge starts after it.
-            let canceled = state.read().await.tasks.update(id, |task| {
-                if task.phase.finished() {
-                    return Err("The task already ended".to_string());
-                }
-                if task.merge_in_flight {
-                    return Err(MERGING.into());
-                }
-                task.phase = Phase::Canceled;
-                task.attention = None;
-                task.finished_at = Some(now());
-                task.merge_requested_at = None;
-                Ok(task.pr.clone().filter(|_| task.merge_armed))
-            });
-            let requested = canceled.ok_or_else(|| format!("No task #{id}"))??;
-            // With any pane launched since the action was asked for.
-            let task = state.read().await.tasks.get(id).unwrap_or(task);
-            {
+            let (task, requested) = {
                 let mut mgr = state.write().await;
+                // Stop the current agents before a waiter can observe cancellation.
+                let canceled = mgr.tasks.update(id, |task| {
+                    if task.phase.finished() {
+                        return Err("The task already ended".to_string());
+                    }
+                    if task.merge_in_flight {
+                        return Err(MERGING.into());
+                    }
+                    task.phase = Phase::Canceled;
+                    task.attention = None;
+                    task.finished_at = Some(now());
+                    task.merge_requested_at = None;
+                    Ok(task.clone())
+                });
+                let task = canceled.ok_or_else(|| format!("No task #{id}"))??;
                 for pane in task.agent_panes() {
                     if Some(pane) != task.shell_pane && mgr.find_pane(pane).is_some() {
                         let _ = mgr.kill_pane_by_id(pane);
                     }
                 }
                 crate::ws::control::broadcast_state(&mgr);
-            }
+                let requested = task.pr.clone().filter(|_| task.merge_armed);
+                (task, requested)
+            };
             // Auto-merge that btmux turned on; a merge queue keeps its entry.
             if let Some(pr) = requested {
                 let shell = state.read().await.shell().to_owned();
