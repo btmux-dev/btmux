@@ -28,6 +28,9 @@ actions, saved state, and API types can change in any release.
   after `nix flake update`, waits for the native editor to show one of its
   files in the active pane, rather than coming up over a terminal.
   ([#227](https://github.com/btmux-dev/btmux/pull/227))
+- The touch key bar's keys reach `btmux pick`, `confirm`, and `input` with the
+  on-screen keyboard hidden, and the native editor's panels, Vim prompt, and
+  go-to-line dialog. ([#230](https://github.com/btmux-dev/btmux/pull/230))
 
 ## [0.0.229] - 2026-12-01
 

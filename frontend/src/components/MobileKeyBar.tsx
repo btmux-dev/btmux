@@ -75,13 +75,13 @@ export function MobileKeyBar({
   const pressKey = (key: string, modifiers: KeyModifiers) => {
     const state = useStore.getState();
     const focused = document.activeElement;
-    // Neovim, a pane widget, or a text field such as pane search gets the key itself.
+    // Neovim, a pane widget, an editor's panel, or a text field such as pane search gets the key itself.
     if (
       focused instanceof HTMLElement &&
       (focused.dataset.nvimInput !== undefined ||
         focused.dataset.browserInput !== undefined ||
         focused.dataset.nativeEditor !== undefined ||
-        focused.closest('[data-pane-widget]') ||
+        focused.closest('[data-pane-widget], .cm-panels') ||
         (focused.matches(TEXT_FIELDS) && !focused.closest('[data-pane-terminal]')))
     ) {
       return dispatchKey(focused, key, modifiers);

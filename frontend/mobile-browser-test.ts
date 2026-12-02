@@ -194,13 +194,14 @@ try {
   await page.getByLabel('Terminal').first().tap();
   const focusedInput = () => page.evaluate(() => document.activeElement?.closest('[data-pane-terminal]') !== null);
   assert(await focusedInput());
+  // First, on an empty line: after Up, it would run the shell's last command.
+  await keys('Enter').tap();
   await keys('Esc').tap();
   await keys('Tab').tap();
   await keys('Up').tap();
-  await keys('Enter').tap();
   assert(await focusedInput());
   // Escape then Tab would leave the terminal; the key bar's Tab reaches it.
-  assert.equal(await takeInput(page), '\x1b\t\x1b[A\r');
+  assert.equal(await takeInput(page), '\r\x1b\t\x1b[A');
 
   // Ctrl and Alt apply once, to a key-bar key or the next typed key.
   await keys('Ctrl').tap();
@@ -792,6 +793,16 @@ try {
     'the terminal has focus again',
   );
 
+  // With the keyboard hidden, Enter answers at once and leaves it hidden.
+  await pick();
+  await keys('Hide keyboard').tap();
+  await keys('Down').tap();
+  assert((await selectedChoice()).includes('choice-2'));
+  assert(await pickFilter.evaluate((input) => input !== document.activeElement), 'the keyboard stays hidden');
+  await keys('Enter').tap();
+  await picker.waitFor({ state: 'detached' });
+  await pickOutput(/^choice-2$/m);
+
   // Tapping the terminal doesn't take typing from the menu.
   await pick();
   await page.getByLabel('Terminal').first().tap({ force: true });
@@ -855,6 +866,12 @@ try {
       .getAnimations({ subtree: true })
       .every((a) => a.playState !== 'running' || a.effect?.getComputedTiming().endTime === Infinity),
   );
+  // The keys fit without scrolling.
+  const overflow = await popupKeys('Esc').evaluate((button) => {
+    const bar = button.parentElement!;
+    return bar.scrollWidth - bar.clientWidth;
+  });
+  assert(overflow <= 0, `the keys overflow the bar by ${overflow}px`);
   await popupKeys('Esc').tap();
   for (let eof = 0; eof < 2; eof++) {
     await popupKeys('Ctrl').tap();
@@ -869,7 +886,7 @@ try {
   const editorDir = mkdtempSync(path.join(tmpdir(), 'btmux-mobile-editor-'));
   const editorFiles = ['one.txt', 'two.txt'].map((name) => path.join(editorDir, name));
   for (const file of editorFiles) {
-    writeFileSync(file, 'x\n');
+    writeFileSync(file, 'x\ny\n');
     const opened = await api(`/api/panes/${pickPane}/open-editor`, {
       method: 'POST',
       body: JSON.stringify({ path: file, line: null, editor: 'native' }),
@@ -882,6 +899,31 @@ try {
   await closeIcon.waitFor();
   const iconVisibility = () => closeIcon.evaluate((icon) => getComputedStyle(icon).visibility);
   assert.equal(await iconVisibility(), 'visible');
+  // Enter reaches the editor's text and its panels, which don't pass it on to the text.
+  const editorText = page.locator('[data-native-editor]');
+  const editorLines = () => editorText.locator('.cm-line').allInnerTexts();
+  await editorText.getByText('x', { exact: true }).waitFor();
+  const linesBefore = await editorLines();
+  await editorText.focus();
+  await keys('Ctrl').tap();
+  await page.keyboard.type('g');
+  const gotoLine = page.locator('.cm-dialog input');
+  await gotoLine.waitFor();
+  await gotoLine.fill('2');
+  await page.locator('.cm-dialog-close').focus();
+  await keys('Enter').tap();
+  assert.deepEqual(await editorLines(), linesBefore, 'Enter in a panel does not edit the text');
+  await gotoLine.focus();
+  await keys('Enter').tap();
+  await gotoLine.waitFor({ state: 'detached' });
+  await page.getByText(/Ln 2,/).waitFor();
+  await editorText.focus();
+  await keys('Enter').tap();
+  await waitForAsync(
+    page,
+    (lines) => document.querySelectorAll('[data-native-editor] .cm-line').length === lines + 1,
+    linesBefore.length,
+  );
   const editorView = (op: object) =>
     page.evaluate(
       async ({ pane, op }) => {

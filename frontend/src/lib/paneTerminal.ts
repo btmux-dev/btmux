@@ -4,6 +4,7 @@ import '@wterm/dom/css';
 import type { Theme } from '../state/types';
 import { macEditKey } from './macEditKeys';
 import { macOptionText } from './macOption';
+import { keyCodeFor } from './browserInput';
 import { findUrls } from './urlDetect';
 import { IOS, keepInsertedText } from './dictation';
 import { isTouchPrimary } from './touch';
@@ -121,7 +122,19 @@ export type KeyModifiers = { ctrlKey?: boolean; altKey?: boolean; shiftKey?: boo
 
 /** Press a key on an input, as the keyboard would. */
 export function dispatchKey(input: Element, key: string, modifiers: KeyModifiers = {}) {
-  const init = { key, code: keyCode(key), ...modifiers, bubbles: true, cancelable: true, composed: true };
+  // CodeMirror's dialogs and panels read it. Its text takes names, and holds back
+  // Enter and Backspace by code on phones, for the keyboard's own DOM changes.
+  const legacyCode = input.matches('[data-native-editor]') ? 0 : keyCodeFor(key);
+  const init = {
+    key,
+    code: keyCode(key),
+    keyCode: legacyCode,
+    which: legacyCode,
+    ...modifiers,
+    bubbles: true,
+    cancelable: true,
+    composed: true,
+  };
   input.dispatchEvent(new KeyboardEvent('keydown', init));
   input.dispatchEvent(new KeyboardEvent('keyup', init));
 }
@@ -658,6 +671,8 @@ export class PaneTerminal {
 
   /** Press a key through wterm's input, as the keyboard would, so keybindings and key encoding apply. */
   pressKey(key: string, modifiers: KeyModifiers = {}) {
+    // Synthetic keys don't follow focus to it.
+    if (this.focusTarget) return dispatchKey(this.focusTarget, key, modifiers);
     const input = this.element.querySelector('textarea');
     if (!input) return;
     const wtermInput = (this.wterm as unknown as { input: WTermInput | null }).input;

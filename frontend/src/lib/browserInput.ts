@@ -47,7 +47,7 @@ export function isPasteChord(
 }
 
 /** The Windows virtual key code, which Chromium's editing needs, for a key from its name. */
-function keyCodeFor(key: string): number {
+export function keyCodeFor(key: string): number {
   return usKey(key)?.keyCode ?? 0;
 }
 
@@ -142,7 +142,7 @@ export function keyMessage(
     down,
     key: e.key,
     code: e.code,
-    // Synthetic keys, as from the mobile key bar, have none.
+    // Some synthetic keys have none.
     key_code: e.keyCode || keyCodeFor(e.key),
     text: down ? keyText(e) : null,
     modifiers: modifierBits(e),
