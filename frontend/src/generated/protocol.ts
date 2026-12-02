@@ -75,6 +75,24 @@ plan: string | null,
 updated_at: number, limits: Array<AgentLimit>, };
 
 // prettier-ignore
+export type AgentModel = {
+/**
+ * What `--model` takes.
+ */
+id: string, label: string, description: string | null,
+/**
+ * The efforts it accepts, `None` when the CLI doesn't say.
+ */
+efforts: Array<string> | null, };
+
+// prettier-ignore
+export type AgentModels = { models: Array<AgentModel>,
+/**
+ * The model the CLI uses without `--model`, when it says.
+ */
+default: AgentModel | null, error: string | null, };
+
+// prettier-ignore
 export type NotificationLevel = "info" | "attention" | "success" | "error";
 
 // prettier-ignore

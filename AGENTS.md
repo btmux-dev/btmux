@@ -281,8 +281,13 @@ attention (question, blocked, exited), which notifies. After each step btmux
 commits leftovers and pushes; after the implementation it opens a draft PR
 with `gh` (`git.rs`, GitHub `origin` only), marks it ready after the last
 stage, polls it every 30 s, merges (`merge-method`), and cleans up.
+The new task form's model menus come from `GET /api/agent-models/{cli}`
+(`agent_models.rs`), which, like plan limits, asks each CLI without a prompt:
+Claude Code's `initialize` control request, Codex's `model/list`, and `agy
+models` (only if `agy --help` lists it, as older ones would take it as a
+prompt); lists are kept 10 minutes.
 `frontend/test-bin/claude` (also `codex`) is a fake agent that carries out
-steps for `tasks-browser-test.ts`.
+steps for `tasks-browser-test.ts` and lists fake models.
 
 ### PTY lifecycle (`src/pty/mod.rs`)
 

@@ -24,6 +24,8 @@ fn generated_protocol_is_current() {
         crate::agent_limits::LimitSeverity::decl(&config),
         crate::agent_limits::AgentLimit::decl(&config),
         crate::agent_limits::AgentLimits::decl(&config),
+        crate::agent_models::AgentModel::decl(&config),
+        crate::agent_models::AgentModels::decl(&config),
         NotificationLevel::decl(&config),
         PaneAlert::decl(&config),
         crate::pane_git::PaneGit::decl(&config),

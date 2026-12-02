@@ -242,6 +242,7 @@ fn document() -> String {
 /// agents' exporters rather than by automation.
 const UNDOCUMENTED: &[&str] = &[
     // The app's own surfaces.
+    "/api/agent-models/{cli}",
     "/api/config/preview",
     "/api/editors",
     "/api/file",

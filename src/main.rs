@@ -2,6 +2,7 @@ mod agent_cli;
 mod agent_hooks;
 mod agent_launch;
 mod agent_limits;
+mod agent_models;
 mod api;
 mod api_client;
 mod auth;

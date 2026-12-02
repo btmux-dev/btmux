@@ -9,9 +9,9 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { Text } from '@astryxdesign/core/Text';
 import { Banner } from '@astryxdesign/core/Banner';
 import { InfoTip } from '@astryxdesign/core/InfoTip';
-import { tooltipTakesEscape } from '../../lib/layerEscape';
+import { layerTakesEscape } from '../../lib/layerEscape';
 import { Plus, X } from 'lucide-react';
-import type { AgentCli, AgentSpec, Fixer, MergeMode, TaskSpec } from '../../generated/protocol';
+import type { AgentCli, AgentModels, AgentSpec, Fixer, MergeMode, TaskSpec } from '../../generated/protocol';
 import type { ClientMessage } from '../../protocol/messages';
 import { useStore } from '../../state/store';
 import { AGENT_CLIS, EFFORTS, defaultAgent, emptySpec } from '../../lib/tasks';
@@ -26,6 +26,19 @@ interface Props {
 const DEFAULTS_KEY = 'btmux-task-defaults';
 const MAX_STAGES = 8;
 const DEFAULT_EFFORT = '';
+const DEFAULT_MODEL = '';
+// Longer menus get a search field.
+const SEARCH_FROM = 9;
+
+async function fetchModels(cli: AgentCli): Promise<AgentModels> {
+  try {
+    const response = await fetch(`/api/agent-models/${cli}`, { cache: 'no-store' });
+    if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
+    return (await response.json()) as AgentModels;
+  } catch (error) {
+    return { models: [], default: null, error: error instanceof Error ? error.message : String(error) };
+  }
+}
 
 function loadDefaults(): TaskSpec {
   const spec = emptySpec();
@@ -58,12 +71,26 @@ function saveDefaults(spec: TaskSpec) {
 function AgentFields({
   label,
   agent,
+  models,
   onChange,
 }: {
   label: string;
   agent: AgentSpec;
+  /** Undefined while loading. */
+  models: AgentModels | undefined;
   onChange: (a: AgentSpec) => void;
 }) {
+  const list = models?.models ?? [];
+  const modelOf = (id: string | null) => (id ? list.find((m) => m.id === id) : (models?.default ?? undefined));
+  // Unlisted efforts fall back to the CLI's.
+  const effortsOf = (id: string | null) => modelOf(id)?.efforts ?? EFFORTS[agent.cli];
+  const efforts = effortsOf(agent.model);
+  const modelOptions = [
+    { value: DEFAULT_MODEL, label: models?.default ? `Default (${models.default.label})` : 'Default' },
+    ...list.map((m) => ({ value: m.id, label: m.label, description: m.description ?? undefined })),
+    // A saved model the CLI no longer lists, or before the list loads.
+    ...(agent.model && !list.some((m) => m.id === agent.model) ? [{ value: agent.model, label: agent.model }] : []),
+  ];
   return (
     <HStack gap={2} vAlign="end" wrap="wrap">
       <Selector
@@ -73,24 +100,33 @@ function AgentFields({
         value={agent.cli}
         onChange={(value) => {
           const cli = value as AgentCli;
-          // Effort names differ between CLIs.
+          // Models and effort names differ between CLIs.
           const effort = agent.effort && EFFORTS[cli].includes(agent.effort) ? agent.effort : null;
-          onChange({ ...agent, cli, effort });
+          onChange({ cli, model: null, effort });
         }}
       />
-      <TextInput
+      <Selector
         label="Model"
-        width={180}
-        placeholder="Default"
-        value={agent.model ?? ''}
-        onChange={(value) => onChange({ ...agent, model: value.trim() ? value : null })}
+        width={200}
+        options={modelOptions}
+        hasSearch={modelOptions.length >= SEARCH_FROM}
+        isLoading={models === undefined}
+        status={models?.error ? { type: 'warning', message: `Couldn't list models: ${models.error}` } : undefined}
+        statusVariant="tooltip"
+        value={agent.model ?? DEFAULT_MODEL}
+        onChange={(value) => {
+          const model = value || null;
+          const effort = agent.effort && effortsOf(model).includes(agent.effort) ? agent.effort : null;
+          onChange({ ...agent, model, effort });
+        }}
       />
       <Selector
         label="Effort"
         width={140}
         options={[
           { value: DEFAULT_EFFORT, label: 'Default' },
-          ...EFFORTS[agent.cli].map((value) => ({ value, label: value })),
+          ...efforts.map((value) => ({ value, label: value })),
+          ...(agent.effort && !efforts.includes(agent.effort) ? [{ value: agent.effort, label: agent.effort }] : []),
         ]}
         value={agent.effort ?? DEFAULT_EFFORT}
         onChange={(value) => onChange({ ...agent, effort: value || null })}
@@ -115,6 +151,23 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
         for (const pane of window.panes) if (pane.git?.main_worktree) roots.add(pane.git.worktree_root);
     return [...roots].sort();
   }, [allSessions]);
+
+  // Each CLI's models, asked for once per opening.
+  const [models, setModels] = useState<Partial<Record<AgentCli, AgentModels>>>({});
+  const requested = useRef(new Set<AgentCli>());
+  const clis = [...new Set([spec.implementer.cli, ...spec.stages.map((stage) => stage.reviewer.cli)])].sort().join(' ');
+  useEffect(() => {
+    if (!isOpen) {
+      requested.current.clear();
+      return;
+    }
+    for (const cli of clis.split(' ') as AgentCli[]) {
+      if (requested.current.has(cli)) continue;
+      requested.current.add(cli);
+      // The last list stays shown meanwhile.
+      void fetchModels(cli).then((list) => setModels((prev) => ({ ...prev, [cli]: list })));
+    }
+  }, [isOpen, clis]);
 
   const wasOpen = useRef(false);
   useEffect(() => {
@@ -158,7 +211,7 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
       width={720}
       maxHeight="90dvh"
       onKeyDown={(e: React.KeyboardEvent) => {
-        if (tooltipTakesEscape(e)) return;
+        if (layerTakesEscape(e)) return;
         // React bubbles portal events to agent view's handler.
         e.stopPropagation();
         if (e.key === 'Escape') {
@@ -237,6 +290,7 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
                 <AgentFields
                   label="Implementer"
                   agent={spec.implementer}
+                  models={models[spec.implementer.cli]}
                   onChange={(implementer) => update({ implementer })}
                 />
               </VStack>
@@ -278,6 +332,7 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
                     <AgentFields
                       label={`Stage ${index + 1} reviewer`}
                       agent={stage.reviewer}
+                      models={models[stage.reviewer.cli]}
                       onChange={(reviewer) => setStage(index, { reviewer })}
                     />
                     <Selector

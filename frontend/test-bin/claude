@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # A fake coding agent, also run as `codex`, so browser tests never start a real
-# one. Outside a task step it exits 2. In one, it saves its arguments in
+# one. It lists models; otherwise, outside a task step, it exits 2. In one, it saves its arguments in
 # $BTMUX_FAKE_AGENTS, does what the prompt asks, reports with `btmux task
 # report`, and then, as an interactive agent, takes pasted prompts. A reviewer
 # waits while $BTMUX_FAKE_AGENTS/ask exists, as if for the user's answer.
@@ -10,6 +10,29 @@ dir="${BTMUX_FAKE_AGENTS:-}"
 if [ "${1:-}" = --version ]; then
   echo "0.0.0 (fake)"
   exit 0
+fi
+# Model lists for the new task form; other requests (plan limits) get no answer.
+if [ "${1:-}" = app-server ]; then
+  while IFS= read -r line; do
+    case "$line" in
+      *'"model/list"'*)
+        echo '{"id":2,"result":{"data":[{"id":"fake-gpt","model":"fake-gpt","displayName":"Fake GPT","isDefault":true,"supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":"high"}]},{"id":"fake-gpt-mini","model":"fake-gpt-mini","displayName":"Fake GPT Mini","supportedReasoningEfforts":[{"reasoningEffort":"low"}]}]}}'
+        exit 0
+        ;;
+      *'"id":2'*) exit 2 ;;
+    esac
+  done
+  exit 2
+fi
+if [ "${1:-}" = -p ] && [ "${2:-}" = --safe-mode ]; then
+  IFS= read -r line || exit 2
+  case "$line" in
+    *'"initialize"'*)
+      echo '{"type":"control_response","response":{"subtype":"success","request_id":"models","response":{"models":[{"value":"default","resolvedModel":"fake-opus-1","displayName":"Default (recommended)","supportsEffort":true,"supportedEffortLevels":["low","max"]},{"value":"fake-opus","resolvedModel":"fake-opus-1","displayName":"Fake Opus","description":"For hard work","supportsEffort":true,"supportedEffortLevels":["low","max"]},{"value":"fake-haiku","resolvedModel":"fake-haiku-1","displayName":"Fake Haiku","description":"No effort setting"}]}}}'
+      exit 0
+      ;;
+  esac
+  exit 2
 fi
 if [ -z "$dir" ] || [ $# -eq 0 ]; then exit 2; fi
 prompt="${*: -1}"

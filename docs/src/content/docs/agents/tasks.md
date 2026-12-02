@@ -28,8 +28,10 @@ Choose **New task** and fill in:
 | Review stages | Up to 8 reviewers, each with its agent, and who fixes what it finds                           |
 | Merging       | By you, or automatically once checks pass                                                     |
 
-A repository given as a URL is cloned into `clone-dir` (`~/src` by default),
-or reused if it is already there. Tasks are numbered 1, 2, 3, and so on.
+The model menu lists the models the agent's CLI offers, and the effort menu
+the efforts the chosen model takes. A repository given as a URL is cloned
+into `clone-dir` (`~/src` by default), or reused if it is already there.
+Tasks are numbered 1, 2, 3, and so on.
 
 ## How a task runs
 

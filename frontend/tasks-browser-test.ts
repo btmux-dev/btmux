@@ -78,6 +78,25 @@ try {
   await form.getByRole('textbox', { name: 'Title' }).fill('Say hello');
   await form.getByRole('textbox', { name: 'Description' }).fill('Add a hello.txt that greets the world.');
   await form.getByRole('textbox', { name: 'Repository' }).fill(repo);
+  // Models come from each CLI, with the efforts each takes.
+  const [implementerModel, reviewerModel] = [0, 1].map((i) => form.getByRole('combobox', { name: 'Model' }).nth(i));
+  const implementerEffort = form.getByRole('combobox', { name: 'Effort' }).first();
+  await implementerModel.getByText('Default (Fake Opus)').waitFor();
+  await implementerModel.click();
+  await page.getByRole('option', { name: /^Fake Haiku/ }).click();
+  await implementerEffort.click();
+  assert.deepEqual(await page.getByRole('option').allInnerTexts(), ['Default'], 'Fake Haiku takes no effort');
+  // Escape closes the menu, not the form.
+  await page.keyboard.press('Escape');
+  await page.getByRole('option').first().waitFor({ state: 'hidden' });
+  assert(await form.isVisible(), 'Escape on an open menu closed the form');
+  await implementerModel.click();
+  await page.getByRole('option', { name: /^Fake Opus/ }).click();
+  await implementerEffort.click();
+  await page.getByRole('option', { name: 'max', exact: true }).click();
+  await reviewerModel.getByText('Default (Fake GPT)').waitFor();
+  await reviewerModel.click();
+  await page.getByRole('option', { name: /^Fake GPT Mini/ }).click();
   await form.getByRole('combobox', { name: 'Fixes' }).first().click();
   await page.getByRole('option', { name: 'Implementer fixes' }).click();
   await form.getByRole('button', { name: 'Add stage' }).click();
@@ -145,7 +164,7 @@ try {
   ]);
   assert.equal(readFileSync(path.join(task.worktree, 'hello.txt'), 'utf8'), 'Hello, world.\nReviewed.\n');
 
-  // Each CLI got its default permission flags and the prompt last.
+  // Each CLI got its default permission flags, the chosen model and effort, and the prompt last.
   const calls = readdirSync(agents)
     .filter((file) => file.endsWith('.args'))
     .map((file) => readFileSync(path.join(agents, file), 'utf8').split('\n'));
@@ -153,11 +172,12 @@ try {
   const codex = calls.filter((args) => args[0] === 'codex');
   assert.equal(claude.length, 1, 'the implementer fixes the findings itself');
   assert.equal(codex.length, 2, 'a reviewer per stage');
-  assert.deepEqual(claude[0].slice(1, 4), ['--permission-mode', 'auto', '--']);
+  assert.deepEqual(claude[0].slice(1, 8), ['--permission-mode', 'auto', '--model', 'fake-opus', '--effort', 'max', '--']);
   // As with `btmux codex`, telemetry's exporter comes first.
   assert.equal(codex[0][1], '-c');
   assert.match(codex[0][2], /^otel\.exporter=.*\/telemetry\/v1\/logs/);
-  assert.deepEqual(codex[0].slice(3, 5), ['--approve-for-me', '--']);
+  // The second stage copied the first's agent.
+  for (const args of codex) assert.deepEqual(args.slice(3, 7), ['--approve-for-me', '--model', 'fake-gpt-mini', '--']);
 
   // Cleaning up removes the worktree and its window, keeping the branch.
   await detail.getByRole('button', { name: 'Clean up' }).click();
