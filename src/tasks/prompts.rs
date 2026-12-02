@@ -50,8 +50,9 @@ handling, tests, and code quality. Verify your findings rather than guessing.";
 
 const TAIL: &str = "Stay on the task's branch: don't create or switch to another. Write the task number without `#` in commits and reports (\"task 12\", not \
 \"#12\"): GitHub links `#12` to issue or pull request 12. Run `btmux` as `\"$BTMUX_BIN\"` if \
-it isn't on PATH. The report is how btmux knows you're finished, so always end with it, then \
-stop.";
+it isn't on PATH. Ask the user any open questions before you report, not in the report: the \
+task moves on without an answer. The report is how btmux knows you're finished, so always end \
+with it, then stop.";
 
 fn diff(task: &Task) -> String {
     format!(
