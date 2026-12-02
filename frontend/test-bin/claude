@@ -4,7 +4,8 @@
 # saves its arguments in $BTMUX_FAKE_AGENTS, does what the prompt asks, reports
 # with `btmux task report`, and then, as an interactive agent, takes pasted
 # prompts. A reviewer waits while $BTMUX_FAKE_AGENTS/ask exists, as if for the
-# user's answer. Asked to fix failed checks, it adds ci-fixed.txt, which the
+# user's answer. One that fixes stops without reporting, until reminded, if
+# $BTMUX_FAKE_AGENTS/stall exists. Asked to fix failed checks, it adds ci-fixed.txt, which the
 # fake `gh` passes, unless $BTMUX_FAKE_AGENTS/flaky exists.
 # Status comes from hooks, as for real agents.
 set -euo pipefail
@@ -43,7 +44,7 @@ task=$(printf '%s\n' "$prompt" | sed -n 's/.*btmux task \([0-9][0-9]*\).*/\1/p' 
 [ -n "$task" ] || exit 2
 mkdir -p "$dir"
 printf "%s\n" "$name" "$@" >"$dir/$name-$$.args"
-report() { "$BTMUX_BIN" task report "$@"; }
+report() { "$BTMUX_BIN" task report "$1" --step "$step" "$2"; }
 # Status hooks, as `btmux skill setup` installs them.
 hook() {
   curl -sS --fail -X POST -H "X-Btmux-Agent-Pid: $$" -H "Authorization: Bearer $BTMUX_AUTH_TOKEN" \
@@ -52,8 +53,12 @@ hook() {
 }
 
 turn() {
+  step=$(printf '%s\n' "$1" | sed -n 's/.*btmux task report [a-z]* --step \([0-9][0-9]*\).*/\1/p' | head -n 1)
   hook UserPromptSubmit
   case "$1" in
+  *"is waiting for you to finish this step"*)
+    report done "Decided and noted it."
+    ;;
   *"Checks failed on pull request"*)
     if [ -e "$dir/flaky" ]; then
       report done "The failure is flaky."
@@ -68,6 +73,11 @@ turn() {
     echo "Hello, world." >hello.txt
     git commit -qam "Greet the world"
     report done "Fixed the greeting."
+    ;;
+  *"As its implementer, review the work"*)
+    echo "Checked." >>hello.txt
+    git commit -qam "Check the greeting"
+    report done "Reviewed my own work."
     ;;
   *"You are the implementer"*)
     git branch -m "$task-hello"
@@ -89,7 +99,12 @@ turn() {
   *reviewer*)
     echo "Reviewed." >>hello.txt
     # Left uncommitted: btmux commits it.
-    report done "Reviewed and noted it."
+    if [ -e "$dir/stall" ]; then
+      rm "$dir/stall"
+      echo "Is this fine?"
+    else
+      report done "Reviewed and noted it."
+    fi
     ;;
   esac
   hook Stop

@@ -738,7 +738,7 @@ impl PtyHandle {
             let _ = writer_stopped_tx.send(Stopped::Writer(unwritten));
         });
 
-        self.input_tx = InputSender(input_tx, false);
+        self.input_tx = InputSender(input_tx, false, Arc::default());
     }
 
     fn configure_termios(fd: RawFd) {

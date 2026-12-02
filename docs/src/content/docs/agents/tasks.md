@@ -28,7 +28,8 @@ Choose **New task** and fill in:
 | Repository    | A directory in a Git repository, or a URL to clone; the menu lists repositories open in panes |
 | Base branch   | Where the work starts and the pull request goes; by default the remote's default branch       |
 | Implementer   | Claude Code, Codex, or Antigravity CLI, with a model and effort, or their defaults            |
-| Review stages | Up to 8 reviewers, each with its agent, and who fixes what it finds                           |
+| Review stages | Up to 8 reviews, each by an agent or the implementer itself, and who fixes what it finds      |
+| Questions     | Whether the implementer, and the reviewers, ask you or decide themselves                      |
 | Merging       | By you, or automatically once checks pass                                                     |
 
 The model menu lists the models the agent's CLI offers, and the effort menu
@@ -54,7 +55,12 @@ Tasks are numbered 1, 2, 3, and so on.
    - **Implementer fixes**: the reviewer only reports its findings, and btmux
      sends them to the implementer, which fixes the ones it agrees with. If
      the implementer has stopped, a new one takes over; if it can't take a
-     prompt, such as while it shows a dialog, btmux waits and asks you.
+     prompt, such as while it shows a dialog or may hold a draft you haven't
+     sent, btmux waits and asks you.
+
+   Choose **Implementer** as the reviewer to have the implementer review its
+   own work: btmux asks for it in the implementer's session, with the model
+   and effort it already runs, and it fixes what it finds.
 
    A reviewer's pane closes when its stage ends. btmux commits anything an
    agent left uncommitted and pushes after every step. The implementer names
@@ -85,8 +91,34 @@ Without one, a task stops at **Ready** with its work on the branch, and
 the repository from `origin`'s URL in every `gh` command, so `gh`'s default
 repository and `GH_REPO` don't change which pull request a task acts on.
 
+## Questions
+
+Two settings say what agents do when something is unclear:
+
+| Setting                 | Choices                                                              |
+| ----------------------- | -------------------------------------------------------------------- |
+| Implementer's questions | **Ask me** (default), or **Decide itself**                           |
+| Reviewers' questions    | **Ask me**, or **Don't ask me** (default), for all review stages     |
+
+An implementer that decides itself lists its decisions in its summaries. The
+implementation's becomes the pull request's description; those of its fixes
+and reviews of its own work, which the setting also covers, are in the task's
+steps. Reviewers told not to ask put questions in their
+findings when the implementer fixes them, for it to settle, and otherwise
+decide themselves and say so in their report. Reviewers also get the
+implementer's summary.
+
+An agent told not to ask that stops without reporting is reminded once to
+decide and report. If it stops again, the task waits for you. It also waits,
+without a reminder, if anyone typed in the agent's pane during the step, since
+the reminder would submit an unsent draft, or if btmux restarted or was
+upgraded during it. Permission prompts and other dialogs always come to you.
+
+## Reporting
+
 Each agent ends its step by running `btmux task report`, which is how btmux
-knows the step is done; agents are told how in their prompt.
+knows the step is done; agents are told how in their prompt. Only a step's
+first report counts, and none once you mark the step done.
 
 ## When a task needs you
 
@@ -112,7 +144,7 @@ itself once the agent works again. Other actions:
 | ------------------ | ------------------------------------------------------------------------- |
 | Remind to report   | Asks the agent to report if it's done                                     |
 | Mark step done     | Ends the step without the agent's report                                  |
-| Restart step       | Closes the step's pane and starts a new agent for it                      |
+| Restart step       | Closes the step's pane and starts a new agent for it; a fix or the implementer's own review is sent to it again |
 | Retry              | Tries again after an error, or after you reopen a closed pull request     |
 | Merge              | Asks GitHub to merge the pull request at the commit last checked          |
 | Fix checks         | Has the implementer fix the failed checks once more, or before the rest end |

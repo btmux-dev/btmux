@@ -46,6 +46,13 @@ const GROUP_DOT: Record<TaskGroup, 'warning' | 'accent' | 'success' | 'neutral'>
   finished: 'neutral',
 };
 
+// Steps sent to the implementer's session, and what it is sent.
+const FOLLOW_UPS: Partial<Record<Step['kind'], string>> = {
+  self_review: 'review request',
+  fix: 'findings',
+  fix_checks: 'failed checks',
+};
+
 interface Confirm {
   title: string;
   description: string;
@@ -249,7 +256,7 @@ function TaskDetail({ task, now, act, isBusy, confirm, onGoToPane, paneExists }:
           onClick={() => void act({ type: 'nudge' })}
         />
       )}
-      {current && (
+      {current && !current.report && (
         <Button
           label="Mark step done"
           size="sm"
@@ -268,8 +275,8 @@ function TaskDetail({ task, now, act, isBusy, confirm, onGoToPane, paneExists }:
             confirm({
               title: `Restart ${stepLabel(current)}?`,
               description:
-                current.kind === 'fix' || current.kind === 'fix_checks'
-                  ? `Sends the ${current.kind === 'fix' ? 'findings' : 'failed checks'} to the implementer again, or starts a new implementer if it stopped or its pane was closed.`
+                current.kind in FOLLOW_UPS
+                  ? `Sends the ${FOLLOW_UPS[current.kind]} to the implementer again, or starts a new implementer if it stopped or its pane was closed.`
                   : 'Closes the step’s pane, stopping its agent, and starts a new agent for the step. Changes it committed stay.',
               actionLabel: 'Restart step',
               action: { type: 'restart_step' },

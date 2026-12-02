@@ -31,8 +31,10 @@ git('add', '.');
 git('commit', '-qm', 'Initial');
 // The first reviewer waits, as if for the user's answer.
 writeFileSync(path.join(agents, 'ask'), '');
+// The second stops without reporting, so btmux reminds it to decide.
+writeFileSync(path.join(agents, 'stall'), '');
 
-type Task = { id: number; phase: string; attention: { reason: string } | null; worktree: string | null };
+type Task = { id: number; phase: string; attention: { reason: string } | null; worktree: string | null; steps: { reminded: boolean }[] };
 const tasks = (page: Page) =>
   page.evaluate(async () => {
     const { useStore } = await import('/src/state/store.tsx' as string);
@@ -71,8 +73,8 @@ try {
   await page.getByRole('tab', { name: 'Tasks' }).click();
   await page.getByRole('heading', { name: 'No tasks yet' }).waitFor();
 
-  // A task with two review stages: the implementer fixes the first one's findings,
-  // the second reviewer fixes its own.
+  // A task with three review stages: the implementer fixes the first one's findings,
+  // the second reviewer fixes its own, and the implementer does the third.
   await page.getByRole('button', { name: 'New task' }).first().click();
   const form = page.getByRole('dialog', { name: 'New task' });
   await form.getByRole('textbox', { name: 'Title' }).fill('Say hello');
@@ -102,6 +104,25 @@ try {
   await form.getByRole('button', { name: 'Add stage' }).click();
   await form.getByRole('combobox', { name: 'Fixes' }).nth(1).click();
   await page.getByRole('option', { name: 'Reviewer fixes' }).click();
+  // The implementer reviews in its own session, with its model and effort, and fixes what it finds.
+  await form.getByRole('button', { name: 'Add stage' }).click();
+  await form.getByRole('combobox', { name: 'Stage 3 reviewer agent' }).click();
+  await page.getByRole('option', { name: 'Implementer', exact: true }).click();
+  for (const [name, index, value] of [
+    ['Model', 3, 'Fake Opus'],
+    ['Effort', 3, 'max'],
+    ['Fixes', 2, 'Implementer fixes'],
+  ] as const) {
+    const field = form.getByRole('combobox', { name }).nth(index);
+    await field.getByText(value).waitFor();
+    assert(await field.isDisabled(), `${name} is the implementer's`);
+  }
+  // The implementer asks by default, and reviewers don't.
+  const asks = form.getByRole('combobox', { name: "Implementer's questions" });
+  await asks.getByText('Ask me').waitFor();
+  await form.getByRole('combobox', { name: "Reviewers' questions" }).getByText("Don't ask me").waitFor();
+  await asks.click();
+  await page.getByRole('option', { name: 'Decide itself' }).click();
   // Escape closes a pinned info tip, not the dialog under it.
   const tip = page.getByRole('tooltip');
   await form.getByRole('button', { name: 'About review stages' }).click();
@@ -158,22 +179,29 @@ try {
     return useStore.getState().tasks[0]?.phase === 'ready';
   }, undefined, 90_000);
   await detail.getByText('Done; no pull request').first().waitFor();
-  for (const step of ['Implement', 'Review 1', 'Fix review 1', 'Review 2']) {
+  for (const step of ['Implement', 'Review 1', 'Fix review 1', 'Review 2', 'Review 3']) {
     await detail.getByText(step, { exact: true }).waitFor();
   }
   await detail.getByText('1. hello.txt:1 greets nobody; say hello to the world.').waitFor();
+  await detail.getByText('Decided and noted it.').waitFor();
   assert.equal((await tasks(page))[0].attention, null);
+  assert.deepEqual(
+    (await tasks(page))[0].steps.map((step) => step.reminded),
+    [false, false, false, true, false],
+    'only the reviewer that stopped was reminded',
+  );
   assert.equal(await page.getByText(/without reporting|isn't running/).count(), 0, 'only the question needed the user');
 
   // Each step's work is on the branch: the agents' commits, and btmux's for what was left.
   const [task] = await tasks(page);
   assert(task.worktree);
   assert.deepEqual(git('log', '--format=%s', 'main..1-hello').split('\n'), [
+    'Check the greeting',
     'Task 1: review 2',
     'Greet the world',
     'Add hello.txt',
   ]);
-  assert.equal(readFileSync(path.join(task.worktree, 'hello.txt'), 'utf8'), 'Hello, world.\nReviewed.\n');
+  assert.equal(readFileSync(path.join(task.worktree, 'hello.txt'), 'utf8'), 'Hello, world.\nReviewed.\nChecked.\n');
 
   // Each CLI got its default permission flags, the chosen model and effort, and the prompt last.
   const calls = readdirSync(agents)
@@ -181,9 +209,13 @@ try {
     .map((file) => readFileSync(path.join(agents, file), 'utf8').split('\n'));
   const claude = calls.filter((args) => args[0] === 'claude');
   const codex = calls.filter((args) => args[0] === 'codex');
-  assert.equal(claude.length, 1, 'the implementer fixes the findings itself');
-  assert.equal(codex.length, 2, 'a reviewer per stage');
+  assert.equal(claude.length, 1, 'the implementer fixes the findings and reviews in its own session');
+  assert.equal(codex.length, 2, 'a reviewer per stage, but for the implementer’s own');
   assert.deepEqual(claude[0].slice(1, 8), ['--permission-mode', 'auto', '--model', 'fake-opus', '--effort', 'max', '--']);
+  // Each is told what to do with questions, and reviewers what the implementer reported.
+  assert.match(claude[0].join('\n'), /decide it yourself/);
+  assert(codex.some((args) => /put them in your findings/.test(args.join('\n'))));
+  for (const args of codex) assert.match(args.join('\n'), /<summary>\nAdds hello\.txt\.\n<\/summary>/);
   // As with `btmux codex`, telemetry's exporter comes first.
   assert.equal(codex[0][1], '-c');
   assert.match(codex[0][2], /^otel\.exporter=.*\/telemetry\/v1\/logs/);

@@ -16,6 +16,8 @@ function task(id: number, change: Partial<Task> = {}): Task {
     implementer: spec.implementer,
     stages: spec.stages,
     merge: 'manual',
+    implementer_questions: spec.implementer_questions,
+    reviewer_questions: spec.reviewer_questions,
     created_at: 0,
     finished_at: null,
     phase: 'running',
@@ -56,11 +58,12 @@ test('tasks needing the user come first, newest first in each group', () => {
   expect(needsYouCount([task(1, { attention }), task(2), task(3, { phase: 'done', attention })])).toBe(1);
 });
 
-test('plans a fix after each stage the implementer fixes', () => {
+test('plans a fix after each stage whose findings go to the implementer', () => {
   const steps = plannedSteps({
     stages: [
       { reviewer: emptySpec().implementer, fixer: 'implementer' },
       { reviewer: emptySpec().implementer, fixer: 'reviewer' },
+      { reviewer: null, fixer: 'implementer' },
     ],
   });
   expect(steps).toEqual([
@@ -68,6 +71,7 @@ test('plans a fix after each stage the implementer fixes', () => {
     { kind: 'review', stage: 0 },
     { kind: 'fix', stage: 0 },
     { kind: 'review', stage: 1 },
+    { kind: 'self_review', stage: 2 },
   ]);
 });
 

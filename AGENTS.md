@@ -270,15 +270,22 @@ saved state, so restarts and upgrades need no handoff: setup (clone,
 `worktree::create_in`, branch `task-N`), then steps (implement, then per
 stage a review and, when the implementer fixes, a fix pasted to it with
 `send_prompt`, else a new implementer, never one beside an implementer still
-running). Sessions are local ones, as btmux runs Git on the host in the
-worktree. A step's pane runs the hidden `btmux
+running; a stage without a `reviewer` is one `SelfReview` step, where the
+implementer reviews and fixes, sent as a fix is). Sessions are local ones, as
+btmux runs Git on the host in the worktree. A step's pane runs the hidden `btmux
 task run-agent`, typed into its shell so the agent gets the user's
 environment; it fetches its argv (`[tasks] *-args`, model, effort, the prompt
 from `prompts.rs`) from `GET /api/panes/{id}/task-agent` and execs through
 `agent_launch`; agy gets session-only trust in a worktree of a repository it
 trusts (`trust.rs`), as Claude Code and Codex carry trust to worktrees
 themselves. Agents end a step with `btmux task report` (`POST
-.../task-report`, a guest route); agent states without a report become
+.../task-report`, a guest route); `implementer_questions` and
+`reviewer_questions` pick what prompts say about questions (`prompts::questions`),
+and with `Decide` an agent that stops without a report is reminded once
+(`remind`), unless someone typed in its pane since the step launched
+(`InputSender::typed`). Follow-ups wait while the pane may hold a draft
+(`InputSender::draft`). A step takes one report, and `--step` keeps a late one
+from ending a later step in the same pane. Agent states without a report become
 attention (question, blocked, exited), which notifies. After each step btmux
 commits leftovers and pushes; after the implementation it opens a draft PR
 with `gh` (`git.rs`, GitHub `origin` only), marks it ready after the last

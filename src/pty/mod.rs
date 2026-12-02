@@ -16,7 +16,7 @@ pub use crate::process::Pid;
 use portable_pty::{CommandBuilder, NativePtySystem, PtySize, PtySystem};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 #[cfg(unix)]
@@ -129,7 +129,62 @@ impl ReapGate {
 
 /// The PTY's input queue; `true` once its program exited and the queue closed.
 #[derive(Clone)]
-pub struct InputSender(mpsc::Sender<PtyInput>, bool);
+pub struct InputSender(mpsc::Sender<PtyInput>, bool, Arc<Typed>);
+
+/// What was typed, rather than sent by btmux to prompt an agent.
+#[derive(Default)]
+struct Typed {
+    count: AtomicU64,
+    /// Text came in since the last Enter or clearing key.
+    draft: AtomicBool,
+}
+
+/// Whether `data` leaves text in an agent's input, or `None` if it changes
+/// nothing about that. Agents draw their own input, so this is a guess.
+fn leaves_draft(data: &[u8]) -> Option<bool> {
+    match data {
+        // Alt-Enter is a newline.
+        [.., 0x1b, b'\r'] => Some(true),
+        // Enter, Ctrl-C, and Ctrl-U, as bytes or kitty keys.
+        [.., b'\r'] | [0x03] | [0x15] | b"\x1b[13u" | b"\x1b[99;5u" | b"\x1b[117;5u" => Some(false),
+        [0x1b, rest @ ..] => rest.starts_with(b"[200~").then_some(true),
+        _ => data.iter().any(|&b| b >= 0x20 && b != 0x7f).then_some(true),
+    }
+}
+
+/// Whether `data` is only what terminals send by themselves or for the mouse:
+/// query replies, focus and mouse reports.
+fn is_terminal_report(mut data: &[u8]) -> bool {
+    while !data.is_empty() {
+        data = match data {
+            [0x1b, b'[', rest @ ..] => {
+                let Some(end) = rest.iter().position(|b| (0x40..=0x7e).contains(b)) else {
+                    return false;
+                };
+                let (params, after) = (&rest[..end], &rest[end + 1..]);
+                match (params, rest[end]) {
+                    ([], b'I' | b'O') | ([_, ..], b'R' | b't') => after,
+                    ([b'?' | b'>' | b'<', ..], _) => after,
+                    ([.., b'$'], b'y') => after,
+                    // X10 mouse: three bytes follow.
+                    ([], b'M') if after.len() >= 3 => &after[3..],
+                    _ => return false,
+                }
+            }
+            [0x1b, b'P' | b']' | b'_', rest @ ..] => {
+                let st = rest.windows(2).position(|w| w == b"\x1b\\");
+                let bel = rest.iter().position(|&b| b == 0x07);
+                match (st, bel) {
+                    (Some(st), bel) if bel.is_none_or(|bel| st < bel) => &rest[st + 2..],
+                    (_, Some(bel)) => &rest[bel + 1..],
+                    _ => return false,
+                }
+            }
+            _ => return false,
+        };
+    }
+    true
+}
 
 enum PtyInput {
     Raw(Vec<u8>),
@@ -146,7 +201,32 @@ enum PtyInput {
 impl InputSender {
     /// A closed queue, for a pane whose program exited.
     fn exited() -> Self {
-        Self(mpsc::channel(1).0, true)
+        Self(mpsc::channel(1).0, true, Arc::default())
+    }
+
+    /// Counts `data` as typed, for `typed`; it is sent separately.
+    pub fn note_typed(&self, data: &[u8]) {
+        if !data.is_empty() && !is_terminal_report(data) {
+            self.2.count.fetch_add(1, Ordering::Relaxed);
+            if let Some(draft) = leaves_draft(data) {
+                self.2.draft.store(draft, Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// Whether typed text may still be unsent, so a prompt's Enter would send it.
+    pub fn draft(&self) -> bool {
+        self.2.draft.load(Ordering::Relaxed)
+    }
+
+    /// What was typed went elsewhere: a dialog took it, or a prompt sent it.
+    pub fn clear_draft(&self) {
+        self.2.draft.store(false, Ordering::Relaxed);
+    }
+
+    /// Changes whenever someone types, rather than btmux prompting an agent.
+    pub fn typed(&self) -> u64 {
+        self.2.count.load(Ordering::Relaxed)
     }
 
     fn unavailable(&self, error: impl std::fmt::Display) -> String {
@@ -312,7 +392,7 @@ impl PtyHandle {
         let probe = Arc::new(Mutex::new(None));
 
         Self {
-            input_tx: InputSender(input_tx, false),
+            input_tx: InputSender(input_tx, false, Arc::default()),
             output_tx,
             scrollback: Arc::new(Mutex::new(Replay::new(
                 80,
@@ -1449,10 +1529,61 @@ mod lifecycle_tests {
         assert!(!pane.is_spawned());
         assert!(pane.ensure_spawned(0, 24).is_err());
     }
+    #[test]
+    fn terminal_reports_are_not_typed() {
+        let input = InputSender::exited();
+        for report in [
+            &b"\x1b[I"[..],
+            b"\x1b[O",
+            b"\x1b[12;40R",
+            b"\x1b[?62;22c",
+            b"\x1b[?2026;2$y",
+            b"\x1b[<0;10;5M\x1b[<0;10;5m",
+            b"\x1b[M !!",
+            b"\x1bP>|wterm\x1b\\",
+            b"\x1b]11;rgb:00/00/00\x07\x1b[I",
+        ] {
+            input.note_typed(report);
+            assert_eq!(input.typed(), 0, "{report:?}");
+        }
+        for typed in [
+            &b"a"[..],
+            b"\r",
+            b"\x1b",
+            b"\x1b[A",
+            b"\x1b[97u",
+            b"\x1b[200~hi\x1b[201~",
+            b"\x1b[Ix",
+        ] {
+            let input = InputSender::exited();
+            input.note_typed(typed);
+            assert_eq!(input.typed(), 1, "{typed:?}");
+        }
+    }
+    #[test]
+    fn drafts_last_until_sent_or_cleared() {
+        let input = InputSender::exited();
+        let after = |data: &[u8]| {
+            input.note_typed(data);
+            input.draft()
+        };
+        for end in [&b"\r"[..], b"now\r", b"\x03", b"\x15", b"\x1b[13u"] {
+            for text in [&b"hi"[..], b"\x1b[200~hi\x1b[201~", b"hi\x1b\r"] {
+                assert!(after(text));
+                // Neither ends nor starts one.
+                assert!(after(b"\x1b[A") && after(b"\x1b[I") && after(b"\x7f"));
+                assert!(!after(end));
+                assert!(!after(b"\x1b[A") && !after(b"\x1b"));
+            }
+        }
+        assert!(after(b"x"));
+        input.clear_draft();
+        assert!(!input.draft());
+    }
     #[tokio::test]
     async fn input_is_bounded() {
         let (tx, _rx) = mpsc::channel(1);
-        let input = InputSender(tx, false);
+        let input = InputSender(tx, false, Arc::default());
         assert!(input.send(vec![0; 65537]).is_err());
         assert!(input.send(vec![0; 65536]).is_ok());
         assert!(input.send(vec![0]).is_err());

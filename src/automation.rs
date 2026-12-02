@@ -81,6 +81,7 @@ pub async fn kill_agent(state: &AppState, pane_id: Uuid, agent_id: u64) -> Resul
             }
             pane.pty.input_tx.clone()
         };
+        input.note_typed(b"\x03");
         input.send_wait(b"\x03".to_vec()).await?;
     }
     Ok(())
@@ -157,6 +158,7 @@ pub async fn send_keys<S: AsRef<str>>(
             bytes.extend(encode_keys(keys, true).map_err(Error::Invalid)?);
         }
     }
+    input.note_typed(&bytes);
     input.send(bytes)?;
     Ok(newly_spawned)
 }
@@ -327,6 +329,43 @@ pub async fn send_prompt_to(
     wait: bool,
     timeout: Duration,
 ) -> Result<Option<PromptOutcome>, Error> {
+    submit_prompt(state, pane_id, agent_id, prompt, wait, timeout, &|_| None).await
+}
+
+/// `send_prompt` without waiting, unless `refuse` gives a reason not to,
+/// before the paste or again before its Enter.
+pub async fn send_prompt_unless(
+    state: &AppState,
+    pane_id: Uuid,
+    prompt: &str,
+    refuse: Refuse<'_>,
+) -> Result<(), Error> {
+    submit_prompt(state, pane_id, None, prompt, false, DEFAULT_WAIT, refuse)
+        .await
+        .map(|_| ())
+}
+
+/// Refuses to paste a prompt after what may be a draft, which its Enter would
+/// submit.
+pub fn refuse_draft(mgr: &SessionManager, pane_id: Uuid) -> Option<&'static str> {
+    mgr.find_pane(pane_id)
+        .is_some_and(|pane| pane.pty.input_tx.draft())
+        .then_some(
+            "its input may hold an unsent draft; send it, or clear it with Ctrl+U in the pane",
+        )
+}
+
+type Refuse<'a> = &'a (dyn Fn(&SessionManager) -> Option<&'static str> + Send + Sync);
+
+async fn submit_prompt(
+    state: &AppState,
+    pane_id: Uuid,
+    agent_id: Option<u64>,
+    prompt: &str,
+    wait: bool,
+    timeout: Duration,
+    refuse: Refuse<'_>,
+) -> Result<Option<PromptOutcome>, Error> {
     let replaced =
         |mgr: &SessionManager| agent_id.is_some_and(|id| mgr.agent_id(pane_id) != Some(id));
     let lock = state
@@ -352,6 +391,9 @@ pub async fn send_prompt_to(
             return Err(Error::Conflict(
                 "the agent has exited or was replaced".into(),
             ));
+        }
+        if let Some(reason) = refuse(&mgr) {
+            return Err(Error::Conflict(reason.into()));
         }
         // Typed text would answer a pending dialog.
         if let Some(conflict) = mgr.prompt_conflict(pane_id, std::time::Instant::now()) {
@@ -407,15 +449,18 @@ pub async fn send_prompt_to(
         let conflict = if mgr.agent_incarnation(pane_id) != incarnation || replaced(&mgr) {
             Some("the agent was replaced")
         } else {
-            mgr.prompt_conflict(pane_id, std::time::Instant::now())
+            refuse(&mgr).or_else(|| mgr.prompt_conflict(pane_id, std::time::Instant::now()))
         };
         if let Some(conflict) = conflict {
+            // Left in the agent's input.
+            input.note_typed(text.as_bytes());
             return Err(Error::Conflict(format!(
                 "{conflict}; the prompt was pasted but not submitted"
             )));
         }
     }
     input.send_wait(b"\r".to_vec()).await?;
+    input.clear_draft();
     drop(submitting);
     if !wait {
         // Keeps waited prompts out until this turn starts. A prompt queued

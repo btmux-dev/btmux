@@ -12,8 +12,9 @@ use uuid::Uuid;
 
 use super::{
     git, now, prompts, Attention, AttentionReason, ChecksStatus, Fixer, MergeMode, Phase, PrStatus,
-    ReportKind, Step, StepKind, Task, TaskId, TaskPr,
+    Questions, ReportKind, Step, StepKind, Task, TaskId, TaskPr,
 };
+use crate::session::manager::SessionManager;
 use crate::session::{AgentState, NotificationLevel};
 use crate::ws::control::{broadcast_state, ServerMessage};
 use crate::AppState;
@@ -99,6 +100,7 @@ pub(super) async fn resume_interrupted(state: &AppState) {
                 step.launched = false;
                 step.started_at = now();
                 step.restarted = true;
+                step.reminded = false;
             }
         });
     }
@@ -113,6 +115,11 @@ struct Watch {
     seen_agent: bool,
     seen_working: bool,
     settled_since: Option<Instant>,
+    /// The pane's `InputSender::typed` once this server launched the step.
+    typed: Option<u64>,
+    /// Why a reminder couldn't be submitted, until the agent works again.
+    unsent: Option<String>,
+    blocked: bool,
 }
 
 impl Watch {
@@ -122,6 +129,9 @@ impl Watch {
             seen_agent: false,
             seen_working: false,
             settled_since: None,
+            typed: None,
+            unsent: None,
+            blocked: false,
         }
     }
 }
@@ -223,7 +233,16 @@ resolved, or choose Clean up to discard the worktree's changes."
         // Unless the user marked it done meanwhile.
         if !step.launched && step.report.is_none() {
             self.watches.insert((task.id, index), Watch::new());
-            return launch(state, task, index).await;
+            let launched = launch(state, task, index).await;
+            // After launching, which types.
+            let mgr = state.read().await;
+            let pane = mgr.tasks.get(task.id).and_then(|t| t.steps[index].pane_id);
+            if let Some(watch) = self.watches.get_mut(&(task.id, index)) {
+                watch.typed = pane
+                    .and_then(|pane| mgr.find_pane(pane))
+                    .map(|pane| pane.pty.input_tx.typed());
+            }
+            return launched;
         }
         if step.report.is_some() {
             let working = match step.pane_id {
@@ -241,9 +260,88 @@ resolved, or choose Clean up to discard the worktree's changes."
             self.watches.remove(&(task.id, index));
             return finish(state, task, index).await;
         }
-        let need = self.observe(state, task, index).await;
+        let mut need = self.observe(state, task, index).await;
+        let asks = matches!(need, Some((AttentionReason::Question, ..)));
+        if asks && !step.reminded && task.questions(step) == Questions::Decide {
+            need = self.remind(state, task, index, need).await;
+        }
         attend(state, task, need).await;
         Ok(())
+    }
+
+    /// Reminds an agent that stopped without reporting, though told to decide
+    /// itself, to do so: once, after a while, as the user may have stopped it,
+    /// and only if no one typed since the step launched, as that could be a
+    /// draft the reminder would submit. Returns what's needed of the user.
+    async fn remind(&mut self, state: &AppState, task: &Task, index: usize, need: Need) -> Need {
+        let step = &task.steps[index];
+        let (Some(watch), Some(pane)) = (self.watches.get_mut(&(task.id, index)), step.pane_id)
+        else {
+            return need;
+        };
+        // Unknown after a server restart.
+        let Some(before) = watch.typed else {
+            return need;
+        };
+        let typed = |mgr: &SessionManager| {
+            mgr.find_pane(pane)
+                .is_none_or(|p| p.pty.input_tx.typed() != before)
+        };
+        if typed(&*state.read().await) {
+            return need;
+        }
+        if watch
+            .settled_since
+            .is_none_or(|since| since.elapsed() < SETTLE_GRACE)
+        {
+            return None;
+        }
+        let id = task.id;
+        let current = |task: &Task| {
+            task.phase == Phase::Running
+                && task.steps.len() == index + 1
+                && task.steps[index].pane_id == Some(pane)
+                && task.steps[index].report.is_none()
+        };
+        let refuse = |mgr: &SessionManager| {
+            if !mgr.tasks.get(id).is_some_and(|task| current(&task)) {
+                Some("the step has ended")
+            } else if typed(mgr) {
+                Some("someone is typing in the pane")
+            } else {
+                None
+            }
+        };
+        let prompt = prompts::nudge(task, step);
+        let sent = crate::automation::send_prompt_unless(state, pane, &prompt, &refuse).await;
+        let mgr = state.read().await;
+        let Err(error) = sent else {
+            // Its next turn counts, not the one it ended.
+            watch.seen_working = false;
+            watch.settled_since = None;
+            mgr.tasks.update(id, |task| {
+                if current(task) {
+                    task.steps[index].reminded = true;
+                }
+            });
+            return None;
+        };
+        if !mgr.tasks.get(id).is_some_and(|t| current(&t)) {
+            return None;
+        }
+        let error = error.to_string();
+        if !error.contains("pasted but not submitted") {
+            // Tried again, unless the next pass sees why.
+            tracing::debug!("task #{id}: can't remind its agent: {error}");
+            return need;
+        }
+        tracing::warn!("task #{id}: can't remind its agent: {error}");
+        let message = format!(
+            "The agent stopped without reporting, and btmux couldn't remind it: {error}. Clear \
+its input with Ctrl+U in the pane, or submit it."
+        );
+        watch.unsent = Some(message.clone());
+        Some((AttentionReason::Question, Some(message), Some(pane)))
     }
 
     /// Whether the step's agent waits for the user, and why.
@@ -280,11 +378,20 @@ resolved, or choose Clean up to discard the worktree's changes."
             return None;
         };
         watch.seen_agent = true;
+        let blocked = status.state == AgentState::Blocked;
+        if watch.blocked && !blocked {
+            // The dialog took what was typed.
+            if let Some(pane) = state.read().await.find_pane(pane) {
+                pane.pty.input_tx.clear_draft();
+            }
+        }
+        watch.blocked = blocked;
         let message = status.message.filter(|m| !m.trim().is_empty());
         match status.state {
             AgentState::Working | AgentState::Waiting => {
                 watch.seen_working |= status.state == AgentState::Working;
                 watch.settled_since = None;
+                watch.unsent = None;
                 None
             }
             AgentState::Blocked => Some((
@@ -297,7 +404,7 @@ resolved, or choose Clean up to discard the worktree's changes."
                 (watch.seen_working || since.elapsed() > SETTLE_GRACE).then(|| {
                     (
                         AttentionReason::Question,
-                        message.or_else(|| {
+                        watch.unsent.clone().or(message).or_else(|| {
                             Some(
                                 "The agent stopped without reporting; it may be asking something."
                                     .into(),
@@ -761,7 +868,7 @@ fn window_of(mgr: &crate::session::manager::SessionManager, pane_id: Uuid) -> Op
         .map(|w| w.id)
 }
 
-/// Starts the step's agent: a fix goes to the implementer still running,
+/// Starts the step's agent: a follow-up goes to the implementer still running,
 /// anything else to a new pane, whose shell runs `btmux task run-agent`.
 async fn launch(state: &AppState, task: &Task, index: usize) -> Result<(), String> {
     let step = &task.steps[index];
@@ -773,12 +880,12 @@ async fn launch(state: &AppState, task: &Task, index: usize) -> Result<(), Strin
                 mgr.find_pane(pane).is_some() && mgr.agent_status(pane).is_some()
             };
             if alive {
-                match crate::automation::send_prompt(
+                match crate::automation::send_prompt_unless(
                     state,
                     pane,
                     &prompts::follow_up(task, step),
-                    false,
-                    crate::automation::DEFAULT_WAIT,
+                    // Such as a reminder that wasn't submitted.
+                    &|mgr| crate::automation::refuse_draft(mgr, pane),
                 )
                 .await
                 {
@@ -789,8 +896,8 @@ async fn launch(state: &AppState, task: &Task, index: usize) -> Result<(), Strin
                     // Not a second implementer beside it: they'd edit the same files.
                     Err(e) if e.to_string().contains("pasted but not submitted") => {
                         return Err(format!(
-                            "The implementer's prompt: {e}. Clear its input and retry, or press \
-Enter there and mark the step done once it is."
+                            "The implementer's prompt: {e}. Clear its input with Ctrl+U and retry, \
+or press Enter there and mark the step done once it is."
                         ));
                     }
                     Err(e) => {
@@ -902,7 +1009,7 @@ fn step_label(step: &Step) -> String {
     let stage = step.stage.map(|s| s + 1).unwrap_or(1);
     match step.kind {
         StepKind::Implement => "implementation".into(),
-        StepKind::Review => format!("review {stage}"),
+        StepKind::Review | StepKind::SelfReview => format!("review {stage}"),
         StepKind::Fix => format!("fixes from review {stage}"),
         StepKind::FixChecks => "fixes for failed checks".into(),
     }
@@ -911,9 +1018,10 @@ fn step_label(step: &Step) -> String {
 /// The step after `finished`, or `None` when the task is ready.
 fn next_step(task: &Task, finished: &Step) -> Option<Step> {
     let review = |stage: usize| {
-        task.stages
-            .get(stage)
-            .map(|s| Step::new(StepKind::Review, Some(stage), s.reviewer.clone()))
+        task.stages.get(stage).map(|s| match &s.reviewer {
+            Some(reviewer) => Step::new(StepKind::Review, Some(stage), reviewer.clone()),
+            None => Step::new(StepKind::SelfReview, Some(stage), task.implementer.clone()),
+        })
     };
     let stage = finished.stage.unwrap_or(0);
     match finished.kind {
@@ -934,7 +1042,7 @@ fn next_step(task: &Task, finished: &Step) -> Option<Step> {
                 review(stage + 1)
             }
         }
-        StepKind::Fix => review(stage + 1),
+        StepKind::SelfReview | StepKind::Fix => review(stage + 1),
         // Back to waiting for the checks.
         StepKind::FixChecks => None,
     }
@@ -1258,11 +1366,13 @@ mod tests {
             stages: fixers
                 .iter()
                 .map(|&fixer| ReviewStage {
-                    reviewer: agent(AgentCli::Codex),
+                    reviewer: Some(agent(AgentCli::Codex)),
                     fixer,
                 })
                 .collect(),
             merge: MergeMode::Manual,
+            implementer_questions: Questions::Ask,
+            reviewer_questions: Questions::Ask,
             created_at: 0,
             finished_at: None,
             phase: Phase::Running,
@@ -1312,6 +1422,250 @@ mod tests {
         // A reviewer that fixes its own findings ends its stage.
         assert!(next_step(&task, &reported(second, ReportKind::Done)).is_none());
         assert!(next_step(&task_of(&[]), &implement).is_none());
+
+        // The implementer's own review has no fix step.
+        let mut task = task_of(&[Fixer::Implementer, Fixer::Implementer]);
+        task.stages[0].reviewer = None;
+        let own = next_step(&task, &implement).unwrap();
+        assert_eq!((own.kind, own.stage), (StepKind::SelfReview, Some(0)));
+        assert_eq!(own.agent, task.implementer);
+        assert!(own.kind.follows_up() && own.kind.by_implementer());
+        let second = next_step(&task, &reported(own, ReportKind::Done)).unwrap();
+        assert_eq!((second.kind, second.stage), (StepKind::Review, Some(1)));
+    }
+
+    /// A task whose reviewer stopped without reporting, in a pane that takes
+    /// pastes, and a runner that launched it and waited long enough.
+    #[cfg(unix)]
+    async fn stalled() -> (Runner, AppState, Task, Uuid) {
+        let mut mgr = crate::tasks::tests::manager();
+        let session = mgr.create_session(None).await;
+        let pane = mgr.snapshot_by_id(session).unwrap().windows[0].panes[0].id;
+        let pty = &mut mgr.find_pane_mut(pane).unwrap().pty;
+        pty.ensure_spawned(80, 24).unwrap();
+        pty.input_tx
+            .send(b"stty -icanon; printf '\\033[?2004h'; cat\r".to_vec())
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !crate::pty::screen::capture(&pty.journal(), 0).bracketed_paste {
+            assert!(Instant::now() < deadline, "the pane never took pastes");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let id = crate::tasks::create(&mgr, crate::tasks::tests::spec()).unwrap();
+        mgr.tasks.update(id, |task| {
+            task.phase = Phase::Running;
+            task.reviewer_questions = Questions::Decide;
+            let mut step = Step::new(StepKind::Review, Some(0), agent(AgentCli::Claude));
+            step.pane_id = Some(pane);
+            step.launched = true;
+            task.steps.push(step);
+        });
+        let task = mgr.tasks.get(id).unwrap();
+        let mut runner = Runner::default();
+        let mut watch = Watch::new();
+        watch.settled_since = Instant::now().checked_sub(SETTLE_GRACE);
+        watch.typed = Some(mgr.find_pane(pane).unwrap().pty.input_tx.typed());
+        runner.watches.insert((id, 0), watch);
+        let state = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
+        set_state(&state, pane, AgentState::Idle).await;
+        (runner, state, task, pane)
+    }
+
+    #[cfg(unix)]
+    async fn set_state(state: &AppState, pane: Uuid, agent_state: AgentState) {
+        let status = crate::session::AgentStatus {
+            state: agent_state,
+            agent: Some("claude".into()),
+            ..Default::default()
+        };
+        state.write().await.set_agent_status(pane, status);
+    }
+
+    #[cfg(unix)]
+    async fn screen(state: &AppState, pane: Uuid) -> String {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let journal = state.read().await.find_pane(pane).unwrap().pty.journal();
+        crate::pty::screen::capture(&journal, 500).text
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn reminds_agents_only_without_a_draft() {
+        let need = || Some((AttentionReason::Question, None, None));
+        let (mut runner, state, task, pane) = stalled().await;
+        assert!(runner.remind(&state, &task, 0, need()).await.is_none());
+        assert!(get(&state, task.id).await.steps[0].reminded);
+        assert!(screen(&state, pane).await.contains("is waiting for you"));
+
+        // What's typed may be a draft, which the reminder would submit.
+        let (mut runner, state, task, pane) = stalled().await;
+        crate::automation::send_keys(&state, pane, "draft", &[] as &[&str], None)
+            .await
+            .unwrap();
+        assert!(runner.remind(&state, &task, 0, need()).await.is_some());
+        assert!(!get(&state, task.id).await.steps[0].reminded);
+
+        // Typed once the reminder is pasted: not submitted, and the user is told.
+        let (mut runner, state, task, pane) = stalled().await;
+        let typing = {
+            let state = state.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(150)).await;
+                crate::automation::send_keys(&state, pane, "draft", &[] as &[&str], None).await
+            })
+        };
+        runner.step(&state, &task).await.unwrap();
+        typing.await.unwrap().unwrap();
+        // Still so on later passes, until the agent works again.
+        for _ in 0..2 {
+            let seen = get(&state, task.id).await;
+            let message = seen.attention.unwrap().message.unwrap();
+            assert!(message.contains("pasted but not submitted"), "{message}");
+            runner.step(&state, &task).await.unwrap();
+        }
+        set_state(&state, pane, AgentState::Working).await;
+        runner.step(&state, &task).await.unwrap();
+        assert!(get(&state, task.id).await.attention.is_none());
+
+        // Not pasted, as a dialog came up: the reminder isn't used up.
+        let (mut runner, state, task, pane) = stalled().await;
+        set_state(&state, pane, AgentState::Blocked).await;
+        assert!(runner.remind(&state, &task, 0, need()).await.is_some());
+        assert!(!get(&state, task.id).await.steps[0].reminded);
+        set_state(&state, pane, AgentState::Idle).await;
+        assert!(runner.remind(&state, &task, 0, need()).await.is_none());
+        assert!(get(&state, task.id).await.steps[0].reminded);
+
+        // After a restart, btmux can't tell.
+        let (mut runner, state, task, _) = stalled().await;
+        runner.watches.get_mut(&(task.id, 0)).unwrap().typed = None;
+        assert!(runner.remind(&state, &task, 0, need()).await.is_some());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn steps_marked_done_get_no_reminder() {
+        let need = || Some((AttentionReason::Question, None, None));
+        let (mut runner, state, task, pane) = stalled().await;
+        let done = || crate::tasks::TaskAction::MarkDone { summary: None };
+        crate::tasks::act(&state, task.id, done()).await.unwrap();
+        assert!(runner.remind(&state, &task, 0, need()).await.is_none());
+        assert!(!screen(&state, pane).await.contains("is waiting for you"));
+
+        // Marked as it's pasted: waits for the Enter, rather than leave it in the input.
+        let (mut runner, state, task, pane) = stalled().await;
+        let marking = {
+            let (state, id) = (state.clone(), task.id);
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(150)).await;
+                let done = crate::tasks::TaskAction::MarkDone { summary: None };
+                crate::tasks::act(&state, id, done).await
+            })
+        };
+        assert!(runner.remind(&state, &task, 0, need()).await.is_none());
+        marking.await.unwrap().unwrap();
+        let mgr = state.read().await;
+        let typed = mgr.find_pane(pane).unwrap().pty.input_tx.typed();
+        assert_eq!(
+            Some(typed),
+            runner.watches[&(task.id, 0)].typed,
+            "left in the input"
+        );
+        let late = crate::tasks::report(&mgr, pane, ReportKind::Done, "Late", None, Some(1));
+        assert!(late.is_err());
+        assert!(
+            mgr.tasks.get(task.id).unwrap().steps[0]
+                .report
+                .as_ref()
+                .unwrap()
+                .by_user
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn follow_ups_wait_for_drafts() {
+        let (mut runner, state, task, pane) = stalled().await;
+        state.read().await.tasks.update(task.id, |task| {
+            task.implementer_pane = Some(pane);
+            task.worktree = Some("/".into());
+            let step = &mut task.steps[0];
+            step.kind = StepKind::SelfReview;
+            step.pane_id = None;
+            step.launched = false;
+        });
+        let task = get(&state, task.id).await;
+        let type_keys = async |text: &str, keys: &[&str]| {
+            crate::automation::send_keys(&state, pane, text, keys, None)
+                .await
+                .unwrap();
+        };
+        type_keys("draft", &[]).await;
+        runner.step(&state, &task).await.unwrap();
+        let seen = get(&state, task.id).await;
+        let attention = seen.attention.unwrap();
+        assert_eq!(attention.reason, AttentionReason::Blocked);
+        assert!(attention.message.unwrap().contains("unsent draft"));
+        assert!(!seen.steps[0].launched);
+        assert!(!screen(&state, pane).await.contains("review the work"));
+        // The user's own reminder would submit it, too.
+        state
+            .read()
+            .await
+            .tasks
+            .update(task.id, |task| task.steps[0].pane_id = Some(pane));
+        let nudge = crate::tasks::TaskAction::Nudge;
+        assert!(crate::tasks::act(&state, task.id, nudge).await.is_err());
+
+        type_keys("", &["C-u"]).await;
+        runner.step(&state, &task).await.unwrap();
+        assert!(get(&state, task.id).await.steps[0].launched);
+        assert!(screen(&state, pane).await.contains("review the work"));
+
+        // A dialog takes what's typed while it's up.
+        set_state(&state, pane, AgentState::Blocked).await;
+        let task = get(&state, task.id).await;
+        runner.step(&state, &task).await.unwrap();
+        type_keys("1", &[]).await;
+        let draft = async || {
+            let mgr = state.read().await;
+            mgr.find_pane(pane).unwrap().pty.input_tx.draft()
+        };
+        assert!(draft().await);
+        set_state(&state, pane, AgentState::Working).await;
+        runner.step(&state, &task).await.unwrap();
+        assert!(!draft().await);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn restarts_wait_for_a_reminder_being_submitted() {
+        let (mut runner, state, task, pane) = stalled().await;
+        state.read().await.tasks.update(task.id, |task| {
+            task.implementer_questions = Questions::Decide;
+            task.implementer_pane = Some(pane);
+            task.steps[0].kind = StepKind::SelfReview;
+        });
+        let task = get(&state, task.id).await;
+        let restarting = {
+            let (state, id) = (state.clone(), task.id);
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(150)).await;
+                crate::tasks::act(&state, id, crate::tasks::TaskAction::RestartStep).await
+            })
+        };
+        let need = Some((AttentionReason::Question, None, None));
+        assert!(runner.remind(&state, &task, 0, need).await.is_none());
+        restarting.await.unwrap().unwrap();
+        let mgr = state.read().await;
+        let typed = mgr.find_pane(pane).unwrap().pty.input_tx.typed();
+        assert_eq!(
+            Some(typed),
+            runner.watches[&(task.id, 0)].typed,
+            "left in the input"
+        );
+        let step = &mgr.tasks.get(task.id).unwrap().steps[0];
+        assert!(step.restarted && !step.launched && !step.reminded);
     }
 
     /// A repository on `main` with a worktree on `task-1`, whose task has

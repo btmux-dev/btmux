@@ -13,9 +13,11 @@ actions, saved state, and API types can change in any release.
 - Tasks, a new tab in the agent view: give a task to an implementer agent,
   which works in a new worktree and window, have review stages check it one
   at a time, and get a pull request that merges when you say or once checks
-  pass, then cleans up after itself. Tasks waiting for an answer are marked
-  and notify you, and a click shows the agent's pane.
-  ([#228](https://github.com/btmux-dev/btmux/pull/228))
+  pass, then cleans up after itself. The implementer can review its own work,
+  and you choose which agents ask you questions and which decide themselves.
+  Tasks waiting for an answer are marked and notify you, and a click shows the
+  agent's pane. ([#228](https://github.com/btmux-dev/btmux/pull/228),
+  [#229](https://github.com/btmux-dev/btmux/pull/229))
 
 ### Fixed
 

@@ -920,10 +920,21 @@ export type AgentSpec = { cli: AgentCli, model: string | null, effort: string | 
 export type Fixer = "reviewer" | "implementer";
 
 // prettier-ignore
-export type ReviewStage = { reviewer: AgentSpec, fixer: Fixer, };
+export type ReviewStage = {
+/**
+ * `None` has the implementer review its own work, in its session.
+ */
+reviewer: AgentSpec | null,
+/**
+ * Always the implementer when it reviews.
+ */
+fixer: Fixer, };
 
 // prettier-ignore
 export type MergeMode = "manual" | "auto";
+
+// prettier-ignore
+export type Questions = "ask" | "decide";
 
 // prettier-ignore
 export type TaskSpec = { title: string, body: string,
@@ -934,13 +945,13 @@ repo: string,
 /**
  * The branch to start from and merge into; the remote's default when absent.
  */
-base: string | null, implementer: AgentSpec, stages: Array<ReviewStage>, merge: MergeMode, };
+base: string | null, implementer: AgentSpec, stages: Array<ReviewStage>, merge: MergeMode, implementer_questions: Questions, reviewer_questions: Questions, };
 
 // prettier-ignore
 export type Phase = "setup" | "running" | "ready" | "merged" | "done" | "canceled";
 
 // prettier-ignore
-export type StepKind = "implement" | "review" | "fix" | "fix_checks";
+export type StepKind = "implement" | "review" | "self_review" | "fix" | "fix_checks";
 
 // prettier-ignore
 export type ReportKind = "done" | "findings";
@@ -973,7 +984,11 @@ head: string | null,
 /**
  * An earlier agent started the step and was stopped.
  */
-restarted: boolean, };
+restarted: boolean,
+/**
+ * btmux reminded the agent to decide and report.
+ */
+reminded: boolean, };
 
 // prettier-ignore
 export type AttentionReason = "question" | "blocked" | "agent_exited" | "pane_closed" | "error" | "checks_failed" | "github_unreachable" | "pr_closed";
@@ -1022,7 +1037,7 @@ base: string | null,
 /**
  * What the worktree started from, which reviews diff against.
  */
-base_commit: string | null, implementer: AgentSpec, stages: Array<ReviewStage>, merge: MergeMode, created_at: number, finished_at: number | null, phase: Phase, steps: Array<Step>, session_id: string | null, window_id: string | null,
+base_commit: string | null, implementer: AgentSpec, stages: Array<ReviewStage>, merge: MergeMode, implementer_questions: Questions, reviewer_questions: Questions, created_at: number, finished_at: number | null, phase: Phase, steps: Array<Step>, session_id: string | null, window_id: string | null,
 /**
  * The window's first pane, a shell in the worktree.
  */
