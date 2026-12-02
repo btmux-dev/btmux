@@ -94,9 +94,16 @@ itself once the agent works again. Other actions:
 | Clean up           | Removes the worktree and window of a canceled or finished task            |
 | Delete             | Removes a finished task from the list                                     |
 
-Claude Code and Codex ask whether to trust each new folder they start in, and
-each task's worktree is new, so the first agent of a task usually needs you
-once.
+### Trusting a repository
+
+Agents ask before working in a folder they don't trust, since a repository's
+settings can run commands. Claude Code and Codex ask once per repository and
+then trust its worktrees, so only a repository's first task stops to ask.
+Antigravity CLI trusts single folders, and would ask in every task's new
+worktree; btmux trusts the worktree for that session when Antigravity trusts
+the repository or another of its worktrees, without saving it. btmux never
+answers for you: a repository no agent has been told to trust, such as a new
+clone, still asks once.
 
 ## Configuration
 
@@ -107,9 +114,10 @@ merge-method = "squash"                       # "squash", "merge", or "rebase"
 claude-args = ["--permission-mode", "auto"]   # each agent's arguments
 codex-args = ["--approve-for-me"]
 agy-args = ["--mode", "auto"]
+trust-worktrees = true                        # see Trusting a repository
 ```
 
-The arguments shown are the defaults. They come before the model, effort, and
+The values shown are the defaults. They come before the model, effort, and
 prompt, so they set how much an agent may do without asking. Claude Code
 and Codex start as `btmux claude` and `btmux codex` would start them, so their
 [usage](usage.md) is counted.

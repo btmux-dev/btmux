@@ -9,6 +9,7 @@ pub mod cli;
 mod git;
 mod prompts;
 mod runner;
+mod trust;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};

@@ -881,6 +881,9 @@ pub struct TasksConfig {
     pub codex_args: Vec<String>,
     /// Arguments every task's Antigravity CLI gets.
     pub agy_args: Vec<String>,
+    /// Trust a task's worktree for Antigravity CLI when it trusts the
+    /// repository, as Claude Code and Codex do themselves.
+    pub trust_worktrees: bool,
 }
 
 impl Default for TasksConfig {
@@ -891,6 +894,7 @@ impl Default for TasksConfig {
             claude_args: vec!["--permission-mode".into(), "auto".into()],
             codex_args: vec!["--approve-for-me".into()],
             agy_args: vec!["--mode".into(), "auto".into()],
+            trust_worktrees: true,
         }
     }
 }
@@ -2372,6 +2376,7 @@ pub fn generate_config_toml() -> String {
 # claude-args = ["--permission-mode", "auto"]
 # codex-args = ["--approve-for-me"]
 # agy-args = ["--mode", "auto"]
+# trust-worktrees = true   # agy: trust a worktree of a repository it trusts, for the session
 
 # Language servers for the native editor. Built in: rust-analyzer,
 # typescript-language-server, ty and ruff, gopls, clangd, lua-language-server, nil,

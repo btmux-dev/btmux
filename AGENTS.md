@@ -273,7 +273,9 @@ stage a review and, when the implementer fixes, a fix pasted to it with
 task run-agent`, typed into its shell so the agent gets the user's
 environment; it fetches its argv (`[tasks] *-args`, model, effort, the prompt
 from `prompts.rs`) from `GET /api/panes/{id}/task-agent` and execs through
-`agent_launch`. Agents end a step with `btmux task report` (`POST
+`agent_launch`; agy gets session-only trust in a worktree of a repository it
+trusts (`trust.rs`), as Claude Code and Codex carry trust to worktrees
+themselves. Agents end a step with `btmux task report` (`POST
 .../task-report`, a guest route); agent states without a report become
 attention (question, blocked, exited), which notifies. After each step btmux
 commits leftovers and pushes; after the implementation it opens a draft PR

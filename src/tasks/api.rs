@@ -35,7 +35,13 @@ pub struct AgentLaunch {
 }
 
 /// The configured arguments, the model and effort, then the prompt.
-pub fn launch_args(config: &TasksConfig, agent: &AgentSpec, prompt: String) -> Vec<String> {
+/// `agy_settings` is a `--settings` value for agy (see `trust.rs`).
+pub fn launch_args(
+    config: &TasksConfig,
+    agent: &AgentSpec,
+    prompt: String,
+    agy_settings: Option<String>,
+) -> Vec<String> {
     let model = agent.model.clone();
     let effort = agent.effort.clone();
     match agent.cli {
@@ -43,7 +49,14 @@ pub fn launch_args(config: &TasksConfig, agent: &AgentSpec, prompt: String) -> V
             let mut args = if agent.cli == AgentCli::Claude {
                 config.claude_args.clone()
             } else {
-                config.agy_args.clone()
+                let mut args = config.agy_args.clone();
+                // The user's own `--settings` wins.
+                if let Some(settings) =
+                    agy_settings.filter(|_| !args.iter().any(|a| a == "--settings"))
+                {
+                    args.extend(["--settings".into(), settings]);
+                }
+                args
             };
             if let Some(model) = model {
                 args.extend(["--model".into(), model]);
@@ -73,19 +86,34 @@ pub fn launch_args(config: &TasksConfig, agent: &AgentSpec, prompt: String) -> V
 }
 
 async fn agent(State(state): State<AppState>, Path(pane_id): Path<Uuid>) -> Response {
-    let mgr = state.read().await;
-    let Some((task, index)) = mgr.tasks.step_of_pane(pane_id) else {
-        return (
-            StatusCode::NOT_FOUND,
-            "No task step runs in this pane".to_string(),
-        )
-            .into_response();
+    let (task, index, config) = {
+        let mgr = state.read().await;
+        let Some((task, index)) = mgr.tasks.step_of_pane(pane_id) else {
+            return (
+                StatusCode::NOT_FOUND,
+                "No task step runs in this pane".to_string(),
+            )
+                .into_response();
+        };
+        (task, index, mgr.tasks_config().clone())
     };
     let step = &task.steps[index];
+    let agy_settings = match (&task.worktree, dirs::home_dir()) {
+        (Some(worktree), Some(home))
+            if step.agent.cli == AgentCli::Agy && config.trust_worktrees =>
+        {
+            let worktree = std::path::PathBuf::from(worktree);
+            tokio::task::spawn_blocking(move || super::trust::agy_settings(&home, &worktree))
+                .await
+                .ok()
+                .flatten()
+        }
+        _ => None,
+    };
     let prompt = prompts::start(&task, step);
     Json(AgentLaunch {
         cli: step.agent.cli,
-        args: launch_args(mgr.tasks_config(), &step.agent, prompt),
+        args: launch_args(&config, &step.agent, prompt, agy_settings),
     })
     .into_response()
 }
@@ -141,7 +169,7 @@ mod tests {
             effort: Some("high".into()),
         };
         assert_eq!(
-            launch_args(&config, &spec(AgentCli::Claude), "p".into()),
+            launch_args(&config, &spec(AgentCli::Claude), "p".into(), None),
             [
                 "--permission-mode",
                 "auto",
@@ -154,7 +182,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            launch_args(&config, &spec(AgentCli::Codex), "p".into()),
+            launch_args(&config, &spec(AgentCli::Codex), "p".into(), None),
             [
                 "--approve-for-me",
                 "--model",
@@ -166,7 +194,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            launch_args(&config, &spec(AgentCli::Agy), "p".into()),
+            launch_args(&config, &spec(AgentCli::Agy), "p".into(), None),
             [
                 "--mode",
                 "auto",
@@ -184,8 +212,35 @@ mod tests {
             effort: None,
         };
         assert_eq!(
-            launch_args(&config, &bare, "p".into()),
+            launch_args(&config, &bare, "p".into(), None),
             ["--permission-mode", "auto", "--", "p"]
+        );
+    }
+
+    #[test]
+    fn session_trust_goes_to_agy_unless_its_args_set_settings() {
+        let mut config = TasksConfig::default();
+        let agy = AgentSpec {
+            cli: AgentCli::Agy,
+            model: None,
+            effort: None,
+        };
+        let trust = || Some("{\"trustedWorkspaces\":[\"/w\"]}".to_string());
+        assert_eq!(
+            launch_args(&config, &agy, "p".into(), trust()),
+            [
+                "--mode",
+                "auto",
+                "--settings",
+                "{\"trustedWorkspaces\":[\"/w\"]}",
+                "--prompt-interactive",
+                "p"
+            ]
+        );
+        config.agy_args = vec!["--settings".into(), "/mine.json".into()];
+        assert_eq!(
+            launch_args(&config, &agy, "p".into(), trust()),
+            ["--settings", "/mine.json", "--prompt-interactive", "p"]
         );
     }
 }
