@@ -442,6 +442,8 @@ function attentionTitle(task: Task): string {
       return `The step's pane was closed${where}`;
     case 'checks_failed':
       return 'Checks failed on the pull request';
+    case 'github_unreachable':
+      return 'Can’t reach the pull request on GitHub; btmux keeps trying';
     case 'pr_closed':
       return 'The pull request was closed';
     default:

@@ -29,6 +29,7 @@ function task(id: number, change: Partial<Task> = {}): Task {
     created_session: false,
     pr: null,
     merge_requested_at: null,
+    merge_armed: false,
     attention: null,
     cleaned_up: false,
     ...change,
@@ -90,7 +91,7 @@ test('goes to the pane the task waits in, else the current agent, else the shell
   expect(focusPane(task(1))).toBe('shell');
   expect(taskStatus(task(1, { steps: [step] }))).toBe('Review 1: working');
   expect(taskStatus(task(1, { attention }))).toBe('Waiting for an answer');
-  const pr = { number: 7, url: 'u', status: 'open' as const, checks: 'success' as const, failed: [], head: 'a' };
+  const pr = { number: 7, url: 'u', status: 'open' as const, checks: 'success' as const, failed: [], head: 'a', auto_merge: false };
   expect(taskStatus(task(1, { phase: 'ready', pr }))).toBe('Ready to merge');
   expect(taskStatus(task(1, { phase: 'ready', pr, merge_requested_at: 5 }))).toBe('Merging');
 });

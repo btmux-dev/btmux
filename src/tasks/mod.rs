@@ -234,6 +234,8 @@ pub enum AttentionReason {
     /// Something btmux ran failed; retry once it's fixed.
     Error,
     ChecksFailed,
+    /// `gh` keeps failing to reach the pull request.
+    GithubUnreachable,
     /// The pull request was closed without being merged.
     PrClosed,
 }
@@ -297,6 +299,9 @@ pub struct TaskPr {
     /// The commit the checks are for.
     #[serde(default)]
     pub head: Option<String>,
+    /// GitHub merges it by itself once it can.
+    #[serde(default)]
+    pub auto_merge: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
@@ -338,6 +343,10 @@ pub struct Task {
     #[serde(default)]
     #[cfg_attr(test, ts(type = "number | null"))]
     pub merge_requested_at: Option<u64>,
+    /// A merge btmux asked for may have turned on GitHub's auto-merge, which
+    /// outlasts failed checks and pushes.
+    #[serde(default)]
+    pub merge_armed: bool,
     /// btmux is asking GitHub to merge, so cancelling waits.
     #[serde(skip)]
     #[cfg_attr(test, ts(skip))]
@@ -644,6 +653,7 @@ pub fn create(
         created_session: false,
         pr: None,
         merge_requested_at: None,
+        merge_armed: false,
         merge_in_flight: false,
         attention: None,
         cleaned_up: false,
@@ -673,7 +683,8 @@ pub async fn act(state: &AppState, id: TaskId, action: TaskAction) -> Result<(),
                 task.phase = Phase::Canceled;
                 task.attention = None;
                 task.finished_at = Some(now());
-                Ok(task.merge_requested_at.take().and(task.pr.clone()))
+                task.merge_requested_at = None;
+                Ok(task.pr.clone().filter(|_| task.merge_armed))
             });
             let requested = canceled.ok_or_else(|| format!("No task #{id}"))??;
             // With any pane launched since the action was asked for.
@@ -770,6 +781,8 @@ pub async fn act(state: &AppState, id: TaskId, action: TaskAction) -> Result<(),
             .map_err(|e| e.to_string())
         }
         TaskAction::FixChecks => {
+            // The fix isn't to merge by itself.
+            runner::disarm(state, &task).await?;
             let mgr = state.read().await;
             let started = mgr.tasks.update(id, |task| {
                 let Some(pr) = task.pr.as_ref().filter(|_| task.phase == Phase::Ready) else {
@@ -954,6 +967,7 @@ mod tests {
                 checks: Some(ChecksStatus::Success),
                 failed: Vec::new(),
                 head: Some("a".into()),
+                auto_merge: false,
             });
             task.merge_in_flight = true;
         });
@@ -994,6 +1008,7 @@ mod tests {
                         url: None,
                     }],
                     head: None,
+                    auto_merge: false,
                 });
             });
         };

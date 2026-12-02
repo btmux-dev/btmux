@@ -38,8 +38,8 @@ Tasks are numbered 1, 2, 3, and so on.
 
 ## How a task runs
 
-1. **Setup.** btmux finds or creates a session named after the repository,
-   then a worktree on branch `task-<number>` from the base branch, with a
+1. **Setup.** btmux finds or creates a session named after the repository
+   (never a sandboxed one), then a worktree on branch `task-<number>` from the base branch, with a
    window of its own.
 2. **Implement.** The implementer starts in a pane beside the window's shell.
    It's told the task number and renames the branch to a descriptive name
@@ -53,7 +53,8 @@ Tasks are numbered 1, 2, 3, and so on.
    - **Reviewer fixes**: the reviewer fixes and commits its findings itself.
    - **Implementer fixes**: the reviewer only reports its findings, and btmux
      sends them to the implementer, which fixes the ones it agrees with. If
-     the implementer has stopped, a new one takes over.
+     the implementer has stopped, a new one takes over; if it can't take a
+     prompt, such as while it shows a dialog, btmux waits and asks you.
 
    A reviewer's pane closes when its stage ends. btmux commits anything an
    agent left uncommitted and pushes after every step. The implementer names
@@ -61,27 +62,28 @@ Tasks are numbered 1, 2, 3, and so on.
    request is open, btmux commits and pushes nothing and asks you.
 4. **Ready.** After the last stage, the pull request is marked ready for
    review. Automatic merging waits for checks to pass on the commit btmux
-   pushed (with no checks at all, 5 minutes after the push); otherwise
-   choose **Merge**. Either asks GitHub to merge that commit, and the task
-   shows **Merging** until GitHub has: a branch with a merge queue only
-   queues it. A pull request merged on GitHub counts too.
+   pushed, and a minute more in case others start (with no checks at all, 5
+   minutes after the push); otherwise choose **Merge**. Either asks GitHub to
+   merge that commit, and the task shows **Merging** until GitHub has: a
+   branch with a merge queue only queues it. If the queue drops it, the task
+   asks you. A pull request merged on GitHub counts too.
 5. **Fix checks**, if any fail once all have finished. The implementer is
-   told which checks failed, reads their logs with `gh`, fixes and commits, and btmux pushes,
-   so the checks run again. This repeats up to `fix-checks` times (3 by
+   told which checks failed, reads their logs with `gh`, fixes and commits,
+   and btmux pushes, so the checks run again. This repeats up to `fix-checks` times (3 by
    default). A failure the change didn't cause, such as a flaky test, gets
    no fix: the implementer says so, and the task waits for you.
 6. **Clean up.** After the merge, btmux removes the worktree, its window, and
    the branch, local and remote. It also closes the session if the task
    created it and nothing else runs there. If you changed files in the
    worktree, it waits for you: **Retry** once they're committed or gone, or
-   **Clean up** to discard them.
+   **Clean up** to discard them. The same goes for commits the merge didn't
+   include, whose branch **Clean up** keeps.
 
 Pull requests need a GitHub `origin` and [`gh`](https://cli.github.com).
-btmux names the repository from `origin`'s URL in every `gh` command, so
-`gh`'s default repository and `GH_REPO` don't change which pull request a
-task acts on.
 Without one, a task stops at **Ready** with its work on the branch, and
-**Clean up** removes the worktree and window but keeps the branch.
+**Clean up** removes the worktree and window but keeps the branch. btmux names
+the repository from `origin`'s URL in every `gh` command, so `gh`'s default
+repository and `GH_REPO` don't change which pull request a task acts on.
 
 Each agent ends its step by running `btmux task report`, which is how btmux
 knows the step is done; agents are told how in their prompt.

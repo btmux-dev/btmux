@@ -83,6 +83,7 @@ export const ATTENTION_LABELS: Record<AttentionReason, string> = {
   pane_closed: 'Pane closed',
   error: 'Error',
   checks_failed: 'Checks failed',
+  github_unreachable: 'GitHub unreachable',
   pr_closed: 'Pull request closed',
 };
 

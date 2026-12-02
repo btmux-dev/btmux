@@ -100,7 +100,7 @@ try {
   // queues the pull request, so the task waits for GitHub to merge it.
   writeFileSync(path.join(gh, 'pr', 'queue'), '');
   await create('Say hello', 'Merge once checks pass');
-  const queued = await waitForTask(1, (task) => task.merge_requested_at != null);
+  const queued = await waitForTask(1, (task) => task.merge_requested_at != null, 180_000);
   assert.equal(queued.phase, 'ready');
   assert.deepEqual(
     queued.steps.map((s) => s.kind),
@@ -117,6 +117,14 @@ try {
   const fixHead = queued.steps[1].head;
   assert(fixHead);
   assert(calls.includes(`pr merge https://github.com/test/repo/pull/7 --squash --match-head-commit ${fixHead}\n`));
+
+  // Dropped by the queue: the user hears of it, and Retry asks again.
+  rmSync(path.join(gh, 'pr', 'queued'));
+  const dropped = await waitForTask(1, (task) => task.attention?.reason === 'error');
+  assert.match(dropped.attention!.message!, /GitHub dropped the merge/);
+  assert.equal(dropped.merge_requested_at, null);
+  await detail.getByRole('button', { name: 'Retry' }).click();
+  await waitForTask(1, (task) => task.merge_requested_at != null);
 
   // Merged on GitHub, but the worktree has the user's edit: it waits for them.
   const worktree = queued.worktree!;

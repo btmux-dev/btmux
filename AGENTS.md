@@ -269,7 +269,9 @@ by agent status broadcasts and changes) that reconciles each task from its
 saved state, so restarts and upgrades need no handoff: setup (clone,
 `worktree::create_in`, branch `task-N`), then steps (implement, then per
 stage a review and, when the implementer fixes, a fix pasted to it with
-`send_prompt`, else a new implementer). A step's pane runs the hidden `btmux
+`send_prompt`, else a new implementer, never one beside an implementer still
+running). Sessions are local ones, as btmux runs Git on the host in the
+worktree. A step's pane runs the hidden `btmux
 task run-agent`, typed into its shell so the agent gets the user's
 environment; it fetches its argv (`[tasks] *-args`, model, effort, the prompt
 from `prompts.rs`) from `GET /api/panes/{id}/task-agent` and execs through
@@ -287,15 +289,18 @@ become a `fix_checks` step for the implementer (`judge_checks`), up to
 `fix-checks` times or until one changes nothing; checks count only for the
 head btmux pushed (`headRefOid`, for 2 minutes), and none yet means pending
 for 5 minutes after a push or after the runner first saw that head, as others
-push too. A failure counts once no check is pending; `STALE` is a failure, as
-the check never finished. `finish` refuses a worktree on a branch that isn't
+push too; a pass counts a minute after (`SETTLE`). A failure counts once no
+check is pending; `STALE` is a failure, as the check never finished, unless a
+newer run superseded it (`current_checks`). Failed polls are retried. `finish` refuses a worktree on a branch that isn't
 the task's (`owns_branch`: its own, or, before its PR, that renamed by its
 reflog), and cleanup deletes no other. The runner works on snapshots, so what
 it writes back checks the task is still where it was (`finishing`, `attend`,
 `mark_launched`). A merge passes `--match-head-commit` and only
 sets `merge_requested_at`, as GitHub may queue it; the task is merged once a
-poll says so, and its cleanup doesn't force, so edits in the worktree wait
-for the user. `merge` claims the task (`merge_in_flight`, not saved) under the
+poll says so, and its cleanup doesn't force and keeps commits the merge lacks
+(`holds_branch`), so both wait for the user; a request the queue dropped
+(`pr_queued`) is cleared. The auto-merge it may turn on (`merge_armed`) is
+turned off before a fix and on cancel (`disarm`). `merge` claims the task (`merge_in_flight`, not saved) under the
 task lock, and cancel refuses while it's set, so no merge follows a cancel.
 At startup (`resume_interrupted`), a step whose pane runs no program (a
 restart, not an upgrade) gets a new agent, told the step was interrupted.

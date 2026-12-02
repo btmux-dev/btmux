@@ -89,10 +89,13 @@ const MAX_CHECKS: usize = 20;
 
 /// Sent to the implementer when the pull request's checks fail.
 pub fn fix_checks(task: &Task) -> String {
-    let (number, failed) = match &task.pr {
-        Some(pr) => (pr.number.to_string(), pr.failed.as_slice()),
-        None => ("?".into(), &[][..]),
+    let (number, url, failed) = match &task.pr {
+        Some(pr) => (pr.number.to_string(), pr.url.as_str(), pr.failed.as_slice()),
+        None => ("?".into(), "?", &[][..]),
     };
+    // As `gh --repo` takes it; gh's own guess may be another repository.
+    let repo = url.split("/pull/").next().unwrap_or(url);
+    let repo = repo.strip_prefix("https://").unwrap_or(repo);
     let mut list = String::new();
     for check in failed.iter().take(MAX_CHECKS) {
         list.push_str(&format!("- {}", check.name));
@@ -109,8 +112,8 @@ pub fn fix_checks(task: &Task) -> String {
     }
     format!(
         "Checks failed on pull request {number} for task {}:\n\n{list}\n\
-Find out why: `gh pr checks {number}` lists them, and `gh run view <run id> --log-failed` shows \
-a failed GitHub Actions job's log. Reproduce the failure locally where you can.\n\n\
+Find out why: `gh pr checks {url}` lists them, and `gh run view <run id> --repo {repo} --log-failed` shows a \
+failed GitHub Actions job's log. Reproduce the failure locally where you can.\n\n\
 If the change caused it, fix it, commit with clear messages, and leave the working tree clean. \
 Don't push: btmux does, and the checks run again. If the failure isn't caused by the change, \
 such as a flaky test, an outage, or missing secrets, don't change anything, and say so in \
@@ -261,6 +264,7 @@ mod tests {
             created_session: false,
             pr: None,
             merge_requested_at: None,
+            merge_armed: false,
             merge_in_flight: false,
             attention: None,
             cleaned_up: false,
@@ -313,7 +317,7 @@ mod tests {
         let mut task = task(Fixer::Reviewer);
         task.pr = Some(TaskPr {
             number: 7,
-            url: "u".into(),
+            url: "https://github.com/a/b/pull/7".into(),
             status: PrStatus::Open,
             checks: Some(ChecksStatus::Failure),
             failed: vec![FailedCheck {
@@ -321,11 +325,13 @@ mod tests {
                 url: Some("https://x/1".into()),
             }],
             head: None,
+            auto_merge: false,
         });
         let step = Step::new(StepKind::FixChecks, None, task.implementer.clone());
         let text = follow_up(&task, &step);
         assert!(text.contains("- CI / test: https://x/1"));
-        assert!(text.contains("gh pr checks 7"));
+        assert!(text.contains("gh pr checks https://github.com/a/b/pull/7"));
+        assert!(text.contains("--repo github.com/a/b --log-failed"));
         assert!(start(&task, &step).contains("you take over"));
     }
 

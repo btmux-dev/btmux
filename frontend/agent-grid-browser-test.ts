@@ -228,7 +228,7 @@ try {
   const mirrorCount = () =>
     page.evaluate(() => ((window as any).__sockets as WebSocket[]).filter((s) => s.url.includes('mirror=1')).length);
   await setOpen(page, true);
-  await page.getByText('No live panes shown').waitFor();
+  await page.getByRole('heading', { name: 'No live panes shown' }).waitFor();
   assert.equal(await rows.count(), 4);
   assert.deepEqual(
     await page.$$eval('[data-agent-group]', (lists) => lists.map((list) => list.getAttribute('data-agent-group'))),

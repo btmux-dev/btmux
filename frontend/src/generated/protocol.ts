@@ -976,7 +976,7 @@ head: string | null,
 restarted: boolean, };
 
 // prettier-ignore
-export type AttentionReason = "question" | "blocked" | "agent_exited" | "pane_closed" | "error" | "checks_failed" | "pr_closed";
+export type AttentionReason = "question" | "blocked" | "agent_exited" | "pane_closed" | "error" | "checks_failed" | "github_unreachable" | "pr_closed";
 
 // prettier-ignore
 export type Attention = { reason: AttentionReason, message: string | null,
@@ -1003,7 +1003,11 @@ checks: ChecksStatus | null, failed: Array<FailedCheck>,
 /**
  * The commit the checks are for.
  */
-head: string | null, };
+head: string | null,
+/**
+ * GitHub merges it by itself once it can.
+ */
+auto_merge: boolean, };
 
 // prettier-ignore
 export type Task = { id: number, title: string, body: string,
@@ -1035,7 +1039,12 @@ created_session: boolean, pr: TaskPr | null,
  * Unix seconds when GitHub accepted a merge, which may only queue it or
  * turn on auto-merge; the task is merged once GitHub says so.
  */
-merge_requested_at: number | null, attention: Attention | null,
+merge_requested_at: number | null,
+/**
+ * A merge btmux asked for may have turned on GitHub's auto-merge, which
+ * outlasts failed checks and pushes.
+ */
+merge_armed: boolean, attention: Attention | null,
 /**
  * The worktree and window were removed.
  */

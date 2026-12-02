@@ -290,6 +290,7 @@ fn parse_pr(value: &serde_json::Value) -> Option<TaskPr> {
         checks,
         failed: failed(rollup),
         head: value["headRefOid"].as_str().map(str::to_owned),
+        auto_merge: value["autoMergeRequest"].is_object(),
     })
 }
 
@@ -316,10 +317,32 @@ fn is_failure(state: &str) -> bool {
     )
 }
 
+/// The rollup without runs that gave no result and were superseded by a newer
+/// run of the same check: canceled by `concurrency`, say. An older failure
+/// stays, since the newer run may be for another event.
+fn current_checks(rollup: &serde_json::Value) -> Vec<&serde_json::Value> {
+    let items = rollup.as_array().map(Vec::as_slice).unwrap_or_default();
+    let key = |item: &serde_json::Value| {
+        let text = |field: &str| item[field].as_str().unwrap_or("").to_owned();
+        (text("workflowName"), text("name"), text("context"))
+    };
+    let started = |item: &serde_json::Value| item["startedAt"].as_str().unwrap_or("").to_owned();
+    items
+        .iter()
+        .filter(|item| {
+            let no_result = matches!(check_state(item), "CANCELLED" | "SKIPPED" | "STALE");
+            !no_result
+                || !items
+                    .iter()
+                    .any(|other| key(other) == key(item) && started(other) > started(item))
+        })
+        .collect()
+}
+
 /// The rollup's overall state. A failure counts once nothing is pending, so a
 /// fix sees every failed check.
 fn checks(rollup: &serde_json::Value) -> Option<ChecksStatus> {
-    let items = rollup.as_array()?;
+    let items = current_checks(rollup);
     if items.is_empty() {
         return None;
     }
@@ -340,11 +363,8 @@ fn checks(rollup: &serde_json::Value) -> Option<ChecksStatus> {
 
 /// Failed check runs (named with their workflow) and status contexts.
 fn failed(rollup: &serde_json::Value) -> Vec<FailedCheck> {
-    let Some(items) = rollup.as_array() else {
-        return Vec::new();
-    };
-    items
-        .iter()
+    current_checks(rollup)
+        .into_iter()
         .filter(|item| is_failure(check_state(item)))
         .filter_map(|item| {
             let name = match (item["workflowName"].as_str(), item["name"].as_str()) {
@@ -364,7 +384,7 @@ fn failed(rollup: &serde_json::Value) -> Vec<FailedCheck> {
         .collect()
 }
 
-const PR_FIELDS: &str = "number,url,state,isDraft,headRefOid,statusCheckRollup";
+const PR_FIELDS: &str = "number,url,state,isDraft,headRefOid,autoMergeRequest,statusCheckRollup";
 
 /// The pull request `selector` names: its URL, or a branch of `repo`.
 pub async fn pr_view(
@@ -440,6 +460,56 @@ pub async fn pr_merge(
     output(command, "gh pr merge", GH_TIMEOUT).await.map(|_| ())
 }
 
+/// Whether GitHub still has the open pull request in its merge queue, or
+/// `None` if it's no longer open.
+pub async fn pr_queued(shell: &str, dir: &Path, url: &str) -> Result<Option<bool>, String> {
+    const QUERY: &str =
+        "query($url:URI!){resource(url:$url){...on PullRequest{state isInMergeQueue}}}";
+    let host = url
+        .split_once("://")
+        .and_then(|(_, rest)| rest.split('/').next())
+        .ok_or_else(|| format!("Not a pull request URL: {url}"))?;
+    let mut command = gh(shell, dir).await?;
+    command.args(["api", "graphql", "--hostname", host, "-f"]);
+    command.arg(format!("query={QUERY}"));
+    command.arg("-f").arg(format!("url={url}"));
+    let json = output(command, "gh api graphql", GH_TIMEOUT).await?;
+    let value: serde_json::Value =
+        serde_json::from_str(&json).map_err(|e| format!("gh api graphql: {e}"))?;
+    parse_queued(&value).ok_or_else(|| "gh api graphql: unexpected reply".to_string())
+}
+
+fn parse_queued(value: &serde_json::Value) -> Option<Option<bool>> {
+    let pr = &value["data"]["resource"];
+    let queued = pr["isInMergeQueue"].as_bool()?;
+    Some((pr["state"].as_str()? == "OPEN").then_some(queued))
+}
+
+/// Whether `head`, merged on GitHub, holds every commit of the local `branch`.
+pub async fn holds_branch(repo: &Path, branch: &str, head: &str) -> bool {
+    let Ok(local) = git(
+        repo,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{branch}"),
+        ],
+    )
+    .await
+    else {
+        return true;
+    };
+    if local == head {
+        return true;
+    }
+    // Commits added on GitHub, such as a merge of the base.
+    let _ = git(repo, &["fetch", "origin", "--", head]).await;
+    git(repo, &["merge-base", "--is-ancestor", &local, head])
+        .await
+        .is_ok()
+}
+
 /// Turns off auto-merge that a merge request turned on.
 pub async fn pr_disable_auto(shell: &str, dir: &Path, url: &str) -> Result<(), String> {
     let mut command = gh(shell, dir).await?;
@@ -492,6 +562,17 @@ mod tests {
             Some(ChecksStatus::Failure),
             "neither passed nor pending forever"
         );
+        let run = |conclusion: &str, at: &str| json!({"name": "test", "workflowName": "CI", "conclusion": conclusion, "startedAt": at});
+        let (old, new) = ("2026-01-01T00:00:00Z", "2026-01-01T00:01:00Z");
+        let rollup = json!([run("SUCCESS", new), run("CANCELLED", old)]);
+        assert_eq!(checks(&rollup), Some(ChecksStatus::Success), "superseded");
+        assert!(failed(&rollup).is_empty());
+        for rollup in [
+            json!([run("CANCELLED", new), run("SUCCESS", old)]),
+            json!([run("SUCCESS", new), run("FAILURE", old)]),
+        ] {
+            assert_eq!(checks(&rollup), Some(ChecksStatus::Failure));
+        }
     }
 
     #[test]
@@ -525,6 +606,14 @@ mod tests {
         .unwrap();
         assert_eq!(pr.status, PrStatus::Draft);
         assert_eq!(pr.checks, None);
+        assert!(!pr.auto_merge);
+        let queued = |state: &str, queued: bool| {
+            parse_queued(&json!({"data": {"resource": {"state": state, "isInMergeQueue": queued}}}))
+        };
+        assert_eq!(queued("OPEN", true), Some(Some(true)));
+        assert_eq!(queued("OPEN", false), Some(Some(false)));
+        assert_eq!(queued("MERGED", false), Some(None));
+        assert_eq!(parse_queued(&json!({"errors": []})), None);
         let pr = parse_pr(&json!({"number": 7, "url": "u", "state": "MERGED", "isDraft": false}))
             .unwrap();
         assert_eq!(pr.status, PrStatus::Merged);
@@ -552,7 +641,7 @@ mod tests {
         }
         assert_eq!(
             main_worktree(&dir).await.unwrap(),
-            dir.canonicalize().unwrap()
+            crate::pane_git::real_path(&dir)
         );
         assert_eq!(default_branch(&dir).await.unwrap(), "main");
         assert_eq!(start_point(&dir, "main").await.unwrap(), "refs/heads/main");
@@ -563,7 +652,7 @@ mod tests {
         git(&dir, &["tag", "main", "HEAD"]).await.unwrap();
         assert_eq!(start_point(&dir, "main").await.unwrap(), "refs/heads/main");
         assert_eq!(branch(&dir).await.unwrap(), "main");
-        std::fs::remove_dir_all(dir).unwrap();
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[tokio::test]
@@ -582,6 +671,6 @@ mod tests {
             assert_eq!(clone(url, &parent).await.unwrap(), dir);
         }
         assert!(clone("https://github.com/other/b", &parent).await.is_err());
-        std::fs::remove_dir_all(parent).unwrap();
+        let _ = std::fs::remove_dir_all(parent);
     }
 }

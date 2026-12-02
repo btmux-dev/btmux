@@ -10,6 +10,7 @@ fi
 # With $BTMUX_FAKE_GH/pr, `pr` commands serve one pull request from files
 # there. Its checks fail until the pushed commit has a ci-fixed.txt. With
 # pr/queue, a merge only queues it (pr/queued), as a merge queue does.
+# `api graphql` says whether it's queued.
 if [ -n "$state" ] && [ -d "$state/pr" ] && [ "${1:-}" = pr ]; then
   printf '%s\n' "$*" >> "$state/log"
   pr="$state/pr"
@@ -66,6 +67,12 @@ if [ -n "$state" ] && [ -d "$state/pr" ] && [ "${1:-}" = pr ]; then
     exit 1
     ;;
   esac
+  exit 0
+fi
+if [ -n "$state" ] && [ -d "$state/pr" ] && [[ "$*" == "api graphql "*isInMergeQueue* ]]; then
+  queued=false
+  [ -e "$state/pr/queued" ] && queued=true
+  printf '{"data":{"resource":{"state":"%s","isInMergeQueue":%s}}}\n' "$(cat "$state/pr/state")" "$queued"
   exit 0
 fi
 if [ -z "$state" ] || [ ! -f "$state/reply.json" ]; then
