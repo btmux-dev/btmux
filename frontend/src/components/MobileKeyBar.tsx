@@ -3,7 +3,7 @@ import { HStack } from '@astryxdesign/core/Layout';
 import { Button } from '@astryxdesign/core/Button';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, KeyboardOff, PanelBottomClose } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CornerDownLeft, KeyboardOff, PanelBottomClose } from 'lucide-react';
 import { nativeEditorInput, nativeEditorOver, useStore } from '../state/store';
 import { CONFIG_DEFAULTS, getPrefix } from '../state/configDefaults';
 import { parsePrefix } from '../lib/prefixKey';
@@ -38,7 +38,10 @@ export function useModifiers(): Modifiers {
 /** iPhone keyboards have no dismiss key. */
 export const hideKeyboard = () => (document.activeElement as HTMLElement | null)?.blur();
 
-/** Keys phone keyboards lack. Ctrl and Alt apply to the next key, from here or the keyboard. */
+/**
+ * Keys phone keyboards lack, and Enter for when the keyboard is hidden. Ctrl and
+ * Alt apply to the next key, from here or the keyboard.
+ */
 export function MobileKeyBar({
   sessionId,
   send,
@@ -72,13 +75,13 @@ export function MobileKeyBar({
   const pressKey = (key: string, modifiers: KeyModifiers) => {
     const state = useStore.getState();
     const focused = document.activeElement;
-    // Neovim, a pane widget, or a text field such as pane search gets the key itself.
+    // Neovim, a pane widget, an editor's panel, or a text field such as pane search gets the key itself.
     if (
       focused instanceof HTMLElement &&
       (focused.dataset.nvimInput !== undefined ||
         focused.dataset.browserInput !== undefined ||
         focused.dataset.nativeEditor !== undefined ||
-        focused.closest('[data-pane-widget]') ||
+        focused.closest('[data-pane-widget], .cm-panels') ||
         (focused.matches(TEXT_FIELDS) && !focused.closest('[data-pane-terminal]')))
     ) {
       return dispatchKey(focused, key, modifiers);
@@ -175,6 +178,7 @@ export function MobileKeyBar({
       {ARROWS.map(({ key, label, icon: Icon }) => (
         <IconButton key={key} label={label} size={size} variant="ghost" icon={<Icon />} onClick={() => press(key)} />
       ))}
+      <IconButton label="Enter" size={size} variant="ghost" icon={<CornerDownLeft />} onClick={() => press('Enter')} />
       <ToggleButton
         label={`Prefix (${getPrefix(config)})`}
         size={size}
