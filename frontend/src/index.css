@@ -493,9 +493,10 @@ dialog::backdrop {
   }
 }
 
-/* Below the breakpoint the side nav is a drawer dialog, capped at 320px; on
+/* Below the breakpoint the side nav is a drawer dialog, 320px wide; on
    phones that left a strip of backdrop beside it. */
-dialog.btm-side-nav > div {
+dialog.btm-side-nav > .astryx-mobile-nav-drawer {
+  width: 100%;
   max-width: none;
   border-inline-width: 0;
 }

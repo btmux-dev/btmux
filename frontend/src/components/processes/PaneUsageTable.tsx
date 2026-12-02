@@ -84,6 +84,8 @@ export function PaneUsageTable({ rows }: { rows: UsageRow[] }) {
         <Table
           ref={tableRef}
           className="min-w-[56ch]"
+          // Columns share the width, as names truncate.
+          textOverflow="truncate"
           density="compact"
           dividers="none"
           role="treegrid"

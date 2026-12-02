@@ -149,7 +149,7 @@ try {
     ['codex\0b', 0],
     ['codex\0a', 1],
   ]);
-  await page.getByText('No usage received yet').waitFor();
+  await page.getByRole('heading', { name: 'No usage received yet' }).waitFor();
   // Limits don't depend on telemetry, and rows keep their order and grade.
   await page.locator('[data-agent-limits]').waitFor();
   assert.deepEqual(
@@ -182,7 +182,7 @@ try {
   ]) {
     await page.setViewportSize(viewport);
     const panel = await page.locator('[data-agent-limits]').boundingBox();
-    const title = await page.getByText('No usage received yet').boundingBox();
+    const title = await page.getByRole('heading', { name: 'No usage received yet' }).boundingBox();
     assert(panel && title);
     assert(panel.y + panel.height <= title.y, `empty state overlaps limits at ${viewport.width}x${viewport.height}`);
     const note = page.getByText('Usage history covers');
@@ -196,7 +196,7 @@ try {
   limitsReply = [];
   await page.getByRole('tab', { name: 'Live panes', exact: true }).click();
   await page.getByRole('tab', { name: 'Usage', exact: true }).click();
-  await page.getByText('No usage received yet').waitFor();
+  await page.getByRole('heading', { name: 'No usage received yet' }).waitFor();
   await waitForAsync(page, () => document.querySelector('[data-agent-limits]') === null);
   assert.equal(limitReads, 2);
   limitsReply = saved;

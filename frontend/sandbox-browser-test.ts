@@ -81,10 +81,10 @@ try {
   });
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Name').fill('sandboxed');
-  await dialog.getByLabel('Runs on').click();
+  await dialog.getByRole('combobox', { name: 'Runs on' }).click();
   await page.getByRole('option', { name: /Multipass sandbox/ }).click();
   assert.equal(await dialog.getByLabel('Mount').inputValue(), feat);
-  await dialog.getByLabel('Shell').click();
+  await dialog.getByRole('combobox', { name: 'Shell' }).click();
   await page.getByRole('option', { name: 'bash', exact: true }).click();
   await dialog.getByRole('button', { name: 'Create' }).click();
   const sandboxed = await until('the sandboxed session', async () =>

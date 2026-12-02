@@ -881,7 +881,7 @@ try {
   const wallpaperStatus = async (value: string, status: string, message?: string) => {
     await wallpaper.fill(value);
     await wallpaper.locator(`xpath=parent::*[@data-status="${status}"]`).waitFor();
-    if (message) await dialog.getByText(message, { exact: true }).waitFor();
+    if (message) await dialog.locator('.astryx-field-status').getByText(message, { exact: true }).waitFor();
   };
   await wallpaperStatus(path.join(repo, 'missing.png'), 'error', 'File not found');
   await wallpaperStatus(path.join(repo, 'README'), 'error', 'Not an image file');
