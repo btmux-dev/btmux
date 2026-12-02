@@ -12,7 +12,9 @@ const out = join(
   "../src/content/docs/configuration/commands.md",
 );
 const help = (...args) =>
-  execFileSync(bin, [...args, "--help"], { encoding: "utf8" }).trimEnd();
+  execFileSync(bin, [...args, "--help"], { encoding: "utf8" })
+    .replace(/[ \t]+$/gm, "")
+    .trimEnd();
 
 // Sections in reading order; a command not listed here fails the run.
 const groups = {

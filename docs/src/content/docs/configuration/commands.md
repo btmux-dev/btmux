@@ -709,7 +709,7 @@ Arguments:
 Options:
       --repo <REPO>
           A directory in a Git repository, or a URL to clone
-          
+
           [default: .]
 
       --base <BASE>
@@ -717,7 +717,7 @@ Options:
 
       --implementer <AGENT>
           AGENT[,model=MODEL][,effort=EFFORT], where AGENT is claude, codex, or agy
-          
+
           [default: claude]
 
       --review <AGENT>
@@ -732,7 +732,7 @@ Options:
           Possible values:
           - ask:    Ask the user
           - decide: Decide and say so in the report; a reviewer whose findings the implementer fixes passes them on as findings
-          
+
           [default: ask]
 
       --reviewer-questions <REVIEWER_QUESTIONS>
@@ -741,7 +741,7 @@ Options:
           Possible values:
           - ask:    Ask the user
           - decide: Decide and say so in the report; a reviewer whose findings the implementer fixes passes them on as findings
-          
+
           [default: decide]
 
   -h, --help
@@ -776,7 +776,7 @@ Usage: btmux task wait [OPTIONS] <ID>
 
 Arguments:
   <ID>
-          
+
 
 Options:
       --state <STATES>
@@ -790,7 +790,7 @@ Options:
 
       --timeout <TIMEOUT>
           Seconds, at most 3600
-          
+
           [default: 600]
 
   -h, --help
@@ -838,7 +838,7 @@ End the current step without its agent's report
 Usage: btmux task mark-done [OPTIONS] <ID>
 
 Arguments:
-  <ID>  
+  <ID>
 
 Options:
       --summary <SUMMARY>  Stands in for the agent's summary
@@ -885,7 +885,7 @@ Remove the worktree, discarding changes in it, and its window
 Usage: btmux task clean-up [OPTIONS] <ID>
 
 Arguments:
-  <ID>  
+  <ID>
 
 Options:
       --delete-branch  Also delete the local branch, and the remote branch if merged
