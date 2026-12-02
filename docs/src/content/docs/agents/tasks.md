@@ -11,8 +11,11 @@ in the agent view (`<prefix> + a`, then Tab) shows where each task stands,
 and puts the ones waiting for you at the top.
 
 btmux runs tasks itself, so they keep going while no browser is open, and
-after a restart or `btmux upgrade`. To have an agent coordinate other agents
-instead, use the [`btmux-orchestrate`](index.md#orchestrating-agents) skill.
+after `btmux upgrade`, which keeps agents running. A restart stops them: each
+step that was underway starts again with a new agent, told to check the
+worktree for the earlier agent's work. To have an agent coordinate other
+agents instead, use the [`btmux-orchestrate`](index.md#orchestrating-agents)
+skill.
 
 ## Creating a task
 
@@ -55,8 +58,11 @@ Tasks are numbered 1, 2, 3, and so on.
    A reviewer's pane closes when its stage ends. btmux commits anything an
    agent left uncommitted and pushes after every step.
 4. **Ready.** After the last stage, the pull request is marked ready for
-   review. Automatic merging waits for checks to pass; otherwise choose
-   **Merge**. A pull request merged on GitHub counts too.
+   review. Automatic merging waits for checks to pass on the commit btmux
+   pushed (with no checks at all, 5 minutes after the push); otherwise
+   choose **Merge**. Either asks GitHub to merge that commit, and the task
+   shows **Merging** until GitHub has: a branch with a merge queue only
+   queues it. A pull request merged on GitHub counts too.
 5. **Fix checks**, if they fail. The implementer is told which checks
    failed, reads their logs with `gh`, fixes and commits, and btmux pushes,
    so the checks run again. This repeats up to `fix-checks` times (3 by
@@ -64,9 +70,14 @@ Tasks are numbered 1, 2, 3, and so on.
    no fix: the implementer says so, and the task waits for you.
 6. **Clean up.** After the merge, btmux removes the worktree, its window, and
    the branch, local and remote. It also closes the session if the task
-   created it and nothing else runs there.
+   created it and nothing else runs there. If you changed files in the
+   worktree, it waits for you: **Retry** once they're committed or gone, or
+   **Clean up** to discard them.
 
 Pull requests need a GitHub `origin` and [`gh`](https://cli.github.com).
+btmux names the repository from `origin`'s URL in every `gh` command, so
+`gh`'s default repository and `GH_REPO` don't change which pull request a
+task acts on.
 Without one, a task stops at **Ready** with its work on the branch, and
 **Clean up** removes the worktree and window but keeps the branch.
 
@@ -99,9 +110,10 @@ itself once the agent works again. Other actions:
 | Mark step done     | Ends the step without the agent's report                                  |
 | Restart step       | Closes the step's pane and starts a new agent for it                      |
 | Retry              | Tries again after an error, or after you reopen a closed pull request     |
+| Merge              | Asks GitHub to merge the pull request at the commit last checked          |
 | Fix checks         | Has the implementer fix the failed checks once more                       |
-| Cancel task        | Stops its agents, keeping the worktree, branch, and pull request          |
-| Clean up           | Removes the worktree and window of a canceled or finished task            |
+| Cancel task        | Stops its agents and any auto-merge btmux turned on, keeping the rest     |
+| Clean up           | Removes the worktree, discarding changes in it, and its window            |
 | Delete             | Removes a finished task from the list                                     |
 
 ### Trusting a repository

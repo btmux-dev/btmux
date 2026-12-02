@@ -969,7 +969,11 @@ started_at: number, ended_at: number | null, report: Report | null, reported_at:
 /**
  * The commit the step ended on.
  */
-head: string | null, };
+head: string | null,
+/**
+ * An earlier agent started the step and was stopped.
+ */
+restarted: boolean, };
 
 // prettier-ignore
 export type AttentionReason = "question" | "blocked" | "agent_exited" | "pane_closed" | "error" | "checks_failed" | "pr_closed";
@@ -999,12 +1003,7 @@ checks: ChecksStatus | null, failed: Array<FailedCheck>,
 /**
  * The commit the checks are for.
  */
-head: string | null,
-/**
- * Checks were seen on the pull request, so a commit without any is
- * still waiting for them to start.
- */
-had_checks: boolean, };
+head: string | null, };
 
 // prettier-ignore
 export type Task = { id: number, title: string, body: string,
@@ -1031,7 +1030,12 @@ implementer_pane: string | null, worktree: string | null, branch: string | null,
 /**
  * The session was created for this task, and goes with it if empty.
  */
-created_session: boolean, pr: TaskPr | null, attention: Attention | null,
+created_session: boolean, pr: TaskPr | null,
+/**
+ * Unix seconds when GitHub accepted a merge, which may only queue it or
+ * turn on auto-merge; the task is merged once GitHub says so.
+ */
+merge_requested_at: number | null, attention: Attention | null,
 /**
  * The worktree and window were removed.
  */

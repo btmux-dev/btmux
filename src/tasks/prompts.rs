@@ -21,14 +21,21 @@ fn header(task: &Task, role: &str) -> String {
     text
 }
 
-fn place(task: &Task) -> String {
-    format!(
+fn place(task: &Task, step: &Step) -> String {
+    let mut text = format!(
         "You work in the Git worktree {}, on branch {}, which started from {} ({}).",
         task.worktree.as_deref().unwrap_or("?"),
         task.branch.as_deref().unwrap_or("?"),
         task.base.as_deref().unwrap_or("?"),
         short(task.base_commit.as_deref()),
-    )
+    );
+    if step.restarted {
+        text.push_str(
+            " An earlier agent started this step and was stopped before it finished: check \
+`git status` and `git log` for what it did, and carry on from there.",
+        );
+    }
+    text
 }
 
 fn short(commit: Option<&str>) -> &str {
@@ -54,12 +61,12 @@ fn diff(task: &Task) -> String {
 /// The prompt that starts `step`'s agent.
 pub fn start(task: &Task, step: &Step) -> String {
     match step.kind {
-        StepKind::Implement => implement(task),
+        StepKind::Implement => implement(task, step),
         StepKind::Review => review(task, step),
         StepKind::Fix | StepKind::FixChecks => {
             let mut text = header(task, "implementer");
             text.push('\n');
-            text.push_str(&place(task));
+            text.push_str(&place(task, step));
             text.push_str(
                 " An earlier agent implemented the task there; you take over from it.\n\n",
             );
@@ -113,10 +120,10 @@ When you're finished, report what you found and fixed:\n\n{REPORT_DONE}\n\n{TAIL
     )
 }
 
-fn implement(task: &Task) -> String {
+fn implement(task: &Task, step: &Step) -> String {
     let mut text = header(task, "implementer");
     text.push('\n');
-    text.push_str(&place(task));
+    text.push_str(&place(task, step));
     text.push_str(&format!(
         "\n\nFirst rename the branch to a short descriptive name that starts with the task \
 number, for example `git branch -m {}-fix-login-timeout`.\n\n\
@@ -143,7 +150,7 @@ fn review(task: &Task, step: &Step) -> String {
         &format!("reviewer for stage {} of {}", stage + 1, task.stages.len()),
     );
     text.push('\n');
-    text.push_str(&place(task));
+    text.push_str(&place(task, step));
     text.push_str(&format!(
         " An implementer carried out the task{}. {}\n\n\
 Review the work carefully and independently: whether it does what the task asks, \
@@ -253,6 +260,8 @@ mod tests {
             branch: Some("task-12".into()),
             created_session: false,
             pr: None,
+            merge_requested_at: None,
+            merge_in_flight: false,
             attention: None,
             cleaned_up: false,
         }
@@ -312,13 +321,21 @@ mod tests {
                 url: Some("https://x/1".into()),
             }],
             head: None,
-            had_checks: true,
         });
         let step = Step::new(StepKind::FixChecks, None, task.implementer.clone());
         let text = follow_up(&task, &step);
         assert!(text.contains("- CI / test: https://x/1"));
         assert!(text.contains("gh pr checks 7"));
         assert!(start(&task, &step).contains("you take over"));
+    }
+
+    #[test]
+    fn restarted_steps_carry_on() {
+        let task = task(Fixer::Reviewer);
+        let mut step = Step::new(StepKind::Implement, None, task.implementer.clone());
+        assert!(!start(&task, &step).contains("was stopped"));
+        step.restarted = true;
+        assert!(start(&task, &step).contains("was stopped before it finished"));
     }
 
     #[test]

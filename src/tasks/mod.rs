@@ -196,6 +196,9 @@ pub struct Step {
     pub reported_at: Option<u64>,
     /// The commit the step ended on.
     pub head: Option<String>,
+    /// An earlier agent started the step and was stopped.
+    #[serde(default)]
+    pub restarted: bool,
 }
 
 impl Step {
@@ -211,6 +214,7 @@ impl Step {
             report: None,
             reported_at: None,
             head: None,
+            restarted: false,
         }
     }
 }
@@ -293,10 +297,6 @@ pub struct TaskPr {
     /// The commit the checks are for.
     #[serde(default)]
     pub head: Option<String>,
-    /// Checks were seen on the pull request, so a commit without any is
-    /// still waiting for them to start.
-    #[serde(default)]
-    pub had_checks: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
@@ -333,6 +333,15 @@ pub struct Task {
     /// The session was created for this task, and goes with it if empty.
     pub created_session: bool,
     pub pr: Option<TaskPr>,
+    /// Unix seconds when GitHub accepted a merge, which may only queue it or
+    /// turn on auto-merge; the task is merged once GitHub says so.
+    #[serde(default)]
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub merge_requested_at: Option<u64>,
+    /// btmux is asking GitHub to merge, so cancelling waits.
+    #[serde(skip)]
+    #[cfg_attr(test, ts(skip))]
+    pub merge_in_flight: bool,
     pub attention: Option<Attention>,
     /// The worktree and window were removed.
     pub cleaned_up: bool,
@@ -630,6 +639,8 @@ pub fn create(
         branch: None,
         created_session: false,
         pr: None,
+        merge_requested_at: None,
+        merge_in_flight: false,
         attention: None,
         cleaned_up: false,
     }))
@@ -645,23 +656,42 @@ pub async fn act(state: &AppState, id: TaskId, action: TaskAction) -> Result<(),
         .ok_or_else(|| format!("No task #{id}"))?;
     match action {
         TaskAction::Cancel => {
-            if task.phase.finished() {
-                return Err("The task already ended".into());
-            }
-            let panes = task.agent_panes();
+            // Against the current task, so no merge starts after it.
+            let canceled = state.read().await.tasks.update(id, |task| {
+                if task.phase.finished() {
+                    return Err("The task already ended".to_string());
+                }
+                if task.merge_in_flight {
+                    return Err(
+                        "btmux is asking GitHub to merge the pull request; try again in a moment"
+                            .into(),
+                    );
+                }
+                task.phase = Phase::Canceled;
+                task.attention = None;
+                task.finished_at = Some(now());
+                Ok(task.merge_requested_at.take().and(task.pr.clone()))
+            });
+            let requested = canceled.ok_or_else(|| format!("No task #{id}"))??;
             {
                 let mut mgr = state.write().await;
-                for pane in panes {
+                for pane in task.agent_panes() {
                     if Some(pane) != task.shell_pane && mgr.find_pane(pane).is_some() {
                         let _ = mgr.kill_pane_by_id(pane);
                     }
                 }
                 crate::ws::control::broadcast_state(&mgr);
-                mgr.tasks.update(id, |task| {
-                    task.phase = Phase::Canceled;
-                    task.attention = None;
-                    task.finished_at = Some(now());
-                });
+            }
+            // Auto-merge that btmux turned on; a merge queue keeps its entry.
+            if let Some(pr) = requested {
+                let shell = state.read().await.shell().to_owned();
+                if let Some(dir) = task.worktree.as_deref().or(task.repo_root.as_deref()) {
+                    if let Err(error) =
+                        git::pr_disable_auto(&shell, std::path::Path::new(dir), &pr.url).await
+                    {
+                        tracing::warn!("task #{id}: {error}");
+                    }
+                }
             }
             Ok(())
         }
@@ -691,6 +721,7 @@ pub async fn act(state: &AppState, id: TaskId, action: TaskAction) -> Result<(),
                     step.report = None;
                     step.reported_at = None;
                     step.started_at = now();
+                    step.restarted = true;
                 }
                 task.attention = None;
             });
@@ -746,20 +777,19 @@ pub async fn act(state: &AppState, id: TaskId, action: TaskAction) -> Result<(),
             mgr.tasks.wake();
             Ok(())
         }
-        TaskAction::Merge => {
-            if task.phase != Phase::Ready {
-                return Err("The task isn't ready to merge".into());
-            }
-            runner::merge(state, &task).await
-        }
+        TaskAction::Merge => runner::merge(state, id).await,
         TaskAction::CleanUp { keep_branch } => {
-            if !matches!(task.phase, Phase::Ready | Phase::Done | Phase::Canceled) {
+            if !matches!(
+                task.phase,
+                Phase::Ready | Phase::Merged | Phase::Done | Phase::Canceled
+            ) {
                 return Err("Cancel the task first".into());
             }
             if task.cleaned_up {
                 return Err("Already cleaned up".into());
             }
-            runner::clean_up(state, &task, keep_branch).await?;
+            // Confirmed by the user, so the worktree's changes go too.
+            runner::clean_up(state, &task, keep_branch, true).await?;
             let mgr = state.read().await;
             mgr.tasks.update(id, |task| {
                 if !task.phase.finished() {
@@ -892,6 +922,95 @@ mod tests {
         assert_eq!(task.phase, Phase::Setup);
         let message: serde_json::Value = serde_json::from_str(&events.try_recv().unwrap()).unwrap();
         assert_eq!(message["type"], "tasks");
+    }
+
+    #[tokio::test]
+    async fn cancel_and_merge_exclude_each_other() {
+        let mgr = manager();
+        let id = create(&mgr, spec()).unwrap();
+        mgr.tasks.update(id, |task| {
+            task.phase = Phase::Ready;
+            task.pr = Some(TaskPr {
+                number: 7,
+                url: "https://github.com/o/r/pull/7".into(),
+                status: PrStatus::Open,
+                checks: Some(ChecksStatus::Success),
+                failed: Vec::new(),
+                head: Some("a".into()),
+            });
+            task.merge_in_flight = true;
+        });
+        let state: crate::AppState = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
+        // A merge being requested holds off a cancel, and a second merge.
+        let refused = act(&state, id, TaskAction::Cancel).await.unwrap_err();
+        assert!(refused.contains("merge"), "{refused}");
+        assert!(runner::merge(&state, id).await.is_err());
+        // Once canceled, a poll that saw passing checks can't merge it.
+        state
+            .read()
+            .await
+            .tasks
+            .update(id, |task| task.merge_in_flight = false);
+        act(&state, id, TaskAction::Cancel).await.unwrap();
+        assert!(runner::merge(&state, id).await.is_err());
+        assert_eq!(
+            state.read().await.tasks.get(id).unwrap().phase,
+            Phase::Canceled
+        );
+    }
+
+    #[tokio::test]
+    async fn restarts_steps_whose_agent_was_stopped() {
+        let mut mgr = manager();
+        let session = mgr
+            .create_session_in(None, None, None, crate::session::Runtime::Local)
+            .await;
+        let shell = mgr
+            .sessions
+            .iter()
+            .find(|s| s.id == session)
+            .unwrap()
+            .windows[0]
+            .panes[0]
+            .id;
+        // Beside the task window's shell. Restored after a restart, it runs
+        // no shell until a tab attaches.
+        let pane = mgr
+            .split_pane_with(
+                shell,
+                "right",
+                None,
+                false,
+                crate::pane_exit::Launch::default(),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let id = create(&mgr, spec()).unwrap();
+        let other = create(&mgr, spec()).unwrap();
+        for (task_id, pane_id) in [(id, pane), (other, Uuid::new_v4())] {
+            mgr.tasks.update(task_id, |task| {
+                task.phase = Phase::Running;
+                task.implementer_pane = Some(pane_id);
+                let mut step = Step::new(StepKind::Implement, None, agent());
+                step.pane_id = Some(pane_id);
+                step.launched = true;
+                task.steps.push(step);
+            });
+        }
+        let state: crate::AppState = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
+        runner::resume_interrupted(&state).await;
+        let mgr = state.read().await;
+        let task = mgr.tasks.get(id).unwrap();
+        let step = &task.steps[0];
+        assert!(!step.launched && step.restarted && step.pane_id.is_none());
+        assert_eq!(task.implementer_pane, None);
+        assert!(
+            mgr.find_pane(pane).is_none(),
+            "the fresh shell's pane is closed"
+        );
+        // A closed pane is left for the runner to report.
+        assert!(mgr.tasks.get(other).unwrap().steps[0].launched);
     }
 
     #[test]

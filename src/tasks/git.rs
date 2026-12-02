@@ -120,7 +120,8 @@ pub async fn has_origin(repo: &Path) -> bool {
     git(repo, &["remote", "get-url", "origin"]).await.is_ok()
 }
 
-/// Fetches `base` and returns the ref to start from: the remote's, else the local branch.
+/// Fetches `base` and returns the full ref to start from: the remote's, else
+/// the local branch. Full, so a tag of the same name can't stand in for it.
 pub async fn start_point(repo: &Path, base: &str) -> Result<String, String> {
     if has_origin(repo).await {
         if let Err(error) = git(repo, &["fetch", "origin", "--", base]).await {
@@ -131,14 +132,23 @@ pub async fn start_point(repo: &Path, base: &str) -> Result<String, String> {
             .await
             .is_ok()
         {
-            return Ok(format!("origin/{base}"));
+            return Ok(remote);
         }
     }
     let local = format!("refs/heads/{base}");
     git(repo, &["show-ref", "--verify", "--quiet", &local])
         .await
         .map_err(|_| format!("No branch {base}"))?;
-    Ok(base.to_string())
+    Ok(local)
+}
+
+/// `origin`'s GitHub repository as `gh --repo` takes it (`host/owner/name`),
+/// from its configured URL, before any `insteadOf` rewrite.
+pub async fn github_repo(repo: &Path, hosts: &[String]) -> Option<String> {
+    let url = git(repo, &["config", "--get", "remote.origin.url"])
+        .await
+        .ok()?;
+    crate::github::repo_slug(&url, hosts)
 }
 
 /// Creates `task-<id>` (or `task-<id>-2`, …) at `start` and returns its name.
@@ -211,7 +221,8 @@ async fn gh(shell: &str, dir: &Path) -> Result<Command, String> {
     if let Some(path) = &gh.path {
         command.env("PATH", path);
     }
-    command.current_dir(dir);
+    // Commands name their repository or pull request themselves.
+    command.env_remove("GH_REPO").current_dir(dir);
     Ok(command)
 }
 
@@ -233,7 +244,6 @@ fn parse_pr(value: &serde_json::Value) -> Option<TaskPr> {
         checks,
         failed: failed(rollup),
         head: value["headRefOid"].as_str().map(str::to_owned),
-        had_checks: checks.is_some(),
     })
 }
 
@@ -302,10 +312,18 @@ fn failed(rollup: &serde_json::Value) -> Vec<FailedCheck> {
 
 const PR_FIELDS: &str = "number,url,state,isDraft,headRefOid,statusCheckRollup";
 
-/// The pull request `selector` (a number or branch) names, if any.
-pub async fn pr_view(shell: &str, dir: &Path, selector: &str) -> Result<Option<TaskPr>, String> {
+/// The pull request `selector` names: its URL, or a branch of `repo`.
+pub async fn pr_view(
+    shell: &str,
+    dir: &Path,
+    selector: &str,
+    repo: Option<&str>,
+) -> Result<Option<TaskPr>, String> {
     let mut command = gh(shell, dir).await?;
     command.args(["pr", "view", selector, "--json", PR_FIELDS]);
+    if let Some(repo) = repo {
+        command.args(["--repo", repo]);
+    }
     match output(command, "gh pr view", GH_TIMEOUT).await {
         Ok(json) => {
             let value: serde_json::Value =
@@ -317,46 +335,64 @@ pub async fn pr_view(shell: &str, dir: &Path, selector: &str) -> Result<Option<T
     }
 }
 
-/// Opens a draft pull request for `branch`, or finds the one already open.
+/// Opens a draft pull request for `branch` in `repo`, or finds the one already open.
+#[allow(clippy::too_many_arguments)]
 pub async fn pr_create(
     shell: &str,
     worktree: &Path,
+    repo: &str,
     branch: &str,
     base: &str,
     title: &str,
     body: &str,
 ) -> Result<TaskPr, String> {
-    if let Some(pr) = pr_view(shell, worktree, branch).await? {
+    if let Some(pr) = pr_view(shell, worktree, branch, Some(repo)).await? {
         if matches!(pr.status, PrStatus::Draft | PrStatus::Open) {
             return Ok(pr);
         }
     }
     let mut command = gh(shell, worktree).await?;
     command.args([
-        "pr", "create", "--draft", "--head", branch, "--base", base, "--title", title, "--body",
-        body,
+        "pr", "create", "--repo", repo, "--draft", "--head", branch, "--base", base, "--title",
+        title, "--body", body,
     ]);
     output(command, "gh pr create", GH_TIMEOUT).await?;
-    pr_view(shell, worktree, branch)
+    pr_view(shell, worktree, branch, Some(repo))
         .await?
         .ok_or_else(|| "gh created no pull request".to_string())
 }
 
-pub async fn pr_ready(shell: &str, worktree: &Path, number: u32) -> Result<(), String> {
+/// Later commands name the pull request by URL, which names its repository.
+pub async fn pr_ready(shell: &str, worktree: &Path, url: &str) -> Result<(), String> {
     let mut command = gh(shell, worktree).await?;
-    command.args(["pr", "ready", &number.to_string()]);
+    command.args(["pr", "ready", url]);
     output(command, "gh pr ready", GH_TIMEOUT).await.map(|_| ())
 }
 
+/// Asks GitHub to merge the pull request, only if its head is still `head`.
+/// GitHub may only queue it or turn on auto-merge, so it isn't merged yet.
 pub async fn pr_merge(
     shell: &str,
     dir: &Path,
-    number: u32,
+    url: &str,
     method: crate::config::MergeMethod,
+    head: Option<&str>,
 ) -> Result<(), String> {
     let mut command = gh(shell, dir).await?;
-    command.args(["pr", "merge", &number.to_string(), method.flag()]);
+    command.args(["pr", "merge", url, method.flag()]);
+    if let Some(head) = head {
+        command.args(["--match-head-commit", head]);
+    }
     output(command, "gh pr merge", GH_TIMEOUT).await.map(|_| ())
+}
+
+/// Turns off auto-merge that a merge request turned on.
+pub async fn pr_disable_auto(shell: &str, dir: &Path, url: &str) -> Result<(), String> {
+    let mut command = gh(shell, dir).await?;
+    command.args(["pr", "merge", url, "--disable-auto"]);
+    output(command, "gh pr merge --disable-auto", GH_TIMEOUT)
+        .await
+        .map(|_| ())
 }
 
 #[cfg(test)]
@@ -455,10 +491,13 @@ mod tests {
             dir.canonicalize().unwrap()
         );
         assert_eq!(default_branch(&dir).await.unwrap(), "main");
-        assert_eq!(start_point(&dir, "main").await.unwrap(), "main");
+        assert_eq!(start_point(&dir, "main").await.unwrap(), "refs/heads/main");
         assert!(start_point(&dir, "nope").await.is_err());
         assert_eq!(create_branch(&dir, 3, "main").await.unwrap(), "task-3");
         assert_eq!(create_branch(&dir, 3, "main").await.unwrap(), "task-3-2");
+        // A tag of the same name doesn't stand in for the branch.
+        git(&dir, &["tag", "main", "HEAD"]).await.unwrap();
+        assert_eq!(start_point(&dir, "main").await.unwrap(), "refs/heads/main");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

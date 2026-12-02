@@ -38,6 +38,7 @@ pub fn spawn(state: AppState) {
             let mgr = state.read().await;
             (mgr.tasks.waker(), mgr.statuses().subscribe())
         };
+        resume_interrupted(&state).await;
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut runner = Runner::default();
@@ -54,6 +55,49 @@ pub fn spawn(state: AppState) {
             runner.pass(&state).await;
         }
     });
+}
+
+/// At startup, restarts steps whose agent didn't survive: after a restart,
+/// panes come back with a fresh shell, or none until a tab attaches. After
+/// `btmux upgrade` agents still run, and their steps go on.
+pub(super) async fn resume_interrupted(state: &AppState) {
+    let tasks = state.read().await.tasks.list();
+    let mut mgr = state.write().await;
+    let mut killed = false;
+    for task in tasks {
+        let Some(step) = task.current_step() else {
+            continue;
+        };
+        let Some(pane) = step
+            .pane_id
+            .filter(|_| step.launched && step.report.is_none())
+        else {
+            continue;
+        };
+        // A closed pane is the runner's to report.
+        match mgr.find_pane(pane) {
+            Some(found) if found.pty.foreground_program().is_none() => {}
+            _ => continue,
+        }
+        // Only the fresh shell goes.
+        let _ = mgr.kill_pane_by_id(pane);
+        killed = true;
+        tracing::info!(task = task.id, "restarting a step whose agent was stopped");
+        mgr.tasks.update(task.id, |task| {
+            if task.implementer_pane == Some(pane) {
+                task.implementer_pane = None;
+            }
+            if let Some(step) = task.current_step_mut() {
+                step.pane_id = None;
+                step.launched = false;
+                step.started_at = now();
+                step.restarted = true;
+            }
+        });
+    }
+    if killed {
+        broadcast_state(&mgr);
+    }
 }
 
 /// What a pass saw of a step's agent; not saved, so a restart starts over.
@@ -78,7 +122,8 @@ impl Watch {
 #[derive(Default)]
 struct Runner {
     watches: HashMap<(TaskId, usize), Watch>,
-    polled: HashMap<TaskId, Instant>,
+    /// When each ready task's pull request was last polled, also in Unix seconds.
+    polled: HashMap<TaskId, (Instant, u64)>,
 }
 
 type Need = Option<(AttentionReason, Option<String>, Option<Uuid>)>;
@@ -115,7 +160,13 @@ impl Runner {
             Phase::Running => self.step(state, task).await,
             Phase::Ready => self.ready(state, task).await,
             Phase::Merged => {
-                clean_up(state, task, false).await?;
+                // Not forced: edits made in the worktree meanwhile wait for the user.
+                clean_up(state, task, false, false).await.map_err(|error| {
+                    format!(
+                        "Merged, but btmux can't remove the worktree: {error}. Retry once that's \
+resolved, or choose Clean up to discard the worktree's changes."
+                    )
+                })?;
                 state.read().await.tasks.update(task.id, |task| {
                     task.phase = Phase::Done;
                     task.finished_at = Some(now());
@@ -229,20 +280,22 @@ impl Runner {
             // Nothing to wait for; the user cleans up.
             return Ok(());
         };
+        // A merge requested since the last poll is looked at right away.
+        let requested = task.merge_requested_at.unwrap_or(0);
         if self
             .polled
             .get(&task.id)
-            .is_some_and(|at| at.elapsed() < PR_POLL)
+            .is_some_and(|(at, unix)| at.elapsed() < PR_POLL && requested < *unix)
         {
             return Ok(());
         }
-        self.polled.insert(task.id, Instant::now());
+        self.polled.insert(task.id, (Instant::now(), now()));
         let shell = state.read().await.shell().to_owned();
         let dir = task_dir(task)?;
-        let Some(mut current) = git::pr_view(&shell, &dir, &pr.number.to_string()).await? else {
+        // By URL, which names its repository.
+        let Some(current) = git::pr_view(&shell, &dir, &pr.url, None).await? else {
             return Ok(());
         };
-        current.had_checks |= pr.had_checks;
         let fix_limit = state.read().await.tasks_config().fix_checks;
         let judged = judge_checks(task, &current, fix_limit, now());
         if judged == Checks::Stale && matches!(current.status, PrStatus::Draft | PrStatus::Open) {
@@ -259,6 +312,7 @@ impl Runner {
                 mgr.tasks.update(task.id, |task| {
                     if task.phase == Phase::Ready {
                         task.phase = Phase::Merged;
+                        task.merge_requested_at = None;
                         task.attention = None;
                     }
                 });
@@ -277,8 +331,10 @@ impl Runner {
                 Checks::Stale | Checks::Pending => attend(state, task.id, None).await,
                 Checks::Passed => {
                     attend(state, task.id, None).await;
-                    if task.merge == MergeMode::Auto && current.status == PrStatus::Open {
-                        merge(state, task).await?;
+                    // Once asked, GitHub merges when it can; nothing to repeat.
+                    let auto = task.merge == MergeMode::Auto && task.merge_requested_at.is_none();
+                    if auto && current.status == PrStatus::Open {
+                        merge(state, task.id).await?;
                     }
                 }
                 Checks::Fix => {
@@ -287,6 +343,10 @@ impl Runner {
                     mgr.tasks.wake();
                 }
                 Checks::Failed(message) => {
+                    // A queue drops a pull request whose checks fail.
+                    state.read().await.tasks.update(task.id, |task| {
+                        task.merge_requested_at = None;
+                    });
                     attend(
                         state,
                         task.id,
@@ -323,8 +383,8 @@ fn judge_checks(task: &Task, pr: &TaskPr, fix_limit: u32, now: u64) -> Checks {
     }
     match pr.checks {
         Some(ChecksStatus::Pending) => Checks::Pending,
-        // A repository with checks has none yet on a new commit.
-        None if pr.had_checks && now < pushed_at + CHECKS_GRACE => Checks::Pending,
+        // Checks may not have started on a new commit yet.
+        None if now < pushed_at + CHECKS_GRACE => Checks::Pending,
         None | Some(ChecksStatus::Success) => Checks::Passed,
         Some(ChecksStatus::Failure) => {
             let steps = &task.steps;
@@ -365,6 +425,7 @@ pub fn fix_checks(task: &mut Task) {
     let step = Step::new(StepKind::FixChecks, None, task.implementer.clone());
     task.steps.push(step);
     task.phase = Phase::Running;
+    task.merge_requested_at = None;
     task.attention = None;
 }
 
@@ -654,15 +715,10 @@ fn next_step(task: &Task, finished: &Step) -> Option<Step> {
     }
 }
 
-/// Whether `origin` is on GitHub, or a GitHub host the config names.
-async fn on_github(state: &AppState, worktree: &Path) -> bool {
-    let Ok(url) = git::git(worktree, &["remote", "get-url", "origin"]).await else {
-        return false;
-    };
+/// `origin`'s repository on GitHub, or a GitHub host the config names.
+async fn github_repo(state: &AppState, worktree: &Path) -> Option<String> {
     let hosts = state.read().await.github_config().hosts.clone();
-    std::iter::once("github.com")
-        .chain(hosts.iter().map(String::as_str))
-        .any(|host| url.contains(host))
+    git::github_repo(worktree, &hosts).await
 }
 
 /// Commits and pushes what the step left, opens the draft pull request after
@@ -678,7 +734,11 @@ async fn finish(state: &AppState, task: &Task, index: usize) -> Result<(), Strin
     let mut pr = task.pr.clone();
     if git::has_origin(&worktree).await {
         git::push(&worktree, &branch).await?;
-        if pr.is_none() && on_github(state, &worktree).await {
+        let repo = match pr {
+            None => github_repo(state, &worktree).await,
+            Some(_) => None,
+        };
+        if let Some(repo) = repo {
             let summary = task.steps[0]
                 .report
                 .as_ref()
@@ -687,13 +747,15 @@ async fn finish(state: &AppState, task: &Task, index: usize) -> Result<(), Strin
             // No `#`, which GitHub would link to another issue or pull request.
             let body = format!("{summary}\n\n---\nbtmux task {}", task.id);
             let base = task.base.as_deref().ok_or("The task has no base branch")?;
-            pr = Some(git::pr_create(&shell, &worktree, &branch, base, &task.title, &body).await?);
+            pr = Some(
+                git::pr_create(&shell, &worktree, &repo, &branch, base, &task.title, &body).await?,
+            );
         }
     }
     let next = next_step(task, step);
     if next.is_none() {
         if let Some(open) = pr.as_mut().filter(|pr| pr.status == PrStatus::Draft) {
-            git::pr_ready(&shell, &worktree, open.number).await?;
+            git::pr_ready(&shell, &worktree, &open.url).await?;
             open.status = PrStatus::Open;
         }
     }
@@ -735,32 +797,49 @@ async fn finish(state: &AppState, task: &Task, index: usize) -> Result<(), Strin
     Ok(())
 }
 
-/// Merges the task's pull request.
-pub async fn merge(state: &AppState, task: &Task) -> Result<(), String> {
-    let pr = task.pr.as_ref().ok_or("The task has no pull request")?;
+/// Asks GitHub to merge the task's pull request at the commit last checked.
+/// The task is merged once a poll sees it: GitHub may only queue it.
+pub async fn merge(state: &AppState, id: TaskId) -> Result<(), String> {
+    // Claimed against the current task, so a cancel can't slip in.
+    let claimed = state.read().await.tasks.update(id, |task| {
+        if task.phase != Phase::Ready || task.merge_in_flight {
+            return None;
+        }
+        let pr = task
+            .pr
+            .clone()
+            .filter(|pr| matches!(pr.status, PrStatus::Draft | PrStatus::Open))?;
+        let dir = task_dir(task).ok()?;
+        task.merge_in_flight = true;
+        Some((pr, dir))
+    });
+    let (pr, dir) = claimed.flatten().ok_or("The task isn't ready to merge")?;
     let (shell, method) = {
         let mgr = state.read().await;
         (mgr.shell().to_owned(), mgr.tasks_config().merge_method)
     };
-    git::pr_merge(&shell, &task_dir(task)?, pr.number, method).await?;
+    let result = git::pr_merge(&shell, &dir, &pr.url, method, pr.head.as_deref()).await;
     let mgr = state.read().await;
-    mgr.tasks.update(task.id, |task| {
-        if let Some(pr) = task.pr.as_mut() {
-            pr.status = PrStatus::Merged;
+    mgr.tasks.update(id, |task| {
+        task.merge_in_flight = false;
+        if result.is_ok() {
+            task.merge_requested_at = Some(now());
+            task.attention = None;
         }
-        if task.phase == Phase::Ready {
-            task.phase = Phase::Merged;
-        }
-        task.attention = None;
     });
     mgr.tasks.wake();
-    Ok(())
+    result
 }
 
-/// Stops the task's agents, removes its worktree and window, its branch
-/// unless `keep_branch`, and its session if it was made for the task and is
-/// left with nothing else.
-pub async fn clean_up(state: &AppState, task: &Task, keep_branch: bool) -> Result<(), String> {
+/// Stops the task's agents, removes its worktree and window (with its
+/// changes only if `force`), its branch unless `keep_branch`, and its
+/// session if it was made for the task and is left with nothing else.
+pub async fn clean_up(
+    state: &AppState,
+    task: &Task,
+    keep_branch: bool,
+    force: bool,
+) -> Result<(), String> {
     {
         // Removing the worktree refuses while a pane runs a program.
         let mut mgr = state.write().await;
@@ -773,7 +852,7 @@ pub async fn clean_up(state: &AppState, task: &Task, keep_branch: bool) -> Resul
     }
     if let Some(worktree) = task.worktree.as_deref().map(Path::new) {
         if worktree.exists() {
-            crate::worktree::remove_at(state, worktree, true)
+            crate::worktree::remove_at(state, worktree, force)
                 .await
                 .map_err(|e| e.to_string())?;
         }
@@ -865,6 +944,8 @@ mod tests {
             branch: None,
             created_session: false,
             pr: None,
+            merge_requested_at: None,
+            merge_in_flight: false,
             attention: None,
             cleaned_up: false,
         }
@@ -923,7 +1004,6 @@ mod tests {
             checks,
             failed: Vec::new(),
             head: Some(head.into()),
-            had_checks: checks.is_some(),
         }
     }
 
@@ -988,16 +1068,17 @@ mod tests {
 
     #[test]
     fn checks_yet_to_start_are_waited_for() {
+        // Even on a first push, CI may not have started.
+        let none = pr("a", None);
+        assert_eq!(judge_checks(&ready_task(), &none, 3, 1010), Checks::Pending);
         let task = fixed(ready_task(), "b", 2000);
-        let mut none = pr("b", None);
-        none.had_checks = true;
+        let none = pr("b", None);
         assert_eq!(judge_checks(&task, &none, 3, 2010), Checks::Pending);
-        // Not forever, and not in a repository without checks.
+        // Not forever: a repository may have no checks.
         assert_eq!(
             judge_checks(&task, &none, 3, 2000 + CHECKS_GRACE),
             Checks::Passed
         );
-        assert_eq!(judge_checks(&task, &pr("b", None), 3, 2010), Checks::Passed);
         let pending = Some(ChecksStatus::Pending);
         assert_eq!(
             judge_checks(&task, &pr("b", pending), 3, 2010),

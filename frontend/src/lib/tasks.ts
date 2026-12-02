@@ -99,6 +99,7 @@ export function taskStatus(task: Task): string {
     }
     case 'ready':
       if (!task.pr) return 'Done; no pull request';
+      if (task.merge_requested_at != null) return 'Merging';
       if (task.pr.checks === 'pending') return 'Checks running';
       return task.merge === 'auto' ? 'Merging when checks pass' : 'Ready to merge';
     case 'merged':

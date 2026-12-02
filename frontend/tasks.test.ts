@@ -28,6 +28,7 @@ function task(id: number, change: Partial<Task> = {}): Task {
     branch: null,
     created_session: false,
     pr: null,
+    merge_requested_at: null,
     attention: null,
     cleaned_up: false,
     ...change,
@@ -82,10 +83,14 @@ test('goes to the pane the task waits in, else the current agent, else the shell
     report: null,
     reported_at: null,
     head: null,
+    restarted: false,
   };
   expect(focusPane(task(1, { steps: [step], implementer_pane: 'impl' }))).toBe('reviewer');
   expect(focusPane(task(1, { phase: 'ready', implementer_pane: 'impl' }))).toBe('impl');
   expect(focusPane(task(1))).toBe('shell');
   expect(taskStatus(task(1, { steps: [step] }))).toBe('Review 1: working');
   expect(taskStatus(task(1, { attention }))).toBe('Waiting for an answer');
+  const pr = { number: 7, url: 'u', status: 'open' as const, checks: 'success' as const, failed: [], head: 'a' };
+  expect(taskStatus(task(1, { phase: 'ready', pr }))).toBe('Ready to merge');
+  expect(taskStatus(task(1, { phase: 'ready', pr, merge_requested_at: 5 }))).toBe('Merging');
 });

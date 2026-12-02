@@ -845,6 +845,12 @@ fn parse_remote_url(url: &str, hosts: &[String]) -> Option<Repo> {
     repo_at(github_host(&host.to_ascii_lowercase(), hosts)?, path)
 }
 
+/// A remote URL's GitHub repository as `host/owner/name`, as `gh --repo` takes it.
+pub fn repo_slug(url: &str, hosts: &[String]) -> Option<String> {
+    let repo = parse_remote_url(url, hosts)?;
+    Some(format!("{}/{}/{}", repo.host, repo.owner, repo.name))
+}
+
 /// The repo at `owner/name` on a GitHub host.
 fn repo_at(host: String, path: &str) -> Option<Repo> {
     let path = path.trim_matches('/');

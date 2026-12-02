@@ -14,10 +14,12 @@ const gh = process.env.BTMUX_TEST_GH;
 assert(token, 'BTMUX_AUTH_TOKEN is required');
 assert(agents && gh, 'BTMUX_TEST_AGENTS and BTMUX_TEST_GH are required (run through browser-test-stack.ts)');
 
-// A repository whose origin's path names github.com, so btmux opens pull requests
-// with the fake `gh`, which fails the checks until a commit adds ci-fixed.txt.
+// A repository whose origin is on GitHub, rewritten to a local bare repository,
+// so btmux opens pull requests with the fake `gh`, which fails the checks until
+// a commit adds ci-fixed.txt.
 const parent = realpathSync(mkdtempSync(path.join(tmpdir(), 'btmux-task-checks-test-')));
-const origin = path.join(parent, 'github.com', 'test', 'hello-ci.git');
+const origin = path.join(parent, 'hello-ci.git');
+const originUrl = 'https://github.com/test/hello-ci.git';
 const repo = path.join(parent, 'hello-ci');
 const git = (dir: string, ...args: string[]) =>
   execFileSync('git', ['-C', dir, ...args], {
@@ -33,12 +35,20 @@ git(repo, 'config', 'user.email', 'test@example.com');
 writeFileSync(path.join(repo, 'README.md'), '# Hello\n');
 git(repo, 'add', '.');
 git(repo, 'commit', '-qm', 'Initial');
-git(repo, 'remote', 'add', 'origin', origin);
+git(repo, 'remote', 'add', 'origin', originUrl);
+git(repo, 'config', `url.${origin}.insteadOf`, originUrl);
 git(repo, 'push', '-q', 'origin', 'main');
 mkdirSync(path.join(gh, 'pr'), { recursive: true });
 mkdirSync(agents, { recursive: true });
 
-type Task = { id: number; phase: string; attention: { reason: string; message: string | null } | null; steps: { kind: string }[] };
+type Task = {
+  id: number;
+  phase: string;
+  attention: { reason: string; message: string | null } | null;
+  steps: { kind: string; head: string | null }[];
+  worktree: string | null;
+  merge_requested_at: number | null;
+};
 const taskOf = (page: Page, id: number) =>
   page.evaluate(async (id) => {
     const { useStore } = await import('/src/state/store.tsx' as string);
@@ -76,30 +86,51 @@ try {
     await form.waitFor({ state: 'hidden' });
   };
 
-  // Failed checks go to the implementer, whose fix passes them; then it merges.
+  const waitForTask = async (id: number, check: (task: Task) => boolean, timeout = 90_000) => {
+    const deadline = Date.now() + timeout;
+    for (;;) {
+      const task = await taskOf(page, id);
+      if (task && check(task)) return task;
+      assert(Date.now() < deadline, `task ${id} never got there: ${JSON.stringify(task)}`);
+      await Bun.sleep(200);
+    }
+  };
+
+  // Failed checks go to the implementer, whose fix passes them. The merge only
+  // queues the pull request, so the task waits for GitHub to merge it.
+  writeFileSync(path.join(gh, 'pr', 'queue'), '');
   await create('Say hello', 'Merge once checks pass');
-  const done = await waitForAsync(
-    page,
-    async () => {
-      const { useStore } = await import('/src/state/store.tsx' as string);
-      const task = useStore.getState().tasks.find((t: Task) => t.id === 1);
-      return task?.phase === 'done' ? task : null;
-    },
-    undefined,
-    90_000,
-  );
+  const queued = await waitForTask(1, (task) => task.merge_requested_at != null);
+  assert.equal(queued.phase, 'ready');
   assert.deepEqual(
-    done.steps.map((s: { kind: string }) => s.kind),
+    queued.steps.map((s) => s.kind),
     ['implement', 'fix_checks'],
   );
   const detail = page.locator('[data-task-detail="1"]');
+  await detail.getByText('Merging', { exact: false }).first().waitFor();
   await detail.getByText('Fix checks', { exact: true }).waitFor();
   await detail.getByText('Fixed the build.').waitFor();
   const calls = readFileSync(path.join(gh, 'log'), 'utf8');
-  assert.match(calls, /^pr create --draft --head 1-hello --base main /m);
-  assert.match(calls, /^pr ready 7$/m);
-  assert.match(calls, /^pr merge 7 --squash$/m);
+  // The repository from origin's URL, then the pull request by URL, merged at the checked commit.
+  assert.match(calls, /^pr create --repo github\.com\/test\/hello-ci --draft --head 1-hello --base main /m);
+  assert.match(calls, /^pr ready https:\/\/github\.com\/test\/repo\/pull\/7$/m);
+  const fixHead = queued.steps[1].head;
+  assert(fixHead);
+  assert(calls.includes(`pr merge https://github.com/test/repo/pull/7 --squash --match-head-commit ${fixHead}\n`));
+
+  // Merged on GitHub, but the worktree has the user's edit: it waits for them.
+  const worktree = queued.worktree!;
+  writeFileSync(path.join(worktree, 'notes.txt'), 'mine\n');
+  writeFileSync(path.join(gh, 'pr', 'state'), 'MERGED\n');
+  const stuck = await waitForTask(1, (task) => task.attention?.reason === 'error');
+  assert.equal(stuck.phase, 'merged');
+  assert.match(stuck.attention!.message!, /uncommitted changes/);
+  assert.equal(readFileSync(path.join(worktree, 'notes.txt'), 'utf8'), 'mine\n', 'the edit is kept');
+  rmSync(path.join(worktree, 'notes.txt'));
+  await detail.getByRole('button', { name: 'Retry' }).click();
+  await waitForTask(1, (task) => task.phase === 'done');
   assert.equal(git(origin, 'branch', '--list', '1-hello'), '', 'the merged branch is deleted');
+  rmSync(path.join(gh, 'pr', 'queue'));
 
   // A fix that changes nothing leaves the failure to the user, who can ask again.
   writeFileSync(path.join(agents, 'flaky'), '');

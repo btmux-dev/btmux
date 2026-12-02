@@ -8,7 +8,8 @@ if [ "${1:-}" = --version ]; then
   exit 0
 fi
 # With $BTMUX_FAKE_GH/pr, `pr` commands serve one pull request from files
-# there. Its checks fail until the pushed commit has a ci-fixed.txt.
+# there. Its checks fail until the pushed commit has a ci-fixed.txt. With
+# pr/queue, a merge only queues it (pr/queued), as a merge queue does.
 if [ -n "$state" ] && [ -d "$state/pr" ] && [ "${1:-}" = pr ]; then
   printf '%s\n' "$*" >> "$state/log"
   pr="$state/pr"
@@ -39,7 +40,27 @@ if [ -n "$state" ] && [ -d "$state/pr" ] && [ "${1:-}" = pr ]; then
       "$(cat "$pr/state")" "$(cat "$pr/draft")" "$head" "$conclusion"
     ;;
   ready) echo false >"$pr/draft" ;;
-  merge) echo MERGED >"$pr/state" ;;
+  merge)
+    shift 3
+    match=''
+    while [ $# -gt 0 ]; do
+      case "$1" in
+      --disable-auto) rm -f "$pr/queued"; exit 0 ;;
+      --match-head-commit) match="$2" ;;
+      esac
+      shift
+    done
+    head=$(git ls-remote origin "refs/heads/$(cat "$pr/branch")" | cut -f1)
+    if [ -n "$match" ] && [ "$match" != "$head" ]; then
+      echo "Head branch was modified" >&2
+      exit 1
+    fi
+    if [ -e "$pr/queue" ]; then
+      touch "$pr/queued"
+    else
+      echo MERGED >"$pr/state"
+    fi
+    ;;
   *)
     echo "fake gh: unsupported: $*" >&2
     exit 1

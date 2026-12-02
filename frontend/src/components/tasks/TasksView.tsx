@@ -11,7 +11,9 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Stepper, Step as StepperStep } from '@astryxdesign/core/Stepper';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
-import { ListTodo, Plus } from 'lucide-react';
+import { useMediaQuery } from '@astryxdesign/core/hooks';
+import { ArrowLeft, ListTodo, Plus } from 'lucide-react';
+import { NARROW_QUERY } from '../../lib/touch';
 import type { Step, Task, TaskAction } from '../../generated/protocol';
 import type { ClientMessage } from '../../protocol/messages';
 import { useStore } from '../../state/store';
@@ -69,7 +71,11 @@ export function TasksView({ request, onGoToPane }: Props) {
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [creating, setCreating] = useState(false);
   const [confirm, setConfirm] = useState<(Confirm & { id: number }) | null>(null);
-  const selected = ordered.find((task) => task.id === selectedId) ?? ordered[0];
+  // Narrow screens show the list or one task, full width.
+  const narrow = useMediaQuery(NARROW_QUERY);
+  const selected = ordered.find((task) => task.id === selectedId) ?? (narrow ? undefined : ordered[0]);
+  const showList = !narrow || (!selected && ordered.length > 0);
+  const showDetail = !narrow || !!selected || ordered.length === 0;
 
   const paneExists = (paneId: string | null) =>
     !!paneId && allSessions.some((s) => s.windows.some((w) => w.panes.some((p) => p.id === paneId)));
@@ -150,31 +156,45 @@ export function TasksView({ request, onGoToPane }: Props) {
         onKeyDown={(e) => e.stopPropagation()}
       />
       <NewTaskDialog isOpen={creating} onClose={() => setCreating(false)} request={request} />
-      <VStack className="w-80 shrink-0 overflow-auto" gap={3}>
-        {list}
-      </VStack>
-      <VStack className="min-w-0 flex-1 overflow-auto" gap={4}>
-        {selected ? (
-          <TaskDetail
-            key={selected.id}
-            task={selected}
-            now={now}
-            act={(action) => act(selected.id, action)}
-            confirm={(c) => setConfirm({ ...c, id: selected.id })}
-            onGoToPane={onGoToPane}
-            paneExists={paneExists}
-          />
-        ) : (
-          <VStack hAlign="center" vAlign="center" className="h-full">
-            <EmptyState
-              icon={<Icon icon={ListTodo} size="lg" color="secondary" />}
-              title="No tasks yet"
-              description="A task is carried out by an implementer agent in its own worktree, checked by review stages, and ends in a pull request."
-              actions={<Button label="New task" icon={<Plus />} onClick={() => setCreating(true)} />}
+      {showList && (
+        <VStack className={narrow ? 'min-w-0 flex-1 overflow-auto' : 'w-80 shrink-0 overflow-auto'} gap={3}>
+          {list}
+        </VStack>
+      )}
+      {showDetail && (
+        <VStack className="min-w-0 flex-1 overflow-auto" gap={4}>
+          {narrow && selected && (
+            <Button
+              label="All tasks"
+              icon={<ArrowLeft />}
+              variant="ghost"
+              size="sm"
+              className="self-start"
+              onClick={() => setSelectedId(null)}
             />
-          </VStack>
-        )}
-      </VStack>
+          )}
+          {selected ? (
+            <TaskDetail
+              key={selected.id}
+              task={selected}
+              now={now}
+              act={(action) => act(selected.id, action)}
+              confirm={(c) => setConfirm({ ...c, id: selected.id })}
+              onGoToPane={onGoToPane}
+              paneExists={paneExists}
+            />
+          ) : (
+            <VStack hAlign="center" vAlign="center" className="h-full">
+              <EmptyState
+                icon={<Icon icon={ListTodo} size="lg" color="secondary" />}
+                title="No tasks yet"
+                description="A task is carried out by an implementer agent in its own worktree, checked by review stages, and ends in a pull request."
+                actions={<Button label="New task" icon={<Plus />} onClick={() => setCreating(true)} />}
+              />
+            </VStack>
+          )}
+        </VStack>
+      )}
     </HStack>
   );
 }
@@ -244,7 +264,7 @@ function TaskDetail({ task, now, act, confirm, onGoToPane, paneExists }: DetailP
           onClick={() => void act({ type: 'fix_checks' })}
         />
       )}
-      {task.phase === 'ready' && task.pr && task.pr.status !== 'merged' && (
+      {task.phase === 'ready' && task.pr && task.pr.status !== 'merged' && task.merge_requested_at == null && (
         <Button
           label="Merge"
           size="sm"
@@ -252,7 +272,8 @@ function TaskDetail({ task, now, act, confirm, onGoToPane, paneExists }: DetailP
           onClick={() =>
             confirm({
               title: `Merge pull request #${task.pr?.number}?`,
-              description: 'Merges it now, then removes the task’s worktree, window, and branch.',
+              description:
+                'Asks GitHub to merge it, or to queue it when the branch needs that. Once merged, btmux removes the task’s worktree, window, and branch.',
               actionLabel: 'Merge',
               action: { type: 'merge' },
             })
@@ -274,7 +295,7 @@ function TaskDetail({ task, now, act, confirm, onGoToPane, paneExists }: DetailP
           }
         />
       )}
-      {(finished || task.phase === 'ready') && !task.cleaned_up && task.worktree && (
+      {(finished || task.phase === 'ready' || task.phase === 'merged') && !task.cleaned_up && task.worktree && (
         <Button
           label="Clean up"
           size="sm"

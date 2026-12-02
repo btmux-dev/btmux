@@ -205,8 +205,26 @@ try {
   });
   assert.deepEqual(windows, []);
 
-  await detail.getByRole('button', { name: 'Delete' }).click();
-  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
+  // On a phone, the list and a task each take the full width; actions work there.
+  const phone = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  await phone.goto(`${url}/s/0`);
+  await phone.getByLabel('Access token').fill(token);
+  await phone.getByRole('button', { name: 'Connect', exact: true }).click();
+  await waitForAsync(phone, async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    const state = useStore.getState();
+    if (state.tasks.length === 0) return false;
+    state.setAgentGridOpen(true);
+    return true;
+  });
+  await phone.getByRole('tab', { name: /Tasks/ }).click();
+  await phone.locator('[data-task-row="1"]').click();
+  const phoneDetail = phone.locator('[data-task-detail="1"]');
+  assert.equal(await phone.locator('[data-task-row="1"]').count(), 0, 'the list gives way to the task');
+  assert((await phoneDetail.boundingBox())!.width > 300, 'the task takes the width');
+  await phoneDetail.getByRole('button', { name: 'Delete' }).click();
+  await phone.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
+  await phone.getByRole('heading', { name: 'No tasks yet' }).waitFor();
   await page.getByRole('heading', { name: 'No tasks yet' }).waitFor();
 
   assert.deepEqual(errors, []);
