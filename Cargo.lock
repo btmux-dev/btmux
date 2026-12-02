@@ -509,7 +509,7 @@ dependencies = [
 
 [[package]]
 name = "btmux"
-version = "0.0.229"
+version = "0.0.230"
 dependencies = [
  "aws-lc-rs",
  "axum",
