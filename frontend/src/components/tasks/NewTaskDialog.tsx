@@ -8,6 +8,8 @@ import { Button } from '@astryxdesign/core/Button';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Text } from '@astryxdesign/core/Text';
 import { Banner } from '@astryxdesign/core/Banner';
+import { InfoTip } from '@astryxdesign/core/InfoTip';
+import { tooltipTakesEscape } from '../../lib/layerEscape';
 import { Plus, X } from 'lucide-react';
 import type { AgentCli, AgentSpec, Fixer, MergeMode, TaskSpec } from '../../generated/protocol';
 import type { ClientMessage } from '../../protocol/messages';
@@ -156,6 +158,7 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
       width={720}
       maxHeight="90dvh"
       onKeyDown={(e: React.KeyboardEvent) => {
+        if (tooltipTakesEscape(e)) return;
         // React bubbles portal events to agent view's handler.
         e.stopPropagation();
         if (e.key === 'Escape') {
@@ -180,7 +183,7 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
               </VStack>
               <TextArea
                 label="Description"
-                description="What should be accomplished. The agents read it as written."
+                labelTooltip="What should be accomplished. The agents read it as written."
                 value={spec.body}
                 onChange={(body) => update({ body })}
                 rows={8}
@@ -189,7 +192,7 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
                 <TextInput
                   label="Repository"
                   isRequired
-                  description="A directory in a Git repository, or a URL to clone"
+                  labelTooltip="A directory in a Git repository, or a URL to clone into the clone directory ([tasks] clone-dir)."
                   value={spec.repo}
                   onChange={(repo) => update({ repo })}
                   placeholder="~/src/project or https://github.com/owner/project"
@@ -217,14 +220,20 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
               <TextInput
                 label="Base branch"
                 isOptional
-                description="Where the work starts and its pull request goes"
+                labelTooltip="Where the work starts and its pull request goes. Empty: the remote's default branch."
                 value={spec.base ?? ''}
                 onChange={(base) => update({ base })}
                 placeholder="The remote's default branch"
                 width={320}
               />
               <VStack gap={2}>
-                <Text type="label">Implementer</Text>
+                <HStack gap={1} vAlign="center">
+                  <Text type="label">Implementer</Text>
+                  <InfoTip
+                    label="About the implementer"
+                    content="Writes and commits the change in the task's worktree and names its branch. Its summary becomes the pull request's description."
+                  />
+                </HStack>
                 <AgentFields
                   label="Implementer"
                   agent={spec.implementer}
@@ -233,7 +242,13 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
               </VStack>
               <VStack gap={2}>
                 <HStack gap={2} vAlign="center" hAlign="between">
-                  <Text type="label">Review stages</Text>
+                  <HStack gap={1} vAlign="center">
+                    <Text type="label">Review stages</Text>
+                    <InfoTip
+                      label="About review stages"
+                      content="Stages run one at a time, each reviewing everything since the base branch. Reviewer fixes: it fixes what it finds. Implementer fixes: it reports findings, and the implementer fixes them."
+                    />
+                  </HStack>
                   <Button
                     label="Add stage"
                     variant="ghost"
@@ -286,6 +301,7 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
               </VStack>
               <Selector
                 label="Merging"
+                labelTooltip="Merging uses [tasks] merge-method, squash by default. Afterward btmux removes the worktree, its window, and the branch."
                 width={320}
                 options={[
                   { value: 'manual', label: 'I merge the pull request' },

@@ -4,6 +4,7 @@ import { List, ListItem } from '@astryxdesign/core/List';
 import { Button } from '@astryxdesign/core/Button';
 import { Text } from '@astryxdesign/core/Text';
 import { Banner } from '@astryxdesign/core/Banner';
+import { InfoTip } from '@astryxdesign/core/InfoTip';
 import { Link } from '@astryxdesign/core/Link';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Icon } from '@astryxdesign/core/Icon';
@@ -404,7 +405,13 @@ function TaskSteps({ task, now }: { task: Task; now: number }) {
   };
   return (
     <VStack gap={1}>
-      <Text type="label">Steps</Text>
+      <HStack gap={1} vAlign="center">
+        <Text type="label">Steps</Text>
+        <InfoTip
+          label="About steps"
+          content="Steps still to come are dimmed. A fix runs only when its review finds something for the implementer."
+        />
+      </HStack>
       <Stepper activeStep={active} orientation="vertical" density="compact" label={`Task #${task.id} steps`}>
         {rows.map((step, index) => {
           const real = 'agent' in step ? step : undefined;

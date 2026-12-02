@@ -2,6 +2,10 @@
 
 Project-specific guidance for AI coding agents.
 
+- Detailed explanations go in info tips, not in visible text: a field's
+  `labelTooltip`, or an `InfoTip` beside other labels. Keep visible text to
+  what people need to read, such as confirmations and empty states.
+
 <!-- ASTRYX:START -->
 Astryx v0.7.17 · 174 components
 CLI: run every command as `bunx astryx <cmd>` (shown below as `astryx ...`).

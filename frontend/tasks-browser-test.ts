@@ -69,20 +69,27 @@ try {
 
   await setOpen(page, true);
   await page.getByRole('tab', { name: 'Tasks' }).click();
-  await page.getByText('No tasks yet').waitFor();
+  await page.getByRole('heading', { name: 'No tasks yet' }).waitFor();
 
   // A task with two review stages: the implementer fixes the first one's findings,
   // the second reviewer fixes its own.
   await page.getByRole('button', { name: 'New task' }).first().click();
   const form = page.getByRole('dialog', { name: 'New task' });
-  await form.getByLabel('Title').fill('Say hello');
-  await form.getByLabel('Description').fill('Add a hello.txt that greets the world.');
-  await form.getByLabel('Repository').fill(repo);
+  await form.getByRole('textbox', { name: 'Title' }).fill('Say hello');
+  await form.getByRole('textbox', { name: 'Description' }).fill('Add a hello.txt that greets the world.');
+  await form.getByRole('textbox', { name: 'Repository' }).fill(repo);
   await form.getByRole('combobox', { name: 'Fixes' }).first().click();
   await page.getByRole('option', { name: 'Implementer fixes' }).click();
   await form.getByRole('button', { name: 'Add stage' }).click();
   await form.getByRole('combobox', { name: 'Fixes' }).nth(1).click();
   await page.getByRole('option', { name: 'Reviewer fixes' }).click();
+  // Escape closes a pinned info tip, not the dialog under it.
+  const tip = page.getByRole('tooltip');
+  await form.getByRole('button', { name: 'About review stages' }).click();
+  await tip.getByText(/Stages run one at a time/).waitFor();
+  await page.keyboard.press('Escape');
+  await tip.waitFor({ state: 'hidden' });
+  assert(await form.isVisible(), 'Escape on a pinned tip closed the form');
   await form.getByRole('button', { name: 'Create task' }).click();
   await form.waitFor({ state: 'hidden' });
   await page.locator('[data-task-row="1"]').waitFor();
@@ -92,6 +99,11 @@ try {
   const reviewer = readFileSync(path.join(agents, 'reviewer-pane'), 'utf8').trim();
   const detail = page.locator('[data-task-detail="1"]');
   await detail.getByText('Which greeting?').waitFor();
+  await detail.getByRole('button', { name: 'About steps' }).click();
+  await tip.waitFor();
+  await page.keyboard.press('Escape');
+  await tip.waitFor({ state: 'hidden' });
+  assert(await detail.isVisible(), 'Escape on a pinned tip closed agent view');
   await page.locator('[data-task-group="attention"] [data-task-row="1"]').waitFor();
   await page.getByRole('tab', { name: /Tasks/ }).getByText('1').waitFor();
 
@@ -164,7 +176,7 @@ try {
 
   await detail.getByRole('button', { name: 'Delete' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
-  await page.getByText('No tasks yet').waitFor();
+  await page.getByRole('heading', { name: 'No tasks yet' }).waitFor();
 
   assert.deepEqual(errors, []);
 } finally {

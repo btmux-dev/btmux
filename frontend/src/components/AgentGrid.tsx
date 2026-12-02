@@ -40,6 +40,7 @@ import { usePressHint } from '../hooks/usePressHint';
 import { chromePalette } from '../lib/chrome-colors';
 import { AgentUsageView } from './AgentUsageView';
 import { TasksView } from './tasks/TasksView';
+import { tooltipTakesEscape } from '../lib/layerEscape';
 import { needsYouCount } from '../lib/tasks';
 import { Badge } from '@astryxdesign/core/Badge';
 import { AgentBroadcastDialog, type BroadcastTarget } from './AgentBroadcastDialog';
@@ -544,6 +545,7 @@ export function AgentGrid({ send, request }: Props) {
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (tooltipTakesEscape(e)) return;
     e.stopPropagation();
     const n = entries.length;
     // The session menu keeps its keys, but Esc on its closed trigger closes the grid.
