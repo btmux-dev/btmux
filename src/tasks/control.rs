@@ -135,11 +135,33 @@ pub struct TaskWait {
     pub timed_out: bool,
 }
 
-/// Creates a task for a caller `refuse_agents` let through.
-pub async fn create(state: &AppState, spec: TaskSpec) -> Result<TaskSummary, String> {
-    let mgr = state.read().await;
-    let id = super::create(&mgr, spec)?;
-    let task = mgr.tasks.get(id).ok_or("The task was deleted")?;
+pub enum CreateError {
+    TaskPane(String),
+    Invalid(String),
+}
+
+impl CreateError {
+    pub fn message(self) -> String {
+        match self {
+            Self::TaskPane(message) | Self::Invalid(message) => message,
+        }
+    }
+}
+
+pub async fn create(
+    state: &AppState,
+    caller: TaskCaller,
+    spec: TaskSpec,
+) -> Result<TaskSummary, CreateError> {
+    refuse_agents(state, caller)
+        .await
+        .map_err(CreateError::TaskPane)?;
+    let mgr = state.write().await;
+    let id = super::create(&mgr, spec).map_err(CreateError::Invalid)?;
+    let task = mgr
+        .tasks
+        .get(id)
+        .ok_or_else(|| CreateError::Invalid("The task was deleted".into()))?;
     Ok((&task).into())
 }
 
@@ -173,6 +195,21 @@ pub async fn wait(
 /// Names the pane a CLI command runs in.
 pub const PANE_HEADER: &str = "x-btmux-pane";
 
+#[derive(Clone, Copy)]
+pub struct TaskCaller {
+    pane: Option<Uuid>,
+    peer: Option<SocketAddr>,
+}
+
+impl TaskCaller {
+    pub fn from_request(headers: &HeaderMap, peer: Option<SocketAddr>) -> Self {
+        let pane = headers
+            .get(PANE_HEADER)
+            .and_then(|pane| pane.to_str().ok()?.parse().ok());
+        Self { pane, peer }
+    }
+}
+
 /// The unfinished task `pane` belongs to: one of its agents', in its window,
 /// or with its shell in its worktree.
 fn task_of_pane(mgr: &SessionManager, pane: Uuid) -> Option<TaskId> {
@@ -205,11 +242,7 @@ fn unfinished(tasks: &Tasks) -> bool {
 /// Refuses a caller in a task's pane, so tasks' agents don't create tasks.
 /// The pane is the one the CLI names, or the one the process at the other
 /// end of a local connection runs in, for MCP clients and `curl`.
-pub async fn refuse_agents(
-    state: &AppState,
-    headers: &HeaderMap,
-    peer: Option<SocketAddr>,
-) -> Result<(), String> {
+async fn refuse_agents(state: &AppState, caller: TaskCaller) -> Result<(), String> {
     let refuse = |id: TaskId| {
         Err(format!(
             "This pane belongs to task {id}, and a task's agents can't create tasks. Do the \
@@ -221,10 +254,7 @@ work as part of the task, or suggest a new task in your report."
         if !unfinished(&mgr.tasks) {
             return Ok(());
         }
-        let named = headers
-            .get(PANE_HEADER)
-            .and_then(|pane| pane.to_str().ok()?.parse().ok());
-        if let Some(id) = named.and_then(|pane| task_of_pane(&mgr, pane)) {
+        if let Some(id) = caller.pane.and_then(|pane| task_of_pane(&mgr, pane)) {
             return refuse(id);
         }
         let shells: HashMap<u32, Uuid> = mgr
@@ -234,7 +264,9 @@ work as part of the task, or suggest a new task in your report."
             .collect();
         (shells, mgr.port())
     };
-    let Some(peer) = peer else { return Ok(()) };
+    let Some(peer) = caller.peer else {
+        return Ok(());
+    };
     let pane = match crate::pane_ports::snapshot(std::time::Instant::now()).await {
         Ok(snapshot) => snapshot.client_pane(&shells, peer, port),
         Err(error) => {
@@ -349,9 +381,14 @@ mod tests {
     async fn tasks_panes_cannot_create_tasks() {
         let (state, id, pane) = app().await;
         let mut headers = HeaderMap::new();
-        assert!(refuse_agents(&state, &headers, None).await.is_ok());
+        assert!(
+            refuse_agents(&state, TaskCaller::from_request(&headers, None))
+                .await
+                .is_ok()
+        );
         headers.insert(PANE_HEADER, pane.to_string().parse().unwrap());
-        assert!(refuse_agents(&state, &headers, None).await.is_ok());
+        let caller = TaskCaller::from_request(&headers, None);
+        assert!(refuse_agents(&state, caller).await.is_ok());
 
         // Its agent's pane, then any pane of its window.
         let set = |f: Box<dyn FnOnce(&mut Task) + Send>| {
@@ -359,7 +396,7 @@ mod tests {
             async move { state.read().await.tasks.update(id, f).unwrap() }
         };
         set(Box::new(move |t| t.implementer_pane = Some(pane))).await;
-        let error = refuse_agents(&state, &headers, None).await.unwrap_err();
+        let error = refuse_agents(&state, caller).await.unwrap_err();
         assert!(error.contains(&format!("task {id}")), "{error}");
         let window = state.read().await.sessions.last().unwrap().windows[0].id;
         set(Box::new(move |t| {
@@ -367,9 +404,9 @@ mod tests {
             t.window_id = Some(window);
         }))
         .await;
-        assert!(refuse_agents(&state, &headers, None).await.is_err());
+        assert!(refuse_agents(&state, caller).await.is_err());
 
         set(Box::new(|t| t.phase = Phase::Canceled)).await;
-        assert!(refuse_agents(&state, &headers, None).await.is_ok());
+        assert!(refuse_agents(&state, caller).await.is_ok());
     }
 }

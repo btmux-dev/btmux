@@ -94,6 +94,24 @@ turn() {
     mcp '{"jsonrpc":"2.0","method":"notifications/initialized"}' -H "Mcp-Session-Id: $session" >/dev/null || true
     mcp '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"create_task","arguments":{"title":"Another","repo":"/x","implementer":{"cli":"claude"}}}}' \
       -H "Mcp-Session-Id: $session" >"$dir/create-mcp" || true
+    bun - >"$dir/create-ws" 2>&1 <<'JS' || true
+const url = process.env.BTMUX_API_URL.replace(/^http/, 'ws');
+const socket = new WebSocket(`${url}/ws/control`, {
+  headers: { Authorization: `Bearer ${process.env.BTMUX_AUTH_TOKEN}` },
+});
+const timeout = setTimeout(() => { console.error('No command result'); socket.close(); }, 10_000);
+socket.onopen = () => socket.send(JSON.stringify({
+  type: 'create_task', request_id: 'recursive-task',
+  task: { title: 'Another', repo: '/x', implementer: { cli: 'claude' } },
+}));
+socket.onmessage = ({ data }) => {
+  const message = JSON.parse(data);
+  if (message.request_id !== 'recursive-task') return;
+  console.log(message.error);
+  socket.close();
+};
+socket.onclose = () => clearTimeout(timeout);
+JS
     git branch -m "$task-hello"
     echo "Hello." >hello.txt
     git add hello.txt

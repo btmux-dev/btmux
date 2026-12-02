@@ -664,12 +664,10 @@ impl BtmuxMcpServer {
             .extensions
             .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
             .map(|peer| peer.0);
-        if let Err(error) = control::refuse_agents(&self.state, &request.headers, peer).await {
-            return tool_error(error);
-        }
-        match control::create(&self.state, spec).await {
+        let caller = control::TaskCaller::from_request(&request.headers, peer);
+        match control::create(&self.state, caller, spec).await {
             Ok(task) => ok_json(task),
-            Err(error) => tool_error(error),
+            Err(error) => tool_error(error.message()),
         }
     }
 

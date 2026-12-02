@@ -192,8 +192,8 @@ try {
   );
   assert.equal(await page.getByText(/without reporting|isn't running/).count(), 0, 'only the question needed the user');
 
-  // The implementer couldn't create tasks, by the CLI, a request of its own, or MCP.
-  for (const attempt of ['create-cli', 'create-curl', 'create-mcp']) {
+  // The implementer couldn't create tasks through any of the server's entry points.
+  for (const attempt of ['create-cli', 'create-curl', 'create-mcp', 'create-ws']) {
     assert.match(readFileSync(path.join(agents, attempt), 'utf8'), /belongs to task 1/);
   }
   assert.equal((await tasks(page)).length, 1);

@@ -1,8 +1,9 @@
 use axum::{
     extract::{
         ws::{Message, WebSocket},
-        Query, State, WebSocketUpgrade,
+        ConnectInfo, Query, State, WebSocketUpgrade,
     },
+    http::HeaderMap,
     response::IntoResponse,
     Extension,
 };
@@ -16,6 +17,7 @@ use crate::git;
 use crate::session::layout::LayoutPreset;
 use crate::session::manager::SessionSnapshot;
 use crate::session::SessionSummary;
+use crate::tasks::control::TaskCaller;
 use crate::AppState;
 
 #[derive(Deserialize)]
@@ -28,10 +30,13 @@ pub async fn handle(
     State(state): State<AppState>,
     Query(query): Query<ControlQuery>,
     tunneled: Option<Extension<crate::connect::Tunneled>>,
+    peer: Option<Extension<ConnectInfo<std::net::SocketAddr>>>,
+    headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> impl IntoResponse {
     let relayed = tunneled.is_some();
-    ws.on_upgrade(move |socket| handle_socket(socket, state, query.color_mode, relayed))
+    let caller = TaskCaller::from_request(&headers, peer.map(|Extension(ConnectInfo(addr))| addr));
+    ws.on_upgrade(move |socket| handle_socket(socket, state, query.color_mode, relayed, caller))
 }
 
 /// Record a browser's system color mode and broadcast the config if the shown
@@ -146,6 +151,7 @@ async fn handle_socket(
     state: AppState,
     color_mode: Option<ColorMode>,
     relayed: bool,
+    caller: TaskCaller,
 ) {
     let (mut ws_tx, mut ws_rx) = socket.split();
     // Subscribe and snapshot under one guard; never hold it during socket I/O.
@@ -246,7 +252,7 @@ async fn handle_socket(
                     })
                     .unwrap();
                     keepalive
-                        .busy(handle_command(cmd, &state), || {
+                        .busy(handle_command(cmd, &state, caller), || {
                             let _ = reply_tx.try_send(idle.clone());
                         })
                         .await
@@ -272,7 +278,11 @@ async fn handle_socket(
     state.write().await.release_client(client);
 }
 
-async fn handle_command(cmd: ClientMessage, state: &AppState) -> Result<(), String> {
+async fn handle_command(
+    cmd: ClientMessage,
+    state: &AppState,
+    caller: TaskCaller,
+) -> Result<(), String> {
     // Command-palette entries do their own locking (some need to release the
     // write lock to run blocking work), so they're handled before the generic
     // single-write-lock path below and broadcast their own state.
@@ -285,7 +295,10 @@ async fn handle_command(cmd: ClientMessage, state: &AppState) -> Result<(), Stri
     }
 
     if let ClientMessage::CreateTask { task } = cmd {
-        return crate::tasks::create(&*state.read().await, task).map(|_| ());
+        return crate::tasks::control::create(state, caller, task)
+            .await
+            .map(|_| ())
+            .map_err(|error| error.message());
     }
     if let ClientMessage::TaskAction { id, action } = cmd {
         return crate::tasks::act(state, id, action).await;

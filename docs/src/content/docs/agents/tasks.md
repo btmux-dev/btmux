@@ -224,11 +224,11 @@ keep the branch unless told to delete it (`--delete-branch`,
 A task's agents can't create more tasks, so one can't multiply. btmux refuses
 to create a task from a pane of an unfinished task: those its agents run in,
 any other in its window, and any in its worktree. The CLI names its pane, and
-for other local requests, such as from an MCP client or `curl`, btmux finds
-the pane of the process that connected. This stops an agent that takes the
-usual ways, not one set on getting around it: agents in panes have your
-access token. To create a task yourself while in a task's window, use the
-**Tasks** tab or another window.
+for other local connections, such as from an MCP client or `curl`, btmux
+looks up the connecting process when the operating system can identify it.
+Agents in panes share your access token, so a request forwarded through
+another process may have no pane to identify. To create a task yourself
+while in a task's window, use the **Tasks** tab or another window.
 
 ## Configuration
 

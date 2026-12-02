@@ -12,7 +12,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::control::{self, TaskState, TaskSummary};
+use super::control::{self, CreateError, TaskCaller, TaskState, TaskSummary};
 use super::{prompts, AgentCli, AgentSpec, ReportKind, TaskAction, TaskId, TaskSpec};
 use crate::config::TasksConfig;
 use crate::AppState;
@@ -70,13 +70,14 @@ pub(crate) async fn create_task(
     headers: HeaderMap,
     Json(spec): Json<TaskSpec>,
 ) -> Response {
-    let peer = peer.map(|peer| peer.0 .0);
-    if let Err(error) = control::refuse_agents(&state, &headers, peer).await {
-        return (StatusCode::CONFLICT, error).into_response();
-    }
-    match control::create(&state, spec).await {
+    let caller = TaskCaller::from_request(
+        &headers,
+        peer.map(|axum::Extension(ConnectInfo(addr))| addr),
+    );
+    match control::create(&state, caller, spec).await {
         Ok(task) => Json(task).into_response(),
-        Err(error) => (StatusCode::BAD_REQUEST, error).into_response(),
+        Err(CreateError::TaskPane(error)) => (StatusCode::CONFLICT, error).into_response(),
+        Err(CreateError::Invalid(error)) => (StatusCode::BAD_REQUEST, error).into_response(),
     }
 }
 
