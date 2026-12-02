@@ -48,12 +48,8 @@ function gridForBox(box: HTMLElement, cell: { width: number; height: number }) {
 /**
  * A read-only, scaled-down live mirror of a pane, used as a window-grid thumbnail.
  *
- * Unlike TerminalPane it never sends input or resizes the PTY: a PTY has a single
- * shared size, so a thumbnail must adopt the pane's *real* cols×rows (pushed by
- * the backend via `{type:"size"}` frames over `?mirror=1`) and then shrink purely
- * with CSS `transform: scale(...)`. Sizing the emulator small instead would reflow
- * the live shell and clear its scrollback. DOM text re-renders at the scaled size,
- * so TUIs stay faithful.
+ * A thumbnail adopts the pane's grid from `{type:"size"}` frames and scales it
+ * with CSS. DOM text re-renders at the scaled size, so TUIs stay faithful.
  *
  * With `sizesPane` it still sends no input, but claims the PTY's size for its box
  * (`&preview=1`) until it unmounts or another viewer claims. The emulator's grid
@@ -126,7 +122,7 @@ export function MirrorPane({ paneId, config: configOverride, visible, onNaturalS
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       // cols/rows in the query only matter if this mirror is the very first attach
       // to a never-spawned pane (spawns the shell at this size); a real viewer will
-      // resize it on switch. The backend never resizes the PTY for a mirror.
+      // resize it on switch. A preview always spawns it at the defaults.
       const url = `${protocol}//${window.location.host}/ws/pane/${paneId}?mirror=1${sizesPane ? '&preview=1' : ''}&cols=${DEFAULT_PTY_COLS}&rows=${DEFAULT_PTY_ROWS}`;
       let ws: WebSocket;
       let timer = 0;
@@ -148,6 +144,7 @@ export function MirrorPane({ paneId, config: configOverride, visible, onNaturalS
       // Size ownership, per connection.
       let owner = false;
       let claimed = false;
+      let claimPending = false;
       let reported = '';
       let claimTimer = 0;
       let reportTimer = 0;
@@ -162,23 +159,32 @@ export function MirrorPane({ paneId, config: configOverride, visible, onNaturalS
         }
         return true;
       };
-      const claim = () => {
+      const tryClaim = () => {
+        if (!reclaimRef.current && !document.hasFocus()) {
+          claimDecidedRef.current = true;
+          claimPending = false;
+          return;
+        }
+        // A box that can't be measured yet gets another chance on resize.
         if (!reportSize()) return;
         ws.send(JSON.stringify({ type: 'claim' }));
+        claimDecidedRef.current = true;
+        reclaimRef.current = false;
+        claimPending = false;
         claimed = true;
       };
       const claimWhenReady = () => {
+        const beginClaim = () => {
+          claimPending = true;
+          tryClaim();
+        };
         if (reclaimRef.current) {
-          reclaimRef.current = false;
-          claim();
+          beginClaim();
         } else if (!claimDecidedRef.current) {
           clearTimeout(claimTimer);
           // Clicking through tasks shouldn't resize every agent, nor should a
           // view left open take the size from the client in use.
-          claimTimer = window.setTimeout(() => {
-            claimDecidedRef.current = true;
-            if (document.hasFocus()) claim();
-          }, 300);
+          claimTimer = window.setTimeout(beginClaim, 300);
         }
       };
       const dropOwnership = () => {
@@ -187,6 +193,7 @@ export function MirrorPane({ paneId, config: configOverride, visible, onNaturalS
         if (owner) reclaimRef.current = true;
         owner = false;
         claimed = false;
+        claimPending = false;
         reported = '';
       };
       const connect = () => {
@@ -253,11 +260,16 @@ export function MirrorPane({ paneId, config: configOverride, visible, onNaturalS
       const observer = new ResizeObserver(() => {
         refit();
         reportLastSize();
+        if (claimPending) {
+          tryClaim();
+          return;
+        }
         if (!claimed) return;
         clearTimeout(reportTimer);
         reportTimer = window.setTimeout(reportSize, 150);
       });
       if (cellRef.current) observer.observe(cellRef.current);
+      if (sizesPane) term.observeCellSize(observer);
 
       return () => {
         clearTimeout(timer);

@@ -47,6 +47,14 @@ const setOpen = (page: Page, open: boolean) =>
     useStore.getState().setAgentGridOpen(open);
   }, open);
 
+const until = async (check: () => boolean | Promise<boolean>, message: string | (() => string)) => {
+  const deadline = Date.now() + 15_000;
+  while (!(await check())) {
+    if (Date.now() >= deadline) assert.fail(typeof message === 'string' ? message : message());
+    await Bun.sleep(50);
+  }
+};
+
 const waitForFile = async (file: string, timeout = 60_000) => {
   const deadline = Date.now() + timeout;
   while (!existsSync(file)) {
@@ -55,11 +63,12 @@ const waitForFile = async (file: string, timeout = 60_000) => {
   }
 };
 
-const connect = async (pane: string, query: string) => {
+const connect = async (pane: string, query: string, onMessage?: (event: MessageEvent) => void) => {
   const ws = new WebSocket(`${url.replace(/^http/, 'ws')}/ws/pane/${pane}?${query}`, {
     headers: { Authorization: `Bearer ${token}` },
   } as any);
   ws.binaryType = 'arraybuffer';
+  if (onMessage) ws.onmessage = onMessage;
   await new Promise((resolve, reject) => {
     ws.onopen = resolve;
     ws.onerror = reject;
@@ -72,8 +81,7 @@ const watchSize = async (pane: string) => {
   let size = '';
   let ready = false;
   const history: string[] = [];
-  const ws = await connect(pane, 'mirror=1');
-  ws.onmessage = (event) => {
+  const ws = await connect(pane, 'mirror=1', (event) => {
     if (typeof event.data !== 'string') return;
     const msg = JSON.parse(event.data);
     if (msg.type === 'ready') ready = true;
@@ -81,18 +89,16 @@ const watchSize = async (pane: string) => {
       size = `${msg.cols}x${msg.rows}`;
       history.push(size);
     }
-  };
+  });
   return {
     size: () => size,
     history,
     ws,
-    until: async (expected: string, what: string) => {
-      const deadline = Date.now() + 15_000;
-      while (size !== expected) {
-        assert(Date.now() < deadline, `${what}: the pane is ${size}, not ${expected}`);
-        await Bun.sleep(50);
-      }
-    },
+    until: (expected: string, what: string) =>
+      until(
+        () => size === expected,
+        () => `${what}: the pane is ${size}, not ${expected}`,
+      ),
   };
 };
 
@@ -123,29 +129,53 @@ const previewShown = (page: Page, pane: string) =>
 const browser = await chromium.launch({ headless: true, channel: process.env.BTMUX_TEST_BROWSER });
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 await context.addInitScript(() => {
-  const sockets: WebSocket[] = [];
-  (window as any).__sockets = sockets;
+  const previews: { socket: WebSocket; ready: boolean; owner: boolean }[] = [];
+  (window as any).__previews = previews;
   (window as any).WebSocket = new Proxy(window.WebSocket, {
     construct(target, args) {
       const socket: WebSocket = new (target as any)(...args);
-      sockets.push(socket);
+      if (new URL(socket.url).searchParams.get('preview') === '1') {
+        const preview = { socket, ready: false, owner: false };
+        previews.push(preview);
+        socket.addEventListener('message', ({ data }) => {
+          if (typeof data !== 'string') return;
+          const msg = JSON.parse(data);
+          if (msg.type === 'ready') preview.ready = true;
+          if (msg.type === 'owner') preview.owner = msg.owner;
+        });
+      }
       return socket;
     },
   });
 });
 const page = await context.newPage();
-/** The page's open preview sockets, closing them if asked. */
-const previewSockets = (close = false) =>
-  page.evaluate((close) => {
-    const open = ((window as any).__sockets as WebSocket[]).filter(
-      (s) => s.url.includes('preview=1') && s.readyState === WebSocket.OPEN,
+const headers = { Authorization: `Bearer ${token}` };
+/** The page's replayed preview sockets, closing them if asked. */
+const previewSockets = (options: { close?: boolean; owner?: boolean } = {}) =>
+  page.evaluate(({ close, owner }) => {
+    const previews = (window as any).__previews as { socket: WebSocket; ready: boolean; owner: boolean }[];
+    const matches = previews.filter(
+      (p) => p.ready && p.socket.readyState === WebSocket.OPEN && (owner === undefined || p.owner === owner),
     );
-    if (close) for (const socket of open) socket.close();
-    return open.length;
-  }, close);
+    if (close) for (const { socket } of matches) socket.close();
+    return matches.length;
+  }, options);
 try {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
+  const sessions = await (await fetch(`${url}/api/sessions`, { headers })).json();
+  const initial = await (await fetch(`${url}/api/sessions/${sessions[0].id}`, { headers })).json();
+  const firstPane = initial.windows[0].panes[0].id;
+  let firstSize = '';
+  const firstPreview = await connect(firstPane, 'mirror=1&preview=1&cols=120&rows=40', (event) => {
+    if (typeof event.data !== 'string') return;
+    const msg = JSON.parse(event.data);
+    if (msg.type === 'current_size') firstSize = `${msg.cols}x${msg.rows}`;
+  });
+  await until(() => firstSize !== '', 'the preview did not report the initial size');
+  firstPreview.close();
+  assert.equal(firstSize, '80x24', 'an unclaimed preview spawns the pane at its default size');
+
   await page.goto(`${url}/s/0`);
   await page.getByLabel('Access token').fill(token);
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
@@ -237,38 +267,64 @@ try {
   await pty.until(await previewGrid(page, reviewer), 'the preview sizes the pane');
   const resized = (await preview.boundingBox())!;
   assert.deepEqual([resized.width, resized.height], [previewBox.width, previewBox.height]);
+  // A new cell measurement changes the grid even when the box stays put.
+  const originalGrid = await previewGrid(page, reviewer);
+  const terminal = preview.locator('.btm-wterm');
+  const [originalFontSize, originalCellWidth] = await terminal.evaluate((el) => {
+    const style = el.style;
+    const size = style.getPropertyValue('--term-font-size');
+    const cellWidth = parseFloat(getComputedStyle(el).getPropertyValue('--term-cell-width'));
+    style.setProperty('--term-font-size', `${parseFloat(size) * 1.5}px`);
+    return [size, cellWidth] as const;
+  });
+  await waitForAsync(
+    page,
+    ({ pane, cellWidth }) => {
+      const box = document.querySelector<HTMLElement>(`[data-task-preview="${pane}"]`)!;
+      return (
+        parseFloat(getComputedStyle(box.querySelector('.btm-wterm')!).getPropertyValue('--term-cell-width')) > cellWidth
+      );
+    },
+    { pane: reviewer, cellWidth: originalCellWidth },
+  );
+  const newFontGrid = await previewGrid(page, reviewer);
+  assert.notEqual(newFontGrid, originalGrid);
+  await pty.until(newFontGrid, 'the preview follows font measurements');
+  await terminal.evaluate((el, size) => el.style.setProperty('--term-font-size', size), originalFontSize);
+  await pty.until(originalGrid, 'the preview follows font measurements back');
+
   // A box resize is followed.
-  await page.setViewportSize({ width: 1600, height: 900 });
-  await page.waitForTimeout(300);
-  const wideGrid = await previewGrid(page, reviewer);
-  assert.notEqual(wideGrid, pty.history.at(-2));
-  await pty.until(wideGrid, 'the preview follows its box');
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.waitForTimeout(300);
-  await pty.until(await previewGrid(page, reviewer), 'the preview follows its box back');
+  const setPreviewMaxHeight = (height: string) =>
+    preview.evaluate((el, height) => (el.style.maxHeight = height), height);
+  await setPreviewMaxHeight('150px');
+  const shortGrid = await previewGrid(page, reviewer);
+  assert.notEqual(shortGrid, originalGrid);
+  await pty.until(shortGrid, 'the preview follows its box');
+  await setPreviewMaxHeight('');
+  await pty.until(originalGrid, 'the preview follows its box back');
 
   // A preview socket never writes to the PTY, whose terminal would echo it.
-  const typist = await connect(reviewer, 'mirror=1&preview=1');
-  const replies: any[] = [];
-  const ponged = new Promise<void>((resolve) => {
-    typist.onmessage = (event) => {
-      if (typeof event.data !== 'string') return;
-      replies.push(JSON.parse(event.data));
-      if (replies.at(-1).type === 'pong') resolve();
-    };
+  const replies: string[] = [];
+  const typist = await connect(reviewer, 'mirror=1&preview=1', (event) => {
+    if (typeof event.data !== 'string') return;
+    const msg = JSON.parse(event.data);
+    if (msg.type !== 'owner' || msg.owner) replies.push(msg.type);
   });
+  const [cols, rows] = pty.size().split('x').map(Number);
+  typist.send(JSON.stringify({ type: 'resize', cols, rows }));
+  typist.send(JSON.stringify({ type: 'claim' }));
+  await until(() => replies.includes('owner'), 'the input test preview never owned the size');
   typist.send(JSON.stringify({ type: 'watch_input', on: true }));
   typist.send(new TextEncoder().encode('typed-in-preview'));
   typist.send(JSON.stringify({ type: 'ping' }));
-  await ponged;
+  await until(() => replies.includes('pong'), 'the input test preview did not pong');
   await page.waitForTimeout(300);
-  const output = await fetch(`${url}/api/panes/${reviewer}/output`, { headers: { Authorization: `Bearer ${token}` } });
+  const output = await fetch(`${url}/api/panes/${reviewer}/output`, { headers });
   assert(output.ok);
   const outputText = await output.text();
   assert.match(outputText, /Which greeting/);
   assert.doesNotMatch(outputText, /typed-in-preview/);
-  // Unclaimed, it hears nothing of input or ownership either.
-  assert(!replies.some((msg) => msg.type === 'input_mode' || msg.type === 'owner'));
+  assert(!replies.includes('input_mode'));
   typist.close();
 
   // The description comes first, under the title.
@@ -324,13 +380,28 @@ try {
   // A dropped connection that owned the size takes it back; another tab of agent view gives it up.
   await setOpen(page, true);
   await pty.until(boxGrid, 'the preview takes the size again');
-  let before = pty.history.length;
-  assert.equal(await previewSockets(true), 1);
-  const deadline = Date.now() + 15_000;
-  while (pty.history.slice(before).join() !== [splitGrid, boxGrid].join()) {
-    assert(Date.now() < deadline, `after a reconnect the sizes were ${pty.history.slice(before)}`);
-    await Bun.sleep(50);
-  }
+  const before = pty.history.length;
+  await until(
+    async () => (await previewSockets({ close: true, owner: true })) === 1,
+    'the preview never owned the size',
+  );
+  await until(
+    () => pty.history.slice(before).join() === [splitGrid, boxGrid].join(),
+    () => `after a reconnect the sizes were ${pty.history.slice(before)}`,
+  );
+
+  // A reconnect can finish while the box cannot be measured.
+  await preview.evaluate((el) => (el.style.display = 'none'));
+  await until(
+    async () => (await previewSockets({ close: true, owner: true })) === 1,
+    'the preview never owned the size',
+  );
+  await pty.until(splitGrid, 'the split owns the size after the socket closes');
+  await until(async () => (await previewSockets()) === 1, 'the preview did not reconnect');
+  await previewShown(page, reviewer);
+  await preview.evaluate((el) => (el.style.display = ''));
+  await pty.until(boxGrid, 'the preview reclaims the size once the box can be measured');
+
   await page.getByRole('tab', { name: 'Usage' }).click();
   await pty.until(splitGrid, 'another tab of agent view restores the split');
   await page.getByRole('tab', { name: /Tasks/ }).click();
@@ -340,30 +411,37 @@ try {
   const other = await connect(reviewer, 'cols=100&rows=30');
   other.send(JSON.stringify({ type: 'claim' }));
   await pty.until('100x30', 'another viewer claims');
-  before = pty.history.length;
-  await page.setViewportSize({ width: 1600, height: 900 });
+  const beforeOther = pty.history.length;
+  await setPreviewMaxHeight('150px');
   await page.waitForTimeout(700);
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await setPreviewMaxHeight('');
   await page.waitForTimeout(700);
   // The preview scales the other viewer's grid into its box.
-  await waitForAsync(page, (pane) => {
-    const box = document.querySelector<HTMLElement>(`[data-task-preview="${pane}"]`)!;
-    const scaler = box.querySelector('.btm-wterm')!.parentElement!.getBoundingClientRect();
-    const outer = box.getBoundingClientRect();
-    return scaler.width <= outer.width + 1 && scaler.height <= outer.height + 1;
-  }, reviewer);
-  assert.equal(await previewSockets(true), 1);
-  while ((await previewSockets()) === 0) await page.waitForTimeout(50);
+  await waitForAsync(
+    page,
+    (pane) => {
+      const box = document.querySelector<HTMLElement>(`[data-task-preview="${pane}"]`)!;
+      const scaler = box.querySelector('.btm-wterm')!.parentElement!.getBoundingClientRect();
+      const outer = box.getBoundingClientRect();
+      return scaler.width <= outer.width + 1 && scaler.height <= outer.height + 1;
+    },
+    reviewer,
+  );
+  await until(
+    async () => (await previewSockets({ close: true, owner: false })) === 1,
+    'the preview never yielded the size',
+  );
+  await until(async () => (await previewSockets()) === 1, 'the preview did not reconnect');
   await previewShown(page, reviewer);
   await page.waitForTimeout(700);
-  assert.deepEqual(pty.history.slice(before), [], "the preview doesn't take the size back");
+  assert.deepEqual(pty.history.slice(beforeOther), [], "the preview doesn't take the size back");
   other.close();
   await pty.until(splitGrid, 'the split gets the size, as the preview owned none');
   await setOpen(page, false);
   await detail.waitFor({ state: 'hidden' });
 
   // A preview opened without focus stays passive.
-  before = pty.history.length;
+  const beforeUnfocused = pty.history.length;
   await page.evaluate(() => {
     document.hasFocus = () => false;
   });
@@ -373,13 +451,12 @@ try {
   await page.evaluate(() => {
     delete (document as any).hasFocus;
   });
-  await page.setViewportSize({ width: 1600, height: 900 });
+  await setPreviewMaxHeight('150px');
   await page.waitForTimeout(700);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  // The split itself follows the window, so compare with it once settled.
+  await setPreviewMaxHeight('');
   assert.equal(await restored('a preview without focus leaves the split its size'), splitGrid);
-  const passive = pty.history.slice(before);
-  assert(!passive.includes(boxGrid) && !passive.includes(wideGrid), `an unfocused preview claimed: ${passive}`);
+  const passive = pty.history.slice(beforeUnfocused);
+  assert.deepEqual(passive, [], 'an unfocused preview never changes the size');
   await setOpen(page, false);
   await detail.waitFor({ state: 'hidden' });
   pty.ws.close();
