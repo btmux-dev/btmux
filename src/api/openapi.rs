@@ -17,7 +17,9 @@ use utoipa::openapi::{RefOr, Response};
 use utoipa::{Modify, OpenApi};
 
 use super::{pane_io, panes, sessions, windows, worktrees};
-use crate::{agent_limits, events, health, pane_exit, popup, server, system_info, telemetry};
+use crate::{
+    agent_limits, events, health, pane_exit, popup, server, system_info, tasks, telemetry,
+};
 
 #[derive(OpenApi)]
 #[openapi(
@@ -39,6 +41,7 @@ use crate::{agent_limits, events, health, pane_exit, popup, server, system_info,
         (name = "Session panes", description = "Panes in a session's active window."),
         (name = "Pane I/O", description = "Type into panes and read their screens."),
         (name = "Agents", description = "Coding agents running in panes."),
+        (name = "Tasks", description = "Changes agents carry out from a description to a pull request."),
         (name = "Worktrees", description = "Git worktrees, each with its own window."),
         (name = "Popups", description = "Programs in a popup over a pane."),
         (name = "Events", description = "Changes to sessions, windows, panes, and agents, as they happen."),
@@ -88,6 +91,11 @@ use crate::{agent_limits, events, health, pane_exit, popup, server, system_info,
         server::api_pane_agent_status_clear,
         telemetry::snapshot,
         agent_limits::limits,
+        tasks::api::list_tasks,
+        tasks::api::create_task,
+        tasks::api::get_task,
+        tasks::api::wait_for_task,
+        tasks::api::task_action,
         worktrees::api_create_worktree,
         worktrees::api_remove_worktree,
         popup::api_popup,
@@ -258,7 +266,7 @@ const UNDOCUMENTED: &[&str] = &[
     "/api/vscode/license",
     "/api/wallpaper/check",
     "/api/widgets/{id}",
-    // `btmux task`, in a task's panes.
+    // `btmux task report` and `run-agent`, in a task's panes.
     "/api/panes/{pane_id}/task-agent",
     "/api/panes/{pane_id}/task-report",
     // `btmux pick`, `confirm`, and `input`, and sandboxed shells.
@@ -1031,6 +1039,62 @@ mod tests {
         check
             .expect(S::OK, M::DELETE, "/api/sessions", "/api/sessions", None)
             .await;
+
+        let task = json!({
+            "title": "Fix it",
+            "repo": std::env::temp_dir().join("nonexistent"),
+            "implementer": {"cli": "claude"},
+            "stages": [{"reviewer": {"cli": "codex"}}, {}],
+        });
+        let (tasks, one) = ("/api/tasks", "/api/tasks/{task_id}");
+        let (wait, action) = ("/api/tasks/{task_id}/wait", "/api/tasks/{task_id}/action");
+        assert!(check.accepts(&M::POST, tasks, &task));
+        let created = check
+            .expect(S::OK, M::POST, tasks, tasks, Some(task.clone()))
+            .await;
+        assert_eq!(created["state"], "running");
+        let mut untitled = task;
+        untitled["title"] = json!(" ");
+        let calls = [
+            (S::BAD_REQUEST, M::POST, tasks, tasks, Some(untitled)),
+            (S::OK, M::GET, tasks, tasks, None),
+            (S::OK, M::GET, one, "/api/tasks/1", None),
+            (S::NOT_FOUND, M::GET, one, "/api/tasks/2", None),
+            (S::BAD_REQUEST, M::GET, one, "/api/tasks/x", None),
+            (S::OK, M::GET, wait, "/api/tasks/1/wait?timeout_ms=0", None),
+            (
+                S::BAD_REQUEST,
+                M::GET,
+                wait,
+                "/api/tasks/1/wait?states=nope",
+                None,
+            ),
+            (S::NOT_FOUND, M::GET, wait, "/api/tasks/2/wait", None),
+            (
+                S::CONFLICT,
+                M::POST,
+                action,
+                "/api/tasks/1/action",
+                Some(json!({"type": "delete"})),
+            ),
+            (
+                S::NO_CONTENT,
+                M::POST,
+                action,
+                "/api/tasks/1/action",
+                Some(json!({"type": "cancel"})),
+            ),
+            (
+                S::NOT_FOUND,
+                M::POST,
+                action,
+                "/api/tasks/2/action",
+                Some(json!({"type": "cancel"})),
+            ),
+        ];
+        for (status, method, template, uri, body) in calls {
+            check.expect(status, method, template, uri, body).await;
+        }
 
         check
             .expect(

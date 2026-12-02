@@ -1,6 +1,6 @@
 ---
 name: btmux
-description: Control btmux, a browser-based tmux, from the shell. Use when running inside btmux ($BTMUX_PANE_ID is set) or when asked to work with btmux sessions, windows, or panes, for example to run a dev server or tests in a separate pane, read another pane's output, notify the user, or start and coordinate other coding agents.
+description: Control btmux, a browser-based tmux, from the shell. Use when running inside btmux ($BTMUX_PANE_ID is set) or when asked to work with btmux sessions, windows, or panes, for example to run a dev server or tests in a separate pane, read another pane's output, notify the user, start and coordinate other coding agents, or create and follow btmux tasks.
 ---
 
 # btmux
@@ -181,6 +181,68 @@ It refuses while the agent is `blocked` (read the pane and answer with
 To start an agent, launch it in a new pane with `send-keys`, then `btmux wait`
 for it before prompting. To stop one, kill its pane.
 
+## Tasks
+
+A task hands a whole change to other agents. btmux runs it: an implementer
+works in a new worktree and window, review stages check it one at a time, and
+it ends in a pull request. Create one when the user asks for a task, or wants
+work done on its own while you do something else; otherwise do the work
+yourself.
+
+```sh
+id=$(btmux task create 'Fix the login timeout' --repo "$PWD" --review codex <<'EOF'
+Sessions expire after 5 minutes instead of 30. Find out why, fix it, and add a
+regression test.
+EOF
+)
+btmux task create 'Bump dependencies' 'Update and run the tests.' \
+  --implementer claude,model=sonnet,effort=high \
+  --review codex,fixer=implementer --review self --auto-merge
+```
+
+The agents see only the title and description, so put everything they need in
+it. `--repo` is the current directory by default, or a URL to clone, and
+`--base` the branch to start from, else the remote's default branch: commits
+that aren't on it are not in the task's worktree. Agents are `claude`, `codex`,
+and `agy`. Without `--review` nothing reviews the work; `self` has the
+implementer review its own. Reviewers fix what they find unless
+`fixer=implementer`. Use `--auto-merge` only if the user asked for it.
+
+```sh
+btmux task list                     # every task, as JSON
+btmux task show "$id"               # one, with its steps and their reports
+btmux task wait "$id" --timeout 3600
+```
+
+`state` is `running`, `attention` (it waits for the user; `attention` says why
+and in which pane), `ready` (done; waiting for a merge or cleanup), or
+`finished` (merged and cleaned up, or canceled). `wait` returns on the last
+three (or a `--state`) and exits 2 on timeout. Tasks take a while: wait in the
+background, or look now and then.
+
+On `attention`, tell the user, with what the agent asked: read the pane with
+`capture-pane`. Answer for them, with `btmux prompt` or `send-keys`, only if
+they told you what to say. Once it's resolved, the task goes on by itself;
+after an `error`, run `retry`.
+
+```sh
+btmux task retry "$id"              # after an error was fixed
+btmux task nudge "$id"              # remind the agent to report
+btmux task restart-step "$id"       # the current step, with a new agent
+btmux task mark-done "$id"          # end the step without a report
+btmux task fix-checks "$id"         # have the implementer fix failed checks
+btmux task cancel "$id"             # stops the agents, keeps the worktree
+btmux task merge "$id"              # asks GitHub to merge; wait for finished
+btmux task clean-up "$id"           # removes the worktree and its changes
+btmux task delete "$id"             # drops a finished task from the list
+```
+
+Cancel, merge, clean up, delete, and mark done only when the user asked.
+
+If you work on a task yourself (your first prompt says so), you can't create
+tasks: do the work in yours, or suggest others in your report. Don't get around
+that through another pane.
+
 ## Notifying the user
 
 ```sh
@@ -195,7 +257,7 @@ The same server offers an MCP server at `$BTMUX_API_URL/mcp` and a REST API
 described by `$BTMUX_API_URL/api/openapi.json`, both taking
 `Authorization: Bearer $BTMUX_AUTH_TOKEN`. Prefer the CLI from a shell; use
 MCP tools (`list_sessions`, `send_keys`, `read_pane_output`, `run_command`,
-`wait_for_agent`, `send_prompt`, ...) when they are already connected.
+`wait_for_agent`, `send_prompt`, `create_task`, ...) when they are already connected.
 
 ## Etiquette
 

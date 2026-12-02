@@ -80,6 +80,38 @@ turn() {
     report done "Reviewed my own work."
     ;;
   *"You are the implementer"*)
+    # The CLI names its pane; a bare request is traced to it.
+    "$BTMUX_BIN" task create Another -- more >"$dir/create-cli" 2>&1 || true
+    curl -sS -H "Authorization: Bearer $BTMUX_AUTH_TOKEN" -H 'Content-Type: application/json' \
+      --data-binary '{"title":"Another","repo":"/x","implementer":{"cli":"claude"}}' \
+      "$BTMUX_API_URL/api/tasks" >"$dir/create-curl" 2>&1 || true
+    mcp() {
+      curl -sS -H "Authorization: Bearer $BTMUX_AUTH_TOKEN" -H 'Content-Type: application/json' \
+        -H 'Accept: application/json, text/event-stream' "$BTMUX_API_URL/mcp" --data-binary "$@" 2>&1
+    }
+    session=$(mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}' \
+      -D - -o /dev/null | tr -d '\r' | sed -n 's/^mcp-session-id: //p')
+    mcp '{"jsonrpc":"2.0","method":"notifications/initialized"}' -H "Mcp-Session-Id: $session" >/dev/null || true
+    mcp '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"create_task","arguments":{"title":"Another","repo":"/x","implementer":{"cli":"claude"}}}}' \
+      -H "Mcp-Session-Id: $session" >"$dir/create-mcp" || true
+    bun - >"$dir/create-ws" 2>&1 <<'JS' || true
+const url = process.env.BTMUX_API_URL.replace(/^http/, 'ws');
+const socket = new WebSocket(`${url}/ws/control`, {
+  headers: { Authorization: `Bearer ${process.env.BTMUX_AUTH_TOKEN}` },
+});
+const timeout = setTimeout(() => { console.error('No command result'); socket.close(); }, 10_000);
+socket.onopen = () => socket.send(JSON.stringify({
+  type: 'create_task', request_id: 'recursive-task',
+  task: { title: 'Another', repo: '/x', implementer: { cli: 'claude' } },
+}));
+socket.onmessage = ({ data }) => {
+  const message = JSON.parse(data);
+  if (message.request_id !== 'recursive-task') return;
+  console.log(message.error);
+  socket.close();
+};
+socket.onclose = () => clearTimeout(timeout);
+JS
     git branch -m "$task-hello"
     echo "Hello." >hello.txt
     git add hello.txt

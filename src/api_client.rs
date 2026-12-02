@@ -41,6 +41,13 @@ pub async fn request_with_status(
         .map_err(|e| e.to_string())?
         .request(method, format!("{url}{path}"))
         .bearer_auth(token);
+    // Which pane asks, as task creation checks.
+    if let Some(pane) = std::env::var("BTMUX_PANE_ID")
+        .ok()
+        .and_then(|pane| pane.parse::<uuid::Uuid>().ok())
+    {
+        request = request.header(crate::tasks::control::PANE_HEADER, pane.to_string());
+    }
     if let Some(body) = body {
         request = request
             .header(reqwest::header::CONTENT_TYPE, "application/json")

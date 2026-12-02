@@ -3208,6 +3208,403 @@
         }
       }
     },
+    "/api/tasks": {
+      "get": {
+        "tags": [
+          "Tasks"
+        ],
+        "summary": "List tasks",
+        "operationId": "list-tasks",
+        "responses": {
+          "200": {
+            "description": "Every task, oldest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TaskSummary"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong access token",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Tasks"
+        ],
+        "summary": "Create a task",
+        "description": "Queues a task for agents to carry out. Refused from the panes of an unfinished task, so a task's agents can't create more.",
+        "operationId": "create-a-task",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskSpec"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The new task",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid task; or a malformed JSON body",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong access token",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+          },
+          "409": {
+            "description": "The caller is in a task's pane",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "A body over the size limit",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "No `Content-Type: application/json`",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A body that doesn't match its schema",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/tasks/{task_id}": {
+      "get": {
+        "tags": [
+          "Tasks"
+        ],
+        "summary": "Get a task",
+        "description": "A task with its description, steps, and their reports.",
+        "operationId": "get-a-task",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "description": "Task number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The task",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Task"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A malformed ID",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong access token",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+          },
+          "404": {
+            "description": "No such task",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/tasks/{task_id}/wait": {
+      "get": {
+        "tags": [
+          "Tasks"
+        ],
+        "summary": "Wait for a task",
+        "description": "Waits until the task needs the user, is ready, or is finished.",
+        "operationId": "wait-for-a-task",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "description": "Task number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "states",
+            "in": "query",
+            "description": "Comma-separated task states; default `attention,ready,finished`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "timeout_ms",
+            "in": "query",
+            "description": "Milliseconds: 10 minutes by default, at most an hour.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The task once it reaches a state, or the wait times out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskWait"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An unknown state, or no states; or a malformed ID or query parameter",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong access token",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+          },
+          "404": {
+            "description": "No such task, or it was deleted meanwhile",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/tasks/{task_id}/action": {
+      "post": {
+        "tags": [
+          "Tasks"
+        ],
+        "summary": "Act on a task",
+        "description": "Cancels, retries, or merges a task, or does anything else its buttons in the app do.",
+        "operationId": "act-on-a-task",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "description": "Task number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskAction"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Done; a merge may only be queued"
+          },
+          "400": {
+            "description": "A malformed ID or JSON body",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong access token",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+          },
+          "404": {
+            "description": "No such task",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The task's state doesn't allow it now, or Git or GitHub failed",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "A body over the size limit",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "No `Content-Type: application/json`",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A body that doesn't match its schema",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/panes/{pane_id}/worktree": {
       "post": {
         "tags": [
@@ -4216,6 +4613,14 @@
           }
         }
       },
+      "AgentCli": {
+        "type": "string",
+        "enum": [
+          "claude",
+          "codex",
+          "agy"
+        ]
+      },
       "AgentLimit": {
         "type": "object",
         "required": [
@@ -4313,6 +4718,30 @@
           },
           "status": {
             "$ref": "#/components/schemas/AgentStatus"
+          }
+        }
+      },
+      "AgentSpec": {
+        "type": "object",
+        "description": "Which agent CLI runs a step, with which model and effort (each `None`\nfor the CLI's default).",
+        "required": [
+          "cli"
+        ],
+        "properties": {
+          "cli": {
+            "$ref": "#/components/schemas/AgentCli"
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "effort": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -4489,6 +4918,59 @@
           },
           "args": {}
         }
+      },
+      "Attention": {
+        "type": "object",
+        "description": "Why a task waits for the user.",
+        "required": [
+          "reason",
+          "since"
+        ],
+        "properties": {
+          "reason": {
+            "$ref": "#/components/schemas/AttentionReason"
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pane_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The pane to go to."
+          },
+          "since": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "AttentionReason": {
+        "type": "string",
+        "enum": [
+          "question",
+          "blocked",
+          "agent_exited",
+          "pane_closed",
+          "error",
+          "checks_failed",
+          "github_unreachable",
+          "pr_closed"
+        ]
+      },
+      "ChecksStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "success",
+          "failure"
+        ]
       },
       "CpuInfo": {
         "type": "object",
@@ -4713,6 +5195,39 @@
           },
           "branch": {
             "type": "string"
+          }
+        }
+      },
+      "CurrentStep": {
+        "type": "object",
+        "required": [
+          "number",
+          "kind"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer",
+            "description": "From 1.",
+            "minimum": 0
+          },
+          "kind": {
+            "$ref": "#/components/schemas/StepKind"
+          },
+          "stage": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The review stage, from 0, for reviews and fixes.",
+            "minimum": 0
+          },
+          "pane_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Where its agent runs."
           }
         }
       },
@@ -5527,12 +6042,38 @@
           }
         ]
       },
+      "FailedCheck": {
+        "type": "object",
+        "description": "A check that failed, as `gh` names it.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "FileBrowserMode": {
         "type": "string",
         "enum": [
           "files",
           "git",
           "process"
+        ]
+      },
+      "Fixer": {
+        "type": "string",
+        "description": "Who fixes what a review stage finds.",
+        "enum": [
+          "reviewer",
+          "implementer"
         ]
       },
       "GuestShell": {
@@ -5787,6 +6328,13 @@
             "description": "The listening process's name."
           }
         }
+      },
+      "MergeMode": {
+        "type": "string",
+        "enum": [
+          "manual",
+          "auto"
+        ]
       },
       "ModelTelemetry": {
         "type": "object",
@@ -6494,6 +7042,17 @@
           }
         }
       },
+      "Phase": {
+        "type": "string",
+        "enum": [
+          "setup",
+          "running",
+          "ready",
+          "merged",
+          "done",
+          "canceled"
+        ]
+      },
       "PopupCommand": {
         "oneOf": [
           {
@@ -6613,6 +7172,15 @@
           }
         }
       },
+      "PrStatus": {
+        "type": "string",
+        "enum": [
+          "draft",
+          "open",
+          "merged",
+          "closed"
+        ]
+      },
       "PromptOutcome": {
         "type": "object",
         "required": [
@@ -6665,6 +7233,14 @@
           }
         ],
         "description": "With `wait`, the turn's outcome; without, `{\"submitted\": true}`."
+      },
+      "Questions": {
+        "type": "string",
+        "description": "What agents do with questions.",
+        "enum": [
+          "ask",
+          "decide"
+        ]
       },
       "Removed": {
         "type": "object",
@@ -6737,6 +7313,58 @@
         "properties": {
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "Report": {
+        "type": "object",
+        "required": [
+          "kind",
+          "summary"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ReportKind"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "findings": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "by_user": {
+            "type": "boolean",
+            "description": "Marked done by the user rather than reported by the agent."
+          }
+        }
+      },
+      "ReportKind": {
+        "type": "string",
+        "enum": [
+          "done",
+          "findings"
+        ]
+      },
+      "ReviewStage": {
+        "type": "object",
+        "properties": {
+          "reviewer": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentSpec",
+                "description": "`None` has the implementer review its own work, in its session."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fixer": {
+            "$ref": "#/components/schemas/Fixer",
+            "description": "Always the implementer when it reviews."
           }
         }
       },
@@ -7053,6 +7681,99 @@
           }
         }
       },
+      "Step": {
+        "type": "object",
+        "required": [
+          "kind",
+          "agent",
+          "launched",
+          "started_at"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/StepKind"
+          },
+          "stage": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The review stage, for reviews and fixes.",
+            "minimum": 0
+          },
+          "agent": {
+            "$ref": "#/components/schemas/AgentSpec"
+          },
+          "pane_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "launched": {
+            "type": "boolean",
+            "description": "The agent was started (or, for a fix, prompted)."
+          },
+          "started_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds.",
+            "minimum": 0
+          },
+          "ended_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "report": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Report"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reported_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "head": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The commit the step ended on."
+          },
+          "restarted": {
+            "type": "boolean",
+            "description": "An earlier agent started the step and was stopped."
+          },
+          "reminded": {
+            "type": "boolean",
+            "description": "btmux reminded the agent to decide and report."
+          }
+        }
+      },
+      "StepKind": {
+        "type": "string",
+        "enum": [
+          "implement",
+          "review",
+          "self_review",
+          "fix",
+          "fix_checks"
+        ]
+      },
       "SwitchWindowRequest": {
         "type": "object",
         "required": [
@@ -7235,6 +7956,565 @@
         ],
         "description": "Whether `--tailscale` serves the tailnet URL yet."
       },
+      "Task": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "body",
+          "repo",
+          "implementer",
+          "stages",
+          "merge",
+          "created_at",
+          "phase",
+          "steps",
+          "created_session",
+          "cleaned_up"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/u64"
+          },
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "repo": {
+            "type": "string",
+            "description": "As submitted; `repo_root` once resolved."
+          },
+          "repo_root": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "base": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The base branch, once resolved."
+          },
+          "base_commit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the worktree started from, which reviews diff against."
+          },
+          "implementer": {
+            "$ref": "#/components/schemas/AgentSpec"
+          },
+          "stages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReviewStage"
+            }
+          },
+          "merge": {
+            "$ref": "#/components/schemas/MergeMode"
+          },
+          "implementer_questions": {
+            "$ref": "#/components/schemas/Questions"
+          },
+          "reviewer_questions": {
+            "$ref": "#/components/schemas/Questions"
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "finished_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "phase": {
+            "$ref": "#/components/schemas/Phase"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Step"
+            }
+          },
+          "session_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "window_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "shell_pane": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The window's first pane, a shell in the worktree."
+          },
+          "implementer_pane": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The pane the implementer runs in, for fixes."
+          },
+          "worktree": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_session": {
+            "type": "boolean",
+            "description": "The session was created for this task, and goes with it if empty."
+          },
+          "pr": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TaskPr"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "merge_requested_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix seconds when GitHub accepted a merge, which may only queue it or\nturn on auto-merge; the task is merged once GitHub says so.",
+            "minimum": 0
+          },
+          "merge_armed": {
+            "type": "boolean",
+            "description": "A merge btmux asked for may have turned on GitHub's auto-merge, which\noutlasts failed checks and pushes."
+          },
+          "attention": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Attention"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cleaned_up": {
+            "type": "boolean",
+            "description": "The worktree and window were removed."
+          }
+        }
+      },
+      "TaskAction": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Stop its agents; the worktree stays until cleaned up.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "cancel"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Clear what it's waiting on and try again.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "retry"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Start the current step again with a fresh agent.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "restart_step"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "End the current step as if the agent had reported it done.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "summary": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "mark_done"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Remind the current step's agent to report.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "nudge"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Have the implementer fix the pull request's failed checks.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "fix_checks"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Merge the pull request now.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "merge"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Remove the worktree and window, and the branch unless `keep_branch`.",
+            "required": [
+              "keep_branch",
+              "type"
+            ],
+            "properties": {
+              "keep_branch": {
+                "type": "boolean"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "clean_up"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Forget a finished task.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "delete"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "What can be done to a task."
+      },
+      "TaskPr": {
+        "type": "object",
+        "required": [
+          "number",
+          "url",
+          "status"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "url": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PrStatus"
+          },
+          "checks": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ChecksStatus",
+                "description": "`None` without checks."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FailedCheck"
+            }
+          },
+          "head": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The commit the checks are for."
+          },
+          "auto_merge": {
+            "type": "boolean",
+            "description": "GitHub merges it by itself once it can."
+          }
+        }
+      },
+      "TaskSpec": {
+        "type": "object",
+        "description": "A task as submitted.",
+        "required": [
+          "title",
+          "repo",
+          "implementer"
+        ],
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string",
+            "description": "What should be accomplished; agents read it as written."
+          },
+          "repo": {
+            "type": "string",
+            "description": "A directory in a Git repository (absolute, or `~/…`), or a URL to clone."
+          },
+          "base": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The branch to start from and merge into; the remote's default when absent."
+          },
+          "implementer": {
+            "$ref": "#/components/schemas/AgentSpec"
+          },
+          "stages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReviewStage"
+            }
+          },
+          "merge": {
+            "$ref": "#/components/schemas/MergeMode"
+          },
+          "implementer_questions": {
+            "$ref": "#/components/schemas/Questions"
+          },
+          "reviewer_questions": {
+            "$ref": "#/components/schemas/Questions",
+            "description": "Unlike the implementer, reviewers decide unless told to ask."
+          }
+        }
+      },
+      "TaskState": {
+        "type": "string",
+        "description": "Where a task stands for someone waiting on it.",
+        "enum": [
+          "running",
+          "attention",
+          "ready",
+          "finished"
+        ]
+      },
+      "TaskSummary": {
+        "type": "object",
+        "description": "A task without its description and step reports.",
+        "required": [
+          "id",
+          "title",
+          "state",
+          "phase",
+          "repo",
+          "merge",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/u64"
+          },
+          "title": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/TaskState"
+          },
+          "phase": {
+            "$ref": "#/components/schemas/Phase"
+          },
+          "repo": {
+            "type": "string",
+            "description": "The repository's root once resolved, else as submitted."
+          },
+          "base": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "worktree": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "session_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "window_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "step": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CurrentStep",
+                "description": "The step underway."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "merge": {
+            "$ref": "#/components/schemas/MergeMode"
+          },
+          "pr": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TaskPr"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attention": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Attention",
+                "description": "Why it waits for the user."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds.",
+            "minimum": 0
+          },
+          "finished_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "TaskWait": {
+        "type": "object",
+        "required": [
+          "task",
+          "timed_out"
+        ],
+        "properties": {
+          "task": {
+            "$ref": "#/components/schemas/TaskSummary"
+          },
+          "timed_out": {
+            "type": "boolean"
+          }
+        }
+      },
       "UpgradeRequest": {
         "type": "object",
         "required": [
@@ -7359,6 +8639,11 @@
             "format": "uuid"
           }
         }
+      },
+      "u64": {
+        "type": "integer",
+        "format": "int64",
+        "minimum": 0
       }
     },
     "securitySchemes": {
@@ -7396,6 +8681,10 @@
     {
       "name": "Agents",
       "description": "Coding agents running in panes."
+    },
+    {
+      "name": "Tasks",
+      "description": "Changes agents carry out from a description to a pull request."
     },
     {
       "name": "Worktrees",

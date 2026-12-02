@@ -8,6 +8,13 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Added
+
+- Create, follow, and manage tasks from the shell (`btmux task create`,
+  `list`, `show`, `wait`, `cancel`, and more), the REST API, and MCP. The
+  btmux skill teaches agents how. A task's own agents can't create tasks.
+  [PR 232](https://github.com/btmux-dev/btmux/pull/232)
+
 ## [0.0.230] - 2026-12-02
 
 ### Added

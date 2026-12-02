@@ -937,15 +937,23 @@ export type MergeMode = "manual" | "auto";
 export type Questions = "ask" | "decide";
 
 // prettier-ignore
-export type TaskSpec = { title: string, body: string,
+export type TaskSpec = { title: string,
 /**
- * A local repository's directory, or a URL to clone.
+ * What should be accomplished; agents read it as written.
+ */
+body: string,
+/**
+ * A directory in a Git repository (absolute, or `~/…`), or a URL to clone.
  */
 repo: string,
 /**
  * The branch to start from and merge into; the remote's default when absent.
  */
-base: string | null, implementer: AgentSpec, stages: Array<ReviewStage>, merge: MergeMode, implementer_questions: Questions, reviewer_questions: Questions, };
+base: string | null, implementer: AgentSpec, stages: Array<ReviewStage>, merge: MergeMode, implementer_questions: Questions,
+/**
+ * Unlike the implementer, reviewers decide unless told to ask.
+ */
+reviewer_questions: Questions, };
 
 // prettier-ignore
 export type Phase = "setup" | "running" | "ready" | "merged" | "done" | "canceled";

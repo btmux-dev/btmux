@@ -78,7 +78,7 @@ The repository has two skills for agents running in btmux:
 
 | Skill                                                                   | For                                                                              |
 | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| [`btmux`](../../../../../skills/btmux/SKILL.md)                         | Using btmux from the shell: panes, windows, other agents, the user               |
+| [`btmux`](../../../../../skills/btmux/SKILL.md)                         | Using btmux from the shell: panes, windows, other agents, tasks, the user               |
 | [`btmux-orchestrate`](../../../../../skills/btmux-orchestrate/SKILL.md) | Having your agent run other agents on tasks, each with its own PR (experimental) |
 
 `btmux skill setup` installs the `btmux` skill (see [Setup](#setup)), and

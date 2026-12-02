@@ -678,7 +678,11 @@ async fn main() {
         Duration::from_secs(2)
     };
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
-    let serve = axum::serve(listener, app).with_graceful_shutdown(async move {
+    let serve = axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(async move {
         shutdown_signal(args.desktop_parent_pid).await;
         events::shutdown();
         let _ = shutdown_tx.send(());

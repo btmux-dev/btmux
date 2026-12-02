@@ -6,6 +6,7 @@
 
 pub mod api;
 pub mod cli;
+pub mod control;
 mod git;
 mod prompts;
 mod runner;
@@ -15,7 +16,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
-use tokio::sync::{broadcast, Notify};
+use tokio::sync::{broadcast, watch, Notify};
 use uuid::Uuid;
 
 use crate::AppState;
@@ -31,9 +32,11 @@ const MAX_BODY: usize = 64 * 1024;
 pub(crate) const MAX_REPORT: usize = 64 * 1024;
 const MAX_STAGES: usize = 8;
 
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(
+    Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, clap::ValueEnum, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 pub enum AgentCli {
     Claude,
     Codex,
@@ -52,8 +55,8 @@ impl AgentCli {
 
 /// Which agent CLI runs a step, with which model and effort (each `None`
 /// for the CLI's default).
-#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
-#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, schemars::JsonSchema)]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 pub struct AgentSpec {
     pub cli: AgentCli,
     #[serde(default)]
@@ -63,28 +66,43 @@ pub struct AgentSpec {
 }
 
 /// Who fixes what a review stage finds.
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(
+    Serialize,
+    Deserialize,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Debug,
+    Default,
+    clap::ValueEnum,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 pub enum Fixer {
     /// The reviewer fixes its own findings.
+    #[default]
     Reviewer,
     /// The reviewer reports findings; the implementer fixes them.
     Implementer,
 }
 
-#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
-#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, schemars::JsonSchema)]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 pub struct ReviewStage {
     /// `None` has the implementer review its own work, in its session.
     pub reviewer: Option<AgentSpec>,
     /// Always the implementer when it reviews.
+    #[serde(default)]
     pub fixer: Fixer,
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(
+    Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 pub enum MergeMode {
     /// The user merges the pull request.
     #[default]
@@ -94,9 +112,20 @@ pub enum MergeMode {
 }
 
 /// What agents do with questions.
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(
+    Serialize,
+    Deserialize,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Debug,
+    Default,
+    clap::ValueEnum,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 pub enum Questions {
     /// Ask the user.
     #[default]
@@ -106,13 +135,21 @@ pub enum Questions {
     Decide,
 }
 
-/// A task as the user submits it.
-#[derive(Deserialize, Clone, Debug)]
-#[cfg_attr(test, derive(ts_rs::TS))]
+impl Questions {
+    fn decide() -> Self {
+        Self::Decide
+    }
+}
+
+/// A task as submitted.
+#[derive(Deserialize, Clone, Debug, schemars::JsonSchema)]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 pub struct TaskSpec {
     pub title: String,
+    /// What should be accomplished; agents read it as written.
+    #[serde(default)]
     pub body: String,
-    /// A local repository's directory, or a URL to clone.
+    /// A directory in a Git repository (absolute, or `~/…`), or a URL to clone.
     pub repo: String,
     /// The branch to start from and merge into; the remote's default when absent.
     #[serde(default)]
@@ -124,13 +161,14 @@ pub struct TaskSpec {
     pub merge: MergeMode,
     #[serde(default)]
     pub implementer_questions: Questions,
-    #[serde(default)]
+    /// Unlike the implementer, reviewers decide unless told to ask.
+    #[serde(default = "Questions::decide")]
     pub reviewer_questions: Questions,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 pub enum Phase {
     /// Creating the worktree and window.
     Setup,
@@ -152,7 +190,7 @@ impl Phase {
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 pub enum StepKind {
     Implement,
     Review,
@@ -178,7 +216,7 @@ impl StepKind {
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 pub enum ReportKind {
     Done,
     /// Findings for the implementer to fix.
@@ -186,7 +224,7 @@ pub enum ReportKind {
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
-#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 pub struct Report {
     pub kind: ReportKind,
     pub summary: String,
@@ -197,7 +235,7 @@ pub struct Report {
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
-#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 pub struct Step {
     pub kind: StepKind,
     /// The review stage, for reviews and fixes.
@@ -246,7 +284,7 @@ impl Step {
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 pub enum AttentionReason {
     /// The agent stopped without reporting, so it is likely asking something.
     Question,
@@ -274,7 +312,7 @@ impl AttentionReason {
 
 /// Why a task waits for the user.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
-#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 pub struct Attention {
     pub reason: AttentionReason,
     pub message: Option<String>,
@@ -286,7 +324,7 @@ pub struct Attention {
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 pub enum PrStatus {
     Draft,
     Open,
@@ -296,7 +334,7 @@ pub enum PrStatus {
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 pub enum ChecksStatus {
     Pending,
     Success,
@@ -305,14 +343,14 @@ pub enum ChecksStatus {
 
 /// A check that failed, as `gh` names it.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
-#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 pub struct FailedCheck {
     pub name: String,
     pub url: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
-#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 pub struct TaskPr {
     pub number: u32,
     pub url: String,
@@ -330,7 +368,7 @@ pub struct TaskPr {
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
-#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 pub struct Task {
     #[cfg_attr(test, ts(type = "number"))]
     pub id: TaskId,
@@ -418,10 +456,10 @@ impl Task {
     }
 }
 
-/// What the user can do to a task.
-#[derive(Deserialize, Clone, Debug)]
+/// What can be done to a task.
+#[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(tag = "type", rename_all = "snake_case")]
-#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 pub enum TaskAction {
     /// Stop its agents; the worktree stays until cleaned up.
     Cancel,
@@ -463,6 +501,8 @@ pub struct Tasks {
     inner: Mutex<Inner>,
     events: broadcast::Sender<String>,
     wake: Arc<Notify>,
+    /// Sent on every change.
+    changes: watch::Sender<()>,
 }
 
 impl Tasks {
@@ -471,6 +511,7 @@ impl Tasks {
             inner: Mutex::default(),
             events,
             wake: Arc::default(),
+            changes: watch::Sender::default(),
         }
     }
 
@@ -567,7 +608,12 @@ impl Tasks {
             .unwrap()
     }
 
+    pub fn changes(&self) -> watch::Receiver<()> {
+        self.changes.subscribe()
+    }
+
     fn publish(&self) {
+        self.changes.send_replace(());
         let _ = self.events.send(self.message());
     }
 
@@ -643,6 +689,9 @@ pub fn create(
     }
     if repo.starts_with('-') {
         return Err(format!("Invalid repository: {repo:?}"));
+    }
+    if !git::is_url(&repo) && !crate::config::expand_home(&repo).is_absolute() {
+        return Err(format!("{repo:?} is neither an absolute path nor a URL"));
     }
     let base = spec
         .base
@@ -729,6 +778,14 @@ const MERGING: &str = "btmux is asking GitHub to merge the pull request; try aga
 
 /// Runs a user action on a task.
 pub async fn act(state: &AppState, id: TaskId, action: TaskAction) -> Result<(), String> {
+    // A disconnected client must not interrupt a task mutation halfway through.
+    let state = state.clone();
+    tokio::spawn(async move { act_inner(&state, id, action).await })
+        .await
+        .map_err(|error| format!("Task action failed: {error}"))?
+}
+
+async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(), String> {
     let task = state
         .read()
         .await
@@ -737,32 +794,32 @@ pub async fn act(state: &AppState, id: TaskId, action: TaskAction) -> Result<(),
         .ok_or_else(|| format!("No task #{id}"))?;
     match action {
         TaskAction::Cancel => {
-            // Against the current task, so no merge starts after it.
-            let canceled = state.read().await.tasks.update(id, |task| {
-                if task.phase.finished() {
-                    return Err("The task already ended".to_string());
-                }
-                if task.merge_in_flight {
-                    return Err(MERGING.into());
-                }
-                task.phase = Phase::Canceled;
-                task.attention = None;
-                task.finished_at = Some(now());
-                task.merge_requested_at = None;
-                Ok(task.pr.clone().filter(|_| task.merge_armed))
-            });
-            let requested = canceled.ok_or_else(|| format!("No task #{id}"))??;
-            // With any pane launched since the action was asked for.
-            let task = state.read().await.tasks.get(id).unwrap_or(task);
-            {
+            let (task, requested) = {
                 let mut mgr = state.write().await;
+                // Stop the current agents before a waiter can observe cancellation.
+                let canceled = mgr.tasks.update(id, |task| {
+                    if task.phase.finished() {
+                        return Err("The task already ended".to_string());
+                    }
+                    if task.merge_in_flight {
+                        return Err(MERGING.into());
+                    }
+                    task.phase = Phase::Canceled;
+                    task.attention = None;
+                    task.finished_at = Some(now());
+                    task.merge_requested_at = None;
+                    Ok(task.clone())
+                });
+                let task = canceled.ok_or_else(|| format!("No task #{id}"))??;
                 for pane in task.agent_panes() {
                     if Some(pane) != task.shell_pane && mgr.find_pane(pane).is_some() {
                         let _ = mgr.kill_pane_by_id(pane);
                     }
                 }
                 crate::ws::control::broadcast_state(&mgr);
-            }
+                let requested = task.pr.clone().filter(|_| task.merge_armed);
+                (task, requested)
+            };
             // Auto-merge that btmux turned on; a merge queue keeps its entry.
             if let Some(pr) = requested {
                 let shell = state.read().await.shell().to_owned();
@@ -1037,7 +1094,10 @@ mod tests {
         TaskSpec {
             title: " Fix it ".into(),
             body: "Details".into(),
-            repo: "/tmp/repo".into(),
+            repo: std::env::temp_dir()
+                .join("repo")
+                .to_string_lossy()
+                .into_owned(),
             base: Some(" ".into()),
             implementer: agent(),
             stages: vec![ReviewStage {
@@ -1229,6 +1289,8 @@ mod tests {
         bad.implementer.model = Some("--dangerously-skip-permissions".into());
         assert!(create(&mgr, bad).is_err());
         let mut bad = spec();
+        bad.repo = "repo".into();
+        assert!(create(&mgr, bad.clone()).is_err());
         bad.repo = "--upload-pack=x".into();
         assert!(create(&mgr, bad).is_err());
         let mut bad = spec();

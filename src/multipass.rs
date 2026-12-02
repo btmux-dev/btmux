@@ -1779,6 +1779,7 @@ async fn listen(address: IpAddr) -> Result<String, String> {
     bound.insert(address);
     tracing::info!("listening for Multipass guests on {authority}");
     tokio::spawn(async move {
+        let app = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
         if let Err(error) = axum::serve(listener, app).await {
             tracing::warn!("guest listener on {authority} stopped: {error}");
         }

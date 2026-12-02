@@ -58,7 +58,10 @@ pub async fn main_worktree(dir: &Path) -> Result<PathBuf, String> {
 
 /// Whether `repo` names a repository to clone rather than a directory.
 pub fn is_url(repo: &str) -> bool {
-    repo.contains("://") || (repo.contains('@') && repo.contains(':') && !repo.starts_with('/'))
+    !Path::new(repo).has_root()
+        && repo.split_once(':').is_some_and(|(host, path)| {
+            !host.contains(['/', '\\']) && (path.starts_with("//") || host.contains('@'))
+        })
 }
 
 /// The directory name a clone of `url` gets.
@@ -530,6 +533,8 @@ mod tests {
         assert!(is_url("git@github.com:a/b.git"));
         assert!(!is_url("/home/me/b"));
         assert!(!is_url("~/src/b"));
+        assert!(!is_url("./me@work:repo"));
+        assert!(!is_url(r"C:\Users\me@example.com\repo"));
         assert_eq!(clone_name("git@github.com:a/b.git").as_deref(), Some("b"));
         assert_eq!(clone_name("https://github.com/a/b/").as_deref(), Some("b"));
         assert_eq!(clone_name("https://x/-rf"), None);

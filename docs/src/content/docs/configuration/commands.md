@@ -669,14 +669,237 @@ Options:
 
 ### `btmux task`
 
-Report the end of a task step from an agent in a task's pane
+Create and manage tasks, which agents carry out from a description to a pull request; agents in a task's panes also report with it
 
 ```text
 Usage: btmux task <COMMAND>
 
 Commands:
-  report  End this pane's task step: `done` with a summary, or (for a reviewer whose findings the implementer fixes) `findings`. Text is read from stdin when not given
-  help    Print this message or the help of the given subcommand(s)
+  create        Create a task and print its number. Refused in the panes of an unfinished task
+  list          Print every task as JSON, without descriptions and reports
+  show          Print a task as JSON, with its description, steps, and reports
+  wait          Wait until a task needs the user, is ready, or is finished (or a `--state`), then print it as JSON. Exits 2 on timeout
+  cancel        Stop a task's agents, keeping its worktree, branch, and pull request
+  retry         Try again after an error
+  restart-step  Start the current step again with a new agent
+  mark-done     End the current step without its agent's report
+  nudge         Remind the current step's agent to report
+  fix-checks    Have the implementer fix the pull request's failed checks
+  merge         Ask GitHub to merge the pull request
+  clean-up      Remove the worktree, discarding changes in it, and its window
+  delete        Remove a finished task from the list
+  report        End this pane's task step: `done` with a summary, or (for a reviewer whose findings the implementer fixes) `findings`. Text is read from stdin when not given
+  help          Print this message or the help of the given subcommand(s)
+```
+
+#### `btmux task create`
+
+Create a task and print its number. Refused in the panes of an unfinished task
+
+```text
+Usage: btmux task create [OPTIONS] <TITLE> [BODY]
+
+Arguments:
+  <TITLE>
+          A short name
+
+  [BODY]
+          What should be accomplished; agents read it as written. Read from stdin if `-`, or if omitted and stdin isn't a terminal
+
+Options:
+      --repo <REPO>
+          A directory in a Git repository, or a URL to clone
+
+          [default: .]
+
+      --base <BASE>
+          The branch to start from and merge into; by default the remote's default branch
+
+      --implementer <AGENT>
+          AGENT[,model=MODEL][,effort=EFFORT], where AGENT is claude, codex, or agy
+
+          [default: claude]
+
+      --review <AGENT>
+          A review stage: AGENT[,model=MODEL][,effort=EFFORT][,fixer=FIXER], where FIXER is reviewer (default) or implementer; or `self`, for the implementer to review its own work. Repeatable
+
+      --auto-merge
+          Merge once checks pass, rather than when the user says so
+
+      --implementer-questions <IMPLEMENTER_QUESTIONS>
+          Whether the implementer asks the user questions or decides itself
+
+          Possible values:
+          - ask:    Ask the user
+          - decide: Decide and say so in the report; a reviewer whose findings the implementer fixes passes them on as findings
+
+          [default: ask]
+
+      --reviewer-questions <REVIEWER_QUESTIONS>
+          Whether reviewers ask the user questions or decide themselves
+
+          Possible values:
+          - ask:    Ask the user
+          - decide: Decide and say so in the report; a reviewer whose findings the implementer fixes passes them on as findings
+
+          [default: decide]
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+#### `btmux task list`
+
+Print every task as JSON, without descriptions and reports
+
+```text
+Usage: btmux task list
+```
+
+#### `btmux task show`
+
+Print a task as JSON, with its description, steps, and reports
+
+```text
+Usage: btmux task show <ID>
+
+Arguments:
+  <ID>
+```
+
+#### `btmux task wait`
+
+Wait until a task needs the user, is ready, or is finished (or a `--state`), then print it as JSON. Exits 2 on timeout
+
+```text
+Usage: btmux task wait [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+
+
+Options:
+      --state <STATES>
+          Repeatable
+
+          Possible values:
+          - running:   Setting up, working, or merging; nothing to do but wait
+          - attention: Waiting for the user; its `attention` says why
+          - ready:     Every step is done; waiting for someone to merge it or clean it up
+          - finished:  Done or canceled
+
+      --timeout <TIMEOUT>
+          Seconds, at most 3600
+
+          [default: 600]
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+#### `btmux task cancel`
+
+Stop a task's agents, keeping its worktree, branch, and pull request
+
+```text
+Usage: btmux task cancel <ID>
+
+Arguments:
+  <ID>
+```
+
+#### `btmux task retry`
+
+Try again after an error
+
+```text
+Usage: btmux task retry <ID>
+
+Arguments:
+  <ID>
+```
+
+#### `btmux task restart-step`
+
+Start the current step again with a new agent
+
+```text
+Usage: btmux task restart-step <ID>
+
+Arguments:
+  <ID>
+```
+
+#### `btmux task mark-done`
+
+End the current step without its agent's report
+
+```text
+Usage: btmux task mark-done [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+
+Options:
+      --summary <SUMMARY>  Stands in for the agent's summary
+```
+
+#### `btmux task nudge`
+
+Remind the current step's agent to report
+
+```text
+Usage: btmux task nudge <ID>
+
+Arguments:
+  <ID>
+```
+
+#### `btmux task fix-checks`
+
+Have the implementer fix the pull request's failed checks
+
+```text
+Usage: btmux task fix-checks <ID>
+
+Arguments:
+  <ID>
+```
+
+#### `btmux task merge`
+
+Ask GitHub to merge the pull request
+
+```text
+Usage: btmux task merge <ID>
+
+Arguments:
+  <ID>
+```
+
+#### `btmux task clean-up`
+
+Remove the worktree, discarding changes in it, and its window
+
+```text
+Usage: btmux task clean-up [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+
+Options:
+      --delete-branch  Also delete the local branch, and the remote branch if merged
+```
+
+#### `btmux task delete`
+
+Remove a finished task from the list
+
+```text
+Usage: btmux task delete <ID>
+
+Arguments:
+  <ID>
 ```
 
 #### `btmux task report`

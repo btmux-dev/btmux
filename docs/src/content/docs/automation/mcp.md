@@ -11,6 +11,9 @@ like `GET /api/system`. `read_pane_output` returns the rendered screen and
 takes `scrollback` and `lines` like `/capture`. `send_keys` takes `text` and
 tmux-style `keys`.
 
+For [tasks](../agents/tasks.md#automation): `create_task`, `list_tasks`,
+`get_task`, `wait_for_task`, and `task_action`.
+
 For the [native editor](../features/native-editor.md): `open_in_editor` opens
 a file over a pane, optionally at a line, and starts its language servers;
 `editor_buffers` lists the open files and their unsaved changes; and

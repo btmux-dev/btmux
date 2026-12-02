@@ -1,10 +1,10 @@
-//! The routes `btmux task` uses from a task's panes: what agent to run, and
-//! its report when a step is done. Both are guest routes, so sandboxed
-//! panes can use them.
+//! The routes that manage tasks, for automation, and those `btmux task` uses
+//! from a task's panes: what agent to run, and its report when a step is done.
+//! The latter two are guest routes, so sandboxed panes can use them.
 
 use axum::{
-    extract::{Path, State},
-    http::StatusCode,
+    extract::{ConnectInfo, Path, Query, State},
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
@@ -12,12 +12,17 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{prompts, AgentCli, AgentSpec, ReportKind};
+use super::control::{self, CreateError, TaskCaller, TaskState, TaskSummary};
+use super::{prompts, AgentCli, AgentSpec, ReportKind, TaskAction, TaskId, TaskSpec};
 use crate::config::TasksConfig;
 use crate::AppState;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .route("/api/tasks", get(list_tasks).post(create_task))
+        .route("/api/tasks/{task_id}", get(get_task))
+        .route("/api/tasks/{task_id}/wait", get(wait_for_task))
+        .route("/api/tasks/{task_id}/action", post(task_action))
         .route("/api/panes/{pane_id}/task-agent", get(agent))
         .route(
             "/api/panes/{pane_id}/task-report",
@@ -25,6 +30,149 @@ pub fn routes() -> Router<AppState> {
                 2 * super::MAX_REPORT + 4096,
             )),
         )
+}
+
+fn no_task(id: TaskId) -> Response {
+    (StatusCode::NOT_FOUND, format!("No task #{id}")).into_response()
+}
+
+#[cfg_attr(test, utoipa::path(
+    get,
+    path = "/api/tasks",
+    tag = "Tasks",
+    operation_id = "list-tasks",
+    summary = "List tasks",
+    responses(
+        (status = 200, description = "Every task, oldest first", body = Vec<TaskSummary>),
+    ),
+))]
+pub(crate) async fn list_tasks(State(state): State<AppState>) -> Response {
+    let tasks = state.read().await.tasks.list();
+    Json(tasks.iter().map(TaskSummary::from).collect::<Vec<_>>()).into_response()
+}
+
+#[cfg_attr(test, utoipa::path(
+    post,
+    path = "/api/tasks",
+    tag = "Tasks",
+    operation_id = "create-a-task",
+    summary = "Create a task",
+    description = "Queues a task for agents to carry out. Refused from the panes of an unfinished task, so a task's agents can't create more.",
+    responses(
+        (status = 200, description = "The new task", body = TaskSummary),
+        (status = 400, description = "An invalid task", body = String, content_type = "text/plain"),
+        (status = 409, description = "The caller is in a task's pane", body = String, content_type = "text/plain"),
+    ),
+))]
+pub(crate) async fn create_task(
+    State(state): State<AppState>,
+    peer: Option<axum::Extension<ConnectInfo<std::net::SocketAddr>>>,
+    headers: HeaderMap,
+    Json(spec): Json<TaskSpec>,
+) -> Response {
+    let caller = TaskCaller::from_request(
+        &headers,
+        peer.map(|axum::Extension(ConnectInfo(addr))| addr),
+    );
+    match control::create(&state, caller, spec).await {
+        Ok(task) => Json(task).into_response(),
+        Err(CreateError::TaskPane(error)) => (StatusCode::CONFLICT, error).into_response(),
+        Err(CreateError::Invalid(error)) => (StatusCode::BAD_REQUEST, error).into_response(),
+    }
+}
+
+#[cfg_attr(test, utoipa::path(
+    get,
+    path = "/api/tasks/{task_id}",
+    tag = "Tasks",
+    operation_id = "get-a-task",
+    summary = "Get a task",
+    description = "A task with its description, steps, and their reports.",
+    params(
+        ("task_id" = u64, Path, description = "Task number"),
+    ),
+    responses(
+        (status = 200, description = "The task", body = super::Task),
+        (status = 404, description = "No such task", body = String, content_type = "text/plain"),
+    ),
+))]
+pub(crate) async fn get_task(State(state): State<AppState>, Path(id): Path<TaskId>) -> Response {
+    let task = state.read().await.tasks.get(id);
+    task.map_or_else(|| no_task(id), |task| Json(task).into_response())
+}
+
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(utoipa::IntoParams))]
+#[cfg_attr(test, into_params(parameter_in = Query))]
+pub(crate) struct TaskWaitQuery {
+    /// Comma-separated task states; default `attention,ready,finished`.
+    states: Option<String>,
+    /// Milliseconds: 10 minutes by default, at most an hour.
+    timeout_ms: Option<u64>,
+}
+
+#[cfg_attr(test, utoipa::path(
+    get,
+    path = "/api/tasks/{task_id}/wait",
+    tag = "Tasks",
+    operation_id = "wait-for-a-task",
+    summary = "Wait for a task",
+    description = "Waits until the task needs the user, is ready, or is finished.",
+    params(
+        ("task_id" = u64, Path, description = "Task number"),
+        TaskWaitQuery,
+    ),
+    responses(
+        (status = 200, description = "The task once it reaches a state, or the wait times out", body = super::control::TaskWait),
+        (status = 400, description = "An unknown state, or no states", body = String, content_type = "text/plain"),
+        (status = 404, description = "No such task, or it was deleted meanwhile", body = String, content_type = "text/plain"),
+    ),
+))]
+pub(crate) async fn wait_for_task(
+    State(state): State<AppState>,
+    Path(id): Path<TaskId>,
+    Query(query): Query<TaskWaitQuery>,
+) -> Response {
+    let states = match query.states.as_deref().map(TaskState::parse_list) {
+        Some(Ok(states)) => states,
+        Some(Err(error)) => return (StatusCode::BAD_REQUEST, error).into_response(),
+        None => control::SETTLED.to_vec(),
+    };
+    let timeout = crate::automation::wait_duration(query.timeout_ms);
+    match control::wait(&state, id, &states, timeout).await {
+        Some(outcome) => Json(outcome).into_response(),
+        None => no_task(id),
+    }
+}
+
+#[cfg_attr(test, utoipa::path(
+    post,
+    path = "/api/tasks/{task_id}/action",
+    tag = "Tasks",
+    operation_id = "act-on-a-task",
+    summary = "Act on a task",
+    description = "Cancels, retries, or merges a task, or does anything else its buttons in the app do.",
+    params(
+        ("task_id" = u64, Path, description = "Task number"),
+    ),
+    responses(
+        (status = 204, description = "Done; a merge may only be queued"),
+        (status = 404, description = "No such task", body = String, content_type = "text/plain"),
+        (status = 409, description = "The task's state doesn't allow it now, or Git or GitHub failed", body = String, content_type = "text/plain"),
+    ),
+))]
+pub(crate) async fn task_action(
+    State(state): State<AppState>,
+    Path(id): Path<TaskId>,
+    Json(action): Json<TaskAction>,
+) -> Response {
+    if state.read().await.tasks.get(id).is_none() {
+        return no_task(id);
+    }
+    match super::act(&state, id, action).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => (StatusCode::CONFLICT, error).into_response(),
+    }
 }
 
 /// The agent CLI a step runs, with its arguments.

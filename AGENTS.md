@@ -264,7 +264,14 @@ repo path or clone URL, implementer, review stages, merge mode) is carried out
 by agents in panes of a worktree window, in a session named after the repo.
 `Tasks` (on `SessionManager`) keeps them in `tasks.json` beside the state file
 and broadcasts `ServerMessage::Tasks` on every change; `create_task` and
-`task_action` are control commands. `runner.rs` is one loop (a 5 s tick, woken
+`task_action` are control commands. The WebSocket, REST (`tasks/api.rs`), and
+MCP use `tasks/control.rs` to create tasks. Its `TaskState` sums a task up for
+waiting. Its `refuse_agents` keeps tasks' agents from creating tasks: it
+takes the caller's pane from the CLI's `X-Btmux-Pane` header, else from the
+process at the other end of a local connection (`ConnectInfo`,
+`Snapshot::client_pane`), and refuses the panes of an unfinished task's agents,
+its window, and its worktree. If sockets can't be sampled, only the header
+counts. `runner.rs` is one loop (a 5 s tick, woken
 by agent status broadcasts and changes) that reconciles each task from its
 saved state, so restarts and upgrades need no handoff: setup (clone,
 `worktree::create_in`, branch `task-N`), then steps (implement, then per
