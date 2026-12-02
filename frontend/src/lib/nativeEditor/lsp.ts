@@ -728,17 +728,36 @@ editorConnection.onConnection((open) => {
 
 type Prompt = Extract<EditorServerMessage, { type: 'lsp_prompt' }>;
 
-/** Prompts nobody answered yet, waiting for this tab's focus or the one shown. */
+/**
+ * Prompts nobody answered yet, waiting for this tab's focus and an editor
+ * showing a file of their server, or for the one shown.
+ */
 let prompts: Prompt[] = [];
 let shown: { prompt: Prompt; close: () => void } | null = null;
+/** The servers of the file shown in the active pane's editor, if any. */
+let shownServers: readonly number[] = [];
+
+/**
+ * The active pane's editor shows a file served by `servers`, whose prompts
+ * may now show; returns the function to call once it no longer does.
+ */
+export function showPromptsFor(servers: readonly number[]): () => void {
+  shownServers = servers;
+  showPrompts();
+  return () => {
+    if (shownServers === servers) shownServers = [];
+  };
+}
 
 const samePrompt = (a: { server: number; token: number }, b: { server: number; token: number }) =>
   a.server === b.server && a.token === b.token;
 
 function showPrompts() {
   while (!shown && document.hasFocus()) {
-    const prompt = prompts.shift();
-    if (!prompt) return;
+    // Not from a terminal: a server may ask when a file it watches changes.
+    const i = prompts.findIndex((p) => shownServers.includes(p.server));
+    if (i < 0) return;
+    const [prompt] = prompts.splice(i, 1);
     const store = useStore.getState();
     if (!prompt.actions.length) {
       const level = prompt.level === 1 ? 'error' : prompt.level === 2 ? 'attention' : 'info';

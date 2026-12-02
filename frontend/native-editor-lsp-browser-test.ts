@@ -248,6 +248,22 @@ try {
   await until('the watched file', () => /watched .*new\.fake/.test(log()));
   console.log('PASS watched files');
 
+  // A server's question about a file changed outside the editor waits for
+  // the editor to be shown.
+  const editorRoot = page.locator(`[data-native-editor][data-pane-id="${paneId}"]`);
+  await editorRoot.click();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await editorRoot.waitFor({ state: 'hidden' });
+  writeFileSync(join(dir, 'ask.fake'), 'x\n');
+  await until('the watched question', () => /watched .*ask\.fake/.test(log()));
+  await page.waitForTimeout(500);
+  assert.equal(await page.getByText('Fetch the inputs?').count(), 0, 'a question over the terminal');
+  await api(`/api/panes/${paneId}/open-editor`, 'POST', { path: main, line: 1, editor: 'native' });
+  await page.getByText('Fetch', { exact: true }).click();
+  await until('the answer', () => log().includes('answer window/showMessageRequest {"title":"Fetch"}'));
+  console.log('PASS server prompts wait for the editor');
+
   // Workspace symbols open the other file in this pane.
   await page.locator(`[data-native-editor][data-pane-id="${paneId}"]`).click();
   await page.keyboard.press('ControlOrMeta+Alt+o');
@@ -827,8 +843,13 @@ try {
   assert.match((await duoRows.nth(1).textContent()) ?? '', /^W.*main\.duo:1:1second lint/);
   const severities = await problems
     .locator('li[role=option]')
-    .evaluateAll((rows) => rows.map((r) => (r.className.includes('error') ? 1 : r.className.includes('warning') ? 2 : 3)));
-  assert.deepEqual(severities, [...severities].sort((a, b) => a - b));
+    .evaluateAll((rows) =>
+      rows.map((r) => (r.className.includes('error') ? 1 : r.className.includes('warning') ? 2 : 3)),
+    );
+  assert.deepEqual(
+    severities,
+    [...severities].sort((a, b) => a - b),
+  );
   const inList = () => page.waitForFunction(() => document.activeElement?.closest('.cm-btmux-problems'));
   const inText = () => page.waitForFunction(() => document.activeElement?.matches('.cm-content[data-native-editor]'));
   await inList();
@@ -873,7 +894,9 @@ try {
   await page.keyboard.press('ControlOrMeta+Shift+M');
   await inList();
   const counts = async () => {
-    const m = /(\d+) errors?, (\d+) warnings?/.exec((await problems.locator('.cm-btmux-problems-counts').textContent()) ?? '');
+    const m = /(\d+) errors?, (\d+) warnings?/.exec(
+      (await problems.locator('.cm-btmux-problems-counts').textContent()) ?? '',
+    );
     return m ? { errors: Number(m[1]), warnings: Number(m[2]) } : { errors: 0, warnings: 0 };
   };
   await until('600 errors', async () => (await counts()).errors >= 601);

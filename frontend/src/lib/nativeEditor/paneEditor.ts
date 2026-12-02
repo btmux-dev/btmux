@@ -35,7 +35,7 @@ import { editorTheme, type EditorAppearance } from './theme';
 import { detectIndent, languageFor } from './languages';
 import { codeDetail } from './completion';
 import { panelSpace } from './panelSpace';
-import { dropFailedDiagnostics, format, lspExtension, setDisplay, workingServers } from './lsp';
+import { dropFailedDiagnostics, format, lspExtension, setDisplay, showPromptsFor, workingServers } from './lsp';
 import { offset, type Position } from './lspText';
 import { ProblemsList, type ProblemsScope } from './problems';
 import { serverFoldsChanged } from './features';
@@ -830,6 +830,11 @@ export class PaneEditor {
     this.view.focus();
     const ran = run(this.view);
     return ran instanceof Promise ? true : ran;
+  }
+
+  /** Show language server prompts for `servers`' files here; returns the undo. */
+  showPrompts(servers: readonly number[]): () => void {
+    return showPromptsFor(servers);
   }
 
   /** Shown over its pane, or hidden. */
