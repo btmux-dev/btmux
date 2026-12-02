@@ -142,6 +142,9 @@ async fn report(
     Path(pane_id): Path<Uuid>,
     Json(body): Json<ReportRequest>,
 ) -> Response {
+    // Not between a reminder's paste and its Enter.
+    let prompting = super::prompt_lock(&state, pane_id).await;
+    let _submitting = super::submitted(&prompting).await;
     let mgr = state.read().await;
     match super::report(
         &mgr,

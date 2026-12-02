@@ -81,6 +81,7 @@ pub async fn kill_agent(state: &AppState, pane_id: Uuid, agent_id: u64) -> Resul
             }
             pane.pty.input_tx.clone()
         };
+        input.note_typed(b"\x03");
         input.send_wait(b"\x03".to_vec()).await?;
     }
     Ok(())
@@ -344,6 +345,16 @@ pub async fn send_prompt_unless(
         .map(|_| ())
 }
 
+/// Refuses to paste a prompt after what may be a draft, which its Enter would
+/// submit.
+pub fn refuse_draft(mgr: &SessionManager, pane_id: Uuid) -> Option<&'static str> {
+    mgr.find_pane(pane_id)
+        .is_some_and(|pane| pane.pty.input_tx.draft())
+        .then_some(
+            "its input may hold an unsent draft; send it, or clear it with Ctrl+U in the pane",
+        )
+}
+
 type Refuse<'a> = &'a (dyn Fn(&SessionManager) -> Option<&'static str> + Send + Sync);
 
 async fn submit_prompt(
@@ -449,6 +460,7 @@ async fn submit_prompt(
         }
     }
     input.send_wait(b"\r".to_vec()).await?;
+    input.clear_draft();
     drop(submitting);
     if !wait {
         // Keeps waited prompts out until this turn starts. A prompt queued

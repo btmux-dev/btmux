@@ -129,12 +129,28 @@ impl ReapGate {
 
 /// The PTY's input queue; `true` once its program exited and the queue closed.
 #[derive(Clone)]
-pub struct InputSender(
-    mpsc::Sender<PtyInput>,
-    bool,
-    /// Counts input that could leave a draft.
-    Arc<AtomicU64>,
-);
+pub struct InputSender(mpsc::Sender<PtyInput>, bool, Arc<Typed>);
+
+/// What was typed, rather than sent by btmux to prompt an agent.
+#[derive(Default)]
+struct Typed {
+    count: AtomicU64,
+    /// Text came in since the last Enter or clearing key.
+    draft: AtomicBool,
+}
+
+/// Whether `data` leaves text in an agent's input, or `None` if it changes
+/// nothing about that. Agents draw their own input, so this is a guess.
+fn leaves_draft(data: &[u8]) -> Option<bool> {
+    match data {
+        // Alt-Enter is a newline.
+        [.., 0x1b, b'\r'] => Some(true),
+        // Enter, Ctrl-C, and Ctrl-U, as bytes or kitty keys.
+        [.., b'\r'] | [0x03] | [0x15] | b"\x1b[13u" | b"\x1b[99;5u" | b"\x1b[117;5u" => Some(false),
+        [0x1b, rest @ ..] => rest.starts_with(b"[200~").then_some(true),
+        _ => data.iter().any(|&b| b >= 0x20 && b != 0x7f).then_some(true),
+    }
+}
 
 /// Whether `data` is only what terminals send by themselves or for the mouse:
 /// query replies, focus and mouse reports.
@@ -191,13 +207,26 @@ impl InputSender {
     /// Counts `data` as typed, for `typed`; it is sent separately.
     pub fn note_typed(&self, data: &[u8]) {
         if !data.is_empty() && !is_terminal_report(data) {
-            self.2.fetch_add(1, Ordering::Relaxed);
+            self.2.count.fetch_add(1, Ordering::Relaxed);
+            if let Some(draft) = leaves_draft(data) {
+                self.2.draft.store(draft, Ordering::Relaxed);
+            }
         }
+    }
+
+    /// Whether typed text may still be unsent, so a prompt's Enter would send it.
+    pub fn draft(&self) -> bool {
+        self.2.draft.load(Ordering::Relaxed)
+    }
+
+    /// What was typed went elsewhere: a dialog took it, or a prompt sent it.
+    pub fn clear_draft(&self) {
+        self.2.draft.store(false, Ordering::Relaxed);
     }
 
     /// Changes whenever someone types, rather than btmux prompting an agent.
     pub fn typed(&self) -> u64 {
-        self.2.load(Ordering::Relaxed)
+        self.2.count.load(Ordering::Relaxed)
     }
 
     fn unavailable(&self, error: impl std::fmt::Display) -> String {
@@ -1530,6 +1559,26 @@ mod lifecycle_tests {
             input.note_typed(typed);
             assert_eq!(input.typed(), 1, "{typed:?}");
         }
+    }
+    #[test]
+    fn drafts_last_until_sent_or_cleared() {
+        let input = InputSender::exited();
+        let after = |data: &[u8]| {
+            input.note_typed(data);
+            input.draft()
+        };
+        for end in [&b"\r"[..], b"now\r", b"\x03", b"\x15", b"\x1b[13u"] {
+            for text in [&b"hi"[..], b"\x1b[200~hi\x1b[201~", b"hi\x1b\r"] {
+                assert!(after(text));
+                // Neither ends nor starts one.
+                assert!(after(b"\x1b[A") && after(b"\x1b[I") && after(b"\x7f"));
+                assert!(!after(end));
+                assert!(!after(b"\x1b[A") && !after(b"\x1b"));
+            }
+        }
+        assert!(after(b"x"));
+        input.clear_draft();
+        assert!(!input.draft());
     }
     #[tokio::test]
     async fn input_is_bounded() {

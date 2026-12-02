@@ -858,15 +858,13 @@ pub async fn act(state: &AppState, id: TaskId, action: TaskAction) -> Result<(),
         TaskAction::Nudge => {
             let step = task.current_step().ok_or("No step is running")?;
             let pane = step.pane_id.ok_or("The step has no agent yet")?;
-            crate::automation::send_prompt(
+            crate::automation::send_prompt_unless(
                 state,
                 pane,
                 &prompts::nudge(&task, step),
-                false,
-                crate::automation::DEFAULT_WAIT,
+                &|mgr| crate::automation::refuse_draft(mgr, pane),
             )
             .await
-            .map(|_| ())
             .map_err(|e| e.to_string())
         }
         TaskAction::FixChecks => {
@@ -946,8 +944,15 @@ pub fn report(
         .step_of_pane(pane_id)
         .ok_or("No task step in this pane is waiting for a report")?;
     let step = &task.steps[index];
-    if step.report.is_some() || number.is_some_and(|number| number != index + 1) {
+    if step.report.is_some() {
         return Err(ENDED.into());
+    }
+    if let Some(number) = number.filter(|&number| number != index + 1) {
+        let current = index + 1;
+        return Err(format!(
+            "Step {number} isn't this pane's step: step {current} is. Once you've done what \
+your latest prompt asks, report with --step {current}"
+        ));
     }
     let findings = findings
         .map(|f| trimmed(f, MAX_REPORT))
@@ -1271,7 +1276,8 @@ mod tests {
         });
         assert!(super::report(&mgr, pane, ReportKind::Findings, "", Some("1. bug"), None).is_err());
         // A report meant for an earlier step in the same pane isn't this one's.
-        assert!(super::report(&mgr, pane, ReportKind::Done, "Late", None, Some(2)).is_err());
+        let late = super::report(&mgr, pane, ReportKind::Done, "Late", None, Some(2)).unwrap_err();
+        assert!(late.contains("report with --step 3") && !late.contains("stop"));
         super::report(&mgr, pane, ReportKind::Done, "Fixed it", None, Some(3)).unwrap();
         // The runner goes by the first report.
         assert!(super::report(&mgr, pane, ReportKind::Done, "Again", None, Some(3)).is_err());

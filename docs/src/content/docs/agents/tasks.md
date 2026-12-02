@@ -55,7 +55,8 @@ Tasks are numbered 1, 2, 3, and so on.
    - **Implementer fixes**: the reviewer only reports its findings, and btmux
      sends them to the implementer, which fixes the ones it agrees with. If
      the implementer has stopped, a new one takes over; if it can't take a
-     prompt, such as while it shows a dialog, btmux waits and asks you.
+     prompt, such as while it shows a dialog or may hold a draft you haven't
+     sent, btmux waits and asks you.
 
    Choose **Implementer** as the reviewer to have the implementer review its
    own work: btmux asks for it in the implementer's session, with the model
@@ -99,9 +100,10 @@ Two settings say what agents do when something is unclear:
 | Implementer's questions | **Ask me** (default), or **Decide itself**                           |
 | Reviewers' questions    | **Ask me**, or **Don't ask me** (default), for all review stages     |
 
-An implementer that decides itself lists its decisions in its summary, which
-becomes the pull request's description. Its setting also covers its fixes and
-reviews of its own work. Reviewers told not to ask put questions in their
+An implementer that decides itself lists its decisions in its summaries. The
+implementation's becomes the pull request's description; those of its fixes
+and reviews of its own work, which the setting also covers, are in the task's
+steps. Reviewers told not to ask put questions in their
 findings when the implementer fixes them, for it to settle, and otherwise
 decide themselves and say so in their report. Reviewers also get the
 implementer's summary.
@@ -142,7 +144,7 @@ itself once the agent works again. Other actions:
 | ------------------ | ------------------------------------------------------------------------- |
 | Remind to report   | Asks the agent to report if it's done                                     |
 | Mark step done     | Ends the step without the agent's report                                  |
-| Restart step       | Closes the step's pane and starts a new agent for it                      |
+| Restart step       | Closes the step's pane and starts a new agent for it; a fix or the implementer's own review is sent to it again |
 | Retry              | Tries again after an error, or after you reopen a closed pull request     |
 | Merge              | Asks GitHub to merge the pull request at the commit last checked          |
 | Fix checks         | Has the implementer fix the failed checks once more, or before the rest end |

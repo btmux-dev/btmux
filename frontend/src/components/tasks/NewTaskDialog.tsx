@@ -325,7 +325,7 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
                   />
                   <Selector
                     label="Implementer's questions"
-                    labelTooltip="Decide itself: it settles what's unclear, lists its decisions in the pull request's description, and asks only when it can't go on without you. Permission prompts still come to you."
+                    labelTooltip="Decide itself: it settles what's unclear, lists its decisions in each step's summary (the first becomes the pull request's description), and asks only when it can't go on without you. Permission prompts still come to you."
                     width={190}
                     options={[
                       { value: 'ask', label: 'Ask me' },

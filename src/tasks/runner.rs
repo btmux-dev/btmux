@@ -119,6 +119,7 @@ struct Watch {
     typed: Option<u64>,
     /// Why a reminder couldn't be submitted, until the agent works again.
     unsent: Option<String>,
+    blocked: bool,
 }
 
 impl Watch {
@@ -130,6 +131,7 @@ impl Watch {
             settled_since: None,
             typed: None,
             unsent: None,
+            blocked: false,
         }
     }
 }
@@ -336,7 +338,7 @@ resolved, or choose Clean up to discard the worktree's changes."
         tracing::warn!("task #{id}: can't remind its agent: {error}");
         let message = format!(
             "The agent stopped without reporting, and btmux couldn't remind it: {error}. Clear \
-its input, or submit it."
+its input with Ctrl+U in the pane, or submit it."
         );
         watch.unsent = Some(message.clone());
         Some((AttentionReason::Question, Some(message), Some(pane)))
@@ -376,6 +378,14 @@ its input, or submit it."
             return None;
         };
         watch.seen_agent = true;
+        let blocked = status.state == AgentState::Blocked;
+        if watch.blocked && !blocked {
+            // The dialog took what was typed.
+            if let Some(pane) = state.read().await.find_pane(pane) {
+                pane.pty.input_tx.clear_draft();
+            }
+        }
+        watch.blocked = blocked;
         let message = status.message.filter(|m| !m.trim().is_empty());
         match status.state {
             AgentState::Working | AgentState::Waiting => {
@@ -870,12 +880,12 @@ async fn launch(state: &AppState, task: &Task, index: usize) -> Result<(), Strin
                 mgr.find_pane(pane).is_some() && mgr.agent_status(pane).is_some()
             };
             if alive {
-                match crate::automation::send_prompt(
+                match crate::automation::send_prompt_unless(
                     state,
                     pane,
                     &prompts::follow_up(task, step),
-                    false,
-                    crate::automation::DEFAULT_WAIT,
+                    // Such as a reminder that wasn't submitted.
+                    &|mgr| crate::automation::refuse_draft(mgr, pane),
                 )
                 .await
                 {
@@ -886,8 +896,8 @@ async fn launch(state: &AppState, task: &Task, index: usize) -> Result<(), Strin
                     // Not a second implementer beside it: they'd edit the same files.
                     Err(e) if e.to_string().contains("pasted but not submitted") => {
                         return Err(format!(
-                            "The implementer's prompt: {e}. Clear its input and retry, or press \
-Enter there and mark the step done once it is."
+                            "The implementer's prompt: {e}. Clear its input with Ctrl+U and retry, \
+or press Enter there and mark the step done once it is."
                         ));
                     }
                     Err(e) => {
@@ -1434,7 +1444,7 @@ mod tests {
         let pty = &mut mgr.find_pane_mut(pane).unwrap().pty;
         pty.ensure_spawned(80, 24).unwrap();
         pty.input_tx
-            .send(b"printf '\\033[?2004h'; cat\r".to_vec())
+            .send(b"stty -icanon; printf '\\033[?2004h'; cat\r".to_vec())
             .unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         while !crate::pty::screen::capture(&pty.journal(), 0).bracketed_paste {
@@ -1475,7 +1485,7 @@ mod tests {
     async fn screen(state: &AppState, pane: Uuid) -> String {
         tokio::time::sleep(Duration::from_millis(200)).await;
         let journal = state.read().await.find_pane(pane).unwrap().pty.journal();
-        crate::pty::screen::capture(&journal, 0).text
+        crate::pty::screen::capture(&journal, 500).text
     }
 
     #[cfg(unix)]
@@ -1570,6 +1580,61 @@ mod tests {
                 .unwrap()
                 .by_user
         );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn follow_ups_wait_for_drafts() {
+        let (mut runner, state, task, pane) = stalled().await;
+        state.read().await.tasks.update(task.id, |task| {
+            task.implementer_pane = Some(pane);
+            task.worktree = Some("/".into());
+            let step = &mut task.steps[0];
+            step.kind = StepKind::SelfReview;
+            step.pane_id = None;
+            step.launched = false;
+        });
+        let task = get(&state, task.id).await;
+        let type_keys = async |text: &str, keys: &[&str]| {
+            crate::automation::send_keys(&state, pane, text, keys, None)
+                .await
+                .unwrap();
+        };
+        type_keys("draft", &[]).await;
+        runner.step(&state, &task).await.unwrap();
+        let seen = get(&state, task.id).await;
+        let attention = seen.attention.unwrap();
+        assert_eq!(attention.reason, AttentionReason::Blocked);
+        assert!(attention.message.unwrap().contains("unsent draft"));
+        assert!(!seen.steps[0].launched);
+        assert!(!screen(&state, pane).await.contains("review the work"));
+        // The user's own reminder would submit it, too.
+        state
+            .read()
+            .await
+            .tasks
+            .update(task.id, |task| task.steps[0].pane_id = Some(pane));
+        let nudge = crate::tasks::TaskAction::Nudge;
+        assert!(crate::tasks::act(&state, task.id, nudge).await.is_err());
+
+        type_keys("", &["C-u"]).await;
+        runner.step(&state, &task).await.unwrap();
+        assert!(get(&state, task.id).await.steps[0].launched);
+        assert!(screen(&state, pane).await.contains("review the work"));
+
+        // A dialog takes what's typed while it's up.
+        set_state(&state, pane, AgentState::Blocked).await;
+        let task = get(&state, task.id).await;
+        runner.step(&state, &task).await.unwrap();
+        type_keys("1", &[]).await;
+        let draft = async || {
+            let mgr = state.read().await;
+            mgr.find_pane(pane).unwrap().pty.input_tx.draft()
+        };
+        assert!(draft().await);
+        set_state(&state, pane, AgentState::Working).await;
+        runner.step(&state, &task).await.unwrap();
+        assert!(!draft().await);
     }
 
     #[cfg(unix)]
