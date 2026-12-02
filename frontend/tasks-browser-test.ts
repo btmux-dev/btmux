@@ -119,7 +119,12 @@ try {
   const detail = page.locator('[data-task-detail="1"]');
   await detail.getByText('Which greeting?').first().waitFor();
   // A live preview of the waiting reviewer's pane.
-  await detail.locator(`[data-task-preview="${reviewer}"]`).getByText('Which greeting?').waitFor();
+  const preview = detail.locator(`[data-task-preview="${reviewer}"]`);
+  await preview.getByText('Which greeting?').waitFor();
+  // Beside the details, at half the width.
+  const [detailBox, previewBox] = [(await detail.boundingBox())!, (await preview.boundingBox())!];
+  assert(previewBox.x > detailBox.x + detailBox.width / 3, 'the preview is beside the details');
+  assert(previewBox.width < detailBox.width * 0.6, 'the preview takes about half the width');
   await detail.getByRole('button', { name: 'About steps' }).click();
   await tip.waitFor();
   await page.keyboard.press('Escape');

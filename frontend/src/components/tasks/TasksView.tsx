@@ -299,34 +299,42 @@ function TaskDetail({ task, now, act, confirm, onGoToPane, paneExists }: DetailP
     </HStack>
   );
 
+  const preview = pane && paneExists(pane) ? pane : null;
   return (
-    <VStack gap={4} data-task-detail={task.id}>
-      <VStack gap={1}>
-        <Text type="large" hasTabularNumbers>
-          #{task.id} {task.title}
-        </Text>
-        <Text type="supporting" color="secondary">
-          {taskStatus(task)} · created {formatSince(task.created_at, now)} ago
-        </Text>
-      </VStack>
-      {attention && (
-        <Banner
-          status={attention.reason === 'error' || attention.reason === 'checks_failed' ? 'error' : 'warning'}
-          title={attentionTitle(task)}
-          description={attention.message ?? undefined}
-        />
-      )}
-      {actions}
-      <TaskFacts task={task} />
-      <TaskSteps task={task} now={now} />
-      {task.body && (
+    // Side by side when wide, so the preview's text isn't oversized.
+    <div data-task-detail={task.id} className="flex flex-col gap-6 xl:flex-row xl:items-start">
+      <VStack gap={4} className="min-w-0 xl:flex-1">
         <VStack gap={1}>
-          <Text type="label">Description</Text>
-          <Text className="whitespace-pre-wrap">{task.body}</Text>
+          <Text type="large" hasTabularNumbers>
+            #{task.id} {task.title}
+          </Text>
+          <Text type="supporting" color="secondary">
+            {taskStatus(task)} · created {formatSince(task.created_at, now)} ago
+          </Text>
+        </VStack>
+        {attention && (
+          <Banner
+            status={attention.reason === 'error' || attention.reason === 'checks_failed' ? 'error' : 'warning'}
+            title={attentionTitle(task)}
+            description={attention.message ?? undefined}
+          />
+        )}
+        {actions}
+        <TaskFacts task={task} />
+        <TaskSteps task={task} now={now} />
+        {task.body && (
+          <VStack gap={1}>
+            <Text type="label">Description</Text>
+            <Text className="whitespace-pre-wrap">{task.body}</Text>
+          </VStack>
+        )}
+      </VStack>
+      {preview && (
+        <VStack className="min-w-0 xl:sticky xl:top-0 xl:flex-1">
+          <TaskPreview key={preview} paneId={preview} onGoToPane={onGoToPane} />
         </VStack>
       )}
-      {pane && paneExists(pane) && <TaskPreview key={pane} paneId={pane} onGoToPane={onGoToPane} />}
-    </VStack>
+    </div>
   );
 }
 
