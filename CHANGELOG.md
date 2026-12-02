@@ -8,6 +8,8 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+## [0.0.230] - 2026-12-02
+
 ### Added
 
 - Tasks, a new tab in the agent view: give a task to an implementer agent,
