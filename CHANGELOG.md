@@ -15,6 +15,7 @@ actions, saved state, and API types can change in any release.
   at a time, and get a pull request that merges when you say or once checks
   pass, then cleans up after itself. Tasks waiting for an answer are marked
   and notify you, and a click shows the agent's pane.
+  ([#228](https://github.com/btmux-dev/btmux/pull/228))
 
 ### Fixed
 
