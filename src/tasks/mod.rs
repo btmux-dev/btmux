@@ -690,7 +690,7 @@ pub fn create(
     if repo.starts_with('-') {
         return Err(format!("Invalid repository: {repo:?}"));
     }
-    if !git::is_url(&repo) && !crate::config::expand_home(&repo).has_root() {
+    if !git::is_url(&repo) && !crate::config::expand_home(&repo).is_absolute() {
         return Err(format!("{repo:?} is neither an absolute path nor a URL"));
     }
     let base = spec
@@ -1094,7 +1094,10 @@ mod tests {
         TaskSpec {
             title: " Fix it ".into(),
             body: "Details".into(),
-            repo: "/tmp/repo".into(),
+            repo: std::env::temp_dir()
+                .join("repo")
+                .to_string_lossy()
+                .into_owned(),
             base: Some(" ".into()),
             implementer: agent(),
             stages: vec![ReviewStage {

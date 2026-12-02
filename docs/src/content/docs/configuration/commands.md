@@ -888,7 +888,7 @@ Arguments:
   <ID>  
 
 Options:
-      --delete-branch  Also delete the branch, local and remote
+      --delete-branch  Also delete the local branch, and the remote branch if merged
 ```
 
 #### `btmux task delete`

@@ -1042,7 +1042,7 @@ mod tests {
 
         let task = json!({
             "title": "Fix it",
-            "repo": "/nonexistent",
+            "repo": std::env::temp_dir().join("nonexistent"),
             "implementer": {"cli": "claude"},
             "stages": [{"reviewer": {"cli": "codex"}}, {}],
         });

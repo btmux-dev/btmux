@@ -1,6 +1,6 @@
 /** Run with `bun browser-test-stack.ts tasks-browser-test.ts`. */
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -264,6 +264,30 @@ try {
   await phone.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
   await phone.getByRole('heading', { name: 'No tasks yet' }).waitFor();
   await page.getByRole('heading', { name: 'No tasks yet' }).waitFor();
+
+  const cli = (args: string[], input?: string) =>
+    spawnSync(path.join(import.meta.dir, '..', 'target', 'debug', 'btmux'), ['task', ...args], {
+      cwd: parent,
+      env: { ...process.env, BTMUX_API_URL: process.env.BTMUX_TEST_BACKEND_URL },
+      encoding: 'utf8',
+      input,
+      timeout: 15_000,
+    });
+  const created = cli(['create', 'Try a missing repo', '--repo', './missing'], 'Description from stdin.');
+  assert.equal(created.status, 0, created.stderr);
+  const id = created.stdout.trim();
+  assert.equal(id, '2');
+  const shownTask = JSON.parse(cli(['show', id]).stdout);
+  assert.equal(shownTask.repo, path.join(parent, 'missing'));
+  assert.equal(shownTask.body, 'Description from stdin.');
+  const timedOut = cli(['wait', id, '--state', 'finished', '--timeout', '0']);
+  assert.equal(timedOut.status, 2, timedOut.stderr);
+  assert.equal(JSON.parse(timedOut.stdout).timed_out, true);
+  const canceled = cli(['cancel', id]);
+  assert.equal(canceled.status, 0, canceled.stderr);
+  const settled = cli(['wait', id, '--timeout', '0']);
+  assert.equal(settled.status, 0, settled.stderr);
+  assert.equal(JSON.parse(settled.stdout).task.phase, 'canceled');
 
   assert.deepEqual(errors, []);
 } finally {

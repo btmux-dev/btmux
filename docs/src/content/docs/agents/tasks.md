@@ -217,7 +217,8 @@ report), `fix-checks`, `merge`, `clean-up`, and `delete`. Over REST the body is
 `{"type": "cancel"}`, with underscores (`restart_step`); `mark_done` takes a
 `summary`, and `clean_up` needs `keep_branch`. The command and the MCP tool
 keep the branch unless told to delete it (`--delete-branch`,
-`delete_branch`).
+`delete_branch`). Deletion removes the local branch and, if the pull request
+was merged, the remote branch.
 
 ### Tasks can't create tasks
 

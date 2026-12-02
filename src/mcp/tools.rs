@@ -135,7 +135,7 @@ struct TaskActionParams {
     action: TaskActionName,
     /// For mark_done: stands in for the agent's summary.
     summary: Option<String>,
-    /// For clean_up: also delete the branch, local and remote. Default false.
+    /// For clean_up: also delete the local branch, and the remote branch if merged. Default false.
     delete_branch: Option<bool>,
 }
 

@@ -53,7 +53,7 @@ pub enum TaskCommand {
     /// Remove the worktree, discarding changes in it, and its window.
     CleanUp {
         id: TaskId,
-        /// Also delete the branch, local and remote.
+        /// Also delete the local branch, and the remote branch if merged.
         #[arg(long)]
         delete_branch: bool,
     },
@@ -227,7 +227,7 @@ async fn print(profile: Option<&str>, path: &str) -> i32 {
 
 /// `repo` as the server can resolve it: a URL as is, a path made absolute.
 fn absolute_repo(repo: &str) -> Result<String, String> {
-    if super::git::is_url(repo) || repo.starts_with('~') {
+    if super::git::is_url(repo) || repo == "~" || repo.starts_with("~/") {
         return Ok(repo.into());
     }
     std::path::absolute(repo)
@@ -266,13 +266,16 @@ async fn create(profile: Option<&str>, args: &CreateArgs) -> i32 {
     )
     .await
     {
-        Ok(reply) => {
-            match serde_json::from_str::<serde_json::Value>(&reply) {
-                Ok(task) => println!("{}", task["id"]),
-                Err(_) => println!("{reply}"),
+        Ok(reply) => match serde_json::from_str::<serde_json::Value>(&reply)
+            .ok()
+            .and_then(|task| task["id"].as_u64())
+        {
+            Some(id) => {
+                println!("{id}");
+                0
             }
-            0
-        }
+            None => fail("the server did not return a task number"),
+        },
         Err(error) => fail(&error),
     }
 }
@@ -291,9 +294,13 @@ async fn wait(profile: Option<&str>, id: TaskId, states: &[TaskState], timeout: 
     let limit = timeout + Duration::from_secs(10);
     match request(profile, Method::GET, &path, None, limit).await {
         Ok(body) => {
+            let Some(timed_out) = serde_json::from_str::<serde_json::Value>(&body)
+                .ok()
+                .and_then(|outcome| outcome["timed_out"].as_bool())
+            else {
+                return fail("the server did not return a task wait result");
+            };
             println!("{body}");
-            let timed_out = serde_json::from_str::<serde_json::Value>(&body)
-                .is_ok_and(|outcome| outcome["timed_out"] == true);
             if timed_out {
                 2
             } else {
