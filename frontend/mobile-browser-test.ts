@@ -197,9 +197,10 @@ try {
   await keys('Esc').tap();
   await keys('Tab').tap();
   await keys('Up').tap();
+  await keys('Enter').tap();
   assert(await focusedInput());
   // Escape then Tab would leave the terminal; the key bar's Tab reaches it.
-  assert.equal(await takeInput(page), '\x1b\t\x1b[A');
+  assert.equal(await takeInput(page), '\x1b\t\x1b[A\r');
 
   // Ctrl and Alt apply once, to a key-bar key or the next typed key.
   await keys('Ctrl').tap();
@@ -860,7 +861,7 @@ try {
     await page.keyboard.type('d');
   }
   await popup.getByText('033').waitFor();
-  await page.keyboard.press('Enter');
+  await popupKeys('Enter').tap();
   await popup.waitFor({ state: 'detached' });
   await pickOutput(/rc=0/);
 

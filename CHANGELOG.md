@@ -18,6 +18,9 @@ actions, saved state, and API types can change in any release.
   Tasks waiting for an answer are marked and notify you, and a click shows the
   agent's pane. ([#228](https://github.com/btmux-dev/btmux/pull/228),
   [#229](https://github.com/btmux-dev/btmux/pull/229))
+- The key bar on touch screens, and the keys panel on phones, have an Enter
+  key, to confirm agent prompts without opening the keyboard.
+  ([#230](https://github.com/btmux-dev/btmux/pull/230))
 
 ### Fixed
 
