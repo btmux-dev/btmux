@@ -452,7 +452,8 @@ pub enum SubCommand {
         #[command(subcommand)]
         command: crate::skill::SkillCommand,
     },
-    /// Report the end of a task step from an agent in a task's pane.
+    /// Create and manage tasks, which agents carry out from a description to a
+    /// pull request; agents in a task's panes also report with it.
     Task {
         #[command(subcommand)]
         command: crate::tasks::cli::TaskCommand,

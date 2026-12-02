@@ -1,3 +1,4 @@
+use rmcp::handler::server::tool::Extension;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock, ServerCapabilities, ServerConfig};
 use rmcp::{tool, tool_handler, tool_router, ErrorData, ServerHandler};
@@ -9,6 +10,7 @@ use super::BtmuxMcpServer;
 use crate::api;
 use crate::automation;
 use crate::pty::screen::MAX_CAPTURE_HISTORY;
+use crate::tasks::{self, control, TaskAction, TaskId};
 use crate::ws::control::broadcast_state;
 
 fn parse_uuid(s: &str, field: &str) -> Result<Uuid, ErrorData> {
@@ -85,6 +87,56 @@ struct CreateWorktreeParams {
 struct RemoveWorktreeParams {
     /// A pane in the worktree.
     pane_id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct TaskRefParams {
+    /// The task's number.
+    task_id: TaskId,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct WaitForTaskParams {
+    /// The task's number.
+    task_id: TaskId,
+    /// Default attention, ready, and finished.
+    states: Option<Vec<control::TaskState>>,
+    /// Default 600000 (10 minutes), at most 3600000.
+    timeout_ms: Option<u64>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum TaskActionName {
+    /// Stop its agents, keeping the worktree, branch, and pull request.
+    Cancel,
+    /// Try again after an error.
+    Retry,
+    /// Start the current step again with a new agent.
+    RestartStep,
+    /// End the current step without its agent's report.
+    MarkDone,
+    /// Remind the current step's agent to report.
+    Nudge,
+    /// Have the implementer fix the pull request's failed checks.
+    FixChecks,
+    /// Ask GitHub to merge the pull request.
+    Merge,
+    /// Remove the worktree, discarding changes in it, and its window.
+    CleanUp,
+    /// Remove a finished task from the list.
+    Delete,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct TaskActionParams {
+    /// The task's number.
+    task_id: TaskId,
+    action: TaskActionName,
+    /// For mark_done: stands in for the agent's summary.
+    summary: Option<String>,
+    /// For clean_up: also delete the branch, local and remote. Default false.
+    delete_branch: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -597,6 +649,106 @@ impl BtmuxMcpServer {
             Ok(Some(outcome)) => ok_json(outcome),
             Ok(None) => ok_json(serde_json::json!({"submitted": true})),
             Err(error) => automation_error(error),
+        }
+    }
+
+    #[tool(
+        description = "Queue a task for agents to carry out: an implementer agent works on it in a new worktree and window, review stages check it in order, and it ends in a pull request. Returns the task, whose id the other task tools take. Follow it with wait_for_task. Refused from the panes of an unfinished task: a task's agents can't create tasks."
+    )]
+    async fn create_task(
+        &self,
+        Extension(request): Extension<axum::http::request::Parts>,
+        Parameters(spec): Parameters<tasks::TaskSpec>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let peer = request
+            .extensions
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+            .map(|peer| peer.0);
+        if let Err(error) = control::refuse_agents(&self.state, &request.headers, peer).await {
+            return tool_error(error);
+        }
+        match control::create(&self.state, spec).await {
+            Ok(task) => ok_json(task),
+            Err(error) => tool_error(error),
+        }
+    }
+
+    #[tool(
+        description = "List tasks, without descriptions and step reports. state is running, attention (waiting for the user; attention says why), ready (waiting for a merge or cleanup), or finished (done or canceled)."
+    )]
+    async fn list_tasks(&self) -> Result<CallToolResult, ErrorData> {
+        let tasks = self.state.read().await.tasks.list();
+        ok_json(
+            tasks
+                .iter()
+                .map(control::TaskSummary::from)
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    #[tool(
+        description = "Get a task with its description, steps, and the agents' reports. Times are Unix seconds."
+    )]
+    async fn get_task(
+        &self,
+        Parameters(TaskRefParams { task_id }): Parameters<TaskRefParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        match self.state.read().await.tasks.get(task_id) {
+            Some(task) => ok_json(task),
+            None => tool_error(format!("no task {task_id}")),
+        }
+    }
+
+    #[tool(
+        description = "Wait until a task is in one of `states` and return it, at once if it already is. timed_out=true means it wasn't yet."
+    )]
+    async fn wait_for_task(
+        &self,
+        Parameters(WaitForTaskParams {
+            task_id,
+            states,
+            timeout_ms,
+        }): Parameters<WaitForTaskParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let states = states.unwrap_or_else(|| control::SETTLED.to_vec());
+        if states.is_empty() {
+            return Err(ErrorData::invalid_params("no task states given", None));
+        }
+        let timeout = automation::wait_duration(timeout_ms);
+        match control::wait(&self.state, task_id, &states, timeout).await {
+            Some(outcome) => ok_json(outcome),
+            None => tool_error(format!("no task {task_id}")),
+        }
+    }
+
+    #[tool(
+        description = "Cancel, retry, merge, or clean up a task, or act on its current step. merge only asks GitHub, which may queue it; wait_for_task tells when the task is finished. Merge, clean up, or delete only when the user asked for it."
+    )]
+    async fn task_action(
+        &self,
+        Parameters(TaskActionParams {
+            task_id,
+            action,
+            summary,
+            delete_branch,
+        }): Parameters<TaskActionParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let action = match action {
+            TaskActionName::Cancel => TaskAction::Cancel,
+            TaskActionName::Retry => TaskAction::Retry,
+            TaskActionName::RestartStep => TaskAction::RestartStep,
+            TaskActionName::MarkDone => TaskAction::MarkDone { summary },
+            TaskActionName::Nudge => TaskAction::Nudge,
+            TaskActionName::FixChecks => TaskAction::FixChecks,
+            TaskActionName::Merge => TaskAction::Merge,
+            TaskActionName::CleanUp => TaskAction::CleanUp {
+                keep_branch: !delete_branch.unwrap_or(false),
+            },
+            TaskActionName::Delete => TaskAction::Delete,
+        };
+        match tasks::act(&self.state, task_id, action).await {
+            Ok(()) => ok_text("ok"),
+            Err(error) => tool_error(error),
         }
     }
 

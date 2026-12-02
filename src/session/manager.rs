@@ -343,6 +343,11 @@ impl SessionManager {
             .collect()
     }
 
+    /// The port the server was started for.
+    pub fn port(&self) -> u16 {
+        self.pty_env.port
+    }
+
     /// Each started pane's shell, and whether its programs are that shell's
     /// OS descendants. Unlike `pane_shells`, this probes nothing.
     pub fn shell_pids(&self) -> Vec<(Uuid, u32, bool)> {

@@ -7,6 +7,9 @@ sidebar:
 Scripts and agents can submit prompts and wait for an agent to reach a
 [reported state](index.md#states).
 
+To hand a whole change to agents, from implementation to pull request, and
+have btmux run it, create a [task](tasks.md#automation) instead.
+
 ## An example
 
 Start an agent in a worktree, wait for it to go idle, then submit a task.

@@ -37,6 +37,9 @@ the efforts the chosen model takes. A repository given as a URL is cloned
 into `clone-dir` (`~/src` by default), or reused if it is already there.
 Tasks are numbered 1, 2, 3, and so on.
 
+You can also create one from a shell or an agent; see
+[Automation](#automation).
+
 ## How a task runs
 
 1. **Setup.** btmux finds or creates a session named after the repository
@@ -162,6 +165,70 @@ worktree; btmux trusts the worktree for that session when Antigravity trusts
 the repository or another of its worktrees, without saving it. btmux never
 answers for you: a repository no agent has been told to trust, such as a new
 clone, still asks once.
+
+## Automation
+
+Scripts and agents can create tasks and follow them:
+
+```sh
+id=$(btmux task create 'Fix the login timeout' --review codex <<'EOF'
+Sessions expire after 5 minutes instead of 30. Find out why and fix it.
+EOF
+)
+btmux task wait "$id" --timeout 3600   # until it needs you, is ready, or is finished
+btmux task show "$id"
+```
+
+`btmux task create` prints the task's number. The description comes from
+stdin or a second argument. `--repo` is the current directory by default, and
+`--base`, `--auto-merge`, `--implementer-questions`, and
+`--reviewer-questions` are the form's other fields.
+
+| Flag                                            | Sets                                                                                                           |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `--implementer AGENT[,model=M][,effort=E]`      | The implementer: `claude` (the default), `codex`, or `agy`                                                     |
+| `--review AGENT[,model=M][,effort=E][,fixer=F]` | A review stage; repeat it for more. `fixer` is `reviewer` (the default) or `implementer`. No stages by default |
+| `--review self`                                 | A stage where the implementer reviews its own work                                                             |
+
+| Shell                                    | MCP tool        | REST                          | Does                                          |
+| ---------------------------------------- | --------------- | ----------------------------- | --------------------------------------------- |
+| `btmux task create`                      | `create_task`   | `POST /api/tasks`             | Creates a task                                |
+| `btmux task list`                        | `list_tasks`    | `GET /api/tasks`              | Lists tasks, without descriptions and reports |
+| `btmux task show`                        | `get_task`      | `GET /api/tasks/<id>`         | Returns one with everything                   |
+| `btmux task wait`                        | `wait_for_task` | `GET /api/tasks/<id>/wait`    | Waits until the task is in one of some states |
+| `btmux task cancel`, `retry`, `merge`, … | `task_action`   | `POST /api/tasks/<id>/action` | Does what the task's buttons do               |
+
+A listed task has a `state`:
+
+| State       | The task                                                                          |
+| ----------- | --------------------------------------------------------------------------------- |
+| `running`   | Is setting up, being worked on, or merging                                        |
+| `attention` | Waits for you; its `attention` says [why](#when-a-task-needs-you) and the pane    |
+| `ready`     | Has finished its steps and waits for a merge, or a cleanup without a pull request |
+| `finished`  | Is merged and cleaned up, or canceled                                             |
+
+Waiting ends on `attention`, `ready`, or `finished` unless you name others
+(`--state`, `states`), and after 10 minutes by default, an hour at most. The
+command exits 2 on a timeout. A nudged task keeps its `attention` until the
+agent works again.
+
+Actions are `cancel`, `retry`, `restart-step`, `mark-done`, `nudge` (remind to
+report), `fix-checks`, `merge`, `clean-up`, and `delete`. Over REST the body is
+`{"type": "cancel"}`, with underscores (`restart_step`); `mark_done` takes a
+`summary`, and `clean_up` needs `keep_branch`. The command and the MCP tool
+keep the branch unless told to delete it (`--delete-branch`,
+`delete_branch`).
+
+### Tasks can't create tasks
+
+A task's agents can't create more tasks, so one can't multiply. btmux refuses
+to create a task from a pane of an unfinished task: those its agents run in,
+any other in its window, and any in its worktree. The CLI names its pane, and
+for other local requests, such as from an MCP client or `curl`, btmux finds
+the pane of the process that connected. This stops an agent that takes the
+usual ways, not one set on getting around it: agents in panes have your
+access token. To create a task yourself while in a task's window, use the
+**Tasks** tab or another window.
 
 ## Configuration
 

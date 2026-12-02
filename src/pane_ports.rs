@@ -203,6 +203,21 @@ impl Snapshot {
             .owner(pid, || self.sessions.get(&pid).copied())
     }
 
+    /// The pane of the process connected to the server's `port` from `peer`.
+    pub fn client_pane(
+        &self,
+        shells: &HashMap<u32, Uuid>,
+        peer: SocketAddr,
+        port: u16,
+    ) -> Option<Uuid> {
+        let peer = canonical(peer);
+        // A connection that several processes inherited may name any of them.
+        self.sockets
+            .iter()
+            .filter(|s| s.local == peer && s.remote.is_some_and(|r| r.port() == port))
+            .find_map(|s| self.owner(shells, s.pid?))
+    }
+
     fn describe(&self, pid: u32) -> String {
         match self.names.get(&pid) {
             Some(name) => format!("{name} (pid {pid})"),
@@ -428,12 +443,17 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let theirs = listener.local_addr().unwrap();
         let client = std::net::TcpStream::connect(theirs).unwrap();
-        let (_accepted, _) = listener.accept().unwrap();
+        let (_accepted, peer) = listener.accept().unwrap();
         let ours = client.local_addr().unwrap();
         let pane = Uuid::new_v4();
         let snapshot = snapshot(Instant::now()).await.unwrap();
         let mine = HashMap::from([(std::process::id(), pane)]);
         assert_eq!(snapshot.check(&mine, pane, ours, theirs, None), Ok(()));
+        let client_pane =
+            |shells: &HashMap<u32, Uuid>, port| snapshot.client_pane(shells, peer, port);
+        assert_eq!(client_pane(&mine, theirs.port()), Some(pane));
+        assert_eq!(client_pane(&HashMap::new(), theirs.port()), None);
+        assert_eq!(client_pane(&mine, ours.port()), None);
         let error = snapshot
             .check(&HashMap::new(), pane, ours, theirs, None)
             .unwrap_err();

@@ -1,17 +1,64 @@
-//! `btmux task`: what agents in a task's panes run.
+//! `btmux task`: managing tasks, and what agents in a task's panes run.
 
 use std::ffi::OsString;
-use std::io::Read;
+use std::io::{IsTerminal, Read};
 use std::time::Duration;
 
 use reqwest::Method;
 
 use super::api::AgentLaunch;
-use super::AgentCli;
+use super::control::TaskState;
+use super::{AgentCli, AgentSpec, Fixer, MergeMode, Questions, ReviewStage, TaskAction, TaskId};
 use crate::api_client::request;
 
 #[derive(clap::Subcommand, Clone)]
 pub enum TaskCommand {
+    /// Create a task and print its number. Refused in the panes of an
+    /// unfinished task.
+    Create(CreateArgs),
+    /// Print every task as JSON, without descriptions and reports.
+    List,
+    /// Print a task as JSON, with its description, steps, and reports.
+    Show { id: TaskId },
+    /// Wait until a task needs the user, is ready, or is finished (or a
+    /// `--state`), then print it as JSON. Exits 2 on timeout.
+    Wait {
+        id: TaskId,
+        /// Repeatable.
+        #[arg(long = "state", value_enum)]
+        states: Vec<TaskState>,
+        /// Seconds, at most 3600.
+        #[arg(long, default_value_t = 600)]
+        timeout: u64,
+    },
+    /// Stop a task's agents, keeping its worktree, branch, and pull request.
+    Cancel { id: TaskId },
+    /// Try again after an error.
+    Retry { id: TaskId },
+    /// Start the current step again with a new agent.
+    RestartStep { id: TaskId },
+    /// End the current step without its agent's report.
+    MarkDone {
+        id: TaskId,
+        /// Stands in for the agent's summary.
+        #[arg(long)]
+        summary: Option<String>,
+    },
+    /// Remind the current step's agent to report.
+    Nudge { id: TaskId },
+    /// Have the implementer fix the pull request's failed checks.
+    FixChecks { id: TaskId },
+    /// Ask GitHub to merge the pull request.
+    Merge { id: TaskId },
+    /// Remove the worktree, discarding changes in it, and its window.
+    CleanUp {
+        id: TaskId,
+        /// Also delete the branch, local and remote.
+        #[arg(long)]
+        delete_branch: bool,
+    },
+    /// Remove a finished task from the list.
+    Delete { id: TaskId },
     /// End this pane's task step: `done` with a summary, or (for a reviewer
     /// whose findings the implementer fixes) `findings`. Text is read from
     /// stdin when not given.
@@ -22,6 +69,85 @@ pub enum TaskCommand {
     /// Start the agent this pane's task step runs.
     #[command(hide = true)]
     RunAgent,
+}
+
+#[derive(clap::Args, Clone)]
+pub struct CreateArgs {
+    /// A short name.
+    title: String,
+    /// What should be accomplished; agents read it as written. Read from
+    /// stdin if `-`, or if omitted and stdin isn't a terminal.
+    body: Option<String>,
+    /// A directory in a Git repository, or a URL to clone.
+    #[arg(long, default_value = ".")]
+    repo: String,
+    /// The branch to start from and merge into; by default the remote's
+    /// default branch.
+    #[arg(long)]
+    base: Option<String>,
+    /// AGENT[,model=MODEL][,effort=EFFORT], where AGENT is claude, codex, or
+    /// agy.
+    #[arg(long, value_name = "AGENT", default_value = "claude", value_parser = parse_agent)]
+    implementer: AgentSpec,
+    /// A review stage: AGENT[,model=MODEL][,effort=EFFORT][,fixer=FIXER],
+    /// where FIXER is reviewer (default) or implementer; or `self`, for the
+    /// implementer to review its own work. Repeatable.
+    #[arg(long = "review", value_name = "AGENT", value_parser = parse_stage)]
+    stages: Vec<ReviewStage>,
+    /// Merge once checks pass, rather than when the user says so.
+    #[arg(long)]
+    auto_merge: bool,
+    /// Whether the implementer asks the user questions or decides itself.
+    #[arg(long, value_enum, default_value_t = Questions::Ask)]
+    implementer_questions: Questions,
+    /// Whether reviewers ask the user questions or decide themselves.
+    #[arg(long, value_enum, default_value_t = Questions::Decide)]
+    reviewer_questions: Questions,
+}
+
+/// `AGENT[,model=M][,effort=E][,fixer=F]`, with `fixer` only if `review`.
+fn parse_spec(spec: &str, review: bool) -> Result<(AgentSpec, Option<Fixer>), String> {
+    let mut parts = spec.split(',');
+    let cli = parts.next().unwrap_or_default();
+    let mut agent = AgentSpec {
+        cli: <AgentCli as clap::ValueEnum>::from_str(cli, false)
+            .map_err(|_| format!("unknown agent {cli:?}: use claude, codex, or agy"))?,
+        model: None,
+        effort: None,
+    };
+    let mut fixer = None;
+    for part in parts {
+        match part.split_once('=') {
+            Some(("model", value)) => agent.model = Some(value.into()),
+            Some(("effort", value)) => agent.effort = Some(value.into()),
+            Some(("fixer", value)) if review => {
+                fixer = Some(
+                    <Fixer as clap::ValueEnum>::from_str(value, false)
+                        .map_err(|_| format!("unknown fixer {value:?}"))?,
+                )
+            }
+            _ => return Err(format!("unexpected {part:?}")),
+        }
+    }
+    Ok((agent, fixer))
+}
+
+fn parse_agent(spec: &str) -> Result<AgentSpec, String> {
+    parse_spec(spec, false).map(|(agent, _)| agent)
+}
+
+fn parse_stage(spec: &str) -> Result<ReviewStage, String> {
+    if spec == "self" {
+        return Ok(ReviewStage {
+            reviewer: None,
+            fixer: Fixer::Implementer,
+        });
+    }
+    let (agent, fixer) = parse_spec(spec, true)?;
+    Ok(ReviewStage {
+        reviewer: Some(agent),
+        fixer: fixer.unwrap_or_default(),
+    })
 }
 
 #[derive(clap::Subcommand, Clone)]
@@ -51,9 +177,130 @@ pub enum ReportCommand {
 }
 
 pub async fn run(profile: Option<&str>, command: &TaskCommand) -> i32 {
-    match command {
-        TaskCommand::Report { report } => self::report(profile, report).await,
-        TaskCommand::RunAgent => run_agent(profile).await,
+    let (id, action) = match command {
+        TaskCommand::Create(args) => return create(profile, args).await,
+        TaskCommand::List => return print(profile, "/api/tasks").await,
+        TaskCommand::Show { id } => return print(profile, &format!("/api/tasks/{id}")).await,
+        TaskCommand::Wait {
+            id,
+            states,
+            timeout,
+        } => return wait(profile, *id, states, *timeout).await,
+        TaskCommand::Report { report } => return self::report(profile, report).await,
+        TaskCommand::RunAgent => return run_agent(profile).await,
+        TaskCommand::Cancel { id } => (id, TaskAction::Cancel),
+        TaskCommand::Retry { id } => (id, TaskAction::Retry),
+        TaskCommand::RestartStep { id } => (id, TaskAction::RestartStep),
+        TaskCommand::MarkDone { id, summary } => {
+            let summary = summary.clone();
+            (id, TaskAction::MarkDone { summary })
+        }
+        TaskCommand::Nudge { id } => (id, TaskAction::Nudge),
+        TaskCommand::FixChecks { id } => (id, TaskAction::FixChecks),
+        TaskCommand::Merge { id } => (id, TaskAction::Merge),
+        TaskCommand::CleanUp { id, delete_branch } => {
+            let keep_branch = !delete_branch;
+            (id, TaskAction::CleanUp { keep_branch })
+        }
+        TaskCommand::Delete { id } => (id, TaskAction::Delete),
+    };
+    // Merging and cleaning up wait for GitHub and Git.
+    let timeout = Duration::from_secs(300);
+    let path = format!("/api/tasks/{id}/action");
+    let body = serde_json::to_value(action).unwrap();
+    match request(profile, Method::POST, &path, Some(body), timeout).await {
+        Ok(_) => 0,
+        Err(error) => fail(&error),
+    }
+}
+
+/// Prints the reply to a GET request.
+async fn print(profile: Option<&str>, path: &str) -> i32 {
+    match request(profile, Method::GET, path, None, Duration::from_secs(10)).await {
+        Ok(body) => {
+            println!("{body}");
+            0
+        }
+        Err(error) => fail(&error),
+    }
+}
+
+/// `repo` as the server can resolve it: a URL as is, a path made absolute.
+fn absolute_repo(repo: &str) -> Result<String, String> {
+    if super::git::is_url(repo) || repo.starts_with('~') {
+        return Ok(repo.into());
+    }
+    std::path::absolute(repo)
+        .map_err(|e| format!("{repo}: {e}"))?
+        .into_os_string()
+        .into_string()
+        .map_err(|_| format!("{repo} isn't valid UTF-8"))
+}
+
+async fn create(profile: Option<&str>, args: &CreateArgs) -> i32 {
+    let body = match &args.body {
+        None if std::io::stdin().is_terminal() => Ok(String::new()),
+        body => text_or_stdin(body),
+    };
+    let (body, repo) = match body.and_then(|body| Ok((body, absolute_repo(&args.repo)?))) {
+        Ok(found) => found,
+        Err(error) => return fail(&error),
+    };
+    let spec = serde_json::json!({
+        "title": args.title,
+        "body": body,
+        "repo": repo,
+        "base": args.base,
+        "implementer": args.implementer,
+        "stages": args.stages,
+        "merge": if args.auto_merge { MergeMode::Auto } else { MergeMode::Manual },
+        "implementer_questions": args.implementer_questions,
+        "reviewer_questions": args.reviewer_questions,
+    });
+    match request(
+        profile,
+        Method::POST,
+        "/api/tasks",
+        Some(spec),
+        Duration::from_secs(30),
+    )
+    .await
+    {
+        Ok(reply) => {
+            match serde_json::from_str::<serde_json::Value>(&reply) {
+                Ok(task) => println!("{}", task["id"]),
+                Err(_) => println!("{reply}"),
+            }
+            0
+        }
+        Err(error) => fail(&error),
+    }
+}
+
+async fn wait(profile: Option<&str>, id: TaskId, states: &[TaskState], timeout: u64) -> i32 {
+    let timeout = Duration::from_secs(timeout).min(crate::automation::MAX_WAIT);
+    let mut path = format!("/api/tasks/{id}/wait?timeout_ms={}", timeout.as_millis());
+    if !states.is_empty() {
+        let names: Vec<_> = states
+            .iter()
+            .filter_map(clap::ValueEnum::to_possible_value)
+            .map(|value| value.get_name().to_owned())
+            .collect();
+        path.push_str(&format!("&states={}", names.join(",")));
+    }
+    let limit = timeout + Duration::from_secs(10);
+    match request(profile, Method::GET, &path, None, limit).await {
+        Ok(body) => {
+            println!("{body}");
+            let timed_out = serde_json::from_str::<serde_json::Value>(&body)
+                .is_ok_and(|outcome| outcome["timed_out"] == true);
+            if timed_out {
+                2
+            } else {
+                0
+            }
+        }
+        Err(error) => fail(&error),
     }
 }
 
@@ -150,4 +397,38 @@ async fn run_agent(profile: Option<&str>) -> i32 {
         AgentCli::Agy => crate::agent_launch::Agent::Agy,
     };
     crate::agent_launch::exec(agent, &args)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn agents_and_stages_parse() {
+        let agent = parse_agent("codex,model=gpt,effort=high").unwrap();
+        assert_eq!(agent.cli, AgentCli::Codex);
+        assert_eq!(agent.model.as_deref(), Some("gpt"));
+        assert_eq!(agent.effort.as_deref(), Some("high"));
+        for bad in ["gemini", "", "claude,fixer=reviewer", "claude,opus"] {
+            assert!(parse_agent(bad).is_err(), "{bad}");
+        }
+
+        let stage = parse_stage("claude").unwrap();
+        assert_eq!(stage.fixer, Fixer::Reviewer);
+        let stage = parse_stage("agy,fixer=implementer").unwrap();
+        assert_eq!(stage.reviewer.unwrap().cli, AgentCli::Agy);
+        assert_eq!(stage.fixer, Fixer::Implementer);
+        assert_eq!(parse_stage("self").unwrap().reviewer, None);
+        assert!(parse_stage("self,fixer=reviewer").is_err());
+        assert!(parse_stage("claude,fixer=nobody").is_err());
+    }
+
+    #[test]
+    fn repositories_are_absolute_or_urls() {
+        let cwd = std::env::current_dir().unwrap();
+        assert_eq!(absolute_repo(".").unwrap(), cwd.to_str().unwrap());
+        for repo in ["~/src/x", "git@github.com:a/b.git", "https://x.test/a/b"] {
+            assert_eq!(absolute_repo(repo).unwrap(), repo);
+        }
+    }
 }
