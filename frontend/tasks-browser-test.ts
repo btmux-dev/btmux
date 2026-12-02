@@ -125,6 +125,10 @@ try {
   const [detailBox, previewBox] = [(await detail.boundingBox())!, (await preview.boundingBox())!];
   assert(previewBox.x > detailBox.x + detailBox.width / 3, 'the preview is beside the details');
   assert(previewBox.width < detailBox.width * 0.6, 'the preview takes about half the width');
+  // The description comes first, under the title.
+  const description = (await detail.locator('[data-task-description]').boundingBox())!;
+  const facts = (await detail.getByText('Repository', { exact: true }).boundingBox())!;
+  assert(description.y < facts.y, 'the description is above the facts');
   await detail.getByRole('button', { name: 'About steps' }).click();
   await tip.waitFor();
   await page.keyboard.press('Escape');

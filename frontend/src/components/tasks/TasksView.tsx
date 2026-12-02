@@ -312,6 +312,11 @@ function TaskDetail({ task, now, act, confirm, onGoToPane, paneExists }: DetailP
             {taskStatus(task)} · created {formatSince(task.created_at, now)} ago
           </Text>
         </VStack>
+        {task.body && (
+          <Text className="whitespace-pre-wrap" data-task-description>
+            {task.body}
+          </Text>
+        )}
         {attention && (
           <Banner
             status={attention.reason === 'error' || attention.reason === 'checks_failed' ? 'error' : 'warning'}
@@ -322,12 +327,6 @@ function TaskDetail({ task, now, act, confirm, onGoToPane, paneExists }: DetailP
         {actions}
         <TaskFacts task={task} />
         <TaskSteps task={task} now={now} />
-        {task.body && (
-          <VStack gap={1}>
-            <Text type="label">Description</Text>
-            <Text className="whitespace-pre-wrap">{task.body}</Text>
-          </VStack>
-        )}
       </VStack>
       {preview && (
         <VStack className="min-w-0 xl:sticky xl:top-0 xl:flex-1">
