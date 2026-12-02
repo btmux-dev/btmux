@@ -36,9 +36,9 @@ have been folded into a checkpoint.
   with a **Fit to this screen** button that takes over the size.
 - Thumbnails in the window grid and agent view follow the pane's size and
   send no input.
-- The focused client's Tasks preview can take over the size. When it closes,
-  size control returns to the previous viewer. With no other viewer, the pane
-  keeps its size.
+- The focused client's Tasks preview takes over the size while shown. When
+  it closes, the previous client takes the size back. With no other client
+  attached, the pane keeps its size.
 
 Resizing never clears history: resizes are part of the journal, so a replay
 walks through them in order.
