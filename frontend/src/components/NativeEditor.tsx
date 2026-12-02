@@ -282,6 +282,13 @@ export function NativeEditor({
   }, [editor, visible, focused, modalOpen, state.active]);
 
   const active = state.active;
+  const promptServers = (active && editor?.status(active)?.servers.join(',')) || '';
+  // Language server prompts show over the editor that would act on them.
+  useEffect(() => {
+    if (!editor || !visible || !focused || !promptServers) return;
+    return editor.showPrompts(promptServers.split(',').map(Number));
+  }, [editor, visible, focused, promptServers]);
+
   const panelId = `native-editor-${paneId}`;
   const status = active && editor ? editor.status(active) : null;
   const lsp = status ? servers.filter((s) => status.servers.includes(s.id)) : [];

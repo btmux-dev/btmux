@@ -42,7 +42,9 @@
 // - file operations on *.fake: renames replace the old name with the new in
 //   the directory's other .fake files (willRenameFiles), creates change
 //   nothing (willCreateFiles); did*Files logged
-// - watched files: **/*.fake, logged; a new crash.fake makes it exit, once
+// - watched files: **/*.fake, logged; a new crash.fake makes it exit, once,
+//   and a new ask.fake asks the user (showMessageRequest), as nil does when
+//   flake.lock changes
 // - opened documents: logged with their language id
 // - progress: "Indexing" at 50% while any document contains "busy"
 // - hover on "stall": sends nothing for 6 s, then answers
@@ -214,7 +216,8 @@ function second(msg: any): unknown {
 
 function handle(msg: any): unknown {
   // Only text sync, so no feature's request syncs the editor.
-  if (NO_VERSION && msg.method === 'initialize') return { capabilities: { textDocumentSync: { openClose: true, change: 2 } } };
+  if (NO_VERSION && msg.method === 'initialize')
+    return { capabilities: { textDocumentSync: { openClose: true, change: 2 } } };
   if (SECOND) return second(msg);
   const p = msg.params;
   switch (msg.method) {
@@ -715,6 +718,8 @@ process.stdin.on('data', (chunk: Buffer) => {
         writeFileSync(marker, '');
         process.exit(1);
       }
+      if (msg.params.changes.some((c: { uri: string }) => c.uri.endsWith('/ask.fake')))
+        request('window/showMessageRequest', { type: 3, message: 'Fetch the inputs?', actions: [{ title: 'Fetch' }] });
     }
     if (msg.method === 'initialized' && !SECOND)
       request('client/registerCapability', {

@@ -8,6 +8,13 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Fixed
+
+- A language server's question, such as nil's offer to fetch flake inputs
+  after `nix flake update`, waits for the native editor to show one of its
+  files in the active pane, rather than coming up over a terminal.
+  ([#227](https://github.com/btmux-dev/btmux/pull/227))
+
 ## [0.0.229] - 2026-12-01
 
 ### Changed
