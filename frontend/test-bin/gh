@@ -7,6 +7,74 @@ if [ "${1:-}" = --version ]; then
   echo "gh version 0.0.0-fake"
   exit 0
 fi
+# With $BTMUX_FAKE_GH/pr, `pr` commands serve one pull request from files
+# there. Its checks fail until the pushed commit has a ci-fixed.txt. With
+# pr/queue, a merge only queues it (pr/queued), as a merge queue does.
+# `api graphql` says whether it's queued.
+if [ -n "$state" ] && [ -d "$state/pr" ] && [ "${1:-}" = pr ]; then
+  printf '%s\n' "$*" >> "$state/log"
+  pr="$state/pr"
+  case "${2:-}" in
+  create)
+    shift 2
+    while [ $# -gt 0 ]; do
+      [ "$1" = --head ] && echo "$2" >"$pr/branch"
+      shift
+    done
+    echo OPEN >"$pr/state"
+    echo true >"$pr/draft"
+    echo "https://github.com/test/repo/pull/7"
+    ;;
+  view)
+    if [ ! -f "$pr/branch" ]; then
+      echo "no pull requests found for branch \"${3:-}\"" >&2
+      exit 1
+    fi
+    branch=$(cat "$pr/branch")
+    head=$(git ls-remote origin "refs/heads/$branch" | cut -f1)
+    if [ -n "$head" ] && git cat-file -e "$head:ci-fixed.txt" 2>/dev/null; then
+      conclusion=SUCCESS
+    else
+      conclusion=FAILURE
+    fi
+    printf '{"number":7,"url":"https://github.com/test/repo/pull/7","state":"%s","isDraft":%s,"headRefOid":"%s","statusCheckRollup":[{"name":"test","workflowName":"CI","status":"COMPLETED","conclusion":"%s","detailsUrl":"https://github.com/test/repo/actions/runs/1"}]}\n' \
+      "$(cat "$pr/state")" "$(cat "$pr/draft")" "$head" "$conclusion"
+    ;;
+  ready) echo false >"$pr/draft" ;;
+  merge)
+    shift 3
+    match=''
+    while [ $# -gt 0 ]; do
+      case "$1" in
+      --disable-auto) rm -f "$pr/queued"; exit 0 ;;
+      --match-head-commit) match="$2" ;;
+      esac
+      shift
+    done
+    head=$(git ls-remote origin "refs/heads/$(cat "$pr/branch")" | cut -f1)
+    if [ -n "$match" ] && [ "$match" != "$head" ]; then
+      echo "Head branch was modified" >&2
+      exit 1
+    fi
+    if [ -e "$pr/queue" ]; then
+      touch "$pr/queued"
+    else
+      echo MERGED >"$pr/state"
+    fi
+    ;;
+  *)
+    echo "fake gh: unsupported: $*" >&2
+    exit 1
+    ;;
+  esac
+  exit 0
+fi
+if [ -n "$state" ] && [ -d "$state/pr" ] && [[ "$*" == "api graphql "*isInMergeQueue* ]]; then
+  queued=false
+  [ -e "$state/pr/queued" ] && queued=true
+  printf '{"data":{"resource":{"state":"%s","isInMergeQueue":%s}}}\n' "$(cat "$state/pr/state")" "$queued"
+  exit 0
+fi
 if [ -z "$state" ] || [ ! -f "$state/reply.json" ]; then
   echo "To get started with GitHub CLI, please run:  gh auth login" >&2
   exit 4

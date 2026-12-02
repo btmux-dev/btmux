@@ -209,6 +209,8 @@ export function useControlSocket() {
           useStore.getState().setPopups(msg.popups);
         } else if (msg.type === 'github') {
           useStore.getState().setGithub(msg.statuses);
+        } else if (msg.type === 'tasks') {
+          useStore.getState().setTasks(msg.tasks);
         }
       };
 

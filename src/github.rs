@@ -365,13 +365,13 @@ impl Poller {
     }
 }
 
-struct Gh {
-    program: OsString,
+pub(crate) struct Gh {
+    pub program: OsString,
     /// Replaces the server's `PATH`.
-    path: Option<OsString>,
+    pub path: Option<OsString>,
 }
 
-async fn gh(shell: &str) -> Option<Gh> {
+pub(crate) async fn gh(shell: &str) -> Option<Gh> {
     use crate::agent_limits::{programs_paths, AskShell};
     // Polling never starts a shell after the first time; the Health tab can.
     let [path] = programs_paths(shell, [OsString::from("gh")], AskShell::Once).await;
@@ -843,6 +843,12 @@ fn parse_remote_url(url: &str, hosts: &[String]) -> Option<Repo> {
         (authority.rsplit('@').next()?, path)
     };
     repo_at(github_host(&host.to_ascii_lowercase(), hosts)?, path)
+}
+
+/// A remote URL's GitHub repository as `host/owner/name`, as `gh --repo` takes it.
+pub fn repo_slug(url: &str, hosts: &[String]) -> Option<String> {
+    let repo = parse_remote_url(url, hosts)?;
+    Some(format!("{}/{}/{}", repo.host, repo.owner, repo.name))
 }
 
 /// The repo at `owner/name` on a GitHub host.

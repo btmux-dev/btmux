@@ -1,0 +1,1165 @@
+//! Tasks: a job an implementer agent carries out in its own Git worktree and
+//! window, checked by review stages one reviewer at a time, ending in a pull
+//! request. The runner (`runner.rs`) drives each task from its saved state,
+//! so an upgrade or restart picks up where it left off; agents end each step
+//! with `btmux task report`.
+
+pub mod api;
+pub mod cli;
+mod git;
+mod prompts;
+mod runner;
+mod trust;
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use serde::{Deserialize, Serialize};
+use tokio::sync::{broadcast, Notify};
+use uuid::Uuid;
+
+use crate::AppState;
+
+pub use runner::spawn;
+
+pub type TaskId = u64;
+
+/// Titles and bodies longer than this are refused.
+const MAX_TITLE: usize = 200;
+const MAX_BODY: usize = 64 * 1024;
+/// Report summaries and findings longer than this are cut.
+pub(crate) const MAX_REPORT: usize = 64 * 1024;
+const MAX_STAGES: usize = 8;
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub enum AgentCli {
+    Claude,
+    Codex,
+    Agy,
+}
+
+impl AgentCli {
+    pub fn program(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::Agy => "agy",
+        }
+    }
+}
+
+/// Which agent CLI runs a step, with which model and effort (each `None`
+/// for the CLI's default).
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct AgentSpec {
+    pub cli: AgentCli,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
+}
+
+/// Who fixes what a review stage finds.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub enum Fixer {
+    /// The reviewer fixes its own findings.
+    Reviewer,
+    /// The reviewer reports findings; the implementer fixes them.
+    Implementer,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ReviewStage {
+    pub reviewer: AgentSpec,
+    pub fixer: Fixer,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub enum MergeMode {
+    /// The user merges the pull request.
+    #[default]
+    Manual,
+    /// Merged once it's ready and its checks pass.
+    Auto,
+}
+
+/// A task as the user submits it.
+#[derive(Deserialize, Clone, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct TaskSpec {
+    pub title: String,
+    pub body: String,
+    /// A local repository's directory, or a URL to clone.
+    pub repo: String,
+    /// The branch to start from and merge into; the remote's default when absent.
+    #[serde(default)]
+    pub base: Option<String>,
+    pub implementer: AgentSpec,
+    #[serde(default)]
+    pub stages: Vec<ReviewStage>,
+    #[serde(default)]
+    pub merge: MergeMode,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub enum Phase {
+    /// Creating the worktree and window.
+    Setup,
+    /// Agents are working through the steps.
+    Running,
+    /// Every step is done; waiting for the pull request to be merged.
+    Ready,
+    /// Merged; cleaning up.
+    Merged,
+    Done,
+    Canceled,
+}
+
+impl Phase {
+    pub fn finished(self) -> bool {
+        matches!(self, Self::Done | Self::Canceled)
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub enum StepKind {
+    Implement,
+    Review,
+    /// The implementer fixes a review stage's findings.
+    Fix,
+    /// The implementer fixes the pull request's failed checks.
+    FixChecks,
+}
+
+impl StepKind {
+    /// Carried out by the implementer.
+    pub fn by_implementer(self) -> bool {
+        matches!(self, Self::Implement | Self::Fix | Self::FixChecks)
+    }
+
+    /// Sent to the implementer's pane while it runs, rather than to a new one.
+    pub fn follows_up(self) -> bool {
+        matches!(self, Self::Fix | Self::FixChecks)
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub enum ReportKind {
+    Done,
+    /// Findings for the implementer to fix.
+    Findings,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Report {
+    pub kind: ReportKind,
+    pub summary: String,
+    pub findings: Option<String>,
+    /// Marked done by the user rather than reported by the agent.
+    #[serde(default)]
+    pub by_user: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Step {
+    pub kind: StepKind,
+    /// The review stage, for reviews and fixes.
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub stage: Option<usize>,
+    pub agent: AgentSpec,
+    pub pane_id: Option<Uuid>,
+    /// The agent was started (or, for a fix, prompted).
+    pub launched: bool,
+    /// Unix seconds.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub started_at: u64,
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub ended_at: Option<u64>,
+    pub report: Option<Report>,
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub reported_at: Option<u64>,
+    /// The commit the step ended on.
+    pub head: Option<String>,
+    /// An earlier agent started the step and was stopped.
+    #[serde(default)]
+    pub restarted: bool,
+}
+
+impl Step {
+    fn new(kind: StepKind, stage: Option<usize>, agent: AgentSpec) -> Self {
+        Self {
+            kind,
+            stage,
+            agent,
+            pane_id: None,
+            launched: false,
+            started_at: now(),
+            ended_at: None,
+            report: None,
+            reported_at: None,
+            head: None,
+            restarted: false,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub enum AttentionReason {
+    /// The agent stopped without reporting, so it is likely asking something.
+    Question,
+    /// The agent is waiting on a permission prompt or another dialog.
+    Blocked,
+    /// The agent isn't running in its pane anymore.
+    AgentExited,
+    /// The step's pane was closed.
+    PaneClosed,
+    /// Something btmux ran failed; retry once it's fixed.
+    Error,
+    ChecksFailed,
+    /// `gh` keeps failing to reach the pull request.
+    GithubUnreachable,
+    /// The pull request was closed without being merged.
+    PrClosed,
+}
+
+impl AttentionReason {
+    /// Held until the user retries, rather than rechecked on every pass.
+    pub fn holds(self) -> bool {
+        matches!(self, Self::Error | Self::PrClosed)
+    }
+}
+
+/// Why a task waits for the user.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Attention {
+    pub reason: AttentionReason,
+    pub message: Option<String>,
+    /// The pane to go to.
+    pub pane_id: Option<Uuid>,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub since: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub enum PrStatus {
+    Draft,
+    Open,
+    Merged,
+    Closed,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub enum ChecksStatus {
+    Pending,
+    Success,
+    Failure,
+}
+
+/// A check that failed, as `gh` names it.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct FailedCheck {
+    pub name: String,
+    pub url: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct TaskPr {
+    pub number: u32,
+    pub url: String,
+    pub status: PrStatus,
+    /// `None` without checks.
+    pub checks: Option<ChecksStatus>,
+    #[serde(default)]
+    pub failed: Vec<FailedCheck>,
+    /// The commit the checks are for.
+    #[serde(default)]
+    pub head: Option<String>,
+    /// GitHub merges it by itself once it can.
+    #[serde(default)]
+    pub auto_merge: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Task {
+    #[cfg_attr(test, ts(type = "number"))]
+    pub id: TaskId,
+    pub title: String,
+    pub body: String,
+    /// As submitted; `repo_root` once resolved.
+    pub repo: String,
+    pub repo_root: Option<String>,
+    /// The base branch, once resolved.
+    pub base: Option<String>,
+    /// What the worktree started from, which reviews diff against.
+    pub base_commit: Option<String>,
+    pub implementer: AgentSpec,
+    pub stages: Vec<ReviewStage>,
+    pub merge: MergeMode,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub created_at: u64,
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub finished_at: Option<u64>,
+    pub phase: Phase,
+    pub steps: Vec<Step>,
+    pub session_id: Option<Uuid>,
+    pub window_id: Option<Uuid>,
+    /// The window's first pane, a shell in the worktree.
+    pub shell_pane: Option<Uuid>,
+    /// The pane the implementer runs in, for fixes.
+    pub implementer_pane: Option<Uuid>,
+    pub worktree: Option<String>,
+    pub branch: Option<String>,
+    /// The session was created for this task, and goes with it if empty.
+    pub created_session: bool,
+    pub pr: Option<TaskPr>,
+    /// Unix seconds when GitHub accepted a merge, which may only queue it or
+    /// turn on auto-merge; the task is merged once GitHub says so.
+    #[serde(default)]
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub merge_requested_at: Option<u64>,
+    /// A merge btmux asked for may have turned on GitHub's auto-merge, which
+    /// outlasts failed checks and pushes.
+    #[serde(default)]
+    pub merge_armed: bool,
+    /// btmux is asking GitHub to merge, so cancelling waits.
+    #[serde(skip)]
+    #[cfg_attr(test, ts(skip))]
+    pub merge_in_flight: bool,
+    pub attention: Option<Attention>,
+    /// The worktree and window were removed.
+    pub cleaned_up: bool,
+}
+
+impl Task {
+    pub fn current_step(&self) -> Option<&Step> {
+        (self.phase == Phase::Running)
+            .then(|| self.steps.last())
+            .flatten()
+    }
+
+    fn current_step_mut(&mut self) -> Option<&mut Step> {
+        if self.phase != Phase::Running {
+            return None;
+        }
+        self.steps.last_mut()
+    }
+
+    /// Panes running this task's agents.
+    fn agent_panes(&self) -> Vec<Uuid> {
+        let mut panes: Vec<Uuid> = self.steps.iter().filter_map(|s| s.pane_id).collect();
+        panes.extend(self.implementer_pane);
+        panes.sort();
+        panes.dedup();
+        panes
+    }
+}
+
+/// What the user can do to a task.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(tag = "type", rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub enum TaskAction {
+    /// Stop its agents; the worktree stays until cleaned up.
+    Cancel,
+    /// Clear what it's waiting on and try again.
+    Retry,
+    /// Start the current step again with a fresh agent.
+    RestartStep,
+    /// End the current step as if the agent had reported it done.
+    MarkDone { summary: Option<String> },
+    /// Remind the current step's agent to report.
+    Nudge,
+    /// Have the implementer fix the pull request's failed checks.
+    FixChecks,
+    /// Merge the pull request now.
+    Merge,
+    /// Remove the worktree and window, and the branch unless `keep_branch`.
+    CleanUp { keep_branch: bool },
+    /// Forget a finished task.
+    Delete,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct Saved {
+    #[serde(default)]
+    next_id: TaskId,
+    #[serde(default)]
+    tasks: Vec<Task>,
+}
+
+#[derive(Default)]
+struct Inner {
+    saved: Saved,
+    path: Option<PathBuf>,
+}
+
+/// Every task, saved to `tasks.json` beside the state file on each change
+/// and broadcast to control sockets.
+pub struct Tasks {
+    inner: Mutex<Inner>,
+    events: broadcast::Sender<String>,
+    wake: Arc<Notify>,
+}
+
+impl Tasks {
+    pub fn new(events: broadcast::Sender<String>) -> Self {
+        Self {
+            inner: Mutex::default(),
+            events,
+            wake: Arc::default(),
+        }
+    }
+
+    /// Loads the saved tasks and saves changes to `path` from now on.
+    pub fn load(&self, path: PathBuf) {
+        let saved = match std::fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice::<Saved>(&bytes).unwrap_or_else(|error| {
+                tracing::warn!("ignoring {}: {error}", path.display());
+                Saved::default()
+            }),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Saved::default(),
+            Err(error) => {
+                tracing::warn!("cannot read {}: {error}", path.display());
+                Saved::default()
+            }
+        };
+        let mut inner = self.inner.lock().unwrap();
+        inner.saved = saved;
+        inner.path = Some(path);
+        drop(inner);
+        self.publish();
+    }
+
+    pub fn list(&self) -> Vec<Task> {
+        self.inner.lock().unwrap().saved.tasks.clone()
+    }
+
+    pub fn get(&self, id: TaskId) -> Option<Task> {
+        let inner = self.inner.lock().unwrap();
+        inner.saved.tasks.iter().find(|t| t.id == id).cloned()
+    }
+
+    /// Changes a task, then saves and broadcasts if `f` changed it.
+    pub fn update<R>(&self, id: TaskId, f: impl FnOnce(&mut Task) -> R) -> Option<R> {
+        let mut inner = self.inner.lock().unwrap();
+        let task = inner.saved.tasks.iter_mut().find(|t| t.id == id)?;
+        let before = task.clone();
+        let result = f(task);
+        // Neither saved nor sent.
+        let changed = Task {
+            merge_in_flight: task.merge_in_flight,
+            ..before
+        } != *task;
+        if changed {
+            Self::save(&inner);
+            drop(inner);
+            self.publish();
+        }
+        Some(result)
+    }
+
+    fn insert(&self, make: impl FnOnce(TaskId) -> Task) -> TaskId {
+        let mut inner = self.inner.lock().unwrap();
+        inner.saved.next_id = inner.saved.next_id.max(1);
+        let id = inner.saved.next_id;
+        inner.saved.next_id += 1;
+        inner.saved.tasks.push(make(id));
+        Self::save(&inner);
+        drop(inner);
+        self.publish();
+        self.wake();
+        id
+    }
+
+    fn remove(&self, id: TaskId) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.saved.tasks.retain(|t| t.id != id);
+        Self::save(&inner);
+        drop(inner);
+        self.publish();
+    }
+
+    /// The task whose current step runs in `pane_id`, and that step.
+    pub fn step_of_pane(&self, pane_id: Uuid) -> Option<(Task, usize)> {
+        let inner = self.inner.lock().unwrap();
+        inner.saved.tasks.iter().find_map(|task| {
+            let step = task.current_step()?;
+            (step.pane_id == Some(pane_id)).then(|| (task.clone(), task.steps.len() - 1))
+        })
+    }
+
+    /// Wakes the runner.
+    pub fn wake(&self) {
+        self.wake.notify_one();
+    }
+
+    fn waker(&self) -> Arc<Notify> {
+        self.wake.clone()
+    }
+
+    /// `ServerMessage::Tasks` with every task.
+    pub fn message(&self) -> String {
+        serde_json::to_string(&crate::ws::control::ServerMessage::Tasks { tasks: self.list() })
+            .unwrap()
+    }
+
+    fn publish(&self) {
+        let _ = self.events.send(self.message());
+    }
+
+    fn save(inner: &Inner) {
+        let Some(path) = &inner.path else { return };
+        let json = serde_json::to_vec_pretty(&inner.saved).unwrap();
+        let tmp = path.with_extension("json.tmp");
+        let result = std::fs::write(&tmp, json).and_then(|()| std::fs::rename(&tmp, path));
+        if let Err(error) = result {
+            tracing::warn!("cannot save {}: {error}", path.display());
+        }
+    }
+}
+
+pub(crate) fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn trimmed(text: &str, max: usize) -> String {
+    let text = text.trim();
+    if text.len() <= max {
+        return text.to_string();
+    }
+    let mut end = max;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &text[..end])
+}
+
+fn check_agent(agent: &AgentSpec) -> Result<AgentSpec, String> {
+    let clean = |value: &Option<String>, what: &str| -> Result<Option<String>, String> {
+        let Some(value) = value.as_deref().map(str::trim).filter(|v| !v.is_empty()) else {
+            return Ok(None);
+        };
+        if value.starts_with('-')
+            || value.len() > 100
+            || value.chars().any(|c| c.is_whitespace() || c.is_control())
+        {
+            return Err(format!("Invalid {what}: {value:?}"));
+        }
+        Ok(Some(value.to_string()))
+    };
+    Ok(AgentSpec {
+        cli: agent.cli,
+        model: clean(&agent.model, "model")?,
+        effort: clean(&agent.effort, "effort")?,
+    })
+}
+
+/// Checks a submitted task and queues it.
+pub fn create(
+    state: &crate::session::manager::SessionManager,
+    spec: TaskSpec,
+) -> Result<TaskId, String> {
+    let title = spec.title.trim().to_string();
+    if title.is_empty() {
+        return Err("The task needs a title".into());
+    }
+    if title.chars().count() > MAX_TITLE {
+        return Err(format!("The title is longer than {MAX_TITLE} characters"));
+    }
+    let body = spec.body.trim().to_string();
+    if body.len() > MAX_BODY {
+        return Err("The description is too long".into());
+    }
+    let repo = spec.repo.trim().to_string();
+    if repo.is_empty() {
+        return Err("The task needs a repository".into());
+    }
+    if repo.starts_with('-') {
+        return Err(format!("Invalid repository: {repo:?}"));
+    }
+    let base = spec
+        .base
+        .as_deref()
+        .map(str::trim)
+        .filter(|b| !b.is_empty())
+        .map(str::to_string);
+    if base.as_deref().is_some_and(|b| b.starts_with('-')) {
+        return Err("Invalid base branch".into());
+    }
+    if spec.stages.len() > MAX_STAGES {
+        return Err(format!("At most {MAX_STAGES} review stages"));
+    }
+    let implementer = check_agent(&spec.implementer)?;
+    let stages = spec
+        .stages
+        .iter()
+        .map(|stage| {
+            Ok(ReviewStage {
+                reviewer: check_agent(&stage.reviewer)?,
+                fixer: stage.fixer,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok(state.tasks.insert(|id| Task {
+        id,
+        title,
+        body,
+        repo,
+        repo_root: None,
+        base,
+        base_commit: None,
+        implementer,
+        stages,
+        merge: spec.merge,
+        created_at: now(),
+        finished_at: None,
+        phase: Phase::Setup,
+        steps: Vec::new(),
+        session_id: None,
+        window_id: None,
+        shell_pane: None,
+        implementer_pane: None,
+        worktree: None,
+        branch: None,
+        created_session: false,
+        pr: None,
+        merge_requested_at: None,
+        merge_armed: false,
+        merge_in_flight: false,
+        attention: None,
+        cleaned_up: false,
+    }))
+}
+
+const MERGING: &str = "btmux is asking GitHub to merge the pull request; try again in a moment";
+
+/// Runs a user action on a task.
+pub async fn act(state: &AppState, id: TaskId, action: TaskAction) -> Result<(), String> {
+    let task = state
+        .read()
+        .await
+        .tasks
+        .get(id)
+        .ok_or_else(|| format!("No task #{id}"))?;
+    match action {
+        TaskAction::Cancel => {
+            // Against the current task, so no merge starts after it.
+            let canceled = state.read().await.tasks.update(id, |task| {
+                if task.phase.finished() {
+                    return Err("The task already ended".to_string());
+                }
+                if task.merge_in_flight {
+                    return Err(MERGING.into());
+                }
+                task.phase = Phase::Canceled;
+                task.attention = None;
+                task.finished_at = Some(now());
+                task.merge_requested_at = None;
+                Ok(task.pr.clone().filter(|_| task.merge_armed))
+            });
+            let requested = canceled.ok_or_else(|| format!("No task #{id}"))??;
+            // With any pane launched since the action was asked for.
+            let task = state.read().await.tasks.get(id).unwrap_or(task);
+            {
+                let mut mgr = state.write().await;
+                for pane in task.agent_panes() {
+                    if Some(pane) != task.shell_pane && mgr.find_pane(pane).is_some() {
+                        let _ = mgr.kill_pane_by_id(pane);
+                    }
+                }
+                crate::ws::control::broadcast_state(&mgr);
+            }
+            // Auto-merge that btmux turned on; a merge queue keeps its entry.
+            if let Some(pr) = requested {
+                let shell = state.read().await.shell().to_owned();
+                if let Some(dir) = task.worktree.as_deref().or(task.repo_root.as_deref()) {
+                    if let Err(error) =
+                        git::pr_disable_auto(&shell, std::path::Path::new(dir), &pr.url).await
+                    {
+                        tracing::warn!("task #{id}: {error}");
+                    }
+                }
+            }
+            Ok(())
+        }
+        TaskAction::Retry => {
+            let mgr = state.read().await;
+            mgr.tasks.update(id, |task| task.attention = None);
+            mgr.tasks.wake();
+            Ok(())
+        }
+        TaskAction::RestartStep => {
+            let step = task.current_step().ok_or("No step is running")?.clone();
+            let mut mgr = state.write().await;
+            // A fix reuses the implementer's pane; anything else gets a new one.
+            if let Some(pane) = step.pane_id {
+                if mgr.find_pane(pane).is_some() && !step.kind.follows_up() {
+                    let _ = mgr.kill_pane_by_id(pane);
+                    crate::ws::control::broadcast_state(&mgr);
+                }
+            }
+            mgr.tasks.update(id, |task| {
+                if step.kind == StepKind::Implement {
+                    task.implementer_pane = None;
+                }
+                if let Some(step) = task.current_step_mut() {
+                    step.pane_id = None;
+                    step.launched = false;
+                    step.report = None;
+                    step.reported_at = None;
+                    step.started_at = now();
+                    step.restarted = true;
+                }
+                task.attention = None;
+            });
+            mgr.tasks.wake();
+            Ok(())
+        }
+        TaskAction::MarkDone { summary } => {
+            task.current_step().ok_or("No step is running")?;
+            let mgr = state.read().await;
+            mgr.tasks.update(id, |task| {
+                if let Some(step) = task.current_step_mut() {
+                    step.report = Some(Report {
+                        kind: ReportKind::Done,
+                        summary: summary
+                            .map(|s| trimmed(&s, MAX_REPORT))
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or_else(|| "Marked done by the user.".into()),
+                        findings: None,
+                        by_user: true,
+                    });
+                    // Nothing to wait for.
+                    step.reported_at = Some(0);
+                }
+                task.attention = None;
+            });
+            mgr.tasks.wake();
+            Ok(())
+        }
+        TaskAction::Nudge => {
+            let step = task.current_step().ok_or("No step is running")?;
+            let pane = step.pane_id.ok_or("The step has no agent yet")?;
+            crate::automation::send_prompt(
+                state,
+                pane,
+                &prompts::nudge(&task, step),
+                false,
+                crate::automation::DEFAULT_WAIT,
+            )
+            .await
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+        }
+        TaskAction::FixChecks => {
+            // The fix isn't to merge by itself.
+            runner::disarm(state, &task).await?;
+            let mgr = state.read().await;
+            let started = mgr.tasks.update(id, |task| {
+                let Some(pr) = task.pr.as_ref().filter(|_| task.phase == Phase::Ready) else {
+                    return Err("The task has no pull request waiting");
+                };
+                if !matches!(pr.status, PrStatus::Draft | PrStatus::Open) {
+                    return Err("The pull request isn't open");
+                }
+                if pr.checks != Some(ChecksStatus::Failure) && pr.failed.is_empty() {
+                    return Err("The pull request's checks haven't failed");
+                }
+                if task.merge_in_flight {
+                    return Err(MERGING);
+                }
+                runner::fix_checks(task);
+                Ok(())
+            });
+            started.ok_or_else(|| format!("No task #{id}"))??;
+            mgr.tasks.wake();
+            Ok(())
+        }
+        TaskAction::Merge => match runner::merge(state, id).await? {
+            true => Ok(()),
+            false => Err("The task isn't ready to merge".into()),
+        },
+        TaskAction::CleanUp { keep_branch } => {
+            if !matches!(
+                task.phase,
+                Phase::Ready | Phase::Merged | Phase::Done | Phase::Canceled
+            ) {
+                return Err("Cancel the task first".into());
+            }
+            if task.cleaned_up {
+                return Err("Already cleaned up".into());
+            }
+            // Confirmed by the user, so the worktree's changes go too.
+            runner::clean_up(state, &task, keep_branch, true).await?;
+            let mgr = state.read().await;
+            mgr.tasks.update(id, |task| {
+                if !task.phase.finished() {
+                    task.phase = Phase::Done;
+                    task.finished_at = Some(now());
+                }
+                task.attention = None;
+            });
+            Ok(())
+        }
+        TaskAction::Delete => {
+            if !task.phase.finished() {
+                return Err("Cancel the task first".into());
+            }
+            state.read().await.tasks.remove(id);
+            Ok(())
+        }
+    }
+}
+
+/// Records an agent's report for the step running in `pane_id`.
+pub fn report(
+    mgr: &crate::session::manager::SessionManager,
+    pane_id: Uuid,
+    kind: ReportKind,
+    summary: &str,
+    findings: Option<&str>,
+) -> Result<TaskId, String> {
+    let (task, index) = mgr
+        .tasks
+        .step_of_pane(pane_id)
+        .ok_or("No task step in this pane is waiting for a report")?;
+    let step = &task.steps[index];
+    let findings = findings
+        .map(|f| trimmed(f, MAX_REPORT))
+        .filter(|f| !f.is_empty());
+    let summary = trimmed(summary, MAX_REPORT);
+    let kind = match kind {
+        ReportKind::Findings => {
+            let fixer = step.stage.and_then(|s| task.stages.get(s)).map(|s| s.fixer);
+            if step.kind != StepKind::Review || fixer != Some(Fixer::Implementer) {
+                return Err(
+                    "This step fixes what it finds itself: fix the findings, then report done"
+                        .into(),
+                );
+            }
+            if findings.is_none() {
+                return Err("Pass the findings, or report done if there are none".into());
+            }
+            ReportKind::Findings
+        }
+        ReportKind::Done => ReportKind::Done,
+    };
+    if summary.is_empty() && findings.is_none() {
+        return Err("Pass a summary".into());
+    }
+    let summary = if summary.is_empty() {
+        "Findings for the implementer.".into()
+    } else {
+        summary
+    };
+    mgr.tasks.update(task.id, |task| {
+        if let Some(step) = task.current_step_mut() {
+            step.report = Some(Report {
+                kind,
+                summary,
+                findings,
+                by_user: false,
+            });
+            step.reported_at = Some(now());
+        }
+        if task.attention.as_ref().is_some_and(|a| !a.reason.holds()) {
+            task.attention = None;
+        }
+    });
+    mgr.tasks.wake();
+    Ok(task.id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn agent() -> AgentSpec {
+        AgentSpec {
+            cli: AgentCli::Claude,
+            model: Some(" opus ".into()),
+            effort: None,
+        }
+    }
+
+    pub(super) fn manager() -> crate::session::manager::SessionManager {
+        let (exit_tx, _) = tokio::sync::mpsc::unbounded_channel();
+        let (meta_tx, _) = tokio::sync::mpsc::unbounded_channel();
+        crate::session::manager::SessionManager::new(
+            "/bin/sh".into(),
+            crate::config::FileConfig::default(),
+            exit_tx,
+            meta_tx,
+            8044,
+            None,
+        )
+    }
+
+    pub(super) fn spec() -> TaskSpec {
+        TaskSpec {
+            title: " Fix it ".into(),
+            body: "Details".into(),
+            repo: "/tmp/repo".into(),
+            base: Some(" ".into()),
+            implementer: agent(),
+            stages: vec![ReviewStage {
+                reviewer: agent(),
+                fixer: Fixer::Implementer,
+            }],
+            merge: MergeMode::Manual,
+        }
+    }
+
+    #[test]
+    fn creates_numbered_tasks_with_clean_fields() {
+        let mgr = manager();
+        let mut events = mgr.events().subscribe();
+        assert_eq!(create(&mgr, spec()).unwrap(), 1);
+        assert_eq!(create(&mgr, spec()).unwrap(), 2);
+        let task = mgr.tasks.get(1).unwrap();
+        assert_eq!(task.title, "Fix it");
+        assert_eq!(task.base, None);
+        assert_eq!(task.implementer.model.as_deref(), Some("opus"));
+        assert_eq!(task.phase, Phase::Setup);
+        let message: serde_json::Value = serde_json::from_str(&events.try_recv().unwrap()).unwrap();
+        assert_eq!(message["type"], "tasks");
+    }
+
+    #[tokio::test]
+    async fn cancel_and_merge_exclude_each_other() {
+        let mgr = manager();
+        let id = create(&mgr, spec()).unwrap();
+        mgr.tasks.update(id, |task| {
+            task.phase = Phase::Ready;
+            task.pr = Some(TaskPr {
+                number: 7,
+                url: "https://github.com/o/r/pull/7".into(),
+                status: PrStatus::Open,
+                checks: Some(ChecksStatus::Success),
+                failed: Vec::new(),
+                head: Some("a".into()),
+                auto_merge: false,
+            });
+            task.merge_in_flight = true;
+        });
+        let state: crate::AppState = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
+        // A merge being requested holds off a cancel, and a second merge.
+        let refused = act(&state, id, TaskAction::Cancel).await.unwrap_err();
+        assert!(refused.contains("merge"), "{refused}");
+        assert_eq!(runner::merge(&state, id).await, Ok(false));
+        // Once canceled, a poll that saw passing checks can't merge it.
+        state
+            .read()
+            .await
+            .tasks
+            .update(id, |task| task.merge_in_flight = false);
+        act(&state, id, TaskAction::Cancel).await.unwrap();
+        assert_eq!(runner::merge(&state, id).await, Ok(false));
+        assert_eq!(
+            state.read().await.tasks.get(id).unwrap().phase,
+            Phase::Canceled
+        );
+    }
+
+    #[tokio::test]
+    async fn fixes_checks_only_on_an_open_pull_request() {
+        let mgr = manager();
+        let id = create(&mgr, spec()).unwrap();
+        let state: crate::AppState = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
+        let set = async |status, checks| {
+            state.read().await.tasks.update(id, |task| {
+                task.phase = Phase::Ready;
+                task.pr = Some(TaskPr {
+                    number: 7,
+                    url: "u".into(),
+                    status,
+                    checks,
+                    failed: vec![FailedCheck {
+                        name: "lint".into(),
+                        url: None,
+                    }],
+                    head: None,
+                    auto_merge: false,
+                });
+            });
+        };
+        set(PrStatus::Closed, Some(ChecksStatus::Failure)).await;
+        assert!(act(&state, id, TaskAction::FixChecks).await.is_err());
+        // Asked for while other checks still run.
+        set(PrStatus::Open, Some(ChecksStatus::Pending)).await;
+        state
+            .read()
+            .await
+            .tasks
+            .update(id, |task| task.merge_in_flight = true);
+        assert!(act(&state, id, TaskAction::FixChecks).await.is_err());
+        state
+            .read()
+            .await
+            .tasks
+            .update(id, |task| task.merge_in_flight = false);
+        act(&state, id, TaskAction::FixChecks).await.unwrap();
+        assert_eq!(
+            state.read().await.tasks.get(id).unwrap().phase,
+            Phase::Running
+        );
+    }
+
+    #[test]
+    fn merge_claims_are_not_sent() {
+        let mgr = manager();
+        let id = create(&mgr, spec()).unwrap();
+        let mut events = mgr.events().subscribe();
+        mgr.tasks.update(id, |task| task.merge_in_flight = true);
+        assert!(mgr.tasks.get(id).unwrap().merge_in_flight);
+        assert!(events.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn restarts_steps_whose_agent_was_stopped() {
+        let mut mgr = manager();
+        let session = mgr
+            .create_session_in(None, None, None, crate::session::Runtime::Local)
+            .await;
+        let shell = mgr
+            .sessions
+            .iter()
+            .find(|s| s.id == session)
+            .unwrap()
+            .windows[0]
+            .panes[0]
+            .id;
+        // Beside the task window's shell. Restored after a restart, it runs
+        // no shell until a tab attaches.
+        let pane = mgr
+            .split_pane_with(
+                shell,
+                "right",
+                None,
+                false,
+                crate::pane_exit::Launch::default(),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let id = create(&mgr, spec()).unwrap();
+        let other = create(&mgr, spec()).unwrap();
+        for (task_id, pane_id) in [(id, pane), (other, Uuid::new_v4())] {
+            mgr.tasks.update(task_id, |task| {
+                task.phase = Phase::Running;
+                task.implementer_pane = Some(pane_id);
+                let mut step = Step::new(StepKind::Implement, None, agent());
+                step.pane_id = Some(pane_id);
+                step.launched = true;
+                task.steps.push(step);
+            });
+        }
+        let state: crate::AppState = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
+        runner::resume_interrupted(&state).await;
+        let mgr = state.read().await;
+        let task = mgr.tasks.get(id).unwrap();
+        let step = &task.steps[0];
+        assert!(!step.launched && step.restarted && step.pane_id.is_none());
+        assert_eq!(task.implementer_pane, None);
+        assert!(
+            mgr.find_pane(pane).is_none(),
+            "the fresh shell's pane is closed"
+        );
+        // A closed pane is left for the runner to report.
+        assert!(mgr.tasks.get(other).unwrap().steps[0].launched);
+    }
+
+    #[test]
+    fn refuses_option_like_values() {
+        let mgr = manager();
+        let mut bad = spec();
+        bad.implementer.model = Some("--dangerously-skip-permissions".into());
+        assert!(create(&mgr, bad).is_err());
+        let mut bad = spec();
+        bad.repo = "--upload-pack=x".into();
+        assert!(create(&mgr, bad).is_err());
+        let mut bad = spec();
+        bad.title = "  ".into();
+        assert!(create(&mgr, bad).is_err());
+    }
+
+    #[test]
+    fn reports_go_to_the_current_step_of_the_pane() {
+        let mgr = manager();
+        let id = create(&mgr, spec()).unwrap();
+        let pane = Uuid::new_v4();
+        assert!(report(&mgr, pane, ReportKind::Done, "x", None).is_err());
+        mgr.tasks.update(id, |task| {
+            task.phase = Phase::Running;
+            let mut step = Step::new(StepKind::Implement, None, agent());
+            step.pane_id = Some(pane);
+            task.steps.push(step);
+        });
+        // Implementers fix their own work.
+        assert!(report(&mgr, pane, ReportKind::Findings, "", Some("1. bug")).is_err());
+        assert_eq!(report(&mgr, pane, ReportKind::Done, "Did it", None), Ok(id));
+        let task = mgr.tasks.get(id).unwrap();
+        assert_eq!(task.steps[0].report.as_ref().unwrap().summary, "Did it");
+
+        mgr.tasks.update(id, |task| {
+            let mut step = Step::new(StepKind::Review, Some(0), agent());
+            step.pane_id = Some(pane);
+            task.steps.push(step);
+        });
+        assert!(report(&mgr, pane, ReportKind::Findings, "", None).is_err());
+        report(&mgr, pane, ReportKind::Findings, "", Some("1. bug")).unwrap();
+        let report = mgr.tasks.get(id).unwrap().steps[1].report.clone().unwrap();
+        assert_eq!(report.kind, ReportKind::Findings);
+        assert_eq!(report.findings.as_deref(), Some("1. bug"));
+    }
+
+    #[test]
+    fn saves_and_loads_tasks() {
+        let dir = std::env::temp_dir().join(format!("btmux-tasks-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("tasks.json");
+        let mgr = manager();
+        mgr.tasks.load(path.clone());
+        create(&mgr, spec()).unwrap();
+        let other = manager();
+        other.tasks.load(path);
+        assert_eq!(other.tasks.list().len(), 1);
+        assert_eq!(create(&other, spec()).unwrap(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn trims_on_a_char_boundary() {
+        assert_eq!(trimmed("ééé", 3), "é…");
+        assert_eq!(trimmed(" ab ", 3), "ab");
+    }
+}

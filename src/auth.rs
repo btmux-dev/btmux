@@ -661,6 +661,8 @@ pub fn guest_route(method: &Method, path: &str) -> Option<Option<uuid::Uuid>> {
     let allowed = match route {
         "notify" => matches!(*method, Method::POST | Method::DELETE),
         "agent-status" => matches!(*method, Method::GET | Method::POST | Method::DELETE),
+        "task-agent" => method == Method::GET,
+        "task-report" => method == Method::POST,
         "telemetry/v1/logs" | "telemetry/v1/metrics" | "widget" | "popup" => method == Method::POST,
         // Popups of guest panes run in the guest.
         route => {

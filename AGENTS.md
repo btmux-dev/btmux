@@ -257,6 +257,62 @@ and touch screens get a `MobileKeyBar` inside it, since the dialog is modal.
 
 `agent_limits.rs` serves `GET /api/agent-limits`: the session, weekly, and per-model subscription limits above agent view's Usage tab (`AgentLimitsPanel.tsx`). It starts each CLI and asks without a prompt, so the CLI does its own auth and btmux never reads a credential: Claude's undocumented `get_usage` control request (`claude -p --safe-mode`; `--safe-mode` skips hooks, MCP, and plugins, while `--bare` skips OAuth too), Codex's experimental `account/rateLimits/read` (`codex app-server`), and Antigravity's `/usage` (`agy -p /usage --output-format json`, answered without a model turn or hooks from 1.1.11, so the same executable's `--version` is checked first; exit status 2 means no account quota; its process group is killed on timeout). Only an open Usage tab in a visible browser tab polls (`useAgentLimits`), each agent's read is shared for 50 s and refreshed on its own (`Reader`): only a first read is waited for, later ones run in the background behind the last limits; a missing `agy` alone asks the shell for its `PATH` only once (`AskShell::Once`), and a failed one keeps the last limits for 10 minutes, with their age shown. A service's `PATH` lacks what shell startup adds, like `~/.local/bin`, so a CLI missing from it runs with the `PATH` of the pane shell, asked for without a terminal (again every 10 minutes while a CLI stays missing). The Health tab finds and runs them the same way. API keys and no login mean no limits, so that agent isn't shown; so does a CLI too old or changed to answer, with a warning logged once per distinct error. Claude's `limits[]` rows are shown in the server's order and severity, so a new meter needs no change; Codex's windows are named by duration, since the weekly one can be `primary` or `secondary`. Antigravity's buckets are named by window and model group, since groups of models share them.
 
+### Tasks
+
+`src/tasks/` runs agent view's Tasks tab: a task (`TaskSpec`: title, body,
+repo path or clone URL, implementer, review stages, merge mode) is carried out
+by agents in panes of a worktree window, in a session named after the repo.
+`Tasks` (on `SessionManager`) keeps them in `tasks.json` beside the state file
+and broadcasts `ServerMessage::Tasks` on every change; `create_task` and
+`task_action` are control commands. `runner.rs` is one loop (a 5 s tick, woken
+by agent status broadcasts and changes) that reconciles each task from its
+saved state, so restarts and upgrades need no handoff: setup (clone,
+`worktree::create_in`, branch `task-N`), then steps (implement, then per
+stage a review and, when the implementer fixes, a fix pasted to it with
+`send_prompt`, else a new implementer, never one beside an implementer still
+running). Sessions are local ones, as btmux runs Git on the host in the
+worktree. A step's pane runs the hidden `btmux
+task run-agent`, typed into its shell so the agent gets the user's
+environment; it fetches its argv (`[tasks] *-args`, model, effort, the prompt
+from `prompts.rs`) from `GET /api/panes/{id}/task-agent` and execs through
+`agent_launch`; agy gets session-only trust in a worktree of a repository it
+trusts (`trust.rs`), as Claude Code and Codex carry trust to worktrees
+themselves. Agents end a step with `btmux task report` (`POST
+.../task-report`, a guest route); agent states without a report become
+attention (question, blocked, exited), which notifies. After each step btmux
+commits leftovers and pushes; after the implementation it opens a draft PR
+with `gh` (`git.rs`, GitHub `origin` only), marks it ready after the last
+stage, polls it every 30 s, merges (`merge-method`), and cleans up. `gh`
+commands name the repository (`--repo`, from origin's configured URL through
+`github::repo_slug`) or the PR's URL, never a bare number. Failed checks
+become a `fix_checks` step for the implementer (`judge_checks`), up to
+`fix-checks` times or until one changes nothing; checks count only for the
+head btmux pushed (`headRefOid`, for 2 minutes), and none yet means pending
+for 5 minutes after a push or after the runner first saw that head, as others
+push too; a pass counts a minute after (`SETTLE`). A failure counts once no
+check is pending; `STALE` is a failure, as the check never finished, unless a
+newer run superseded it (`current_checks`). Failed polls are retried. `finish` refuses a worktree on a branch that isn't
+the task's (`owns_branch`: its own, or, before its PR, that renamed by its
+reflog), and cleanup deletes no other. The runner works on snapshots, so what
+it writes back checks the task is still where it was (`finishing`, `attend`,
+`mark_launched`). A merge passes `--match-head-commit` and only
+sets `merge_requested_at`, as GitHub may queue it; the task is merged once a
+poll says so, and its cleanup doesn't force and keeps commits the merge lacks
+(`holds_branch`), so both wait for the user; a request the queue dropped
+(`pr_queued`) is cleared. The auto-merge it may turn on (`merge_armed`) is
+turned off before a fix and on cancel (`disarm`). `merge` claims the task (`merge_in_flight`, not saved) under the
+task lock, and cancel refuses while it's set, so no merge follows a cancel.
+At startup (`resume_interrupted`), a step whose pane runs no program (a
+restart, not an upgrade) gets a new agent, told the step was interrupted.
+The fake `gh` serves one pull request for `tasks-checks-browser-test.ts`.
+The new task form's model menus come from `GET /api/agent-models/{cli}`
+(`agent_models.rs`), which, like plan limits, asks each CLI without a prompt:
+Claude Code's `initialize` control request, Codex's `model/list`, and `agy
+models` (only if `agy --help` lists it, as older ones would take it as a
+prompt); lists are kept 10 minutes.
+`frontend/test-bin/claude` (also `codex`) is a fake agent that carries out
+steps for `tasks-browser-test.ts` and lists fake models.
+
 ### PTY lifecycle (`src/pty/mod.rs`)
 
 - A `PtyHandle` is created when a pane is created but the shell is **lazily spawned** on first `/ws/pane` connection (`ensure_spawned`), using the cols/rows from the query string.

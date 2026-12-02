@@ -847,6 +847,13 @@ try {
   const popupBox = (await page.locator('dialog[open]').boundingBox())!;
   assert.equal(Math.round(popupBox.width), page.viewportSize()!.width, 'the popup fills the screen');
   const popupKeys = (name: string) => popup.getByRole('button', { name, exact: true });
+  // A dialog takes no touches while it animates in (the connection's pulse never ends).
+  await page.waitForFunction(() =>
+    document
+      .querySelector('dialog[open]')!
+      .getAnimations({ subtree: true })
+      .every((a) => a.playState !== 'running' || a.effect?.getComputedTiming().endTime === Infinity),
+  );
   await popupKeys('Esc').tap();
   for (let eof = 0; eof < 2; eof++) {
     await popupKeys('Ctrl').tap();

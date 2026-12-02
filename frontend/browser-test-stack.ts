@@ -5,7 +5,8 @@
  * nor a running `just dev` affects it. Shells read `shrc` in the config
  * directory (`ENV`) if a test writes one. A fake `multipass` (`test-bin`) logs to
  * the stack's `multipass` directory, and a fake `gh` answers from its `gh`
- * directory.
+ * directory. Fake `claude` and `codex` carry out task steps, saving their
+ * arguments in its `agents` directory.
  *
  * Usage: bun browser-test-stack.ts [--jobs N] [--shard I/N] <test.ts>...
  * `--jobs` runs that many files at once (default `BTMUX_TEST_JOBS`, else 1 in
@@ -150,6 +151,7 @@ async function withStack(
         BTMUX_FAKE_MULTIPASS: path.join(dir, 'multipass'),
         BTMUX_FAKE_GH: path.join(dir, 'gh'),
         BTMUX_FAKE_AGY: path.join(dir, 'agy'),
+        BTMUX_FAKE_AGENTS: path.join(dir, 'agents'),
         BTMUX_FAKE_LSP: path.join(dir, 'lsp'),
         BTMUX_AUTH_TOKEN: token,
         // Never ask GitHub for releases; tests fake update status.
@@ -223,6 +225,7 @@ async function runFile(index: number, test: string) {
           BTMUX_TEST_MULTIPASS: path.join(dir, 'multipass'),
           BTMUX_TEST_GH: path.join(dir, 'gh'),
           BTMUX_TEST_AGY: path.join(dir, 'agy'),
+          BTMUX_TEST_AGENTS: path.join(dir, 'agents'),
           BTMUX_TEST_LSP: path.join(dir, 'lsp'),
         },
         log,

@@ -7,6 +7,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { waitForAsync } from './browser-test-utils';
 
+// The row holding the current marker: Astryx puts it on a row's focusable part.
+const CURRENT_ROW = ':is(li, [role="listitem"]):is([aria-current="true"], :has([aria-current="true"]))';
+
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
 assert(token, 'BTMUX_AUTH_TOKEN is required');
@@ -69,7 +72,7 @@ try {
   await localList.getByText('main', { exact: true }).waitFor();
   assert.equal(await localList.getByRole('listitem').count(), 3);
   assert.match(await localList.innerText(), /\[origin\/main\] Initial/);
-  const selectedBranch = () => localList.locator('[aria-current="true"]').innerText();
+  const selectedBranch = () => localList.locator(CURRENT_ROW).innerText();
   assert.match(await selectedBranch(), /^\*\s+main/);
   console.log('PASS local branch details and current selection');
   await page.keyboard.press('j');
@@ -100,12 +103,12 @@ try {
   await remoteList.getByText('origin/topic', { exact: true }).waitFor();
   assert.equal(await remoteList.getByRole('listitem').count(), 2, 'symbolic origin/HEAD is excluded');
   assert.match(await remoteList.innerText(), /Initial/);
-  assert.equal(await remoteList.locator('[aria-current="true"]').count(), 0);
+  assert.equal(await remoteList.locator(CURRENT_ROW).count(), 0);
   assert.match(await remoteList.innerText(), /origin\/main[\s\S]*upstream/);
-  const selectedRemote = () => remoteList.locator('[aria-current="true"]').innerText();
+  const selectedRemote = () => remoteList.locator(CURRENT_ROW).innerText();
   await page.keyboard.press('Tab');
   assert.match(await selectedRemote(), /origin\/main/, "remote selection starts at HEAD's upstream");
-  assert.equal(await localList.locator('[aria-current="true"]').count(), 0);
+  assert.equal(await localList.locator(CURRENT_ROW).count(), 0);
   assert.match(await localList.innerText(), /main[\s\S]*current, tracking/);
   await page.keyboard.press('j');
   assert.match(await selectedRemote(), /origin\/topic/);
@@ -132,7 +135,7 @@ try {
       button.click();
     });
   assert.match(await selectedRemote(), /origin\/topic/);
-  assert.equal(await localList.locator('[aria-current="true"]').count(), 0);
+  assert.equal(await localList.locator(CURRENT_ROW).count(), 0);
   // Refreshed refs keep both selections on their branches.
   await page.keyboard.press('n');
   await page.getByRole('textbox', { name: 'Branch name', exact: true }).fill('aardvark');

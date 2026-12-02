@@ -25,7 +25,7 @@ use crate::AppState;
 const CACHE_FOR: Duration = Duration::from_secs(50);
 /// A failed read keeps the last limits this long, so a network blip doesn't hide them.
 const KEEP_AFTER_FAILURE: Duration = Duration::from_secs(600);
-const READ_TIMEOUT: Duration = Duration::from_secs(15);
+pub(crate) const READ_TIMEOUT: Duration = Duration::from_secs(15);
 const EXIT_TIMEOUT: Duration = Duration::from_secs(2);
 const SHELL_PATH_TIMEOUT: Duration = Duration::from_secs(10);
 /// How often to ask the pane shell again while a CLI is on no known `PATH`.
@@ -41,7 +41,7 @@ const CODEX_NOT_SUBSCRIBED: i64 = -32600;
 
 /// `--safe-mode` skips hooks, MCP servers, and plugins, keeping the login.
 /// `--bare` wouldn't: it never reads OAuth credentials.
-const CLAUDE_ARGS: &[&str] = &[
+pub(crate) const CLAUDE_ARGS: &[&str] = &[
     "-p",
     "--safe-mode",
     "--no-session-persistence",
@@ -51,10 +51,10 @@ const CLAUDE_ARGS: &[&str] = &[
     "stream-json",
     "--verbose",
 ];
-const CODEX_ARGS: &[&str] = &["app-server"];
+pub(crate) const CODEX_ARGS: &[&str] = &["app-server"];
 /// Answered locally, without a model turn.
 const AGY_ARGS: &[&str] = &["-p", "/usage", "--output-format", "json"];
-const AGY_PROGRAM: &str = "agy";
+pub(crate) const AGY_PROGRAM: &str = "agy";
 /// agy's exit status when there is no account quota, as with an API key.
 const AGY_NO_QUOTA: i32 = 2;
 
@@ -281,7 +281,7 @@ pub(crate) fn find_in(program: &OsStr, path: &OsStr) -> Option<std::path::PathBu
         .find(|file| is_executable(file))
 }
 
-fn agent_program(agent: Agent) -> OsString {
+pub(crate) fn agent_program(agent: Agent) -> OsString {
     agent_launch::program(agent, &|key| std::env::var_os(key))
 }
 
@@ -517,9 +517,10 @@ fn version_at_least(version: &str, min: [u64; 3]) -> bool {
     have >= min
 }
 
-/// Runs `program` to its exit, without input. A timeout or cancellation kills
-/// its whole tree, since hooks and wrappers can leave children behind.
-async fn run_to_end(
+/// Runs `program` to its exit, without input, keeping its output. A timeout
+/// or cancellation kills its whole tree, since hooks and wrappers can leave
+/// children behind.
+pub(crate) async fn run_to_end(
     program: &Path,
     path: Option<OsString>,
     args: &[&str],
@@ -534,7 +535,8 @@ async fn run_to_end(
         .env_remove("BTMUX_PANE_ID")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        // agy prints its help here.
+        .stderr(Stdio::piped())
         .kill_on_drop(true);
     if let Some(path) = path {
         command.env("PATH", path);
@@ -558,7 +560,7 @@ async fn run_to_end(
 }
 
 /// Writes one JSON line per request, then returns the first output line `reply` accepts.
-async fn exchange(
+pub(crate) async fn exchange(
     program: OsString,
     path: Option<OsString>,
     args: &[&str],

@@ -8,6 +8,15 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Added
+
+- Tasks, a new tab in the agent view: give a task to an implementer agent,
+  which works in a new worktree and window, have review stages check it one
+  at a time, and get a pull request that merges when you say or once checks
+  pass, then cleans up after itself. Tasks waiting for an answer are marked
+  and notify you, and a click shows the agent's pane.
+  ([#228](https://github.com/btmux-dev/btmux/pull/228))
+
 ### Fixed
 
 - A language server's question, such as nil's offer to fetch flake inputs

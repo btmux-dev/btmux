@@ -9,6 +9,7 @@ import type {
   ConnectStatus,
   Editor,
   GithubStatus,
+  Task,
   PopupSummary,
   TailscaleStatus,
   SandboxHealth,
@@ -55,6 +56,9 @@ interface AppStore {
   popupShown: PopupSummary | null;
   /** Pull request and CI status by `githubKey(repo_id, branch)`. */
   github: Map<string, GithubStatus>;
+  /** Every task, as the server last sent them. */
+  tasks: Task[];
+  setTasks: (tasks: Task[]) => void;
   setGithub: (statuses: GithubStatus[]) => void;
   agentTelemetry: Record<string, AgentTelemetry>;
   updateAgentTelemetry: (panes: AgentTelemetry[], replace?: boolean, removed?: string[]) => void;
@@ -275,6 +279,8 @@ export const useStore = create<AppStore>((set, get) => ({
   popups: [],
   popupShown: null,
   github: new Map(),
+  tasks: [],
+  setTasks: (tasks) => set({ tasks }),
   setGithub: (statuses) => set({ github: new Map(statuses.map((s) => [githubKey(s.repo_id, s.branch), s])) }),
   agentTelemetry: {},
   updateAgentTelemetry: (panes, replace = false, removed = []) =>

@@ -1,0 +1,179 @@
+/** Run with `bun browser-test-stack.ts tasks-checks-browser-test.ts`. */
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { chromium, type Page } from 'playwright';
+import { waitForAsync } from './browser-test-utils';
+
+const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
+const token = process.env.BTMUX_AUTH_TOKEN;
+const agents = process.env.BTMUX_TEST_AGENTS;
+const gh = process.env.BTMUX_TEST_GH;
+assert(token, 'BTMUX_AUTH_TOKEN is required');
+assert(agents && gh, 'BTMUX_TEST_AGENTS and BTMUX_TEST_GH are required (run through browser-test-stack.ts)');
+
+// A repository whose origin is on GitHub, rewritten to a local bare repository,
+// so btmux opens pull requests with the fake `gh`, which fails the checks until
+// a commit adds ci-fixed.txt.
+const parent = realpathSync(mkdtempSync(path.join(tmpdir(), 'btmux-task-checks-test-')));
+const origin = path.join(parent, 'hello-ci.git');
+const originUrl = 'https://github.com/test/hello-ci.git';
+const repo = path.join(parent, 'hello-ci');
+const git = (dir: string, ...args: string[]) =>
+  execFileSync('git', ['-C', dir, ...args], {
+    encoding: 'utf8',
+    env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+  }).trim();
+mkdirSync(origin, { recursive: true });
+git(origin, 'init', '-q', '--bare', '-b', 'main');
+mkdirSync(repo);
+git(repo, 'init', '-q', '-b', 'main');
+git(repo, 'config', 'user.name', 'Test');
+git(repo, 'config', 'user.email', 'test@example.com');
+writeFileSync(path.join(repo, 'README.md'), '# Hello\n');
+git(repo, 'add', '.');
+git(repo, 'commit', '-qm', 'Initial');
+git(repo, 'remote', 'add', 'origin', originUrl);
+git(repo, 'config', `url.${origin}.insteadOf`, originUrl);
+git(repo, 'push', '-q', 'origin', 'main');
+mkdirSync(path.join(gh, 'pr'), { recursive: true });
+mkdirSync(agents, { recursive: true });
+
+type Task = {
+  id: number;
+  phase: string;
+  attention: { reason: string; message: string | null } | null;
+  steps: { kind: string; head: string | null }[];
+  worktree: string | null;
+  merge_requested_at: number | null;
+};
+const taskOf = (page: Page, id: number) =>
+  page.evaluate(async (id) => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    return (useStore.getState().tasks as Task[]).find((task) => task.id === id) ?? null;
+  }, id);
+
+const browser = await chromium.launch({ headless: true, channel: process.env.BTMUX_TEST_BROWSER });
+const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+const page = await context.newPage();
+try {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.goto(`${url}/s/0`);
+  await page.getByLabel('Access token').fill(token);
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await waitForAsync(page, async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    const state = useStore.getState();
+    if (state.allSessions.length === 0) return false;
+    state.setAgentGridOpen(true);
+    return true;
+  });
+  await page.getByRole('tab', { name: 'Tasks' }).click();
+
+  const create = async (title: string, merge: 'Merge once checks pass' | 'I merge the pull request') => {
+    await page.getByRole('button', { name: 'New task' }).first().click();
+    const form = page.getByRole('dialog', { name: 'New task' });
+    await form.getByRole('textbox', { name: 'Title' }).fill(title);
+    await form.getByRole('textbox', { name: 'Repository' }).fill(repo);
+    const remove = form.getByRole('button', { name: 'Remove stage 1' });
+    if (await remove.isVisible()) await remove.click();
+    await form.getByRole('combobox', { name: 'Merging' }).click();
+    await page.getByRole('option', { name: merge }).click();
+    await form.getByRole('button', { name: 'Create task' }).click();
+    await form.waitFor({ state: 'hidden' });
+  };
+
+  const waitForTask = async (id: number, check: (task: Task) => boolean, timeout = 90_000) => {
+    const deadline = Date.now() + timeout;
+    for (;;) {
+      const task = await taskOf(page, id);
+      if (task && check(task)) return task;
+      assert(Date.now() < deadline, `task ${id} never got there: ${JSON.stringify(task)}`);
+      await Bun.sleep(200);
+    }
+  };
+
+  // Failed checks go to the implementer, whose fix passes them. The merge only
+  // queues the pull request, so the task waits for GitHub to merge it.
+  writeFileSync(path.join(gh, 'pr', 'queue'), '');
+  await create('Say hello', 'Merge once checks pass');
+  const queued = await waitForTask(1, (task) => task.merge_requested_at != null, 180_000);
+  assert.equal(queued.phase, 'ready');
+  assert.deepEqual(
+    queued.steps.map((s) => s.kind),
+    ['implement', 'fix_checks'],
+  );
+  const detail = page.locator('[data-task-detail="1"]');
+  await detail.getByText('Merging', { exact: false }).first().waitFor();
+  await detail.getByText('Fix checks', { exact: true }).waitFor();
+  await detail.getByText('Fixed the build.').waitFor();
+  const calls = readFileSync(path.join(gh, 'log'), 'utf8');
+  // The repository from origin's URL, then the pull request by URL, merged at the checked commit.
+  assert.match(calls, /^pr create --repo github\.com\/test\/hello-ci --draft --head 1-hello --base main /m);
+  assert.match(calls, /^pr ready https:\/\/github\.com\/test\/repo\/pull\/7$/m);
+  const fixHead = queued.steps[1].head;
+  assert(fixHead);
+  assert(calls.includes(`pr merge https://github.com/test/repo/pull/7 --squash --match-head-commit ${fixHead}\n`));
+
+  // Dropped by the queue: the user hears of it, and Retry asks again.
+  rmSync(path.join(gh, 'pr', 'queued'));
+  const dropped = await waitForTask(1, (task) => task.attention?.reason === 'error');
+  assert.match(dropped.attention!.message!, /GitHub dropped the merge/);
+  assert.equal(dropped.merge_requested_at, null);
+  await detail.getByRole('button', { name: 'Retry' }).click();
+  await waitForTask(1, (task) => task.merge_requested_at != null);
+
+  // Merged on GitHub, but the worktree has the user's edit: it waits for them.
+  const worktree = queued.worktree!;
+  writeFileSync(path.join(worktree, 'notes.txt'), 'mine\n');
+  writeFileSync(path.join(gh, 'pr', 'state'), 'MERGED\n');
+  const stuck = await waitForTask(1, (task) => task.attention?.reason === 'error');
+  assert.equal(stuck.phase, 'merged');
+  assert.match(stuck.attention!.message!, /uncommitted changes/);
+  assert.equal(readFileSync(path.join(worktree, 'notes.txt'), 'utf8'), 'mine\n', 'the edit is kept');
+  rmSync(path.join(worktree, 'notes.txt'));
+  await detail.getByRole('button', { name: 'Retry' }).click();
+  await waitForTask(1, (task) => task.phase === 'done');
+  assert.equal(git(origin, 'branch', '--list', '1-hello'), '', 'the merged branch is deleted');
+  rmSync(path.join(gh, 'pr', 'queue'));
+
+  // A fix that changes nothing leaves the failure to the user, who can ask again.
+  writeFileSync(path.join(agents, 'flaky'), '');
+  await create('Say hello again', 'I merge the pull request');
+  await page.locator('[data-task-group="attention"] [data-task-row="2"]').click();
+  const second = page.locator('[data-task-detail="2"]');
+  await second.getByText(/changed nothing: The failure is flaky\./).first().waitFor({ timeout: 90_000 });
+  const task = (await taskOf(page, 2))!;
+  assert.equal(task.attention?.reason, 'checks_failed');
+  assert.equal(task.phase, 'ready');
+  const failedCheck = second.getByRole('link', { name: 'CI / test' });
+  assert.equal(await failedCheck.getAttribute('href'), 'https://github.com/test/repo/actions/runs/1');
+  await second.getByRole('button', { name: 'Fix checks' }).click();
+  await waitForAsync(page, async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    const task = useStore.getState().tasks.find((t: Task) => t.id === 2);
+    return task?.phase === 'ready' && task.attention && task.steps.filter((s: { kind: string }) => s.kind === 'fix_checks').length === 2;
+  }, undefined, 60_000);
+
+  // A closed pull request can't be fixed or merged.
+  await second.getByRole('button', { name: 'Merge' }).waitFor();
+  await page.evaluate(async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    const tasks = useStore.getState().tasks.map((t: { id: number; pr: object | null }) =>
+      t.id === 2 ? { ...t, pr: { ...t.pr, status: 'closed' } } : t,
+    );
+    useStore.setState({ tasks });
+  });
+  await second.getByRole('button', { name: 'Merge' }).waitFor({ state: 'detached' });
+  assert.equal(await second.getByRole('button', { name: 'Fix checks' }).count(), 0);
+
+  assert.deepEqual(errors, []);
+} finally {
+  await browser.close();
+  rmSync(parent, { recursive: true, force: true });
+}
+console.log('Task checks browser tests passed.');
+process.exit(0);

@@ -7,6 +7,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { waitForAsync } from './browser-test-utils';
 
+// The row holding the current marker: Astryx puts it on a row's focusable part.
+const CURRENT_ROW = ':is(li, [role="listitem"]):is([aria-current="true"], :has([aria-current="true"]))';
+
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
 assert(token, 'BTMUX_AUTH_TOKEN is required');
@@ -70,7 +73,7 @@ try {
   await page.keyboard.press('%');
   const dialog = page.getByRole('dialog', { name: 'Worktrees', exact: true });
   const list = dialog.getByRole('list', { name: 'Worktrees', exact: true });
-  const selected = () => list.locator('[aria-current="true"]').innerText();
+  const selected = () => list.locator(CURRENT_ROW).innerText();
   await list.getByText('main', { exact: true }).waitFor();
   assert.equal(await list.getByRole('listitem').count(), 1);
   assert.match(await selected(), /^\*\s+main/);

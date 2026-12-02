@@ -78,6 +78,7 @@ pub struct SessionManager {
     /// `GET /api/events`'s translation of `events`, started on first use.
     pub events_feed: std::sync::OnceLock<std::sync::Arc<crate::events::Feed>>,
     pub exits: crate::pane_exit::PaneExits,
+    pub tasks: crate::tasks::Tasks,
     shell: String,
     cli_shell: Option<String>,
     /// The config as last read from disk. Kept so a session-only override can be
@@ -165,6 +166,7 @@ impl SessionManager {
         pty_env.palette.set(Palette::from_theme(&config.theme));
         crate::vscode::configure(&config);
         crate::native_editor::lsp::config::configure(&file_config, &shell);
+        let tasks = crate::tasks::Tasks::new(events.clone());
         Self {
             sessions: Vec::new(),
             telemetry: crate::telemetry::TelemetryStore::default(),
@@ -192,6 +194,7 @@ impl SessionManager {
             widgets: Default::default(),
             popups: Default::default(),
             exits: Default::default(),
+            tasks,
             git: GitTracker::new(pty_env.meta_tx.clone()),
             pty_env,
         }
@@ -712,6 +715,10 @@ impl SessionManager {
 
     pub fn github_config(&self) -> &crate::config::GithubConfig {
         &self.file_config.github
+    }
+
+    pub fn tasks_config(&self) -> &crate::config::TasksConfig {
+        &self.file_config.tasks
     }
 
     /// Connected control sockets.

@@ -260,6 +260,18 @@ Every option with its default, as `btmux generate-config` prints it. Uncomment a
 # enabled = true
 # hosts = ["github.example.com"]   # GitHub Enterprise hosts to ask too; others never are
 
+# Tasks in the agent view: an implementer agent carries out a task in its own Git
+# worktree, review stages check the work, and it ends in a pull request (through
+# the GitHub CLI, `gh`). Agent arguments come before the model, effort, and prompt.
+# [tasks]
+# clone-dir = "~/src"   # where repositories given by URL are cloned
+# merge-method = "squash"   # "squash", "merge", or "rebase"
+# claude-args = ["--permission-mode", "auto"]
+# codex-args = ["--approve-for-me"]
+# agy-args = ["--mode", "auto"]
+# trust-worktrees = true   # agy: trust a worktree of a repository it trusts, for the session
+# fix-checks = 3   # times the implementer may fix failed checks before asking you; 0 is off
+
 # Language servers for the native editor. Built in: rust-analyzer,
 # typescript-language-server, ty and ruff, gopls, clangd, lua-language-server, nil,
 # bash-language-server, taplo, just-lsp, yaml-language-server, the

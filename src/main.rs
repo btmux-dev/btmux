@@ -2,6 +2,7 @@ mod agent_cli;
 mod agent_hooks;
 mod agent_launch;
 mod agent_limits;
+mod agent_models;
 mod api;
 mod api_client;
 mod auth;
@@ -52,6 +53,7 @@ mod skill;
 mod smart_case;
 mod system_info;
 mod tailscale;
+mod tasks;
 mod telemetry;
 mod tmux_cli;
 mod update_check;
@@ -206,6 +208,9 @@ async fn main() {
         }
         Some(config::SubCommand::Skill { command }) => {
             std::process::exit(skill::run(args.profile.as_deref(), command).await)
+        }
+        Some(config::SubCommand::Task { command }) => {
+            std::process::exit(tasks::cli::run(args.profile.as_deref(), command).await)
         }
         Some(config::SubCommand::Agents) => {
             std::process::exit(agent_cli::agents(args.profile.as_deref()).await)
@@ -522,6 +527,10 @@ async fn main() {
     spawn_meta_change_handler(meta_rx, state.clone());
     update_check::spawn(state.clone());
     github::spawn(state.clone());
+    if let Some(dir) = state_file.as_ref().and_then(|p| p.parent()) {
+        state.read().await.tasks.load(dir.join("tasks.json"));
+    }
+    tasks::spawn(state.clone());
     multipass::spawn_heartbeat(state.clone());
     vscode::find_program(state.clone());
 

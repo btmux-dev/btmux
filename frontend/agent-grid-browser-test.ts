@@ -228,7 +228,7 @@ try {
   const mirrorCount = () =>
     page.evaluate(() => ((window as any).__sockets as WebSocket[]).filter((s) => s.url.includes('mirror=1')).length);
   await setOpen(page, true);
-  await page.getByText('No live panes shown').waitFor();
+  await page.getByRole('heading', { name: 'No live panes shown' }).waitFor();
   assert.equal(await rows.count(), 4);
   assert.deepEqual(
     await page.$$eval('[data-agent-group]', (lists) => lists.map((list) => list.getAttribute('data-agent-group'))),
@@ -271,7 +271,7 @@ try {
     () => ((window as any).__sockets as WebSocket[]).filter((socket) => socket.url.includes('mirror=1')).length,
   );
   await page.getByRole('tab', { name: 'Usage', exact: true }).click();
-  await page.getByText('No usage received yet').waitFor();
+  await page.getByRole('heading', { name: 'No usage received yet' }).waitFor();
   await page.getByRole('tab', { name: 'Live panes', exact: true }).click();
   await replaysShown(page, 4);
   assert.equal(
@@ -316,7 +316,7 @@ try {
   await page.keyboard.press('ArrowRight');
   assert.equal(await selectedTile(), rowIds[0], 'arrow keys on a focused tab belong to the tabs');
   await page.keyboard.press('Enter');
-  await page.getByText('No usage received yet').waitFor();
+  await page.getByRole('heading', { name: 'No tasks yet' }).waitFor();
   await page.keyboard.press('2');
   assert.equal(await selectedTile(), rowIds[0], 'grid keys must not move the hidden selection');
   await page.getByRole('tab', { name: 'Live panes', exact: true }).focus();
@@ -328,14 +328,19 @@ try {
   // Tab cycles the views and leaves the grid its keys.
   const selectedView = () => page.locator('dialog[open] [role="tab"][aria-selected="true"]').innerText();
   await page.keyboard.press('Tab');
-  await page.getByText('No usage received yet').waitFor();
+  await page.getByRole('heading', { name: 'No tasks yet' }).waitFor();
+  assert.equal(await selectedView(), 'Tasks');
+  await page.keyboard.press('Tab');
+  await page.getByRole('heading', { name: 'No usage received yet' }).waitFor();
   assert.equal(await selectedView(), 'Usage');
   await page.keyboard.press('Tab');
   await replaysShown(page, 4);
   assert.equal(await selectedView(), 'Live panes');
   await page.keyboard.press('Shift+Tab');
-  await page.getByText('No usage received yet').waitFor();
+  await page.getByRole('heading', { name: 'No usage received yet' }).waitFor();
   assert.equal(await selectedView(), 'Usage');
+  await page.keyboard.press('Shift+Tab');
+  await page.getByRole('heading', { name: 'No tasks yet' }).waitFor();
   await page.keyboard.press('Shift+Tab');
   await replaysShown(page, 4);
   await pressAndExpect('2', rowIds[1]);

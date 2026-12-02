@@ -1,0 +1,150 @@
+---
+title: "Tasks"
+sidebar:
+  order: 2
+---
+
+A task hands a change to agents from start to finish. An implementer agent
+writes it in a worktree of its own, review stages check it one after another,
+and it ends in a pull request that btmux merges, or you do. The **Tasks** tab
+in the agent view (`<prefix> + a`, then Tab) shows where each task stands,
+and puts the ones waiting for you at the top.
+
+btmux runs tasks itself, so they keep going while no browser is open, and
+after `btmux upgrade`, which keeps agents running. A restart stops them: each
+step that was underway starts again with a new agent, told to check the
+worktree for the earlier agent's work. To have an agent coordinate other
+agents instead, use the [`btmux-orchestrate`](index.md#orchestrating-agents)
+skill.
+
+## Creating a task
+
+Choose **New task** and fill in:
+
+| Field         | What it is                                                                                    |
+| ------------- | --------------------------------------------------------------------------------------------- |
+| Title         | A short name, used in notifications                                                           |
+| Description   | What should be accomplished; the agents read it as written                                    |
+| Repository    | A directory in a Git repository, or a URL to clone; the menu lists repositories open in panes |
+| Base branch   | Where the work starts and the pull request goes; by default the remote's default branch       |
+| Implementer   | Claude Code, Codex, or Antigravity CLI, with a model and effort, or their defaults            |
+| Review stages | Up to 8 reviewers, each with its agent, and who fixes what it finds                           |
+| Merging       | By you, or automatically once checks pass                                                     |
+
+The model menu lists the models the agent's CLI offers, and the effort menu
+the efforts the chosen model takes. A repository given as a URL is cloned
+into `clone-dir` (`~/src` by default), or reused if it is already there.
+Tasks are numbered 1, 2, 3, and so on.
+
+## How a task runs
+
+1. **Setup.** btmux finds or creates a session named after the repository
+   (never a sandboxed one), then a worktree on branch `task-<number>` from the base branch, with a
+   window of its own.
+2. **Implement.** The implementer starts in a pane beside the window's shell.
+   It's told the task number and renames the branch to a descriptive name
+   starting with it, such as `12-fix-login-timeout`; the window takes that
+   name. It commits its work, and btmux pushes the branch and opens a draft
+   pull request, so CI runs during the reviews. The implementer's summary
+   becomes the pull request's description.
+3. **Review stages**, one at a time. Each reviewer starts in a pane under the
+   implementer and reviews everything since the base. Per stage, choose who
+   fixes what it finds:
+   - **Reviewer fixes**: the reviewer fixes and commits its findings itself.
+   - **Implementer fixes**: the reviewer only reports its findings, and btmux
+     sends them to the implementer, which fixes the ones it agrees with. If
+     the implementer has stopped, a new one takes over; if it can't take a
+     prompt, such as while it shows a dialog, btmux waits and asks you.
+
+   A reviewer's pane closes when its stage ends. btmux commits anything an
+   agent left uncommitted and pushes after every step. The implementer names
+   the branch; if an agent switches to another, or renames it once the pull
+   request is open, btmux commits and pushes nothing and asks you.
+4. **Ready.** After the last stage, the pull request is marked ready for
+   review. Automatic merging waits for checks to pass on the commit btmux
+   pushed, and a minute more in case others start (with no checks at all, 5
+   minutes after the push); otherwise choose **Merge**. Either asks GitHub to
+   merge that commit, and the task shows **Merging** until GitHub has: a
+   branch with a merge queue only queues it. If the queue drops it, the task
+   asks you. A pull request merged on GitHub counts too.
+5. **Fix checks**, if any fail once all have finished. The implementer is
+   told which checks failed, reads their logs with `gh`, fixes and commits,
+   and btmux pushes, so the checks run again. This repeats up to `fix-checks` times (3 by
+   default). A failure the change didn't cause, such as a flaky test, gets
+   no fix: the implementer says so, and the task waits for you.
+6. **Clean up.** After the merge, btmux removes the worktree, its window, and
+   the branch, local and remote. It also closes the session if the task
+   created it and nothing else runs there. If you changed files in the
+   worktree, it waits for you: **Retry** once they're committed or gone, or
+   **Clean up** to discard them. The same goes for commits the merge didn't
+   include, whose branch **Clean up** keeps.
+
+Pull requests need a GitHub `origin` and [`gh`](https://cli.github.com).
+Without one, a task stops at **Ready** with its work on the branch, and
+**Clean up** removes the worktree and window but keeps the branch. btmux names
+the repository from `origin`'s URL in every `gh` command, so `gh`'s default
+repository and `GH_REPO` don't change which pull request a task acts on.
+
+Each agent ends its step by running `btmux task report`, which is how btmux
+knows the step is done; agents are told how in their prompt.
+
+## When a task needs you
+
+A task that waits for you moves to **Needs you** and sends a notification,
+and the Tasks tab shows how many tasks are waiting. That happens when:
+
+| Reason                | What happened                                                     |
+| --------------------- | ----------------------------------------------------------------- |
+| Waiting for an answer | The agent stopped without reporting; it's likely asking something |
+| Waiting for a decision | The agent asked for a permission or a choice                     |
+| Agent stopped         | The agent exited, or never started                                |
+| Pane closed           | The step's pane was closed                                        |
+| Checks failed         | Checks still fail after the implementer's fixes, or it found none |
+| Pull request closed   | The pull request was closed without merging                       |
+| Error                 | Setup, a push, or `gh` failed; the message says what              |
+
+Beside a task's details is a live preview of the pane it most wants you to
+see: the current step's agent, or the one waiting for you. Click it, or
+choose **Go to pane**, to answer in the agent's pane. The task carries on by
+itself once the agent works again. Other actions:
+
+| Action             | Does                                                                      |
+| ------------------ | ------------------------------------------------------------------------- |
+| Remind to report   | Asks the agent to report if it's done                                     |
+| Mark step done     | Ends the step without the agent's report                                  |
+| Restart step       | Closes the step's pane and starts a new agent for it                      |
+| Retry              | Tries again after an error, or after you reopen a closed pull request     |
+| Merge              | Asks GitHub to merge the pull request at the commit last checked          |
+| Fix checks         | Has the implementer fix the failed checks once more, or before the rest end |
+| Cancel task        | Stops its agents and any auto-merge btmux turned on, keeping the rest     |
+| Clean up           | Removes the worktree, discarding changes in it, and its window            |
+| Delete             | Removes a finished task from the list                                     |
+
+### Trusting a repository
+
+Agents ask before working in a folder they don't trust, since a repository's
+settings can run commands. Claude Code and Codex ask once per repository and
+then trust its worktrees, so only a repository's first task stops to ask.
+Antigravity CLI trusts single folders, and would ask in every task's new
+worktree; btmux trusts the worktree for that session when Antigravity trusts
+the repository or another of its worktrees, without saving it. btmux never
+answers for you: a repository no agent has been told to trust, such as a new
+clone, still asks once.
+
+## Configuration
+
+```toml
+[tasks]
+clone-dir = "~/src"                           # where URLs are cloned
+merge-method = "squash"                       # "squash", "merge", or "rebase"
+claude-args = ["--permission-mode", "auto"]   # each agent's arguments
+codex-args = ["--approve-for-me"]
+agy-args = ["--mode", "auto"]
+trust-worktrees = true                        # see Trusting a repository
+fix-checks = 3                                # rounds of fixing failed checks; 0 is off
+```
+
+The values shown are the defaults. They come before the model, effort, and
+prompt, so they set how much an agent may do without asking. Claude Code
+and Codex start as `btmux claude` and `btmux codex` would start them, so their
+[usage](usage.md) is counted.
