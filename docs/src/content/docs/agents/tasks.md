@@ -107,13 +107,16 @@ decide themselves and say so in their report. Reviewers also get the
 implementer's summary.
 
 An agent told not to ask that stops without reporting is reminded once to
-decide and report. If it stops again, the task waits for you. Permission
-prompts and other dialogs always come to you.
+decide and report. If it stops again, the task waits for you. It also waits,
+without a reminder, if anyone typed in the agent's pane during the step, since
+the reminder would submit an unsent draft, or if btmux restarted or was
+upgraded during it. Permission prompts and other dialogs always come to you.
 
 ## Reporting
 
 Each agent ends its step by running `btmux task report`, which is how btmux
-knows the step is done; agents are told how in their prompt.
+knows the step is done; agents are told how in their prompt. Only a step's
+first report counts, and none once you mark the step done.
 
 ## When a task needs you
 

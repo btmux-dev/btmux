@@ -704,6 +704,9 @@ pub fn create(
     }))
 }
 
+/// How long a step marked done waits for a prompt being submitted.
+const SUBMIT_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
 const MERGING: &str = "btmux is asking GitHub to merge the pull request; try again in a moment";
 
 /// Runs a user action on a task.
@@ -790,9 +793,24 @@ pub async fn act(state: &AppState, id: TaskId, action: TaskAction) -> Result<(),
             Ok(())
         }
         TaskAction::MarkDone { summary } => {
-            task.current_step().ok_or("No step is running")?;
+            let step = task.current_step().ok_or("No step is running")?;
+            // Not between a reminder's paste and its Enter.
+            let prompting = match step.pane_id {
+                Some(pane) => (state.read().await.find_pane(pane)).map(|p| p.prompt.clone()),
+                None => None,
+            };
+            let _submitting = match &prompting {
+                Some(lock) => tokio::time::timeout(SUBMIT_WAIT, lock.submit.lock())
+                    .await
+                    .ok(),
+                None => None,
+            };
+            let steps = task.steps.len();
             let mgr = state.read().await;
-            mgr.tasks.update(id, |task| {
+            let marked = mgr.tasks.update(id, |task| {
+                if task.steps.len() != steps || task.phase != Phase::Running {
+                    return Err("The step already ended");
+                }
                 if let Some(step) = task.current_step_mut() {
                     step.report = Some(Report {
                         kind: ReportKind::Done,
@@ -807,7 +825,9 @@ pub async fn act(state: &AppState, id: TaskId, action: TaskAction) -> Result<(),
                     step.reported_at = Some(0);
                 }
                 task.attention = None;
+                Ok(())
             });
+            marked.ok_or_else(|| format!("No task #{id}"))??;
             mgr.tasks.wake();
             Ok(())
         }
@@ -885,19 +905,26 @@ pub async fn act(state: &AppState, id: TaskId, action: TaskAction) -> Result<(),
     }
 }
 
-/// Records an agent's report for the step running in `pane_id`.
+const ENDED: &str = "This step has already ended: stop here, without further changes";
+
+/// Records an agent's report for the step running in `pane_id`, the task's
+/// `number`th when given: one report per step, as the runner goes by the first.
 pub fn report(
     mgr: &crate::session::manager::SessionManager,
     pane_id: Uuid,
     kind: ReportKind,
     summary: &str,
     findings: Option<&str>,
+    number: Option<usize>,
 ) -> Result<TaskId, String> {
     let (task, index) = mgr
         .tasks
         .step_of_pane(pane_id)
         .ok_or("No task step in this pane is waiting for a report")?;
     let step = &task.steps[index];
+    if number.is_some_and(|number| number != index + 1) {
+        return Err(ENDED.into());
+    }
     let findings = findings
         .map(|f| trimmed(f, MAX_REPORT))
         .filter(|f| !f.is_empty());
@@ -926,20 +953,28 @@ pub fn report(
     } else {
         summary
     };
-    mgr.tasks.update(task.id, |task| {
-        if let Some(step) = task.current_step_mut() {
-            step.report = Some(Report {
-                kind,
-                summary,
-                findings,
-                by_user: false,
-            });
-            step.reported_at = Some(now());
+    let recorded = mgr.tasks.update(task.id, |task| {
+        if task.steps.len() != index + 1 {
+            return false;
         }
+        let Some(step) = task.current_step_mut().filter(|s| s.report.is_none()) else {
+            return false;
+        };
+        step.report = Some(Report {
+            kind,
+            summary,
+            findings,
+            by_user: false,
+        });
+        step.reported_at = Some(now());
         if task.attention.as_ref().is_some_and(|a| !a.reason.holds()) {
             task.attention = None;
         }
+        true
     });
+    if recorded != Some(true) {
+        return Err(ENDED.into());
+    }
     mgr.tasks.wake();
     Ok(task.id)
 }
@@ -1177,7 +1212,7 @@ mod tests {
         let mgr = manager();
         let id = create(&mgr, spec()).unwrap();
         let pane = Uuid::new_v4();
-        assert!(report(&mgr, pane, ReportKind::Done, "x", None).is_err());
+        assert!(report(&mgr, pane, ReportKind::Done, "x", None, None).is_err());
         mgr.tasks.update(id, |task| {
             task.phase = Phase::Running;
             let mut step = Step::new(StepKind::Implement, None, agent());
@@ -1185,8 +1220,11 @@ mod tests {
             task.steps.push(step);
         });
         // Implementers fix their own work.
-        assert!(report(&mgr, pane, ReportKind::Findings, "", Some("1. bug")).is_err());
-        assert_eq!(report(&mgr, pane, ReportKind::Done, "Did it", None), Ok(id));
+        assert!(report(&mgr, pane, ReportKind::Findings, "", Some("1. bug"), None).is_err());
+        assert_eq!(
+            report(&mgr, pane, ReportKind::Done, "Did it", None, None),
+            Ok(id)
+        );
         let task = mgr.tasks.get(id).unwrap();
         assert_eq!(task.steps[0].report.as_ref().unwrap().summary, "Did it");
 
@@ -1195,8 +1233,8 @@ mod tests {
             step.pane_id = Some(pane);
             task.steps.push(step);
         });
-        assert!(report(&mgr, pane, ReportKind::Findings, "", None).is_err());
-        report(&mgr, pane, ReportKind::Findings, "", Some("1. bug")).unwrap();
+        assert!(report(&mgr, pane, ReportKind::Findings, "", None, None).is_err());
+        report(&mgr, pane, ReportKind::Findings, "", Some("1. bug"), None).unwrap();
         let report = mgr.tasks.get(id).unwrap().steps[1].report.clone().unwrap();
         assert_eq!(report.kind, ReportKind::Findings);
         assert_eq!(report.findings.as_deref(), Some("1. bug"));
@@ -1207,8 +1245,44 @@ mod tests {
             step.pane_id = Some(pane);
             task.steps.push(step);
         });
-        assert!(super::report(&mgr, pane, ReportKind::Findings, "", Some("1. bug")).is_err());
-        super::report(&mgr, pane, ReportKind::Done, "Fixed it", None).unwrap();
+        assert!(super::report(&mgr, pane, ReportKind::Findings, "", Some("1. bug"), None).is_err());
+        // A report meant for an earlier step in the same pane isn't this one's.
+        assert!(super::report(&mgr, pane, ReportKind::Done, "Late", None, Some(2)).is_err());
+        super::report(&mgr, pane, ReportKind::Done, "Fixed it", None, Some(3)).unwrap();
+        // The runner goes by the first report.
+        assert!(super::report(&mgr, pane, ReportKind::Done, "Again", None, Some(3)).is_err());
+        let summary = |id| mgr.tasks.get(id).unwrap().steps[2].report.clone().unwrap();
+        assert_eq!(summary(id).summary, "Fixed it");
+    }
+
+    #[tokio::test]
+    async fn late_reports_dont_replace_the_users() {
+        let mgr = manager();
+        let id = create(&mgr, spec()).unwrap();
+        let pane = Uuid::new_v4();
+        mgr.tasks.update(id, |task| {
+            task.phase = Phase::Running;
+            let mut step = Step::new(StepKind::Review, Some(0), agent());
+            step.pane_id = Some(pane);
+            task.steps.push(step);
+        });
+        let state: crate::AppState = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
+        let done = TaskAction::MarkDone {
+            summary: Some("Looks fine".into()),
+        };
+        act(&state, id, done).await.unwrap();
+        let mgr = state.read().await;
+        let late = report(
+            &mgr,
+            pane,
+            ReportKind::Findings,
+            "",
+            Some("1. bug"),
+            Some(1),
+        );
+        assert!(late.unwrap_err().contains("already ended"));
+        let report = mgr.tasks.get(id).unwrap().steps[0].report.clone().unwrap();
+        assert!(report.by_user && report.summary == "Looks fine");
     }
 
     #[test]

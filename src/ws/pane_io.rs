@@ -300,6 +300,7 @@ async fn handle_socket(
                     // A kept pane's program exited: nothing reads input, but
                     // it is still counted for the key overlay.
                     // A program not reading input stops this reader.
+                    input_tx.note_typed(&data);
                     let result = keepalive
                         .busy(input_tx.send_wait(data.to_vec()), || pong.notify_one())
                         .await;

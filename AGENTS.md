@@ -281,7 +281,10 @@ trusts (`trust.rs`), as Claude Code and Codex carry trust to worktrees
 themselves. Agents end a step with `btmux task report` (`POST
 .../task-report`, a guest route); `implementer_questions` and
 `reviewer_questions` pick what prompts say about questions (`prompts::questions`),
-and with `Decide` an agent that stops without a report is reminded once (`remind`); agent states without a report become
+and with `Decide` an agent that stops without a report is reminded once
+(`remind`), unless someone typed in its pane since the step launched
+(`InputSender::last_typed`). A step takes one report, and `--step` keeps a late
+one from ending a later step in the same pane. Agent states without a report become
 attention (question, blocked, exited), which notifies. After each step btmux
 commits leftovers and pushes; after the implementation it opens a draft PR
 with `gh` (`git.rs`, GitHub `origin` only), marks it ready after the last

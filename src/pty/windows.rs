@@ -290,7 +290,7 @@ impl PtyHandle {
             }
         });
 
-        self.input_tx = InputSender(input_tx, false);
+        self.input_tx = InputSender(input_tx, false, Arc::default());
     }
 }
 

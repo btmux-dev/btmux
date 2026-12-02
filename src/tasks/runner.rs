@@ -14,6 +14,7 @@ use super::{
     git, now, prompts, Attention, AttentionReason, ChecksStatus, Fixer, MergeMode, Phase, PrStatus,
     Questions, ReportKind, Step, StepKind, Task, TaskId, TaskPr,
 };
+use crate::session::manager::SessionManager;
 use crate::session::{AgentState, NotificationLevel};
 use crate::ws::control::{broadcast_state, ServerMessage};
 use crate::AppState;
@@ -114,6 +115,8 @@ struct Watch {
     seen_agent: bool,
     seen_working: bool,
     settled_since: Option<Instant>,
+    /// When this server launched the step.
+    launched: Option<Instant>,
 }
 
 impl Watch {
@@ -123,6 +126,7 @@ impl Watch {
             seen_agent: false,
             seen_working: false,
             settled_since: None,
+            launched: None,
         }
     }
 }
@@ -224,7 +228,12 @@ resolved, or choose Clean up to discard the worktree's changes."
         // Unless the user marked it done meanwhile.
         if !step.launched && step.report.is_none() {
             self.watches.insert((task.id, index), Watch::new());
-            return launch(state, task, index).await;
+            let launched = launch(state, task, index).await;
+            // After launching, which types.
+            if let Some(watch) = self.watches.get_mut(&(task.id, index)) {
+                watch.launched = Some(Instant::now());
+            }
+            return launched;
         }
         if step.report.is_some() {
             let working = match step.pane_id {
@@ -244,63 +253,92 @@ resolved, or choose Clean up to discard the worktree's changes."
         }
         let mut need = self.observe(state, task, index).await;
         let asks = matches!(need, Some((AttentionReason::Question, ..)));
-        if asks
-            && !step.reminded
-            && task.questions(step) == Questions::Decide
-            && !self.remind(state, task, index).await
-        {
-            need = None;
+        if asks && !step.reminded && task.questions(step) == Questions::Decide {
+            need = self.remind(state, task, index, need).await;
         }
         attend(state, task, need).await;
         Ok(())
     }
 
     /// Reminds an agent that stopped without reporting, though told to decide
-    /// itself, to do so: once, after a while, as the user may have stopped it.
-    /// Returns whether the user is needed after all.
-    async fn remind(&mut self, state: &AppState, task: &Task, index: usize) -> bool {
-        let Some(watch) = self.watches.get_mut(&(task.id, index)) else {
-            return true;
+    /// itself, to do so: once, after a while, as the user may have stopped it,
+    /// and only if no one typed since the step launched, as that could be a
+    /// draft the reminder would submit. Returns what's needed of the user.
+    async fn remind(&mut self, state: &AppState, task: &Task, index: usize, need: Need) -> Need {
+        let step = &task.steps[index];
+        let (Some(watch), Some(pane)) = (self.watches.get_mut(&(task.id, index)), step.pane_id)
+        else {
+            return need;
         };
+        // Unknown after a server restart.
+        let Some(launched) = watch.launched else {
+            return need;
+        };
+        let typed = |mgr: &SessionManager| {
+            mgr.find_pane(pane)
+                .and_then(|p| p.pty.input_tx.last_typed())
+                .is_some_and(|at| at >= launched)
+        };
+        if typed(&*state.read().await) {
+            return need;
+        }
         if watch
             .settled_since
             .is_none_or(|since| since.elapsed() < SETTLE_GRACE)
         {
-            return false;
+            return None;
         }
-        let step = &task.steps[index];
-        let Some(pane) = step.pane_id else {
-            return true;
+        let id = task.id;
+        let current = |task: &Task| {
+            task.phase == Phase::Running
+                && task.steps.len() == index + 1
+                && task.steps[index].pane_id == Some(pane)
+                && task.steps[index].report.is_none()
         };
-        let current = state.read().await.tasks.update(task.id, |task| {
-            let running = task.phase == Phase::Running && task.steps.len() == index + 1;
-            let step = task.steps.get_mut(index)?;
-            let current = running && step.pane_id == Some(pane) && step.report.is_none();
-            step.reminded |= current;
-            current.then_some(())
+        let marked = state.read().await.tasks.update(id, |task| {
+            let current = current(task);
+            if current {
+                task.steps[index].reminded = true;
+            }
+            current
         });
-        if current.flatten().is_none() {
-            return false;
+        if marked != Some(true) {
+            return None;
         }
         // Its next turn counts, not the one it ended.
         watch.seen_working = false;
         watch.settled_since = None;
-        let prompt = prompts::nudge(task, step);
-        match crate::automation::send_prompt(
-            state,
-            pane,
-            &prompt,
-            false,
-            crate::automation::DEFAULT_WAIT,
-        )
-        .await
-        {
-            Ok(_) => false,
-            Err(error) => {
-                tracing::warn!("task #{}: can't remind its agent: {error}", task.id);
-                true
+        let refuse = |mgr: &SessionManager| {
+            if !mgr.tasks.get(id).is_some_and(|task| current(&task)) {
+                Some("the step has ended")
+            } else if typed(mgr) {
+                Some("someone is typing in the pane")
+            } else {
+                None
             }
+        };
+        let prompt = prompts::nudge(task, step);
+        let sent = crate::automation::send_prompt_unless(state, pane, &prompt, &refuse).await;
+        let Err(error) = sent else {
+            return None;
+        };
+        tracing::warn!("task #{id}: can't remind its agent: {error}");
+        if !state
+            .read()
+            .await
+            .tasks
+            .get(id)
+            .is_some_and(|t| current(&t))
+        {
+            return None;
         }
+        Some((
+            AttentionReason::Question,
+            Some(format!(
+                "The agent stopped without reporting, and btmux couldn't remind it: {error}."
+            )),
+            Some(pane),
+        ))
     }
 
     /// Whether the step's agent waits for the user, and why.
@@ -1382,6 +1420,127 @@ mod tests {
         assert!(own.kind.follows_up() && own.kind.by_implementer());
         let second = next_step(&task, &reported(own, ReportKind::Done)).unwrap();
         assert_eq!((second.kind, second.stage), (StepKind::Review, Some(1)));
+    }
+
+    /// A task whose reviewer stopped without reporting, in a pane that takes
+    /// pastes, and a runner that launched it and waited long enough.
+    #[cfg(unix)]
+    async fn stalled() -> (Runner, AppState, Task, Uuid) {
+        let mut mgr = crate::tasks::tests::manager();
+        let session = mgr.create_session(None).await;
+        let pane = mgr.snapshot_by_id(session).unwrap().windows[0].panes[0].id;
+        let pty = &mut mgr.find_pane_mut(pane).unwrap().pty;
+        pty.ensure_spawned(80, 24).unwrap();
+        pty.input_tx
+            .send(b"printf '\\033[?2004h'; cat\r".to_vec())
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !crate::pty::screen::capture(&pty.journal(), 0).bracketed_paste {
+            assert!(Instant::now() < deadline, "the pane never took pastes");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        mgr.set_agent_status(
+            pane,
+            crate::session::AgentStatus {
+                state: AgentState::Idle,
+                agent: Some("claude".into()),
+                ..Default::default()
+            },
+        );
+        let id = crate::tasks::create(&mgr, crate::tasks::tests::spec()).unwrap();
+        mgr.tasks.update(id, |task| {
+            task.phase = Phase::Running;
+            task.reviewer_questions = Questions::Decide;
+            let mut step = Step::new(StepKind::Review, Some(0), agent(AgentCli::Claude));
+            step.pane_id = Some(pane);
+            step.launched = true;
+            task.steps.push(step);
+        });
+        let task = mgr.tasks.get(id).unwrap();
+        let mut runner = Runner::default();
+        let mut watch = Watch::new();
+        watch.settled_since = Instant::now().checked_sub(SETTLE_GRACE);
+        watch.launched = Some(Instant::now());
+        runner.watches.insert((id, 0), watch);
+        let state = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
+        (runner, state, task, pane)
+    }
+
+    #[cfg(unix)]
+    async fn screen(state: &AppState, pane: Uuid) -> String {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let journal = state.read().await.find_pane(pane).unwrap().pty.journal();
+        crate::pty::screen::capture(&journal, 0).text
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn reminds_agents_only_without_a_draft() {
+        let need = || Some((AttentionReason::Question, None, None));
+        let (mut runner, state, task, pane) = stalled().await;
+        assert!(runner.remind(&state, &task, 0, need()).await.is_none());
+        assert!(get(&state, task.id).await.steps[0].reminded);
+        assert!(screen(&state, pane).await.contains("is waiting for you"));
+
+        // What's typed may be a draft, which the reminder would submit.
+        let (mut runner, state, task, pane) = stalled().await;
+        crate::automation::send_keys(&state, pane, "draft", &[] as &[&str], None)
+            .await
+            .unwrap();
+        assert!(runner.remind(&state, &task, 0, need()).await.is_some());
+        assert!(!get(&state, task.id).await.steps[0].reminded);
+
+        // Typed once the reminder is pasted: not submitted, and the user is told.
+        let (mut runner, state, task, pane) = stalled().await;
+        let typing = {
+            let state = state.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(150)).await;
+                crate::automation::send_keys(&state, pane, "draft", &[] as &[&str], None).await
+            })
+        };
+        let message = runner.remind(&state, &task, 0, need()).await.unwrap().1;
+        typing.await.unwrap().unwrap();
+        assert!(message.unwrap().contains("pasted but not submitted"));
+
+        // After a restart, btmux can't tell.
+        let (mut runner, state, task, _) = stalled().await;
+        runner.watches.get_mut(&(task.id, 0)).unwrap().launched = None;
+        assert!(runner.remind(&state, &task, 0, need()).await.is_some());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn steps_marked_done_get_no_reminder() {
+        let need = || Some((AttentionReason::Question, None, None));
+        let (mut runner, state, task, pane) = stalled().await;
+        let done = || crate::tasks::TaskAction::MarkDone { summary: None };
+        crate::tasks::act(&state, task.id, done()).await.unwrap();
+        assert!(runner.remind(&state, &task, 0, need()).await.is_none());
+        assert!(!screen(&state, pane).await.contains("is waiting for you"));
+
+        // Marked as it's pasted: waits for the Enter, rather than leave it in the input.
+        let (mut runner, state, task, pane) = stalled().await;
+        let marking = {
+            let (state, id) = (state.clone(), task.id);
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(150)).await;
+                let done = crate::tasks::TaskAction::MarkDone { summary: None };
+                crate::tasks::act(&state, id, done).await
+            })
+        };
+        assert!(runner.remind(&state, &task, 0, need()).await.is_none());
+        marking.await.unwrap().unwrap();
+        let mgr = state.read().await;
+        let late = crate::tasks::report(&mgr, pane, ReportKind::Done, "Late", None, Some(1));
+        assert!(late.is_err());
+        assert!(
+            mgr.tasks.get(task.id).unwrap().steps[0]
+                .report
+                .as_ref()
+                .unwrap()
+                .by_user
+        );
     }
 
     /// A repository on `main` with a worktree on `task-1`, whose task has

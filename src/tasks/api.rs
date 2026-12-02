@@ -128,6 +128,7 @@ struct ReportRequest {
     #[serde(default)]
     summary: String,
     findings: Option<String>,
+    step: Option<usize>,
 }
 
 #[derive(Serialize)]
@@ -148,6 +149,7 @@ async fn report(
         body.kind,
         &body.summary,
         body.findings.as_deref(),
+        body.step,
     ) {
         Ok(task) => Json(ReportReply {
             task,

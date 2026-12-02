@@ -697,10 +697,13 @@ Commands:
 The step is done. SUMMARY says what was done and why; after the implementation, it becomes the pull request's description
 
 ```text
-Usage: btmux task report done [SUMMARY]
+Usage: btmux task report done [OPTIONS] [SUMMARY]
 
 Arguments:
   [SUMMARY]  Read from stdin if omitted or `-`
+
+Options:
+      --step <STEP>  The step's number, as in its prompt; refused once another is underway
 ```
 
 ##### `btmux task report findings`
@@ -715,6 +718,7 @@ Arguments:
 
 Options:
       --summary <SUMMARY>  A one-line summary
+      --step <STEP>        The step's number, as in its prompt; refused once another is underway
 ```
 
 ### `btmux events`

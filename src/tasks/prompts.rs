@@ -3,8 +3,16 @@
 
 use super::{trimmed, Fixer, Questions, Step, StepKind, Task};
 
-const REPORT_DONE: &str = "btmux task report done <<'EOF'\n<summary>\nEOF";
-const REPORT_FINDINGS: &str = "btmux task report findings <<'EOF'\n<findings>\nEOF";
+/// The current step's number, so a late report can't end a later one.
+fn report_done(task: &Task) -> String {
+    let step = task.steps.len();
+    format!("btmux task report done --step {step} <<'EOF'\n<summary>\nEOF")
+}
+
+fn report_findings(task: &Task) -> String {
+    let step = task.steps.len();
+    format!("btmux task report findings --step {step} <<'EOF'\n<findings>\nEOF")
+}
 
 fn header(task: &Task, role: &str) -> String {
     let mut text = format!(
@@ -133,6 +141,7 @@ const MAX_CHECKS: usize = 20;
 
 /// Sent to the implementer when the pull request's checks fail.
 fn fix_checks(task: &Task, step: &Step) -> String {
+    let done = report_done(task);
     let ask = questions(task, step);
     let (number, url, failed) = match &task.pr {
         Some(pr) => (pr.number.to_string(), pr.url.as_str(), pr.failed.as_slice()),
@@ -163,12 +172,13 @@ If the change caused it, fix it, commit with clear messages, and leave the worki
 Don't push: btmux does, and the checks run again. If the failure isn't caused by the change, \
 such as a flaky test, an outage, or missing secrets, don't change anything, and say so in \
 your summary. {ask}\n\n\
-When you're finished, report what you found and fixed:\n\n{REPORT_DONE}\n\n{TAIL}\n",
+When you're finished, report what you found and fixed:\n\n{done}\n\n{TAIL}\n",
         task.id,
     )
 }
 
 fn implement(task: &Task, step: &Step) -> String {
+    let done = report_done(task);
     let ask = questions(task, step);
     let mut text = header(task, "implementer");
     text.push('\n');
@@ -180,7 +190,7 @@ Implement the task completely, with tests where the project has them. Commit you
 clear messages and leave the working tree clean. Don't push or open a pull request: btmux \
 does that, using your summary as the pull request's description.\n\n{ask}\n\n\
 When you're finished, report a summary of what you changed and why, written as a pull \
-request description:\n\n{REPORT_DONE}\n\n{TAIL} Reviewers will check your work next, and \
+request description:\n\n{done}\n\n{TAIL} Reviewers will check your work next, and \
 you may be asked to fix what they find.\n",
         task.id
     ));
@@ -188,6 +198,7 @@ you may be asked to fix what they find.\n",
 }
 
 fn review(task: &Task, step: &Step) -> String {
+    let (done, findings) = (report_done(task), report_findings(task));
     let stage = step.stage.unwrap_or(0);
     let ask = questions(task, step);
     let mut text = header(
@@ -216,15 +227,15 @@ Review the work carefully and independently: {CRITERIA}\n\n",
         text.push_str(&format!(
             "Don't change any files: the implementer fixes what you find. {ask}\n\n\
 When you're finished, report your findings for the implementer, numbered, each with the \
-file and line, the problem, and a suggested fix:\n\n{REPORT_FINDINGS}\n\n\
+file and line, the problem, and a suggested fix:\n\n{findings}\n\n\
 If you found nothing worth fixing, report done instead, saying what you checked:\n\n\
-{REPORT_DONE}\n\n{TAIL}\n"
+{done}\n\n{TAIL}\n"
         ));
     } else {
         text.push_str(&format!(
             "Then fix what you found. Commit each fix with a clear message and leave the \
 working tree clean. Don't push.\n\n{ask}\n\n\
-When you're finished, report what you found and fixed:\n\n{REPORT_DONE}\n\n{TAIL}\n"
+When you're finished, report what you found and fixed:\n\n{done}\n\n{TAIL}\n"
         ));
     }
     text
@@ -232,13 +243,14 @@ When you're finished, report what you found and fixed:\n\n{REPORT_DONE}\n\n{TAIL
 
 /// Sent to the implementer to review its own work.
 fn self_review(task: &Task, step: &Step) -> String {
+    let done = report_done(task);
     let ask = questions(task, step);
     format!(
         "Review your own work on task {} (review stage {} of {}). {}\n\n\
 Look at it afresh, carefully and critically: {CRITERIA}\n\n\
 Then fix what you found. Commit each fix with a clear message and leave the working tree \
 clean. Don't push.\n\n{ask}\n\n\
-When you're finished, report what you found and fixed:\n\n{REPORT_DONE}\n\n{TAIL}\n",
+When you're finished, report what you found and fixed:\n\n{done}\n\n{TAIL}\n",
         task.id,
         step.stage.unwrap_or(0) + 1,
         task.stages.len(),
@@ -248,6 +260,7 @@ When you're finished, report what you found and fixed:\n\n{REPORT_DONE}\n\n{TAIL
 
 /// Sent to the implementer with a review stage's findings.
 pub fn fix(task: &Task, step: &Step) -> String {
+    let done = report_done(task);
     let ask = questions(task, step);
     let settle = match task.reviewer_questions {
         Questions::Ask => "",
@@ -268,7 +281,7 @@ pub fn fix(task: &Task, step: &Step) -> String {
 Fix the ones you agree with, commit with clear messages, and leave the working tree clean. \
 Don't push. If you disagree with a finding, don't change it, and say why in your summary.\
 {settle} {ask}\n\n\
-When you're finished, report what you fixed and what you declined:\n\n{REPORT_DONE}\n\n{TAIL}\n",
+When you're finished, report what you fixed and what you declined:\n\n{done}\n\n{TAIL}\n",
         stage + 1,
         task.id,
     )
@@ -276,10 +289,11 @@ When you're finished, report what you fixed and what you declined:\n\n{REPORT_DO
 
 /// Reminds an agent that stopped without reporting.
 pub fn nudge(task: &Task, step: &Step) -> String {
+    let (done, findings) = (report_done(task), report_findings(task));
     let report = if reports_findings(task, step) {
-        format!("`{REPORT_FINDINGS}` with your findings, or `{REPORT_DONE}` if there are none")
+        format!("`{findings}` with your findings, or `{done}` if there are none")
     } else {
-        format!("`{REPORT_DONE}`")
+        format!("`{done}`")
     };
     let waiting = match task.questions(step) {
         Questions::Ask => "If you're waiting for an answer, say what you need.",

@@ -364,6 +364,7 @@ async fn handle_command(cmd: ClientMessage, state: &AppState) -> Result<(), Stri
     if let ClientMessage::WritePaneInput { pane_id, text, .. } = &cmd {
         let mgr = state.read().await;
         let result = if let Some(pty) = mgr.find_pty(*pane_id) {
+            pty.input_tx.note_typed(text.as_bytes());
             pty.input_tx.send(text.as_bytes().to_vec())
         } else {
             return Err("Pane no longer exists".into());
@@ -466,6 +467,7 @@ async fn handle_command(cmd: ClientMessage, state: &AppState) -> Result<(), Stri
         // Typed even when the pane's shell isn't in the foreground, so a
         // shell nested in it (`nix develop`, `sudo -s`) changes directory.
         let text = pane.pty.dialect().change_directory(path);
+        pane.pty.input_tx.note_typed(text.as_bytes());
         return pane.pty.input_tx.send(text.into_bytes());
     }
 

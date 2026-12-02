@@ -129,7 +129,46 @@ impl ReapGate {
 
 /// The PTY's input queue; `true` once its program exited and the queue closed.
 #[derive(Clone)]
-pub struct InputSender(mpsc::Sender<PtyInput>, bool);
+pub struct InputSender(
+    mpsc::Sender<PtyInput>,
+    bool,
+    /// When input that could leave a draft last came in.
+    Arc<Mutex<Option<std::time::Instant>>>,
+);
+
+/// Whether `data` is only what terminals send by themselves or for the mouse:
+/// query replies, focus and mouse reports.
+fn is_terminal_report(mut data: &[u8]) -> bool {
+    while !data.is_empty() {
+        data = match data {
+            [0x1b, b'[', rest @ ..] => {
+                let Some(end) = rest.iter().position(|b| (0x40..=0x7e).contains(b)) else {
+                    return false;
+                };
+                let (params, after) = (&rest[..end], &rest[end + 1..]);
+                match (params, rest[end]) {
+                    ([], b'I' | b'O') | ([_, ..], b'R' | b't') => after,
+                    ([b'?' | b'>' | b'<', ..], _) => after,
+                    ([.., b'$'], b'y') => after,
+                    // X10 mouse: three bytes follow.
+                    ([], b'M') if after.len() >= 3 => &after[3..],
+                    _ => return false,
+                }
+            }
+            [0x1b, b'P' | b']' | b'_', rest @ ..] => {
+                let st = rest.windows(2).position(|w| w == b"\x1b\\");
+                let bel = rest.iter().position(|&b| b == 0x07);
+                match (st, bel) {
+                    (Some(st), bel) if bel.is_none_or(|bel| st < bel) => &rest[st + 2..],
+                    (_, Some(bel)) => &rest[bel + 1..],
+                    _ => return false,
+                }
+            }
+            _ => return false,
+        };
+    }
+    true
+}
 
 enum PtyInput {
     Raw(Vec<u8>),
@@ -146,7 +185,19 @@ enum PtyInput {
 impl InputSender {
     /// A closed queue, for a pane whose program exited.
     fn exited() -> Self {
-        Self(mpsc::channel(1).0, true)
+        Self(mpsc::channel(1).0, true, Arc::default())
+    }
+
+    /// Notes `data` as typed, for `last_typed`; it is sent separately.
+    pub fn note_typed(&self, data: &[u8]) {
+        if !data.is_empty() && !is_terminal_report(data) {
+            *self.2.lock().unwrap() = Some(std::time::Instant::now());
+        }
+    }
+
+    /// When someone last typed, rather than btmux prompting an agent.
+    pub fn last_typed(&self) -> Option<std::time::Instant> {
+        *self.2.lock().unwrap()
     }
 
     fn unavailable(&self, error: impl std::fmt::Display) -> String {
@@ -312,7 +363,7 @@ impl PtyHandle {
         let probe = Arc::new(Mutex::new(None));
 
         Self {
-            input_tx: InputSender(input_tx, false),
+            input_tx: InputSender(input_tx, false, Arc::default()),
             output_tx,
             scrollback: Arc::new(Mutex::new(Replay::new(
                 80,
@@ -1449,10 +1500,41 @@ mod lifecycle_tests {
         assert!(!pane.is_spawned());
         assert!(pane.ensure_spawned(0, 24).is_err());
     }
+    #[test]
+    fn terminal_reports_are_not_typed() {
+        let input = InputSender::exited();
+        for report in [
+            &b"\x1b[I"[..],
+            b"\x1b[O",
+            b"\x1b[12;40R",
+            b"\x1b[?62;22c",
+            b"\x1b[?2026;2$y",
+            b"\x1b[<0;10;5M\x1b[<0;10;5m",
+            b"\x1b[M !!",
+            b"\x1bP>|wterm\x1b\\",
+            b"\x1b]11;rgb:00/00/00\x07\x1b[I",
+        ] {
+            input.note_typed(report);
+            assert!(input.last_typed().is_none(), "{report:?}");
+        }
+        for typed in [
+            &b"a"[..],
+            b"\r",
+            b"\x1b",
+            b"\x1b[A",
+            b"\x1b[97u",
+            b"\x1b[200~hi\x1b[201~",
+            b"\x1b[Ix",
+        ] {
+            let input = InputSender::exited();
+            input.note_typed(typed);
+            assert!(input.last_typed().is_some(), "{typed:?}");
+        }
+    }
     #[tokio::test]
     async fn input_is_bounded() {
         let (tx, _rx) = mpsc::channel(1);
-        let input = InputSender(tx, false);
+        let input = InputSender(tx, false, Arc::default());
         assert!(input.send(vec![0; 65537]).is_err());
         assert!(input.send(vec![0; 65536]).is_ok());
         assert!(input.send(vec![0]).is_err());

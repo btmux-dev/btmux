@@ -31,6 +31,10 @@ pub enum ReportCommand {
     Done {
         /// Read from stdin if omitted or `-`.
         summary: Option<String>,
+        /// The step's number, as in its prompt; refused once another is
+        /// underway.
+        #[arg(long)]
+        step: Option<usize>,
     },
     /// The review found problems for the implementer to fix.
     Findings {
@@ -39,6 +43,10 @@ pub enum ReportCommand {
         /// A one-line summary.
         #[arg(long)]
         summary: Option<String>,
+        /// The step's number, as in its prompt; refused once another is
+        /// underway.
+        #[arg(long)]
+        step: Option<usize>,
     },
 }
 
@@ -80,15 +88,22 @@ async fn report(profile: Option<&str>, report: &ReportCommand) -> i32 {
         Err(error) => return fail(&error),
     };
     let body = match report {
-        ReportCommand::Done { summary } => match text_or_stdin(summary) {
-            Ok(summary) => serde_json::json!({ "kind": "done", "summary": summary }),
+        ReportCommand::Done { summary, step } => match text_or_stdin(summary) {
+            Ok(summary) => {
+                serde_json::json!({ "kind": "done", "summary": summary, "step": step })
+            }
             Err(error) => return fail(&error),
         },
-        ReportCommand::Findings { findings, summary } => match text_or_stdin(findings) {
+        ReportCommand::Findings {
+            findings,
+            summary,
+            step,
+        } => match text_or_stdin(findings) {
             Ok(findings) => serde_json::json!({
                 "kind": "findings",
                 "summary": summary.clone().unwrap_or_default(),
                 "findings": findings,
+                "step": step,
             }),
             Err(error) => return fail(&error),
         },
