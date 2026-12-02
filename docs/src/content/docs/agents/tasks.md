@@ -24,7 +24,7 @@ Choose **New task** and fill in:
 | Field         | What it is                                                                                    |
 | ------------- | --------------------------------------------------------------------------------------------- |
 | Title         | A short name, used in notifications                                                           |
-| Description   | What should be accomplished; the agents read it as written                                    |
+| Description   | Optional. What should be accomplished; agents read it as written, or else only the title      |
 | Repository    | A directory in a Git repository, or a URL to clone; the menu lists repositories open in panes |
 | Base branch   | Where the work starts and the pull request goes; by default the remote's default branch       |
 | Implementer   | Claude Code, Codex, or Antigravity CLI, with a model and effort, or their defaults            |

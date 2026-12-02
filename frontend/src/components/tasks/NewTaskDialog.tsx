@@ -265,7 +265,7 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
               </VStack>
               <TextArea
                 label="Description"
-                labelTooltip="What should be accomplished. The agents read it as written."
+                labelTooltip="Optional. What should be accomplished. The agents read it as written; without it, they get only the title."
                 value={spec.body}
                 onChange={(body) => update({ body })}
                 rows={8}
