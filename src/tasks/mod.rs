@@ -704,8 +704,26 @@ pub fn create(
     }))
 }
 
-/// How long a step marked done waits for a prompt being submitted.
+/// How long an action waits for a prompt being submitted.
 const SUBMIT_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+const STEP_ENDED: &str = "The step already ended";
+
+async fn prompt_lock(state: &AppState, pane: Uuid) -> Option<Arc<crate::session::PromptLock>> {
+    let mgr = state.read().await;
+    mgr.find_pane(pane).map(|pane| pane.prompt.clone())
+}
+
+/// Waits out a prompt between its paste and its Enter, so what's done next
+/// doesn't leave it in the agent's input.
+async fn submitted(
+    lock: &Option<Arc<crate::session::PromptLock>>,
+) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+    let lock = lock.as_ref()?;
+    tokio::time::timeout(SUBMIT_WAIT, lock.submit.lock())
+        .await
+        .ok()
+}
 
 const MERGING: &str = "btmux is asking GitHub to merge the pull request; try again in a moment";
 
@@ -766,7 +784,16 @@ pub async fn act(state: &AppState, id: TaskId, action: TaskAction) -> Result<(),
         }
         TaskAction::RestartStep => {
             let step = task.current_step().ok_or("No step is running")?.clone();
+            let prompting = match step.pane_id.filter(|_| step.kind.follows_up()) {
+                Some(pane) => prompt_lock(state, pane).await,
+                None => None,
+            };
+            let _submitting = submitted(&prompting).await;
             let mut mgr = state.write().await;
+            let current = mgr.tasks.get(id).filter(|t| t.current_step().is_some());
+            if current.is_none_or(|current| current.steps.len() != task.steps.len()) {
+                return Err(STEP_ENDED.into());
+            }
             // A follow-up reuses the implementer's pane; anything else gets a new one.
             if let Some(pane) = step.pane_id {
                 if mgr.find_pane(pane).is_some() && !step.kind.follows_up() {
@@ -794,24 +821,21 @@ pub async fn act(state: &AppState, id: TaskId, action: TaskAction) -> Result<(),
         }
         TaskAction::MarkDone { summary } => {
             let step = task.current_step().ok_or("No step is running")?;
-            // Not between a reminder's paste and its Enter.
             let prompting = match step.pane_id {
-                Some(pane) => (state.read().await.find_pane(pane)).map(|p| p.prompt.clone()),
+                Some(pane) => prompt_lock(state, pane).await,
                 None => None,
             };
-            let _submitting = match &prompting {
-                Some(lock) => tokio::time::timeout(SUBMIT_WAIT, lock.submit.lock())
-                    .await
-                    .ok(),
-                None => None,
-            };
+            let _submitting = submitted(&prompting).await;
             let steps = task.steps.len();
             let mgr = state.read().await;
             let marked = mgr.tasks.update(id, |task| {
                 if task.steps.len() != steps || task.phase != Phase::Running {
-                    return Err("The step already ended");
+                    return Err(STEP_ENDED);
                 }
                 if let Some(step) = task.current_step_mut() {
+                    if step.report.is_some() {
+                        return Err(STEP_ENDED);
+                    }
                     step.report = Some(Report {
                         kind: ReportKind::Done,
                         summary: summary
@@ -922,7 +946,7 @@ pub fn report(
         .step_of_pane(pane_id)
         .ok_or("No task step in this pane is waiting for a report")?;
     let step = &task.steps[index];
-    if number.is_some_and(|number| number != index + 1) {
+    if step.report.is_some() || number.is_some_and(|number| number != index + 1) {
         return Err(ENDED.into());
     }
     let findings = findings
@@ -1283,6 +1307,28 @@ mod tests {
         assert!(late.unwrap_err().contains("already ended"));
         let report = mgr.tasks.get(id).unwrap().steps[0].report.clone().unwrap();
         assert!(report.by_user && report.summary == "Looks fine");
+        // Before what's wrong with the report, which the agent would fix.
+        let late = super::report(&mgr, pane, ReportKind::Done, "", None, Some(1));
+        assert!(late.unwrap_err().contains("already ended"));
+    }
+
+    #[tokio::test]
+    async fn marking_done_keeps_the_agents_report() {
+        let mgr = manager();
+        let id = create(&mgr, spec()).unwrap();
+        let pane = Uuid::new_v4();
+        mgr.tasks.update(id, |task| {
+            task.phase = Phase::Running;
+            let mut step = Step::new(StepKind::Review, Some(0), agent());
+            step.pane_id = Some(pane);
+            task.steps.push(step);
+        });
+        report(&mgr, pane, ReportKind::Findings, "", Some("1. bug"), None).unwrap();
+        let state: crate::AppState = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
+        let done = TaskAction::MarkDone { summary: None };
+        assert!(act(&state, id, done).await.is_err());
+        let task = state.read().await.tasks.get(id).unwrap();
+        assert!(task.steps[0].report.as_ref().unwrap().findings.is_some());
     }
 
     #[test]

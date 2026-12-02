@@ -441,6 +441,8 @@ async fn submit_prompt(
             refuse(&mgr).or_else(|| mgr.prompt_conflict(pane_id, std::time::Instant::now()))
         };
         if let Some(conflict) = conflict {
+            // Left in the agent's input.
+            input.note_typed(text.as_bytes());
             return Err(Error::Conflict(format!(
                 "{conflict}; the prompt was pasted but not submitted"
             )));

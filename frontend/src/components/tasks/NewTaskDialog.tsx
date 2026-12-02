@@ -54,8 +54,8 @@ function loadDefaults(): TaskSpec {
         implementer: saved.implementer ?? spec.implementer,
         stages: Array.isArray(saved.stages) ? saved.stages : spec.stages,
         merge: saved.merge === 'auto' ? 'auto' : 'manual',
-        implementer_questions: saved.implementer_questions ?? spec.implementer_questions,
-        reviewer_questions: saved.reviewer_questions ?? spec.reviewer_questions,
+        implementer_questions: saved.implementer_questions === 'decide' ? 'decide' : 'ask',
+        reviewer_questions: saved.reviewer_questions === 'ask' ? 'ask' : 'decide',
       };
     }
   } catch {

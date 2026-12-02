@@ -246,7 +246,7 @@ fn self_review(task: &Task, step: &Step) -> String {
     let done = report_done(task);
     let ask = questions(task, step);
     format!(
-        "Review your own work on task {} (review stage {} of {}). {}\n\n\
+        "As its implementer, review the work on task {} (review stage {} of {}). {}\n\n\
 Look at it afresh, carefully and critically: {CRITERIA}\n\n\
 Then fix what you found. Commit each fix with a clear message and leave the working tree \
 clean. Don't push.\n\n{ask}\n\n\
@@ -404,7 +404,7 @@ mod tests {
         let task = task(Fixer::Implementer);
         let step = Step::new(StepKind::SelfReview, Some(0), task.implementer.clone());
         let text = follow_up(&task, &step);
-        assert!(text.contains("Review your own work on task 12 (review stage 1 of 1)"));
+        assert!(text.contains("review the work on task 12 (review stage 1 of 1)"));
         assert!(text.contains("git diff 0123456789ab...HEAD"));
         assert!(text.contains("fix what you found") && !text.contains("report findings"));
         assert!(!nudge(&task, &step).contains("findings"));
@@ -465,6 +465,18 @@ mod tests {
         assert!(fix(&task, &own[2]).contains("Settle its questions"));
         task.stages[0].fixer = Fixer::Reviewer;
         assert!(start(&task, &review).contains(DECIDE));
+    }
+
+    #[test]
+    fn reports_name_the_current_step() {
+        let mut task = task(Fixer::Implementer);
+        let implement = Step::new(StepKind::Implement, None, task.implementer.clone());
+        let review = Step::new(StepKind::Review, Some(0), task.implementer.clone());
+        task.steps = vec![implement, review.clone()];
+        for text in [start(&task, &review), nudge(&task, &review)] {
+            assert!(text.contains("btmux task report done --step 2 <<"));
+            assert!(text.contains("btmux task report findings --step 2 <<"));
+        }
     }
 
     #[test]

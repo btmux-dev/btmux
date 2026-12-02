@@ -74,7 +74,7 @@ turn() {
     git commit -qam "Greet the world"
     report done "Fixed the greeting."
     ;;
-  *"Review your own work"*)
+  *"As its implementer, review the work"*)
     echo "Checked." >>hello.txt
     git commit -qam "Check the greeting"
     report done "Reviewed my own work."

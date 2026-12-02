@@ -46,6 +46,7 @@ pub async fn run_command(
         let (rx, _snapshot) = pane.pty.subscribe_and_get_scrollback();
         let mut line = command.as_bytes().to_vec();
         line.push(b'\r');
+        pane.pty.input_tx.note_typed(&line);
         pane.pty.input_tx.send(line)?;
         rx
     };

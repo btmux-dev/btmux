@@ -16,7 +16,7 @@ pub use crate::process::Pid;
 use portable_pty::{CommandBuilder, NativePtySystem, PtySize, PtySystem};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 #[cfg(unix)]
@@ -132,8 +132,8 @@ impl ReapGate {
 pub struct InputSender(
     mpsc::Sender<PtyInput>,
     bool,
-    /// When input that could leave a draft last came in.
-    Arc<Mutex<Option<std::time::Instant>>>,
+    /// Counts input that could leave a draft.
+    Arc<AtomicU64>,
 );
 
 /// Whether `data` is only what terminals send by themselves or for the mouse:
@@ -188,16 +188,16 @@ impl InputSender {
         Self(mpsc::channel(1).0, true, Arc::default())
     }
 
-    /// Notes `data` as typed, for `last_typed`; it is sent separately.
+    /// Counts `data` as typed, for `typed`; it is sent separately.
     pub fn note_typed(&self, data: &[u8]) {
         if !data.is_empty() && !is_terminal_report(data) {
-            *self.2.lock().unwrap() = Some(std::time::Instant::now());
+            self.2.fetch_add(1, Ordering::Relaxed);
         }
     }
 
-    /// When someone last typed, rather than btmux prompting an agent.
-    pub fn last_typed(&self) -> Option<std::time::Instant> {
-        *self.2.lock().unwrap()
+    /// Changes whenever someone types, rather than btmux prompting an agent.
+    pub fn typed(&self) -> u64 {
+        self.2.load(Ordering::Relaxed)
     }
 
     fn unavailable(&self, error: impl std::fmt::Display) -> String {
@@ -1515,7 +1515,7 @@ mod lifecycle_tests {
             b"\x1b]11;rgb:00/00/00\x07\x1b[I",
         ] {
             input.note_typed(report);
-            assert!(input.last_typed().is_none(), "{report:?}");
+            assert_eq!(input.typed(), 0, "{report:?}");
         }
         for typed in [
             &b"a"[..],
@@ -1528,7 +1528,7 @@ mod lifecycle_tests {
         ] {
             let input = InputSender::exited();
             input.note_typed(typed);
-            assert!(input.last_typed().is_some(), "{typed:?}");
+            assert_eq!(input.typed(), 1, "{typed:?}");
         }
     }
     #[tokio::test]

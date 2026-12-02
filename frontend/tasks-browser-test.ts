@@ -73,8 +73,8 @@ try {
   await page.getByRole('tab', { name: 'Tasks' }).click();
   await page.getByRole('heading', { name: 'No tasks yet' }).waitFor();
 
-  // A task with two review stages: the implementer fixes the first one's findings,
-  // the second reviewer fixes its own.
+  // A task with three review stages: the implementer fixes the first one's findings,
+  // the second reviewer fixes its own, and the implementer does the third.
   await page.getByRole('button', { name: 'New task' }).first().click();
   const form = page.getByRole('dialog', { name: 'New task' });
   await form.getByRole('textbox', { name: 'Title' }).fill('Say hello');

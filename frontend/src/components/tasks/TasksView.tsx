@@ -256,7 +256,7 @@ function TaskDetail({ task, now, act, isBusy, confirm, onGoToPane, paneExists }:
           onClick={() => void act({ type: 'nudge' })}
         />
       )}
-      {current && (
+      {current && !current.report && (
         <Button
           label="Mark step done"
           size="sm"
