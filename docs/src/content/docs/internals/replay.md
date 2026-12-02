@@ -34,10 +34,11 @@ have been folded into a checkpoint.
   pane. When the owner disconnects, the longest-attached client takes over.
 - A client whose window is too small for that size shows the pane clipped,
   with a **Fit to this screen** button that takes over the size.
-- Thumbnails, in the window grid and the agent view, only watch. They never
-  set the size or send input. The Tasks tab's live preview sends no input
-  either, but takes over the size while shown. When it goes away, the previous
-  owner gets the size back.
+- Thumbnails in the window grid and agent view follow the pane's size and
+  send no input.
+- The focused client's Tasks preview can take over the size. When it closes,
+  size control returns to the previous viewer. With no other viewer, the pane
+  keeps its size.
 
 Resizing never clears history: resizes are part of the journal, so a replay
 walks through them in order.

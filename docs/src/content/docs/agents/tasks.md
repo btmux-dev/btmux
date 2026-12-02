@@ -143,10 +143,10 @@ see: the current step's agent, or the one waiting for you. Click it, or
 choose **Go to pane**, to answer in the agent's pane. The task carries on by
 itself once the agent works again.
 
-While shown, the preview resizes the pane, so the agent draws for the
-preview's shape; afterward the pane gets its own size back. Another client
-showing the pane can take the size back with **Fit to this screen**, a click,
-or typing.
+Open the preview in the focused client to size the pane to the preview's
+shape. Closing the preview returns size control to the previous viewer.
+Another client showing the pane can take the size back with
+**Fit to this screen**, a click, or typing.
 
 Other actions:
 
