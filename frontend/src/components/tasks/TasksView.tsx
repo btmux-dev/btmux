@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Button } from '@astryxdesign/core/Button';
@@ -27,6 +27,8 @@ import {
   type TaskGroup,
 } from '../../lib/tasks';
 import { NewTaskDialog } from './NewTaskDialog';
+import { MirrorPane } from '../MirrorPane';
+import { STARTUP_THEME } from '../../state/startupTheme';
 
 interface Props {
   request: (msg: ClientMessage) => Promise<string | null>;
@@ -323,6 +325,34 @@ function TaskDetail({ task, now, act, confirm, onGoToPane, paneExists }: DetailP
           <Text className="whitespace-pre-wrap">{task.body}</Text>
         </VStack>
       )}
+      {pane && paneExists(pane) && <TaskPreview key={pane} paneId={pane} onGoToPane={onGoToPane} />}
+    </VStack>
+  );
+}
+
+/** A live, read-only mirror of the pane the task most wants seen; a click goes there. */
+function TaskPreview({ paneId, onGoToPane }: { paneId: string; onGoToPane: (paneId: string) => void }) {
+  const [natural, setNatural] = useState<{ width: number; height: number } | null>(null);
+  const background = useStore((s) => s.config?.theme?.background) ?? STARTUP_THEME.background;
+  const style: CSSProperties = {
+    background,
+    // A typical terminal's shape until the pane reports its own.
+    aspectRatio: natural ? `${natural.width} / ${natural.height}` : '16 / 10',
+  };
+  return (
+    <VStack gap={1}>
+      <Text type="label">Live preview</Text>
+      {/* "Go to pane" is the keyboard path; this is a larger target for the pointer. */}
+      <div
+        data-agent-mirror
+        data-task-preview={paneId}
+        title="Go to pane"
+        className="rounded-card-inset-2 relative max-h-[70vh] w-full cursor-pointer overflow-hidden"
+        style={style}
+        onClick={() => onGoToPane(paneId)}
+      >
+        <MirrorPane paneId={paneId} visible onNaturalSize={(width, height) => setNatural({ width, height })} />
+      </div>
     </VStack>
   );
 }

@@ -83,7 +83,9 @@ and the Tasks tab shows how many tasks are waiting. That happens when:
 | Pull request closed   | The pull request was closed without merging                       |
 | Error                 | Setup, a push, or `gh` failed; the message says what              |
 
-Choose **Go to pane** to answer in the agent's pane. The task carries on by
+A task's details end with a live preview of the pane it most wants you to
+see: the current step's agent, or the one waiting for you. Click it, or
+choose **Go to pane**, to answer in the agent's pane. The task carries on by
 itself once the agent works again. Other actions:
 
 | Action             | Does                                                                      |

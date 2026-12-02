@@ -117,7 +117,9 @@ try {
   await waitForFile(path.join(agents, 'reviewer-pane'));
   const reviewer = readFileSync(path.join(agents, 'reviewer-pane'), 'utf8').trim();
   const detail = page.locator('[data-task-detail="1"]');
-  await detail.getByText('Which greeting?').waitFor();
+  await detail.getByText('Which greeting?').first().waitFor();
+  // A live preview of the waiting reviewer's pane.
+  await detail.locator(`[data-task-preview="${reviewer}"]`).getByText('Which greeting?').waitFor();
   await detail.getByRole('button', { name: 'About steps' }).click();
   await tip.waitFor();
   await page.keyboard.press('Escape');
@@ -126,8 +128,8 @@ try {
   await page.locator('[data-task-group="attention"] [data-task-row="1"]').waitFor();
   await page.getByRole('tab', { name: /Tasks/ }).getByText('1').waitFor();
 
-  // Go to pane shows the reviewer in the task's window, in the repo's session.
-  await detail.getByRole('button', { name: 'Go to pane' }).click();
+  // A click on the preview, like Go to pane, shows the reviewer in the task's window, in the repo's session.
+  await detail.locator(`[data-task-preview="${reviewer}"]`).click();
   await page.waitForURL((u) => u.pathname.startsWith('/s/hello-repo/w/'));
   const shown = await waitForAsync(page, async (pane) => {
     const { useStore } = await import('/src/state/store.tsx' as string);

@@ -68,6 +68,7 @@ turn() {
     echo "$BTMUX_PANE_ID" >"$dir/reviewer-pane"
     if [ -e "$dir/ask" ]; then
       hook PermissionRequest ',"tool_name":"AskUserQuestion","tool_input":{"description":"Which greeting?"}'
+      echo "Which greeting?"
       while [ -e "$dir/ask" ]; do sleep 0.1; done
       hook UserPromptSubmit
     fi
