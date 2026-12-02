@@ -236,6 +236,14 @@ function TaskDetail({ task, now, act, confirm, onGoToPane, paneExists }: DetailP
       {attention && (attention.reason === 'error' || attention.reason === 'pr_closed') && (
         <Button label="Retry" size="sm" variant="secondary" onClick={() => void act({ type: 'retry' })} />
       )}
+      {task.phase === 'ready' && task.pr?.checks === 'failure' && (
+        <Button
+          label="Fix checks"
+          size="sm"
+          variant={attention ? 'primary' : 'secondary'}
+          onClick={() => void act({ type: 'fix_checks' })}
+        />
+      )}
       {task.phase === 'ready' && task.pr && task.pr.status !== 'merged' && (
         <Button
           label="Merge"
@@ -404,6 +412,22 @@ function TaskFacts({ task }: { task: Task }) {
         </HStack>
       ),
     ],
+    [
+      'Failed checks',
+      task.pr?.checks === 'failure' && task.pr.failed.length > 0 && (
+        <VStack gap={0.5} className="min-w-0">
+          {task.pr.failed.map((check) =>
+            check.url ? (
+              <Link key={check.name} href={check.url} isExternalLink>
+                {check.name}
+              </Link>
+            ) : (
+              <Text key={check.name}>{check.name}</Text>
+            ),
+          )}
+        </VStack>
+      ),
+    ],
     ['Merging', <Text key="merge">{task.merge === 'auto' ? 'Automatic, once checks pass' : 'By you'}</Text>],
   ];
   return (
@@ -446,7 +470,7 @@ function TaskSteps({ task, now }: { task: Task; now: number }) {
         <Text type="label">Steps</Text>
         <InfoTip
           label="About steps"
-          content="Steps still to come are dimmed. A fix runs only when its review finds something for the implementer."
+          content="Steps still to come are dimmed. A fix runs only when its review finds something for the implementer. When the pull request's checks fail, the implementer fixes them, up to [tasks] fix-checks times."
         />
       </HStack>
       <Stepper activeStep={active} orientation="vertical" density="compact" label={`Task #${task.id} steps`}>

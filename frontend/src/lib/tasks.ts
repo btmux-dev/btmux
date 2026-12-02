@@ -61,6 +61,8 @@ export function stepLabel(step: Pick<Step, 'kind' | 'stage'>): string {
       return `Review ${stage}`;
     case 'fix':
       return `Fix review ${stage}`;
+    case 'fix_checks':
+      return 'Fix checks';
   }
 }
 

@@ -139,6 +139,20 @@ pub enum StepKind {
     Review,
     /// The implementer fixes a review stage's findings.
     Fix,
+    /// The implementer fixes the pull request's failed checks.
+    FixChecks,
+}
+
+impl StepKind {
+    /// Carried out by the implementer.
+    pub fn by_implementer(self) -> bool {
+        matches!(self, Self::Implement | Self::Fix | Self::FixChecks)
+    }
+
+    /// Sent to the implementer's pane while it runs, rather than to a new one.
+    pub fn follows_up(self) -> bool {
+        matches!(self, Self::Fix | Self::FixChecks)
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -258,6 +272,14 @@ pub enum ChecksStatus {
     Failure,
 }
 
+/// A check that failed, as `gh` names it.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct FailedCheck {
+    pub name: String,
+    pub url: Option<String>,
+}
+
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct TaskPr {
@@ -266,6 +288,15 @@ pub struct TaskPr {
     pub status: PrStatus,
     /// `None` without checks.
     pub checks: Option<ChecksStatus>,
+    #[serde(default)]
+    pub failed: Vec<FailedCheck>,
+    /// The commit the checks are for.
+    #[serde(default)]
+    pub head: Option<String>,
+    /// Checks were seen on the pull request, so a commit without any is
+    /// still waiting for them to start.
+    #[serde(default)]
+    pub had_checks: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
@@ -346,6 +377,8 @@ pub enum TaskAction {
     MarkDone { summary: Option<String> },
     /// Remind the current step's agent to report.
     Nudge,
+    /// Have the implementer fix the pull request's failed checks.
+    FixChecks,
     /// Merge the pull request now.
     Merge,
     /// Remove the worktree and window, and the branch unless `keep_branch`.
@@ -643,7 +676,7 @@ pub async fn act(state: &AppState, id: TaskId, action: TaskAction) -> Result<(),
             let mut mgr = state.write().await;
             // A fix reuses the implementer's pane; anything else gets a new one.
             if let Some(pane) = step.pane_id {
-                if mgr.find_pane(pane).is_some() && step.kind != StepKind::Fix {
+                if mgr.find_pane(pane).is_some() && !step.kind.follows_up() {
                     let _ = mgr.kill_pane_by_id(pane);
                     crate::ws::control::broadcast_state(&mgr);
                 }
@@ -699,6 +732,19 @@ pub async fn act(state: &AppState, id: TaskId, action: TaskAction) -> Result<(),
             .await
             .map(|_| ())
             .map_err(|e| e.to_string())
+        }
+        TaskAction::FixChecks => {
+            let failed = task
+                .pr
+                .as_ref()
+                .is_some_and(|pr| pr.checks == Some(ChecksStatus::Failure));
+            if task.phase != Phase::Ready || !failed {
+                return Err("The pull request's checks haven't failed".into());
+            }
+            let mgr = state.read().await;
+            mgr.tasks.update(id, runner::fix_checks);
+            mgr.tasks.wake();
+            Ok(())
         }
         TaskAction::Merge => {
             if task.phase != Phase::Ready {

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use tokio::process::Command;
 
-use super::{ChecksStatus, PrStatus, TaskPr};
+use super::{ChecksStatus, FailedCheck, PrStatus, TaskPr};
 
 const GIT_TIMEOUT: Duration = Duration::from_secs(120);
 const CLONE_TIMEOUT: Duration = Duration::from_secs(1800);
@@ -224,12 +224,33 @@ fn parse_pr(value: &serde_json::Value) -> Option<TaskPr> {
         _ if value["isDraft"].as_bool() == Some(true) => PrStatus::Draft,
         _ => PrStatus::Open,
     };
+    let rollup = &value["statusCheckRollup"];
+    let checks = checks(rollup);
     Some(TaskPr {
         number,
         url,
         status,
-        checks: checks(&value["statusCheckRollup"]),
+        checks,
+        failed: failed(rollup),
+        head: value["headRefOid"].as_str().map(str::to_owned),
+        had_checks: checks.is_some(),
     })
+}
+
+/// A check run's conclusion, or a status context's state.
+fn check_state(item: &serde_json::Value) -> &str {
+    item["conclusion"]
+        .as_str()
+        .filter(|c| !c.is_empty())
+        .or_else(|| item["state"].as_str())
+        .unwrap_or("")
+}
+
+fn is_failure(state: &str) -> bool {
+    matches!(
+        state,
+        "FAILURE" | "ERROR" | "CANCELLED" | "TIMED_OUT" | "ACTION_REQUIRED" | "STARTUP_FAILURE"
+    )
 }
 
 /// The rollup's overall state, grouped as `gh pr checks` does.
@@ -240,15 +261,8 @@ fn checks(rollup: &serde_json::Value) -> Option<ChecksStatus> {
     }
     let mut pending = false;
     for item in items {
-        // Check runs have a status and conclusion; status contexts a state.
-        let state = item["conclusion"]
-            .as_str()
-            .filter(|c| !c.is_empty())
-            .or_else(|| item["state"].as_str())
-            .unwrap_or("");
-        match state {
-            "FAILURE" | "ERROR" | "CANCELLED" | "TIMED_OUT" | "ACTION_REQUIRED"
-            | "STARTUP_FAILURE" => return Some(ChecksStatus::Failure),
+        match check_state(item) {
+            state if is_failure(state) => return Some(ChecksStatus::Failure),
             "SUCCESS" | "NEUTRAL" | "SKIPPED" => {}
             _ => pending = true,
         }
@@ -260,7 +274,33 @@ fn checks(rollup: &serde_json::Value) -> Option<ChecksStatus> {
     })
 }
 
-const PR_FIELDS: &str = "number,url,state,isDraft,statusCheckRollup";
+/// Failed check runs (named with their workflow) and status contexts.
+fn failed(rollup: &serde_json::Value) -> Vec<FailedCheck> {
+    let Some(items) = rollup.as_array() else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter(|item| is_failure(check_state(item)))
+        .filter_map(|item| {
+            let name = match (item["workflowName"].as_str(), item["name"].as_str()) {
+                (Some(workflow), Some(name)) if !workflow.is_empty() => {
+                    format!("{workflow} / {name}")
+                }
+                (_, Some(name)) => name.to_owned(),
+                _ => item["context"].as_str()?.to_owned(),
+            };
+            let url = item["detailsUrl"]
+                .as_str()
+                .or_else(|| item["targetUrl"].as_str())
+                .filter(|u| !u.is_empty())
+                .map(str::to_owned);
+            Some(FailedCheck { name, url })
+        })
+        .collect()
+}
+
+const PR_FIELDS: &str = "number,url,state,isDraft,headRefOid,statusCheckRollup";
 
 /// The pull request `selector` (a number or branch) names, if any.
 pub async fn pr_view(shell: &str, dir: &Path, selector: &str) -> Result<Option<TaskPr>, String> {
@@ -351,6 +391,28 @@ mod tests {
         assert_eq!(
             checks(&json!([{"status": "IN_PROGRESS"}, {"state": "FAILURE"}])),
             Some(ChecksStatus::Failure)
+        );
+    }
+
+    #[test]
+    fn names_failed_checks() {
+        let rollup = json!([
+            {"name": "test", "workflowName": "CI", "conclusion": "FAILURE", "detailsUrl": "https://x/1"},
+            {"name": "lint", "workflowName": "CI", "conclusion": "SUCCESS", "detailsUrl": "https://x/2"},
+            {"context": "deploy", "state": "ERROR", "targetUrl": ""},
+        ]);
+        assert_eq!(
+            failed(&rollup),
+            [
+                FailedCheck {
+                    name: "CI / test".into(),
+                    url: Some("https://x/1".into())
+                },
+                FailedCheck {
+                    name: "deploy".into(),
+                    url: None
+                },
+            ]
         );
     }
 

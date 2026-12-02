@@ -940,7 +940,7 @@ base: string | null, implementer: AgentSpec, stages: Array<ReviewStage>, merge: 
 export type Phase = "setup" | "running" | "ready" | "merged" | "done" | "canceled";
 
 // prettier-ignore
-export type StepKind = "implement" | "review" | "fix";
+export type StepKind = "implement" | "review" | "fix" | "fix_checks";
 
 // prettier-ignore
 export type ReportKind = "done" | "findings";
@@ -988,11 +988,23 @@ export type PrStatus = "draft" | "open" | "merged" | "closed";
 export type ChecksStatus = "pending" | "success" | "failure";
 
 // prettier-ignore
+export type FailedCheck = { name: string, url: string | null, };
+
+// prettier-ignore
 export type TaskPr = { number: number, url: string, status: PrStatus,
 /**
  * `None` without checks.
  */
-checks: ChecksStatus | null, };
+checks: ChecksStatus | null, failed: Array<FailedCheck>,
+/**
+ * The commit the checks are for.
+ */
+head: string | null,
+/**
+ * Checks were seen on the pull request, so a commit without any is
+ * still waiting for them to start.
+ */
+had_checks: boolean, };
 
 // prettier-ignore
 export type Task = { id: number, title: string, body: string,
@@ -1026,7 +1038,7 @@ created_session: boolean, pr: TaskPr | null, attention: Attention | null,
 cleaned_up: boolean, };
 
 // prettier-ignore
-export type TaskAction = { "type": "cancel" } | { "type": "retry" } | { "type": "restart_step" } | { "type": "mark_done", summary: string | null, } | { "type": "nudge" } | { "type": "merge" } | { "type": "clean_up", keep_branch: boolean, } | { "type": "delete" };
+export type TaskAction = { "type": "cancel" } | { "type": "retry" } | { "type": "restart_step" } | { "type": "mark_done", summary: string | null, } | { "type": "nudge" } | { "type": "fix_checks" } | { "type": "merge" } | { "type": "clean_up", keep_branch: boolean, } | { "type": "delete" };
 
 // prettier-ignore
 export type ConfigUpdate = { prefix?: string, shell?: string, show_pane_titles?: boolean, keys?: { [key in string]: string }, session_sort?: SessionSort, window_sort?: WindowSort, editor?: Editor,

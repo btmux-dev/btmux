@@ -57,7 +57,12 @@ Tasks are numbered 1, 2, 3, and so on.
 4. **Ready.** After the last stage, the pull request is marked ready for
    review. Automatic merging waits for checks to pass; otherwise choose
    **Merge**. A pull request merged on GitHub counts too.
-5. **Clean up.** After the merge, btmux removes the worktree, its window, and
+5. **Fix checks**, if they fail. The implementer is told which checks
+   failed, reads their logs with `gh`, fixes and commits, and btmux pushes,
+   so the checks run again. This repeats up to `fix-checks` times (3 by
+   default). A failure the change didn't cause, such as a flaky test, gets
+   no fix: the implementer says so, and the task waits for you.
+6. **Clean up.** After the merge, btmux removes the worktree, its window, and
    the branch, local and remote. It also closes the session if the task
    created it and nothing else runs there.
 
@@ -79,7 +84,7 @@ and the Tasks tab shows how many tasks are waiting. That happens when:
 | Waiting for a decision | The agent asked for a permission or a choice                     |
 | Agent stopped         | The agent exited, or never started                                |
 | Pane closed           | The step's pane was closed                                        |
-| Checks failed         | The pull request's checks failed                                  |
+| Checks failed         | Checks still fail after the implementer's fixes, or it found none |
 | Pull request closed   | The pull request was closed without merging                       |
 | Error                 | Setup, a push, or `gh` failed; the message says what              |
 
@@ -94,6 +99,7 @@ itself once the agent works again. Other actions:
 | Mark step done     | Ends the step without the agent's report                                  |
 | Restart step       | Closes the step's pane and starts a new agent for it                      |
 | Retry              | Tries again after an error, or after you reopen a closed pull request     |
+| Fix checks         | Has the implementer fix the failed checks once more                       |
 | Cancel task        | Stops its agents, keeping the worktree, branch, and pull request          |
 | Clean up           | Removes the worktree and window of a canceled or finished task            |
 | Delete             | Removes a finished task from the list                                     |
@@ -119,6 +125,7 @@ claude-args = ["--permission-mode", "auto"]   # each agent's arguments
 codex-args = ["--approve-for-me"]
 agy-args = ["--mode", "auto"]
 trust-worktrees = true                        # see Trusting a repository
+fix-checks = 3                                # rounds of fixing failed checks; 0 is off
 ```
 
 The values shown are the defaults. They come before the model, effort, and

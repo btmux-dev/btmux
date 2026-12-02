@@ -270,6 +270,7 @@ Every option with its default, as `btmux generate-config` prints it. Uncomment a
 # codex-args = ["--approve-for-me"]
 # agy-args = ["--mode", "auto"]
 # trust-worktrees = true   # agy: trust a worktree of a repository it trusts, for the session
+# fix-checks = 3   # times the implementer may fix failed checks before asking you; 0 is off
 
 # Language servers for the native editor. Built in: rust-analyzer,
 # typescript-language-server, ty and ruff, gopls, clangd, lua-language-server, nil,

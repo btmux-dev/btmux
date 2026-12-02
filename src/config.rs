@@ -884,6 +884,9 @@ pub struct TasksConfig {
     /// Trust a task's worktree for Antigravity CLI when it trusts the
     /// repository, as Claude Code and Codex do themselves.
     pub trust_worktrees: bool,
+    /// How many times the implementer may fix the pull request's failed
+    /// checks before the task waits for the user; 0 turns it off.
+    pub fix_checks: u32,
 }
 
 impl Default for TasksConfig {
@@ -895,6 +898,7 @@ impl Default for TasksConfig {
             codex_args: vec!["--approve-for-me".into()],
             agy_args: vec!["--mode".into(), "auto".into()],
             trust_worktrees: true,
+            fix_checks: 3,
         }
     }
 }
@@ -2377,6 +2381,7 @@ pub fn generate_config_toml() -> String {
 # codex-args = ["--approve-for-me"]
 # agy-args = ["--mode", "auto"]
 # trust-worktrees = true   # agy: trust a worktree of a repository it trusts, for the session
+# fix-checks = 3   # times the implementer may fix failed checks before asking you; 0 is off
 
 # Language servers for the native editor. Built in: rust-analyzer,
 # typescript-language-server, ty and ruff, gopls, clangd, lua-language-server, nil,

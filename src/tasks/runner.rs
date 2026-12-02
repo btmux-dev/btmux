@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use super::{
     git, now, prompts, Attention, AttentionReason, ChecksStatus, Fixer, MergeMode, Phase, PrStatus,
-    ReportKind, Step, StepKind, Task, TaskId,
+    ReportKind, Step, StepKind, Task, TaskId, TaskPr,
 };
 use crate::session::{AgentState, NotificationLevel};
 use crate::ws::control::{broadcast_state, ServerMessage};
@@ -27,6 +27,10 @@ const START_GRACE: Duration = Duration::from_secs(90);
 const SETTLE_GRACE: Duration = Duration::from_secs(20);
 /// Seconds an agent may keep working on its last message after reporting.
 const WIND_DOWN: u64 = 60;
+/// Seconds GitHub may take to report a pushed commit as the pull request's head.
+const HEAD_GRACE: u64 = 120;
+/// Seconds checks may take to start on a new commit.
+const CHECKS_GRACE: u64 = 300;
 
 pub fn spawn(state: AppState) {
     tokio::spawn(async move {
@@ -235,9 +239,15 @@ impl Runner {
         self.polled.insert(task.id, Instant::now());
         let shell = state.read().await.shell().to_owned();
         let dir = task_dir(task)?;
-        let Some(current) = git::pr_view(&shell, &dir, &pr.number.to_string()).await? else {
+        let Some(mut current) = git::pr_view(&shell, &dir, &pr.number.to_string()).await? else {
             return Ok(());
         };
+        current.had_checks |= pr.had_checks;
+        let fix_limit = state.read().await.tasks_config().fix_checks;
+        let judged = judge_checks(task, &current, fix_limit, now());
+        if judged == Checks::Stale && matches!(current.status, PrStatus::Draft | PrStatus::Open) {
+            return Ok(());
+        }
         state.read().await.tasks.update(task.id, |task| {
             if task.phase == Phase::Ready {
                 task.pr = Some(current.clone());
@@ -263,27 +273,99 @@ impl Runner {
                 )
                 .await;
             }
-            PrStatus::Draft | PrStatus::Open => match current.checks {
-                Some(ChecksStatus::Failure) => {
-                    let message = "Checks failed on the pull request.";
-                    attend(
-                        state,
-                        task.id,
-                        Some((AttentionReason::ChecksFailed, Some(message.into()), None)),
-                    )
-                    .await;
-                }
-                Some(ChecksStatus::Pending) => attend(state, task.id, None).await,
-                None | Some(ChecksStatus::Success) => {
+            PrStatus::Draft | PrStatus::Open => match judged {
+                Checks::Stale | Checks::Pending => attend(state, task.id, None).await,
+                Checks::Passed => {
                     attend(state, task.id, None).await;
                     if task.merge == MergeMode::Auto && current.status == PrStatus::Open {
                         merge(state, task).await?;
                     }
                 }
+                Checks::Fix => {
+                    let mgr = state.read().await;
+                    mgr.tasks.update(task.id, fix_checks);
+                    mgr.tasks.wake();
+                }
+                Checks::Failed(message) => {
+                    attend(
+                        state,
+                        task.id,
+                        Some((AttentionReason::ChecksFailed, Some(message), None)),
+                    )
+                    .await;
+                }
             },
         }
         Ok(())
     }
+}
+
+/// What a ready task's pull request checks call for.
+#[derive(Debug, PartialEq)]
+enum Checks {
+    /// GitHub hasn't caught up with the last push.
+    Stale,
+    Pending,
+    Passed,
+    /// The implementer tries to fix them.
+    Fix,
+    /// The user decides, for this reason.
+    Failed(String),
+}
+
+fn judge_checks(task: &Task, pr: &TaskPr, fix_limit: u32, now: u64) -> Checks {
+    let pushed = task.steps.iter().rev().find(|s| s.head.is_some());
+    let pushed_at = pushed.and_then(|s| s.ended_at).unwrap_or(0);
+    let pushed = pushed.and_then(|s| s.head.as_deref());
+    let catching_up = pr.head.is_some() && pushed.is_some() && pr.head.as_deref() != pushed;
+    if catching_up && now < pushed_at + HEAD_GRACE {
+        return Checks::Stale;
+    }
+    match pr.checks {
+        Some(ChecksStatus::Pending) => Checks::Pending,
+        // A repository with checks has none yet on a new commit.
+        None if pr.had_checks && now < pushed_at + CHECKS_GRACE => Checks::Pending,
+        None | Some(ChecksStatus::Success) => Checks::Passed,
+        Some(ChecksStatus::Failure) => {
+            let steps = &task.steps;
+            if let [.., before, last] = steps.as_slice() {
+                if last.kind == StepKind::FixChecks
+                    && last.head.is_some()
+                    && last.head == before.head
+                {
+                    let summary = last.report.as_ref().map(|r| r.summary.trim()).unwrap_or("");
+                    return Checks::Failed(if summary.is_empty() {
+                        "Checks failed, and the implementer changed nothing.".into()
+                    } else {
+                        format!("Checks failed, and the implementer changed nothing: {summary}")
+                    });
+                }
+            }
+            let fixes = steps
+                .iter()
+                .filter(|s| s.kind == StepKind::FixChecks)
+                .count();
+            if fixes >= fix_limit as usize {
+                return Checks::Failed(match fixes {
+                    0 => "Checks failed on the pull request.".into(),
+                    1 => "Checks failed again after the implementer's fix.".into(),
+                    n => format!("Checks failed again after {n} fixes by the implementer."),
+                });
+            }
+            Checks::Fix
+        }
+    }
+}
+
+/// Sends a ready task back to its implementer to fix failed checks.
+pub fn fix_checks(task: &mut Task) {
+    if task.phase != Phase::Ready {
+        return;
+    }
+    let step = Step::new(StepKind::FixChecks, None, task.implementer.clone());
+    task.steps.push(step);
+    task.phase = Phase::Running;
+    task.attention = None;
 }
 
 /// Sets what the task waits on, notifying when that's new.
@@ -436,7 +518,7 @@ fn window_of(mgr: &crate::session::manager::SessionManager, pane_id: Uuid) -> Op
 async fn launch(state: &AppState, task: &Task, index: usize) -> Result<(), String> {
     let step = &task.steps[index];
     let worktree = PathBuf::from(task.worktree.as_deref().ok_or("The task has no worktree")?);
-    if step.kind == StepKind::Fix {
+    if step.kind.follows_up() {
         if let Some(pane) = task.implementer_pane {
             let alive = {
                 let mgr = state.read().await;
@@ -446,7 +528,7 @@ async fn launch(state: &AppState, task: &Task, index: usize) -> Result<(), Strin
                 match crate::automation::send_prompt(
                     state,
                     pane,
-                    &prompts::fix(task, step),
+                    &prompts::follow_up(task, step),
                     false,
                     crate::automation::DEFAULT_WAIT,
                 )
@@ -497,7 +579,7 @@ async fn launch(state: &AppState, task: &Task, index: usize) -> Result<(), Strin
         // Leading space: kept out of shell history.
         (pane_id, format!(" {} task run-agent", pane.pty.shell_bin()))
     };
-    let implementer = matches!(step.kind, StepKind::Implement | StepKind::Fix);
+    let implementer = step.kind.by_implementer();
     mark_launched(state, task.id, index, pane_id, implementer).await;
     // Typed into the shell, so the agent gets the user's environment.
     crate::automation::send_keys(
@@ -536,6 +618,7 @@ fn step_label(step: &Step) -> String {
         StepKind::Implement => "implementation".into(),
         StepKind::Review => format!("review {stage}"),
         StepKind::Fix => format!("fixes from review {stage}"),
+        StepKind::FixChecks => "fixes for failed checks".into(),
     }
 }
 
@@ -566,6 +649,8 @@ fn next_step(task: &Task, finished: &Step) -> Option<Step> {
             }
         }
         StepKind::Fix => review(stage + 1),
+        // Back to waiting for the checks.
+        StepKind::FixChecks => None,
     }
 }
 
@@ -814,5 +899,114 @@ mod tests {
         // A reviewer that fixes its own findings ends its stage.
         assert!(next_step(&task, &reported(second, ReportKind::Done)).is_none());
         assert!(next_step(&task_of(&[]), &implement).is_none());
+    }
+
+    /// A ready task whose implementation was pushed as `a` at time 1000.
+    fn ready_task() -> Task {
+        let mut task = task_of(&[]);
+        let mut implement = reported(
+            Step::new(StepKind::Implement, None, task.implementer.clone()),
+            ReportKind::Done,
+        );
+        implement.head = Some("a".into());
+        implement.ended_at = Some(1000);
+        task.steps.push(implement);
+        task.phase = Phase::Ready;
+        task
+    }
+
+    fn pr(head: &str, checks: Option<ChecksStatus>) -> TaskPr {
+        TaskPr {
+            number: 7,
+            url: "u".into(),
+            status: PrStatus::Open,
+            checks,
+            failed: Vec::new(),
+            head: Some(head.into()),
+            had_checks: checks.is_some(),
+        }
+    }
+
+    /// The task after a check fix that ended on `head`.
+    fn fixed(mut task: Task, head: &str, at: u64) -> Task {
+        fix_checks(&mut task);
+        let step = task.steps.last_mut().unwrap();
+        step.head = Some(head.into());
+        step.ended_at = Some(at);
+        step.report = Some(Report {
+            kind: ReportKind::Done,
+            summary: "The test is flaky.".into(),
+            findings: None,
+            by_user: false,
+        });
+        task.phase = Phase::Ready;
+        task
+    }
+
+    #[test]
+    fn failed_checks_go_back_to_the_implementer_a_few_times() {
+        let failure = Some(ChecksStatus::Failure);
+        let task = ready_task();
+        assert_eq!(judge_checks(&task, &pr("a", failure), 3, 1010), Checks::Fix);
+        assert!(matches!(
+            judge_checks(&task, &pr("a", failure), 0, 1010),
+            Checks::Failed(m) if m == "Checks failed on the pull request."
+        ));
+
+        let mut started = task.clone();
+        fix_checks(&mut started);
+        assert_eq!(started.phase, Phase::Running);
+        let step = started.steps.last().unwrap();
+        assert_eq!(
+            (step.kind, step.agent.cli),
+            (StepKind::FixChecks, AgentCli::Claude)
+        );
+        assert!(next_step(&started, step).is_none(), "then the checks again");
+
+        // GitHub still shows the last head's failure right after a push.
+        let once = fixed(task.clone(), "b", 2000);
+        assert_eq!(
+            judge_checks(&once, &pr("a", failure), 3, 2010),
+            Checks::Stale
+        );
+        assert_eq!(judge_checks(&once, &pr("b", failure), 3, 2010), Checks::Fix);
+        // Long after, a head btmux didn't push (the user's) counts.
+        assert_eq!(judge_checks(&once, &pr("z", failure), 3, 9000), Checks::Fix);
+
+        // The limit, and a fix that changed nothing, leave it to the user.
+        let thrice = fixed(fixed(once.clone(), "c", 3000), "d", 4000);
+        assert!(matches!(
+            judge_checks(&thrice, &pr("d", failure), 3, 4010),
+            Checks::Failed(m) if m.contains("after 3 fixes")
+        ));
+        let unchanged = fixed(once, "b", 3000);
+        assert!(matches!(
+            judge_checks(&unchanged, &pr("b", failure), 3, 3010),
+            Checks::Failed(m) if m.ends_with("changed nothing: The test is flaky.")
+        ));
+    }
+
+    #[test]
+    fn checks_yet_to_start_are_waited_for() {
+        let task = fixed(ready_task(), "b", 2000);
+        let mut none = pr("b", None);
+        none.had_checks = true;
+        assert_eq!(judge_checks(&task, &none, 3, 2010), Checks::Pending);
+        // Not forever, and not in a repository without checks.
+        assert_eq!(
+            judge_checks(&task, &none, 3, 2000 + CHECKS_GRACE),
+            Checks::Passed
+        );
+        assert_eq!(judge_checks(&task, &pr("b", None), 3, 2010), Checks::Passed);
+        let pending = Some(ChecksStatus::Pending);
+        assert_eq!(
+            judge_checks(&task, &pr("b", pending), 3, 2010),
+            Checks::Pending
+        );
+        let success = Some(ChecksStatus::Success);
+        assert_eq!(
+            judge_checks(&task, &pr("b", success), 3, 2010),
+            Checks::Passed
+        );
     }
 }

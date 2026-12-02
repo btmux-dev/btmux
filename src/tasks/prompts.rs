@@ -56,17 +56,61 @@ pub fn start(task: &Task, step: &Step) -> String {
     match step.kind {
         StepKind::Implement => implement(task),
         StepKind::Review => review(task, step),
-        StepKind::Fix => {
+        StepKind::Fix | StepKind::FixChecks => {
             let mut text = header(task, "implementer");
             text.push('\n');
             text.push_str(&place(task));
             text.push_str(
                 " An earlier agent implemented the task there; you take over from it.\n\n",
             );
-            text.push_str(&fix(task, step));
+            text.push_str(&follow_up(task, step));
             text
         }
     }
+}
+
+/// What a fix step sends the implementer.
+pub fn follow_up(task: &Task, step: &Step) -> String {
+    match step.kind {
+        StepKind::FixChecks => fix_checks(task),
+        _ => fix(task, step),
+    }
+}
+
+/// At most this many failed checks are named.
+const MAX_CHECKS: usize = 20;
+
+/// Sent to the implementer when the pull request's checks fail.
+pub fn fix_checks(task: &Task) -> String {
+    let (number, failed) = match &task.pr {
+        Some(pr) => (pr.number.to_string(), pr.failed.as_slice()),
+        None => ("?".into(), &[][..]),
+    };
+    let mut list = String::new();
+    for check in failed.iter().take(MAX_CHECKS) {
+        list.push_str(&format!("- {}", check.name));
+        if let Some(url) = &check.url {
+            list.push_str(&format!(": {url}"));
+        }
+        list.push('\n');
+    }
+    if failed.len() > MAX_CHECKS {
+        list.push_str(&format!("- and {} more\n", failed.len() - MAX_CHECKS));
+    }
+    if list.is_empty() {
+        list.push_str("(btmux couldn't tell which ones)\n");
+    }
+    format!(
+        "Checks failed on pull request {number} for task {}:\n\n{list}\n\
+Find out why: `gh pr checks {number}` lists them, and `gh run view <run id> --log-failed` shows \
+a failed GitHub Actions job's log. Reproduce the failure locally where you can.\n\n\
+If the change caused it, fix it, commit with clear messages, and leave the working tree clean. \
+Don't push: btmux does, and the checks run again. If the failure isn't caused by the change, \
+such as a flaky test, an outage, or missing secrets, don't change anything, and say so in \
+your summary. {ASK}\n\n\
+When you're finished, report what you found and fixed:\n\n{REPORT_DONE}\n\n{TAIL}\n",
+        task.id,
+    )
 }
 
 fn implement(task: &Task) -> String {
@@ -232,7 +276,12 @@ mod tests {
             let task = task(fixer);
             for kind in [StepKind::Implement, StepKind::Review, StepKind::Fix] {
                 let step = Step::new(kind, Some(0), task.implementer.clone());
-                for text in [start(&task, &step), fix(&task, &step), nudge(&task, &step)] {
+                for text in [
+                    start(&task, &step),
+                    fix(&task, &step),
+                    nudge(&task, &step),
+                    fix_checks(&task),
+                ] {
                     // Apart from the instruction showing what not to write.
                     assert!(!text.replace(TAIL, "").contains("#12"), "{text}");
                 }
@@ -248,6 +297,28 @@ mod tests {
         assert!(own.contains("git diff 0123456789ab...HEAD"));
         let theirs = start(&task(Fixer::Implementer), &step);
         assert!(theirs.contains("Don't change any files") && theirs.contains("report findings"));
+    }
+
+    #[test]
+    fn check_fixes_name_the_failed_checks() {
+        let mut task = task(Fixer::Reviewer);
+        task.pr = Some(TaskPr {
+            number: 7,
+            url: "u".into(),
+            status: PrStatus::Open,
+            checks: Some(ChecksStatus::Failure),
+            failed: vec![FailedCheck {
+                name: "CI / test".into(),
+                url: Some("https://x/1".into()),
+            }],
+            head: None,
+            had_checks: true,
+        });
+        let step = Step::new(StepKind::FixChecks, None, task.implementer.clone());
+        let text = follow_up(&task, &step);
+        assert!(text.contains("- CI / test: https://x/1"));
+        assert!(text.contains("gh pr checks 7"));
+        assert!(start(&task, &step).contains("you take over"));
     }
 
     #[test]

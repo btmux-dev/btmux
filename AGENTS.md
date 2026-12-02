@@ -280,7 +280,12 @@ themselves. Agents end a step with `btmux task report` (`POST
 attention (question, blocked, exited), which notifies. After each step btmux
 commits leftovers and pushes; after the implementation it opens a draft PR
 with `gh` (`git.rs`, GitHub `origin` only), marks it ready after the last
-stage, polls it every 30 s, merges (`merge-method`), and cleans up.
+stage, polls it every 30 s, merges (`merge-method`), and cleans up. Failed
+checks become a `fix_checks` step for the implementer (`judge_checks`), up to
+`fix-checks` times or until one changes nothing; checks count only for the
+head btmux pushed (`headRefOid`, for 2 minutes) and, in a repository that had
+checks, none yet means pending (5 minutes). The fake `gh` serves one pull
+request for `tasks-checks-browser-test.ts`.
 The new task form's model menus come from `GET /api/agent-models/{cli}`
 (`agent_models.rs`), which, like plan limits, asks each CLI without a prompt:
 Claude Code's `initialize` control request, Codex's `model/list`, and `agy
