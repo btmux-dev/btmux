@@ -1,4 +1,13 @@
-import type { AgentCli, AgentSpec, AttentionReason, ReviewStage, Step, Task, TaskSpec } from '../generated/protocol';
+import type {
+  AgentCli,
+  AgentSpec,
+  AttentionReason,
+  ReviewStage,
+  Step,
+  StepKind,
+  Task,
+  TaskSpec,
+} from '../generated/protocol';
 
 export type TaskGroup = 'attention' | 'running' | 'ready' | 'finished';
 
@@ -52,9 +61,50 @@ export function agentLabel(agent: AgentSpec): string {
   return [cliLabel(agent.cli), agent.model, agent.effort && `${agent.effort} effort`].filter(Boolean).join(' · ');
 }
 
+/** The parts of a task, each with its own color. */
+export type TaskStage = 'plan' | 'implement' | 'review' | 'merge';
+
+export const STAGE_LABELS: Record<TaskStage, string> = {
+  plan: 'Planning',
+  implement: 'Implementation',
+  review: 'Reviews',
+  merge: 'Pull request',
+};
+
+export const STAGE_COLORS: Record<TaskStage, 'purple' | 'blue' | 'orange' | 'teal'> = {
+  plan: 'purple',
+  implement: 'blue',
+  review: 'orange',
+  merge: 'teal',
+};
+
+export function stepStage(kind: StepKind): TaskStage {
+  switch (kind) {
+    case 'plan':
+    case 'plan_review':
+    case 'revise':
+      return 'plan';
+    case 'implement':
+      return 'implement';
+    case 'review':
+    case 'self_review':
+    case 'fix':
+      return 'review';
+    case 'fix_checks':
+    case 'resolve_conflicts':
+      return 'merge';
+  }
+}
+
 export function stepLabel(step: Pick<Step, 'kind' | 'stage'>): string {
   const stage = (step.stage ?? 0) + 1;
   switch (step.kind) {
+    case 'plan':
+      return 'Plan';
+    case 'plan_review':
+      return 'Review plan';
+    case 'revise':
+      return 'Revise plan';
     case 'implement':
       return 'Implement';
     case 'review':
@@ -69,15 +119,77 @@ export function stepLabel(step: Pick<Step, 'kind' | 'stage'>): string {
   }
 }
 
-/** Every step the task will take if each review stage finds something to fix. */
-export function plannedSteps(task: Pick<Task, 'stages'>): Pick<Step, 'kind' | 'stage'>[] {
-  const steps: Pick<Step, 'kind' | 'stage'>[] = [{ kind: 'implement', stage: null }];
+/** Every step the task will take if each review finds something to fix. */
+export function plannedSteps(task: Pick<Task, 'stages' | 'plan'>): Pick<Step, 'kind' | 'stage'>[] {
+  const steps: Pick<Step, 'kind' | 'stage'>[] = [];
+  if (task.plan) {
+    steps.push({ kind: 'plan', stage: null });
+    if (task.plan.review) {
+      steps.push({ kind: 'plan_review', stage: null });
+      if (task.plan.review.reviser === 'planner') steps.push({ kind: 'revise', stage: null });
+    }
+  }
+  steps.push({ kind: 'implement', stage: null });
   task.stages.forEach((stage: ReviewStage, index) => {
     steps.push({ kind: stage.reviewer ? 'review' : 'self_review', stage: index });
     // The implementer fixes what it finds itself as it reviews.
     if (stage.reviewer && stage.fixer === 'implementer') steps.push({ kind: 'fix', stage: index });
   });
   return steps;
+}
+
+/** Steps taken, then those still planned: a fix (or revision) only while its review may find something. */
+export function stepRows(task: Task): (Step | Pick<Step, 'kind' | 'stage'>)[] {
+  const taken = task.steps;
+  const ended = (kind: StepKind, stage: number | null) =>
+    taken.some((s) => s.kind === kind && s.stage === stage && s.ended_at != null);
+  const rest = plannedSteps(task).filter(
+    (p) =>
+      !taken.some((s) => s.kind === p.kind && s.stage === p.stage) &&
+      !(p.kind === 'fix' && ended('review', p.stage)) &&
+      !(p.kind === 'revise' && ended('plan_review', null)),
+  );
+  return [...taken, ...rest];
+}
+
+/** The agent that carries out a step, taken or planned. */
+export function stepAgent(task: Task, step: Step | Pick<Step, 'kind' | 'stage'>): AgentSpec | null {
+  if ('agent' in step) return step.agent;
+  switch (step.kind) {
+    case 'plan':
+    case 'revise':
+      return task.plan?.planner ?? null;
+    case 'plan_review':
+      return task.plan?.review?.reviewer ?? null;
+    case 'review':
+      return task.stages[step.stage ?? 0]?.reviewer ?? task.implementer;
+    default:
+      return task.implementer;
+  }
+}
+
+/** Whether the step goes to an agent already running from an earlier one, as the server decides. */
+export function followsUp(task: Pick<Task, 'planner_implements'>, kind: StepKind): boolean {
+  return (
+    ['revise', 'self_review', 'fix', 'fix_checks', 'resolve_conflicts'].includes(kind) ||
+    (kind === 'implement' && task.planner_implements)
+  );
+}
+
+/** Whether agents are at work on the task, rather than it waiting for someone. */
+export function taskIsActive(task: Task): boolean {
+  if (task.attention) return false;
+  switch (task.phase) {
+    case 'setup':
+    case 'merged':
+      return true;
+    case 'running':
+      return !!task.steps[task.steps.length - 1]?.launched;
+    case 'ready':
+      return !!task.pr && (task.merge_requested_at != null || task.pr.checks === 'pending');
+    default:
+      return false;
+  }
 }
 
 export const ATTENTION_LABELS: Record<AttentionReason, string> = {
@@ -147,9 +259,11 @@ export function emptySpec(): TaskSpec {
     body: '',
     repo: '',
     base: null,
+    plan: null,
     implementer: defaultAgent(),
     stages: [{ reviewer: defaultAgent('codex'), fixer: 'reviewer' }],
     merge: 'manual',
+    planner_questions: 'ask',
     implementer_questions: 'ask',
     reviewer_questions: 'decide',
   };

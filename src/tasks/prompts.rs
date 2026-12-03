@@ -1,7 +1,7 @@
 //! What agents are told at each step. They end every step with
 //! `btmux task report`, which is how the runner knows a step is done.
 
-use super::{trimmed, Fixer, Questions, Step, StepKind, Task};
+use super::{trimmed, Questions, Reviser, Step, StepKind, Task};
 
 /// The current step's number, so a late report can't end a later one.
 fn report_done(task: &Task) -> String {
@@ -37,7 +37,12 @@ fn place(task: &Task, step: &Step) -> String {
         task.base.as_deref().unwrap_or("?"),
         short(task.base_commit.as_deref()),
     );
-    if step.restarted {
+    if step.restarted && step.kind.plans() {
+        text.push_str(
+            " An earlier agent started this step and was stopped before it finished: start it \
+over.",
+        );
+    } else if step.restarted {
         text.push_str(
             " An earlier agent started this step and was stopped before it finished: check \
 `git status` and `git log` for what it did, and carry on from there.",
@@ -62,22 +67,45 @@ const PASS_ON: &str = "Don't ask the user questions: put them in your findings, 
 implementer to settle. Stop to ask only if you can't go on without the user, such as for \
 missing access.";
 
+const PASS_ON_PLAN: &str = "Don't ask the user questions: put them in your findings, for the \
+planner to settle. Stop to ask only if you can't go on without the user, such as for missing \
+access.";
+
 /// What the step's agent is told to do with questions.
 fn questions(task: &Task, step: &Step) -> &'static str {
     match task.questions(step) {
         Questions::Ask => ASK,
+        Questions::Decide if step.kind == StepKind::PlanReview && reports_findings(task, step) => {
+            PASS_ON_PLAN
+        }
         Questions::Decide if reports_findings(task, step) => PASS_ON,
         Questions::Decide => DECIDE,
     }
 }
 
-/// Whether the step is a review whose findings go to the implementer.
+/// Whether the step is a review whose findings another agent fixes.
 fn reports_findings(task: &Task, step: &Step) -> bool {
-    step.kind == StepKind::Review
-        && step
-            .stage
-            .and_then(|s| task.stages.get(s))
-            .is_some_and(|s| s.fixer == Fixer::Implementer)
+    task.reports_findings(step)
+}
+
+/// Bound quoted reports in command-line arguments and pasted prompts.
+const MAX_PLAN: usize = 32 * 1024;
+const MAX_PLAN_FINDINGS: usize = 16 * 1024;
+
+fn plan_report_block(task: &Task, tag: &str, text: &str, max: usize) -> String {
+    let excerpt = trimmed(text, max);
+    let mut block = format!("<{tag}>\n{excerpt}\n</{tag}>");
+    if text.trim().len() > max {
+        block.push_str(&format!(
+            "\nRead the full {tag} with `btmux task show {}`.",
+            task.id
+        ));
+    }
+    block
+}
+
+fn plan_block(task: &Task) -> Option<String> {
+    Some(plan_report_block(task, "plan", task.plan_text()?, MAX_PLAN))
 }
 
 /// The implementer's summary is cut to this in review prompts.
@@ -112,6 +140,20 @@ fn diff(task: &Task) -> String {
 /// The prompt that starts `step`'s agent.
 pub fn start(task: &Task, step: &Step) -> String {
     match step.kind {
+        StepKind::Plan => plan(task, step),
+        StepKind::PlanReview => plan_review(task, step),
+        StepKind::Revise => {
+            let mut text = header(task, "planner");
+            text.push('\n');
+            text.push_str(&place(task, step));
+            text.push_str(" An earlier agent planned the task; you take over from it.");
+            if let Some(plan) = plan_block(task) {
+                text.push_str(&format!(" Its plan:\n\n{plan}"));
+            }
+            text.push_str("\n\n");
+            text.push_str(&follow_up(task, step));
+            text
+        }
         StepKind::Implement => implement(task, step),
         StepKind::Review => review(task, step),
         StepKind::SelfReview | StepKind::Fix | StepKind::FixChecks | StepKind::ResolveConflicts => {
@@ -130,6 +172,8 @@ pub fn start(task: &Task, step: &Step) -> String {
 /// What a follow-up step sends the implementer.
 pub fn follow_up(task: &Task, step: &Step) -> String {
     match step.kind {
+        StepKind::Implement => implement_planned(task, step),
+        StepKind::Revise => revise(task, step),
         StepKind::SelfReview => self_review(task, step),
         StepKind::FixChecks => fix_checks(task, step),
         StepKind::ResolveConflicts => resolve_conflicts(task, step),
@@ -208,23 +252,147 @@ When you're finished, report how you resolved the conflicts:\n\n{done}\n\n{TAIL}
 }
 
 fn implement(task: &Task, step: &Step) -> String {
-    let done = report_done(task);
-    let ask = questions(task, step);
     let mut text = header(task, "implementer");
     text.push('\n');
     text.push_str(&place(task, step));
-    text.push_str(&format!(
-        "\n\nFirst rename the branch to a short descriptive name that starts with the task \
-number, for example `git branch -m {}-fix-login-timeout`.\n\n\
+    if let Some(plan) = plan_block(task) {
+        text.push_str(&format!(
+            "\n\nFollow the recorded plan, departing from it only \
+where the code calls for it, and say where you did in your summary:\n\n{plan}"
+        ));
+    }
+    text.push_str("\n\n");
+    text.push_str(&implement_steps(task, step));
+    text
+}
+
+/// Sent to the planner to implement its plan.
+fn implement_planned(task: &Task, step: &Step) -> String {
+    let mut text = format!("Now implement your plan for task {}.", task.id);
+    match plan_block(task) {
+        Some(plan) => text.push_str(&format!(
+            " Follow the recorded plan, departing from it only where \
+the code calls for it, and say where you did in your summary:\n\n{plan}\n\n"
+        )),
+        None => text.push_str("\n\n"),
+    }
+    text.push_str(&implement_steps(task, step));
+    text
+}
+
+/// How to carry out and report the implementation.
+fn implement_steps(task: &Task, step: &Step) -> String {
+    let done = report_done(task);
+    let ask = questions(task, step);
+    let next = if task.stages.is_empty() {
+        ""
+    } else {
+        " Reviewers will check your work next, and you may be asked to fix what they find."
+    };
+    format!(
+        "First rename the branch to a short descriptive name that starts with the task number, \
+for example `git branch -m {}-fix-login-timeout`.\n\n\
 Implement the task completely, with tests where the project has them. Commit your work with \
 clear messages and leave the working tree clean. Don't push or open a pull request: btmux \
 does that, using your summary as the pull request's description.\n\n{ask}\n\n\
 When you're finished, report a summary of what you changed and why, written as a pull \
-request description:\n\n{done}\n\n{TAIL} Reviewers will check your work next, and \
-you may be asked to fix what they find.\n",
+request description:\n\n{done}\n\n{TAIL}{next}\n",
         task.id
+    )
+}
+
+const PLAN_CRITERIA: &str = "the approach and where the changes go, in what order, how it \
+will be tested, and what could go wrong";
+
+fn plan(task: &Task, step: &Step) -> String {
+    let done = report_done(task);
+    let ask = questions(task, step);
+    let review = task.plan.as_ref().and_then(|p| p.review.as_ref());
+    let mut next = match review.map(|r| r.reviser) {
+        Some(Reviser::Reviewer) => "A reviewer checks and revises the plan next. ".to_string(),
+        Some(Reviser::Planner) => {
+            "A reviewer checks the plan next, and you may be asked to revise it. ".to_string()
+        }
+        None => String::new(),
+    };
+    next.push_str(if task.planner_implements {
+        "Then you implement it yourself."
+    } else {
+        "Then an implementer follows it, knowing only the task and the plan, so make it \
+complete and self-contained."
+    });
+    let mut text = header(task, "planner");
+    text.push('\n');
+    text.push_str(&place(task, step));
+    text.push_str(&format!(
+        "\n\nPlan the task before it's implemented. Explore the code it touches, then work out \
+{PLAN_CRITERIA}. Don't change any files, commit, or rename the branch: this step only \
+plans.\n\n{ask}\n\n\
+When you're finished, report the plan as your summary:\n\n{done}\n\n{next} {TAIL}\n"
     ));
     text
+}
+
+fn plan_review(task: &Task, step: &Step) -> String {
+    let (done, findings) = (report_done(task), report_findings(task));
+    let ask = questions(task, step);
+    let mut text = header(task, "plan reviewer");
+    text.push('\n');
+    text.push_str(&place(task, step));
+    text.push_str(&format!(
+        " A planner planned the task; nothing is implemented yet. Review its plan carefully and \
+independently against the task and the code: whether it does what the task asks, whether it \
+fits how the code works, and {PLAN_CRITERIA}. Verify your findings rather than guessing. \
+Don't change any files.\n\n"
+    ));
+    match plan_block(task) {
+        Some(plan) => text.push_str(&format!("The plan:\n\n{plan}\n\n")),
+        None => text.push_str("btmux has no plan to show you: plan the task yourself.\n\n"),
+    }
+    if reports_findings(task, step) {
+        text.push_str(&format!(
+            "{ask}\n\n\
+When you're finished, report your findings for the planner, numbered, each with the problem \
+and a suggested change:\n\n{findings}\n\n\
+If the plan needs no changes, report done instead, saying what you checked:\n\n\
+{done}\n\n{TAIL}\n"
+        ));
+    } else {
+        text.push_str(&format!(
+            "Then revise the plan where it needs it. {ask}\n\n\
+When you're finished, report the whole plan, revised, as your summary. The implementer gets \
+only that, so make it complete and self-contained, and list what you changed at its \
+end:\n\n{done}\n\n{TAIL}\n"
+        ));
+    }
+    text
+}
+
+/// Sent to the planner with its plan review's findings.
+fn revise(task: &Task, step: &Step) -> String {
+    let done = report_done(task);
+    let ask = questions(task, step);
+    let settle = match task.reviewer_questions {
+        Questions::Ask => "",
+        Questions::Decide => " Settle its questions, and answer them at the plan's end.",
+    };
+    let findings = task
+        .steps
+        .iter()
+        .rev()
+        .find(|s| s.kind == StepKind::PlanReview)
+        .and_then(|s| s.report.as_ref())
+        .and_then(|r| r.findings.as_deref())
+        .map(|findings| plan_report_block(task, "findings", findings, MAX_PLAN_FINDINGS))
+        .unwrap_or_else(|| "(none recorded)".into());
+    format!(
+        "The plan reviewer found these problems in your plan for task {}:\n\n\
+{findings}\n\n\
+Revise the plan where you agree. If you disagree with a finding, leave it, and say why at the \
+plan's end.{settle} Don't change any files. {ask}\n\n\
+When you're finished, report the whole plan, revised, as your summary:\n\n{done}\n\n{TAIL}\n",
+        task.id,
+    )
 }
 
 fn review(task: &Task, step: &Step) -> String {
@@ -355,12 +523,15 @@ mod tests {
             repo_root: Some("/r".into()),
             base: Some("main".into()),
             base_commit: Some("0123456789abcdef".into()),
+            plan: None,
             implementer: agent.clone(),
+            planner_implements: false,
             stages: vec![ReviewStage {
                 reviewer: Some(agent.clone()),
                 fixer,
             }],
             merge: MergeMode::Manual,
+            planner_questions: Questions::Ask,
             implementer_questions: Questions::Ask,
             reviewer_questions: Questions::Ask,
             created_at: 0,
@@ -370,6 +541,7 @@ mod tests {
             session_id: None,
             window_id: None,
             shell_pane: None,
+            planner_pane: None,
             implementer_pane: None,
             worktree: Some("/r-task-12".into()),
             branch: Some("task-12".into()),
@@ -567,6 +739,130 @@ mod tests {
         assert!(!start(&task, &step).contains("was stopped"));
         step.restarted = true;
         assert!(start(&task, &step).contains("was stopped before it finished"));
+    }
+
+    fn planned(reviser: Option<Reviser>, planner_implements: bool) -> Task {
+        let mut task = task(Fixer::Reviewer);
+        task.plan = Some(PlanStage {
+            planner: task.implementer.clone(),
+            review: reviser.map(|reviser| PlanReview {
+                reviewer: task.implementer.clone(),
+                reviser,
+            }),
+        });
+        task.planner_implements = planner_implements;
+        let mut plan = Step::new(StepKind::Plan, None, task.implementer.clone());
+        plan.report = Some(Report {
+            kind: ReportKind::Done,
+            summary: "1. Raise the timeout.".into(),
+            findings: None,
+            by_user: false,
+        });
+        task.steps.push(plan);
+        task
+    }
+
+    #[test]
+    fn planners_plan_without_changing_files() {
+        let mut task = planned(Some(Reviser::Planner), false);
+        task.steps.clear();
+        let step = Step::new(StepKind::Plan, None, task.implementer.clone());
+        task.steps.push(step.clone());
+        let text = start(&task, &step);
+        assert!(text.contains("You are the planner for btmux task 12"));
+        assert!(text.contains("Don't change any files"));
+        assert!(text.contains("you may be asked to revise it"));
+        assert!(text.contains("an implementer follows it"));
+        assert!(text.contains("btmux task report done --step 1"));
+        task.planner_implements = true;
+        assert!(start(&task, &step).contains("you implement it yourself"));
+    }
+
+    #[test]
+    fn plan_reviews_get_the_plan() {
+        let mut task = planned(Some(Reviser::Planner), false);
+        let step = Step::new(StepKind::PlanReview, None, task.implementer.clone());
+        task.steps.push(step.clone());
+        let text = start(&task, &step);
+        assert!(text.contains("<plan>\n1. Raise the timeout.\n</plan>"));
+        assert!(text.contains("findings for the planner") && text.contains("report findings"));
+        task.reviewer_questions = Questions::Decide;
+        assert!(start(&task, &step).contains(PASS_ON_PLAN));
+        assert!(nudge(&task, &step).contains("report findings"));
+        let revising = planned(Some(Reviser::Reviewer), false);
+        let text = start(&revising, &step);
+        assert!(text.contains("revise the plan") && !text.contains("report findings"));
+    }
+
+    #[test]
+    fn planners_revise_with_the_findings() {
+        let mut task = planned(Some(Reviser::Planner), false);
+        let mut review = Step::new(StepKind::PlanReview, None, task.implementer.clone());
+        review.report = Some(Report {
+            kind: ReportKind::Findings,
+            summary: "s".into(),
+            findings: Some("1. Tests are missing.".into()),
+            by_user: false,
+        });
+        task.steps.push(review);
+        let step = Step::new(StepKind::Revise, None, task.implementer.clone());
+        let text = follow_up(&task, &step);
+        assert!(text.contains("1. Tests are missing.") && text.contains("Revise the plan"));
+        let text = start(&task, &step);
+        assert!(text.contains("you take over") && text.contains("1. Raise the timeout."));
+        let findings = task.steps[1]
+            .report
+            .as_mut()
+            .unwrap()
+            .findings
+            .as_mut()
+            .unwrap();
+        *findings = "é".repeat(crate::pty::MAX_INPUT / 2);
+        let text = follow_up(&task, &step);
+        assert!(text.len() + "\x1b[200~\x1b[201~".len() <= crate::pty::MAX_INPUT);
+        assert!(text.contains("btmux task show 12"));
+    }
+
+    #[test]
+    fn implementers_follow_the_plan() {
+        let task = planned(Some(Reviser::Planner), false);
+        let step = Step::new(StepKind::Implement, None, task.implementer.clone());
+        let text = start(&task, &step);
+        assert!(text.contains("Follow the recorded plan"));
+        assert!(text.contains("<plan>\n1. Raise the timeout.\n</plan>"));
+        assert!(text.contains("git branch -m 12-"));
+
+        // Both entry points use the recorded plan, including revisions.
+        let task = planned(None, true);
+        let text = follow_up(&task, &step);
+        assert!(text.starts_with("Now implement your plan for task 12."));
+        assert!(text.contains("<plan>\n1. Raise the timeout.\n</plan>"));
+        let mut task = planned(Some(Reviser::Reviewer), true);
+        let mut review = Step::new(StepKind::PlanReview, None, task.implementer.clone());
+        review.report = Some(Report {
+            kind: ReportKind::Done,
+            summary: "1. Raise it to 30 minutes.".into(),
+            findings: None,
+            by_user: false,
+        });
+        task.steps.push(review);
+        let text = follow_up(&task, &step);
+        assert!(text.contains("<plan>\n1. Raise it to 30 minutes.\n</plan>"));
+        for kind in [
+            StepKind::Plan,
+            StepKind::PlanReview,
+            StepKind::Revise,
+            StepKind::Implement,
+        ] {
+            let step = Step::new(kind, None, task.implementer.clone());
+            for text in [
+                start(&task, &step),
+                follow_up(&task, &step),
+                nudge(&task, &step),
+            ] {
+                assert!(!text.replace(TAIL, "").contains("#12"), "{text}");
+            }
+        }
     }
 
     #[test]

@@ -9,12 +9,27 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { Text } from '@astryxdesign/core/Text';
 import { Banner } from '@astryxdesign/core/Banner';
 import { InfoTip } from '@astryxdesign/core/InfoTip';
+import { Icon } from '@astryxdesign/core/Icon';
+import { Switch } from '@astryxdesign/core/Switch';
+import clsx from 'clsx';
 import { layerTakesEscape } from '../../lib/layerEscape';
 import { Plus, X } from 'lucide-react';
-import type { AgentCli, AgentModels, AgentSpec, Fixer, MergeMode, Questions, TaskSpec } from '../../generated/protocol';
+import { STAGE_ICONS } from './stageIcons';
+import type {
+  AgentCli,
+  AgentModels,
+  AgentSpec,
+  Fixer,
+  MergeMode,
+  PlanReview,
+  PlanStage,
+  Questions,
+  Reviser,
+  TaskSpec,
+} from '../../generated/protocol';
 import type { ClientMessage } from '../../protocol/messages';
 import { useStore } from '../../state/store';
-import { AGENT_CLIS, EFFORTS, defaultAgent, emptySpec } from '../../lib/tasks';
+import { AGENT_CLIS, EFFORTS, STAGE_COLORS, defaultAgent, emptySpec, type TaskStage } from '../../lib/tasks';
 
 interface Props {
   isOpen: boolean;
@@ -27,9 +42,6 @@ const DEFAULTS_KEY = 'btmux-task-defaults';
 const MAX_STAGES = 8;
 const DEFAULT_EFFORT = '';
 const DEFAULT_MODEL = '';
-// The reviewer choice for the implementer itself.
-const IMPLEMENTER = 'implementer';
-const AS_IMPLEMENTER = "The implementer's";
 // Longer menus get a search field.
 const SEARCH_FROM = 9;
 
@@ -43,17 +55,35 @@ async function fetchModels(cli: AgentCli): Promise<AgentModels> {
   }
 }
 
+const isAgent = (value: unknown): value is AgentSpec =>
+  !!value && typeof value === 'object' && AGENT_CLIS.some((c) => c.value === (value as AgentSpec).cli);
+
+function savedPlan(value: unknown): PlanStage | null {
+  if (!value || typeof value !== 'object') return null;
+  const { planner, review } = value as PlanStage;
+  if (!isAgent(planner)) return null;
+  const reviewer = review && isAgent(review.reviewer) ? review.reviewer : null;
+  return {
+    planner,
+    review: reviewer && { reviewer, reviser: review?.reviser === 'planner' ? 'planner' : 'reviewer' },
+  };
+}
+
 function loadDefaults(): TaskSpec {
   const spec = emptySpec();
   try {
     const saved = JSON.parse(localStorage.getItem(DEFAULTS_KEY) ?? 'null');
     if (saved && typeof saved === 'object') {
+      const plan = savedPlan(saved.plan);
       return {
         ...spec,
         repo: typeof saved.repo === 'string' ? saved.repo : spec.repo,
-        implementer: saved.implementer ?? spec.implementer,
+        plan,
+        // Only a planner implements without an agent of its own.
+        implementer: isAgent(saved.implementer) ? saved.implementer : plan ? null : spec.implementer,
         stages: Array.isArray(saved.stages) ? saved.stages : spec.stages,
         merge: saved.merge === 'auto' ? 'auto' : 'manual',
+        planner_questions: saved.planner_questions === 'decide' ? 'decide' : 'ask',
         implementer_questions: saved.implementer_questions === 'decide' ? 'decide' : 'ask',
         reviewer_questions: saved.reviewer_questions === 'ask' ? 'ask' : 'decide',
       };
@@ -66,34 +96,51 @@ function loadDefaults(): TaskSpec {
 
 function saveDefaults(spec: TaskSpec) {
   try {
-    const { repo, implementer, stages, merge, implementer_questions, reviewer_questions } = spec;
+    const { repo, plan, implementer, stages, merge, planner_questions, implementer_questions, reviewer_questions } =
+      spec;
     localStorage.setItem(
       DEFAULTS_KEY,
-      JSON.stringify({ repo, implementer, stages, merge, implementer_questions, reviewer_questions }),
+      JSON.stringify({
+        repo,
+        plan,
+        implementer,
+        stages,
+        merge,
+        planner_questions,
+        implementer_questions,
+        reviewer_questions,
+      }),
     );
   } catch {
     // Storage full or disabled; nothing to keep.
   }
 }
 
+/** An agent of an earlier step offered for this one, which then runs in its session. */
+interface SameAgent {
+  value: string;
+  label: string;
+  /** Why model and effort are fixed. */
+  message: string;
+  isSelected: boolean;
+  onSelect: () => void;
+}
+
 function AgentFields({
   label,
   agent,
-  isImplementer,
+  same,
   models,
   onChange,
-  onImplementer,
 }: {
   label: string;
   agent: AgentSpec;
-  /** A reviewer that is the implementer, whose model and effort are fixed. */
-  isImplementer?: boolean;
+  same?: SameAgent;
   /** Undefined while loading. */
   models: AgentModels | undefined;
   onChange: (a: AgentSpec) => void;
-  /** Offers the implementer as a reviewer. */
-  onImplementer?: () => void;
 }) {
+  const isSame = !!same?.isSelected;
   const list = models?.models ?? [];
   const modelOf = (id: string | null) => (id ? list.find((m) => m.id === id) : (models?.default ?? undefined));
   // Unlisted efforts fall back to the CLI's.
@@ -112,25 +159,25 @@ function AgentFields({
         width={180}
         options={[
           ...AGENT_CLIS.map(({ value, label }) => ({ value: value as string, label })),
-          ...(onImplementer ? [{ value: IMPLEMENTER, label: 'Implementer' }] : []),
+          ...(same ? [{ value: same.value, label: same.label }] : []),
         ]}
-        value={isImplementer ? IMPLEMENTER : agent.cli}
+        value={isSame && same ? same.value : agent.cli}
         onChange={(value) => {
-          if (value === IMPLEMENTER) {
-            onImplementer?.();
+          if (same && value === same.value) {
+            same.onSelect();
             return;
           }
           const cli = value as AgentCli;
           // Models and effort names differ between CLIs.
-          const effort = !isImplementer && agent.effort && EFFORTS[cli].includes(agent.effort) ? agent.effort : null;
+          const effort = !isSame && agent.effort && EFFORTS[cli].includes(agent.effort) ? agent.effort : null;
           onChange({ cli, model: null, effort });
         }}
       />
       <Selector
         label="Model"
         width={200}
-        isDisabled={isImplementer}
-        disabledMessage={AS_IMPLEMENTER}
+        isDisabled={isSame}
+        disabledMessage={same?.message}
         options={modelOptions}
         hasSearch={modelOptions.length >= SEARCH_FROM}
         isLoading={models === undefined}
@@ -146,8 +193,8 @@ function AgentFields({
       <Selector
         label="Effort"
         width={140}
-        isDisabled={isImplementer}
-        disabledMessage={AS_IMPLEMENTER}
+        isDisabled={isSame}
+        disabledMessage={same?.message}
         options={[
           { value: DEFAULT_EFFORT, label: 'Default' },
           ...efforts.map((value) => ({ value, label: value })),
@@ -160,7 +207,53 @@ function AgentFields({
   );
 }
 
-/** A task to queue: what to do, where, and which agents implement and review it. */
+// Literal class names, for Tailwind to find.
+const STAGE_RAILS: Record<TaskStage, string> = {
+  plan: 'border-purple-ring',
+  implement: 'border-blue-ring',
+  review: 'border-orange-ring',
+  merge: 'border-teal-ring',
+};
+
+/** One part of the task, marked in its color, with its fields along a rail of that color. */
+function StageSection({
+  stage,
+  title,
+  tip,
+  end,
+  children,
+}: {
+  stage: TaskStage;
+  title: string;
+  tip: string;
+  end?: React.ReactNode;
+  children?: React.ReactNode;
+}) {
+  return (
+    <VStack gap={2} data-task-form-stage={stage}>
+      <HStack gap={2} vAlign="center" hAlign="between">
+        <HStack gap={1.5} vAlign="center">
+          <Icon icon={STAGE_ICONS[stage]} size="sm" color={STAGE_COLORS[stage]} />
+          <Text type="label">{title}</Text>
+          <InfoTip label={`About ${title.toLowerCase()}`} content={tip} />
+        </HStack>
+        {end}
+      </HStack>
+      {children && (
+        <VStack gap={3} className={clsx('border-l-2 pl-4', STAGE_RAILS[stage])}>
+          {children}
+        </VStack>
+      )}
+    </VStack>
+  );
+}
+
+const QUESTION_OPTIONS = [
+  { value: 'ask', label: 'Ask me' },
+  { value: 'decide', label: 'Decide itself' },
+];
+
+/** A task to queue: what to do, where, and which agents plan, implement, and review it. */
 export function NewTaskDialog({ isOpen, onClose, request }: Props) {
   const [spec, setSpec] = useState<TaskSpec>(loadDefaults);
   const [submitting, setSubmitting] = useState(false);
@@ -180,8 +273,15 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
   // Each CLI's models, asked for once per opening.
   const [models, setModels] = useState<Partial<Record<AgentCli, AgentModels>>>({});
   const requested = useRef(new Set<AgentCli>());
+  // The planner's agent when it implements.
+  const implementer = spec.implementer ?? spec.plan?.planner ?? defaultAgent();
   const clis = [
-    ...new Set([spec.implementer.cli, ...spec.stages.map((stage) => (stage.reviewer ?? spec.implementer).cli)]),
+    ...new Set([
+      implementer.cli,
+      ...(spec.plan ? [spec.plan.planner.cli] : []),
+      ...(spec.plan?.review ? [spec.plan.review.reviewer.cli] : []),
+      ...spec.stages.map((stage) => (stage.reviewer ?? implementer).cli),
+    ]),
   ]
     .sort()
     .join(' ');
@@ -229,6 +329,25 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
 
   const setStage = (index: number, change: { reviewer?: AgentSpec | null; fixer?: Fixer }) =>
     update({ stages: spec.stages.map((stage, i) => (i === index ? { ...stage, ...change } : stage)) });
+
+  // Turned off and on again, planning and its review come back as they were.
+  const lastPlan = useRef<PlanStage>({ planner: defaultAgent(), review: null });
+  const lastReview = useRef<PlanReview>({ reviewer: defaultAgent('codex'), reviser: 'reviewer' });
+  const setPlan = (change: Partial<PlanStage>) => spec.plan && update({ plan: { ...spec.plan, ...change } });
+  const togglePlan = (on: boolean) => {
+    if (on) {
+      update({ plan: lastPlan.current });
+      return;
+    }
+    if (spec.plan) lastPlan.current = spec.plan;
+    // Without a planner, the implementer keeps its agent.
+    update({ plan: null, implementer });
+  };
+  const togglePlanReview = (on: boolean) => {
+    if (!on && spec.plan?.review) lastReview.current = spec.plan.review;
+    setPlan({ review: on ? lastReview.current : null });
+  };
+  const hasReviewers = !!spec.plan?.review || spec.stages.some((stage) => stage.reviewer);
 
   return (
     <Dialog
@@ -308,43 +427,97 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
                 placeholder="The remote's default branch"
                 width={320}
               />
-              <VStack gap={2}>
-                <HStack gap={1} vAlign="center">
-                  <Text type="label">Implementer</Text>
-                  <InfoTip
-                    label="About the implementer"
-                    content="Writes and commits the change in the task's worktree and names its branch. Its summary becomes the pull request's description."
-                  />
-                </HStack>
+              <StageSection
+                stage="plan"
+                title="Plan"
+                tip="Optional. A planner works out how to carry out the task, without changing files, and reports its plan, which the implementer follows. A plan reviewer can check it first: it revises the plan itself, or reports findings for the planner to revise it."
+                end={<Switch label="Plan first" size="sm" value={!!spec.plan} onChange={togglePlan} />}
+              >
+                {spec.plan && (
+                  <>
+                    <HStack gap={2} vAlign="end" wrap="wrap">
+                      <AgentFields
+                        label="Planner"
+                        agent={spec.plan.planner}
+                        models={models[spec.plan.planner.cli]}
+                        onChange={(planner) => setPlan({ planner })}
+                      />
+                      <Selector
+                        label="Planner's questions"
+                        labelTooltip="Decide itself: it settles what's unclear and lists its decisions in the plan. Planning is where your answers help most."
+                        width={190}
+                        options={QUESTION_OPTIONS}
+                        value={spec.planner_questions}
+                        onChange={(value) => update({ planner_questions: value as Questions })}
+                      />
+                    </HStack>
+                    <Switch label="Review the plan" size="sm" value={!!spec.plan.review} onChange={togglePlanReview} />
+                    {spec.plan.review && (
+                      <HStack gap={2} vAlign="end" wrap="wrap">
+                        <AgentFields
+                          label="Plan reviewer"
+                          agent={spec.plan.review.reviewer}
+                          models={models[spec.plan.review.reviewer.cli]}
+                          onChange={(reviewer) =>
+                            spec.plan?.review && setPlan({ review: { ...spec.plan.review, reviewer } })
+                          }
+                        />
+                        <Selector
+                          label="Revises"
+                          width={190}
+                          options={[
+                            { value: 'reviewer', label: 'Reviewer revises' },
+                            { value: 'planner', label: 'Planner revises' },
+                          ]}
+                          value={spec.plan.review.reviser}
+                          onChange={(reviser) =>
+                            spec.plan?.review &&
+                            setPlan({ review: { ...spec.plan.review, reviser: reviser as Reviser } })
+                          }
+                        />
+                      </HStack>
+                    )}
+                  </>
+                )}
+              </StageSection>
+              <StageSection
+                stage="implement"
+                title="Implement"
+                tip="The implementer writes and commits the change in the task's worktree and names its branch. Its summary becomes the pull request's description. With a plan, it follows the plan; choose Planner to have the planner implement it in its own session."
+              >
                 <HStack gap={2} vAlign="end" wrap="wrap">
                   <AgentFields
                     label="Implementer"
-                    agent={spec.implementer}
-                    models={models[spec.implementer.cli]}
-                    onChange={(implementer) => update({ implementer })}
+                    agent={implementer}
+                    same={
+                      spec.plan
+                        ? {
+                            value: 'planner',
+                            label: 'Planner',
+                            message: "The planner's",
+                            isSelected: spec.implementer === null,
+                            onSelect: () => update({ implementer: null }),
+                          }
+                        : undefined
+                    }
+                    models={models[implementer.cli]}
+                    onChange={(agent) => update({ implementer: agent })}
                   />
                   <Selector
                     label="Implementer's questions"
-                    labelTooltip="Decide itself: it settles what's unclear, lists its decisions in each step's summary (the first becomes the pull request's description), and asks only when it can't go on without you. Permission prompts still come to you."
+                    labelTooltip="Decide itself: it settles what's unclear, lists its decisions in each step's summary (the implementation's becomes the pull request's description), and asks only when it can't go on without you. Permission prompts still come to you."
                     width={190}
-                    options={[
-                      { value: 'ask', label: 'Ask me' },
-                      { value: 'decide', label: 'Decide itself' },
-                    ]}
+                    options={QUESTION_OPTIONS}
                     value={spec.implementer_questions}
                     onChange={(value) => update({ implementer_questions: value as Questions })}
                   />
                 </HStack>
-              </VStack>
-              <VStack gap={2}>
-                <HStack gap={2} vAlign="center" hAlign="between">
-                  <HStack gap={1} vAlign="center">
-                    <Text type="label">Review stages</Text>
-                    <InfoTip
-                      label="About review stages"
-                      content="Stages run one at a time, each reviewing everything since the base branch. Reviewer fixes: it fixes what it finds. Implementer fixes: it reports findings, and the implementer fixes them. With the implementer as reviewer, its session is asked to review its own work and fix what it finds."
-                    />
-                  </HStack>
+              </StageSection>
+              <StageSection
+                stage="review"
+                title="Review stages"
+                tip="Stages run one at a time, each reviewing everything since the base branch. Reviewer fixes: it fixes what it finds. Implementer fixes: it reports findings, and the implementer fixes them. With the implementer as reviewer, its session is asked to review its own work and fix what it finds."
+                end={
                   <Button
                     label="Add stage"
                     variant="ghost"
@@ -360,7 +533,8 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
                       })
                     }
                   />
-                </HStack>
+                }
+              >
                 {spec.stages.length === 0 && (
                   <Text type="supporting" color="secondary">
                     No reviews: the implementation goes straight to a pull request.
@@ -373,11 +547,16 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
                     </Text>
                     <AgentFields
                       label={`Stage ${index + 1} reviewer`}
-                      agent={stage.reviewer ?? spec.implementer}
-                      isImplementer={!stage.reviewer}
-                      models={models[(stage.reviewer ?? spec.implementer).cli]}
+                      agent={stage.reviewer ?? implementer}
+                      same={{
+                        value: 'implementer',
+                        label: 'Implementer',
+                        message: "The implementer's",
+                        isSelected: !stage.reviewer,
+                        onSelect: () => setStage(index, { reviewer: null }),
+                      }}
+                      models={models[(stage.reviewer ?? implementer).cli]}
                       onChange={(reviewer) => setStage(index, { reviewer })}
-                      onImplementer={() => setStage(index, { reviewer: null })}
                     />
                     <HStack gap={2} vAlign="end">
                       <Selector
@@ -402,31 +581,36 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
                     </HStack>
                   </HStack>
                 ))}
-              </VStack>
-              {spec.stages.some((stage) => stage.reviewer) && (
+                {hasReviewers && (
+                  <Selector
+                    label="Reviewers' questions"
+                    labelTooltip="For the plan reviewer and every review stage. Don't ask me: reviewers whose findings another agent fixes put questions in their findings, for it to settle; the others decide themselves. The implementer reviewing its own work follows its own setting."
+                    width={320}
+                    options={[
+                      { value: 'ask', label: 'Ask me' },
+                      { value: 'decide', label: "Don't ask me" },
+                    ]}
+                    value={spec.reviewer_questions}
+                    onChange={(value) => update({ reviewer_questions: value as Questions })}
+                  />
+                )}
+              </StageSection>
+              <StageSection
+                stage="merge"
+                title="Merge"
+                tip="btmux opens a draft pull request after the implementation and marks it ready after the last review. Merging uses [tasks] merge-method, squash by default. Afterward btmux removes the worktree, its window, and the branch."
+              >
                 <Selector
-                  label="Reviewers' questions"
-                  labelTooltip="Don't ask me: reviewers whose findings the implementer fixes put questions in their findings, for it to settle; the others decide themselves. The implementer reviewing its own work follows its own setting."
+                  label="Merging"
                   width={320}
                   options={[
-                    { value: 'ask', label: 'Ask me' },
-                    { value: 'decide', label: "Don't ask me" },
+                    { value: 'manual', label: 'I merge the pull request' },
+                    { value: 'auto', label: 'Merge once checks pass' },
                   ]}
-                  value={spec.reviewer_questions}
-                  onChange={(value) => update({ reviewer_questions: value as Questions })}
+                  value={spec.merge}
+                  onChange={(merge) => update({ merge: merge as MergeMode })}
                 />
-              )}
-              <Selector
-                label="Merging"
-                labelTooltip="Merging uses [tasks] merge-method, squash by default. Afterward btmux removes the worktree, its window, and the branch."
-                width={320}
-                options={[
-                  { value: 'manual', label: 'I merge the pull request' },
-                  { value: 'auto', label: 'Merge once checks pass' },
-                ]}
-                value={spec.merge}
-                onChange={(merge) => update({ merge: merge as MergeMode })}
-              />
+              </StageSection>
               {error && <Banner status="error" title="Can't create the task" description={error} />}
             </VStack>
           </LayoutContent>

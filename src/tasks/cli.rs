@@ -8,14 +8,17 @@ use reqwest::Method;
 
 use super::api::AgentLaunch;
 use super::control::TaskState;
-use super::{AgentCli, AgentSpec, Fixer, MergeMode, Questions, ReviewStage, TaskAction, TaskId};
+use super::{
+    AgentCli, AgentSpec, Fixer, MergeMode, PlanReview, PlanStage, Questions, ReviewStage, Reviser,
+    TaskAction, TaskId,
+};
 use crate::api_client::request;
 
 #[derive(clap::Subcommand, Clone)]
 pub enum TaskCommand {
     /// Create a task and print its number. Refused in the panes of an
     /// unfinished task.
-    Create(CreateArgs),
+    Create(Box<CreateArgs>),
     /// Print every task as JSON, without descriptions and reports.
     List,
     /// Print a task as JSON, with its description, steps, and reports.
@@ -87,10 +90,18 @@ pub struct CreateArgs {
     /// default branch.
     #[arg(long)]
     base: Option<String>,
+    /// Plan first: AGENT[,model=MODEL][,effort=EFFORT], where AGENT is
+    /// claude, codex, or agy.
+    #[arg(long, value_name = "AGENT", value_parser = parse_agent)]
+    plan: Option<AgentSpec>,
+    /// A review of the plan: AGENT[,model=MODEL][,effort=EFFORT][,reviser=REVISER],
+    /// where REVISER is reviewer (default) or planner.
+    #[arg(long, value_name = "AGENT", requires = "plan", value_parser = parse_plan_review)]
+    plan_review: Option<PlanReview>,
     /// AGENT[,model=MODEL][,effort=EFFORT], where AGENT is claude, codex, or
-    /// agy.
-    #[arg(long, value_name = "AGENT", default_value = "claude", value_parser = parse_agent)]
-    implementer: AgentSpec,
+    /// agy; or `planner`, for the planner to implement its plan.
+    #[arg(long, value_name = "AGENT", default_value = "claude", value_parser = parse_implementer)]
+    implementer: Implementer,
     /// A review stage: AGENT[,model=MODEL][,effort=EFFORT][,fixer=FIXER],
     /// where FIXER is reviewer (default) or implementer; or `self`, for the
     /// implementer to review its own work. Repeatable.
@@ -99,6 +110,9 @@ pub struct CreateArgs {
     /// Merge once checks pass, rather than when the user says so.
     #[arg(long)]
     auto_merge: bool,
+    /// Whether the planner asks the user questions or decides itself.
+    #[arg(long, value_enum, default_value_t = Questions::Ask)]
+    planner_questions: Questions,
     /// Whether the implementer asks the user questions or decides itself.
     #[arg(long, value_enum, default_value_t = Questions::Ask)]
     implementer_questions: Questions,
@@ -107,8 +121,12 @@ pub struct CreateArgs {
     reviewer_questions: Questions,
 }
 
-/// `AGENT[,model=M][,effort=E][,fixer=F]`, with `fixer` only if `review`.
-fn parse_spec(spec: &str, review: bool) -> Result<(AgentSpec, Option<Fixer>), String> {
+/// `None` for the planner.
+#[derive(Clone)]
+struct Implementer(Option<AgentSpec>);
+
+/// `AGENT[,model=M][,effort=E][,KEY=V]`, with `KEY=V` only if `key` names it.
+fn parse_spec(spec: &str, key: Option<&str>) -> Result<(AgentSpec, Option<String>), String> {
     let mut parts = spec.split(',');
     let cli = parts.next().unwrap_or_default();
     let mut agent = AgentSpec {
@@ -117,25 +135,37 @@ fn parse_spec(spec: &str, review: bool) -> Result<(AgentSpec, Option<Fixer>), St
         model: None,
         effort: None,
     };
-    let mut fixer = None;
+    let mut extra = None;
     for part in parts {
         match part.split_once('=') {
             Some(("model", value)) => agent.model = Some(value.into()),
             Some(("effort", value)) => agent.effort = Some(value.into()),
-            Some(("fixer", value)) if review => {
-                fixer = Some(
-                    <Fixer as clap::ValueEnum>::from_str(value, false)
-                        .map_err(|_| format!("unknown fixer {value:?}"))?,
-                )
-            }
+            Some((name, value)) if Some(name) == key => extra = Some(value.to_string()),
             _ => return Err(format!("unexpected {part:?}")),
         }
     }
-    Ok((agent, fixer))
+    Ok((agent, extra))
 }
 
 fn parse_agent(spec: &str) -> Result<AgentSpec, String> {
-    parse_spec(spec, false).map(|(agent, _)| agent)
+    parse_spec(spec, None).map(|(agent, _)| agent)
+}
+
+fn parse_implementer(spec: &str) -> Result<Implementer, String> {
+    if spec == "planner" {
+        return Ok(Implementer(None));
+    }
+    parse_agent(spec).map(|agent| Implementer(Some(agent)))
+}
+
+fn parse_plan_review(spec: &str) -> Result<PlanReview, String> {
+    let (reviewer, reviser) = parse_spec(spec, Some("reviser"))?;
+    let reviser = match reviser {
+        Some(value) => <Reviser as clap::ValueEnum>::from_str(&value, false)
+            .map_err(|_| format!("unknown reviser {value:?}"))?,
+        None => Reviser::default(),
+    };
+    Ok(PlanReview { reviewer, reviser })
 }
 
 fn parse_stage(spec: &str) -> Result<ReviewStage, String> {
@@ -145,10 +175,15 @@ fn parse_stage(spec: &str) -> Result<ReviewStage, String> {
             fixer: Fixer::Implementer,
         });
     }
-    let (agent, fixer) = parse_spec(spec, true)?;
+    let (agent, fixer) = parse_spec(spec, Some("fixer"))?;
+    let fixer = match fixer {
+        Some(value) => <Fixer as clap::ValueEnum>::from_str(&value, false)
+            .map_err(|_| format!("unknown fixer {value:?}"))?,
+        None => Fixer::default(),
+    };
     Ok(ReviewStage {
         reviewer: Some(agent),
-        fixer: fixer.unwrap_or_default(),
+        fixer,
     })
 }
 
@@ -254,9 +289,14 @@ async fn create(profile: Option<&str>, args: &CreateArgs) -> i32 {
         "body": body,
         "repo": repo,
         "base": args.base,
-        "implementer": args.implementer,
+        "plan": args.plan.clone().map(|planner| PlanStage {
+            planner,
+            review: args.plan_review.clone(),
+        }),
+        "implementer": args.implementer.0,
         "stages": args.stages,
         "merge": if args.auto_merge { MergeMode::Auto } else { MergeMode::Manual },
+        "planner_questions": args.planner_questions,
         "implementer_questions": args.implementer_questions,
         "reviewer_questions": args.reviewer_questions,
     });
@@ -431,6 +471,22 @@ mod tests {
         assert_eq!(parse_stage("self").unwrap().reviewer, None);
         assert!(parse_stage("self,fixer=reviewer").is_err());
         assert!(parse_stage("claude,fixer=nobody").is_err());
+        assert!(parse_stage("claude,reviser=planner").is_err());
+    }
+
+    #[test]
+    fn plans_parse() {
+        let review = parse_plan_review("codex,effort=high,reviser=planner").unwrap();
+        assert_eq!(review.reviewer.cli, AgentCli::Codex);
+        assert_eq!(review.reviser, Reviser::Planner);
+        assert_eq!(
+            parse_plan_review("claude").unwrap().reviser,
+            Reviser::Reviewer
+        );
+        assert!(parse_plan_review("claude,fixer=implementer").is_err());
+        assert!(parse_implementer("planner").unwrap().0.is_none());
+        let agent = parse_implementer("agy,model=m").unwrap().0.unwrap();
+        assert_eq!(agent.model.as_deref(), Some("m"));
     }
 
     #[test]

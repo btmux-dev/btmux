@@ -8,12 +8,24 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Added
+
+- Tasks can plan first: a planner reports a plan, which an optional plan
+  reviewer checks and revises, or sends back to the planner to revise, and
+  the implementer follows. Choose **Planner** as the implementer to have it
+  implement its plan in its own session. Also `btmux task create --plan`,
+  `--plan-review`, and `--implementer planner`.
+  ([#236](https://github.com/btmux-dev/btmux/pull/236))
+
 ### Changed
 
 - Settings put optional help in info tips beside field labels and add tips
   for options such as window sorting and wallpaper effects. Shader parameters,
   plan limits, passkeys, and the sandbox mount also have info tips.
   ([#235](https://github.com/btmux-dev/btmux/pull/235))
+- The **New task** form shows each stage in its own color, as do the task's
+  steps, grouped by stage. While agents work, the current step and the task's
+  status move. ([#236](https://github.com/btmux-dev/btmux/pull/236))
 
 ## [0.0.231] - 2026-12-03
 

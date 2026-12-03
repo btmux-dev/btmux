@@ -260,8 +260,9 @@ and touch screens get a `MobileKeyBar` inside it, since the dialog is modal.
 ### Tasks
 
 `src/tasks/` runs agent view's Tasks tab: a task (`TaskSpec`: title, body,
-repo path or clone URL, implementer, review stages, merge mode) is carried out
-by agents in panes of a worktree window, in a session named after the repo.
+repo path or clone URL, optional plan stage, implementer, review stages, merge
+mode) is carried out by agents in panes of a worktree window, in a session
+named after the repo.
 `Tasks` (on `SessionManager`) keeps them in `tasks.json` beside the state file
 and broadcasts `ServerMessage::Tasks` on every change; `create_task` and
 `task_action` are control commands. The WebSocket, REST (`tasks/api.rs`), and
@@ -274,7 +275,12 @@ its window, and its worktree. If sockets can't be sampled, only the header
 counts. `runner.rs` is one loop (a 5 s tick, woken
 by agent status broadcasts and changes) that reconciles each task from its
 saved state, so restarts and upgrades need no handoff: setup (clone,
-`worktree::create_in`, branch `task-N`), then steps (implement, then per
+`worktree::create_in`, branch `task-N`), then steps (an optional `Plan`, its
+`PlanReview`, and a `Revise` pasted to the planner when the plan reviewer's
+findings go to it; plan steps commit nothing, and the plan is the summary
+last reported by the planner or a reviser (`Task::plan_text`), quoted in
+later prompts; with `implementer: None` the planner implements, its
+`Implement` a follow-up in its pane (`Task::follows_up`); then implement, then per
 stage a review and, when the implementer fixes, a fix pasted to it with
 `send_prompt`, else a new implementer, never one beside an implementer still
 running; a stage without a `reviewer` is one `SelfReview` step, where the
@@ -286,7 +292,7 @@ from `prompts.rs`) from `GET /api/panes/{id}/task-agent` and execs through
 `agent_launch`; agy gets session-only trust in a worktree of a repository it
 trusts (`trust.rs`), as Claude Code and Codex carry trust to worktrees
 themselves. Agents end a step with `btmux task report` (`POST
-.../task-report`, a guest route); `implementer_questions` and
+.../task-report`, a guest route); `planner_questions`, `implementer_questions`, and
 `reviewer_questions` pick what prompts say about questions (`prompts::questions`),
 and with `Decide` an agent that stops without a report is reminded once
 (`remind`), unless someone typed in its pane since the step launched

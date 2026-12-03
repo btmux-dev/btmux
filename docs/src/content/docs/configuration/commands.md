@@ -716,8 +716,14 @@ Options:
       --base <BASE>
           The branch to start from and merge into; by default the remote's default branch
 
+      --plan <AGENT>
+          Plan first: AGENT[,model=MODEL][,effort=EFFORT], where AGENT is claude, codex, or agy
+
+      --plan-review <AGENT>
+          A review of the plan: AGENT[,model=MODEL][,effort=EFFORT][,reviser=REVISER], where REVISER is reviewer (default) or planner
+
       --implementer <AGENT>
-          AGENT[,model=MODEL][,effort=EFFORT], where AGENT is claude, codex, or agy
+          AGENT[,model=MODEL][,effort=EFFORT], where AGENT is claude, codex, or agy; or `planner`, for the planner to implement its plan
 
           [default: claude]
 
@@ -726,6 +732,15 @@ Options:
 
       --auto-merge
           Merge once checks pass, rather than when the user says so
+
+      --planner-questions <PLANNER_QUESTIONS>
+          Whether the planner asks the user questions or decides itself
+
+          Possible values:
+          - ask:    Ask the user
+          - decide: Decide and say so in the report; a reviewer whose findings the implementer fixes passes them on as findings
+
+          [default: ask]
 
       --implementer-questions <IMPLEMENTER_QUESTIONS>
           Whether the implementer asks the user questions or decides itself
