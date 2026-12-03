@@ -59,7 +59,8 @@ import { Slider } from '@astryxdesign/core/Slider';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { TabList, Tab } from '@astryxdesign/core/TabList';
-import { cycleTabs, enterTabPanel } from '../lib/tabKeys';
+import { cycleTabs, enterTabPanel, firstControl } from '../lib/tabKeys';
+import { layerTakesEscape } from '../lib/layerEscape';
 import { Text } from '@astryxdesign/core/Text';
 import { Heading } from '@astryxdesign/core/Heading';
 import { VisuallyHidden } from '@astryxdesign/core/VisuallyHidden';
@@ -325,8 +326,10 @@ const listEntry = (id: string, terms: string, node: ReactNode): Entry => ({ id, 
 const plainEntry = (id: string, terms: string, node: ReactNode): Entry => ({ id, terms, node, kind: 'plain' });
 const isEntry = (entry: Entry | false): entry is Entry => entry !== false;
 const withTerms = (entry: Entry, terms: string): Entry => ({ ...entry, terms: `${entry.terms} ${terms}` });
-const LOG_LEVEL_TIP = 'Use error, warn, info, debug, trace, or a tracing directive. Applies after restart.';
+const LOG_LEVEL_TIP =
+  'Log levels include off, error, warn, info, debug, and trace. Tracing directives such as btmux=debug,tower_http=info also work. Changes apply after restart.';
 const TOOLBAR_TERMS = 'side bar sidebar status bar glass transparency';
+const WINDOW_GRID_TIP = 'How many recently viewed windows the window grid (prefix + w) shows as live thumbnails.';
 
 /** Config file names of the draft's fields, so a key pasted from config.toml or the docs finds its setting. */
 const OPTION_NAMES: Record<DraftKey, string> = {
@@ -412,27 +415,14 @@ function renderEntries(entries: Entry[]): ReactNode[] {
   });
 }
 
-const CONTROLS = 'a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])';
-
-/** A field's info tip, the button after its label. */
-const LABEL_TIP = '.astryx-field-label + button';
-
-function firstControl(root: HTMLElement | null): HTMLElement | undefined {
-  return [...(root?.querySelectorAll<HTMLElement>(CONTROLS) ?? [])].find(
-    (item) => !item.matches(`:disabled, ${LABEL_TIP}`) && item.checkVisibility(),
-  );
-}
-
 /**
  * The first Escape during a search clears it, wherever focus is in the
- * dialog, rather than closing Settings and dropping its edits. An open
- * popup (a selector's options) and key recording, which listens first,
- * keep theirs.
+ * dialog. Open layers and key recording get Escape first.
  */
 function escapeClearsSearch(e: ReactKeyboardEvent<HTMLElement>, searching: boolean): boolean {
-  if (e.key !== 'Escape' || !searching || e.defaultPrevented) return false;
+  if (e.key !== 'Escape' || !searching || e.defaultPrevented || layerTakesEscape(e)) return false;
   const target = e.target as Element;
-  if (target.closest('[aria-haspopup][aria-expanded="true"], [role="listbox"], [role="menu"]')) return false;
+  if (target.closest('[role="listbox"], [role="menu"]')) return false;
   e.preventDefault();
   e.stopPropagation();
   return true;
@@ -932,11 +922,11 @@ export function ConfigPage({ config, send, request }: Props) {
       toggle('softWrap', 'Soft wrap', "Wrap long lines at the width of btmux's editor."),
       formEntry(
         'windowGridCount',
-        'Window grid count window grid thumbnails',
+        `Window grid count ${WINDOW_GRID_TIP}`,
         <NumberInput
           key="windowGridCount"
           label="Window grid count"
-          labelTooltip="How many recently viewed windows the window grid (prefix + w) shows as live thumbnails."
+          labelTooltip={WINDOW_GRID_TIP}
           value={draft.windowGridCount}
           min={1}
           max={24}
@@ -1152,7 +1142,7 @@ export function ConfigPage({ config, send, request }: Props) {
       ),
     ],
     logging: [
-      text('consoleLevel', 'Console level', `What btmux prints to its terminal. ${LOG_LEVEL_TIP}`),
+      text('consoleLevel', 'Console level', `What btmux writes to standard error. ${LOG_LEVEL_TIP}`),
       text('fileLevel', 'File level', `What btmux writes to its log file. ${LOG_LEVEL_TIP}`),
     ],
   };
