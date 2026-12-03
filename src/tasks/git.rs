@@ -768,7 +768,16 @@ mod tests {
         git(&dir, &["switch", "-q", "main"]).await.unwrap();
         commit("c", "c\n").await;
         git(&dir, &["switch", "-q", "task"]).await.unwrap();
-        assert!(git(&dir, &["merge", "-q", "main"]).await.is_err());
+        let merge = [
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "merge",
+            "-q",
+            "main",
+        ];
+        assert!(git(&dir, &merge).await.is_err());
         let before = head(&dir).await.unwrap();
         let error = commit_leftovers(&dir, "Task 1").await.unwrap_err();
         assert!(error.contains("unresolved conflicts (a.txt)"), "{error}");
