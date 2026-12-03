@@ -706,6 +706,13 @@ try {
     Math.round((await settings.boundingBox())!.height),
     Math.round(await page.evaluate(() => window.visualViewport!.height)),
   );
+  await settings.getByRole('tab', { name: 'Logging', exact: true }).tap();
+  const logHelp = settings.getByRole('button', { name: 'About Console level', exact: true });
+  const logTip = page.getByRole('tooltip').filter({ hasText: 'tracing directive' });
+  await logHelp.tap();
+  await logTip.waitFor();
+  await logHelp.tap();
+  await logTip.waitFor({ state: 'hidden' });
   await settings.getByRole('tab', { name: 'Key binds', exact: true }).tap();
   const bindButton = settings.getByRole('button', { name: 'Change key for Command palette', exact: true });
   await bindButton.tap();

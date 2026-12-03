@@ -762,8 +762,22 @@ try {
   await page.keyboard.press('Shift+Tab');
   // Tab walks the footer up to Save instead of cycling tabs.
   await dialog.getByRole('tab', { name: 'Logging', exact: true }).click();
-  await dialog.getByLabel('Console level').fill('debug');
-  await dialog.getByLabel('File level').focus();
+  const consoleLevel = dialog.getByRole('textbox', { name: 'Console level', exact: true });
+  const consoleHelp = dialog.getByRole('button', { name: 'About Console level', exact: true });
+  await page.keyboard.press('ArrowDown');
+  assert(await consoleLevel.evaluate((input) => input === document.activeElement), 'ArrowDown enters the first field');
+  await consoleLevel.fill('debug');
+  // Help is behind info tips, not under the fields.
+  assert.equal(
+    await dialog.getByText('tracing directive').filter({ visible: true }).count(),
+    0,
+    'level help is hidden',
+  );
+  const logTip = page.getByRole('tooltip').filter({ hasText: 'What btmux writes to standard error' });
+  await consoleHelp.hover();
+  await logTip.waitFor();
+  await page.mouse.move(0, 0);
+  await dialog.getByLabel('File level', { exact: true }).focus();
   const footer: (string | undefined)[] = [];
   for (let i = 0; i < 5; i++) {
     await page.keyboard.press('Tab');
@@ -787,6 +801,11 @@ try {
   await results.getByRole('slider', { name: 'Toolbar blur (px)' }).waitFor();
   await search.fill('status bar');
   await results.getByRole('slider', { name: 'Toolbar opacity' }).waitFor();
+  for (const query of ['log levels', 'tracing directive']) {
+    await search.fill(query);
+    await results.getByRole('textbox', { name: 'Console level', exact: true }).waitFor();
+    await results.getByRole('textbox', { name: 'File level', exact: true }).waitFor();
+  }
   await search.fill('console level');
   assert.deepEqual(await results.getByRole('heading').allInnerTexts(), ['Logging']);
   await page.keyboard.press('ArrowDown');
@@ -795,6 +814,15 @@ try {
     'Console level',
     'ArrowDown enters the results',
   );
+  await page.keyboard.press('Shift+Tab');
+  assert(await consoleHelp.evaluate((button) => button === document.activeElement), 'Tab navigation reaches help');
+  await page.keyboard.press('Enter');
+  await logTip.waitFor();
+  assert.equal(await consoleHelp.getAttribute('aria-expanded'), 'true', 'Enter pins the tip');
+  await page.keyboard.press('Escape');
+  await logTip.waitFor({ state: 'hidden' });
+  assert.equal(await search.inputValue(), 'console level', 'Escape closes the tip first');
+  await page.keyboard.press('Tab');
   // Escape from a result clears the search, keeping Settings and the edit.
   await page.keyboard.press('ControlOrMeta+a');
   await page.keyboard.type('trace');
@@ -803,7 +831,7 @@ try {
   assert(await dialog.isVisible(), 'Escape in a result keeps settings open');
   assert(await search.evaluate((input) => input === document.activeElement), 'focus returns to the search');
   assert.equal(await settingsTab(), 'Logging', 'clearing the search restores the tab');
-  assert.equal(await dialog.getByLabel('Console level').inputValue(), 'trace', 'the edit survives');
+  assert.equal(await dialog.getByLabel('Console level', { exact: true }).inputValue(), 'trace', 'the edit survives');
   // An open selector in the results takes its own Escape.
   await search.fill('minimum level');
   const level = results.locator('[aria-haspopup]').first();

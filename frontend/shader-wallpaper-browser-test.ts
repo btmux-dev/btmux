@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { chromium } from 'playwright';
+import { chromium, type Locator } from 'playwright';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -524,6 +524,9 @@ try {
   await dialog.getByRole('tab', { name: 'Wallpaper', exact: true }).click();
   const first = dialog.getByRole('group', { name: 'Layer 1: Aurora', exact: true });
   await first.getByRole('button', { name: 'Aurora settings' }).click();
+  await first.getByRole('button', { name: 'About Center', exact: true }).click();
+  await page.getByRole('tooltip').filter({ hasText: 'Center position of the aurora' }).waitFor();
+  await page.keyboard.press('Escape');
   await first.getByRole('button', { name: 'Reset parameters', exact: true }).click();
   await page.waitForFunction(
     () => Object.keys((window as any).shaderStore.getState().configPreview.wallpaper_shaders[0].params).length === 0,
@@ -569,12 +572,13 @@ try {
   );
   assert.deepEqual((await preview())[1].params, { radius: 2 }, 'Randomize must only change its own layer');
 
-  // Searchable selectors render as buttons.
-  const pick = async (selector: string, option: string) => {
-    await dialog.getByRole('button', { name: selector, exact: true }).click();
+  // Searchable selector names include the current value or placeholder.
+  const pick = async (selector: Locator, option: string) => {
+    await selector.click();
     await page.getByRole('option', { name: option, exact: true }).click();
   };
-  await pick('Layer 1', 'Grid');
+  const addLayer = dialog.getByRole('button', { name: /^Add shader layer\b/ });
+  await pick(first.getByRole('button', { name: /^Layer 1\b/ }), 'Grid');
   await previewHas(['grid', 'chroma-flow']);
   assert.deepEqual((await preview())[0].params, {}, 'changing a layer shader must reset its parameters');
   if (available) await showing(['grid', 'chroma-flow']);
@@ -591,7 +595,7 @@ try {
   );
   if (available) await redrawn(beforeGrid!, 'static shaders must redraw after randomization');
 
-  await pick('Add shader layer', 'Film Grain');
+  await pick(addLayer, 'Film Grain');
   await previewHas(['grid', 'chroma-flow', 'film-grain']);
   if (available) await showing(['grid', 'chroma-flow', 'film-grain']);
   await dialog.getByRole('button', { name: 'Move layer 3 up', exact: true }).click();
@@ -608,11 +612,8 @@ try {
     return grain['blend-mode'] === 'soft-light' && !grain.enabled;
   });
   if (available) await showing(['grid']);
-  for (let count = 2; count < 8; count++) await pick('Add shader layer', 'Vignette');
-  assert(
-    await dialog.getByRole('button', { name: 'Add shader layer', exact: true }).isDisabled(),
-    'the stack must stop at 8 layers',
-  );
+  for (let count = 2; count < 8; count++) await pick(addLayer, 'Vignette');
+  assert(await addLayer.isDisabled(), 'the stack must stop at 8 layers');
 
   const layers = await preview();
   await dialog.getByRole('switch', { name: 'Show TOML', exact: true }).click();

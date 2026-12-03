@@ -277,7 +277,7 @@ try {
     const saveLevel = async (level: string) => {
       await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
       await dialog.getByRole('tab', { name: 'Logging', exact: true }).click();
-      await dialog.getByLabel('Console level').fill(level);
+      await dialog.getByLabel('Console level', { exact: true }).fill(level);
       await dialog.getByRole('button', { name: 'Save', exact: true }).click();
     };
     await saveLevel('debug');

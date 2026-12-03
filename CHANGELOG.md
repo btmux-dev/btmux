@@ -8,6 +8,13 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Changed
+
+- Settings put optional help in info tips beside field labels and add tips
+  for options such as window sorting and wallpaper effects. Shader parameters,
+  plan limits, passkeys, and the sandbox mount also have info tips.
+  ([#235](https://github.com/btmux-dev/btmux/pull/235))
+
 ## [0.0.231] - 2026-12-03
 
 ### Added

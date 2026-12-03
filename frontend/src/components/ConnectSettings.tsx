@@ -9,6 +9,7 @@ import { Heading } from '@astryxdesign/core/Heading';
 import { useClipboard } from '@astryxdesign/core/hooks';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
+import { InfoTip } from '@astryxdesign/core/InfoTip';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Link } from '@astryxdesign/core/Link';
 import { List, ListItem } from '@astryxdesign/core/List';
@@ -246,8 +247,13 @@ export function ConnectSettings({ status }: { status: ConnectStatus }) {
       </MetadataList>
 
       <VStack gap={3}>
-        <Heading level={3}>Passkeys</Heading>
-        <Text color="secondary">Browsers reaching this machine through the relay sign in with one of these.</Text>
+        <HStack gap={1} vAlign="center">
+          <Heading level={3}>Passkeys</Heading>
+          <InfoTip
+            label="About passkeys"
+            content="Browsers reaching this machine through the relay sign in with one of these."
+          />
+        </HStack>
         {reauth && (
           <Banner
             status="warning"
