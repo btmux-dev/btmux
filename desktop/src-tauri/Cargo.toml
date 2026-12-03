@@ -1,6 +1,6 @@
 [package]
 name = "btmux-desktop"
-version = "0.0.231"
+version = "0.0.232"
 description = "Desktop client for btmux"
 authors = ["btmux contributors"]
 license = ""
