@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
+import { InfoTip } from '@astryxdesign/core/InfoTip';
 import { InputGroup, InputGroupText } from '@astryxdesign/core/InputGroup';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { NumberInput } from '@astryxdesign/core/NumberInput';
@@ -158,7 +159,10 @@ export function ShaderParameterFields({
           const position = value as { x: number; y: number };
           return (
             <VStack key={paramKey} gap={2}>
-              <Text>{param.label}</Text>
+              <HStack gap={1} vAlign="center">
+                <Text>{param.label}</Text>
+                {param.description && <InfoTip label={`About ${param.label}`} content={param.description} />}
+              </HStack>
               <HStack gap={2}>
                 <NumberInput
                   label={`${param.label} X`}
