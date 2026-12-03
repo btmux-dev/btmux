@@ -239,13 +239,46 @@ pub struct ProfileTaskSpec {
 }
 
 /// Queue a task with explicit settings or with a saved profile.
-#[derive(Deserialize, Clone, Debug, schemars::JsonSchema)]
+// Deserialized by its `profile` key, not by trying each variant, so errors
+// name the field at fault.
+#[derive(Clone, Debug, schemars::JsonSchema)]
 #[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 #[schemars(extend("type" = "object"))]
 #[serde(untagged)]
 pub enum TaskRequest {
     Profile(ProfileTaskSpec),
     Explicit(TaskSpec),
+}
+
+impl<'de> Deserialize<'de> for TaskRequest {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+        let mut value = serde_json::Value::deserialize(deserializer)?;
+        let profiled = match &mut value {
+            serde_json::Value::Object(map) => {
+                // A null profile is none.
+                if map.get("profile").is_some_and(serde_json::Value::is_null) {
+                    map.remove("profile");
+                }
+                map.contains_key("profile")
+            }
+            _ => false,
+        };
+        if profiled {
+            ProfileTaskSpec::deserialize(value)
+                .map(Self::Profile)
+                .map_err(|error| {
+                    D::Error::custom(format!(
+                        "{error} (with a profile, a task takes only title, body, repo, \
+fallback_repo, and base; the profile sets the rest)"
+                    ))
+                })
+        } else {
+            TaskSpec::deserialize(value)
+                .map(Self::Explicit)
+                .map_err(D::Error::custom)
+        }
+    }
 }
 
 impl TaskRequest {

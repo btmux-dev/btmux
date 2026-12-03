@@ -446,11 +446,35 @@ mod tests {
             let mut request = profiled.clone();
             request[field] = value;
             assert!(!validator.is_valid(&request), "{field}");
+            let error = serde_json::from_value::<TaskRequest>(request)
+                .unwrap_err()
+                .to_string();
             assert!(
-                serde_json::from_value::<TaskRequest>(request).is_err(),
-                "{field}"
+                error.contains(&format!("unknown field `{field}`")),
+                "{error}"
             );
+            assert!(error.contains("with a profile"), "{error}");
         }
+    }
+
+    #[test]
+    fn request_errors_name_the_problem() {
+        use serde_json::json;
+
+        let error = |value| {
+            serde_json::from_value::<TaskRequest>(value)
+                .unwrap_err()
+                .to_string()
+        };
+        let missing = error(json!({"title": "t"}));
+        assert!(missing.contains("missing field `repo`"), "{missing}");
+        let typo = error(json!({"title": "t", "repo": "/r", "stagez": []}));
+        assert!(typo.contains("unknown field `stagez`"), "{typo}");
+        let explicit = json!({"title": "t", "repo": "/r", "profile": null});
+        assert!(matches!(
+            serde_json::from_value(explicit).unwrap(),
+            TaskRequest::Explicit(_)
+        ));
     }
 
     #[test]
