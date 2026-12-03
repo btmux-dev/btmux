@@ -206,7 +206,11 @@ it. `--repo` is the current directory by default, or a URL to clone, and
 that aren't on it are not in the task's worktree. Agents are `claude`, `codex`,
 and `agy`. Without `--review` nothing reviews the work; `self` has the
 implementer review its own. Reviewers fix what they find unless
-`fixer=implementer`. Use `--auto-merge` only if the user asked for it.
+`fixer=implementer`. `--plan AGENT` has a planner plan first, without
+changing files; `--plan-review AGENT` checks the plan (`reviser=planner` sends
+findings back to the planner), and `--implementer planner` has the planner
+implement its plan in its own session. Use `--auto-merge` only if the user
+asked for it.
 
 ```sh
 btmux task list                     # every task, as JSON

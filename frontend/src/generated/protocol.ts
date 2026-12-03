@@ -934,6 +934,15 @@ reviewer: AgentSpec | null,
 fixer: Fixer, };
 
 // prettier-ignore
+export type Reviser = "reviewer" | "planner";
+
+// prettier-ignore
+export type PlanReview = { reviewer: AgentSpec, reviser: Reviser, };
+
+// prettier-ignore
+export type PlanStage = { planner: AgentSpec, review: PlanReview | null, };
+
+// prettier-ignore
 export type MergeMode = "manual" | "auto";
 
 // prettier-ignore
@@ -952,9 +961,17 @@ repo: string,
 /**
  * The branch to start from and merge into; the remote's default when absent.
  */
-base: string | null, implementer: AgentSpec, stages: Array<ReviewStage>, merge: MergeMode, implementer_questions: Questions,
+base: string | null,
 /**
- * Unlike the implementer, reviewers decide unless told to ask.
+ * Plans first when given.
+ */
+plan: PlanStage | null,
+/**
+ * `None` has the planner implement its plan, in its session.
+ */
+implementer: AgentSpec | null, stages: Array<ReviewStage>, merge: MergeMode, planner_questions: Questions, implementer_questions: Questions,
+/**
+ * Unlike the planner and implementer, reviewers decide unless told to ask.
  */
 reviewer_questions: Questions, };
 
@@ -962,7 +979,7 @@ reviewer_questions: Questions, };
 export type Phase = "setup" | "running" | "ready" | "merged" | "done" | "canceled";
 
 // prettier-ignore
-export type StepKind = "implement" | "review" | "self_review" | "fix" | "fix_checks" | "resolve_conflicts";
+export type StepKind = "plan" | "plan_review" | "revise" | "implement" | "review" | "self_review" | "fix" | "fix_checks" | "resolve_conflicts";
 
 // prettier-ignore
 export type ReportKind = "done" | "findings";
@@ -1060,11 +1077,23 @@ base: string | null,
 /**
  * What the worktree started from, which reviews diff against.
  */
-base_commit: string | null, implementer: AgentSpec, stages: Array<ReviewStage>, merge: MergeMode, implementer_questions: Questions, reviewer_questions: Questions, created_at: number, finished_at: number | null, phase: Phase, steps: Array<Step>, session_id: string | null, window_id: string | null,
+base_commit: string | null, plan: PlanStage | null,
+/**
+ * The planner's agent when it implements.
+ */
+implementer: AgentSpec,
+/**
+ * The planner implements its plan, in its session.
+ */
+planner_implements: boolean, stages: Array<ReviewStage>, merge: MergeMode, planner_questions: Questions, implementer_questions: Questions, reviewer_questions: Questions, created_at: number, finished_at: number | null, phase: Phase, steps: Array<Step>, session_id: string | null, window_id: string | null,
 /**
  * The window's first pane, a shell in the worktree.
  */
 shell_pane: string | null,
+/**
+ * The pane the planner runs in, for revisions.
+ */
+planner_pane: string | null,
 /**
  * The pane the implementer runs in, for fixes.
  */

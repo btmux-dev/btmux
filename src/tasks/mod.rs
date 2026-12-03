@@ -32,6 +32,7 @@ const MAX_BODY: usize = 64 * 1024;
 /// Report summaries and findings longer than this are cut.
 pub(crate) const MAX_REPORT: usize = 64 * 1024;
 const MAX_STAGES: usize = 8;
+const MARKED_DONE: &str = "Marked done by the user.";
 
 #[derive(
     Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, clap::ValueEnum, schemars::JsonSchema,
@@ -142,6 +143,47 @@ impl Questions {
     }
 }
 
+/// Who revises a plan with what its review finds.
+#[derive(
+    Serialize,
+    Deserialize,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Debug,
+    Default,
+    clap::ValueEnum,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
+pub enum Reviser {
+    /// The reviewer revises the plan itself.
+    #[default]
+    Reviewer,
+    /// The reviewer reports findings; the planner revises the plan.
+    Planner,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, schemars::JsonSchema)]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
+pub struct PlanReview {
+    pub reviewer: AgentSpec,
+    #[serde(default)]
+    pub reviser: Reviser,
+}
+
+/// Planning before the implementation: the planner reports a plan, which a
+/// review may check, and the implementer follows.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, schemars::JsonSchema)]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
+pub struct PlanStage {
+    pub planner: AgentSpec,
+    #[serde(default)]
+    pub review: Option<PlanReview>,
+}
+
 /// A task as submitted.
 #[derive(Deserialize, Clone, Debug, schemars::JsonSchema)]
 #[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
@@ -155,14 +197,21 @@ pub struct TaskSpec {
     /// The branch to start from and merge into; the remote's default when absent.
     #[serde(default)]
     pub base: Option<String>,
-    pub implementer: AgentSpec,
+    /// Plans first when given.
+    #[serde(default)]
+    pub plan: Option<PlanStage>,
+    /// `None` has the planner implement its plan, in its session.
+    #[serde(default)]
+    pub implementer: Option<AgentSpec>,
     #[serde(default)]
     pub stages: Vec<ReviewStage>,
     #[serde(default)]
     pub merge: MergeMode,
     #[serde(default)]
+    pub planner_questions: Questions,
+    #[serde(default)]
     pub implementer_questions: Questions,
-    /// Unlike the implementer, reviewers decide unless told to ask.
+    /// Unlike the planner and implementer, reviewers decide unless told to ask.
     #[serde(default = "Questions::decide")]
     pub reviewer_questions: Questions,
 }
@@ -193,6 +242,12 @@ impl Phase {
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 pub enum StepKind {
+    /// The planner plans the task and reports the plan.
+    Plan,
+    /// A reviewer checks the plan.
+    PlanReview,
+    /// The planner revises the plan with its review's findings.
+    Revise,
     Implement,
     Review,
     /// The implementer reviews its own work and fixes what it finds.
@@ -208,14 +263,25 @@ pub enum StepKind {
 impl StepKind {
     /// Carried out by the implementer.
     pub fn by_implementer(self) -> bool {
-        self == Self::Implement || self.follows_up()
+        self == Self::Implement || (self.follows_up() && !self.by_planner())
     }
 
-    /// Sent to the implementer's pane while it runs, rather than to a new one.
+    /// Carried out by the planner.
+    pub fn by_planner(self) -> bool {
+        matches!(self, Self::Plan | Self::Revise)
+    }
+
+    /// Part of planning, which changes no files.
+    pub fn plans(self) -> bool {
+        matches!(self, Self::Plan | Self::PlanReview | Self::Revise)
+    }
+
+    /// Sent to the implementer's (or, for a revision, the planner's) pane
+    /// while it runs, rather than to a new one.
     pub fn follows_up(self) -> bool {
         matches!(
             self,
-            Self::SelfReview | Self::Fix | Self::FixChecks | Self::ResolveConflicts
+            Self::Revise | Self::SelfReview | Self::Fix | Self::FixChecks | Self::ResolveConflicts
         )
     }
 }
@@ -398,9 +464,17 @@ pub struct Task {
     pub base: Option<String>,
     /// What the worktree started from, which reviews diff against.
     pub base_commit: Option<String>,
+    #[serde(default)]
+    pub plan: Option<PlanStage>,
+    /// The planner's agent when it implements.
     pub implementer: AgentSpec,
+    /// The planner implements its plan, in its session.
+    #[serde(default)]
+    pub planner_implements: bool,
     pub stages: Vec<ReviewStage>,
     pub merge: MergeMode,
+    #[serde(default)]
+    pub planner_questions: Questions,
     #[serde(default)]
     pub implementer_questions: Questions,
     #[serde(default)]
@@ -415,6 +489,9 @@ pub struct Task {
     pub window_id: Option<Uuid>,
     /// The window's first pane, a shell in the worktree.
     pub shell_pane: Option<Uuid>,
+    /// The pane the planner runs in, for revisions.
+    #[serde(default)]
+    pub planner_pane: Option<Uuid>,
     /// The pane the implementer runs in, for fixes.
     pub implementer_pane: Option<Uuid>,
     pub worktree: Option<String>,
@@ -456,16 +533,77 @@ impl Task {
 
     /// What `step`'s agent does with questions.
     fn questions(&self, step: &Step) -> Questions {
-        if step.kind.by_implementer() {
+        if step.kind.by_planner() {
+            self.planner_questions
+        } else if step.kind.by_implementer() {
             self.implementer_questions
         } else {
             self.reviewer_questions
         }
     }
 
+    /// Whether `step` goes to an agent still running from an earlier step:
+    /// with the planner implementing, the implementation too.
+    pub fn follows_up(&self, step: &Step) -> bool {
+        step.kind.follows_up() || (step.kind == StepKind::Implement && self.planner_implements)
+    }
+
+    /// Whether `step` is carried out by the implementer, which also plans
+    /// when it's the planner.
+    pub fn by_implementer(&self, step: &Step) -> bool {
+        step.kind.by_implementer() || (step.kind.by_planner() && self.planner_implements)
+    }
+
+    /// The pane a follow-up `step` goes to.
+    fn follow_up_pane(&self, step: &Step) -> Option<Uuid> {
+        if step.kind.by_planner() {
+            self.planner_pane
+        } else {
+            self.implementer_pane
+        }
+    }
+
+    /// Who revises the plan with its review's findings.
+    fn reviser(&self) -> Option<Reviser> {
+        self.plan.as_ref()?.review.as_ref().map(|r| r.reviser)
+    }
+
+    /// The last plan, skipping steps marked done without a replacement.
+    pub fn plan_text(&self) -> Option<&str> {
+        let revises = self.reviser() == Some(Reviser::Reviewer);
+        self.steps
+            .iter()
+            .rev()
+            .filter(|s| s.kind.by_planner() || s.kind == StepKind::PlanReview && revises)
+            .filter_map(|s| s.report.as_ref())
+            .find(|r| r.kind == ReportKind::Done && !(r.by_user && r.summary == MARKED_DONE))
+            .map(|r| r.summary.as_str())
+    }
+
+    /// Whether `step` is a review whose findings another agent fixes.
+    pub fn reports_findings(&self, step: &Step) -> bool {
+        match step.kind {
+            StepKind::Review => step
+                .stage
+                .and_then(|s| self.stages.get(s))
+                .is_some_and(|s| s.fixer == Fixer::Implementer),
+            StepKind::PlanReview => self.reviser() == Some(Reviser::Planner),
+            _ => false,
+        }
+    }
+
+    /// The step a task starts with.
+    fn first_step(&self) -> Step {
+        match &self.plan {
+            Some(plan) => Step::new(StepKind::Plan, None, plan.planner.clone()),
+            None => Step::new(StepKind::Implement, None, self.implementer.clone()),
+        }
+    }
+
     /// Panes running this task's agents.
     fn agent_panes(&self) -> Vec<Uuid> {
         let mut panes: Vec<Uuid> = self.steps.iter().filter_map(|s| s.pane_id).collect();
+        panes.extend(self.planner_pane);
         panes.extend(self.implementer_pane);
         panes.sort();
         panes.dedup();
@@ -724,7 +862,32 @@ pub fn create(
     if spec.stages.len() > MAX_STAGES {
         return Err(format!("At most {MAX_STAGES} review stages"));
     }
-    let implementer = check_agent(&spec.implementer)?;
+    let plan = spec
+        .plan
+        .as_ref()
+        .map(|plan| {
+            Ok::<_, String>(PlanStage {
+                planner: check_agent(&plan.planner)?,
+                review: plan
+                    .review
+                    .as_ref()
+                    .map(|review| {
+                        Ok::<_, String>(PlanReview {
+                            reviewer: check_agent(&review.reviewer)?,
+                            reviser: review.reviser,
+                        })
+                    })
+                    .transpose()?,
+            })
+        })
+        .transpose()?;
+    let implementer = match (&spec.implementer, &plan) {
+        (Some(implementer), _) => check_agent(implementer)?,
+        (None, Some(plan)) => plan.planner.clone(),
+        (None, None) => {
+            return Err("Name an implementer: only a planner can implement without one".into())
+        }
+    };
     let stages = spec
         .stages
         .iter()
@@ -747,9 +910,12 @@ pub fn create(
         repo_root: None,
         base,
         base_commit: None,
+        planner_implements: spec.implementer.is_none(),
+        plan,
         implementer,
         stages,
         merge: spec.merge,
+        planner_questions: spec.planner_questions,
         implementer_questions: spec.implementer_questions,
         reviewer_questions: spec.reviewer_questions,
         created_at: now(),
@@ -759,6 +925,7 @@ pub fn create(
         session_id: None,
         window_id: None,
         shell_pane: None,
+        planner_pane: None,
         implementer_pane: None,
         worktree: None,
         branch: None,
@@ -861,7 +1028,8 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
         }
         TaskAction::RestartStep => {
             let step = task.current_step().ok_or("No step is running")?.clone();
-            let prompting = match step.pane_id.filter(|_| step.kind.follows_up()) {
+            let follows_up = task.follows_up(&step);
+            let prompting = match step.pane_id.filter(|_| follows_up) {
                 Some(pane) => prompt_lock(state, pane).await,
                 None => None,
             };
@@ -873,14 +1041,18 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
             }
             // A follow-up reuses the implementer's pane; anything else gets a new one.
             if let Some(pane) = step.pane_id {
-                if mgr.find_pane(pane).is_some() && !step.kind.follows_up() {
+                if mgr.find_pane(pane).is_some() && !follows_up {
                     let _ = mgr.kill_pane_by_id(pane);
                     crate::ws::control::broadcast_state(&mgr);
                 }
             }
             mgr.tasks.update(id, |task| {
-                if step.kind == StepKind::Implement {
+                // Its new agent takes over the role.
+                if !follows_up && task.by_implementer(&step) {
                     task.implementer_pane = None;
+                }
+                if !follows_up && step.kind.by_planner() {
+                    task.planner_pane = None;
                 }
                 if let Some(step) = task.current_step_mut() {
                     step.pane_id = None;
@@ -918,7 +1090,7 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
                         summary: summary
                             .map(|s| trimmed(&s, MAX_REPORT))
                             .filter(|s| !s.is_empty())
-                            .unwrap_or_else(|| "Marked done by the user.".into()),
+                            .unwrap_or_else(|| MARKED_DONE.into()),
                         findings: None,
                         by_user: true,
                     });
@@ -1059,10 +1231,15 @@ your latest prompt asks, report with --step {current}"
         .map(|f| trimmed(f, MAX_REPORT))
         .filter(|f| !f.is_empty());
     let summary = trimmed(summary, MAX_REPORT);
-    let kind = match kind {
+    match kind {
         ReportKind::Findings => {
-            let fixer = step.stage.and_then(|s| task.stages.get(s)).map(|s| s.fixer);
-            if step.kind != StepKind::Review || fixer != Some(Fixer::Implementer) {
+            if step.kind == StepKind::PlanReview && !task.reports_findings(step) {
+                return Err(
+                    "This step revises the plan itself: report the whole plan, revised, as done"
+                        .into(),
+                );
+            }
+            if !task.reports_findings(step) {
                 return Err(
                     "This step fixes what it finds itself: fix the findings, then report done"
                         .into(),
@@ -1071,15 +1248,15 @@ your latest prompt asks, report with --step {current}"
             if findings.is_none() {
                 return Err("Pass the findings, or report done if there are none".into());
             }
-            ReportKind::Findings
         }
-        ReportKind::Done => ReportKind::Done,
-    };
-    if summary.is_empty() && findings.is_none() {
-        return Err("Pass a summary".into());
+        ReportKind::Done if summary.is_empty() => return Err("Pass a summary".into()),
+        ReportKind::Done => {}
     }
     let summary = if summary.is_empty() {
-        "Findings for the implementer.".into()
+        match step.kind {
+            StepKind::PlanReview => "Findings for the planner.".into(),
+            _ => "Findings for the implementer.".into(),
+        }
     } else {
         summary
     };
@@ -1143,12 +1320,14 @@ mod tests {
                 .to_string_lossy()
                 .into_owned(),
             base: Some(" ".into()),
-            implementer: agent(),
+            plan: None,
+            implementer: Some(agent()),
             stages: vec![ReviewStage {
                 reviewer: Some(agent()),
                 fixer: Fixer::Implementer,
             }],
             merge: MergeMode::Manual,
+            planner_questions: Questions::Ask,
             implementer_questions: Questions::Ask,
             reviewer_questions: Questions::Ask,
         }
@@ -1167,6 +1346,163 @@ mod tests {
         assert_eq!(task.phase, Phase::Setup);
         let message: serde_json::Value = serde_json::from_str(&events.try_recv().unwrap()).unwrap();
         assert_eq!(message["type"], "tasks");
+    }
+
+    #[test]
+    fn planners_can_implement_their_plans() {
+        let mgr = manager();
+        let mut spec = spec();
+        spec.implementer = None;
+        let error = create(&mgr, spec.clone()).unwrap_err();
+        assert!(error.contains("Name an implementer"), "{error}");
+        spec.plan = Some(PlanStage {
+            planner: AgentSpec {
+                cli: AgentCli::Codex,
+                model: Some("gpt ".into()),
+                effort: None,
+            },
+            review: Some(PlanReview {
+                reviewer: agent(),
+                reviser: Reviser::Planner,
+            }),
+        });
+        let id = create(&mgr, spec.clone()).unwrap();
+        let task = mgr.tasks.get(id).unwrap();
+        assert!(task.planner_implements);
+        assert_eq!(task.implementer.cli, AgentCli::Codex);
+        assert_eq!(task.implementer.model.as_deref(), Some("gpt"));
+        assert_eq!(
+            task.plan.unwrap().review.unwrap().reviewer.model.as_deref(),
+            Some("opus")
+        );
+        let first = mgr.tasks.get(id).unwrap().first_step();
+        assert_eq!(
+            (first.kind, first.agent.cli),
+            (StepKind::Plan, AgentCli::Codex)
+        );
+
+        spec.implementer = Some(agent());
+        let task = mgr.tasks.get(create(&mgr, spec).unwrap()).unwrap();
+        assert!(!task.planner_implements);
+        assert_eq!(task.implementer.cli, AgentCli::Claude);
+        let mut bad = spec_with_plan();
+        bad.plan.as_mut().unwrap().planner.effort = Some("-x".into());
+        assert!(create(&mgr, bad).is_err());
+    }
+
+    fn spec_with_plan() -> TaskSpec {
+        TaskSpec {
+            plan: Some(PlanStage {
+                planner: agent(),
+                review: None,
+            }),
+            ..spec()
+        }
+    }
+
+    #[test]
+    fn roles_follow_the_planner() {
+        let mgr = manager();
+        let mut spec = spec_with_plan();
+        spec.implementer = None;
+        let id = create(&mgr, spec).unwrap();
+        let task = mgr.tasks.get(id).unwrap();
+        let step = |kind| Step::new(kind, None, agent());
+        // The planner's session implements.
+        assert!(task.follows_up(&step(StepKind::Implement)));
+        assert!(task.by_implementer(&step(StepKind::Plan)));
+        assert!(!task.follows_up(&step(StepKind::Plan)));
+        assert_eq!(task.questions(&step(StepKind::Plan)), Questions::Ask);
+        let other = create(&mgr, spec_with_plan()).unwrap();
+        let other = mgr.tasks.get(other).unwrap();
+        assert!(!other.follows_up(&step(StepKind::Implement)));
+        assert!(!other.by_implementer(&step(StepKind::Plan)));
+        assert!(other.follows_up(&step(StepKind::Revise)));
+    }
+
+    #[test]
+    fn the_plan_is_the_last_one_reported() {
+        let mgr = manager();
+        let mut spec = spec_with_plan();
+        spec.plan.as_mut().unwrap().review = Some(PlanReview {
+            reviewer: agent(),
+            reviser: Reviser::Planner,
+        });
+        let id = create(&mgr, spec).unwrap();
+        let report = |summary: &str, kind| Report {
+            kind,
+            summary: summary.into(),
+            findings: (kind == ReportKind::Findings).then(|| "1. x".into()),
+            by_user: false,
+        };
+        mgr.tasks.update(id, |task| {
+            let mut plan = Step::new(StepKind::Plan, None, agent());
+            plan.report = Some(report("Plan A", ReportKind::Done));
+            let mut review = Step::new(StepKind::PlanReview, None, agent());
+            review.report = Some(report("Checked", ReportKind::Findings));
+            task.steps = vec![plan, review];
+        });
+        let task = mgr.tasks.get(id).unwrap();
+        // Findings for the planner aren't a plan.
+        assert_eq!(task.plan_text(), Some("Plan A"));
+        let mut revised = task.clone();
+        let mut revise = Step::new(StepKind::Revise, None, agent());
+        revise.report = Some(report("Plan B", ReportKind::Done));
+        revised.steps.push(revise);
+        assert_eq!(revised.plan_text(), Some("Plan B"));
+        // A reviewer that revises reports the plan.
+        let mut by_reviewer = task.clone();
+        by_reviewer
+            .plan
+            .as_mut()
+            .unwrap()
+            .review
+            .as_mut()
+            .unwrap()
+            .reviser = Reviser::Reviewer;
+        by_reviewer.steps[1].report = Some(report("Plan C", ReportKind::Done));
+        assert_eq!(by_reviewer.plan_text(), Some("Plan C"));
+        let review = by_reviewer.steps[1].report.as_mut().unwrap();
+        review.by_user = true;
+        review.summary = MARKED_DONE.into();
+        assert_eq!(by_reviewer.plan_text(), Some("Plan A"));
+        by_reviewer.steps[1].report.as_mut().unwrap().summary = "Plan D".into();
+        assert_eq!(by_reviewer.plan_text(), Some("Plan D"));
+        // Marked done by the user: no plan to follow.
+        let mut marked = task;
+        marked.steps[0].report.as_mut().unwrap().by_user = true;
+        marked.steps[0].report.as_mut().unwrap().summary = MARKED_DONE.into();
+        marked.steps.pop();
+        assert_eq!(marked.plan_text(), None);
+    }
+
+    #[test]
+    fn plan_reviews_report_findings_only_for_the_planner() {
+        let mgr = manager();
+        let mut spec = spec_with_plan();
+        spec.plan.as_mut().unwrap().review = Some(PlanReview {
+            reviewer: agent(),
+            reviser: Reviser::Reviewer,
+        });
+        let id = create(&mgr, spec).unwrap();
+        let pane = Uuid::new_v4();
+        mgr.tasks.update(id, |task| {
+            task.phase = Phase::Running;
+            let mut step = Step::new(StepKind::PlanReview, None, agent());
+            step.pane_id = Some(pane);
+            task.steps.push(step);
+        });
+        let findings = || report(&mgr, pane, ReportKind::Findings, "", Some("1. x"), None);
+        assert!(findings().unwrap_err().contains("revises the plan"));
+        mgr.tasks.update(id, |task| {
+            task.plan.as_mut().unwrap().review.as_mut().unwrap().reviser = Reviser::Planner;
+        });
+        findings().unwrap();
+        let task = mgr.tasks.get(id).unwrap();
+        assert_eq!(
+            task.steps[0].report.as_ref().unwrap().summary,
+            "Findings for the planner."
+        );
     }
 
     #[test]
@@ -1336,7 +1672,7 @@ mod tests {
     fn refuses_option_like_values() {
         let mgr = manager();
         let mut bad = spec();
-        bad.implementer.model = Some("--dangerously-skip-permissions".into());
+        bad.implementer.as_mut().unwrap().model = Some("--dangerously-skip-permissions".into());
         assert!(create(&mgr, bad).is_err());
         let mut bad = spec();
         bad.repo = "repo".into();

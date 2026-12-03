@@ -7062,6 +7062,42 @@
           "canceled"
         ]
       },
+      "PlanReview": {
+        "type": "object",
+        "required": [
+          "reviewer"
+        ],
+        "properties": {
+          "reviewer": {
+            "$ref": "#/components/schemas/AgentSpec"
+          },
+          "reviser": {
+            "$ref": "#/components/schemas/Reviser"
+          }
+        }
+      },
+      "PlanStage": {
+        "type": "object",
+        "description": "Planning before the implementation: the planner reports a plan, which a\nreview may check, and the implementer follows.",
+        "required": [
+          "planner"
+        ],
+        "properties": {
+          "planner": {
+            "$ref": "#/components/schemas/AgentSpec"
+          },
+          "review": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PlanReview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "PopupCommand": {
         "oneOf": [
           {
@@ -7376,6 +7412,14 @@
             "description": "Always the implementer when it reviews."
           }
         }
+      },
+      "Reviser": {
+        "type": "string",
+        "description": "Who revises a plan with what its review finds.",
+        "enum": [
+          "reviewer",
+          "planner"
+        ]
       },
       "Runtime": {
         "oneOf": [
@@ -7776,6 +7820,9 @@
       "StepKind": {
         "type": "string",
         "enum": [
+          "plan",
+          "plan_review",
+          "revise",
           "implement",
           "review",
           "self_review",
@@ -8016,8 +8063,23 @@
             ],
             "description": "What the worktree started from, which reviews diff against."
           },
+          "plan": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PlanStage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "implementer": {
-            "$ref": "#/components/schemas/AgentSpec"
+            "$ref": "#/components/schemas/AgentSpec",
+            "description": "The planner's agent when it implements."
+          },
+          "planner_implements": {
+            "type": "boolean",
+            "description": "The planner implements its plan, in its session."
           },
           "stages": {
             "type": "array",
@@ -8027,6 +8089,9 @@
           },
           "merge": {
             "$ref": "#/components/schemas/MergeMode"
+          },
+          "planner_questions": {
+            "$ref": "#/components/schemas/Questions"
           },
           "implementer_questions": {
             "$ref": "#/components/schemas/Questions"
@@ -8077,6 +8142,14 @@
             ],
             "format": "uuid",
             "description": "The window's first pane, a shell in the worktree."
+          },
+          "planner_pane": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The pane the planner runs in, for revisions."
           },
           "implementer_pane": {
             "type": [
@@ -8375,8 +8448,7 @@
         "description": "A task as submitted.",
         "required": [
           "title",
-          "repo",
-          "implementer"
+          "repo"
         ],
         "properties": {
           "title": {
@@ -8397,8 +8469,27 @@
             ],
             "description": "The branch to start from and merge into; the remote's default when absent."
           },
+          "plan": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PlanStage",
+                "description": "Plans first when given."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "implementer": {
-            "$ref": "#/components/schemas/AgentSpec"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentSpec",
+                "description": "`None` has the planner implement its plan, in its session."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "stages": {
             "type": "array",
@@ -8409,12 +8500,15 @@
           "merge": {
             "$ref": "#/components/schemas/MergeMode"
           },
+          "planner_questions": {
+            "$ref": "#/components/schemas/Questions"
+          },
           "implementer_questions": {
             "$ref": "#/components/schemas/Questions"
           },
           "reviewer_questions": {
             "$ref": "#/components/schemas/Questions",
-            "description": "Unlike the implementer, reviewers decide unless told to ask."
+            "description": "Unlike the planner and implementer, reviewers decide unless told to ask."
           }
         }
       },

@@ -15,6 +15,12 @@ actions, saved state, and API types can change in any release.
   and merge their pull requests there, through `glab` and `gt`. `[gitlab]` and
   `[gitea]` list self-hosted instances. The Health tab checks both CLIs.
   ([#237](https://github.com/btmux-dev/btmux/pull/237))
+- Tasks can plan first: a planner reports a plan, which an optional plan
+  reviewer checks and revises, or sends back to the planner to revise, and
+  the implementer follows. Choose **Planner** as the implementer to have it
+  implement its plan in its own session. Also `btmux task create --plan`,
+  `--plan-review`, and `--implementer planner`.
+  ([#236](https://github.com/btmux-dev/btmux/pull/236))
 
 ### Changed
 
@@ -22,6 +28,9 @@ actions, saved state, and API types can change in any release.
   for options such as window sorting and wallpaper effects. Shader parameters,
   plan limits, passkeys, and the sandbox mount also have info tips.
   ([#235](https://github.com/btmux-dev/btmux/pull/235))
+- The **New task** form shows each stage in its own color, as do the task's
+  steps, grouped by stage. While agents work, the current step and the task's
+  status move. ([#236](https://github.com/btmux-dev/btmux/pull/236))
 
 ## [0.0.231] - 2026-12-03
 
