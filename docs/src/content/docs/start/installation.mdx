@@ -168,7 +168,7 @@ or the new installer.
 
 The repository's flake exposes `packages.<system>.default` (the server and CLI)
 and `packages.<system>.desktop` (the desktop app), for Apple Silicon macOS and
-x86-64/ARM64 Linux.
+x86-64/ARM64 Linux. Both download release binaries.
 
 It also has a Home Manager module, which installs btmux with its shell
 completions, writes `config.toml`, and runs the service:
@@ -215,6 +215,22 @@ before enabling the Home Manager service. When only the package changes,
 activation runs `btmux upgrade` to keep shells running. If the upgrade is
 refused, for example because Neovim has unsaved buffers, activation warns
 and you can run `btmux upgrade` later.
+
+#### Unreleased versions
+
+Use `packages.<system>.source` to try changes on `main` before release.
+Nix builds the server and CLI locally from the flake's source.
+
+```nix
+programs.btmux.package = inputs.btmux.packages.${pkgs.stdenv.hostPlatform.system}.source;
+```
+
+The build takes a few minutes. The Nix package version includes the commit
+when available, such as `0.0.232-85484bb`; `btmux --version` prints only the
+last release's number, `0.0.232`.
+With `github:btmux-dev/btmux`, run `nix flake update btmux` to move the
+input to the latest commit on `main`. To select a specific commit, use
+`github:btmux-dev/btmux/<commit>`.
 
 ### From source
 

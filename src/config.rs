@@ -317,7 +317,7 @@ impl std::ops::Deref for ShaderLayers {
 
 /// Command-line arguments. These take precedence over the file config where they overlap.
 #[derive(Parser, Clone)]
-#[command(name = "btmux", about = "Browser-based tmux")]
+#[command(name = "btmux", about = "Browser-based tmux", version = VERSION)]
 pub struct CliArgs {
     #[command(subcommand)]
     pub command: Option<SubCommand>,

@@ -212,6 +212,10 @@ bump-and-commit level="patch": _check-upstream (bump level)
 update-nix-package:
     ./scripts/update-nix-package.sh
 
+# Regenerate the source package's frontend dependencies from frontend/bun.lock.
+nix-frontend-deps:
+    nix run --inputs-from . bun2nix -- -l frontend/bun.lock -o nix/frontend-deps.nix
+
 # Write the Homebrew formula and cask for the latest release into a tap checkout.
 update-homebrew-tap tap_dir version="":
     ./scripts/update-homebrew-tap.sh {{tap_dir}} {{version}}
