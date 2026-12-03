@@ -10,9 +10,10 @@ actions, saved state, and API types can change in any release.
 
 ### Changed
 
-- Settings explain each option in an info tip beside its label instead of
-  text under it, and options that had no explanation get one. Shader
-  parameters, plan limits, passkeys, and the sandbox mount do the same.
+- Settings put optional help in info tips beside field labels and add tips
+  for options such as window sorting and wallpaper effects. Shader parameters,
+  plan limits, passkeys, and the sandbox mount also have info tips.
+  ([#235](https://github.com/btmux-dev/btmux/pull/235))
 
 ## [0.0.231] - 2026-12-03
 
