@@ -1514,11 +1514,11 @@ mod tests {
             "widgets"
         );
         assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&config).unwrap()["type"],
+            serde_json::from_str::<serde_json::Value>(config).unwrap()["type"],
             "config"
         );
         assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&snapshot).unwrap()["sessions"][0]["name"],
+            serde_json::from_str::<serde_json::Value>(snapshot).unwrap()["sessions"][0]["name"],
             "latest"
         );
         let mgr = state.read().await;

@@ -3376,9 +3376,11 @@ palette:
     #[test]
     fn remote_color_scheme_is_used_as_the_active_theme() {
         let url = "https://example.com/theme.yml";
-        let mut file = FileConfig::default();
-        file.colors_dark = Some(url.to_string());
-        file.resolved_colors_dark = Some(parse_color_scheme(BASE24_YAML).unwrap());
+        let file = FileConfig {
+            colors_dark: Some(url.to_string()),
+            resolved_colors_dark: Some(parse_color_scheme(BASE24_YAML).unwrap()),
+            ..Default::default()
+        };
 
         let resolved = resolve_binds(&file, ColorMode::Dark);
 
@@ -3400,8 +3402,10 @@ palette:
         std::fs::write(&path, BASE24_YAML).expect("test palette should be written");
 
         let path_string = path.to_string_lossy().into_owned();
-        let mut file = FileConfig::default();
-        file.colors_dark = Some(path_string.clone());
+        let file = FileConfig {
+            colors_dark: Some(path_string.clone()),
+            ..Default::default()
+        };
         let resolved = resolve_binds(&file, ColorMode::Dark);
 
         std::fs::remove_file(&path).expect("test palette should be removed");

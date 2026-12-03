@@ -793,9 +793,7 @@ mod tests {
     fn kill_message_defaults_to_term() {
         let message: ClientMessage =
             serde_json::from_str(r#"{"type":"kill","pid":42,"start_time":7}"#).unwrap();
-        let ClientMessage::Kill { signal, .. } = message else {
-            panic!("expected kill")
-        };
+        let ClientMessage::Kill { signal, .. } = message;
         assert!(matches!(signal, KillSignal::Term));
     }
 }
