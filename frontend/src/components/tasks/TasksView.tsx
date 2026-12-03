@@ -110,6 +110,8 @@ function useNow(intervalMs: number | null) {
   const [now, setNow] = useState(() => Date.now() / 1000);
   useEffect(() => {
     if (intervalMs == null) return;
+    // From now, as the time may be from long before the interval started.
+    setNow(Date.now() / 1000);
     const timer = window.setInterval(() => setNow(Date.now() / 1000), intervalMs);
     return () => window.clearInterval(timer);
   }, [intervalMs]);
