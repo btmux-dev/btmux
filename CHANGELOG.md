@@ -8,6 +8,11 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Added
+
+- The agent view's Tasks tab selects the next or previous task with `Up` and
+  `Down`, or `j` and `k`.
+
 ## [0.0.232] - 2026-12-03
 
 ### Added

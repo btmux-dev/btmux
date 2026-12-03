@@ -693,6 +693,27 @@ try {
   // Planning commits nothing.
   assert.deepEqual(git('log', '--format=%s', 'main..3-planned').split('\n'), ['Add planned.txt']);
 
+  // j/k and the arrows select tasks, in list order (ready 3, then canceled 2), with focus.
+  const detailShown = (id: number) => page.locator(`[data-task-detail="${id}"]`).waitFor();
+  await page.locator('[data-task-row="3"]').click();
+  for (const [key, id] of [
+    ['j', 2],
+    ['j', 2],
+    ['k', 3],
+    ['ArrowDown', 2],
+    ['ArrowUp', 3],
+  ] as const) {
+    await page.keyboard.press(key);
+    await detailShown(id);
+  }
+  await page.keyboard.press('j');
+  await detailShown(2);
+  await waitForAsync(page, async () => !!document.activeElement?.closest('[data-task-row="2"]'));
+  // From the dialog's background too.
+  await page.getByRole('dialog').first().focus();
+  await page.keyboard.press('k');
+  await detailShown(3);
+
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();
