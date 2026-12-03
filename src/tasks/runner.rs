@@ -969,29 +969,47 @@ pub fn fix_checks(task: &mut Task) {
 /// the task left the phase it was `seen` in, as when the user canceled it.
 async fn attend(state: &AppState, seen: &Task, need: Need) {
     let id = seen.id;
-    let mut mgr = state.write().await;
-    let mut notify = None;
-    mgr.tasks.update(id, |task| {
+    // Returns what to notify of, or None with `notifying` false when a new
+    // attention needs the write lock, so the pane is marked under the same
+    // lock and a cancel can't come between.
+    let record = |task: &mut Task, need: &Need, notifying: bool| -> Option<Option<_>> {
         if task.phase != seen.phase || task.steps.len() != seen.steps.len() {
-            return;
+            return Some(None);
         }
-        match (need, task.attention.as_mut()) {
+        match (need.clone(), task.attention.as_mut()) {
             (None, _) => task.attention = None,
             (Some((reason, message, pane_id)), Some(current)) if current.reason == reason => {
                 current.message = message;
                 current.pane_id = pane_id;
             }
+            (Some(_), _) if !notifying => return None,
             (Some((reason, message, pane_id)), _) => {
-                notify = Some((task.title.clone(), reason, message.clone(), pane_id));
                 task.attention = Some(Attention {
                     reason,
-                    message,
+                    message: message.clone(),
                     pane_id,
                     since: now(),
                 });
+                return Some(Some((task.title.clone(), reason, message, pane_id)));
             }
         }
-    });
+        Some(None)
+    };
+    // Most passes notify of nothing, so they don't hold up readers.
+    let recorded = state
+        .read()
+        .await
+        .tasks
+        .update(id, |task| record(task, &need, false));
+    if recorded != Some(None) {
+        return;
+    }
+    let mut mgr = state.write().await;
+    let notify = mgr
+        .tasks
+        .update(id, |task| record(task, &need, true))
+        .flatten()
+        .flatten();
     let Some((title, reason, body, pane_id)) = notify else {
         return;
     };
