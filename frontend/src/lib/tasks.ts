@@ -95,7 +95,7 @@ export const EFFORTS: Record<AgentCli, string[]> = {
 
 export const cliLabel = (cli: AgentCli) => AGENT_CLIS.find((c) => c.value === cli)?.label ?? cli;
 
-/** The CLI, models reported by its requests or the model requested, and effort. */
+/** The CLI, models reported by its requests (the most used first) or the model requested, and effort. */
 export function agentLabel(agent: AgentSpec, used: string[] = [], launched = false): string {
   const model = used.length
     ? used.join(', ')
@@ -233,8 +233,6 @@ export function taskIsActive(task: Task): boolean {
       return true;
     case 'running':
       return !!task.steps[task.steps.length - 1]?.launched;
-    case 'merged':
-      return true;
     case 'ready':
       return taskGroup(task) === 'checks' || taskGroup(task) === 'merging';
     default:
