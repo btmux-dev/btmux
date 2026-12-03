@@ -139,7 +139,7 @@ format: fmt
 
 # Run clippy on the backend
 lint:
-    cargo clippy -- -D warnings
+    cargo clippy --all-targets -- -D warnings
 
 # Install all dependencies
 [unix]

@@ -19,7 +19,7 @@ The `justfile` is the source of truth (`just` lists all recipes). Common ones:
 - `just dev-backend` / `just dev-frontend` — run one side only.
 - `just setup` — install frontend dependencies and fetch Rust dependencies.
 - `just check` — `cargo check` + `tsc --noEmit` (fast, run this before claiming a change compiles).
-- `just lint` — `cargo clippy -- -D warnings` (warnings are errors).
+- `just lint` — `cargo clippy --all-targets -- -D warnings` (warnings are errors, tests included).
 - `just build` — production build: frontend → `frontend/dist`, then `cargo build --release`.
 - `just run` — release binary serving the built frontend.
 - `just install` — production build + `cargo install --path .`
