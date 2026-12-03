@@ -193,6 +193,49 @@ pub async fn head(worktree: &Path) -> Result<String, String> {
     git(worktree, &["rev-parse", "HEAD"]).await
 }
 
+/// Checks the forge's exact commits without changing refs or the worktree.
+pub(crate) async fn merge_conflicts(dir: &Path, base: &str, head: &str) -> Option<bool> {
+    for sha in [base, head] {
+        if !matches!(sha.len(), 40 | 64) || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        if git(dir, &["cat-file", "-e", &format!("{sha}^{{commit}}")])
+            .await
+            .is_err()
+        {
+            git(
+                dir,
+                &[
+                    "fetch",
+                    "--no-tags",
+                    "--no-write-fetch-head",
+                    "--no-recurse-submodules",
+                    "--refmap=",
+                    "origin",
+                    "--",
+                    sha,
+                ],
+            )
+            .await
+            .ok()?;
+        }
+    }
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(dir)
+        .args(["merge-tree", "--write-tree", base, head])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    match command.status().await.ok()?.code()? {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
+}
+
 pub async fn branch(worktree: &Path) -> Result<String, String> {
     // Not `--short`, which says `heads/main` beside a tag of that name.
     let head = git(worktree, &["symbolic-ref", "HEAD"]).await.ok();
@@ -535,7 +578,15 @@ mod tests {
         commit("b", "b\n").await;
         git(&dir, &["switch", "-q", "main"]).await.unwrap();
         commit("c", "c\n").await;
+        let base = head(&dir).await.unwrap();
         git(&dir, &["switch", "-q", "task"]).await.unwrap();
+        let before = head(&dir).await.unwrap();
+        assert_eq!(merge_conflicts(&dir, &base, &before).await, Some(true));
+        assert_eq!(merge_conflicts(&dir, &base, &base).await, Some(false));
+        assert!(git(&dir, &["status", "--porcelain"])
+            .await
+            .unwrap()
+            .is_empty());
         let merge = [
             "-c",
             "user.name=t",
@@ -546,7 +597,6 @@ mod tests {
             "main",
         ];
         assert!(git(&dir, &merge).await.is_err());
-        let before = head(&dir).await.unwrap();
         let error = commit_leftovers(&dir, "Task 1").await.unwrap_err();
         assert!(error.contains("unresolved conflicts (a.txt)"), "{error}");
         assert_eq!(head(&dir).await.unwrap(), before, "nothing committed");

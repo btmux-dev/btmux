@@ -8,6 +8,7 @@ pub mod api;
 pub mod cli;
 pub mod control;
 mod git;
+pub(crate) use git::merge_conflicts;
 mod prompts;
 mod runner;
 mod trust;

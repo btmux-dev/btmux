@@ -252,7 +252,16 @@ async fn viewed(cli: &Cli, dir: &Path, repo: &Repo, pr: &Value) -> Result<Viewed
         Some(head) if needs_checks => commit_status(cli, dir, repo, head).await?,
         _ => (None, Vec::new()),
     };
-    task_pr(pr, checks, failed).ok_or_else(|| "gt api: unexpected reply".to_string())
+    let mut viewed = task_pr(pr, checks, failed).ok_or("gt api: unexpected reply")?;
+    // Gitea also reports false while checking, so verify the exact commits.
+    if !viewed.mergeable_known {
+        if let (Some(base), Some(head)) = (pr.pointer("/base/sha").and_then(Value::as_str), head) {
+            viewed.pr.conflicts =
+                crate::tasks::merge_conflicts(dir, base, head).await == Some(true);
+            viewed.mergeable_known = viewed.pr.conflicts;
+        }
+    }
+    Ok(viewed)
 }
 
 fn task_pr(pr: &Value, checks: Option<Checks>, failed: Vec<FailedCheck>) -> Option<Viewed> {
@@ -262,7 +271,6 @@ fn task_pr(pr: &Value, checks: Option<Checks>, failed: Vec<FailedCheck>) -> Opti
         PrState::Draft => PrStatus::Draft,
         PrState::Open => PrStatus::Open,
     };
-    let open = matches!(status, PrStatus::Draft | PrStatus::Open);
     Some(Viewed {
         pr: TaskPr {
             forge: Forge::Gitea,
@@ -279,16 +287,14 @@ fn task_pr(pr: &Value, checks: Option<Checks>, failed: Vec<FailedCheck>) -> Opti
                 .pointer("/head/sha")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
-            // btmux never schedules one.
-            auto_merge: false,
-            // Gitea says whether it can be merged, which it can't with conflicts.
-            conflicts: open && pr["mergeable"] == false,
+            auto_merge: pr["auto_merge"].is_object(),
+            conflicts: false,
             base: pr
                 .pointer("/base/ref")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
         },
-        mergeable_known: true,
+        mergeable_known: status != PrStatus::Open || pr["mergeable"] == true,
     })
 }
 
@@ -370,10 +376,10 @@ pub(crate) async fn merge(
         .map(|_| ())
 }
 
-/// Gitea merges at once or not at all, as btmux never schedules a merge.
+/// Whether Gitea is waiting for checks before merging.
 pub(crate) async fn queued(cli: &Cli, dir: &Path, url: &str) -> Result<Option<bool>, String> {
     Ok(view(cli, dir, url).await?.and_then(|viewed| {
-        matches!(viewed.pr.status, PrStatus::Draft | PrStatus::Open).then_some(false)
+        matches!(viewed.pr.status, PrStatus::Draft | PrStatus::Open).then_some(viewed.pr.auto_merge)
     }))
 }
 
@@ -488,8 +494,13 @@ mod tests {
         assert_eq!(viewed.pr.head.as_deref(), Some("abc"));
         assert_eq!(viewed.pr.base.as_deref(), Some("main"));
         assert!(!viewed.pr.conflicts);
+        assert!(viewed.mergeable_known);
         value["mergeable"] = json!(false);
-        assert!(task_pr(&value, None, Vec::new()).unwrap().pr.conflicts);
+        let checking = task_pr(&value, None, Vec::new()).unwrap();
+        assert!(!checking.pr.conflicts);
+        assert!(!checking.mergeable_known);
+        value["auto_merge"] = json!({"merge_method": "merge"});
+        assert!(task_pr(&value, None, Vec::new()).unwrap().pr.auto_merge);
         value["draft"] = json!(true);
         assert_eq!(
             task_pr(&value, None, Vec::new()).unwrap().pr.status,
