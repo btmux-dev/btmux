@@ -416,15 +416,17 @@
     border-radius: 9999px;
     animation: btm-task-ripple 2.4s cubic-bezier(0, 0, 0.2, 1) infinite;
   }
+  .btm-task-breathe {
+    animation: btm-agent-breathe 2.4s ease-in-out infinite;
+  }
+}
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   .btm-task-shimmer {
     --btm-shimmer: color-mix(in oklab, currentColor, light-dark(black, white) 70%);
     background: linear-gradient(90deg, currentColor 40%, var(--btm-shimmer) 50%, currentColor 60%) 0 0 / 300% 100%;
     background-clip: text;
     -webkit-text-fill-color: transparent;
     animation: btm-agent-shimmer 2.4s ease-in-out infinite;
-  }
-  .btm-task-breathe {
-    animation: btm-agent-breathe 2.4s ease-in-out infinite;
   }
 }
 @keyframes btm-task-ripple {

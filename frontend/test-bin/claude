@@ -67,6 +67,7 @@ turn() {
     ;;
   *"You are the planner"*)
     echo "$BTMUX_PANE_ID" >>"$dir/planner-panes"
+    while [ -e "$dir/hold-plan" ]; do sleep 0.1; done
     report done "1. Add hello.txt."
     ;;
   *"You are the plan reviewer"*)

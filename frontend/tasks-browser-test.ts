@@ -582,6 +582,8 @@ try {
   // Planning first: the plan is reviewed, revised by the planner, and implemented in its session.
   const claudeCalls = () => readdirSync(agents).filter((file) => /^claude-.*\.args$/.test(file)).length;
   const claudeBefore = claudeCalls();
+  const holdPlan = path.join(agents, 'hold-plan');
+  writeFileSync(holdPlan, '');
   await page.getByRole('button', { name: 'New task' }).first().click();
   await form.getByRole('textbox', { name: 'Title' }).fill('Plan hello');
   await form.getByRole('textbox', { name: 'Repository' }).fill(repo);
@@ -600,6 +602,20 @@ try {
   await form.waitFor({ state: 'hidden' });
   await page.locator('[data-task-row="3"]').click();
   const planned = page.locator('[data-task-detail="3"]');
+  const planStatus = planned.locator('.btm-task-shimmer').filter({ hasText: /^Plan: working$/ });
+  const planRing = planned.locator('[data-task-stage="plan"] .astryx-step-indicator[data-progress="in-progress"]');
+  await planStatus.waitFor();
+  const animation = (locator: typeof planStatus) => locator.evaluate((el) => getComputedStyle(el).animationName);
+  assert.equal(await animation(planStatus), 'btm-agent-shimmer');
+  assert.equal(await animation(planRing), 'btm-task-ripple');
+  await page.emulateMedia({ forcedColors: 'active' });
+  assert.equal(await animation(planStatus), 'none', 'forced colors keep a solid status label');
+  assert.notEqual(await planStatus.evaluate((el) => getComputedStyle(el).webkitTextFillColor), 'rgba(0, 0, 0, 0)');
+  await page.emulateMedia({ forcedColors: 'none', reducedMotion: 'reduce' });
+  assert.equal(await animation(planStatus), 'none');
+  assert.equal(await animation(planRing), 'none');
+  await page.emulateMedia({ forcedColors: null, reducedMotion: null });
+  rmSync(holdPlan);
   await waitForAsync(page, async () => {
     const { useStore } = await import('/src/state/store.tsx' as string);
     return useStore.getState().tasks.find((t: { id: number }) => t.id === 3)?.phase === 'ready';
