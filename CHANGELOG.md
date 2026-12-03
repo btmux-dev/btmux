@@ -8,6 +8,8 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+## [0.0.232] - 2026-12-03
+
 ### Added
 
 - GitLab and Gitea join GitHub: panes on their branches show the merge or
