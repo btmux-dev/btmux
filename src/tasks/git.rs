@@ -242,6 +242,15 @@ pub async fn commit_leftovers(worktree: &Path, message: &str) -> Result<bool, St
     if git(worktree, &["status", "--porcelain"]).await?.is_empty() {
         return Ok(false);
     }
+    // `add -A` would take conflict markers as resolved.
+    let unmerged = git(worktree, &["diff", "--name-only", "--diff-filter=U"]).await?;
+    if !unmerged.is_empty() {
+        let files = unmerged.lines().collect::<Vec<_>>().join(", ");
+        return Err(format!(
+            "The worktree has unresolved conflicts ({files}), so nothing was committed or \
+pushed. Resolve and commit them, then retry."
+        ));
+    }
     git(worktree, &["add", "-A"]).await?;
     git(worktree, &["commit", "-m", message]).await?;
     Ok(true)
@@ -275,12 +284,14 @@ async fn gh(shell: &str, dir: &Path) -> Result<Command, String> {
     Ok(command)
 }
 
-/// Whether GitHub has worked out if the pull request can be merged.
+/// Whether GitHub has worked out if the pull request can be merged: it
+/// doesn't for one no longer open.
 fn mergeable_known(value: &serde_json::Value) -> bool {
-    matches!(
-        value["mergeable"].as_str(),
-        Some("MERGEABLE" | "CONFLICTING")
-    )
+    value["state"].as_str() != Some("OPEN")
+        || matches!(
+            value["mergeable"].as_str(),
+            Some("MERGEABLE" | "CONFLICTING")
+        )
 }
 
 fn parse_pr(value: &serde_json::Value) -> Option<TaskPr> {
@@ -665,8 +676,15 @@ mod tests {
         assert!(conflicting("CONFLICTING"));
         assert!(!conflicting("UNKNOWN"), "not known yet");
         assert!(!conflicting("MERGEABLE"));
-        assert!(!mergeable_known(&json!({"mergeable": "UNKNOWN"})));
-        assert!(mergeable_known(&json!({"mergeable": "CONFLICTING"})));
+        assert!(!mergeable_known(
+            &json!({"state": "OPEN", "mergeable": "UNKNOWN"})
+        ));
+        assert!(mergeable_known(
+            &json!({"state": "OPEN", "mergeable": "CONFLICTING"})
+        ));
+        assert!(mergeable_known(
+            &json!({"state": "MERGED", "mergeable": "UNKNOWN"})
+        ));
         let pr =
             parse_pr(&json!({"number": 7, "url": "u", "state": "OPEN", "baseRefName": "release"}));
         assert_eq!(pr.unwrap().base.as_deref(), Some("release"));
@@ -715,6 +733,46 @@ mod tests {
         git(&dir, &["tag", "main", "HEAD"]).await.unwrap();
         assert_eq!(start_point(&dir, "main").await.unwrap(), "refs/heads/main");
         assert_eq!(branch(&dir).await.unwrap(), "main");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn leftovers_with_conflicts_are_not_committed() {
+        let dir = std::env::temp_dir().join(format!("btmux-task-git-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let commit = |name: &'static str, text: &'static str| {
+            let dir = dir.clone();
+            async move {
+                std::fs::write(dir.join("a.txt"), text).unwrap();
+                git(&dir, &["add", "a.txt"]).await.unwrap();
+                git(
+                    &dir,
+                    &[
+                        "-c",
+                        "user.name=t",
+                        "-c",
+                        "user.email=t@t",
+                        "commit",
+                        "-qm",
+                        name,
+                    ],
+                )
+                .await
+                .unwrap();
+            }
+        };
+        git(&dir, &["init", "-q", "-b", "main"]).await.unwrap();
+        commit("a", "a\n").await;
+        git(&dir, &["switch", "-qc", "task"]).await.unwrap();
+        commit("b", "b\n").await;
+        git(&dir, &["switch", "-q", "main"]).await.unwrap();
+        commit("c", "c\n").await;
+        git(&dir, &["switch", "-q", "task"]).await.unwrap();
+        assert!(git(&dir, &["merge", "-q", "main"]).await.is_err());
+        let before = head(&dir).await.unwrap();
+        let error = commit_leftovers(&dir, "Task 1").await.unwrap_err();
+        assert!(error.contains("unresolved conflicts (a.txt)"), "{error}");
+        assert_eq!(head(&dir).await.unwrap(), before, "nothing committed");
         let _ = std::fs::remove_dir_all(dir);
     }
 
