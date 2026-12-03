@@ -8,6 +8,12 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Changed
+
+- Settings explain each option in an info tip beside its label instead of
+  text under it, and options that had no explanation get one. Shader
+  parameters, plan limits, passkeys, and the sandbox mount do the same.
+
 ## [0.0.231] - 2026-12-03
 
 ### Added

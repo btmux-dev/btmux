@@ -56,7 +56,7 @@ function ParameterText({
     : undefined;
   if (param.kind === 'color')
     return (
-      <InputGroup label={param.label} description={param.description} status={status}>
+      <InputGroup label={param.label} labelTooltip={param.description || undefined} status={status}>
         <InputGroupText>
           <ColorSwatch label={`Pick ${param.label}`} value={text} onChange={change} />
         </InputGroupText>
@@ -66,7 +66,13 @@ function ParameterText({
   const stops = param.name === 'stops' && Array.isArray(value) ? value : [];
   return (
     <VStack gap={2}>
-      <TextArea label={param.label} description={param.description} value={text} onChange={change} status={status} />
+      <TextArea
+        label={param.label}
+        labelTooltip={param.description || undefined}
+        value={text}
+        onChange={change}
+        status={status}
+      />
       {stops.length > 0 && (
         <HStack gap={2} wrap="wrap">
           {stops.map((stop, index) =>
@@ -104,7 +110,7 @@ export function ShaderParameterFields({
       {shader.params.map((param) => {
         const value = values[param.name];
         const paramKey = `${shader.id}:${param.key}`;
-        const common = { label: param.label, description: param.description };
+        const common = { label: param.label, labelTooltip: param.description || undefined };
         if (param.kind === 'number') {
           if (param.min !== undefined && param.max !== undefined)
             return (

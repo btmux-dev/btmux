@@ -325,6 +325,7 @@ const listEntry = (id: string, terms: string, node: ReactNode): Entry => ({ id, 
 const plainEntry = (id: string, terms: string, node: ReactNode): Entry => ({ id, terms, node, kind: 'plain' });
 const isEntry = (entry: Entry | false): entry is Entry => entry !== false;
 const withTerms = (entry: Entry, terms: string): Entry => ({ ...entry, terms: `${entry.terms} ${terms}` });
+const LOG_LEVEL_TIP = 'Use error, warn, info, debug, trace, or a tracing directive. Applies after restart.';
 const TOOLBAR_TERMS = 'side bar sidebar status bar glass transparency';
 
 /** Config file names of the draft's fields, so a key pasted from config.toml or the docs finds its setting. */
@@ -413,9 +414,12 @@ function renderEntries(entries: Entry[]): ReactNode[] {
 
 const CONTROLS = 'a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])';
 
+/** A field's info tip, the button after its label. */
+const LABEL_TIP = '.astryx-field-label + button';
+
 function firstControl(root: HTMLElement | null): HTMLElement | undefined {
   return [...(root?.querySelectorAll<HTMLElement>(CONTROLS) ?? [])].find(
-    (item) => !item.matches(':disabled') && item.checkVisibility(),
+    (item) => !item.matches(`:disabled, ${LABEL_TIP}`) && item.checkVisibility(),
   );
 }
 
@@ -700,15 +704,15 @@ export function ConfigPage({ config, send, request }: Props) {
   const toggle = (
     key: { [K in DraftKey]: Draft[K] extends boolean ? K : never }[DraftKey],
     label: string,
-    description?: string,
+    tip?: string,
   ): Entry =>
     formEntry(
       key,
-      `${label} ${description ?? ''}`,
+      `${label} ${tip ?? ''}`,
       <Switch
         key={key}
         label={label}
-        description={description}
+        labelTooltip={tip}
         value={draft[key]}
         onChange={(value) => update(key, value)}
         labelPosition="start"
@@ -718,20 +722,20 @@ export function ConfigPage({ config, send, request }: Props) {
   const text = (
     key: { [K in DraftKey]: Draft[K] extends string ? K : never }[DraftKey],
     label: string,
-    description?: string,
+    tip?: string,
     /** An error message, or a full status. */
     status?: string | WallpaperStatus | null,
   ): Entry =>
     formEntry(
       key,
-      `${label} ${description ?? ''}`,
+      `${label} ${tip ?? ''}`,
       <TextInput
         key={key}
         ref={plainTextInput}
         label={label}
         value={draft[key]}
         onChange={(value) => update(key, value as never)}
-        description={description}
+        labelTooltip={tip}
         status={typeof status === 'string' ? { type: 'error', message: status } : (status ?? undefined)}
       />,
     );
@@ -741,14 +745,16 @@ export function ConfigPage({ config, send, request }: Props) {
     min: number,
     max: number,
     step = 1,
+    tip?: string,
     isDisabled = false,
   ): Entry =>
     formEntry(
       key,
-      label,
+      `${label} ${tip ?? ''}`,
       <Slider
         key={key}
         label={label}
+        labelTooltip={tip}
         value={draft[key]}
         min={min}
         max={max}
@@ -763,15 +769,15 @@ export function ConfigPage({ config, send, request }: Props) {
     key: { [K in DraftKey]: Draft[K] extends string ? K : never }[DraftKey],
     label: string,
     options: { value: string; label: string; description?: string }[],
-    description?: string,
+    tip?: string,
   ): Entry =>
     formEntry(
       key,
-      `${label} ${description ?? ''} ${options.map((option) => option.label).join(' ')}`,
+      `${label} ${tip ?? ''} ${options.map((option) => option.label).join(' ')}`,
       <Selector
         key={key}
         label={label}
-        description={description}
+        labelTooltip={tip}
         value={draft[key] || 'none'}
         options={options}
         onChange={(value) => update(key, (value === 'none' ? '' : value) as never)}
@@ -820,7 +826,7 @@ export function ConfigPage({ config, send, request }: Props) {
         <Selector
           key="font"
           label="Terminal font"
-          description="Also used for paths, names, and key hints in the UI."
+          labelTooltip="Also used for paths, names, and key hints in the UI."
           value={fontChoice}
           presentation="adaptive"
           options={[
@@ -871,10 +877,19 @@ export function ConfigPage({ config, send, request }: Props) {
       config.cli_shell == null &&
         shellChoice === SHELL_CUSTOM &&
         text('shell', 'Shell command', 'A program, with arguments on Windows (wsl.exe -d Ubuntu).'),
-      toggle('animations', 'Animations'),
+      toggle(
+        'animations',
+        'Animations',
+        'Pane switch borders, panes growing and shrinking as they split and close, and shader wallpapers.',
+      ),
       toggle('showPaneTitles', 'Show pane titles', 'Title bar with command, directory, and size above each pane.'),
-      choose('sessionSort', 'Session sort', ordering),
-      choose('windowSort', 'Window sort', ordering),
+      choose('sessionSort', 'Session sort', ordering, 'The order of the session list.'),
+      choose(
+        'windowSort',
+        'Window sort',
+        ordering,
+        'Windows are numbered in this order, so prefix + 0-9 and next/previous window follow what you see.',
+      ),
       choose(
         'editor',
         'Editor',
@@ -917,10 +932,11 @@ export function ConfigPage({ config, send, request }: Props) {
       toggle('softWrap', 'Soft wrap', "Wrap long lines at the width of btmux's editor."),
       formEntry(
         'windowGridCount',
-        'Window grid count',
+        'Window grid count window grid thumbnails',
         <NumberInput
           key="windowGridCount"
           label="Window grid count"
+          labelTooltip="How many recently viewed windows the window grid (prefix + w) shows as live thumbnails."
           value={draft.windowGridCount}
           min={1}
           max={24}
@@ -928,11 +944,25 @@ export function ConfigPage({ config, send, request }: Props) {
           onChange={(value) => update('windowGridCount', value)}
         />,
       ),
-      range('desktopBackgroundOpacity', 'Desktop background opacity', 0, 1, 0.01),
+      range(
+        'desktopBackgroundOpacity',
+        'Desktop background opacity',
+        0,
+        1,
+        0.01,
+        "The theme tint of the macOS desktop app's window: 0 is clear, 1 opaque.",
+      ),
     ].filter(isEntry),
     terminal: [
       range('fontSize', 'Terminal font size', 8, 36),
-      range('fontWeight', 'Terminal font weight', weightMin, weightMax, 100),
+      range(
+        'fontWeight',
+        'Terminal font weight',
+        weightMin,
+        weightMax,
+        100,
+        'Bold text is 200 heavier. Also used for paths, names, and key hints in the UI.',
+      ),
       toggle('cursorBlink', 'Blinking cursor'),
       formEntry(
         'scrollback',
@@ -947,26 +977,63 @@ export function ConfigPage({ config, send, request }: Props) {
           onChange={(value) => update('scrollback', value)}
         />,
       ),
-      toggle('allowTransparency', 'Allow transparency'),
-      toggle('disableStdin', 'Disable terminal input'),
+      toggle(
+        'allowTransparency',
+        'Allow transparency',
+        'Show the wallpaper or desktop through the terminal background.',
+      ),
+      toggle('disableStdin', 'Disable terminal input', 'Panes show output but ignore typing and pastes.'),
       toggle(
         'macosEditKeys',
         'macOS Cmd editing keys',
-        'Cmd+Left/Right, Cmd+Backspace, and Cmd+Delete send C-a, C-e, C-u, and C-k',
+        'Cmd+Left/Right, Cmd+Backspace, and Cmd+Delete send C-a, C-e, C-u, and C-k.',
       ),
-      range('smoothScrollDuration', 'Smooth scroll duration (ms)', 0, 500, 10),
-      range('cursorAnimationDuration', 'Cursor animation duration (ms)', 0, 500, 10),
-      range('cellBackgroundOpacity', 'Cell background opacity', 0, 1, 0.05),
+      range(
+        'smoothScrollDuration',
+        'Smooth scroll duration (ms)',
+        0,
+        500,
+        10,
+        'Scrolling in Neovim and file previews. 0 is instant.',
+      ),
+      range(
+        'cursorAnimationDuration',
+        'Cursor animation duration (ms)',
+        0,
+        500,
+        10,
+        "The Neovim cursor's slide between cells. 0 is instant.",
+      ),
+      range(
+        'cellBackgroundOpacity',
+        'Cell background opacity',
+        0,
+        1,
+        0.05,
+        "Neovim's colored cell backgrounds over a transparent background.",
+      ),
     ],
     wallpaper: [
-      text('wallpaper', 'Wallpaper URL or path', 'Drawn beneath the shader layers.', wallpaperCheck.status),
+      text(
+        'wallpaper',
+        'Wallpaper URL or path',
+        'An image URL, or a local path (absolute or ~/). Drawn beneath the shader layers.',
+        wallpaperCheck.status,
+      ),
       range('wallpaperOpacity', 'Wallpaper opacity', 0, 1, 0.01),
       range('wallpaperBlur', 'Wallpaper blur', 0, 40, 0.5),
-      range('wallpaperSaturate', 'Wallpaper saturation', 0, 3, 0.05),
-      range('wallpaperSpeed', 'Wallpaper speed', 0, 10, 0.05),
-      range('wallpaperFps', 'Wallpaper frame rate', 10, 60, 1),
-      range('wallpaperResolution', 'Wallpaper resolution', 0.1, 1, 0.05),
-      toggle('wallpaperFollowsMouse', 'Follow mouse cursor'),
+      range('wallpaperSaturate', 'Wallpaper saturation', 0, 3, 0.05, '0 is grayscale, 1 normal color.'),
+      range('wallpaperSpeed', 'Wallpaper speed', 0, 10, 0.05, 'Shader animation speed: 0 is frozen, 1 normal.'),
+      range('wallpaperFps', 'Wallpaper frame rate', 10, 60, 1, 'A cap for shaders. Lower is cheaper.'),
+      range(
+        'wallpaperResolution',
+        'Wallpaper resolution',
+        0.1,
+        1,
+        0.05,
+        'Shader render scale relative to the screen. Lower is cheaper.',
+      ),
+      toggle('wallpaperFollowsMouse', 'Follow mouse cursor', 'Drives interactive effects from the pointer.'),
       toggle(
         'wallpaperFollowsKeyboard',
         'Follow keyboard input',
@@ -983,18 +1050,51 @@ export function ConfigPage({ config, send, request }: Props) {
       ),
     ],
     effects: [
-      range('backdropBlur', 'Modal backdrop blur (px)', 0, 50, 0.5),
-      range('backdropDim', 'Modal backdrop dimming', 0, 1, 0.05),
-      range('popupOpacity', 'Editor popup opacity', 0, 1, 0.05),
-      range('popupBlur', 'Editor popup blur (px)', 0, 50, 0.5),
-      withTerms(range('toolbarOpacity', 'Toolbar opacity', 0, 1, 0.05), TOOLBAR_TERMS),
-      withTerms(range('toolbarBlur', 'Toolbar blur (px)', 0, 80, 1), TOOLBAR_TERMS),
-      withTerms(range('toolbarSaturate', 'Toolbar saturation', 0, 3, 0.05), TOOLBAR_TERMS),
-      choose('paneSwitchBorderStyle', 'Pane switch border animation', [
-        none,
-        ...PANE_BORDER_STYLES.map((item) => ({ value: item.id, label: item.label })),
-      ]),
-      range('paneSwitchBorderSpeed', 'Border duration (s)', 0.05, 1, 0.01, paneBorderOff),
+      range(
+        'backdropBlur',
+        'Modal backdrop blur (px)',
+        0,
+        50,
+        0.5,
+        'Behind dialogs such as the session switcher and file browser.',
+      ),
+      range(
+        'backdropDim',
+        'Modal backdrop dimming',
+        0,
+        1,
+        0.05,
+        'Behind dialogs such as the session switcher and file browser.',
+      ),
+      range('popupOpacity', 'Editor popup opacity', 0, 1, 0.05, 'Completions, hovers, and pickers in the editors.'),
+      range(
+        'popupBlur',
+        'Editor popup blur (px)',
+        0,
+        50,
+        0.5,
+        "Completions, hovers, and pickers in the editors, and Neovim floats made translucent by 'winblend'.",
+      ),
+      withTerms(range('toolbarOpacity', 'Toolbar opacity', 0, 1, 0.05, 'The side bar and status bar.'), TOOLBAR_TERMS),
+      withTerms(range('toolbarBlur', 'Toolbar blur (px)', 0, 80, 1, 'The side bar and status bar.'), TOOLBAR_TERMS),
+      withTerms(
+        range(
+          'toolbarSaturate',
+          'Toolbar saturation',
+          0,
+          3,
+          0.05,
+          'Of what shows through the side bar and status bar.',
+        ),
+        TOOLBAR_TERMS,
+      ),
+      choose(
+        'paneSwitchBorderStyle',
+        'Pane switch border animation',
+        [none, ...PANE_BORDER_STYLES.map((item) => ({ value: item.id, label: item.label }))],
+        'Drawn around the pane you switch to, unless Animations is off.',
+      ),
+      range('paneSwitchBorderSpeed', 'Border duration (s)', 0.05, 1, 0.01, undefined, paneBorderOff),
     ],
     keybinds: bindingRows.map((bind) => {
       const value = draft.binds[bind.action] ?? bind.key;
@@ -1052,15 +1152,8 @@ export function ConfigPage({ config, send, request }: Props) {
       ),
     ],
     logging: [
-      plainEntry(
-        'logIntro',
-        'Log levels console file',
-        <Text key="intro" color="secondary">
-          Use error, warn, info, debug, trace, or a tracing directive. Applies after restart.
-        </Text>,
-      ),
-      text('consoleLevel', 'Console level'),
-      text('fileLevel', 'File level'),
+      text('consoleLevel', 'Console level', `What btmux prints to its terminal. ${LOG_LEVEL_TIP}`),
+      text('fileLevel', 'File level', `What btmux writes to its log file. ${LOG_LEVEL_TIP}`),
     ],
   };
 

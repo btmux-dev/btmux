@@ -762,8 +762,13 @@ try {
   await page.keyboard.press('Shift+Tab');
   // Tab walks the footer up to Save instead of cycling tabs.
   await dialog.getByRole('tab', { name: 'Logging', exact: true }).click();
-  await dialog.getByLabel('Console level').fill('debug');
-  await dialog.getByLabel('File level').focus();
+  await dialog.getByLabel('Console level', { exact: true }).fill('debug');
+  // Help is behind info tips, not under the fields.
+  assert.equal(await dialog.getByText('tracing directive').filter({ visible: true }).count(), 0, 'level help is hidden');
+  await dialog.getByRole('button', { name: 'About Console level', exact: true }).hover();
+  await page.getByRole('tooltip').filter({ hasText: 'What btmux prints' }).waitFor();
+  await page.mouse.move(0, 0);
+  await dialog.getByLabel('File level', { exact: true }).focus();
   const footer: (string | undefined)[] = [];
   for (let i = 0; i < 5; i++) {
     await page.keyboard.press('Tab');
@@ -803,7 +808,7 @@ try {
   assert(await dialog.isVisible(), 'Escape in a result keeps settings open');
   assert(await search.evaluate((input) => input === document.activeElement), 'focus returns to the search');
   assert.equal(await settingsTab(), 'Logging', 'clearing the search restores the tab');
-  assert.equal(await dialog.getByLabel('Console level').inputValue(), 'trace', 'the edit survives');
+  assert.equal(await dialog.getByLabel('Console level', { exact: true }).inputValue(), 'trace', 'the edit survives');
   // An open selector in the results takes its own Escape.
   await search.fill('minimum level');
   const level = results.locator('[aria-haspopup]').first();

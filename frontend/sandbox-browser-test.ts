@@ -83,7 +83,7 @@ try {
   await dialog.getByLabel('Name').fill('sandboxed');
   await dialog.getByRole('combobox', { name: 'Runs on' }).click();
   await page.getByRole('option', { name: /Multipass sandbox/ }).click();
-  assert.equal(await dialog.getByLabel('Mount').inputValue(), feat);
+  assert.equal(await dialog.getByLabel('Mount', { exact: true }).inputValue(), feat);
   await dialog.getByRole('combobox', { name: 'Shell' }).click();
   await page.getByRole('option', { name: 'bash', exact: true }).click();
   await dialog.getByRole('button', { name: 'Create' }).click();
