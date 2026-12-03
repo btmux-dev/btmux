@@ -14,7 +14,13 @@ use crate::tasks::{ChecksStatus, FailedCheck, PrStatus, TaskPr};
 const RECENT_PULLS: usize = 50;
 
 /// `gt api` on the repository's instance.
-async fn api(cli: &Cli, dir: &Path, repo_host: &str, endpoint: &str) -> Result<Value, String> {
+async fn api(
+    cli: &Cli,
+    dir: &Path,
+    repo_host: &str,
+    endpoint: &str,
+    paginate: bool,
+) -> Result<Value, String> {
     let mut command = cli.command(dir);
     command.args([
         "api",
@@ -23,9 +29,19 @@ async fn api(cli: &Cli, dir: &Path, repo_host: &str, endpoint: &str) -> Result<V
         "-X",
         "GET",
     ]);
+    if paginate {
+        command.args(["--paginate", "--slurp"]);
+    }
     command.args(["--no-input", endpoint]);
     let json = super::text(command, "gt api", super::status::QUERY_TIMEOUT).await?;
     serde_json::from_str(&json).map_err(|e| format!("gt api: {e}"))
+}
+
+fn pages(reply: &Value) -> Result<&[Value], String> {
+    reply
+        .as_array()
+        .map(Vec::as_slice)
+        .ok_or_else(|| "gt api: unexpected paginated reply".to_string())
 }
 
 fn pulls_endpoint(repo: &Repo) -> String {
@@ -50,7 +66,7 @@ pub(super) async fn fetch(
     targets: &[Target],
 ) -> Result<Vec<Branch>, String> {
     let dir = std::env::temp_dir();
-    let pulls = api(cli, &dir, &repo.host, &pulls_endpoint(repo)).await?;
+    let pulls = api(cli, &dir, &repo.host, &pulls_endpoint(repo), false).await?;
     let pulls = pulls.as_array().ok_or("gt api: unexpected reply")?;
     let branches = futures_util::future::join_all(targets.iter().map(|target| {
         let dir = dir.clone();
@@ -65,22 +81,17 @@ pub(super) async fn fetch(
                     .as_deref()
                     .filter(|_| target.head == target.base),
             };
-            let status = match reference {
-                Some(reference) => {
-                    Some(api(cli, &dir, &repo.host, &status_endpoint(repo, reference)).await?)
-                }
+            let checks = match reference {
+                Some(reference) => commit_status(cli, &dir, repo, reference).await?.0,
                 None => None,
             };
-            let site = format!("https://{}", repo.host);
             Ok::<_, String>(Branch {
                 url: match pr {
                     Some(pr) => pr["html_url"].as_str().unwrap_or_default().to_string(),
                     None => super::status::branch_url(target),
                 },
                 pr: pr.map(parse_pull),
-                checks: status
-                    .as_ref()
-                    .and_then(|status| parse_status(status, &site).0),
+                checks,
             })
         }
     }))
@@ -94,11 +105,10 @@ fn find_pull<'a>(pulls: &'a [Value], head: &Repo, branch: &str) -> Option<&'a Va
         .iter()
         .filter(|pr| {
             pr.pointer("/head/ref").and_then(Value::as_str) == Some(branch)
-                // `null` once the fork is deleted.
                 && pr
                     .pointer("/head/repo/full_name")
                     .and_then(Value::as_str)
-                    .is_none_or(|name| name.eq_ignore_ascii_case(&head.path()))
+                    .is_some_and(|name| name.eq_ignore_ascii_case(&head.path()))
         })
         .collect();
     ours.iter()
@@ -138,27 +148,40 @@ fn outcome(state: &str) -> Option<CheckState> {
     }
 }
 
-/// A combined status's checks and failed ones; links are relative to `site`.
-fn parse_status(status: &Value, site: &str) -> (Option<Checks>, Vec<FailedCheck>) {
-    let statuses = status["statuses"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    if statuses.is_empty() {
-        return (None, Vec::new());
-    }
+async fn commit_status(
+    cli: &Cli,
+    dir: &Path,
+    repo: &Repo,
+    reference: &str,
+) -> Result<(Option<Checks>, Vec<FailedCheck>), String> {
+    let reply = api(
+        cli,
+        dir,
+        &repo.host,
+        &status_endpoint(repo, reference),
+        true,
+    )
+    .await?;
+    let site = format!("https://{}", repo.host);
+    Ok(parse_status(pages(&reply)?, &site))
+}
+
+/// Every page of a combined status; links are relative to `site`.
+fn parse_status(pages: &[Value], site: &str) -> (Option<Checks>, Vec<FailedCheck>) {
     let mut checks = Checks {
         state: CheckState::Success,
-        total: status["total_count"]
-            .as_u64()
-            .unwrap_or(statuses.len() as u64) as u32,
+        total: 0,
         failed: 0,
         pending: 0,
         failed_names: Vec::new(),
         pending_names: Vec::new(),
     };
     let mut failed = Vec::new();
+    let statuses = pages
+        .iter()
+        .flat_map(|page| page["statuses"].as_array().into_iter().flatten());
     for item in statuses {
+        checks.total += 1;
         let state = item["status"]
             .as_str()
             .or_else(|| item["state"].as_str())
@@ -190,6 +213,9 @@ fn parse_status(status: &Value, site: &str) -> (Option<Checks>, Vec<FailedCheck>
             names.push(name);
         }
     }
+    if checks.total == 0 {
+        return (None, failed);
+    }
     // A failure counts once nothing is pending, as the rest may fail too.
     checks.state = if checks.pending > 0 {
         CheckState::Pending
@@ -217,16 +243,15 @@ fn parse_url(url: &str) -> Option<(String, String, String)> {
 
 /// Its checks, from its head's combined status.
 async fn viewed(cli: &Cli, dir: &Path, repo: &Repo, pr: &Value) -> Result<Viewed, String> {
-    let head = pr.pointer("/head/sha").and_then(Value::as_str);
-    let status = match head {
-        Some(head) => Some(api(cli, dir, &repo.host, &status_endpoint(repo, head)).await?),
-        None => None,
+    let needs_checks = matches!(pr_state(pr), PrState::Open | PrState::Draft);
+    let head = pr
+        .pointer("/head/sha")
+        .and_then(Value::as_str)
+        .filter(|sha| !sha.is_empty());
+    let (checks, failed) = match head {
+        Some(head) if needs_checks => commit_status(cli, dir, repo, head).await?,
+        _ => (None, Vec::new()),
     };
-    let site = format!("https://{}", repo.host);
-    let (checks, failed) = status
-        .as_ref()
-        .map(|status| parse_status(status, &site))
-        .unwrap_or_default();
     task_pr(pr, checks, failed).ok_or_else(|| "gt api: unexpected reply".to_string())
 }
 
@@ -277,6 +302,7 @@ pub(crate) async fn view(cli: &Cli, dir: &Path, url: &str) -> Result<Option<View
         dir,
         &repo.host,
         &format!("repos/{path}/pulls/{number}"),
+        false,
     )
     .await?;
     viewed(cli, dir, &repo, &pr).await.map(Some)
@@ -288,12 +314,17 @@ pub(crate) async fn view_branch(
     repo: &Repo,
     branch: &str,
 ) -> Result<Option<Viewed>, String> {
-    let pulls = api(cli, dir, &repo.host, &pulls_endpoint(repo)).await?;
-    let pulls = pulls.as_array().ok_or("gt api: unexpected reply")?;
-    match find_pull(pulls, repo, branch) {
-        Some(pr) => viewed(cli, dir, repo, pr).await.map(Some),
-        None => Ok(None),
+    let endpoint = format!("repos/{}/pulls?state=open", repo.path());
+    let pulls = api(cli, dir, &repo.host, &endpoint, true).await?;
+    for page in pages(&pulls)? {
+        let pulls = page
+            .as_array()
+            .ok_or("gt api: unexpected pull requests reply")?;
+        if let Some(pr) = find_pull(pulls, repo, branch) {
+            return viewed(cli, dir, repo, pr).await.map(Some);
+        }
     }
+    Ok(None)
 }
 
 pub(crate) async fn create(
@@ -385,7 +416,8 @@ mod tests {
         let pulls = [
             pull(3, "open", false, Some("someone/r")),
             pull(2, "closed", true, Some("O/R")),
-            pull(1, "open", false, None),
+            pull(1, "open", false, Some("o/r")),
+            pull(4, "open", false, None),
         ];
         assert_eq!(
             find_pull(&pulls, &repo("o", "r"), "feat").unwrap()["number"],
@@ -410,7 +442,7 @@ mod tests {
                 {"context": "ext", "status": "error", "target_url": "https://ci.example/9"},
             ],
         });
-        let (checks, failed) = parse_status(&status, "https://gitea.com");
+        let (checks, failed) = parse_status(&[status], "https://gitea.com");
         let checks = checks.unwrap();
         assert_eq!(checks.state, CheckState::Failure);
         assert_eq!((checks.total, checks.failed, checks.pending), (4, 2, 0));
@@ -428,16 +460,16 @@ mod tests {
                 },
             ]
         );
-        let pending = json!({"total_count": 2, "statuses": [
-            {"context": "a", "status": "failure"}, {"context": "b", "status": "pending"},
-        ]});
+        let pages = [
+            json!({"total_count": 1, "statuses": [{"context": "a", "status": "failure"}]}),
+            json!({"total_count": 1, "statuses": [{"context": "b", "status": "pending"}]}),
+        ];
+        let (checks, _) = parse_status(&pages, "");
+        let checks = checks.unwrap();
+        assert_eq!(checks.state, CheckState::Pending, "the rest may fail too");
+        assert_eq!((checks.total, checks.failed, checks.pending), (2, 1, 1));
         assert_eq!(
-            parse_status(&pending, "").0.unwrap().state,
-            CheckState::Pending,
-            "the rest may fail too"
-        );
-        assert_eq!(
-            parse_status(&json!({"total_count": 0, "statuses": []}), "").0,
+            parse_status(&[json!({"total_count": 0, "statuses": []})], "").0,
             None
         );
     }

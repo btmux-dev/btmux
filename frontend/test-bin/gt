@@ -17,7 +17,11 @@ printf '%s\n' "$*" >> "$state/log"
 if [ "${1:-}" = api ]; then
   case "${!#}" in
   */pulls\?*) cat "$state/pulls.json" ;;
-  */status) cat "$state/status.json" ;;
+  */status)
+    printf '['
+    cat "$state/status.json"
+    printf ']\n'
+    ;;
   *)
     echo "fake gt: unsupported: $*" >&2
     exit 1
