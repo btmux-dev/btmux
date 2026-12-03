@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::status::{Branch, CheckState, Checks, PrState, PullRequest, Target, MAX_NAMES};
+use super::status::{Branch, CheckState, Checks, PrState, PullRequest, Review, Target, MAX_NAMES};
 use super::{Cli, Forge, Repo, Viewed, CLI_TIMEOUT};
 use crate::tasks::{ChecksStatus, FailedCheck, PrStatus, TaskPr};
 
@@ -81,22 +81,40 @@ pub(super) async fn fetch(
                     .as_deref()
                     .filter(|_| target.head == target.base),
             };
-            let checks = match reference {
-                Some(reference) => commit_status(cli, &dir, repo, reference).await?.0,
-                None => None,
+            let checks = async {
+                let reference = reference.filter(|reference| !reference.is_empty())?;
+                match commit_status(cli, &dir, repo, reference).await {
+                    Ok((checks, _)) => checks,
+                    Err(error) => {
+                        tracing::debug!(
+                            "forge status: {} {}: {error}",
+                            repo.url(),
+                            target.head_ref
+                        );
+                        None
+                    }
+                }
             };
-            Ok::<_, String>(Branch {
+            let pull = async {
+                let mut pull = parse_pull(pr?);
+                if matches!(pull.state, PrState::Open | PrState::Draft) {
+                    pull.review = pr_review(cli, &dir, repo, pull.number).await;
+                }
+                Some(pull)
+            };
+            let (checks, pr_status) = tokio::join!(checks, pull);
+            Branch {
                 url: match pr {
                     Some(pr) => pr["html_url"].as_str().unwrap_or_default().to_string(),
                     None => super::status::branch_url(target),
                 },
-                pr: pr.map(parse_pull),
+                pr: pr_status,
                 checks,
-            })
+            }
         }
     }))
     .await;
-    branches.into_iter().collect()
+    Ok(branches)
 }
 
 /// The open pull request of `branch` pushed to `head`, else its latest.
@@ -134,8 +152,31 @@ fn parse_pull(pr: &Value) -> PullRequest {
         number: pr["number"].as_u64().unwrap_or_default() as u32,
         title: pr["title"].as_str().unwrap_or_default().to_string(),
         state: pr_state(pr),
-        // Gitea's pull requests don't sum their reviews up.
         review: None,
+    }
+}
+
+async fn pr_review(cli: &Cli, dir: &Path, repo: &Repo, number: u32) -> Option<Review> {
+    let mut command = cli.command(dir);
+    command.args([
+        "pr",
+        "view",
+        &number.to_string(),
+        "--repo",
+        &repo.slug(),
+        "--json",
+        "review_decision",
+        "--no-input",
+    ]);
+    let reply = super::text(command, "gt pr view", super::status::QUERY_TIMEOUT)
+        .await
+        .ok()?;
+    let reply: Value = serde_json::from_str(&reply).ok()?;
+    match reply["review_decision"].as_str()? {
+        "approved" => Some(Review::Approved),
+        "changes_requested" => Some(Review::ChangesRequested),
+        "review_required" => Some(Review::Required),
+        _ => None,
     }
 }
 

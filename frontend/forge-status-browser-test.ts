@@ -42,7 +42,8 @@ const pipeline = (status: string, sha: string) => ({
   sha,
   jobs: { count: 3 },
   failedJobs: {
-    nodes: status === 'FAILED' ? [{ name: 'test', allowFailure: false, webPath: '/btmux-test/group/proj/-/jobs/2' }] : [],
+    nodes:
+      status === 'FAILED' ? [{ name: 'test', allowFailure: false, webPath: '/btmux-test/group/proj/-/jobs/2' }] : [],
   },
   pendingJobs: status === 'RUNNING' ? { count: 1, nodes: [{ name: 'e2e' }] } : { count: 0, nodes: [] },
 });
@@ -69,7 +70,7 @@ const gitlabReply = (status: string) =>
                 targetBranch: 'main',
                 autoMergeEnabled: false,
                 sourceProject: { fullPath: 'btmux-test/group/proj' },
-                headPipeline: pipeline(status, gitlab.head),
+                headPipeline: pipeline(status, 'synthetic-merge-commit'),
               },
             ],
           },
@@ -99,17 +100,26 @@ writeFileSync(
 );
 writeFileSync(
   path.join(gtDir, 'status.json'),
-  JSON.stringify({
-    state: 'failure',
-    total_count: 2,
-    statuses: [
-      { context: 'CI / lint', status: 'success', target_url: '' },
-      { context: 'CI / test', status: 'failure', target_url: '/btmux-test/tool/actions/runs/1/jobs/1' },
-    ],
-  }),
+  JSON.stringify([
+    { state: 'success', total_count: 1, statuses: [{ context: 'CI / lint', status: 'success', target_url: '' }] },
+    {
+      state: 'failure',
+      total_count: 1,
+      statuses: [{ context: 'CI / test', status: 'failure', target_url: '/btmux-test/tool/actions/runs/1/jobs/1' }],
+    },
+  ]),
 );
 
 const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+const health = await fetch(`${url}/api/health`, { headers });
+assert(health.ok);
+const { groups } = (await health.json()) as import('./src/generated/protocol').HealthReport;
+const checks = groups.flatMap((group) => group.checks);
+for (const name of ['GitLab CLI', 'Gitea CLI']) {
+  const check = checks.find((check) => check.name === name);
+  assert.equal(check?.status, 'ok', name);
+  assert.equal(check.value, '0.0.0');
+}
 const stamp = Date.now();
 for (const [name, cwd] of [
   [`gitlab-${stamp}`, gitlab.dir],
@@ -155,7 +165,7 @@ try {
   console.log('PASS failed jobs and required approvals show in the tooltip');
 
   await page.goto(`${url}/s/${encodeURIComponent(`gitea-${stamp}`)}`);
-  const pr = page.locator('.astryx-token', { hasText: '#4' });
+  const pr = page.locator('.astryx-token', { hasText: '#4 · approved' });
   await pr.waitFor({ timeout: 20_000 });
   assert.equal(await pr.getAttribute('data-color'), 'red');
   assert.equal(await pr.getAttribute('aria-description'), 'Open, 1 of 2 checks failed');
@@ -165,11 +175,11 @@ try {
   assert.match(gtLog, /^api --host https:\/\/gitea\.com -X GET --no-input repos\/btmux-test\/tool\/pulls\?/m);
   assert.match(gtLog, new RegExp(`repos/btmux-test/tool/commits/${gitea.head}/status$`, 'm'));
   await page.screenshot({ path: path.join(tmpdir(), 'btmux-forge-status.png') });
-  console.log('PASS a Gitea branch shows its pull request and checks');
+  console.log('PASS a Gitea branch shows its pull request, review, and checks from both pages');
 
   mkdirSync(path.join(configHome, 'btmux'), { recursive: true });
   writeFileSync(path.join(configHome, 'btmux', 'config.toml'), '[gitea]\nenabled = false\n');
-  await pr.waitFor({ state: 'detached', timeout: 15_000 });
+  await page.locator('.astryx-token', { hasText: '#4' }).waitFor({ state: 'detached', timeout: 15_000 });
   console.log('PASS [gitea] enabled = false hides it');
 
   assert.deepEqual(errors, []);
