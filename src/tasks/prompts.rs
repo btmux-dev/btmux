@@ -88,13 +88,24 @@ fn reports_findings(task: &Task, step: &Step) -> bool {
     task.reports_findings(step)
 }
 
-/// The plan is cut to this in prompts, which agents get as an argument.
+/// Bound quoted reports in command-line arguments and pasted prompts.
 const MAX_PLAN: usize = 32 * 1024;
+const MAX_PLAN_FINDINGS: usize = 16 * 1024;
 
-/// The plan as last reported, quoted.
+fn plan_report_block(task: &Task, tag: &str, text: &str, max: usize) -> String {
+    let excerpt = trimmed(text, max);
+    let mut block = format!("<{tag}>\n{excerpt}\n</{tag}>");
+    if text.trim().len() > max {
+        block.push_str(&format!(
+            "\nRead the full {tag} with `btmux task show {}`.",
+            task.id
+        ));
+    }
+    block
+}
+
 fn plan_block(task: &Task) -> Option<String> {
-    let plan = trimmed(task.plan_text()?, MAX_PLAN);
-    Some(format!("<plan>\n{plan}\n</plan>"))
+    Some(plan_report_block(task, "plan", task.plan_text()?, MAX_PLAN))
 }
 
 /// Whether a reviewer, rather than the planner, wrote the plan as it stands.
@@ -385,7 +396,8 @@ fn revise(task: &Task, step: &Step) -> String {
         .find(|s| s.kind == StepKind::PlanReview)
         .and_then(|s| s.report.as_ref())
         .and_then(|r| r.findings.as_deref())
-        .unwrap_or("(none recorded)");
+        .map(|findings| plan_report_block(task, "findings", findings, MAX_PLAN_FINDINGS))
+        .unwrap_or_else(|| "(none recorded)".into());
     format!(
         "The plan reviewer found these problems in your plan for task {}:\n\n\
 {findings}\n\n\
@@ -811,6 +823,17 @@ mod tests {
         assert!(text.contains("1. Tests are missing.") && text.contains("Revise the plan"));
         let text = start(&task, &step);
         assert!(text.contains("you take over") && text.contains("1. Raise the timeout."));
+        let findings = task.steps[1]
+            .report
+            .as_mut()
+            .unwrap()
+            .findings
+            .as_mut()
+            .unwrap();
+        *findings = "é".repeat(crate::pty::MAX_INPUT / 2);
+        let text = follow_up(&task, &step);
+        assert!(text.len() + "\x1b[200~\x1b[201~".len() <= crate::pty::MAX_INPUT);
+        assert!(text.contains("btmux task show 12"));
     }
 
     #[test]
