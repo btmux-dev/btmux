@@ -697,11 +697,12 @@ function rowView(task: Task, row: TaskRow, progress: RowProgress) {
       const real = 'agent' in step ? step : undefined;
       const agent = stepAgent(task, step);
       const state = !real ? 'planned' : real.launched ? null : real.ended_at != null ? 'not started' : 'starting';
+      const label = stepLabel(step);
       return {
-        label: stepLabel(step),
+        label,
         description: [agent && agentLabel(agent, real?.models, real?.launched), state].filter(Boolean).join(' · '),
         status: attention ?? (progress === 'done' ? ('success' as const) : undefined),
-        details: real?.report && <StepReport report={real.report} />,
+        details: real?.report && <StepReport report={real.report} step={label} />,
       };
     }
     case 'checks': {
@@ -724,30 +725,36 @@ function rowView(task: Task, row: TaskRow, progress: RowProgress) {
 }
 
 /** A step's report, its summary's first line until expanded. */
-function StepReport({ report }: { report: Report }) {
+function StepReport({ report, step }: { report: Report; step: string }) {
   const [open, setOpen] = useState(false);
   const { ref, isTruncated } = useTruncation({ maxLines: 1, isExpanded: open });
   const id = useId();
+  const label = open ? 'Show less' : 'Show more';
   return (
     <VStack gap={1} hAlign="start">
       <VStack gap={1} id={id} className="w-full">
-        <Text ref={ref} type="supporting" className={open ? 'whitespace-pre-wrap' : 'block truncate'}>
+        <Text
+          ref={ref}
+          type="supporting"
+          className={open ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'block truncate'}
+        >
           {open ? report.summary : report.summary.split('\n', 1)[0]}
         </Text>
         {open && report.findings && (
-          <Text type="supporting" color="secondary" className="whitespace-pre-wrap">
+          <Text type="supporting" color="secondary" className="whitespace-pre-wrap [overflow-wrap:anywhere]">
             {report.findings}
           </Text>
         )}
       </VStack>
       {(open || isTruncated || !!report.findings || report.summary.includes('\n')) && (
         <Button
-          label={open ? 'Show less' : 'Show more'}
+          label={label}
           variant="ghost"
           size="sm"
           icon={<Icon icon={open ? ChevronUp : ChevronDown} size="xsm" />}
           aria-expanded={open}
           aria-controls={id}
+          aria-label={`${label} for ${step}`}
           onClick={() => setOpen(!open)}
         />
       )}

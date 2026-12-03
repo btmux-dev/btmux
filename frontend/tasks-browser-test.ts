@@ -553,9 +553,13 @@ try {
   const review = detail.locator('[data-task-step="review"]').first();
   await review.getByText('Findings for the implementer.').waitFor();
   assert.equal(await findings.count(), 0, 'findings start collapsed');
-  await review.getByRole('button', { name: 'Show more' }).click();
+  const showMore = review.getByRole('button', { name: 'Show more for Review 1', exact: true });
+  assert.equal(await showMore.getAttribute('aria-expanded'), 'false');
+  await showMore.press('Enter');
   await findings.waitFor();
-  await review.getByRole('button', { name: 'Show less' }).click();
+  const showLess = review.getByRole('button', { name: 'Show less for Review 1', exact: true });
+  assert.equal(await showLess.getAttribute('aria-expanded'), 'true');
+  await showLess.click();
   await findings.waitFor({ state: 'detached' });
   await detail.getByText('Decided and noted it.').waitFor();
   // Every step taken shows how long it took.
@@ -660,6 +664,17 @@ try {
   const phoneDetail = phone.locator('[data-task-detail="1"]');
   assert.equal(await phone.locator('[data-task-row="1"]').count(), 0, 'the list gives way to the task');
   assert((await phoneDetail.boundingBox())!.width > 300, 'the task takes the width');
+  const longSummary = 'a'.repeat(200);
+  await phone.evaluate(async (summary) => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    const [task] = useStore.getState().tasks;
+    const [step, ...rest] = task.steps;
+    useStore.setState({ tasks: [{ ...task, steps: [{ ...step, report: { ...step.report, summary } }, ...rest] }] });
+  }, longSummary);
+  const phoneStep = phoneDetail.locator('[data-task-step="implement"]');
+  await phoneStep.getByRole('button', { name: 'Show more' }).click();
+  const summary = phoneStep.getByText(longSummary, { exact: true });
+  assert(await summary.evaluate((el) => el.scrollWidth <= el.clientWidth), 'the expanded summary fits the pane');
   await phoneDetail.getByRole('button', { name: 'Delete' }).click();
   await phone.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
   await phone.getByRole('heading', { name: 'No tasks yet' }).waitFor();
