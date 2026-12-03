@@ -699,6 +699,7 @@ impl PaneNotifyRequest {
                 64,
             ),
             message: body.and_then(|value| clean_status_field(Some(value.to_string()), 200)),
+            failure: (event == "StopFailure").then(|| truncate_msg(&self.failure(), 200)),
         })
     }
 }
@@ -889,13 +890,18 @@ pub(crate) async fn api_pane_notify(
     StatusCode::NO_CONTENT.into_response()
 }
 
-/// Marks the pane and notifies every client.
+/// Marks the pane and notifies every client, unless a task's agent runs
+/// in it: the task runner notifies for those.
 pub(crate) fn deliver_pane_alert(
     mgr: &mut crate::session::manager::SessionManager,
     pane_id: Uuid,
     event: String,
     alert: PaneAlert,
 ) {
+    if mgr.tasks.runs_agent(pane_id) {
+        tracing::debug!(pane_id = %pane_id, "alert left to the task runner");
+        return;
+    }
     let Some(pane) = mgr.find_pane_mut(pane_id) else {
         return;
     };
@@ -2119,6 +2125,96 @@ mod pane_notification_tests {
     }
 
     #[tokio::test]
+    async fn task_agents_leave_notifications_to_the_runner() {
+        use axum::http::Request;
+        use tower::ServiceExt;
+        let mut manager = crate::tasks::tests::manager();
+        let session = manager.create_session(None).await;
+        let window = &manager.snapshot_by_id(session).unwrap().windows[0];
+        let (agent, window_id) = (window.panes[0].id, window.id);
+        let other = manager.split_pane(agent, "v", None, false).await.unwrap();
+        let id = crate::tasks::create(&manager, crate::tasks::tests::spec()).unwrap();
+        manager.tasks.update(id, |task| {
+            task.phase = crate::tasks::Phase::Running;
+            task.window_id = Some(window_id);
+            let mut step = crate::tasks::Step::new(
+                crate::tasks::StepKind::Implement,
+                None,
+                task.implementer.clone(),
+            );
+            step.pane_id = Some(agent);
+            task.steps.push(step);
+        });
+        let mut events = manager.events().subscribe();
+        let state = Arc::new(tokio::sync::RwLock::new(manager));
+        let app = create_app(state.clone());
+        let hook = async |pane: Uuid, event: &str| {
+            let body = serde_json::json!({"hook_event_name": event, "session_id": "s", "tool_name": "Bash"});
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::post(format!("/api/panes/{pane}/notify"))
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .body(Body::from(body.to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        };
+        let mut notified = || {
+            let mut panes = Vec::new();
+            while let Ok(event) = events.try_recv() {
+                let event: serde_json::Value = serde_json::from_str(&event).unwrap();
+                if event["type"] == "pane_notification" {
+                    panes.push(event["pane_id"].as_str().unwrap().parse::<Uuid>().unwrap());
+                }
+            }
+            panes
+        };
+        let unread = async |pane: Uuid| state.read().await.find_pane(pane).unwrap().unread.clone();
+        let agent_state = async |pane: Uuid| state.read().await.agent_status(pane).unwrap().state;
+
+        for (event, expected) in [
+            ("SessionStart", AgentState::Idle),
+            ("UserPromptSubmit", AgentState::Working),
+            ("PermissionRequest", AgentState::Blocked),
+            ("PostToolUse", AgentState::Working),
+            ("Stop", AgentState::Done),
+        ] {
+            hook(agent, event).await;
+            assert_eq!(agent_state(agent).await, expected, "{event}");
+        }
+        hook(agent, "UserPromptSubmit").await;
+        hook(agent, "StopFailure").await;
+        assert_eq!(notified(), Vec::<Uuid>::new());
+        assert!(unread(agent).await.is_none());
+        assert_eq!(
+            state.read().await.agent_failure(agent).as_deref(),
+            Some("error")
+        );
+
+        // Not the task's agent, though in its window.
+        for event in ["SessionStart", "UserPromptSubmit", "Stop"] {
+            hook(other, event).await;
+        }
+        assert_eq!(notified(), vec![other]);
+        assert!(unread(other).await.is_some());
+
+        // Once the task is over, its panes notify as usual.
+        state
+            .read()
+            .await
+            .tasks
+            .update(id, |task| task.phase = crate::tasks::Phase::Done);
+        for event in ["UserPromptSubmit", "Stop"] {
+            hook(agent, event).await;
+        }
+        assert_eq!(notified(), vec![agent]);
+        assert!(unread(agent).await.is_some());
+    }
+
+    #[tokio::test]
     async fn claude_hooks_pair_turns_by_prompt_id_and_tools_by_input() {
         use axum::http::Request;
         use tower::ServiceExt;
@@ -2483,6 +2579,16 @@ mod pane_notification_tests {
             failed.resolve_title_body("StopFailure").0.as_deref(),
             Some("Failed: error")
         );
+        let failure = |payload: &PaneNotifyRequest| {
+            let event = payload.resolve_event();
+            payload
+                .agent_report(&event, None, Vec::new())
+                .unwrap()
+                .failure
+        };
+        assert_eq!(failure(&failed).as_deref(), Some("error"));
+        assert_eq!(failure(&stop("MAX_STEPS")).as_deref(), Some("max steps"));
+        assert_eq!(failure(&done), None);
 
         let start =
             request(serde_json::json!({ "hookEventName": "PreInvocation", "invocationNum": 0 }));

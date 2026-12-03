@@ -356,9 +356,13 @@ its input with Ctrl+U in the pane, or submit it."
     /// Whether the step's agent waits for the user, and why.
     async fn observe(&mut self, state: &AppState, task: &Task, index: usize) -> Need {
         let pane = task.steps[index].pane_id?;
-        let (exists, status) = {
+        let (exists, status, failure) = {
             let mgr = state.read().await;
-            (mgr.find_pane(pane).is_some(), mgr.agent_status(pane))
+            (
+                mgr.find_pane(pane).is_some(),
+                mgr.agent_status(pane),
+                mgr.agent_failure(pane),
+            )
         };
         let watch = self
             .watches
@@ -410,7 +414,16 @@ its input with Ctrl+U in the pane, or submit it."
             )),
             AgentState::Idle | AgentState::Done => {
                 let since = *watch.settled_since.get_or_insert_with(Instant::now);
-                (watch.seen_working || since.elapsed() > SETTLE_GRACE).then(|| {
+                let settled = watch.seen_working || since.elapsed() > SETTLE_GRACE;
+                if let Some(failure) = failure.filter(|_| settled) {
+                    // Not reminded: the next turn would likely fail too.
+                    let mut text = format!("The agent stopped on an error: {failure}.");
+                    if let Some(message) = message.filter(|m| *m != failure) {
+                        text = format!("{text} {message}");
+                    }
+                    return Some((AttentionReason::AgentError, Some(text), Some(pane)));
+                }
+                settled.then(|| {
                     (
                         AttentionReason::Question,
                         watch.unsent.clone().or(message).or_else(|| {
@@ -861,7 +874,7 @@ async fn attend(state: &AppState, seen: &Task, need: Need) {
                 current.pane_id = pane_id;
             }
             (Some((reason, message, pane_id)), _) => {
-                notify = Some((task.title.clone(), message.clone()));
+                notify = Some((task.title.clone(), reason, message.clone(), pane_id));
                 task.attention = Some(Attention {
                     reason,
                     message,
@@ -871,12 +884,30 @@ async fn attend(state: &AppState, seen: &Task, need: Need) {
             }
         }
     });
-    if let Some((title, message)) = notify {
-        let msg = ServerMessage::Notification {
-            level: NotificationLevel::Attention,
-            title: format!("Task #{id} needs you: {title}"),
-            body: message,
-            os_client: mgr.alert_client(),
+    if let Some((title, reason, body, pane_id)) = notify {
+        let level = match reason {
+            AttentionReason::AgentError => NotificationLevel::Error,
+            _ => NotificationLevel::Attention,
+        };
+        let title = format!("Task #{id} needs you: {title}");
+        let os_client = mgr.alert_client();
+        // A pane's notification goes to it on click, and no toast shows
+        // while it's in view.
+        let msg = match pane_id.filter(|pane| mgr.find_pane(*pane).is_some()) {
+            Some(pane_id) => ServerMessage::PaneNotification {
+                pane_id,
+                event: "TaskAttention".into(),
+                level,
+                title: Some(title),
+                body,
+                os_client,
+            },
+            None => ServerMessage::Notification {
+                level,
+                title,
+                body,
+                os_client,
+            },
         };
         let _ = mgr.events().send(serde_json::to_string(&msg).unwrap());
     }
@@ -1986,6 +2017,104 @@ mod tests {
                 .unwrap()
                 .by_user
         );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn errored_stops_need_the_user_without_a_reminder() {
+        use crate::session::agent::{AgentEvent, AgentReport};
+        let (mut runner, state, task, pane) = stalled().await;
+        assert_eq!(task.questions(&task.steps[0]), Questions::Decide);
+        let report = |event, failure: Option<&str>| AgentReport {
+            event,
+            session_id: Some("s".into()),
+            turn_id: None,
+            tool: None,
+            process: None,
+            ancestors: Vec::new(),
+            agent: Some("claude".into()),
+            source: Some("hook".into()),
+            message: Some("API Error: 529 Overloaded".into()),
+            failure: failure.map(str::to_owned),
+        };
+        {
+            let mut mgr = state.write().await;
+            let now = Instant::now();
+            mgr.apply_agent_report(pane, report(AgentEvent::TurnStart, None), now);
+            let failed = report(AgentEvent::TurnFinished, Some("overloaded"));
+            mgr.apply_agent_report(pane, failed, now);
+        }
+        let mut events = state.read().await.events().subscribe();
+        runner.step(&state, &task).await.unwrap();
+        let seen = get(&state, task.id).await;
+        let attention = seen.attention.unwrap();
+        assert_eq!(attention.reason, AttentionReason::AgentError);
+        assert_eq!(attention.pane_id, Some(pane));
+        let message = attention.message.unwrap();
+        assert!(message.contains("overloaded"), "{message}");
+        assert!(message.contains("529"), "{message}");
+        assert!(!seen.steps[0].reminded);
+        assert!(!screen(&state, pane).await.contains("is waiting for you"));
+        let notification = std::iter::from_fn(|| events.try_recv().ok())
+            .map(|event| serde_json::from_str::<serde_json::Value>(&event).unwrap())
+            .find(|event| event["type"] != "tasks")
+            .unwrap();
+        assert_eq!(notification["type"], "pane_notification");
+        assert_eq!(notification["pane_id"], pane.to_string());
+        assert_eq!(notification["level"], "error");
+        assert_eq!(
+            notification["title"],
+            format!("Task #{} needs you: Fix it", task.id)
+        );
+
+        // Working again: the error is past.
+        state.write().await.apply_agent_report(
+            pane,
+            report(AgentEvent::TurnStart, None),
+            Instant::now(),
+        );
+        assert_eq!(state.read().await.agent_failure(pane), None);
+        runner.step(&state, &task).await.unwrap();
+        assert!(get(&state, task.id).await.attention.is_none());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn attention_notifies_about_its_pane() {
+        let (_, state, task, pane) = stalled().await;
+        let mut events = state.read().await.events().subscribe();
+        let mut next = || {
+            std::iter::from_fn(|| events.try_recv().ok())
+                .map(|event| serde_json::from_str::<serde_json::Value>(&event).unwrap())
+                .find(|event| event["type"] != "tasks")
+                .unwrap()
+        };
+        let asks = (
+            AttentionReason::Question,
+            Some("Which one?".into()),
+            Some(pane),
+        );
+        attend(&state, &task, Some(asks)).await;
+        let event = next();
+        assert_eq!(event["type"], "pane_notification");
+        assert_eq!(event["pane_id"], pane.to_string());
+        assert_eq!(event["level"], "attention");
+        assert_eq!(event["body"], "Which one?");
+        assert!(event["title"]
+            .as_str()
+            .unwrap()
+            .contains("needs you: Fix it"));
+
+        let checks = (
+            AttentionReason::ChecksFailed,
+            Some("CI failed".into()),
+            None,
+        );
+        attend(&state, &task, Some(checks)).await;
+        let event = next();
+        assert_eq!(event["type"], "notification");
+        assert_eq!(event["level"], "attention");
+        assert_eq!(event["body"], "CI failed");
     }
 
     #[cfg(unix)]

@@ -318,7 +318,7 @@ function TaskDetail({ task, now, act, isBusy, confirm, onGoToPane, paneExists }:
           onClick={() => pane && onGoToPane(pane)}
         />
       )}
-      {attention?.reason === 'question' && current?.launched && (
+      {(attention?.reason === 'question' || attention?.reason === 'agent_error') && current?.launched && (
         <Button
           label="Remind to report"
           size="sm"
@@ -476,7 +476,9 @@ function TaskDetail({ task, now, act, isBusy, confirm, onGoToPane, paneExists }:
         )}
         {attention && (
           <Banner
-            status={['error', 'checks_failed', 'conflicts'].includes(attention.reason) ? 'error' : 'warning'}
+            status={
+              ['error', 'agent_error', 'checks_failed', 'conflicts'].includes(attention.reason) ? 'error' : 'warning'
+            }
             title={attentionTitle(task)}
             description={attention.message ?? undefined}
           />
@@ -524,6 +526,8 @@ function attentionTitle(task: Task): string {
   switch (task.attention?.reason) {
     case 'question':
       return `The agent may be asking you something${where}`;
+    case 'agent_error':
+      return `The agent stopped on an error${where}`;
     case 'blocked':
       return `The agent is waiting for a decision${where}`;
     case 'agent_exited':
