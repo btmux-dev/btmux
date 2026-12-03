@@ -211,7 +211,8 @@ and only when the task needs you. A notification about an agent marks its pane
 like the agent's own would, opens the pane when clicked, and shows no toast
 while you're looking at that pane. Agents kept for later steps, an
 implementer waiting for its pull request, and shells and agents you start
-yourself in the task's window notify as usual. That happens when:
+yourself in the task's window notify as usual. So does an agent when the
+task is paused until you retry. The task needs you in these cases:
 
 | Reason                | What happened                                                     |
 | --------------------- | ----------------------------------------------------------------- |

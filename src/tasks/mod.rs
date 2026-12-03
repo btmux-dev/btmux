@@ -868,14 +868,13 @@ impl Tasks {
         })
     }
 
-    /// Whether `pane_id` runs the agent of a task's current step, which
-    /// the runner watches and notifies for. Agents kept for later steps, or
-    /// while the pull request waits, notify on their own.
-    pub fn runs_agent(&self, pane_id: Uuid) -> bool {
+    /// Whether the runner handles alerts from this pane.
+    pub fn handles_agent_alerts(&self, pane_id: Uuid) -> bool {
         let inner = self.inner.lock().unwrap();
         inner.saved.tasks.iter().any(|task| {
             task.current_step()
                 .is_some_and(|step| step.pane_id == Some(pane_id))
+                && task.attention.as_ref().is_none_or(|a| !a.reason.holds())
         })
     }
 

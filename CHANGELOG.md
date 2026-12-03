@@ -27,9 +27,11 @@ actions, saved state, and API types can change in any release.
 
 - A task's agent no longer notifies on its own while it works on a step, so a
   question or permission prompt notifies once, and routine turn ends not at
-  all. The task's notification about an agent marks and opens its pane. An agent that stops on an
-  error, such as a rate limit, is shown as an agent error, at error level,
-  rather than reminded to report. ([#239](https://github.com/btmux-dev/btmux/pull/239))
+  all. The task's notification about an agent marks and opens its pane. An
+  agent that stops on an error, such as a rate limit, is shown as an agent
+  error, at error level, rather than reminded to report.
+  ([#239](https://github.com/btmux-dev/btmux/pull/239),
+  [#241](https://github.com/btmux-dev/btmux/pull/241))
 - Settings put optional help in info tips beside field labels and add tips
   for options such as window sorting and wallpaper effects. Shader parameters,
   plan limits, passkeys, and the sandbox mount also have info tips.
