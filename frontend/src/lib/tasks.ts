@@ -194,6 +194,7 @@ export function taskIsActive(task: Task): boolean {
 
 export const ATTENTION_LABELS: Record<AttentionReason, string> = {
   question: 'Waiting for an answer',
+  agent_error: 'Agent error',
   blocked: 'Waiting for a decision',
   agent_exited: 'Agent stopped',
   pane_closed: 'Pane closed',

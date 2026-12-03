@@ -1016,7 +1016,7 @@ restarted: boolean,
 reminded: boolean, };
 
 // prettier-ignore
-export type AttentionReason = "question" | "blocked" | "agent_exited" | "pane_closed" | "error" | "checks_failed" | "conflicts" | "github_unreachable" | "pr_closed";
+export type AttentionReason = "question" | "agent_error" | "blocked" | "agent_exited" | "pane_closed" | "error" | "checks_failed" | "conflicts" | "github_unreachable" | "pr_closed";
 
 // prettier-ignore
 export type Attention = { reason: AttentionReason, message: string | null,

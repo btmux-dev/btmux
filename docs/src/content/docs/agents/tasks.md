@@ -139,7 +139,10 @@ it to settle, and otherwise decide themselves and say so in their report. Review
 implementer's summary.
 
 An agent told not to ask that stops without reporting is reminded once to
-decide and report. If it stops again, the task waits for you. It also waits,
+decide and report. If it stops again, the task waits for you. An agent that
+stops on an error, such as a rate limit, isn't reminded, as it would likely
+fail again. Claude Code and Antigravity CLI report such errors; Codex's hooks
+don't, so a Codex error looks like any other stop. The task also waits,
 without a reminder, if anyone typed in the agent's pane during the step, since
 the reminder would submit an unsent draft, or if btmux restarted or was
 upgraded during it. Permission prompts and other dialogs always come to you.
@@ -153,11 +156,17 @@ first report counts, and none once you mark the step done.
 ## When a task needs you
 
 A task that waits for you moves to **Needs you** and sends a notification,
-and the Tasks tab shows how many tasks are waiting. That happens when:
+and the Tasks tab shows how many tasks are waiting. The task sends its
+agents' notifications: their own, such as for a finished turn or a permission
+prompt, are left out while the task runs, so you hear once, and only when the
+task needs you. A notification about an agent opens its pane when clicked,
+and shows no toast while you're looking at that pane. Shells and agents you
+start yourself in the task's window notify as usual. That happens when:
 
 | Reason                | What happened                                                     |
 | --------------------- | ----------------------------------------------------------------- |
 | Waiting for an answer | The agent stopped without reporting; it's likely asking something |
+| Agent error           | The agent stopped on an error, such as a rate limit or an overloaded API; the message says which |
 | Waiting for a decision | The agent asked for a permission or a choice                     |
 | Agent stopped         | The agent exited, or never started                                |
 | Pane closed           | The step's pane was closed                                        |
@@ -185,7 +194,7 @@ Other actions:
 
 | Action             | Does                                                                      |
 | ------------------ | ------------------------------------------------------------------------- |
-| Remind to report   | Asks the agent to report if it's done                                     |
+| Remind to report   | Asks the agent to report if it's done, as after an error has passed       |
 | Mark step done     | Ends the step without the agent's report                                  |
 | Restart step       | Closes the step's pane and starts a new agent for it; a fix, the implementer's own review, a plan revision, or the planner's implementation is sent to it again |
 | Retry              | Tries again after an error, or after you reopen a closed pull request     |

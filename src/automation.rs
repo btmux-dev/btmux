@@ -794,6 +794,7 @@ mod tests {
             agent: None,
             source: Some("hook".into()),
             message: None,
+            failure: None,
         };
         let mut mgr = state.write().await;
         mgr.apply_agent_report(pane_id, report, std::time::Instant::now());

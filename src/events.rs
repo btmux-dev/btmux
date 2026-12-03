@@ -167,7 +167,7 @@ pub enum EventKind {
         previous: AgentState,
         status: AgentStatus,
     },
-    /// An agent hook or `btmux` alert for a pane.
+    /// An agent hook or `btmux` alert for a pane, or a task needing the user there.
     PaneNotification {
         #[serde(flatten)]
         at: PaneRef,
@@ -176,7 +176,7 @@ pub enum EventKind {
         title: Option<String>,
         body: Option<String>,
     },
-    /// `btmux send-notification` or `POST /api/notify`.
+    /// `btmux send-notification`, `POST /api/notify`, or a task needing the user.
     Notification {
         level: NotificationLevel,
         title: String,

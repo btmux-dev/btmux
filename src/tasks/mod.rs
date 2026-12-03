@@ -335,7 +335,7 @@ pub struct Step {
 }
 
 impl Step {
-    fn new(kind: StepKind, stage: Option<usize>, agent: AgentSpec) -> Self {
+    pub(crate) fn new(kind: StepKind, stage: Option<usize>, agent: AgentSpec) -> Self {
         Self {
             kind,
             stage,
@@ -359,6 +359,8 @@ impl Step {
 pub enum AttentionReason {
     /// The agent stopped without reporting, so it is likely asking something.
     Question,
+    /// The agent's turn ended on an error, such as a rate limit.
+    AgentError,
     /// The agent is waiting on a permission prompt or another dialog.
     Blocked,
     /// The agent isn't running in its pane anymore.
@@ -744,6 +746,17 @@ impl Tasks {
             let step = task.current_step()?;
             (step.pane_id == Some(pane_id)).then(|| (task.clone(), task.steps.len() - 1))
         })
+    }
+
+    /// Whether `pane_id` runs an agent of an unfinished task, whose
+    /// notifications are the runner's to send.
+    pub fn runs_agent(&self, pane_id: Uuid) -> bool {
+        let inner = self.inner.lock().unwrap();
+        inner
+            .saved
+            .tasks
+            .iter()
+            .any(|task| !task.phase.finished() && task.agent_panes().contains(&pane_id))
     }
 
     /// Wakes the runner.
@@ -1282,7 +1295,7 @@ your latest prompt asks, report with --step {current}"
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn agent() -> AgentSpec {
@@ -1293,7 +1306,7 @@ mod tests {
         }
     }
 
-    pub(super) fn manager() -> crate::session::manager::SessionManager {
+    pub(crate) fn manager() -> crate::session::manager::SessionManager {
         let (exit_tx, _) = tokio::sync::mpsc::unbounded_channel();
         let (meta_tx, _) = tokio::sync::mpsc::unbounded_channel();
         crate::session::manager::SessionManager::new(
@@ -1306,7 +1319,7 @@ mod tests {
         )
     }
 
-    pub(super) fn spec() -> TaskSpec {
+    pub(crate) fn spec() -> TaskSpec {
         TaskSpec {
             title: " Fix it ".into(),
             body: "Details".into(),

@@ -19,6 +19,11 @@ actions, saved state, and API types can change in any release.
 
 ### Changed
 
+- A task's agents no longer notify on their own while it runs, so a question
+  or permission prompt notifies once, and routine turn ends not at all. The
+  task's notification about an agent opens its pane. An agent that stops on an
+  error, such as a rate limit, is shown as an agent error, at error level,
+  rather than reminded to report.
 - Settings put optional help in info tips beside field labels and add tips
   for options such as window sorting and wallpaper effects. Shader parameters,
   plan limits, passkeys, and the sandbox mount also have info tips.

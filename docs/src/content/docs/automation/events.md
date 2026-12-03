@@ -56,8 +56,8 @@ then `window_id`, `window`, and `window_index`, then `pane_id`.
 | `pane_cwd_changed`     | A pane's working directory changed                | `cwd`                       |
 | `pane_closed`          | A pane was closed                                 |                             |
 | `agent_status_changed` | An agent changed [state](../agents/index.md#states), or another agent took over | `previous`, `status` |
-| `pane_notification`    | An agent hook or alert notified about a pane      | `event`, `level`, `title`, `body` |
-| `notification`         | [`btmux send-notification`](notifications.md)     | `level`, `title`, `body`    |
+| `pane_notification`    | An agent hook or alert notified about a pane, or a [task](../agents/tasks.md) needs you there (`event` `TaskAttention`) | `event`, `level`, `title`, `body` |
+| `notification`         | [`btmux send-notification`](notifications.md), or a task needs you elsewhere, as for failed checks | `level`, `title`, `body`    |
 | `widget_opened`, `widget_closed` | A [widget](widgets.md) opened or closed over a pane, or over its popup | `widget_id`, `kind`, `popup_id` |
 | `popup_opened`, `popup_closed`   | A [popup](popups.md) opened or closed over a pane   | `popup_id`, `title` |
 | `config_changed`       | The config was reloaded or changed for the session | `error`                    |
