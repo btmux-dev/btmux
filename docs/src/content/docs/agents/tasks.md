@@ -46,17 +46,16 @@ You can also create one from a shell or an agent; see
 
 ## Changing review stages
 
-A task's review stages can change until it's merged or canceled, without
-losing its work. Choose **Add review** in its details to add a stage after
-the others, with the same fields as in the form. A stage that hasn't started
-shows a remove button in the task's steps; stages that have started, or are
-underway, stay as they are.
+A task's review stages can change while the task is unfinished. Choose **Add
+review** in its details to add a stage after the others, with the same fields
+as in the new task form. A pending stage shows a remove button in the task's
+steps.
 
-A task ready to merge goes back to review: btmux turns off any auto-merge its
-merge turned on and, if it marked the pull request ready, makes it a draft
-again, so it isn't merged mid-review. After the new last stage, the pull
-request is marked ready again. A stage added while the implementer fixes
-checks or resolves conflicts runs once that's done.
+A task ready to merge goes back to review. btmux turns off auto-merge it
+enabled or takes the pull request out of the merge queue it added it to. If
+btmux marked the pull request ready, it converts it to a draft until the
+added reviews finish. A stage added while the implementer fixes checks or
+resolves conflicts runs once that's done.
 
 ## How a task runs
 
@@ -274,16 +273,16 @@ agent works again.
 Actions are `cancel`, `retry`, `restart-step`, `mark-done`, `nudge` (remind to
 report), `fix-checks`, `resolve-conflicts`, `merge`, `clean-up`, and `delete`. Over REST the body is
 `{"type": "cancel"}`, with underscores (`restart_step`); `mark_done` takes a
-`summary`, and `clean_up` needs `keep_branch`.
+`summary`. For `clean_up`, REST takes `keep_branch`. The CLI and MCP keep
+the branch by default. `--delete-branch` or `delete_branch` deletes the
+local branch and also deletes the remote branch after a merge.
 
 `btmux task add-review ID AGENT…` adds a stage per argument, in `--review`'s
 syntax, and `btmux task remove-review ID STAGE` removes a stage by its number,
 from 1. Over REST and MCP, `add_stages` takes `stages` as in a new task, and
 `remove_stage` takes the stage's index from 0 (`index`, or the tool's
-`stage_index`), as steps' `stage` gives it. The command and the MCP tool
-keep the branch unless told to delete it (`--delete-branch`,
-`delete_branch`). Deletion removes the local branch and, if the pull request
-was merged, the remote branch.
+`stage_index`), as steps' `stage` gives it. Pass the stage list as
+`expected_stages` to reject the removal if the list changed after you read it.
 
 ### Tasks can't create tasks
 

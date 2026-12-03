@@ -18,8 +18,10 @@ actions, saved state, and API types can change in any release.
   ([#236](https://github.com/btmux-dev/btmux/pull/236))
 - Review stages can be added to an unfinished task with **Add review**, and
   removed before they start, without recreating it. A task ready to merge
-  goes back to review, its pull request a draft again until the new stage is
-  done. Also `btmux task add-review` and `remove-review`.
+  goes back to review. If btmux marked the pull request ready, it converts it
+  to a draft until the added reviews finish. Also `btmux task add-review`
+  and `remove-review`.
+  ([#240](https://github.com/btmux-dev/btmux/pull/240))
 
 ### Changed
 
