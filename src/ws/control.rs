@@ -295,7 +295,7 @@ async fn handle_command(
     }
 
     if let ClientMessage::CreateTask { task } = cmd {
-        return crate::tasks::control::create(state, caller, task)
+        return crate::tasks::control::create(state, caller, *task)
             .await
             .map(|_| ())
             .map_err(|error| error.message());
@@ -1215,7 +1215,7 @@ pub(crate) enum ClientMessage {
     },
     /// Queue a task for agents to carry out.
     CreateTask {
-        task: crate::tasks::TaskSpec,
+        task: Box<crate::tasks::TaskSpec>,
     },
     TaskAction {
         #[cfg_attr(test, ts(type = "number"))]

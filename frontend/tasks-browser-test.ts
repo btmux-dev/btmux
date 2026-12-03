@@ -579,6 +579,57 @@ try {
   assert.equal(settled.status, 0, settled.stderr);
   assert.equal(JSON.parse(settled.stdout).task.phase, 'canceled');
 
+  // Planning first: the plan is reviewed, revised by the planner, and implemented in its session.
+  const claudeCalls = () => readdirSync(agents).filter((file) => /^claude-.*\.args$/.test(file)).length;
+  const claudeBefore = claudeCalls();
+  await page.getByRole('button', { name: 'New task' }).first().click();
+  await form.getByRole('textbox', { name: 'Title' }).fill('Plan hello');
+  await form.getByRole('textbox', { name: 'Repository' }).fill(repo);
+  assert.equal(await form.getByRole('combobox', { name: 'Planner agent' }).count(), 0, 'no planning by default');
+  await form.getByRole('switch', { name: 'Plan first' }).click();
+  await form.getByRole('switch', { name: 'Review the plan' }).click();
+  await form.getByRole('combobox', { name: 'Revises' }).click();
+  await page.getByRole('option', { name: 'Planner revises' }).click();
+  await form.getByRole('combobox', { name: 'Implementer agent' }).click();
+  await page.getByRole('option', { name: 'Planner', exact: true }).click();
+  // The planner's session implements, with its model and effort.
+  assert(await form.getByRole('combobox', { name: 'Model' }).nth(2).isDisabled(), "the implementer's model is the planner's");
+  const removeStage = form.getByRole('button', { name: /^Remove stage/ });
+  while ((await removeStage.count()) > 0) await removeStage.first().click();
+  await form.getByRole('button', { name: 'Create task' }).click();
+  await form.waitFor({ state: 'hidden' });
+  await page.locator('[data-task-row="3"]').click();
+  const planned = page.locator('[data-task-detail="3"]');
+  await waitForAsync(page, async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    return useStore.getState().tasks.find((t: { id: number }) => t.id === 3)?.phase === 'ready';
+  }, undefined, 90_000);
+  const plannedTask = (await tasks(page)).find((t) => t.id === 3) as Task & { steps: { kind: string }[] };
+  assert.deepEqual(
+    plannedTask.steps.map((step) => step.kind),
+    ['plan', 'plan_review', 'revise', 'implement'],
+  );
+  // Steps are grouped by stage, with the revised plan.
+  for (const text of ['Planning', 'Implementation', 'Review plan', 'Revise plan', '1. Greet the world, not nobody.']) {
+    await planned.getByText(text, { exact: true }).waitFor();
+  }
+  await planned.getByText('1. Add hello.txt greeting the world.', { exact: true }).waitFor();
+  const plannerPanes = readFileSync(path.join(agents, 'planner-panes'), 'utf8').trim().split('\n');
+  assert.equal(plannerPanes.length, 3);
+  assert.equal(new Set(plannerPanes).size, 1, 'the planner revises and implements in its own pane');
+  assert.equal(claudeCalls() - claudeBefore, 1, 'one claude session plans and implements');
+  const planReviewer = readFileSync(path.join(agents, 'plan-reviewer-pane'), 'utf8').trim();
+  const panes = await page.evaluate(async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    return useStore
+      .getState()
+      .allSessions.flatMap((s: any) => s.windows.flatMap((w: any) => w.panes.map((p: any) => p.id)));
+  });
+  assert(!panes.includes(planReviewer), "the plan reviewer's pane closed");
+  assert(panes.includes(plannerPanes[0]), "the planner's pane stays, as it implemented");
+  // Planning commits nothing.
+  assert.deepEqual(git('log', '--format=%s', 'main..3-planned').split('\n'), ['Add planned.txt']);
+
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

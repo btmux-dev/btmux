@@ -12,22 +12,31 @@ import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Stepper, Step as StepperStep } from '@astryxdesign/core/Stepper';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
-import { ArrowLeft, ListTodo, Plus } from 'lucide-react';
+import { ArrowLeft, Code, GitPullRequest, Lightbulb, ListTodo, Plus, SearchCheck, type LucideIcon } from 'lucide-react';
+import clsx from 'clsx';
 import { NARROW_QUERY } from '../../lib/touch';
+import { getAnimations } from '../../state/configDefaults';
 import type { Step, Task, TaskAction } from '../../generated/protocol';
 import type { ClientMessage } from '../../protocol/messages';
 import { useStore } from '../../state/store';
 import { formatSince } from '../../lib/agentGroups';
 import {
+  STAGE_COLORS,
+  STAGE_LABELS,
   TASK_GROUP_LABELS,
   activeStep,
   agentLabel,
   focusPane,
+  followsUp,
   groupTasks,
-  plannedSteps,
+  stepAgent,
   stepLabel,
+  stepRows,
+  stepStage,
+  taskIsActive,
   taskStatus,
   type TaskGroup,
+  type TaskStage,
 } from '../../lib/tasks';
 import { NewTaskDialog } from './NewTaskDialog';
 import { MirrorPane } from '../MirrorPane';
@@ -46,13 +55,28 @@ const GROUP_DOT: Record<TaskGroup, 'warning' | 'accent' | 'success' | 'neutral'>
   finished: 'neutral',
 };
 
-// Steps sent to the implementer's session, and what it is sent.
-const FOLLOW_UPS: Partial<Record<Step['kind'], string>> = {
-  self_review: 'review request',
-  fix: 'findings',
-  fix_checks: 'failed checks',
-  resolve_conflicts: 'request to resolve conflicts',
+// What a step that follows up in a running session sends, and to whom.
+const FOLLOW_UPS: Partial<Record<Step['kind'], [string, string]>> = {
+  revise: ["plan review's findings", 'planner'],
+  implement: ['request to implement the plan', 'planner'],
+  self_review: ['review request', 'implementer'],
+  fix: ['findings', 'implementer'],
+  fix_checks: ['failed checks', 'implementer'],
+  resolve_conflicts: ['request to resolve conflicts', 'implementer'],
 };
+
+const STAGE_ICONS: Record<TaskStage, LucideIcon> = {
+  plan: Lightbulb,
+  implement: Code,
+  review: SearchCheck,
+  merge: GitPullRequest,
+};
+
+/** Set on what moves while agents work, unless animations are off. */
+function useAnimate(task: Task) {
+  const animations = useStore((s) => getAnimations(s.config));
+  return (animations && taskIsActive(task)) || undefined;
+}
 
 interface Confirm {
   title: string;
@@ -124,35 +148,12 @@ export function TasksView({ request, onGoToPane }: Props) {
           }
         >
           {members.map((task) => (
-            <ListItem
+            <TaskRow
               key={task.id}
-              data-task-row={task.id}
+              task={task}
+              now={now}
               isSelected={task === selected}
-              align="start"
-              label={
-                <Text maxLines={1}>
-                  <Text type="inherit" color="secondary" hasTabularNumbers>
-                    #{task.id}
-                  </Text>{' '}
-                  {task.title}
-                </Text>
-              }
-              description={
-                <VStack gap={0.5}>
-                  <Text type="supporting" maxLines={2}>
-                    {taskStatus(task)}
-                  </Text>
-                  <Text type="supporting" color="secondary" maxLines={1} className="btm-mono">
-                    {task.branch ?? task.repo}
-                  </Text>
-                </VStack>
-              }
-              endContent={
-                <Text type="supporting" color="secondary" hasTabularNumbers>
-                  {formatSince(task.attention?.since ?? task.created_at, now)}
-                </Text>
-              }
-              onClick={() => setSelectedId(task.id)}
+              onSelect={() => setSelectedId(task.id)}
             />
           ))}
         </List>
@@ -221,6 +222,72 @@ export function TasksView({ request, onGoToPane }: Props) {
   );
 }
 
+/** The stage of what the task is doing, while it's doing something. */
+function currentStage(task: Task): TaskStage | null {
+  if (task.phase === 'running') {
+    const step = task.steps[task.steps.length - 1];
+    return step ? stepStage(step.kind) : null;
+  }
+  return task.phase === 'ready' || task.phase === 'merged' ? 'merge' : null;
+}
+
+function TaskRow({
+  task,
+  now,
+  isSelected,
+  onSelect,
+}: {
+  task: Task;
+  now: number;
+  isSelected: boolean;
+  onSelect: () => void;
+}) {
+  const animate = useAnimate(task);
+  const stage = currentStage(task);
+  return (
+    <ListItem
+      data-task-row={task.id}
+      isSelected={isSelected}
+      align="start"
+      label={
+        <Text maxLines={1}>
+          <Text type="inherit" color="secondary" hasTabularNumbers>
+            #{task.id}
+          </Text>{' '}
+          {task.title}
+        </Text>
+      }
+      description={
+        <VStack gap={0.5}>
+          <HStack gap={1.5} vAlign="center">
+            {stage && !task.attention && (
+              <Icon
+                icon={STAGE_ICONS[stage]}
+                size="xsm"
+                color={STAGE_COLORS[stage]}
+                label={STAGE_LABELS[stage]}
+                className={clsx('shrink-0', animate && 'btm-task-breathe')}
+              />
+            )}
+            <Text type="supporting" maxLines={2} className={clsx(animate && 'btm-task-shimmer')}>
+              {taskStatus(task)}
+            </Text>
+          </HStack>
+          <Text type="supporting" color="secondary" maxLines={1} className="btm-mono">
+            {task.branch ?? task.repo}
+          </Text>
+        </VStack>
+      }
+      endContent={
+        <Text type="supporting" color="secondary" hasTabularNumbers>
+          {formatSince(task.attention?.since ?? task.created_at, now)}
+        </Text>
+      }
+      onClick={onSelect}
+    />
+  );
+}
+
 interface DetailProps {
   task: Task;
   now: number;
@@ -232,6 +299,7 @@ interface DetailProps {
 }
 
 function TaskDetail({ task, now, act, isBusy, confirm, onGoToPane, paneExists }: DetailProps) {
+  const animate = useAnimate(task);
   const finished = task.phase === 'done' || task.phase === 'canceled';
   const current = task.phase === 'running' ? task.steps[task.steps.length - 1] : undefined;
   const pane = focusPane(task);
@@ -275,10 +343,12 @@ function TaskDetail({ task, now, act, isBusy, confirm, onGoToPane, paneExists }:
           onClick={() =>
             confirm({
               title: `Restart ${stepLabel(current)}?`,
-              description:
-                current.kind in FOLLOW_UPS
-                  ? `Sends the ${FOLLOW_UPS[current.kind]} to the implementer again, or starts a new implementer if it stopped or its pane was closed.`
-                  : 'Closes the step’s pane, stopping its agent, and starts a new agent for the step. Changes it committed stay.',
+              description: (() => {
+                const followUp = followsUp(task, current.kind) && FOLLOW_UPS[current.kind];
+                return followUp
+                  ? `Sends the ${followUp[0]} to the ${followUp[1]} again, or starts a new ${followUp[1]} if it stopped or its pane was closed.`
+                  : 'Closes the step’s pane, stopping its agent, and starts a new agent for the step. Changes it committed stay.';
+              })(),
               actionLabel: 'Restart step',
               action: { type: 'restart_step' },
             })
@@ -390,7 +460,10 @@ function TaskDetail({ task, now, act, isBusy, confirm, onGoToPane, paneExists }:
             #{task.id} {task.title}
           </Text>
           <Text type="supporting" color="secondary">
-            {taskStatus(task)} · created {formatSince(task.created_at, now)} ago
+            <Text type="inherit" className={clsx(animate && 'btm-task-shimmer')}>
+              {taskStatus(task)}
+            </Text>{' '}
+            · created {formatSince(task.created_at, now)} ago
           </Text>
         </VStack>
         {task.body && (
@@ -407,7 +480,7 @@ function TaskDetail({ task, now, act, isBusy, confirm, onGoToPane, paneExists }:
         )}
         {actions}
         <TaskFacts task={task} />
-        <TaskSteps task={task} now={now} />
+        <TaskSteps task={task} now={now} animate={animate} />
       </VStack>
       {preview && (
         <VStack className="min-w-0 xl:sticky xl:top-0 xl:flex-1">
@@ -522,17 +595,17 @@ function TaskFacts({ task }: { task: Task }) {
   );
 }
 
-function TaskSteps({ task, now }: { task: Task; now: number }) {
-  // Steps taken, then those still planned (a fix only if its review finds something).
-  const planned = plannedSteps(task);
-  const taken = task.steps;
-  const rest = planned.filter(
-    (p) =>
-      !taken.some((s) => s.kind === p.kind && s.stage === p.stage) &&
-      !(p.kind === 'fix' && taken.some((s) => s.kind === 'review' && s.stage === p.stage && s.ended_at != null)),
-  );
-  const rows: (Step | Pick<Step, 'kind' | 'stage'>)[] = [...taken, ...rest];
+function TaskSteps({ task, now, animate }: { task: Task; now: number; animate: true | undefined }) {
+  // Steps taken, then those still planned, in runs by stage.
+  const rows = stepRows(task);
   const active = activeStep(task, rows.length);
+  const groups: { stage: TaskStage; start: number; steps: typeof rows }[] = [];
+  rows.forEach((step, index) => {
+    const stage = stepStage(step.kind);
+    const last = groups[groups.length - 1];
+    if (last?.stage === stage) last.steps.push(step);
+    else groups.push({ stage, start: index, steps: [step] });
+  });
   const status = (step: Step | Pick<Step, 'kind' | 'stage'>, index: number) => {
     if (index === active && task.attention) return 'warning' as const;
     if ('ended_at' in step && step.ended_at != null) return 'success' as const;
@@ -544,43 +617,71 @@ function TaskSteps({ task, now }: { task: Task; now: number }) {
         <Text type="label">Steps</Text>
         <InfoTip
           label="About steps"
-          content="Steps still to come are dimmed. A fix runs only when its review finds something for the implementer. When the pull request's checks fail, the implementer fixes them, up to [tasks] fix-checks times. When it conflicts with its base, the implementer merges the base in."
+          content="Steps are grouped by stage, each in its color, and those still to come are dimmed. A fix runs only when its review finds something for the implementer, and a plan revision only when the plan review finds something for the planner. When the pull request's checks fail, the implementer fixes them, up to [tasks] fix-checks times. When it conflicts with its base, the implementer merges the base in."
         />
       </HStack>
-      <Stepper activeStep={active} orientation="vertical" density="compact" label={`Task #${task.id} steps`}>
-        {rows.map((step, index) => {
-          const real = 'agent' in step ? step : undefined;
-          const agent =
-            real?.agent ?? (step.kind === 'review' ? task.stages[step.stage ?? 0]?.reviewer : task.implementer);
-          const time = real?.launched
-            ? formatSince(real.started_at, real.ended_at ?? now)
-            : real
-              ? 'starting'
-              : 'planned';
+      <VStack gap={2}>
+        {groups.map(({ stage, start, steps }) => {
+          // Where this run stands: done, underway at a step, or not reached.
+          const local = active < 0 ? -1 : Math.min(Math.max(active - start, -1), steps.length);
+          const underway = local >= 0 && local < steps.length;
           return (
-            <StepperStep
-              key={`${step.kind}-${step.stage}-${index}`}
-              step={index}
-              label={stepLabel(step)}
-              description={agent ? `${agentLabel(agent)} · ${time}` : time}
-              status={status(step, index)}
+            <VStack
+              key={`${stage}-${start}`}
+              gap={1}
+              data-task-stage={stage}
+              data-task-animate={underway ? animate : undefined}
+              className="btm-task-stage"
             >
-              {real?.report && (
-                <VStack gap={1}>
-                  <Text type="supporting" className="whitespace-pre-wrap">
-                    {real.report.summary}
-                  </Text>
-                  {real.report.findings && (
-                    <Text type="supporting" color="secondary" className="whitespace-pre-wrap">
-                      {real.report.findings}
-                    </Text>
-                  )}
-                </VStack>
-              )}
-            </StepperStep>
+              <HStack gap={1.5} vAlign="center">
+                <Icon icon={STAGE_ICONS[stage]} size="xsm" color={STAGE_COLORS[stage]} />
+                <Text type="supporting" color={underway ? 'primary' : 'secondary'}>
+                  {STAGE_LABELS[stage]}
+                </Text>
+              </HStack>
+              <Stepper
+                activeStep={local}
+                orientation="vertical"
+                density="compact"
+                label={`Task #${task.id} ${STAGE_LABELS[stage].toLowerCase()} steps`}
+              >
+                {steps.map((step, offset) => {
+                  const index = start + offset;
+                  const real = 'agent' in step ? step : undefined;
+                  const agent = stepAgent(task, step);
+                  const time = real?.launched
+                    ? formatSince(real.started_at, real.ended_at ?? now)
+                    : real
+                      ? 'starting'
+                      : 'planned';
+                  return (
+                    <StepperStep
+                      key={`${step.kind}-${step.stage}-${index}`}
+                      step={offset}
+                      label={stepLabel(step)}
+                      description={agent ? `${agentLabel(agent)} · ${time}` : time}
+                      status={status(step, index)}
+                    >
+                      {real?.report && (
+                        <VStack gap={1}>
+                          <Text type="supporting" className="whitespace-pre-wrap">
+                            {real.report.summary}
+                          </Text>
+                          {real.report.findings && (
+                            <Text type="supporting" color="secondary" className="whitespace-pre-wrap">
+                              {real.report.findings}
+                            </Text>
+                          )}
+                        </VStack>
+                      )}
+                    </StepperStep>
+                  );
+                })}
+              </Stepper>
+            </VStack>
           );
         })}
-      </Stepper>
+      </VStack>
     </VStack>
   );
 }

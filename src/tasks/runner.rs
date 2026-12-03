@@ -11,7 +11,7 @@ use tokio::sync::broadcast;
 use uuid::Uuid;
 
 use super::{
-    git, now, prompts, Attention, AttentionReason, ChecksStatus, Fixer, MergeMode, Phase, PrStatus,
+    git, now, prompts, Attention, AttentionReason, ChecksStatus, MergeMode, Phase, PrStatus,
     Questions, ReportKind, Step, StepKind, Task, TaskId, TaskPr,
 };
 use crate::session::manager::SessionManager;
@@ -96,6 +96,9 @@ pub(super) async fn resume_interrupted(state: &AppState) {
         mgr.tasks.update(task.id, |task| {
             if task.implementer_pane == Some(pane) {
                 task.implementer_pane = None;
+            }
+            if task.planner_pane == Some(pane) {
+                task.planner_pane = None;
             }
             if let Some(step) = task.current_step_mut() {
                 step.pane_id = None;
@@ -855,7 +858,7 @@ async fn setup(state: &AppState, task: &Task) -> Result<(), String> {
         t.shell_pane = Some(created.pane_id);
         if t.phase == Phase::Setup {
             t.phase = Phase::Running;
-            t.steps = vec![Step::new(StepKind::Implement, None, t.implementer.clone())];
+            t.steps = vec![t.first_step()];
         }
     });
     state.read().await.tasks.wake();
@@ -945,16 +948,22 @@ fn window_of(mgr: &crate::session::manager::SessionManager, pane_id: Uuid) -> Op
         .map(|w| w.id)
 }
 
-/// Starts the step's agent: a follow-up goes to the implementer still running,
-/// anything else to a new pane, whose shell runs `btmux task run-agent`.
+/// Starts the step's agent: a follow-up goes to the implementer (or planner)
+/// still running, anything else to a new pane, whose shell runs `btmux task
+/// run-agent`.
 async fn launch(state: &AppState, task: &Task, index: usize) -> Result<(), String> {
     let step = &task.steps[index];
     let worktree = PathBuf::from(task.worktree.as_deref().ok_or("The task has no worktree")?);
-    if step.kind.follows_up() {
-        if let Some(pane) = task.implementer_pane {
+    if task.follows_up(step) {
+        if let Some(pane) = task.follow_up_pane(step) {
             let alive = {
                 let mgr = state.read().await;
                 mgr.find_pane(pane).is_some() && mgr.agent_status(pane).is_some()
+            };
+            let role = if step.kind.by_planner() {
+                "planner"
+            } else {
+                "implementer"
             };
             if alive {
                 match crate::automation::send_prompt_unless(
@@ -967,20 +976,20 @@ async fn launch(state: &AppState, task: &Task, index: usize) -> Result<(), Strin
                 .await
                 {
                     Ok(_) => {
-                        mark_launched(state, task.id, index, pane, false).await;
+                        mark_launched(state, task.id, index, pane, Roles::default()).await;
                         return Ok(());
                     }
                     // Not a second implementer beside it: they'd edit the same files.
                     Err(e) if e.to_string().contains("pasted but not submitted") => {
                         return Err(format!(
-                            "The implementer's prompt: {e}. Clear its input with Ctrl+U and retry, \
+                            "The {role}'s prompt: {e}. Clear its input with Ctrl+U and retry, \
 or press Enter there and mark the step done once it is."
                         ));
                     }
                     Err(e) => {
                         let message = format!(
-                            "Can't prompt the implementer yet: {e}. btmux tries again; close its \
-pane to start a new implementer."
+                            "Can't prompt the {role} yet: {e}. btmux tries again; close its \
+pane to start a new {role}."
                         );
                         let need = (AttentionReason::Blocked, Some(message), Some(pane));
                         attend(state, task, Some(need)).await;
@@ -990,9 +999,11 @@ pane to start a new implementer."
             }
         }
     }
-    // The implementer goes beside the shell, the others under the implementer.
-    let (target, direction) = match (step.kind, task.implementer_pane) {
-        (StepKind::Review, Some(pane)) => (Some(pane), "down"),
+    // The planner and implementer go beside the shell, reviewers under them.
+    let (target, direction) = match (step.kind, task.planner_pane, task.implementer_pane) {
+        (StepKind::PlanReview, Some(pane), _) | (StepKind::Review, _, Some(pane)) => {
+            (Some(pane), "down")
+        }
         _ => (task.shell_pane, "right"),
     };
     let target = {
@@ -1034,8 +1045,11 @@ pane to start a new implementer."
         // Leading space: kept out of shell history.
         (pane_id, format!(" {} task run-agent", pane.pty.shell_bin()))
     };
-    let implementer = step.kind.by_implementer();
-    if !mark_launched(state, task.id, index, pane_id, implementer).await {
+    let roles = Roles {
+        implementer: task.by_implementer(step),
+        planner: step.kind.by_planner(),
+    };
+    if !mark_launched(state, task.id, index, pane_id, roles).await {
         // Canceled while the pane was made, so nothing else would close it.
         let mut mgr = state.write().await;
         let _ = mgr.kill_pane_by_id(pane_id);
@@ -1058,20 +1072,30 @@ pane to start a new implementer."
     Ok(())
 }
 
+/// Which follow-ups a new agent's pane takes.
+#[derive(Default, Clone, Copy)]
+struct Roles {
+    implementer: bool,
+    planner: bool,
+}
+
 /// Records the step's pane, unless the task moved on meanwhile.
 async fn mark_launched(
     state: &AppState,
     id: TaskId,
     index: usize,
     pane: Uuid,
-    implementer: bool,
+    roles: Roles,
 ) -> bool {
     let marked = state.read().await.tasks.update(id, |task| {
         if task.phase != Phase::Running || task.steps.len() != index + 1 {
             return false;
         }
-        if implementer {
+        if roles.implementer {
             task.implementer_pane = Some(pane);
+        }
+        if roles.planner {
+            task.planner_pane = Some(pane);
         }
         let step = &mut task.steps[index];
         step.pane_id = Some(pane);
@@ -1085,6 +1109,9 @@ async fn mark_launched(
 fn step_label(step: &Step) -> String {
     let stage = step.stage.map(|s| s + 1).unwrap_or(1);
     match step.kind {
+        StepKind::Plan => "plan".into(),
+        StepKind::PlanReview => "plan review".into(),
+        StepKind::Revise => "plan revision".into(),
         StepKind::Implement => "implementation".into(),
         StepKind::Review | StepKind::SelfReview => format!("review {stage}"),
         StepKind::Fix => format!("fixes from review {stage}"),
@@ -1101,16 +1128,23 @@ fn next_step(task: &Task, finished: &Step) -> Option<Step> {
             None => Step::new(StepKind::SelfReview, Some(stage), task.implementer.clone()),
         })
     };
+    let implement = || Step::new(StepKind::Implement, None, task.implementer.clone());
     let stage = finished.stage.unwrap_or(0);
     match finished.kind {
+        StepKind::Plan => Some(match task.plan.as_ref().and_then(|p| p.review.as_ref()) {
+            Some(review) => Step::new(StepKind::PlanReview, None, review.reviewer.clone()),
+            None => implement(),
+        }),
+        StepKind::PlanReview => Some(match &task.plan {
+            Some(plan) if task.reports_findings(finished) && has_findings(finished) => {
+                Step::new(StepKind::Revise, None, plan.planner.clone())
+            }
+            _ => implement(),
+        }),
+        StepKind::Revise => Some(implement()),
         StepKind::Implement => review(0),
         StepKind::Review => {
-            let fixer = task.stages.get(stage).map(|s| s.fixer);
-            let findings = finished
-                .report
-                .as_ref()
-                .is_some_and(|r| r.kind == ReportKind::Findings);
-            if fixer == Some(Fixer::Implementer) && findings {
+            if task.reports_findings(finished) && has_findings(finished) {
                 Some(Step::new(
                     StepKind::Fix,
                     Some(stage),
@@ -1124,6 +1158,12 @@ fn next_step(task: &Task, finished: &Step) -> Option<Step> {
         // Back to waiting for the checks.
         StepKind::FixChecks | StepKind::ResolveConflicts => None,
     }
+}
+
+fn has_findings(step: &Step) -> bool {
+    step.report
+        .as_ref()
+        .is_some_and(|r| r.kind == ReportKind::Findings)
 }
 
 /// `origin`'s repository on GitHub, or a GitHub host the config names.
@@ -1155,6 +1195,9 @@ fn finishing(task: &Task, index: usize) -> bool {
 /// the implementation, closes a reviewer's pane, and moves on.
 async fn finish(state: &AppState, task: &Task, index: usize) -> Result<(), String> {
     let step = &task.steps[index];
+    if step.kind.plans() {
+        return finish_plan(state, task, index).await;
+    }
     let worktree = PathBuf::from(task.worktree.as_deref().ok_or("The task has no worktree")?);
     let branch = git::branch(&worktree).await?;
     // Before committing: another branch, such as the base, isn't the task's to push.
@@ -1228,9 +1271,11 @@ retry, or cancel the task.";
             if !current().await {
                 return Ok(());
             }
-            let summary = task.steps[0]
-                .report
-                .as_ref()
+            let summary = task
+                .steps
+                .iter()
+                .find(|s| s.kind == StepKind::Implement)
+                .and_then(|s| s.report.as_ref())
                 .map(|r| r.summary.as_str())
                 .unwrap_or("");
             // No `#`, which GitHub would link to another issue or pull request.
@@ -1283,6 +1328,47 @@ retry, or cancel the task.";
             let _ = mgr.kill_pane_by_id(pane);
             broadcast_state(&mgr);
         }
+    }
+    mgr.tasks.wake();
+    Ok(())
+}
+
+/// Moves on from a planning step, which leaves nothing to commit. A plan
+/// reviewer's pane closes, as does the planner's once the implementation is
+/// next, unless it implements.
+async fn finish_plan(state: &AppState, task: &Task, index: usize) -> Result<(), String> {
+    let step = &task.steps[index];
+    let next = next_step(task, step).ok_or("Planning has no next step")?;
+    let mut close = Vec::new();
+    if step.kind == StepKind::PlanReview {
+        close.extend(step.pane_id);
+    }
+    if next.kind == StepKind::Implement && !task.planner_implements {
+        close.extend(task.planner_pane);
+    }
+    close.retain(|pane| Some(*pane) != task.implementer_pane);
+    let mut mgr = state.write().await;
+    let moved_on = mgr.tasks.update(task.id, |t| {
+        if !finishing(t, index) {
+            return false;
+        }
+        t.attention = None;
+        t.steps[index].ended_at = Some(now());
+        t.steps.push(next);
+        true
+    });
+    if moved_on != Some(true) {
+        return Ok(());
+    }
+    let mut closed = false;
+    for pane in close {
+        if mgr.find_pane(pane).is_some() {
+            let _ = mgr.kill_pane_by_id(pane);
+            closed = true;
+        }
+    }
+    if closed {
+        broadcast_state(&mgr);
     }
     mgr.tasks.wake();
     Ok(())
@@ -1460,7 +1546,9 @@ mod tests {
             repo_root: None,
             base: None,
             base_commit: None,
+            plan: None,
             implementer: agent(AgentCli::Claude),
+            planner_implements: false,
             stages: fixers
                 .iter()
                 .map(|&fixer| ReviewStage {
@@ -1469,6 +1557,7 @@ mod tests {
                 })
                 .collect(),
             merge: MergeMode::Manual,
+            planner_questions: Questions::Ask,
             implementer_questions: Questions::Ask,
             reviewer_questions: Questions::Ask,
             created_at: 0,
@@ -1478,6 +1567,7 @@ mod tests {
             session_id: None,
             window_id: None,
             shell_pane: None,
+            planner_pane: None,
             implementer_pane: None,
             worktree: None,
             branch: None,
@@ -1530,6 +1620,121 @@ mod tests {
         assert!(own.kind.follows_up() && own.kind.by_implementer());
         let second = next_step(&task, &reported(own, ReportKind::Done)).unwrap();
         assert_eq!((second.kind, second.stage), (StepKind::Review, Some(1)));
+    }
+
+    #[test]
+    fn plans_are_reviewed_revised_and_implemented() {
+        let mut task = task_of(&[Fixer::Reviewer]);
+        task.plan = Some(PlanStage {
+            planner: agent(AgentCli::Agy),
+            review: Some(PlanReview {
+                reviewer: agent(AgentCli::Codex),
+                reviser: Reviser::Planner,
+            }),
+        });
+        let plan = task.first_step();
+        assert_eq!((plan.kind, plan.agent.cli), (StepKind::Plan, AgentCli::Agy));
+        let review = next_step(&task, &reported(plan.clone(), ReportKind::Done)).unwrap();
+        assert_eq!(
+            (review.kind, review.agent.cli),
+            (StepKind::PlanReview, AgentCli::Codex)
+        );
+        // Findings go back to the planner; none go on to the implementation.
+        let revise = next_step(&task, &reported(review.clone(), ReportKind::Findings)).unwrap();
+        assert_eq!(
+            (revise.kind, revise.agent.cli),
+            (StepKind::Revise, AgentCli::Agy)
+        );
+        assert!(revise.kind.follows_up() && !revise.kind.by_implementer());
+        let implement = next_step(&task, &reported(revise, ReportKind::Done)).unwrap();
+        assert_eq!(
+            (implement.kind, implement.agent.cli),
+            (StepKind::Implement, AgentCli::Claude)
+        );
+        let implement = next_step(&task, &reported(review, ReportKind::Done)).unwrap();
+        assert_eq!(implement.kind, StepKind::Implement);
+        assert_eq!(next_step(&task, &implement).unwrap().kind, StepKind::Review);
+
+        // Without a review, the plan goes straight to the implementer.
+        task.plan.as_mut().unwrap().review = None;
+        let implement = next_step(&task, &reported(plan, ReportKind::Done)).unwrap();
+        assert_eq!(implement.kind, StepKind::Implement);
+    }
+
+    #[tokio::test]
+    async fn planning_commits_nothing_and_closes_its_panes() {
+        let (parent, state, id) = repository().await;
+        let worktree = parent.join("worktree");
+        let (reviewer, planner) = {
+            let mut mgr = state.write().await;
+            let shell = get_sync(&mgr, id).shell_pane.unwrap();
+            let mut split = async || {
+                mgr.split_pane_with(
+                    shell,
+                    "right",
+                    None,
+                    false,
+                    crate::pane_exit::Launch::default(),
+                )
+                .await
+                .unwrap()
+                .unwrap()
+            };
+            (split().await, split().await)
+        };
+        state.read().await.tasks.update(id, |t| {
+            t.plan = Some(PlanStage {
+                planner: agent(AgentCli::Claude),
+                review: Some(PlanReview {
+                    reviewer: agent(AgentCli::Codex),
+                    reviser: Reviser::Reviewer,
+                }),
+            });
+            t.planner_pane = Some(planner);
+            let mut plan = reported(t.first_step(), ReportKind::Done);
+            plan.pane_id = Some(planner);
+            plan.ended_at = Some(1);
+            let mut review = reported(
+                Step::new(StepKind::PlanReview, None, agent(AgentCli::Codex)),
+                ReportKind::Done,
+            );
+            review.pane_id = Some(reviewer);
+            t.steps = vec![plan, review];
+        });
+        std::fs::write(worktree.join("notes.txt"), "x").unwrap();
+        let before = git::head(&worktree).await.unwrap();
+        finish(&state, &get(&state, id).await, 1).await.unwrap();
+        assert_eq!(git::head(&worktree).await.unwrap(), before);
+        let task = get(&state, id).await;
+        assert!(task.steps[1].ended_at.is_some() && task.steps[1].head.is_none());
+        assert_eq!(task.steps[2].kind, StepKind::Implement);
+        let mgr = state.read().await;
+        assert!(mgr.find_pane(reviewer).is_none() && mgr.find_pane(planner).is_none());
+        drop(mgr);
+
+        // A planner that implements keeps its pane.
+        let (parent2, state, id) = repository().await;
+        let planner = state.read().await.tasks.get(id).unwrap().shell_pane;
+        state.read().await.tasks.update(id, |t| {
+            t.plan = Some(PlanStage {
+                planner: agent(AgentCli::Claude),
+                review: None,
+            });
+            t.planner_implements = true;
+            t.planner_pane = planner;
+            t.implementer_pane = planner;
+            t.steps = vec![reported(t.first_step(), ReportKind::Done)];
+        });
+        finish(&state, &get(&state, id).await, 0).await.unwrap();
+        let task = get(&state, id).await;
+        assert!(task.follows_up(&task.steps[1]));
+        assert!(state.read().await.find_pane(planner.unwrap()).is_some());
+        let _ = std::fs::remove_dir_all(parent);
+        let _ = std::fs::remove_dir_all(parent2);
+    }
+
+    fn get_sync(mgr: &SessionManager, id: TaskId) -> Task {
+        mgr.tasks.get(id).unwrap()
     }
 
     /// A task whose reviewer stopped without reporting, in a pane that takes

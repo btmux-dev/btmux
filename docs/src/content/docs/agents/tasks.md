@@ -4,9 +4,10 @@ sidebar:
   order: 2
 ---
 
-A task hands a change to agents from start to finish. An implementer agent
-writes it in a worktree of its own, review stages check it one after another,
-and it ends in a pull request that btmux merges, or you do. The **Tasks** tab
+A task hands a change to agents from start to finish. A planner can plan it
+first, an implementer agent writes it in a worktree of its own, review stages
+check it one after another, and it ends in a pull request that btmux merges,
+or you do. The **Tasks** tab
 in the agent view (`<prefix> + a`, then Tab) shows where each task stands,
 and puts the ones waiting for you at the top.
 
@@ -19,7 +20,9 @@ skill.
 
 ## Creating a task
 
-Choose **New task** and fill in:
+Choose **New task** and fill in what to do, then the agents for each stage.
+The form shows the stages in order, each in its own color, which the task's
+steps use too:
 
 | Field         | What it is                                                                                    |
 | ------------- | --------------------------------------------------------------------------------------------- |
@@ -27,9 +30,10 @@ Choose **New task** and fill in:
 | Description   | Optional. What should be accomplished; agents read it as written, or else only the title      |
 | Repository    | A directory in a Git repository, or a URL to clone; the menu lists repositories open in panes |
 | Base branch   | Where the work starts and the pull request goes; by default the remote's default branch       |
-| Implementer   | Claude Code, Codex, or Antigravity CLI, with a model and effort, or their defaults            |
+| Plan          | Optional. A planner, and optionally a plan reviewer and who revises the plan                  |
+| Implementer   | Claude Code, Codex, or Antigravity CLI, with a model and effort, or their defaults; or the planner |
 | Review stages | Up to 8 reviews, each by an agent or the implementer itself, and who fixes what it finds      |
-| Questions     | Whether the implementer, and the reviewers, ask you or decide themselves                      |
+| Questions     | Whether the planner, the implementer, and the reviewers ask you or decide themselves          |
 | Merging       | By you, or automatically once checks pass                                                     |
 
 The model menu lists the models the agent's CLI offers, and the effort menu
@@ -45,13 +49,28 @@ You can also create one from a shell or an agent; see
 1. **Setup.** btmux finds or creates a session named after the repository
    (never a sandboxed one), then a worktree on branch `task-<number>` from the base branch, with a
    window of its own.
-2. **Implement.** The implementer starts in a pane beside the window's shell.
+2. **Plan**, if you turned on **Plan first**. The planner starts in a pane
+   beside the window's shell, explores the code without changing files, and
+   reports its plan, which the task's steps show. With **Review the plan**, a
+   plan reviewer starts under it and checks the plan:
+   - **Reviewer revises**: the reviewer reports the whole plan, revised.
+   - **Planner revises**: the reviewer reports findings, and btmux sends them
+     to the planner, which revises its plan. A review that finds nothing goes
+     straight on.
+
+   Planning commits nothing. The plan reviewer's pane closes when its review
+   ends, and the planner's when the implementation starts, unless it
+   implements.
+3. **Implement.** The implementer starts in a pane beside the window's shell.
    It's told the task number and renames the branch to a descriptive name
    starting with it, such as `12-fix-login-timeout`; the window takes that
    name. It commits its work, and btmux pushes the branch and opens a draft
    pull request, so CI runs during the reviews. The implementer's summary
-   becomes the pull request's description.
-3. **Review stages**, one at a time. Each reviewer starts in a pane under the
+   becomes the pull request's description. After planning, the implementer
+   gets the plan to follow. Choose **Planner** as the implementer to have the
+   planner implement its plan in its own session, with the model and effort
+   it already runs.
+4. **Review stages**, one at a time. Each reviewer starts in a pane under the
    implementer and reviews everything since the base. Per stage, choose who
    fixes what it finds:
    - **Reviewer fixes**: the reviewer fixes and commits its findings itself.
@@ -69,26 +88,26 @@ You can also create one from a shell or an agent; see
    agent left uncommitted and pushes after every step. The implementer names
    the branch; if an agent switches to another, or renames it once the pull
    request is open, btmux commits and pushes nothing and asks you.
-4. **Ready.** After the last stage, the pull request is marked ready for
+5. **Ready.** After the last stage, the pull request is marked ready for
    review. Automatic merging waits for checks to pass on the commit btmux
    pushed, and a minute more in case others start (with no checks at all, 5
    minutes after the push); otherwise choose **Merge**. Either asks GitHub to
    merge that commit, and the task shows **Merging** until GitHub has: a
    branch with a merge queue only queues it. If the queue drops it, the task
    asks you. A pull request merged on GitHub counts too.
-5. **Fix checks**, if any fail once all have finished. The implementer is
+6. **Fix checks**, if any fail once all have finished. The implementer is
    told which checks failed, reads their logs with `gh`, fixes and commits,
    and btmux pushes, so the checks run again. This repeats up to `fix-checks` times (3 by
    default). A failure the change didn't cause, such as a flaky test, gets
    no fix: the implementer says so, and the task waits for you.
-6. **Resolve conflicts**, if the pull request conflicts with its base, such
+7. **Resolve conflicts**, if the pull request conflicts with its base, such
    as after the base moved on. This comes before checks, which may not run
    on a conflicting pull request, and also when GitHub refuses a merge for
    it. The implementer merges the base into its branch, resolves the
    conflicts, and commits; btmux pushes. Rebasing would need a force push,
    so it doesn't. After 3 rounds in a row, or one that changed nothing, the
    task waits for you.
-7. **Clean up.** After the merge, btmux removes the worktree, its window, and
+8. **Clean up.** After the merge, btmux removes the worktree, its window, and
    the branch, local and remote. It also closes the session if the task
    created it and nothing else runs there. If you changed files in the
    worktree, it waits for you: **Retry** once they're committed or gone, or
@@ -103,19 +122,20 @@ repository and `GH_REPO` don't change which pull request a task acts on.
 
 ## Questions
 
-Two settings say what agents do when something is unclear:
+Three settings say what agents do when something is unclear:
 
-| Setting                 | Choices                                                              |
-| ----------------------- | -------------------------------------------------------------------- |
-| Implementer's questions | **Ask me** (default), or **Decide itself**                           |
-| Reviewers' questions    | **Ask me**, or **Don't ask me** (default), for all review stages     |
+| Setting                 | Choices                                                                     |
+| ----------------------- | --------------------------------------------------------------------------- |
+| Planner's questions     | **Ask me** (default), or **Decide itself**, for planning and its revision   |
+| Implementer's questions | **Ask me** (default), or **Decide itself**                                  |
+| Reviewers' questions    | **Ask me**, or **Don't ask me** (default), for the plan review and all review stages |
 
 An implementer that decides itself lists its decisions in its summaries. The
 implementation's becomes the pull request's description; those of its fixes
 and reviews of its own work, which the setting also covers, are in the task's
 steps. Reviewers told not to ask put questions in their
-findings when the implementer fixes them, for it to settle, and otherwise
-decide themselves and say so in their report. Reviewers also get the
+findings when the implementer (or, for the plan, the planner) fixes them, for
+it to settle, and otherwise decide themselves and say so in their report. Reviewers also get the
 implementer's summary.
 
 An agent told not to ask that stops without reporting is reminded once to
@@ -146,6 +166,11 @@ and the Tasks tab shows how many tasks are waiting. That happens when:
 | Pull request closed   | The pull request was closed without merging                       |
 | Error                 | Setup, a push, or `gh` failed; the message says what              |
 
+Steps are grouped by stage, in the stage's color. While agents work, the
+current step's ring ripples and the task's status shimmers, in its details
+and in the list; a task waiting for you stays still. Turning `animations` off,
+or the system's reduced motion setting, stops this.
+
 Beside a task's details is a live preview of the pane it most wants you to
 see: the current step's agent, or the one waiting for you. Click it, or
 choose **Go to pane**, to answer in the agent's pane. The task carries on by
@@ -162,7 +187,7 @@ Other actions:
 | ------------------ | ------------------------------------------------------------------------- |
 | Remind to report   | Asks the agent to report if it's done                                     |
 | Mark step done     | Ends the step without the agent's report                                  |
-| Restart step       | Closes the step's pane and starts a new agent for it; a fix or the implementer's own review is sent to it again |
+| Restart step       | Closes the step's pane and starts a new agent for it; a fix, the implementer's own review, a plan revision, or the planner's implementation is sent to it again |
 | Retry              | Tries again after an error, or after you reopen a closed pull request     |
 | Merge              | Asks GitHub to merge the pull request at the commit last checked          |
 | Fix checks         | Has the implementer fix the failed checks once more, or before the rest end |
@@ -197,12 +222,14 @@ btmux task show "$id"
 
 `btmux task create` prints the task's number. The description comes from
 stdin or a second argument. `--repo` is the current directory by default, and
-`--base`, `--auto-merge`, `--implementer-questions`, and
-`--reviewer-questions` are the form's other fields.
+`--base`, `--auto-merge`, `--planner-questions`, `--implementer-questions`,
+and `--reviewer-questions` are the form's other fields.
 
 | Flag                                            | Sets                                                                                                           |
 | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `--implementer AGENT[,model=M][,effort=E]`      | The implementer: `claude` (the default), `codex`, or `agy`                                                     |
+| `--plan AGENT[,model=M][,effort=E]`             | Plan first, with this planner                                                                                  |
+| `--plan-review AGENT[,model=M][,effort=E][,reviser=R]` | A review of the plan. `reviser` is `reviewer` (the default) or `planner`                               |
+| `--implementer AGENT[,model=M][,effort=E]`      | The implementer: `claude` (the default), `codex`, or `agy`; or `planner`, for the planner to implement its plan |
 | `--review AGENT[,model=M][,effort=E][,fixer=F]` | A review stage; repeat it for more. `fixer` is `reviewer` (the default) or `implementer`. No stages by default |
 | `--review self`                                 | A stage where the implementer reviews its own work                                                             |
 

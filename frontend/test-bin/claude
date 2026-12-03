@@ -7,7 +7,8 @@
 # user's answer. One that fixes stops without reporting, until reminded, if
 # $BTMUX_FAKE_AGENTS/stall exists. Asked to fix failed checks, it adds ci-fixed.txt, which the
 # fake `gh` passes, unless $BTMUX_FAKE_AGENTS/flaky exists. Asked to resolve
-# conflicts, it runs the prompt's fetch and merge and keeps both sides.
+# conflicts, it runs the prompt's fetch and merge and keeps both sides. A planner
+# reports a plan, and a plan reviewer finds something when the planner revises.
 # Status comes from hooks, as for real agents.
 set -euo pipefail
 dir="${BTMUX_FAKE_AGENTS:-}"
@@ -59,6 +60,29 @@ turn() {
   case "$1" in
   *"is waiting for you to finish this step"*)
     report done "Decided and noted it."
+    ;;
+  *"problems in your plan"*)
+    echo "$BTMUX_PANE_ID" >>"$dir/planner-panes"
+    report done "1. Add hello.txt greeting the world."
+    ;;
+  *"You are the planner"*)
+    echo "$BTMUX_PANE_ID" >>"$dir/planner-panes"
+    report done "1. Add hello.txt."
+    ;;
+  *"You are the plan reviewer"*)
+    echo "$BTMUX_PANE_ID" >"$dir/plan-reviewer-pane"
+    case "$1" in
+    *"findings for the planner"*) report findings "1. Greet the world, not nobody." ;;
+    *) report done "1. Add hello.txt greeting the world. Changed: the greeting." ;;
+    esac
+    ;;
+  *"Now implement your plan"*)
+    echo "$BTMUX_PANE_ID" >>"$dir/planner-panes"
+    git branch -m "$task-planned"
+    echo "Hello, world." >planned.txt
+    git add planned.txt
+    git commit -qm "Add planned.txt"
+    report done "Adds planned.txt, as planned."
     ;;
   *"conflicts with its base branch"*)
     fetch=$(printf '%s\n' "$1" | sed -n 's/.*`\(git fetch [^`]*\)`.*/\1/p' | head -n 1)

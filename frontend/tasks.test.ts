@@ -1,7 +1,20 @@
 // Run with `just test-frontend` (bun test).
 import { expect, test } from 'bun:test';
 import type { Task } from './src/generated/protocol';
-import { activeStep, emptySpec, focusPane, groupTasks, needsYouCount, plannedSteps, taskStatus } from './src/lib/tasks';
+import {
+  activeStep,
+  emptySpec,
+  focusPane,
+  followsUp,
+  groupTasks,
+  needsYouCount,
+  plannedSteps,
+  stepAgent,
+  stepRows,
+  stepStage,
+  taskIsActive,
+  taskStatus,
+} from './src/lib/tasks';
 
 function task(id: number, change: Partial<Task> = {}): Task {
   const spec = emptySpec();
@@ -13,9 +26,12 @@ function task(id: number, change: Partial<Task> = {}): Task {
     repo_root: '/r',
     base: 'main',
     base_commit: null,
-    implementer: spec.implementer,
+    plan: null,
+    implementer: spec.implementer!,
+    planner_implements: false,
     stages: spec.stages,
     merge: 'manual',
+    planner_questions: spec.planner_questions,
     implementer_questions: spec.implementer_questions,
     reviewer_questions: spec.reviewer_questions,
     created_at: 0,
@@ -25,6 +41,7 @@ function task(id: number, change: Partial<Task> = {}): Task {
     session_id: null,
     window_id: null,
     shell_pane: 'shell',
+    planner_pane: null,
     implementer_pane: null,
     worktree: '/r-task',
     branch: null,
@@ -60,6 +77,7 @@ test('tasks needing the user come first, newest first in each group', () => {
 
 test('plans a fix after each stage whose findings go to the implementer', () => {
   const steps = plannedSteps({
+    plan: null,
     stages: [
       { reviewer: emptySpec().implementer, fixer: 'implementer' },
       { reviewer: emptySpec().implementer, fixer: 'reviewer' },
@@ -105,4 +123,61 @@ test('steps a task never ran are not shown as done', () => {
   expect(activeStep(task(1, { phase: 'canceled' }), 3)).toBe(-1);
   expect(activeStep(task(1), 3)).toBe(0);
   expect(activeStep(task(1, { phase: 'ready' }), 3)).toBe(3);
+});
+
+const codex = { cli: 'codex' as const, model: null, effort: null };
+const agy = { cli: 'agy' as const, model: null, effort: null };
+
+function step(kind: Task['steps'][number]['kind'], ended = true): Task['steps'][number] {
+  return {
+    kind,
+    stage: null,
+    agent: codex,
+    pane_id: null,
+    launched: true,
+    started_at: 0,
+    ended_at: ended ? 1 : null,
+    report: null,
+    reported_at: null,
+    head: null,
+    restarted: false,
+    reminded: false,
+  };
+}
+
+test('plans come first, reviewed and revised when the task says', () => {
+  const plan = { planner: agy, review: { reviewer: codex, reviser: 'planner' as const } };
+  const planned = task(1, { plan, stages: [] });
+  expect(plannedSteps(planned).map((s) => s.kind)).toEqual(['plan', 'plan_review', 'revise', 'implement']);
+  expect(plannedSteps({ ...planned, plan: { ...plan, review: { ...plan.review, reviser: 'reviewer' } } })).toEqual([
+    { kind: 'plan', stage: null },
+    { kind: 'plan_review', stage: null },
+    { kind: 'implement', stage: null },
+  ]);
+  // A plan review that found nothing skips the revision.
+  const reviewed = task(1, { plan, stages: [], steps: [step('plan'), step('plan_review'), step('implement', false)] });
+  expect(stepRows(reviewed).map((s) => s.kind)).toEqual(['plan', 'plan_review', 'implement']);
+  const rows = stepRows(task(1, { plan, stages: [] }));
+  expect(rows.map((s) => stepAgent(planned, s)?.cli)).toEqual(['agy', 'codex', 'agy', 'claude']);
+  expect(rows.map((s) => stepStage(s.kind))).toEqual(['plan', 'plan', 'plan', 'implement']);
+  expect(stepStage('fix')).toBe('review');
+  expect(stepStage('fix_checks')).toBe('merge');
+});
+
+test('the planner implementing gets the implementation in its session', () => {
+  expect(followsUp(task(1), 'implement')).toBe(false);
+  expect(followsUp(task(1, { planner_implements: true }), 'implement')).toBe(true);
+  expect(followsUp(task(1), 'revise')).toBe(true);
+  expect(followsUp(task(1), 'plan_review')).toBe(false);
+});
+
+test('only tasks agents work on are animated', () => {
+  expect(taskIsActive(task(1, { steps: [step('plan', false)] }))).toBe(true);
+  expect(taskIsActive(task(1, { steps: [step('plan', false)], attention }))).toBe(false);
+  expect(taskIsActive(task(1, { steps: [{ ...step('plan', false), launched: false }] }))).toBe(false);
+  expect(taskIsActive(task(1, { phase: 'setup' }))).toBe(true);
+  expect(taskIsActive(task(1, { phase: 'done' }))).toBe(false);
+  const pr = { number: 7, url: 'u', status: 'open' as const, checks: 'pending' as const, failed: [], head: 'a', auto_merge: false, conflicts: false, base: null };
+  expect(taskIsActive(task(1, { phase: 'ready', pr }))).toBe(true);
+  expect(taskIsActive(task(1, { phase: 'ready', pr: { ...pr, checks: 'success' } }))).toBe(false);
 });

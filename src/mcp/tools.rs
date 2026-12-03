@@ -655,7 +655,7 @@ impl BtmuxMcpServer {
     }
 
     #[tool(
-        description = "Queue a task for agents to carry out: an implementer agent works on it in a new worktree and window, review stages check it in order, and it ends in a pull request. Returns the task, whose id the other task tools take. Follow it with wait_for_task. Refused from the panes of an unfinished task: a task's agents can't create tasks."
+        description = "Queue a task for agents to carry out: an optional planner plans it, an implementer agent works on it in a new worktree and window, review stages check it in order, and it ends in a pull request. Returns the task, whose id the other task tools take. Follow it with wait_for_task. Refused from the panes of an unfinished task: a task's agents can't create tasks."
     )]
     async fn create_task(
         &self,
