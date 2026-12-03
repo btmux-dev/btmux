@@ -231,6 +231,7 @@ btmux task nudge "$id"              # remind the agent to report
 btmux task restart-step "$id"       # the current step, with a new agent
 btmux task mark-done "$id"          # end the step without a report
 btmux task fix-checks "$id"         # have the implementer fix failed checks
+btmux task resolve-conflicts "$id"  # have it merge the base and resolve conflicts
 btmux task cancel "$id"             # stops the agents, keeps the worktree
 btmux task merge "$id"              # asks GitHub to merge; wait for finished
 btmux task clean-up "$id"           # removes the worktree and its changes

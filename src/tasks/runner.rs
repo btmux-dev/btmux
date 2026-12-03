@@ -39,6 +39,8 @@ const QUEUE_GRACE: u64 = 20;
 const POLL_FAILURES: u32 = 5;
 /// Seconds checks may take to start on a new commit.
 const CHECKS_GRACE: u64 = 300;
+/// Conflict resolutions in a row before the user hears of it.
+const RESOLUTIONS: usize = 3;
 
 pub fn spawn(state: AppState) {
     tokio::spawn(async move {
@@ -486,11 +488,20 @@ its input with Ctrl+U in the pane, or submit it."
             }
         });
         let open = matches!(current.status, PrStatus::Draft | PrStatus::Open);
+        let seen = Task {
+            pr: Some(current.clone()),
+            ..task.clone()
+        };
+        // Before checks, which may not run on a pull request that conflicts.
+        if open && current.conflicts {
+            if let Err(error) = disarm(state, &seen).await {
+                unreachable(state, task, error).await;
+                return Ok(());
+            }
+            conflicted(state, &seen).await;
+            return Ok(());
+        }
         if open && matches!(judged, Checks::Fix | Checks::Failed(_)) {
-            let seen = Task {
-                pr: Some(current.clone()),
-                ..task.clone()
-            };
             if let Err(error) = disarm(state, &seen).await {
                 unreachable(state, task, error).await;
                 return Ok(());
@@ -654,6 +665,72 @@ pub async fn disarm(state: &AppState, task: &Task) -> Result<(), String> {
         }
     });
     Ok(())
+}
+
+/// Whether the implementer should resolve the pull request's conflicts
+/// again, or why the user should.
+fn judge_conflicts(task: &Task) -> Result<(), String> {
+    let base = super::prompts::pr_base(task).unwrap_or("its base");
+    if let [.., before, last] = task.steps.as_slice() {
+        if last.kind == StepKind::ResolveConflicts
+            && last.head.is_some()
+            && last.head == before.head
+        {
+            let summary = last.report.as_ref().map(|r| r.summary.trim()).unwrap_or("");
+            let mut message = format!(
+                "The pull request conflicts with {base}, and the implementer changed nothing"
+            );
+            if !summary.is_empty() {
+                message.push_str(&format!(": {summary}"));
+            }
+            message.push('.');
+            return Err(message);
+        }
+    }
+    let rounds = task
+        .steps
+        .iter()
+        .rev()
+        .take_while(|s| s.kind == StepKind::ResolveConflicts)
+        .count();
+    if rounds >= RESOLUTIONS {
+        return Err(format!(
+            "The pull request still conflicts with {base} after {rounds} resolutions by the \
+implementer."
+        ));
+    }
+    Ok(())
+}
+
+/// Sends a ready task whose pull request conflicts back to its implementer,
+/// or to the user once that didn't help.
+async fn conflicted(state: &AppState, seen: &Task) {
+    match judge_conflicts(seen) {
+        Ok(()) => {
+            let mgr = state.read().await;
+            mgr.tasks.update(seen.id, resolve_conflicts);
+            mgr.tasks.wake();
+        }
+        Err(message) => {
+            state.read().await.tasks.update(seen.id, |task| {
+                task.merge_requested_at = None;
+            });
+            let need = (AttentionReason::Conflicts, Some(message), None);
+            attend(state, seen, Some(need)).await;
+        }
+    }
+}
+
+/// Sends a ready task back to its implementer to merge its base, resolving conflicts.
+pub fn resolve_conflicts(task: &mut Task) {
+    if task.phase != Phase::Ready || task.merge_in_flight {
+        return;
+    }
+    let step = Step::new(StepKind::ResolveConflicts, None, task.implementer.clone());
+    task.steps.push(step);
+    task.phase = Phase::Running;
+    task.merge_requested_at = None;
+    task.attention = None;
 }
 
 /// Sends a ready task back to its implementer to fix failed checks.
@@ -1012,6 +1089,7 @@ fn step_label(step: &Step) -> String {
         StepKind::Review | StepKind::SelfReview => format!("review {stage}"),
         StepKind::Fix => format!("fixes from review {stage}"),
         StepKind::FixChecks => "fixes for failed checks".into(),
+        StepKind::ResolveConflicts => "conflict resolution".into(),
     }
 }
 
@@ -1044,7 +1122,7 @@ fn next_step(task: &Task, finished: &Step) -> Option<Step> {
         }
         StepKind::SelfReview | StepKind::Fix => review(stage + 1),
         // Back to waiting for the checks.
-        StepKind::FixChecks => None,
+        StepKind::FixChecks | StepKind::ResolveConflicts => None,
     }
 }
 
@@ -1235,16 +1313,36 @@ pub async fn merge(state: &AppState, id: TaskId) -> Result<bool, String> {
         (mgr.shell().to_owned(), mgr.tasks_config().merge_method)
     };
     let result = git::pr_merge(&shell, &dir, &pr.url, method, pr.head.as_deref()).await;
+    // GitHub may find conflicts, as with a base that moved on, only when asked to merge.
+    let conflicts = match &result {
+        Ok(()) => None,
+        Err(_) => git::pr_view_mergeable(&shell, &dir, &pr.url)
+            .await
+            .ok()
+            .flatten()
+            .filter(|seen| seen.conflicts),
+    };
     let mgr = state.read().await;
-    mgr.tasks.update(id, |task| {
+    let task = mgr.tasks.update(id, |task| {
         task.merge_in_flight = false;
         if result.is_ok() {
             task.merge_requested_at = Some(now());
             task.merge_armed = true;
             task.attention = None;
         }
+        if let Some(seen) = conflicts.clone().filter(|_| task.phase == Phase::Ready) {
+            task.pr = Some(seen);
+        }
+        task.clone()
     });
     mgr.tasks.wake();
+    drop(mgr);
+    if let (Some(_), Some(task)) = (conflicts, task) {
+        if task.phase == Phase::Ready {
+            conflicted(state, &task).await;
+            return Ok(true);
+        }
+    }
     result.map(|()| true)
 }
 
@@ -1946,6 +2044,8 @@ mod tests {
             failed: Vec::new(),
             head: Some(head.into()),
             auto_merge: false,
+            conflicts: false,
+            base: None,
         }
     }
 
@@ -2015,6 +2115,43 @@ mod tests {
             judge_checks(&unchanged, &pr("b", failure), 0, 3, 3010),
             Checks::Failed(m) if m.ends_with("changed nothing: The test is flaky.")
         ));
+    }
+
+    #[test]
+    fn conflicts_go_back_to_the_implementer_a_few_times() {
+        let mut task = ready_task();
+        task.base = Some("main".into());
+        assert_eq!(judge_conflicts(&task), Ok(()));
+        let mut started = task.clone();
+        resolve_conflicts(&mut started);
+        assert_eq!(started.phase, Phase::Running);
+        let step = started.steps.last().unwrap();
+        assert!(step.kind.follows_up());
+        assert!(next_step(&started, step).is_none(), "then the checks again");
+
+        let resolved = |mut task: Task, head: &str| {
+            resolve_conflicts(&mut task);
+            task.steps.last_mut().unwrap().head = Some(head.into());
+            task.phase = Phase::Ready;
+            task
+        };
+        let once = resolved(task.clone(), "b");
+        assert_eq!(judge_conflicts(&once), Ok(()), "the base may have moved on");
+        let unchanged = resolved(task.clone(), "a");
+        assert_eq!(
+            judge_conflicts(&unchanged),
+            Err(
+                "The pull request conflicts with main, and the implementer changed nothing.".into()
+            )
+        );
+        let thrice = resolved(resolved(once.clone(), "c"), "d");
+        assert!(judge_conflicts(&thrice).is_err_and(|m| m.contains("after 3 resolutions")));
+        // Counted in a row: a check fix between starts over.
+        let mut between = resolved(once, "c");
+        fix_checks(&mut between);
+        between.steps.last_mut().unwrap().head = Some("e".into());
+        between.phase = Phase::Ready;
+        assert_eq!(judge_conflicts(&resolved(between, "f")), Ok(()));
     }
 
     #[test]

@@ -6,7 +6,8 @@
 # prompts. A reviewer waits while $BTMUX_FAKE_AGENTS/ask exists, as if for the
 # user's answer. One that fixes stops without reporting, until reminded, if
 # $BTMUX_FAKE_AGENTS/stall exists. Asked to fix failed checks, it adds ci-fixed.txt, which the
-# fake `gh` passes, unless $BTMUX_FAKE_AGENTS/flaky exists.
+# fake `gh` passes, unless $BTMUX_FAKE_AGENTS/flaky exists. Asked to resolve
+# conflicts, it runs the prompt's fetch and merge and keeps both sides.
 # Status comes from hooks, as for real agents.
 set -euo pipefail
 dir="${BTMUX_FAKE_AGENTS:-}"
@@ -58,6 +59,20 @@ turn() {
   case "$1" in
   *"is waiting for you to finish this step"*)
     report done "Decided and noted it."
+    ;;
+  *"conflicts with its base branch"*)
+    fetch=$(printf '%s\n' "$1" | sed -n 's/.*`\(git fetch [^`]*\)`.*/\1/p' | head -n 1)
+    merge=$(printf '%s\n' "$1" | sed -n 's/.*`\(git merge [^`]*\)`.*/\1/p' | head -n 1)
+    $fetch -q
+    if ! $merge -q --no-edit >/dev/null 2>&1; then
+      git diff --name-only --diff-filter=U | while IFS= read -r file; do
+        grep -v -e '^<<<<<<<' -e '^=======' -e '^>>>>>>>' "$file" >"$file.resolved"
+        mv "$file.resolved" "$file"
+        git add "$file"
+      done
+      git commit -q --no-edit
+    fi
+    report done "Merged the base, keeping both sides."
     ;;
   *"Checks failed on pull request"*)
     if [ -e "$dir/flaky" ]; then

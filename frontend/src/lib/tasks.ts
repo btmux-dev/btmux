@@ -64,6 +64,8 @@ export function stepLabel(step: Pick<Step, 'kind' | 'stage'>): string {
       return `Fix review ${stage}`;
     case 'fix_checks':
       return 'Fix checks';
+    case 'resolve_conflicts':
+      return 'Resolve conflicts';
   }
 }
 
@@ -85,6 +87,7 @@ export const ATTENTION_LABELS: Record<AttentionReason, string> = {
   pane_closed: 'Pane closed',
   error: 'Error',
   checks_failed: 'Checks failed',
+  conflicts: 'Conflicts',
   github_unreachable: 'GitHub unreachable',
   pr_closed: 'Pull request closed',
 };

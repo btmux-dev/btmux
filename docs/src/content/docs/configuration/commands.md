@@ -675,21 +675,22 @@ Create and manage tasks, which agents carry out from a description to a pull req
 Usage: btmux task <COMMAND>
 
 Commands:
-  create        Create a task and print its number. Refused in the panes of an unfinished task
-  list          Print every task as JSON, without descriptions and reports
-  show          Print a task as JSON, with its description, steps, and reports
-  wait          Wait until a task needs the user, is ready, or is finished (or a `--state`), then print it as JSON. Exits 2 on timeout
-  cancel        Stop a task's agents, keeping its worktree, branch, and pull request
-  retry         Try again after an error
-  restart-step  Start the current step again with a new agent
-  mark-done     End the current step without its agent's report
-  nudge         Remind the current step's agent to report
-  fix-checks    Have the implementer fix the pull request's failed checks
-  merge         Ask GitHub to merge the pull request
-  clean-up      Remove the worktree, discarding changes in it, and its window
-  delete        Remove a finished task from the list
-  report        End this pane's task step: `done` with a summary, or (for a reviewer whose findings the implementer fixes) `findings`. Text is read from stdin when not given
-  help          Print this message or the help of the given subcommand(s)
+  create             Create a task and print its number. Refused in the panes of an unfinished task
+  list               Print every task as JSON, without descriptions and reports
+  show               Print a task as JSON, with its description, steps, and reports
+  wait               Wait until a task needs the user, is ready, or is finished (or a `--state`), then print it as JSON. Exits 2 on timeout
+  cancel             Stop a task's agents, keeping its worktree, branch, and pull request
+  retry              Try again after an error
+  restart-step       Start the current step again with a new agent
+  mark-done          End the current step without its agent's report
+  nudge              Remind the current step's agent to report
+  fix-checks         Have the implementer fix the pull request's failed checks
+  resolve-conflicts  Have the implementer resolve the pull request's conflicts with its base
+  merge              Ask GitHub to merge the pull request
+  clean-up           Remove the worktree, discarding changes in it, and its window
+  delete             Remove a finished task from the list
+  report             End this pane's task step: `done` with a summary, or (for a reviewer whose findings the implementer fixes) `findings`. Text is read from stdin when not given
+  help               Print this message or the help of the given subcommand(s)
 ```
 
 #### `btmux task create`
@@ -861,6 +862,17 @@ Have the implementer fix the pull request's failed checks
 
 ```text
 Usage: btmux task fix-checks <ID>
+
+Arguments:
+  <ID>
+```
+
+#### `btmux task resolve-conflicts`
+
+Have the implementer resolve the pull request's conflicts with its base
+
+```text
+Usage: btmux task resolve-conflicts <ID>
 
 Arguments:
   <ID>

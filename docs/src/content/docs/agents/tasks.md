@@ -81,7 +81,14 @@ You can also create one from a shell or an agent; see
    and btmux pushes, so the checks run again. This repeats up to `fix-checks` times (3 by
    default). A failure the change didn't cause, such as a flaky test, gets
    no fix: the implementer says so, and the task waits for you.
-6. **Clean up.** After the merge, btmux removes the worktree, its window, and
+6. **Resolve conflicts**, if the pull request conflicts with its base, such
+   as after the base moved on. This comes before checks, which may not run
+   on a conflicting pull request, and also when GitHub refuses a merge for
+   it. The implementer merges the base into its branch, resolves the
+   conflicts, and commits; btmux pushes. Rebasing would need a force push,
+   so it doesn't. After 3 rounds in a row, or one that changed nothing, the
+   task waits for you.
+7. **Clean up.** After the merge, btmux removes the worktree, its window, and
    the branch, local and remote. It also closes the session if the task
    created it and nothing else runs there. If you changed files in the
    worktree, it waits for you: **Retry** once they're committed or gone, or
@@ -135,6 +142,7 @@ and the Tasks tab shows how many tasks are waiting. That happens when:
 | Agent stopped         | The agent exited, or never started                                |
 | Pane closed           | The step's pane was closed                                        |
 | Checks failed         | Checks still fail after the implementer's fixes, or it found none |
+| Conflicts             | The pull request still conflicts with its base after resolutions  |
 | Pull request closed   | The pull request was closed without merging                       |
 | Error                 | Setup, a push, or `gh` failed; the message says what              |
 
@@ -158,6 +166,7 @@ Other actions:
 | Retry              | Tries again after an error, or after you reopen a closed pull request     |
 | Merge              | Asks GitHub to merge the pull request at the commit last checked          |
 | Fix checks         | Has the implementer fix the failed checks once more, or before the rest end |
+| Resolve conflicts  | Has the implementer merge the base and resolve conflicts once more        |
 | Cancel task        | Stops its agents and any auto-merge btmux turned on, keeping the rest     |
 | Clean up           | Removes the worktree, discarding changes in it, and its window            |
 | Delete             | Removes a finished task from the list                                     |
@@ -220,7 +229,7 @@ command exits 2 on a timeout. A nudged task keeps its `attention` until the
 agent works again.
 
 Actions are `cancel`, `retry`, `restart-step`, `mark-done`, `nudge` (remind to
-report), `fix-checks`, `merge`, `clean-up`, and `delete`. Over REST the body is
+report), `fix-checks`, `resolve-conflicts`, `merge`, `clean-up`, and `delete`. Over REST the body is
 `{"type": "cancel"}`, with underscores (`restart_step`); `mark_done` takes a
 `summary`, and `clean_up` needs `keep_branch`. The command and the MCP tool
 keep the branch unless told to delete it (`--delete-branch`,

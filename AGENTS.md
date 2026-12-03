@@ -305,7 +305,11 @@ head btmux pushed (`headRefOid`, for 2 minutes), and none yet means pending
 for 5 minutes after a push or after the runner first saw that head, as others
 push too; a pass counts a minute after (`SETTLE`). A failure counts once no
 check is pending; `STALE` is a failure, as the check never finished, unless a
-newer run superseded it (`current_checks`). Failed polls are retried. `finish` refuses a worktree on a branch that isn't
+newer run superseded it (`current_checks`). A pull request that conflicts
+with its base, polled or when a merge is refused (`pr_view_mergeable` waits
+out GitHub's `UNKNOWN`), becomes a `resolve_conflicts` step before checks
+count: the implementer merges the PR's current base (`baseRefName`), up to 3
+times in a row. Failed polls are retried. `finish` refuses a worktree on a branch that isn't
 the task's (`owns_branch`: its own, or, before its PR, that renamed by its
 reflog), and cleanup deletes no other. The runner works on snapshots, so what
 it writes back checks the task is still where it was (`finishing`, `attend`,

@@ -959,7 +959,7 @@ reviewer_questions: Questions, };
 export type Phase = "setup" | "running" | "ready" | "merged" | "done" | "canceled";
 
 // prettier-ignore
-export type StepKind = "implement" | "review" | "self_review" | "fix" | "fix_checks";
+export type StepKind = "implement" | "review" | "self_review" | "fix" | "fix_checks" | "resolve_conflicts";
 
 // prettier-ignore
 export type ReportKind = "done" | "findings";
@@ -999,7 +999,7 @@ restarted: boolean,
 reminded: boolean, };
 
 // prettier-ignore
-export type AttentionReason = "question" | "blocked" | "agent_exited" | "pane_closed" | "error" | "checks_failed" | "github_unreachable" | "pr_closed";
+export type AttentionReason = "question" | "blocked" | "agent_exited" | "pane_closed" | "error" | "checks_failed" | "conflicts" | "github_unreachable" | "pr_closed";
 
 // prettier-ignore
 export type Attention = { reason: AttentionReason, message: string | null,
@@ -1030,7 +1030,15 @@ head: string | null,
 /**
  * GitHub merges it by itself once it can.
  */
-auto_merge: boolean, };
+auto_merge: boolean,
+/**
+ * It can't be merged without resolving conflicts with its base.
+ */
+conflicts: boolean,
+/**
+ * Its base branch now, which may have been changed since the task began.
+ */
+base: string | null, };
 
 // prettier-ignore
 export type Task = { id: number, title: string, body: string,
@@ -1074,7 +1082,7 @@ merge_armed: boolean, attention: Attention | null,
 cleaned_up: boolean, };
 
 // prettier-ignore
-export type TaskAction = { "type": "cancel" } | { "type": "retry" } | { "type": "restart_step" } | { "type": "mark_done", summary: string | null, } | { "type": "nudge" } | { "type": "fix_checks" } | { "type": "merge" } | { "type": "clean_up", keep_branch: boolean, } | { "type": "delete" };
+export type TaskAction = { "type": "cancel" } | { "type": "retry" } | { "type": "restart_step" } | { "type": "mark_done", summary: string | null, } | { "type": "nudge" } | { "type": "fix_checks" } | { "type": "resolve_conflicts" } | { "type": "merge" } | { "type": "clean_up", keep_branch: boolean, } | { "type": "delete" };
 
 // prettier-ignore
 export type ConfigUpdate = { prefix?: string, shell?: string, show_pane_titles?: boolean, keys?: { [key in string]: string }, session_sort?: SessionSort, window_sort?: WindowSort, editor?: Editor,

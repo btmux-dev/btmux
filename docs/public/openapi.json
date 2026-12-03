@@ -4960,6 +4960,7 @@
           "pane_closed",
           "error",
           "checks_failed",
+          "conflicts",
           "github_unreachable",
           "pr_closed"
         ]
@@ -7771,7 +7772,8 @@
           "review",
           "self_review",
           "fix",
-          "fix_checks"
+          "fix_checks",
+          "resolve_conflicts"
         ]
       },
       "SwitchWindowRequest": {
@@ -8231,6 +8233,21 @@
           },
           {
             "type": "object",
+            "description": "Have the implementer resolve the pull request's conflicts with its base.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "resolve_conflicts"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "Merge the pull request now.",
             "required": [
               "type"
@@ -8327,6 +8344,17 @@
           "auto_merge": {
             "type": "boolean",
             "description": "GitHub merges it by itself once it can."
+          },
+          "conflicts": {
+            "type": "boolean",
+            "description": "It can't be merged without resolving conflicts with its base."
+          },
+          "base": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its base branch now, which may have been changed since the task began."
           }
         }
       },
