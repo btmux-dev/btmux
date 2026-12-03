@@ -127,6 +127,23 @@ struct Inner {
     path: Option<PathBuf>,
 }
 
+#[derive(Debug)]
+pub enum ProfileError {
+    Invalid(String),
+    Missing(String),
+    Write(String),
+}
+
+impl std::fmt::Display for ProfileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Invalid(message) | Self::Missing(message) | Self::Write(message) => {
+                f.write_str(message)
+            }
+        }
+    }
+}
+
 /// Every task profile, saved on each change and broadcast to control sockets.
 pub struct Profiles {
     inner: Mutex<Inner>,
@@ -157,8 +174,7 @@ impl Profiles {
         let mut inner = self.inner.lock().unwrap();
         inner.saved = saved;
         inner.path = Some(path);
-        drop(inner);
-        self.publish();
+        self.publish(&inner.saved);
     }
 
     /// Every profile, by name.
@@ -178,61 +194,74 @@ impl Profiles {
     }
 
     /// Checks `profile` and saves it, replacing one of the same name.
-    pub fn save(&self, profile: &TaskProfile) -> Result<TaskProfile, String> {
-        let profile = profile.checked()?;
+    pub fn save(&self, profile: &TaskProfile) -> Result<TaskProfile, ProfileError> {
+        let profile = profile.checked().map_err(ProfileError::Invalid)?;
         let mut inner = self.inner.lock().unwrap();
-        let profiles = &mut inner.saved.profiles;
+        let mut saved = Saved {
+            profiles: inner.saved.profiles.clone(),
+        };
+        let profiles = &mut saved.profiles;
         match profiles.iter().position(|p| p.name == profile.name) {
             Some(index) => profiles[index] = profile.clone(),
             None if profiles.len() >= MAX_PROFILES => {
-                return Err(format!("At most {MAX_PROFILES} task profiles"));
+                return Err(ProfileError::Invalid(format!(
+                    "At most {MAX_PROFILES} task profiles"
+                )));
             }
             None => {
                 profiles.push(profile.clone());
                 profiles.sort_by_cached_key(|p| (p.name.to_lowercase(), p.name.clone()));
             }
         }
-        Self::save_file(&inner);
-        drop(inner);
-        self.publish();
+        self.commit(&mut inner, saved)?;
         Ok(profile)
     }
 
-    /// Deletes a profile; false if there was none of that name.
-    pub fn delete(&self, name: &str) -> bool {
+    pub fn delete(&self, name: &str) -> Result<(), ProfileError> {
         let name = name.trim();
         let mut inner = self.inner.lock().unwrap();
-        let before = inner.saved.profiles.len();
-        inner.saved.profiles.retain(|p| p.name != name);
-        if inner.saved.profiles.len() == before {
-            return false;
+        let mut saved = Saved {
+            profiles: inner.saved.profiles.clone(),
+        };
+        saved.profiles.retain(|p| p.name != name);
+        if saved.profiles.len() == inner.saved.profiles.len() {
+            return Err(ProfileError::Missing(format!(
+                "No task profile named {name:?}"
+            )));
         }
-        Self::save_file(&inner);
-        drop(inner);
-        self.publish();
-        true
+        self.commit(&mut inner, saved)
     }
 
     /// `ServerMessage::TaskProfiles` with every profile.
     pub fn message(&self) -> String {
+        Self::snapshot(&self.inner.lock().unwrap().saved)
+    }
+
+    fn snapshot(saved: &Saved) -> String {
         serde_json::to_string(&crate::ws::control::ServerMessage::TaskProfiles {
-            profiles: self.list(),
+            profiles: saved.profiles.clone(),
         })
         .unwrap()
     }
 
-    fn publish(&self) {
-        let _ = self.events.send(self.message());
+    fn publish(&self, saved: &Saved) {
+        let _ = self.events.send(Self::snapshot(saved));
     }
 
-    fn save_file(inner: &Inner) {
-        let Some(path) = &inner.path else { return };
-        let json = serde_json::to_vec_pretty(&inner.saved).unwrap();
-        let tmp = path.with_extension("json.tmp");
-        let result = std::fs::write(&tmp, json).and_then(|()| std::fs::rename(&tmp, path));
-        if let Err(error) = result {
-            tracing::warn!("cannot save {}: {error}", path.display());
+    fn commit(&self, inner: &mut Inner, saved: Saved) -> Result<(), ProfileError> {
+        if let Some(path) = &inner.path {
+            let json = serde_json::to_vec_pretty(&saved).unwrap();
+            let tmp = path.with_extension("json.tmp");
+            std::fs::write(&tmp, json)
+                .and_then(|()| std::fs::rename(&tmp, path))
+                .map_err(|error| {
+                    ProfileError::Write(format!("Cannot save {}: {error}", path.display()))
+                })?;
         }
+        inner.saved = saved;
+        // Publish under the lock so clients see snapshots in commit order.
+        self.publish(&inner.saved);
+        Ok(())
     }
 }
 
@@ -336,8 +365,11 @@ mod tests {
         ] {
             assert!(profiles.save(&bad).is_err(), "{bad:?}");
         }
-        assert!(profiles.delete(" alpha "));
-        assert!(!profiles.delete("alpha"));
+        profiles.delete(" alpha ").unwrap();
+        assert!(matches!(
+            profiles.delete("alpha"),
+            Err(ProfileError::Missing(_))
+        ));
         assert_eq!(profiles.list().len(), 1);
     }
 
@@ -393,6 +425,42 @@ mod tests {
         let other = manager();
         other.tasks.load(dir.join("tasks.json"));
         assert_eq!(other.tasks.profiles.list(), mgr.tasks.profiles.list());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn failed_writes_keep_the_saved_profiles_and_send_no_update() {
+        let dir = std::env::temp_dir().join(format!("btmux-profiles-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mgr = manager();
+        mgr.tasks.load(dir.join("tasks.json"));
+        let profiles = &mgr.tasks.profiles;
+        let saved = profiles.save(&profile()).unwrap();
+        let mut events = mgr.events().subscribe();
+        let tmp = dir.join(FILE_NAME).with_extension("json.tmp");
+        std::fs::create_dir(&tmp).unwrap();
+
+        let changed = TaskProfile {
+            merge: MergeMode::Manual,
+            ..profile()
+        };
+        assert!(matches!(
+            profiles.save(&changed),
+            Err(ProfileError::Write(_))
+        ));
+        assert!(matches!(
+            profiles.delete(&saved.name),
+            Err(ProfileError::Write(_))
+        ));
+        assert_eq!(profiles.list(), vec![saved]);
+        assert!(matches!(
+            events.try_recv(),
+            Err(broadcast::error::TryRecvError::Empty)
+        ));
+
+        std::fs::remove_dir(&tmp).unwrap();
+        profiles.save(&changed).unwrap();
+        assert_eq!(profiles.list()[0].merge, MergeMode::Manual);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

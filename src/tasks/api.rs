@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::control::{self, CreateError, TaskCaller, TaskState, TaskSummary};
-use super::profiles::TaskProfile;
+use super::profiles::{ProfileError, TaskProfile};
 use super::{prompts, AgentCli, AgentSpec, ReportKind, TaskAction, TaskId, TaskSpec};
 use crate::config::TasksConfig;
 use crate::AppState;
@@ -189,6 +189,15 @@ fn no_profile(name: &str) -> Response {
         .into_response()
 }
 
+fn profile_error(error: ProfileError) -> Response {
+    let status = match error {
+        ProfileError::Invalid(_) => StatusCode::BAD_REQUEST,
+        ProfileError::Missing(_) => StatusCode::NOT_FOUND,
+        ProfileError::Write(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    (status, error.to_string()).into_response()
+}
+
 #[cfg_attr(test, utoipa::path(
     get,
     path = "/api/task-profiles",
@@ -215,6 +224,7 @@ pub(crate) async fn list_profiles(State(state): State<AppState>) -> Response {
     responses(
         (status = 200, description = "The profile as saved", body = TaskProfile),
         (status = 400, description = "An invalid profile", body = String, content_type = "text/plain"),
+        (status = 500, description = "The profile could not be written", body = String, content_type = "text/plain"),
     ),
 ))]
 pub(crate) async fn save_profile(
@@ -223,7 +233,7 @@ pub(crate) async fn save_profile(
 ) -> Response {
     match state.read().await.tasks.profiles.save(&profile) {
         Ok(profile) => Json(profile).into_response(),
-        Err(error) => (StatusCode::BAD_REQUEST, error).into_response(),
+        Err(error) => profile_error(error),
     }
 }
 
@@ -264,6 +274,7 @@ pub(crate) async fn get_profile(
     responses(
         (status = 204, description = "Deleted"),
         (status = 404, description = "No such profile", body = String, content_type = "text/plain"),
+        (status = 500, description = "The profile could not be deleted from disk", body = String, content_type = "text/plain"),
     ),
 ))]
 pub(crate) async fn delete_profile(
@@ -271,8 +282,8 @@ pub(crate) async fn delete_profile(
     Path(name): Path<String>,
 ) -> Response {
     match state.read().await.tasks.profiles.delete(&name) {
-        true => StatusCode::NO_CONTENT.into_response(),
-        false => no_profile(&name),
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => profile_error(error),
     }
 }
 

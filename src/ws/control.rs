@@ -306,14 +306,16 @@ async fn handle_command(
     }
     if let ClientMessage::SaveTaskProfile { profile } = &cmd {
         let mgr = state.read().await;
-        return mgr.tasks.profiles.save(profile).map(|_| ());
+        return mgr
+            .tasks
+            .profiles
+            .save(profile)
+            .map(|_| ())
+            .map_err(|e| e.to_string());
     }
     if let ClientMessage::DeleteTaskProfile { name } = &cmd {
         let mgr = state.read().await;
-        return match mgr.tasks.profiles.delete(name) {
-            true => Ok(()),
-            false => Err(format!("No task profile named {:?}", name.trim())),
-        };
+        return mgr.tasks.profiles.delete(name).map_err(|e| e.to_string());
     }
 
     // Worktree commands run git off the lock and broadcast their own state.

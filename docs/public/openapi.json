@@ -3722,6 +3722,16 @@
                 }
               }
             }
+          },
+          "500": {
+            "description": "The profile could not be written",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       }
@@ -3837,6 +3847,16 @@
           },
           "404": {
             "description": "No such profile",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The profile could not be deleted from disk",
             "content": {
               "text/plain": {
                 "schema": {

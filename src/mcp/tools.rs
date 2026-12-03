@@ -705,7 +705,7 @@ impl BtmuxMcpServer {
     ) -> Result<CallToolResult, ErrorData> {
         match self.state.read().await.tasks.profiles.save(&profile) {
             Ok(profile) => ok_json(profile),
-            Err(error) => tool_error(error),
+            Err(error) => tool_error(error.to_string()),
         }
     }
 
@@ -715,8 +715,8 @@ impl BtmuxMcpServer {
         Parameters(TaskProfileRefParams { name }): Parameters<TaskProfileRefParams>,
     ) -> Result<CallToolResult, ErrorData> {
         match self.state.read().await.tasks.profiles.delete(&name) {
-            true => ok_text("ok"),
-            false => tool_error(format!("no task profile named {:?}", name.trim())),
+            Ok(()) => ok_text("ok"),
+            Err(error) => tool_error(error.to_string()),
         }
     }
 
