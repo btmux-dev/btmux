@@ -375,6 +375,9 @@ pub struct TaskPr {
     /// It can't be merged without resolving conflicts with its base.
     #[serde(default)]
     pub conflicts: bool,
+    /// Its base branch now, which may have been changed since the task began.
+    #[serde(default)]
+    pub base: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
@@ -1189,6 +1192,7 @@ mod tests {
                 head: Some("a".into()),
                 auto_merge: false,
                 conflicts: false,
+                base: None,
             });
             task.merge_in_flight = true;
         });
@@ -1231,6 +1235,7 @@ mod tests {
                     head: None,
                     auto_merge: false,
                     conflicts: false,
+                    base: None,
                 });
             });
         };

@@ -1034,7 +1034,11 @@ auto_merge: boolean,
 /**
  * It can't be merged without resolving conflicts with its base.
  */
-conflicts: boolean, };
+conflicts: boolean,
+/**
+ * Its base branch now, which may have been changed since the task began.
+ */
+base: string | null, };
 
 // prettier-ignore
 export type Task = { id: number, title: string, body: string,

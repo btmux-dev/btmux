@@ -178,6 +178,13 @@ When you're finished, report what you found and fixed:\n\n{done}\n\n{TAIL}\n",
     )
 }
 
+/// The pull request's base branch: the one it has now, which may have been
+/// changed since the task began, else the task's.
+pub fn pr_base(task: &Task) -> Option<&str> {
+    let current = task.pr.as_ref().and_then(|pr| pr.base.as_deref());
+    current.or(task.base.as_deref())
+}
+
 /// Sent to the implementer when the pull request conflicts with its base.
 fn resolve_conflicts(task: &Task, step: &Step) -> String {
     let done = report_done(task);
@@ -186,12 +193,12 @@ fn resolve_conflicts(task: &Task, step: &Step) -> String {
         .pr
         .as_ref()
         .map_or("?".into(), |pr| pr.number.to_string());
-    let base = task.base.as_deref().unwrap_or("main");
+    let base = pr_base(task).unwrap_or("main");
     format!(
         "Pull request {number} for task {} conflicts with its base branch `{base}`, so GitHub \
 can't merge it.\n\n\
-Run `git fetch origin {base}` and `git merge origin/{base}`, then resolve each conflict so that \
-both the task's changes and those made on `{base}` keep working. Run the tests where the \
+Run `git fetch origin refs/heads/{base}` and `git merge FETCH_HEAD`, then resolve each conflict \
+so that both the task's changes and those made on `{base}` keep working. Run the tests where the \
 project has them, commit the merge, and leave the working tree clean. Don't rebase or amend \
 commits already pushed: btmux pushes without force. Don't push either: btmux does, and the \
 checks run again. {ask}\n\n\
@@ -450,6 +457,7 @@ mod tests {
             head: None,
             auto_merge: false,
             conflicts: false,
+            base: None,
         });
         let step = Step::new(StepKind::FixChecks, None, task.implementer.clone());
         let text = follow_up(&task, &step);
@@ -465,8 +473,25 @@ mod tests {
         task.base = Some("trunk".into());
         let step = Step::new(StepKind::ResolveConflicts, None, task.implementer.clone());
         let text = follow_up(&task, &step);
-        assert!(text.contains("git merge origin/trunk"));
+        // The fetched commit: `origin/trunk` may not be a tracked ref.
+        assert!(text.contains("git fetch origin refs/heads/trunk"));
+        assert!(text.contains("git merge FETCH_HEAD"));
         assert!(text.contains("Don't rebase"));
+        // The pull request's base now, as it may have been changed.
+        task.pr = Some(TaskPr {
+            number: 7,
+            url: "https://github.com/a/b/pull/7".into(),
+            status: PrStatus::Open,
+            checks: None,
+            failed: Vec::new(),
+            head: None,
+            auto_merge: false,
+            conflicts: true,
+            base: Some("release".into()),
+        });
+        let text = follow_up(&task, &step);
+        assert!(text.contains("git fetch origin refs/heads/release"));
+        assert!(!text.contains("trunk"));
         assert!(start(&task, &step).contains("you take over"));
     }
 

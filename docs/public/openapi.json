@@ -8348,6 +8348,13 @@
           "conflicts": {
             "type": "boolean",
             "description": "It can't be merged without resolving conflicts with its base."
+          },
+          "base": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its base branch now, which may have been changed since the task began."
           }
         }
       },

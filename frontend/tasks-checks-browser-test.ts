@@ -189,6 +189,12 @@ try {
   writeFileSync(path.join(gh, 'pr', 'unknown'), '');
   const logged = readFileSync(path.join(gh, 'log'), 'utf8').length;
   await create('Say hello once more', 'Merge once checks pass');
+  const implemented = await waitForTask(3, (task) => task.steps[0]?.head != null);
+  // The task's hello.txt meets another on main.
+  writeFileSync(path.join(repo, 'hello.txt'), 'Hi.\n');
+  git(repo, 'add', 'hello.txt');
+  git(repo, 'commit', '-qm', 'Say hi');
+  git(repo, 'push', '-q', 'origin', 'main');
   const merged = await waitForTask(3, (task) => task.phase === 'done' || !!task.attention, 240_000);
   assert.equal(merged.attention, null, JSON.stringify(merged.attention));
   assert.deepEqual(
@@ -197,6 +203,11 @@ try {
   );
   const merges = readFileSync(path.join(gh, 'log'), 'utf8').slice(logged).match(/^pr merge /gm);
   assert.equal(merges?.length, 2, 'refused, then merged once resolved');
+  // A merge commit of the task's work and main's, both kept.
+  const resolution = merged.steps[1].head!;
+  assert.equal(git(origin, 'rev-list', '--parents', '-n', '1', resolution).split(' ').length, 3);
+  assert.equal(git(origin, 'merge-base', '--is-ancestor', implemented.steps[0].head!, resolution), '');
+  assert.equal(git(origin, 'show', `${resolution}:hello.txt`), 'Hello.\nHi.');
 
   assert.deepEqual(errors, []);
 } finally {

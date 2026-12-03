@@ -670,7 +670,7 @@ pub async fn disarm(state: &AppState, task: &Task) -> Result<(), String> {
 /// Whether the implementer should resolve the pull request's conflicts
 /// again, or why the user should.
 fn judge_conflicts(task: &Task) -> Result<(), String> {
-    let base = task.base.as_deref().unwrap_or("its base");
+    let base = super::prompts::pr_base(task).unwrap_or("its base");
     if let [.., before, last] = task.steps.as_slice() {
         if last.kind == StepKind::ResolveConflicts
             && last.head.is_some()
@@ -1316,7 +1316,7 @@ pub async fn merge(state: &AppState, id: TaskId) -> Result<bool, String> {
     // GitHub may find conflicts, as with a base that moved on, only when asked to merge.
     let conflicts = match &result {
         Ok(()) => None,
-        Err(_) => git::pr_view(&shell, &dir, &pr.url, None)
+        Err(_) => git::pr_view_mergeable(&shell, &dir, &pr.url)
             .await
             .ok()
             .flatten()
@@ -2045,6 +2045,7 @@ mod tests {
             head: Some(head.into()),
             auto_merge: false,
             conflicts: false,
+            base: None,
         }
     }
 

@@ -275,6 +275,14 @@ async fn gh(shell: &str, dir: &Path) -> Result<Command, String> {
     Ok(command)
 }
 
+/// Whether GitHub has worked out if the pull request can be merged.
+fn mergeable_known(value: &serde_json::Value) -> bool {
+    matches!(
+        value["mergeable"].as_str(),
+        Some("MERGEABLE" | "CONFLICTING")
+    )
+}
+
 fn parse_pr(value: &serde_json::Value) -> Option<TaskPr> {
     let number = value["number"].as_u64()? as u32;
     let url = value["url"].as_str()?.to_string();
@@ -296,6 +304,7 @@ fn parse_pr(value: &serde_json::Value) -> Option<TaskPr> {
         auto_merge: value["autoMergeRequest"].is_object(),
         // `UNKNOWN` while GitHub works it out.
         conflicts: value["mergeable"].as_str() == Some("CONFLICTING"),
+        base: value["baseRefName"].as_str().map(str::to_owned),
     })
 }
 
@@ -389,8 +398,8 @@ fn failed(rollup: &serde_json::Value) -> Vec<FailedCheck> {
         .collect()
 }
 
-const PR_FIELDS: &str =
-    "number,url,state,isDraft,headRefOid,autoMergeRequest,mergeable,statusCheckRollup";
+const PR_FIELDS: &str = "number,url,state,isDraft,headRefOid,baseRefName,autoMergeRequest,\
+mergeable,statusCheckRollup";
 
 /// The pull request `selector` names: its URL, or a branch of `repo`.
 pub async fn pr_view(
@@ -399,19 +408,52 @@ pub async fn pr_view(
     selector: &str,
     repo: Option<&str>,
 ) -> Result<Option<TaskPr>, String> {
+    let value = view(shell, dir, selector, repo).await?;
+    Ok(value.as_ref().and_then(parse_pr))
+}
+
+async fn view(
+    shell: &str,
+    dir: &Path,
+    selector: &str,
+    repo: Option<&str>,
+) -> Result<Option<serde_json::Value>, String> {
     let mut command = gh(shell, dir).await?;
     command.args(["pr", "view", selector, "--json", PR_FIELDS]);
     if let Some(repo) = repo {
         command.args(["--repo", repo]);
     }
     match output(command, "gh pr view", GH_TIMEOUT).await {
-        Ok(json) => {
-            let value: serde_json::Value =
-                serde_json::from_str(&json).map_err(|e| format!("gh pr view: {e}"))?;
-            Ok(parse_pr(&value))
-        }
+        Ok(json) => serde_json::from_str(&json)
+            .map(Some)
+            .map_err(|e| format!("gh pr view: {e}")),
         Err(error) if error.contains("no pull requests found") => Ok(None),
         Err(error) => Err(error),
+    }
+}
+
+/// Views at most this many times while GitHub works out mergeability.
+const MERGEABLE_TRIES: u32 = 6;
+/// Between those views.
+const MERGEABLE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// The pull request at `url` once GitHub knows whether it conflicts, or as
+/// last seen if it doesn't after a while. GitHub works that out in the
+/// background, as after a refused merge.
+pub async fn pr_view_mergeable(
+    shell: &str,
+    dir: &Path,
+    url: &str,
+) -> Result<Option<TaskPr>, String> {
+    let mut tries = 1;
+    loop {
+        let value = view(shell, dir, url, None).await?;
+        let known = value.as_ref().is_none_or(mergeable_known);
+        if known || tries >= MERGEABLE_TRIES {
+            return Ok(value.as_ref().and_then(parse_pr));
+        }
+        tries += 1;
+        tokio::time::sleep(MERGEABLE_WAIT).await;
     }
 }
 
@@ -623,6 +665,11 @@ mod tests {
         assert!(conflicting("CONFLICTING"));
         assert!(!conflicting("UNKNOWN"), "not known yet");
         assert!(!conflicting("MERGEABLE"));
+        assert!(!mergeable_known(&json!({"mergeable": "UNKNOWN"})));
+        assert!(mergeable_known(&json!({"mergeable": "CONFLICTING"})));
+        let pr =
+            parse_pr(&json!({"number": 7, "url": "u", "state": "OPEN", "baseRefName": "release"}));
+        assert_eq!(pr.unwrap().base.as_deref(), Some("release"));
         let queued = |state: &str, queued: bool| {
             parse_queued(&json!({"data": {"resource": {"state": state, "isInMergeQueue": queued}}}))
         };
