@@ -93,6 +93,9 @@ rustPlatform.buildRustPackage {
     pkg-config
   ];
   buildInputs = [ zlib ];
+  # Newer nixpkgs make build scripts link system libraries (zstd, aws-lc,
+  # libgit2); build the vendored ones the lock pins instead.
+  dontCargoUseSystemLibs = true;
   # cmake is for build scripts only.
   dontUseCmakeConfigure = true;
 
