@@ -208,11 +208,14 @@ reduced motion setting, stops this.
 
 A task that waits for you moves to **Needs you** and sends a notification,
 and the Tasks tab shows how many tasks are waiting. The task sends its
-agents' notifications: their own, such as for a finished turn or a permission
-prompt, are left out while the task runs, so you hear once, and only when the
-task needs you. A notification about an agent opens its pane when clicked,
-and shows no toast while you're looking at that pane. Shells and agents you
-start yourself in the task's window notify as usual. That happens when:
+agents' notifications: the agent working on the current step doesn't notify on
+its own, such as for a finished turn or a permission prompt, so you hear once,
+and only when the task needs you. A notification about an agent marks its pane
+like the agent's own would, opens the pane when clicked, and shows no toast
+while you're looking at that pane. Agents kept for later steps, an
+implementer waiting for its pull request, and shells and agents you start
+yourself in the task's window notify as usual. So does an agent when the
+task is paused until you retry. The task needs you in these cases:
 
 | Reason                | What happened                                                     |
 | --------------------- | ----------------------------------------------------------------- |

@@ -559,32 +559,35 @@ pub(crate) struct AgyToolCall {
 }
 
 impl PaneNotifyRequest {
+    fn reported_event(&self) -> &str {
+        self.hook_event_name
+            .as_deref()
+            .or(self.event.as_deref())
+            .unwrap_or("unknown")
+    }
+
     fn resolve_event(&self) -> String {
-        let event = self
-            .hook_event_name
-            .clone()
-            .or_else(|| self.event.clone())
-            .unwrap_or_else(|| "unknown".to_string());
+        let event = self.reported_event();
         // Antigravity has one Stop event, with a reason. Its docs spell
         // reasons in lowercase; 1.5.14 sends them in uppercase.
         let reason = self
             .termination_reason
             .as_deref()
             .map(str::to_ascii_uppercase);
-        match (event.as_str(), reason.as_deref()) {
+        match (event, reason.as_deref()) {
             ("Stop", Some("USER_CANCELED" | "USER_CANCELLED")) => "Interrupt".into(),
             // Step, invocation, and token limits end the turn unfinished.
             ("Stop", Some(reason)) if reason == "ERROR" || reason.starts_with("MAX_") => {
                 "StopFailure".into()
             }
-            _ => event,
+            _ => event.into(),
         }
     }
 
     /// An Antigravity turn that ended with background tasks still running:
     /// they resume it, and its last Stop finishes it.
-    fn awaits_background_work(&self, event: &str) -> bool {
-        event == "Stop" && self.fully_idle == Some(false)
+    fn awaits_background_work(&self) -> bool {
+        self.reported_event() == "Stop" && self.fully_idle == Some(false)
     }
 
     /// What a StopFailure failed with: its error, else Antigravity's reason.
@@ -806,10 +809,10 @@ pub(crate) async fn api_pane_notify(
     headers: HeaderMap,
     Json(body): Json<PaneNotifyRequest>,
 ) -> Response {
-    let event = body.resolve_event();
-    if body.awaits_background_work(&event) {
+    if body.awaits_background_work() {
         return StatusCode::NO_CONTENT.into_response();
     }
+    let event = body.resolve_event();
     let level = body.level.unwrap_or_else(|| infer_level(&event));
     let (title, notif_body) = body.resolve_title_body(&event);
     let lineage = if matches!(
@@ -821,6 +824,7 @@ pub(crate) async fn api_pane_notify(
         hook_lineage(&headers)
     };
     let report = body.agent_report(&event, notif_body.as_deref(), lineage);
+    let agent_alert = body.hook_event_name.is_some() || report.is_some();
     let mut mgr = state.write().await;
     if mgr.find_pane(pane_id).is_none() {
         return StatusCode::NOT_FOUND.into_response();
@@ -872,6 +876,12 @@ pub(crate) async fn api_pane_notify(
     );
     tracing::debug!(pane_id = %pane_id, body = notif_body.as_deref().unwrap_or("-"), "hook notification body");
 
+    // Not held either, so it can't go out once the step has moved on.
+    if agent_alert && mgr.tasks.handles_agent_alerts(pane_id) {
+        mgr.drop_held_alert(pane_id);
+        tracing::debug!(pane_id = %pane_id, "alert left to the task runner");
+        return StatusCode::NO_CONTENT.into_response();
+    }
     let alert = PaneAlert {
         level,
         title,
@@ -883,27 +893,37 @@ pub(crate) async fn api_pane_notify(
     } else {
         Some((event, alert))
     };
-    match alert {
-        Some((event, alert)) => deliver_pane_alert(&mut mgr, pane_id, event, alert),
-        None => tracing::debug!(pane_id = %pane_id, "alert held for background work"),
+    if let Some((event, alert)) = alert {
+        alert_pane(&mut mgr, pane_id, event, alert);
+    } else {
+        tracing::debug!(pane_id = %pane_id, "alert held for background work");
     }
     StatusCode::NO_CONTENT.into_response()
 }
 
-/// Marks the pane and notifies every client, unless a task's agent runs
-/// in it: the task runner notifies for those.
+/// Delivers a deferred alert if the runner hasn't taken over the pane's alerts.
 pub(crate) fn deliver_pane_alert(
     mgr: &mut crate::session::manager::SessionManager,
     pane_id: Uuid,
     event: String,
     alert: PaneAlert,
 ) {
-    if mgr.tasks.runs_agent(pane_id) {
+    if mgr.tasks.handles_agent_alerts(pane_id) {
         tracing::debug!(pane_id = %pane_id, "alert left to the task runner");
         return;
     }
+    alert_pane(mgr, pane_id, event, alert);
+}
+
+/// Marks the pane and notifies every client. Returns whether the pane exists.
+pub(crate) fn alert_pane(
+    mgr: &mut crate::session::manager::SessionManager,
+    pane_id: Uuid,
+    event: String,
+    alert: PaneAlert,
+) -> bool {
     let Some(pane) = mgr.find_pane_mut(pane_id) else {
-        return;
+        return false;
     };
     pane.notify(alert.clone());
     ws::control::broadcast_state(mgr);
@@ -916,6 +936,7 @@ pub(crate) fn deliver_pane_alert(
         os_client: mgr.alert_client(),
     };
     let _ = mgr.events().send(serde_json::to_string(&msg).unwrap());
+    true
 }
 
 #[derive(Deserialize)]
@@ -2148,8 +2169,7 @@ mod pane_notification_tests {
         let mut events = manager.events().subscribe();
         let state = Arc::new(tokio::sync::RwLock::new(manager));
         let app = create_app(state.clone());
-        let hook = async |pane: Uuid, event: &str| {
-            let body = serde_json::json!({"hook_event_name": event, "session_id": "s", "tool_name": "Bash"});
+        let notify = async |pane: Uuid, body: serde_json::Value| {
             let response = app
                 .clone()
                 .oneshot(
@@ -2161,6 +2181,9 @@ mod pane_notification_tests {
                 .await
                 .unwrap();
             assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        };
+        let hook = async |pane: Uuid, event: &str| {
+            notify(pane, serde_json::json!({"hook_event_name": event, "session_id": "s", "tool_name": "Bash"})).await;
         };
         let mut notified = || {
             let mut panes = Vec::new();
@@ -2194,6 +2217,17 @@ mod pane_notification_tests {
             Some("error")
         );
 
+        notify(
+            agent,
+            serde_json::json!({"event": "deploy", "title": "Deployed"}),
+        )
+        .await;
+        assert_eq!(notified(), vec![agent]);
+        assert_eq!(
+            unread(agent).await.unwrap().title.as_deref(),
+            Some("Deployed")
+        );
+
         // Not the task's agent, though in its window.
         for event in ["SessionStart", "UserPromptSubmit", "Stop"] {
             hook(other, event).await;
@@ -2201,17 +2235,48 @@ mod pane_notification_tests {
         assert_eq!(notified(), vec![other]);
         assert!(unread(other).await.is_some());
 
-        // Once the task is over, its panes notify as usual.
-        state
-            .read()
-            .await
-            .tasks
-            .update(id, |task| task.phase = crate::tasks::Phase::Done);
+        // An agent kept for later steps notifies; the current step's doesn't.
+        state.write().await.find_pane_mut(agent).unwrap().unread = None;
+        state.read().await.tasks.update(id, |task| {
+            let mut step = crate::tasks::Step::new(
+                crate::tasks::StepKind::Review,
+                Some(0),
+                task.implementer.clone(),
+            );
+            step.pane_id = Some(other);
+            task.steps.push(step);
+        });
+        for pane in [agent, other] {
+            for event in ["UserPromptSubmit", "Stop"] {
+                hook(pane, event).await;
+            }
+        }
+        assert_eq!(notified(), vec![agent]);
+        assert!(unread(agent).await.is_some());
+
+        // The task runner isn't watching while the task is held for retry.
+        state.read().await.tasks.update(id, |task| {
+            task.attention = Some(crate::tasks::Attention {
+                reason: crate::tasks::AttentionReason::Error,
+                message: None,
+                pane_id: None,
+                since: 0,
+            });
+        });
+        for event in ["UserPromptSubmit", "Stop"] {
+            hook(other, event).await;
+        }
+        assert_eq!(notified(), vec![other]);
+
+        // The implementer also notifies while the pull request waits.
+        state.read().await.tasks.update(id, |task| {
+            task.attention = None;
+            task.phase = crate::tasks::Phase::Ready;
+        });
         for event in ["UserPromptSubmit", "Stop"] {
             hook(agent, event).await;
         }
         assert_eq!(notified(), vec![agent]);
-        assert!(unread(agent).await.is_some());
     }
 
     #[tokio::test]
@@ -2347,6 +2412,8 @@ mod pane_notification_tests {
             ),
             (start.clone(), AgentState::Working, None),
             (stop("NO_TOOL_CALL", false, ""), AgentState::Working, None),
+            (stop("ERROR", false, "boom"), AgentState::Working, None),
+            (stop("MAX_STEPS", false, ""), AgentState::Working, None),
             (start.clone(), AgentState::Working, None),
             (
                 stop("NO_TOOL_CALL", true, ""),

@@ -284,8 +284,8 @@ pub struct AgentLifecycle {
     turn_id: Option<String>,
     turn_complete: bool,
     blocked_tool: Option<ToolCall>,
-    /// What the last turn failed with, until the agent works again.
-    failure: Option<String>,
+    hook_failure: Option<String>,
+    program_failure: Option<String>,
     /// Changes whenever another agent instance takes over this lifecycle.
     incarnation: u64,
     /// When this instance entered its state, in Unix seconds.
@@ -393,7 +393,7 @@ impl AgentLifecycle {
             now,
         );
         lifecycle.named_by_program = true;
-        lifecycle.failure = failure;
+        lifecycle.program_failure = failure;
         lifecycle
     }
 
@@ -416,7 +416,8 @@ impl AgentLifecycle {
             turn_id: None,
             turn_complete: false,
             blocked_tool: None,
-            failure: None,
+            hook_failure: None,
+            program_failure: None,
             incarnation: next_incarnation(),
             since: unix_now(),
             handed: None,
@@ -513,7 +514,8 @@ impl AgentLifecycle {
         }
         // Working again, or asking: the failure is past.
         if matches!(state, AgentState::Working | AgentState::Blocked) {
-            self.failure = None;
+            self.hook_failure = None;
+            self.program_failure = None;
         }
         self.status.state = state;
         self.settle_handed();
@@ -630,9 +632,13 @@ impl AgentLifecycle {
 
     /// What the agent's last turn failed with, while it is done or idle.
     pub fn failure(&self) -> Option<&str> {
-        matches!(self.status.state, AgentState::Done | AgentState::Idle)
-            .then_some(self.failure.as_deref())
-            .flatten()
+        if matches!(self.status.state, AgentState::Done | AgentState::Idle) {
+            self.program_failure
+                .as_deref()
+                .or(self.hook_failure.as_deref())
+        } else {
+            None
+        }
     }
 
     /// Stays the same while one agent instance runs, though its reported
@@ -825,9 +831,7 @@ impl AgentLifecycle {
                 if !(previous.state == AgentState::Done && state == AgentState::Idle) {
                     self.set_state(state);
                     self.status.message = message;
-                }
-                if let Some(failure) = program_failure(summary) {
-                    self.failure = Some(failure);
+                    self.program_failure = program_failure(summary);
                 }
                 self.status.source = Some(PROGRAM_SOURCE.into());
                 if self.status.agent.is_none() || self.named_by_program {
@@ -841,6 +845,7 @@ impl AgentLifecycle {
             None if self.authority == Authority::Program => {
                 self.set_state(AgentState::Unknown);
                 self.status.message = None;
+                self.program_failure = None;
                 self.status.source = self.observed.is_some().then(|| "process".into());
                 self.authority = Authority::Process;
                 self.invalidate_screen();
@@ -1029,7 +1034,8 @@ impl AgentLifecycle {
             self.turn_id = None;
             self.turn_complete = false;
             self.blocked_tool = None;
-            self.failure = None;
+            self.hook_failure = None;
+            self.program_failure = None;
             self.retired_turns.clear();
         }
         if let Some(process) = report.process {
@@ -1091,7 +1097,7 @@ impl AgentLifecycle {
                 self.turn_complete = true;
                 self.blocked_tool = None;
                 // Kept even where the program's records own the state.
-                self.failure = report.failure;
+                self.hook_failure = report.failure;
                 Some((AgentState::Done, report.message))
             }
             AgentEvent::Interrupt => {
@@ -1154,7 +1160,8 @@ impl AgentLifecycle {
         self.turn_id = None;
         self.turn_complete = true;
         self.blocked_tool = None;
-        self.failure = None;
+        self.hook_failure = None;
+        self.program_failure = None;
         self.incarnation = next_incarnation();
         self.process = None;
         self.observed = None;
@@ -1776,6 +1783,25 @@ mod tests {
         assert_eq!(agent.authority(), Authority::Hook);
         assert!(agent.observe_program(Some(&summary(State::Working)), now));
         assert_eq!(agent.authority(), Authority::Program);
+    }
+
+    #[test]
+    fn a_trailing_stop_hook_preserves_the_program_error() {
+        use program_status::State;
+        let now = Instant::now();
+        let mut agent = claude(now);
+        agent.apply(report(AgentEvent::TurnStart, "s", Some("t")), 0, now);
+        let failed = Summary {
+            text: Some("tests failed".into()),
+            ..summary(State::Error)
+        };
+        agent.observe_program(Some(&failed), now);
+        agent.apply(report(AgentEvent::TurnFinished, "s", Some("t")), 0, now);
+        assert_eq!(agent.failure(), Some("tests failed"));
+
+        // The program can replace a failed result before the next scan.
+        agent.observe_program(Some(&summary(State::Done)), now);
+        assert_eq!(agent.failure(), None);
     }
 
     #[test]

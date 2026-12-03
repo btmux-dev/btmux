@@ -281,9 +281,9 @@ try {
   await addForm.getByText(/becomes a draft again/).waitFor();
   await addForm.getByRole('button', { name: 'Add stage' }).click();
   await addForm.waitFor({ state: 'hidden' });
-  const reviewing = await waitForTask(4, (task) => task.phase === 'running');
-  assert.equal(reviewing.merge_requested_at, null);
+  // The fake review can finish before a poll sees the task running.
   const reviewed = await waitForTask(4, (task) => task.phase === 'ready' && task.steps.length === 2, 120_000);
+  assert.equal(reviewed.merge_requested_at, null);
   assert.equal(reviewed.attention, null, JSON.stringify(reviewed.attention));
   assert.deepEqual(
     reviewed.steps.map((s) => s.kind),

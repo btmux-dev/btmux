@@ -16,7 +16,7 @@ use super::{
     Task, TaskId, TaskPr,
 };
 use crate::session::manager::SessionManager;
-use crate::session::{AgentState, NotificationLevel};
+use crate::session::{AgentState, NotificationLevel, PaneAlert};
 use crate::ws::control::{broadcast_state, ServerMessage};
 use crate::AppState;
 
@@ -423,9 +423,18 @@ its input with Ctrl+U in the pane, or submit it."
                 let settled = watch.seen_working || since.elapsed() > SETTLE_GRACE;
                 if let Some(failure) = failure.filter(|_| settled) {
                     // Not reminded: the next turn would likely fail too.
-                    let mut text = format!("The agent stopped on an error: {failure}.");
-                    if let Some(message) = message.filter(|m| *m != failure) {
-                        text = format!("{text} {message}");
+                    let stop = if failure.ends_with(['.', '!', '?', '…']) {
+                        ""
+                    } else {
+                        "."
+                    };
+                    let mut text = format!("The agent stopped on an error: {failure}{stop}");
+                    if let Some(message) = message {
+                        let detail = message.strip_prefix("Error: ").unwrap_or(&message);
+                        if !detail.eq_ignore_ascii_case(&failure) {
+                            text.push(' ');
+                            text.push_str(&message);
+                        }
                     }
                     return Some((AttentionReason::AgentError, Some(text), Some(pane)));
                 }
@@ -963,56 +972,74 @@ pub fn fix_checks(task: &mut Task) {
 /// the task left the phase it was `seen` in, as when the user canceled it.
 async fn attend(state: &AppState, seen: &Task, need: Need) {
     let id = seen.id;
-    let mgr = state.read().await;
-    let mut notify = None;
-    mgr.tasks.update(id, |task| {
+    // Returns what to notify of, or None with `notifying` false when a new
+    // attention needs the write lock, so the pane is marked under the same
+    // lock and a cancel can't come between.
+    let record = |task: &mut Task, need: &Need, notifying: bool| -> Option<Option<_>> {
         if task.phase != seen.phase || task.steps.len() != seen.steps.len() {
-            return;
+            return Some(None);
         }
-        match (need, task.attention.as_mut()) {
+        match (need.clone(), task.attention.as_mut()) {
             (None, _) => task.attention = None,
             (Some((reason, message, pane_id)), Some(current)) if current.reason == reason => {
                 current.message = message;
                 current.pane_id = pane_id;
             }
+            (Some(_), _) if !notifying => return None,
             (Some((reason, message, pane_id)), _) => {
-                notify = Some((task.title.clone(), reason, message.clone(), pane_id));
                 task.attention = Some(Attention {
                     reason,
-                    message,
+                    message: message.clone(),
                     pane_id,
                     since: now(),
                 });
+                return Some(Some((task.title.clone(), reason, message, pane_id)));
             }
         }
-    });
-    if let Some((title, reason, body, pane_id)) = notify {
-        let level = match reason {
-            AttentionReason::AgentError => NotificationLevel::Error,
-            _ => NotificationLevel::Attention,
-        };
-        let title = format!("Task #{id} needs you: {title}");
-        let os_client = mgr.alert_client();
-        // A pane's notification goes to it on click, and no toast shows
-        // while it's in view.
-        let msg = match pane_id.filter(|pane| mgr.find_pane(*pane).is_some()) {
-            Some(pane_id) => ServerMessage::PaneNotification {
-                pane_id,
-                event: "TaskAttention".into(),
-                level,
-                title: Some(title),
-                body,
-                os_client,
-            },
-            None => ServerMessage::Notification {
-                level,
-                title,
-                body,
-                os_client,
-            },
-        };
-        let _ = mgr.events().send(serde_json::to_string(&msg).unwrap());
+        Some(None)
+    };
+    // Most passes notify of nothing, so they don't hold up readers.
+    let recorded = state
+        .read()
+        .await
+        .tasks
+        .update(id, |task| record(task, &need, false));
+    if recorded != Some(None) {
+        return;
     }
+    let mut mgr = state.write().await;
+    let notify = mgr
+        .tasks
+        .update(id, |task| record(task, &need, true))
+        .flatten()
+        .flatten();
+    let Some((title, reason, body, pane_id)) = notify else {
+        return;
+    };
+    let level = match reason {
+        AttentionReason::AgentError => NotificationLevel::Error,
+        _ => NotificationLevel::Attention,
+    };
+    let title = format!("Task #{id} needs you: {title}");
+    // Marked like an agent's alert: a click goes to the pane, and no toast
+    // shows while it's in view.
+    if let Some(pane_id) = pane_id {
+        let alert = PaneAlert {
+            level,
+            title: Some(title.clone()),
+            body: body.clone(),
+        };
+        if crate::server::alert_pane(&mut mgr, pane_id, "TaskAttention".into(), alert) {
+            return;
+        }
+    }
+    let msg = ServerMessage::Notification {
+        level,
+        title,
+        body,
+        os_client: mgr.alert_client(),
+    };
+    let _ = mgr.events().send(serde_json::to_string(&msg).unwrap());
 }
 
 fn task_dir(task: &Task) -> Result<PathBuf, String> {
@@ -2244,7 +2271,7 @@ mod tests {
             ancestors: Vec::new(),
             agent: Some("claude".into()),
             source: Some("hook".into()),
-            message: Some("API Error: 529 Overloaded".into()),
+            message: Some("API Error: 529 overloaded".into()),
             failure: failure.map(str::to_owned),
         };
         {
@@ -2267,7 +2294,7 @@ mod tests {
         assert!(!screen(&state, pane).await.contains("is waiting for you"));
         let notification = std::iter::from_fn(|| events.try_recv().ok())
             .map(|event| serde_json::from_str::<serde_json::Value>(&event).unwrap())
-            .find(|event| event["type"] != "tasks")
+            .find(|event| !matches!(event["type"].as_str(), Some("tasks" | "state")))
             .unwrap();
         assert_eq!(notification["type"], "pane_notification");
         assert_eq!(notification["pane_id"], pane.to_string());
@@ -2286,6 +2313,22 @@ mod tests {
         assert_eq!(state.read().await.agent_failure(pane), None);
         runner.step(&state, &task).await.unwrap();
         assert!(get(&state, task.id).await.attention.is_none());
+
+        // A message quoting the failure isn't repeated.
+        {
+            let mut mgr = state.write().await;
+            let failed = AgentReport {
+                message: Some("Error: tests failed.".into()),
+                ..report(AgentEvent::TurnFinished, Some("tests failed."))
+            };
+            mgr.apply_agent_report(pane, failed, Instant::now());
+        }
+        runner.step(&state, &task).await.unwrap();
+        let attention = get(&state, task.id).await.attention.unwrap();
+        assert_eq!(
+            attention.message.as_deref(),
+            Some("The agent stopped on an error: tests failed.")
+        );
     }
 
     #[cfg(unix)]
@@ -2296,7 +2339,7 @@ mod tests {
         let mut next = || {
             std::iter::from_fn(|| events.try_recv().ok())
                 .map(|event| serde_json::from_str::<serde_json::Value>(&event).unwrap())
-                .find(|event| event["type"] != "tasks")
+                .find(|event| !matches!(event["type"].as_str(), Some("tasks" | "state")))
                 .unwrap()
         };
         let asks = (
@@ -2314,6 +2357,9 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("needs you: Fix it"));
+        // Marked unread, as an agent's own alert would be.
+        let unread = state.read().await.find_pane(pane).unwrap().unread.clone();
+        assert_eq!(unread.unwrap().body.as_deref(), Some("Which one?"));
 
         let checks = (
             AttentionReason::ChecksFailed,
@@ -2325,6 +2371,29 @@ mod tests {
         assert_eq!(event["type"], "notification");
         assert_eq!(event["level"], "attention");
         assert_eq!(event["body"], "CI failed");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cancel_before_attention_marks_no_pane() {
+        let (_, state, task, pane) = stalled().await;
+        let mgr = state.read().await;
+        let mut events = mgr.events().subscribe();
+        let need = Some((AttentionReason::Blocked, None, Some(pane)));
+        let mut notifying = std::pin::pin!(attend(&state, &task, need));
+        assert!(futures_util::poll!(&mut notifying).is_pending());
+        mgr.tasks.update(task.id, |t| {
+            t.phase = Phase::Canceled;
+            t.attention = None;
+        });
+        drop(mgr);
+        notifying.await;
+
+        assert!(state.read().await.find_pane(pane).unwrap().unread.is_none());
+        while let Ok(event) = events.try_recv() {
+            let event: serde_json::Value = serde_json::from_str(&event).unwrap();
+            assert_eq!(event["type"], "tasks");
+        }
     }
 
     #[cfg(unix)]
