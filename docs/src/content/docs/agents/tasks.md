@@ -23,6 +23,9 @@ The list groups tasks by what they wait for:
 | Ready to clean up | Done without a pull request and waiting for you to clean up                       |
 | Finished          | Merged and cleaned up, or canceled                                               |
 
+`Up` and `Down`, or `j` and `k`, select the next or previous task in the
+list. `Tab` switches to the next tab, and `Esc` closes the agent view.
+
 btmux runs tasks itself, so they keep going while no browser is open, and
 after `btmux upgrade`, which keeps agents running. A restart stops them: each
 step that was underway starts again with a new agent, told to check the
