@@ -31,6 +31,7 @@ const MAX_BODY: usize = 64 * 1024;
 /// Report summaries and findings longer than this are cut.
 pub(crate) const MAX_REPORT: usize = 64 * 1024;
 const MAX_STAGES: usize = 8;
+const MARKED_DONE: &str = "Marked done by the user.";
 
 #[derive(
     Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, clap::ValueEnum, schemars::JsonSchema,
@@ -563,19 +564,15 @@ impl Task {
         self.plan.as_ref()?.review.as_ref().map(|r| r.reviser)
     }
 
-    /// The plan as last reported, by its planner or a reviewer that revised
-    /// it; none if the user marked planning done.
+    /// The last plan, skipping steps marked done without a replacement.
     pub fn plan_text(&self) -> Option<&str> {
         let revises = self.reviser() == Some(Reviser::Reviewer);
         self.steps
             .iter()
             .rev()
-            .find(|s| {
-                s.report.is_some()
-                    && (s.kind.by_planner() || s.kind == StepKind::PlanReview && revises)
-            })
-            .and_then(|s| s.report.as_ref())
-            .filter(|r| !r.by_user)
+            .filter(|s| s.kind.by_planner() || s.kind == StepKind::PlanReview && revises)
+            .filter_map(|s| s.report.as_ref())
+            .find(|r| r.kind == ReportKind::Done && !(r.by_user && r.summary == MARKED_DONE))
             .map(|r| r.summary.as_str())
     }
 
@@ -1086,7 +1083,7 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
                         summary: summary
                             .map(|s| trimmed(&s, MAX_REPORT))
                             .filter(|s| !s.is_empty())
-                            .unwrap_or_else(|| "Marked done by the user.".into()),
+                            .unwrap_or_else(|| MARKED_DONE.into()),
                         findings: None,
                         by_user: true,
                     });
@@ -1227,7 +1224,7 @@ your latest prompt asks, report with --step {current}"
         .map(|f| trimmed(f, MAX_REPORT))
         .filter(|f| !f.is_empty());
     let summary = trimmed(summary, MAX_REPORT);
-    let kind = match kind {
+    match kind {
         ReportKind::Findings => {
             if !task.reports_findings(step) {
                 return Err(
@@ -1238,15 +1235,15 @@ your latest prompt asks, report with --step {current}"
             if findings.is_none() {
                 return Err("Pass the findings, or report done if there are none".into());
             }
-            ReportKind::Findings
         }
-        ReportKind::Done => ReportKind::Done,
-    };
-    if summary.is_empty() && findings.is_none() {
-        return Err("Pass a summary".into());
+        ReportKind::Done if summary.is_empty() => return Err("Pass a summary".into()),
+        ReportKind::Done => {}
     }
     let summary = if summary.is_empty() {
-        "Findings for the implementer.".into()
+        match step.kind {
+            StepKind::PlanReview => "Findings for the planner.".into(),
+            _ => "Findings for the implementer.".into(),
+        }
     } else {
         summary
     };
@@ -1451,9 +1448,16 @@ mod tests {
             .reviser = Reviser::Reviewer;
         by_reviewer.steps[1].report = Some(report("Plan C", ReportKind::Done));
         assert_eq!(by_reviewer.plan_text(), Some("Plan C"));
+        let review = by_reviewer.steps[1].report.as_mut().unwrap();
+        review.by_user = true;
+        review.summary = MARKED_DONE.into();
+        assert_eq!(by_reviewer.plan_text(), Some("Plan A"));
+        by_reviewer.steps[1].report.as_mut().unwrap().summary = "Plan D".into();
+        assert_eq!(by_reviewer.plan_text(), Some("Plan D"));
         // Marked done by the user: no plan to follow.
         let mut marked = task;
         marked.steps[0].report.as_mut().unwrap().by_user = true;
+        marked.steps[0].report.as_mut().unwrap().summary = MARKED_DONE.into();
         marked.steps.pop();
         assert_eq!(marked.plan_text(), None);
     }
@@ -1480,6 +1484,11 @@ mod tests {
             task.plan.as_mut().unwrap().review.as_mut().unwrap().reviser = Reviser::Planner;
         });
         findings().unwrap();
+        let task = mgr.tasks.get(id).unwrap();
+        assert_eq!(
+            task.steps[0].report.as_ref().unwrap().summary,
+            "Findings for the planner."
+        );
     }
 
     #[test]

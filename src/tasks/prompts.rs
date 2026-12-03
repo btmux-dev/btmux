@@ -108,14 +108,6 @@ fn plan_block(task: &Task) -> Option<String> {
     Some(plan_report_block(task, "plan", task.plan_text()?, MAX_PLAN))
 }
 
-/// Whether a reviewer, rather than the planner, wrote the plan as it stands.
-fn revised_by_reviewer(task: &Task) -> bool {
-    task.reviser() == Some(Reviser::Reviewer)
-        && task.steps.iter().any(|s| {
-            s.kind == StepKind::PlanReview && s.report.as_ref().is_some_and(|r| !r.by_user)
-        })
-}
-
 /// The implementer's summary is cut to this in review prompts.
 const MAX_SUMMARY: usize = 8 * 1024;
 
@@ -264,13 +256,8 @@ fn implement(task: &Task, step: &Step) -> String {
     text.push('\n');
     text.push_str(&place(task, step));
     if let Some(plan) = plan_block(task) {
-        let checked = if task.plan.as_ref().is_some_and(|p| p.review.is_some()) {
-            ", and a reviewer checked the plan"
-        } else {
-            ""
-        };
         text.push_str(&format!(
-            "\n\nA planner planned the task{checked}. Follow its plan, departing from it only \
+            "\n\nFollow the recorded plan, departing from it only \
 where the code calls for it, and say where you did in your summary:\n\n{plan}"
         ));
     }
@@ -281,13 +268,13 @@ where the code calls for it, and say where you did in your summary:\n\n{plan}"
 
 /// Sent to the planner to implement its plan.
 fn implement_planned(task: &Task, step: &Step) -> String {
-    let mut text = format!("Now implement your plan for task {}", task.id);
-    match plan_block(task).filter(|_| revised_by_reviewer(task)) {
+    let mut text = format!("Now implement your plan for task {}.", task.id);
+    match plan_block(task) {
         Some(plan) => text.push_str(&format!(
-            ", as the reviewer revised it. Follow the revised plan, departing from it only where \
+            " Follow the recorded plan, departing from it only where \
 the code calls for it, and say where you did in your summary:\n\n{plan}\n\n"
         )),
-        None => text.push_str(", departing from it only where the code calls for it.\n\n"),
+        None => text.push_str("\n\n"),
     }
     text.push_str(&implement_steps(task, step));
     text
@@ -841,15 +828,15 @@ mod tests {
         let task = planned(Some(Reviser::Planner), false);
         let step = Step::new(StepKind::Implement, None, task.implementer.clone());
         let text = start(&task, &step);
-        assert!(text.contains("a reviewer checked the plan"));
+        assert!(text.contains("Follow the recorded plan"));
         assert!(text.contains("<plan>\n1. Raise the timeout.\n</plan>"));
         assert!(text.contains("git branch -m 12-"));
 
-        // The planner implementing knows its plan, unless a reviewer revised it.
+        // Both entry points use the recorded plan, including revisions.
         let task = planned(None, true);
         let text = follow_up(&task, &step);
-        assert!(text.starts_with("Now implement your plan for task 12,"));
-        assert!(!text.contains("<plan>") && text.contains("git branch -m 12-"));
+        assert!(text.starts_with("Now implement your plan for task 12."));
+        assert!(text.contains("<plan>\n1. Raise the timeout.\n</plan>"));
         let mut task = planned(Some(Reviser::Reviewer), true);
         let mut review = Step::new(StepKind::PlanReview, None, task.implementer.clone());
         review.report = Some(Report {
@@ -860,7 +847,6 @@ mod tests {
         });
         task.steps.push(review);
         let text = follow_up(&task, &step);
-        assert!(text.contains("as the reviewer revised it"));
         assert!(text.contains("<plan>\n1. Raise it to 30 minutes.\n</plan>"));
         for kind in [
             StepKind::Plan,
