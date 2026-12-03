@@ -13,7 +13,8 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { Switch } from '@astryxdesign/core/Switch';
 import clsx from 'clsx';
 import { layerTakesEscape } from '../../lib/layerEscape';
-import { Code, GitPullRequest, Lightbulb, Plus, SearchCheck, X, type LucideIcon } from 'lucide-react';
+import { Plus, X } from 'lucide-react';
+import { STAGE_ICONS } from './stageIcons';
 import type {
   AgentCli,
   AgentModels,
@@ -205,13 +206,6 @@ function AgentFields({
     </HStack>
   );
 }
-
-const STAGE_ICONS: Record<TaskStage, LucideIcon> = {
-  plan: Lightbulb,
-  implement: Code,
-  review: SearchCheck,
-  merge: GitPullRequest,
-};
 
 // Literal class names, for Tailwind to find.
 const STAGE_RAILS: Record<TaskStage, string> = {

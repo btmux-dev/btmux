@@ -12,7 +12,7 @@ import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Stepper, Step as StepperStep } from '@astryxdesign/core/Stepper';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
-import { ArrowLeft, Code, GitPullRequest, Lightbulb, ListTodo, Plus, SearchCheck, type LucideIcon } from 'lucide-react';
+import { ArrowLeft, ListTodo, Plus } from 'lucide-react';
 import clsx from 'clsx';
 import { NARROW_QUERY } from '../../lib/touch';
 import { getAnimations } from '../../state/configDefaults';
@@ -39,6 +39,7 @@ import {
   type TaskStage,
 } from '../../lib/tasks';
 import { NewTaskDialog } from './NewTaskDialog';
+import { STAGE_ICONS } from './stageIcons';
 import { MirrorPane } from '../MirrorPane';
 import { STARTUP_THEME } from '../../state/startupTheme';
 
@@ -63,13 +64,6 @@ const FOLLOW_UPS: Partial<Record<Step['kind'], [string, string]>> = {
   fix: ['findings', 'implementer'],
   fix_checks: ['failed checks', 'implementer'],
   resolve_conflicts: ['request to resolve conflicts', 'implementer'],
-};
-
-const STAGE_ICONS: Record<TaskStage, LucideIcon> = {
-  plan: Lightbulb,
-  implement: Code,
-  review: SearchCheck,
-  merge: GitPullRequest,
 };
 
 /** Set on what moves while agents work, unless animations are off. */
