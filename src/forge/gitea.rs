@@ -331,6 +331,7 @@ fn task_pr(pr: &Value, checks: Option<Checks>, failed: Vec<FailedCheck>) -> Opti
             head: pr
                 .pointer("/head/sha")
                 .and_then(Value::as_str)
+                .filter(|sha| !sha.is_empty())
                 .map(str::to_owned),
             auto_merge: pr["auto_merge"].is_object(),
             conflicts: false,
@@ -422,11 +423,10 @@ pub(crate) async fn merge(
     method: crate::config::MergeMethod,
     head: Option<&str>,
 ) -> Result<(), String> {
+    let head = head.ok_or("Gitea has not reported the pull request's head commit yet")?;
     let mut command = pr_command(cli, dir, url, "merge")?;
     command.args([method.flag(), "--yes"]);
-    if let Some(head) = head {
-        command.args(["--match-head-commit", head]);
-    }
+    command.args(["--match-head-commit", head]);
     super::text(command, "gt pr merge", CLI_TIMEOUT)
         .await
         .map(|_| ())

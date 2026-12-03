@@ -267,3 +267,8 @@ The values shown are the defaults. They come before the model, effort, and
 prompt, so they set how much an agent may do without asking. Claude Code
 and Codex start as `btmux claude` and `btmux codex` would start them, so their
 [usage](usage.md) is counted.
+
+For GitLab, `merge-method = "rebase"` requires a project that allows
+fast-forward merges without squashing. GitLab can fast-forward the checked
+commit when the branch is up to date, or rebase on the server if that project
+option is enabled.

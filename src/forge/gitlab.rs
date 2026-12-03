@@ -417,7 +417,8 @@ pub(crate) async fn create(
     body: &str,
 ) -> Result<(), String> {
     let mut command = cli.command(dir);
-    command.args(["mr", "create", "--repo", &repo.slug(), "--draft"]);
+    let repo = repo.slug();
+    command.args(["mr", "create", "--repo", &repo, "--head", &repo, "--draft"]);
     command.args(["--source-branch", branch, "--target-branch", base]);
     command.args(["--title", title, "--description", body]);
     command.args(["--push=false", "--no-editor", "--yes"]);
@@ -457,17 +458,51 @@ pub(crate) async fn merge(
     head: Option<&str>,
 ) -> Result<(), String> {
     use crate::config::MergeMethod;
+    let head = head.ok_or("GitLab has not reported the merge request's head commit yet")?;
+    if method == MergeMethod::Rebase {
+        return fast_forward(cli, dir, url, head).await;
+    }
     let mut args = vec!["merge", "--yes"];
-    match method {
-        MergeMethod::Squash => args.push("--squash"),
-        MergeMethod::Rebase => args.push("--rebase"),
-        MergeMethod::Merge => {}
+    if method == MergeMethod::Squash {
+        args.push("--squash");
     }
     let mut command = mr_command(cli, dir, url, &args)?;
-    if let Some(head) = head {
-        command.args(["--sha", head]);
-    }
+    command.args(["--sha", head]);
     super::text(command, "glab mr merge", CLI_TIMEOUT)
+        .await
+        .map(|_| ())
+}
+
+/// GitLab selects the merge strategy per project. glab's --rebase modifies
+/// the source branch and is mutually exclusive with --sha.
+async fn fast_forward(cli: &Cli, dir: &Path, url: &str, head: &str) -> Result<(), String> {
+    let (host, path, iid) =
+        parse_url(url).ok_or_else(|| format!("Not a merge request URL: {url}"))?;
+    let project = format!("projects/{}", super::encode_component(&path));
+    let mut command = cli.command(dir);
+    command.args(["api", "--hostname", &host, &project]);
+    let reply = super::text(command, "glab api (project merge method)", CLI_TIMEOUT).await?;
+    let config: Value = serde_json::from_str(&reply).map_err(|e| format!("glab api: {e}"))?;
+    if config["merge_method"] != "ff" || config["squash_option"] == "always" {
+        return Err("GitLab rebase merges require a project that allows fast-forward merges without squashing. Change the project's merge settings or choose another tasks merge method.".into());
+    }
+
+    let mut command = cli.command(dir);
+    command.args([
+        "api",
+        "--hostname",
+        &host,
+        "-X",
+        "PUT",
+        &format!("{project}/merge_requests/{iid}/merge"),
+        "-f",
+        &format!("sha={head}"),
+        "-F",
+        "squash=false",
+        "-F",
+        "auto_merge=true",
+    ]);
+    super::text(command, "glab api (merge request)", CLI_TIMEOUT)
         .await
         .map(|_| ())
 }
