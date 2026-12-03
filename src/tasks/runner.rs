@@ -239,6 +239,12 @@ resolved, or choose Clean up to discard the worktree's changes."
             .checked_sub(1)
             .ok_or("The task has no steps")?;
         let step = &task.steps[index];
+        if !step.launched
+            && matches!(step.kind, StepKind::Review | StepKind::SelfReview)
+            && !redraft(state, task, index).await?
+        {
+            return Ok(());
+        }
         // Unless the user marked it done meanwhile.
         if !step.launched && step.report.is_none() {
             self.watches.insert((task.id, index), Watch::new());
@@ -839,6 +845,102 @@ pub fn resolve_conflicts(task: &mut Task) {
     task.attention = None;
 }
 
+/// Sends a ready task back to review a stage added to it.
+pub fn review_again(task: &mut Task) {
+    if task.phase != Phase::Ready || task.merge_in_flight {
+        return;
+    }
+    let Some(step) = review_step(task, task.stages_started()) else {
+        return;
+    };
+    if task.pr.is_some() {
+        // A ready task saved before we tracked this likely marked its PR ready.
+        task.marked_ready.get_or_insert(true);
+    }
+    task.end_checks();
+    task.steps.push(step);
+    task.phase = Phase::Running;
+    task.merge_requested_at = None;
+    task.attention = None;
+}
+
+/// Before a review added once the pull request was ready: turns off the
+/// merge btmux requested and drafts the pull request again if btmux marked it
+/// ready. Returns whether the review can proceed.
+async fn redraft(state: &AppState, task: &Task, index: usize) -> Result<bool, String> {
+    let marked_ready = task.marked_ready == Some(true);
+    let Some(pr) = task
+        .pr
+        .as_ref()
+        .filter(|_| marked_ready || task.merge_armed)
+    else {
+        return Ok(true);
+    };
+    let shell = state.read().await.shell().to_owned();
+    let dir = task_dir(task)?;
+    // The last poll may predate an auto-merge.
+    let mut seen = git::pr_view(&shell, &dir, pr.forge, &pr.url)
+        .await?
+        .ok_or("The pull request could not be found")?;
+    let current = |t: &Task| t.phase == Phase::Running && t.steps.len() == index + 1;
+    if matches!(seen.status, PrStatus::Merged | PrStatus::Closed) {
+        let merged = seen.status == PrStatus::Merged;
+        let mgr = state.read().await;
+        mgr.tasks.update(task.id, |t| {
+            if current(t) {
+                t.pr = Some(seen);
+                if merged {
+                    t.phase = Phase::Merged;
+                    t.attention = None;
+                    t.merge_armed = false;
+                }
+            }
+        });
+        mgr.tasks.wake();
+        drop(mgr);
+        if !merged {
+            let message = "The pull request was closed without being merged. Reopen it and retry.";
+            attend(
+                state,
+                task,
+                Some((AttentionReason::PrClosed, Some(message.into()), None)),
+            )
+            .await;
+        }
+        return Ok(false);
+    }
+    if task.merge_armed {
+        if seen.auto_merge {
+            disarm(
+                state,
+                &Task {
+                    pr: Some(seen.clone()),
+                    ..task.clone()
+                },
+            )
+            .await?;
+            seen.auto_merge = false;
+        } else {
+            git::pr_dequeue(&shell, &dir, seen.forge, &seen.url).await?;
+        }
+    }
+    if marked_ready && seen.status == PrStatus::Open {
+        git::pr_draft(&shell, &dir, seen.forge, &seen.url).await?;
+        seen.status = PrStatus::Draft;
+    }
+    let mgr = state.read().await;
+    let prepared = mgr.tasks.update(task.id, |t| {
+        if current(t) {
+            t.pr = Some(seen);
+            t.marked_ready = Some(false);
+            t.merge_armed = false;
+            return t.steps[index].report.is_some() == task.steps[index].report.is_some();
+        }
+        false
+    });
+    Ok(prepared == Some(true))
+}
+
 /// Sends a ready task back to its implementer to fix failed checks.
 pub fn fix_checks(task: &mut Task) {
     if task.phase != Phase::Ready || task.merge_in_flight {
@@ -864,7 +966,7 @@ async fn attend(state: &AppState, seen: &Task, need: Need) {
     let mgr = state.read().await;
     let mut notify = None;
     mgr.tasks.update(id, |task| {
-        if task.phase != seen.phase {
+        if task.phase != seen.phase || task.steps.len() != seen.steps.len() {
             return;
         }
         match (need, task.attention.as_mut()) {
@@ -1253,14 +1355,21 @@ fn step_label(step: &Step) -> String {
     }
 }
 
+/// The review of `stage`, if the task has it.
+fn review_step(task: &Task, stage: usize) -> Option<Step> {
+    task.stages.get(stage).map(|s| match &s.reviewer {
+        Some(reviewer) => Step::new(StepKind::Review, Some(stage), reviewer.clone()),
+        None => Step::new(StepKind::SelfReview, Some(stage), task.implementer.clone()),
+    })
+}
+
 /// The step after `finished`, or `None` when the task is ready.
 fn next_step(task: &Task, finished: &Step) -> Option<Step> {
-    let review = |stage: usize| {
-        task.stages.get(stage).map(|s| match &s.reviewer {
-            Some(reviewer) => Step::new(StepKind::Review, Some(stage), reviewer.clone()),
-            None => Step::new(StepKind::SelfReview, Some(stage), task.implementer.clone()),
-        })
-    };
+    // The first stage that hasn't started, as stages may be added or removed.
+    let pending = task
+        .stages_started()
+        .max(finished.stage.map_or(0, |s| s + 1));
+    let review = || review_step(task, pending);
     let implement = || Step::new(StepKind::Implement, None, task.implementer.clone());
     let stage = finished.stage.unwrap_or(0);
     match finished.kind {
@@ -1275,21 +1384,16 @@ fn next_step(task: &Task, finished: &Step) -> Option<Step> {
             _ => implement(),
         }),
         StepKind::Revise => Some(implement()),
-        StepKind::Implement => review(0),
-        StepKind::Review => {
-            if task.reports_findings(finished) && has_findings(finished) {
-                Some(Step::new(
-                    StepKind::Fix,
-                    Some(stage),
-                    task.implementer.clone(),
-                ))
-            } else {
-                review(stage + 1)
-            }
-        }
-        StepKind::SelfReview | StepKind::Fix => review(stage + 1),
-        // Back to waiting for the checks.
-        StepKind::FixChecks | StepKind::ResolveConflicts => None,
+        StepKind::Review if task.reports_findings(finished) && has_findings(finished) => Some(
+            Step::new(StepKind::Fix, Some(stage), task.implementer.clone()),
+        ),
+        // Back to waiting for the checks after those, unless a stage was added.
+        StepKind::Implement
+        | StepKind::Review
+        | StepKind::SelfReview
+        | StepKind::Fix
+        | StepKind::FixChecks
+        | StepKind::ResolveConflicts => review(),
     }
 }
 
@@ -1425,9 +1529,20 @@ retry, or cancel the task.";
     let next = next_step(task, step);
     if next.is_none() {
         if let Some(open) = pr.as_mut().filter(|pr| pr.status == PrStatus::Draft) {
-            if !current().await {
+            let mgr = state.read().await;
+            let preparing = mgr.tasks.update(task.id, |t| {
+                if !finishing(t, index) || t.stages != task.stages {
+                    return false;
+                }
+                // Saved before the remote change so a restart can undo it.
+                t.marked_ready = Some(true);
+                true
+            });
+            if preparing != Some(true) {
+                mgr.tasks.wake();
                 return Ok(());
             }
+            drop(mgr);
             git::pr_ready(&shell, &worktree, open.forge, &open.url).await?;
             open.status = PrStatus::Open;
         }
@@ -1436,6 +1551,10 @@ retry, or cancel the task.";
     let mut mgr = state.write().await;
     let moved_on = mgr.tasks.update(task.id, |t| {
         if !finishing(t, index) {
+            return false;
+        }
+        // Stages changed meanwhile: the next pass finishes with them.
+        if t.stages != task.stages {
             return false;
         }
         t.pr = pr;
@@ -1450,6 +1569,7 @@ retry, or cancel the task.";
         true
     });
     if moved_on != Some(true) {
+        mgr.tasks.wake();
         return Ok(());
     }
     // A reviewer is done; the implementer stays for fixes.
@@ -1708,6 +1828,7 @@ mod tests {
             pr: None,
             merge_requested_at: None,
             merge_armed: false,
+            marked_ready: Some(false),
             merge_in_flight: false,
             attention: None,
             cleaned_up: false,
@@ -1754,6 +1875,95 @@ mod tests {
         assert!(own.kind.follows_up() && own.kind.by_implementer());
         let second = next_step(&task, &reported(own, ReportKind::Done)).unwrap();
         assert_eq!((second.kind, second.stage), (StepKind::Review, Some(1)));
+    }
+
+    #[test]
+    fn added_stages_run_after_the_others_and_removed_ones_are_skipped() {
+        let mut task = task_of(&[Fixer::Implementer]);
+        let implement = reported(
+            Step::new(StepKind::Implement, None, task.implementer.clone()),
+            ReportKind::Done,
+        );
+        let review = reported(next_step(&task, &implement).unwrap(), ReportKind::Findings);
+        let fix = next_step(&task, &review).unwrap();
+        task.steps = vec![implement, review, fix.clone()];
+        assert!(next_step(&task, &fix).is_none());
+
+        // Added while the fix runs: it comes next.
+        task.stages.push(ReviewStage {
+            reviewer: Some(agent(AgentCli::Agy)),
+            fixer: Fixer::Reviewer,
+        });
+        task.stages.push(ReviewStage {
+            reviewer: None,
+            fixer: Fixer::Implementer,
+        });
+        let added = next_step(&task, &fix).unwrap();
+        assert_eq!((added.kind, added.stage), (StepKind::Review, Some(1)));
+        assert_eq!(added.agent.cli, AgentCli::Agy);
+        // Removed before it started: the one after it comes instead.
+        task.stages.remove(1);
+        let own = next_step(&task, &fix).unwrap();
+        assert_eq!((own.kind, own.stage), (StepKind::SelfReview, Some(1)));
+
+        // After fixing checks, a stage added meanwhile; else back to waiting.
+        task.steps.push(reported(own, ReportKind::Done));
+        let checks = Step::new(StepKind::FixChecks, None, task.implementer.clone());
+        task.steps.push(checks.clone());
+        assert!(next_step(&task, &checks).is_none());
+        task.stages.push(ReviewStage {
+            reviewer: Some(agent(AgentCli::Codex)),
+            fixer: Fixer::Reviewer,
+        });
+        assert_eq!(next_step(&task, &checks).unwrap().stage, Some(2));
+    }
+
+    #[test]
+    fn ready_tasks_go_back_to_review_an_added_stage() {
+        let mut task = ready_task();
+        task.merge_requested_at = Some(1);
+        review_again(&mut task);
+        assert_eq!(task.phase, Phase::Ready, "no stage to review");
+        task.stages.push(ReviewStage {
+            reviewer: Some(agent(AgentCli::Codex)),
+            fixer: Fixer::Reviewer,
+        });
+        task.merge_in_flight = true;
+        review_again(&mut task);
+        assert_eq!(task.phase, Phase::Ready, "not while merging");
+        task.merge_in_flight = false;
+        // Checks running on the pull request stop there.
+        task.check_rounds.push(ChecksRound {
+            after: task.steps.len(),
+            head: Some("a".into()),
+            started_at: 1000,
+            ended_at: None,
+            state: ChecksState::Running,
+            done: 0,
+            total: 1,
+            failed: Vec::new(),
+        });
+        review_again(&mut task);
+        assert_eq!(task.phase, Phase::Running);
+        assert_eq!(task.merge_requested_at, None);
+        assert_eq!(task.check_rounds[0].state, ChecksState::Stopped);
+        assert!(task.check_rounds[0].ended_at.is_some());
+        let step = task.current_step().unwrap();
+        assert_eq!((step.kind, step.stage), (StepKind::Review, Some(0)));
+    }
+
+    #[tokio::test]
+    async fn finishing_waits_for_stages_changed_meanwhile() {
+        let (parent, state, id) = repository().await;
+        let seen = get(&state, id).await;
+        state.read().await.tasks.update(id, |t| t.stages.clear());
+        finish(&state, &seen, 0).await.unwrap();
+        let task = get(&state, id).await;
+        assert_eq!(task.steps.len(), 1);
+        assert_eq!(task.steps[0].ended_at, None);
+        finish(&state, &task, 0).await.unwrap();
+        assert_eq!(get(&state, id).await.phase, Phase::Ready);
+        let _ = std::fs::remove_dir_all(parent);
     }
 
     #[test]

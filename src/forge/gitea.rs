@@ -409,6 +409,14 @@ pub(crate) async fn ready(cli: &Cli, dir: &Path, url: &str) -> Result<(), String
     .map(|_| ())
 }
 
+pub(crate) async fn draft(cli: &Cli, dir: &Path, url: &str) -> Result<(), String> {
+    let mut command = pr_command(cli, dir, url, "ready")?;
+    command.arg("--undo");
+    super::text(command, "gt pr ready --undo", CLI_TIMEOUT)
+        .await
+        .map(|_| ())
+}
+
 fn pr_command(
     cli: &Cli,
     dir: &Path,

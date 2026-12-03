@@ -420,6 +420,16 @@ pub async fn pr_ready(shell: &str, dir: &Path, forge: Forge, url: &str) -> Resul
     }
 }
 
+/// Converts the pull request back to a draft.
+pub async fn pr_draft(shell: &str, dir: &Path, forge: Forge, url: &str) -> Result<(), String> {
+    let cli = cli(shell, forge).await?;
+    match forge {
+        Forge::Github => github::draft(&cli, dir, url).await,
+        Forge::Gitlab => gitlab::draft(&cli, dir, url).await,
+        Forge::Gitea => gitea::draft(&cli, dir, url).await,
+    }
+}
+
 /// Asks the forge to merge the pull request, only if its head is still
 /// `head`. It may only queue it or turn on auto-merge, so it isn't merged yet.
 pub async fn pr_merge(
@@ -452,6 +462,15 @@ pub async fn pr_queued(
         Forge::Gitlab => gitlab::queued(&cli, dir, url).await,
         Forge::Gitea => gitea::queued(&cli, dir, url).await,
     }
+}
+
+/// Takes an open pull request out of GitHub's merge queue if it is still
+/// there. Elsewhere a queued merge is auto-merge, which `pr_disable_auto` ends.
+pub async fn pr_dequeue(shell: &str, dir: &Path, forge: Forge, url: &str) -> Result<(), String> {
+    if forge != Forge::Github {
+        return Ok(());
+    }
+    github::dequeue(&cli(shell, forge).await?, dir, url).await
 }
 
 /// Turns off auto-merge that a merge request turned on.

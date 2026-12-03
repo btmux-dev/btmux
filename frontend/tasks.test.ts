@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test';
 import type { Task } from './src/generated/protocol';
 import {
   agentLabel,
+  canChangeStages,
   checksSummary,
   emptySpec,
   focusPane,
@@ -13,6 +14,7 @@ import {
   stepAgent,
   stepRows,
   stepStage,
+  stagesStarted,
   taskGroup,
   taskIsActive,
   taskRows,
@@ -52,6 +54,7 @@ function task(id: number, change: Partial<Task> = {}): Task {
     pr: null,
     merge_requested_at: null,
     merge_armed: false,
+    marked_ready: false,
     attention: null,
     cleaned_up: false,
     check_rounds: [],
@@ -299,4 +302,17 @@ test('steps name the model the agent used, else the one asked for', () => {
   );
   expect(agentLabel({ cli: 'claude', model: 'opus', effort: null })).toBe('Claude Code · opus');
   expect(agentLabel({ cli: 'claude', model: 'opus', effort: null }, [], true)).toBe('Claude Code · opus requested');
+});
+
+test('review stages change only where they have not started, until the task ends', () => {
+  const step = (kind: Task['steps'][number]['kind'], stage: number | null) =>
+    ({ kind, stage }) as Task['steps'][number];
+  expect(stagesStarted(task(1))).toBe(0);
+  expect(stagesStarted(task(1, { steps: [step('plan', null), step('implement', null)] }))).toBe(0);
+  expect(stagesStarted(task(1, { steps: [step('implement', null), step('review', 0), step('fix', 0)] }))).toBe(1);
+  expect(stagesStarted(task(1, { steps: [step('review', 0), step('self_review', 1), step('fix_checks', null)] }))).toBe(
+    2,
+  );
+  expect(canChangeStages(task(1, { phase: 'ready' }))).toBe(true);
+  for (const phase of ['merged', 'done', 'canceled'] as const) expect(canChangeStages(task(1, { phase }))).toBe(false);
 });

@@ -55,6 +55,22 @@ pub enum TaskCommand {
     ResolveConflicts { id: TaskId },
     /// Ask the forge to merge the pull request.
     Merge { id: TaskId },
+    /// Add review stages after the others. A task ready to merge goes back to review.
+    AddReview {
+        id: TaskId,
+        /// AGENT[,model=MODEL][,effort=EFFORT][,fixer=FIXER], where FIXER is
+        /// reviewer (default) or implementer; or `self`, for the implementer
+        /// to review its own work. One stage each.
+        #[arg(value_name = "AGENT", required = true, value_parser = parse_stage)]
+        stages: Vec<ReviewStage>,
+    },
+    /// Remove a review stage that hasn't started.
+    RemoveReview {
+        id: TaskId,
+        /// The stage's number, from 1.
+        #[arg(value_parser = clap::value_parser!(u64).range(1..=super::MAX_STAGES as u64))]
+        stage: u64,
+    },
     /// Remove the worktree, discarding changes in it, and its window.
     CleanUp {
         id: TaskId,
@@ -236,6 +252,20 @@ pub async fn run(profile: Option<&str>, command: &TaskCommand) -> i32 {
         TaskCommand::FixChecks { id } => (id, TaskAction::FixChecks),
         TaskCommand::ResolveConflicts { id } => (id, TaskAction::ResolveConflicts),
         TaskCommand::Merge { id } => (id, TaskAction::Merge),
+        TaskCommand::AddReview { id, stages } => {
+            let stages = stages.clone();
+            (id, TaskAction::AddStages { stages })
+        }
+        TaskCommand::RemoveReview { id, stage } => {
+            let index = (*stage - 1) as usize;
+            (
+                id,
+                TaskAction::RemoveStage {
+                    index,
+                    expected_stages: None,
+                },
+            )
+        }
         TaskCommand::CleanUp { id, delete_branch } => {
             let keep_branch = !delete_branch;
             (id, TaskAction::CleanUp { keep_branch })

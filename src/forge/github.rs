@@ -441,6 +441,14 @@ pub(crate) async fn ready(cli: &Cli, dir: &Path, url: &str) -> Result<(), String
         .map(|_| ())
 }
 
+pub(crate) async fn draft(cli: &Cli, dir: &Path, url: &str) -> Result<(), String> {
+    let mut command = cli.command(dir);
+    command.args(["pr", "ready", url, "--undo"]);
+    super::text(command, "gh pr ready --undo", CLI_TIMEOUT)
+        .await
+        .map(|_| ())
+}
+
 /// GitHub may only queue it or turn on auto-merge.
 pub(crate) async fn merge(
     cli: &Cli,
@@ -462,18 +470,50 @@ pub(crate) async fn merge(
 /// Whether GitHub still has the open pull request in its merge queue, or
 /// `None` if it's no longer open.
 pub(crate) async fn queued(cli: &Cli, dir: &Path, url: &str) -> Result<Option<bool>, String> {
+    parse_queued(&queue(cli, dir, url).await?)
+        .ok_or_else(|| "gh api graphql: unexpected reply".to_string())
+}
+
+/// Takes an open pull request out of the merge queue if it is still there.
+pub(crate) async fn dequeue(cli: &Cli, dir: &Path, url: &str) -> Result<(), String> {
+    let value = queue(cli, dir, url).await?;
+    match parse_queued(&value) {
+        Some(Some(false)) => return Ok(()),
+        Some(None) => return Err("The pull request is no longer open; retry to refresh it".into()),
+        Some(Some(true)) => {}
+        None => return Err("gh api graphql: unexpected reply".into()),
+    }
+    let id = value["data"]["resource"]["id"]
+        .as_str()
+        .ok_or("gh api graphql: no pull request ID")?;
+    const MUTATION: &str =
+        "mutation($id:ID!){dequeuePullRequest(input:{id:$id}){mergeQueueEntry{id}}}";
+    pr_graphql(cli, dir, url, MUTATION, format!("id={id}")).await?;
+    Ok(())
+}
+
+async fn queue(cli: &Cli, dir: &Path, url: &str) -> Result<Value, String> {
     const QUERY: &str =
-        "query($url:URI!){resource(url:$url){...on PullRequest{state isInMergeQueue}}}";
+        "query($url:URI!){resource(url:$url){...on PullRequest{id state isInMergeQueue}}}";
+    pr_graphql(cli, dir, url, QUERY, format!("url={url}")).await
+}
+
+async fn pr_graphql(
+    cli: &Cli,
+    dir: &Path,
+    url: &str,
+    query: &str,
+    variable: String,
+) -> Result<Value, String> {
     let (origin, _) =
         super::split_url(url).ok_or_else(|| format!("Not a pull request URL: {url}"))?;
     let host = origin.split_once("://").map_or(origin, |(_, host)| host);
     let mut command = cli.command(dir);
     command.args(["api", "graphql", "--hostname", host, "-f"]);
-    command.arg(format!("query={QUERY}"));
-    command.arg("-f").arg(format!("url={url}"));
+    command.arg(format!("query={query}"));
+    command.arg("-f").arg(variable);
     let json = super::text(command, "gh api graphql", CLI_TIMEOUT).await?;
-    let value: Value = serde_json::from_str(&json).map_err(|e| format!("gh api graphql: {e}"))?;
-    parse_queued(&value).ok_or_else(|| "gh api graphql: unexpected reply".to_string())
+    serde_json::from_str(&json).map_err(|e| format!("gh api graphql: {e}"))
 }
 
 fn parse_queued(value: &Value) -> Option<Option<bool>> {

@@ -1145,7 +1145,12 @@ merge_requested_at: number | null,
  * A merge btmux asked for may have turned on the forge's auto-merge,
  * which outlasts failed checks and pushes.
  */
-merge_armed: boolean, attention: Attention | null,
+merge_armed: boolean,
+/**
+ * btmux marked the pull request ready, or is about to. Older tasks
+ * didn't record this.
+ */
+marked_ready: boolean | null, attention: Attention | null,
 /**
  * The worktree and window were removed.
  */
@@ -1156,7 +1161,11 @@ cleaned_up: boolean,
 check_rounds: Array<ChecksRound>, };
 
 // prettier-ignore
-export type TaskAction = { "type": "cancel" } | { "type": "retry" } | { "type": "restart_step" } | { "type": "mark_done", summary: string | null, } | { "type": "nudge" } | { "type": "fix_checks" } | { "type": "resolve_conflicts" } | { "type": "merge" } | { "type": "clean_up", keep_branch: boolean, } | { "type": "delete" };
+export type TaskAction = { "type": "cancel" } | { "type": "retry" } | { "type": "restart_step" } | { "type": "mark_done", summary: string | null, } | { "type": "nudge" } | { "type": "fix_checks" } | { "type": "resolve_conflicts" } | { "type": "merge" } | { "type": "add_stages", stages: Array<ReviewStage>, } | { "type": "remove_stage", index: number,
+/**
+ * The stage list the caller selected from, if it has one.
+ */
+expected_stages: Array<ReviewStage> | null, } | { "type": "clean_up", keep_branch: boolean, } | { "type": "delete" };
 
 // prettier-ignore
 export type ConfigUpdate = { prefix?: string, shell?: string, show_pane_titles?: boolean, keys?: { [key in string]: string }, session_sort?: SessionSort, window_sort?: WindowSort, editor?: Editor,

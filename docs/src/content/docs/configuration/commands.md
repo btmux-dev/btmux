@@ -687,6 +687,8 @@ Commands:
   fix-checks         Have the implementer fix the pull request's failed checks
   resolve-conflicts  Have the implementer resolve the pull request's conflicts with its base
   merge              Ask GitHub to merge the pull request
+  add-review         Add review stages after the others. A task ready to merge goes back to review
+  remove-review      Remove a review stage that hasn't started
   clean-up           Remove the worktree, discarding changes in it, and its window
   delete             Remove a finished task from the list
   report             End this pane's task step: `done` with a summary, or (for a reviewer whose findings the implementer fixes) `findings`. Text is read from stdin when not given
@@ -902,6 +904,30 @@ Usage: btmux task merge <ID>
 
 Arguments:
   <ID>
+```
+
+#### `btmux task add-review`
+
+Add review stages after the others. A task ready to merge goes back to review
+
+```text
+Usage: btmux task add-review <ID> <AGENT>...
+
+Arguments:
+  <ID>
+  <AGENT>...  AGENT[,model=MODEL][,effort=EFFORT][,fixer=FIXER], where FIXER is reviewer (default) or implementer; or `self`, for the implementer to review its own work. One stage each
+```
+
+#### `btmux task remove-review`
+
+Remove a review stage that hasn't started
+
+```text
+Usage: btmux task remove-review <ID> <STAGE>
+
+Arguments:
+  <ID>
+  <STAGE>  The stage's number, from 1
 ```
 
 #### `btmux task clean-up`

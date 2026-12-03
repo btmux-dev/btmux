@@ -442,6 +442,13 @@ pub(crate) async fn ready(cli: &Cli, dir: &Path, url: &str) -> Result<(), String
         .map(|_| ())
 }
 
+pub(crate) async fn draft(cli: &Cli, dir: &Path, url: &str) -> Result<(), String> {
+    let command = mr_command(cli, dir, url, &["update", "--draft", "--yes"])?;
+    super::text(command, "glab mr update --draft", CLI_TIMEOUT)
+        .await
+        .map(|_| ())
+}
+
 /// While a pipeline runs, GitLab sets it to merge when it passes.
 pub(crate) async fn merge(
     cli: &Cli,
