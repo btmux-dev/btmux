@@ -167,7 +167,7 @@ Other actions:
 | Mark step done     | Ends the step without the agent's report                                  |
 | Restart step       | Closes the step's pane and starts a new agent for it; a fix or the implementer's own review is sent to it again |
 | Retry              | Tries again after an error, or after you reopen a closed pull request     |
-| Merge              | Asks GitHub to merge the pull request at the commit last checked          |
+| Merge              | Asks the forge to merge at the commit last checked                       |
 | Fix checks         | Has the implementer fix the failed checks once more, or before the rest end |
 | Resolve conflicts  | Has the implementer merge the base and resolve conflicts once more        |
 | Cancel task        | Stops its agents and any auto-merge btmux turned on, keeping the rest     |
