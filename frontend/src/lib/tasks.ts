@@ -408,12 +408,12 @@ export function emptySpec(): TaskSpec {
   };
 }
 
-/** `spec` with a profile's settings, and its repository and base if it has them. */
+/** `spec` with a profile's settings, including the base for a saved repository. */
 export function applyProfile(spec: TaskSpec, profile: TaskProfile): TaskSpec {
   return {
     ...spec,
     repo: profile.repo ?? spec.repo,
-    base: profile.base ?? spec.base,
+    base: profile.repo === null ? (profile.base ?? spec.base) : profile.base,
     plan: profile.plan,
     implementer: profile.implementer,
     stages: profile.stages,

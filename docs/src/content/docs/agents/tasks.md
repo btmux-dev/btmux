@@ -61,8 +61,9 @@ create one from a shell or an agent; see [Automation](#automation).
 A profile saves a task's settings under a name, so new tasks can start from
 them: the plan, implementer, review stages, questions, and merging, and
 optionally the repository and base branch. In the new task form, pick one
-under **Profile** to fill in its settings, then change anything you like; the
-profile stays as saved. **Save as profile** saves the form's settings, and
+under **Profile** to fill in its settings, then change anything you like. A
+saved repository uses the saved base branch or the remote's default.
+**Save as profile** saves the form's settings, and
 saving under an existing name replaces that profile. The trash button beside
 **Profile** deletes the one picked. Tasks created from a profile keep their
 settings when it changes or is deleted.

@@ -383,8 +383,16 @@ test('profiles keep settings, and a repository only when asked', () => {
   expect(profileOf(' P ', spec, false)).toMatchObject({ name: 'P', repo: null, base: null, merge: 'auto', stages: [] });
   expect(profileOf('P', spec, true)).toMatchObject({ repo: '/r', base: 'dev' });
 
-  const other = { ...emptySpec(), title: 'Mine', repo: '/mine', base: null };
+  const other = { ...emptySpec(), title: 'Mine', repo: '/mine', base: 'release' };
   const withoutRepo = applyProfile(other, profileOf('P', spec, false));
-  expect(withoutRepo).toMatchObject({ title: 'Mine', repo: '/mine', base: null, merge: 'auto', stages: [] });
+  expect(withoutRepo).toMatchObject({ title: 'Mine', repo: '/mine', base: 'release', merge: 'auto', stages: [] });
   expect(applyProfile(other, profileOf('P', spec, true))).toMatchObject({ repo: '/r', base: 'dev' });
+  expect(applyProfile(other, profileOf('P', { ...spec, base: null }, true))).toMatchObject({
+    repo: '/r',
+    base: null,
+  });
+  expect(applyProfile(other, profileOf('P', { ...spec, repo: '' }, true))).toMatchObject({
+    repo: '/mine',
+    base: 'dev',
+  });
 });

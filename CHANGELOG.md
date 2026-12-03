@@ -15,7 +15,8 @@ actions, saved state, and API types can change in any release.
   new task form to fill it in, or save the form's settings with **Save as
   profile**. Scripts and agents use them with `btmux task create --profile`,
   `btmux task profile`, the `profile` field of `POST /api/tasks` and
-  `create_task`, `/api/task-profiles`, and the `*_task_profile` MCP tools.
+  `create_task`, `/api/task-profiles`, and the task profile MCP tools.
+  ([PR 243](https://github.com/btmux-dev/btmux/pull/243))
 
 ## [0.0.232] - 2026-12-03
 

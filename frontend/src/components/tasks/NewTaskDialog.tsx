@@ -167,7 +167,7 @@ function SaveProfileButton({
     if (value) {
       const current = profiles.find((p) => p.name === initialName);
       setName(initialName);
-      setWithRepo(!!current?.repo);
+      setWithRepo(!!(current?.repo || current?.base));
       setError(null);
     }
     setIsOpen(value);
@@ -197,11 +197,15 @@ function SaveProfileButton({
         <VStack gap={3}>
           <TextInput
             label="Profile name"
+            isRequired
             labelTooltip="New tasks can start from it: pick it here, or name it with --profile, the API, or MCP. Saving under an existing name replaces that profile."
             value={name}
-            onChange={setName}
+            onChange={(value) => {
+              setName(value);
+              setError(null);
+            }}
             onKeyDown={(e: React.KeyboardEvent) => {
-              if (e.key === 'Enter') {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 void save();
               }
@@ -213,7 +217,7 @@ function SaveProfileButton({
             size="sm"
             value={withRepo}
             onChange={setWithRepo}
-            isDisabled={!spec.repo.trim()}
+            isDisabled={!spec.repo.trim() && !spec.base?.trim()}
           />
           {error && <Banner status="error" title="Can't save the profile" description={error} />}
           <HStack gap={2} hAlign="end">
@@ -542,7 +546,7 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
       useStore.getState().showToast(`Can't delete the profile: ${failure}`, 'error');
       return;
     }
-    setProfileName('');
+    setProfileName((current) => (current === name ? '' : current));
     useStore.getState().showToast(`Task profile deleted: ${name}`, 'info');
   };
   const pickedProfile = profiles.some((p) => p.name === profileName) ? profileName : undefined;
@@ -575,7 +579,7 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
                 <HStack gap={2} vAlign="end">
                   <Selector
                     label="Profile"
-                    labelTooltip="Fills in the agents, review stages, questions, and merging saved in a profile, and its repository and base branch if it has them. Change anything afterward; the profile stays as saved."
+                    labelTooltip="Fills in the saved agents, review stages, questions, and merging. A saved repository uses its saved base branch or the remote's default. You can edit the form after applying a profile."
                     width={360}
                     placeholder="Pick a saved profile"
                     hasSearch={profiles.length >= SEARCH_FROM}

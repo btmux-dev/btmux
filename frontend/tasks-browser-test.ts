@@ -748,9 +748,12 @@ try {
   assert.equal(savedProfile.status, 0, savedProfile.stderr);
   await page.getByRole('button', { name: 'New task' }).first().click();
   await form.getByRole('textbox', { name: 'Repository' }).fill('');
+  const base = form.getByRole('textbox', { name: 'Base branch' });
+  await base.fill('old-branch');
   await form.getByRole('combobox', { name: 'Profile' }).click();
   await page.getByRole('option', { name: /^Quick/ }).click();
   assert.equal(await form.getByRole('textbox', { name: 'Repository' }).inputValue(), repo);
+  assert.equal(await base.inputValue(), '', "a profile's repository can use its default branch");
   await form.getByRole('combobox', { name: 'Merging' }).getByText('Merge once checks pass').waitFor();
   await form.getByRole('combobox', { name: 'Stage 1 reviewer agent' }).getByText('Implementer').waitFor();
   assert.equal(await form.getByRole('button', { name: /^Remove stage/ }).count(), 1);
