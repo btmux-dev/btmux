@@ -21,7 +21,7 @@ CANCELING";
 const FRAGMENTS: &str = "fragment mr on MergeRequest { iid title webUrl state draft \
 approvalsLeft approvedBy(first: 1) { nodes { username } } detailedMergeStatus conflicts diffHeadSha targetBranch autoMergeEnabled \
 sourceProject { fullPath } headPipeline { ...pipeline } }\n\
-fragment pipeline on Pipeline { status sha jobs(retried: false) { count } \
+fragment pipeline on Pipeline { status jobs(retried: false) { count } \
 failedJobs: jobs(retried: false, statuses: [FAILED], first: 100) { nodes { name allowFailure \
 webPath } } pendingJobs: jobs(retried: false, statuses: [PENDING_STATUSES], first: 20) { count \
 nodes { name } } }";
@@ -76,10 +76,17 @@ async fn graphql(cli: &Cli, host: &str, query: &Query, dir: &Path) -> Result<Val
             value => command.arg("-F").arg(format!("{name}={value}")),
         };
     }
-    super::graphql_reply(
+    let reply = super::graphql_reply(
         super::run(command, "glab", super::status::QUERY_TIMEOUT).await?,
         "glab",
-    )
+    )?;
+    if reply["errors"]
+        .as_array()
+        .is_some_and(|errors| !errors.is_empty())
+    {
+        return Err(super::graphql_error(&reply));
+    }
+    Ok(reply)
 }
 
 pub(super) async fn fetch(
@@ -141,7 +148,7 @@ fn parse_branch(project: &Value, i: usize, target: &Target) -> Branch {
         Some(mr) => Branch {
             url: mr["webUrl"].as_str().unwrap_or_default().to_string(),
             pr: Some(parse_mr(mr)),
-            checks: head_pipeline(mr).and_then(parse_pipeline),
+            checks: parse_pipeline(&mr["headPipeline"]),
         },
         None => Branch {
             url: super::status::branch_url(target),
@@ -151,13 +158,6 @@ fn parse_branch(project: &Value, i: usize, target: &Target) -> Branch {
                 .and_then(parse_pipeline),
         },
     }
-}
-
-/// The merge request's pipeline, if it ran for its current head.
-fn head_pipeline(mr: &Value) -> Option<&Value> {
-    let pipeline = mr.get("headPipeline").filter(|p| !p.is_null())?;
-    let head = mr["diffHeadSha"].as_str();
-    (head.is_none() || pipeline["sha"].as_str() == head).then_some(pipeline)
 }
 
 fn parse_mr(mr: &Value) -> PullRequest {
@@ -258,9 +258,11 @@ fn task_pr(mr: &Value) -> Option<TaskPr> {
         _ if mr["draft"] == true => PrStatus::Draft,
         _ => PrStatus::Open,
     };
-    let pipeline = head_pipeline(mr);
-    let checks = pipeline
-        .and_then(|p| p["status"].as_str())
+    // GitLab already matches headPipeline to diffHeadSha, including merged
+    // results and merge trains whose pipelines run on a synthetic commit.
+    let pipeline = &mr["headPipeline"];
+    let checks = pipeline["status"]
+        .as_str()
         .and_then(pipeline_state)
         .map(|state| match state {
             CheckState::Success => ChecksStatus::Success,
@@ -268,9 +270,7 @@ fn task_pr(mr: &Value) -> Option<TaskPr> {
             CheckState::Pending => ChecksStatus::Pending,
         });
     let site = origin(&url).to_owned();
-    let failed = pipeline
-        .map(failed_jobs)
-        .unwrap_or_default()
+    let failed = failed_jobs(pipeline)
         .into_iter()
         .filter_map(|job| {
             let name = job["name"].as_str()?.to_owned();
@@ -359,7 +359,15 @@ pub(crate) async fn view(cli: &Cli, dir: &Path, url: &str) -> Result<Option<View
         vec![("iid".into(), json!(iid))],
     )
     .await?;
-    Ok(viewed(&project["mergeRequest"]))
+    let mr = &project["mergeRequest"];
+    if mr.is_null() {
+        return Err(format!(
+            "GitLab did not return merge request !{iid} in {path}"
+        ));
+    }
+    viewed(mr)
+        .map(Some)
+        .ok_or_else(|| "glab: unexpected merge request reply".to_string())
 }
 
 /// The branch's open merge request from `repo`, else its newest.
@@ -667,8 +675,9 @@ mod tests {
         assert_eq!(pr.head.as_deref(), Some("abc"));
         assert_eq!(pr.base.as_deref(), Some("main"));
         assert!(!pr.conflicts);
-        // A pipeline for an older head says nothing about this one.
-        value["headPipeline"] = pipeline("SUCCESS", "old");
+        value["headPipeline"] = pipeline("SUCCESS", "synthetic-merge-commit");
+        assert_eq!(task_pr(&value).unwrap().checks, Some(ChecksStatus::Success));
+        value["headPipeline"] = Value::Null;
         assert_eq!(task_pr(&value).unwrap().checks, None);
         value["detailedMergeStatus"] = json!("CONFLICT");
         assert!(task_pr(&value).unwrap().conflicts);
