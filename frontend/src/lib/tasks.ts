@@ -216,6 +216,14 @@ export function stepAgent(task: Task, step: Step | Pick<Step, 'kind' | 'stage'>)
   }
 }
 
+/** How many review stages have started, as the server counts them: the rest may be removed. */
+export const stagesStarted = (task: Pick<Task, 'steps'>) =>
+  Math.max(0, ...task.steps.map((s) => (s.stage == null ? 0 : s.stage + 1)));
+
+/** Whether review stages may be added to the task, or removed from it, now. */
+export const canChangeStages = (task: Task) =>
+  task.phase !== 'merged' && task.phase !== 'done' && task.phase !== 'canceled' && task.pr?.status !== 'merged';
+
 /** Whether the step goes to an agent already running from an earlier one, as the server decides. */
 export function followsUp(task: Pick<Task, 'planner_implements'>, kind: StepKind): boolean {
   return (

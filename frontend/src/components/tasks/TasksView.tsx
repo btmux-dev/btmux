@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Button } from '@astryxdesign/core/Button';
+import { IconButton } from '@astryxdesign/core/IconButton';
 import { Text } from '@astryxdesign/core/Text';
 import { Banner } from '@astryxdesign/core/Banner';
 import { InfoTip } from '@astryxdesign/core/InfoTip';
@@ -12,7 +13,7 @@ import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Stepper, Step as StepperStep } from '@astryxdesign/core/Stepper';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
-import { ArrowLeft, ListTodo, Plus } from 'lucide-react';
+import { ArrowLeft, ListTodo, Plus, X } from 'lucide-react';
 import clsx from 'clsx';
 import { NARROW_QUERY } from '../../lib/touch';
 import { getAnimations } from '../../state/configDefaults';
@@ -25,6 +26,7 @@ import {
   STAGE_LABELS,
   TASK_GROUP_LABELS,
   agentLabel,
+  canChangeStages,
   checksSummary,
   focusPane,
   followsUp,
@@ -34,6 +36,7 @@ import {
   stepAgent,
   stepLabel,
   stepStage,
+  stagesStarted,
   taskIsActive,
   taskRows,
   taskStatus,
@@ -42,7 +45,8 @@ import {
   type TaskRow,
   type TaskStage,
 } from '../../lib/tasks';
-import { NewTaskDialog } from './NewTaskDialog';
+import { MAX_STAGES, NewTaskDialog } from './NewTaskDialog';
+import { AddReviewDialog } from './AddReviewDialog';
 import { STAGE_ICONS } from './stageIcons';
 import { MirrorPane } from '../MirrorPane';
 import { STARTUP_THEME } from '../../state/startupTheme';
@@ -104,6 +108,8 @@ export function TasksView({ request, onGoToPane }: Props) {
   const ordered = useMemo(() => groups.flatMap(([, members]) => members), [groups]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [creating, setCreating] = useState(false);
+  // The task a review stage is being added to.
+  const [addingTo, setAddingTo] = useState<number | null>(null);
   const [confirm, setConfirm] = useState<(Confirm & { id: number }) | null>(null);
   // Narrow screens show the list or one task, full width.
   const narrow = useMediaQuery(NARROW_QUERY);
@@ -179,6 +185,15 @@ export function TasksView({ request, onGoToPane }: Props) {
         onKeyDown={(e) => e.stopPropagation()}
       />
       <NewTaskDialog isOpen={creating} onClose={() => setCreating(false)} request={request} />
+      <AddReviewDialog
+        task={tasks.find((task) => task.id === addingTo && canChangeStages(task)) ?? null}
+        onClose={() => setAddingTo(null)}
+        add={(stage) =>
+          addingTo === null
+            ? Promise.resolve(null)
+            : request({ type: 'task_action', id: addingTo, action: { type: 'add_stages', stages: [stage] } })
+        }
+      />
       {showList && (
         <VStack className={narrow ? 'min-w-0 flex-1 overflow-auto' : 'w-80 shrink-0 overflow-auto'} gap={3}>
           {list}
@@ -204,6 +219,7 @@ export function TasksView({ request, onGoToPane }: Props) {
               act={(action) => act(selected.id, action)}
               isBusy={(type) => busy.has(`${selected.id}:${type}`)}
               confirm={(c) => setConfirm({ ...c, id: selected.id })}
+              onAddReview={() => setAddingTo(selected.id)}
               onGoToPane={onGoToPane}
               paneExists={paneExists}
             />
@@ -295,11 +311,12 @@ interface DetailProps {
   act: (action: TaskAction) => Promise<void>;
   isBusy: (type: TaskAction['type']) => boolean;
   confirm: (confirm: Confirm) => void;
+  onAddReview: () => void;
   onGoToPane: (paneId: string) => void;
   paneExists: (paneId: string | null) => boolean;
 }
 
-function TaskDetail({ task, now, act, isBusy, confirm, onGoToPane, paneExists }: DetailProps) {
+function TaskDetail({ task, now, act, isBusy, confirm, onAddReview, onGoToPane, paneExists }: DetailProps) {
   const animate = useAnimate(task);
   const finished = task.phase === 'done' || task.phase === 'canceled';
   const current = task.phase === 'running' ? task.steps[task.steps.length - 1] : undefined;
@@ -400,6 +417,9 @@ function TaskDetail({ task, now, act, isBusy, confirm, onGoToPane, paneExists }:
           }
         />
       )}
+      {canChangeStages(task) && task.stages.length < MAX_STAGES && (
+        <Button label="Add review" icon={<Plus />} size="sm" variant="secondary" onClick={onAddReview} />
+      )}
       {!finished && (
         <Button
           label="Cancel task"
@@ -483,7 +503,16 @@ function TaskDetail({ task, now, act, isBusy, confirm, onGoToPane, paneExists }:
         )}
         {actions}
         <TaskFacts task={task} />
-        <TaskSteps task={task} now={now} animate={animate} />
+        <TaskSteps
+          task={task}
+          now={now}
+          animate={animate}
+          onRemoveStage={
+            canChangeStages(task) && !isBusy('remove_stage')
+              ? (index) => void act({ type: 'remove_stage', index, expected_stages: task.stages })
+              : undefined
+          }
+        />
       </VStack>
       {preview && (
         <VStack className="min-w-0 xl:sticky xl:top-0 xl:flex-1">
@@ -658,9 +687,31 @@ function rowView(task: Task, row: TaskRow, progress: RowProgress, now: number) {
   }
 }
 
-function TaskSteps({ task, now, animate }: { task: Task; now: number; animate: true | undefined }) {
+function TaskSteps({
+  task,
+  now,
+  animate,
+  onRemoveStage,
+}: {
+  task: Task;
+  now: number;
+  animate: true | undefined;
+  /** Removes a review stage that hasn't started. */
+  onRemoveStage?: (index: number) => void;
+}) {
   // Steps taken, with their checks, then those still planned, in runs by stage.
   const rows = taskRows(task);
+  const started = stagesStarted(task);
+  /** The review stage a planned row removes, if it can be removed. */
+  const removable = (row: TaskRow) =>
+    onRemoveStage &&
+    row.type === 'step' &&
+    !('agent' in row.step) &&
+    (row.step.kind === 'review' || row.step.kind === 'self_review') &&
+    row.step.stage != null &&
+    row.step.stage >= started
+      ? row.step.stage
+      : null;
   const groups: { stage: TaskStage; rows: typeof rows }[] = [];
   for (const entry of rows) {
     const stage = rowStage(entry.row);
@@ -705,6 +756,7 @@ function TaskSteps({ task, now, animate }: { task: Task; now: number; animate: t
               >
                 {rows.map(({ row, progress }, index) => {
                   const view = rowView(task, row, progress, now);
+                  const stage = removable(row);
                   return (
                     <StepperStep
                       key={rowKey(row, index)}
@@ -713,6 +765,17 @@ function TaskSteps({ task, now, animate }: { task: Task; now: number; animate: t
                       description={view.description}
                       status={view.status}
                       data-task-step={row.type === 'step' ? row.step.kind : row.type}
+                      endContent={
+                        stage != null && (
+                          <IconButton
+                            label={`Remove ${view.label.toLowerCase()}`}
+                            icon={<X />}
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => onRemoveStage?.(stage)}
+                          />
+                        )
+                      }
                     >
                       {view.details}
                     </StepperStep>

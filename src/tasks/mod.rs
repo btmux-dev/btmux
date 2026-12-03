@@ -579,6 +579,10 @@ pub struct Task {
     /// outlasts failed checks and pushes.
     #[serde(default)]
     pub merge_armed: bool,
+    /// btmux marked the pull request ready, or is about to. Older tasks
+    /// didn't record this.
+    #[serde(default)]
+    pub marked_ready: Option<bool>,
     /// btmux is asking GitHub to merge, so cancelling waits.
     #[serde(skip)]
     #[cfg_attr(test, ts(skip))]
@@ -674,6 +678,16 @@ impl Task {
             .map(|r| r.summary.as_str())
     }
 
+    /// Review stages up to and including the last scheduled stage.
+    pub fn stages_started(&self) -> usize {
+        self.steps
+            .iter()
+            .filter_map(|s| s.stage)
+            .map(|s| s + 1)
+            .max()
+            .unwrap_or(0)
+    }
+
     /// Whether `step` is a review whose findings another agent fixes.
     pub fn reports_findings(&self, step: &Step) -> bool {
         match step.kind {
@@ -726,6 +740,16 @@ pub enum TaskAction {
     ResolveConflicts,
     /// Merge the pull request now.
     Merge,
+    /// Add review stages after the others. A ready task goes back to review.
+    AddStages { stages: Vec<ReviewStage> },
+    /// Remove a review stage that hasn't started, by its index from 0.
+    RemoveStage {
+        #[cfg_attr(test, ts(type = "number"))]
+        index: usize,
+        /// The stage list the caller selected from, if it has one.
+        #[serde(default)]
+        expected_stages: Option<Vec<ReviewStage>>,
+    },
     /// Remove the worktree and window, and the branch unless `keep_branch`.
     CleanUp { keep_branch: bool },
     /// Forget a finished task.
@@ -983,6 +1007,17 @@ fn check_agent(agent: &AgentSpec) -> Result<AgentSpec, String> {
     })
 }
 
+fn check_stage(stage: &ReviewStage) -> Result<ReviewStage, String> {
+    let reviewer = stage.reviewer.as_ref().map(check_agent).transpose()?;
+    Ok(ReviewStage {
+        fixer: match reviewer {
+            Some(_) => stage.fixer,
+            None => Fixer::Implementer,
+        },
+        reviewer,
+    })
+}
+
 /// Checks a submitted task and queues it.
 pub fn create(
     state: &crate::session::manager::SessionManager,
@@ -1050,16 +1085,7 @@ pub fn create(
     let stages = spec
         .stages
         .iter()
-        .map(|stage| {
-            let reviewer = stage.reviewer.as_ref().map(check_agent).transpose()?;
-            Ok(ReviewStage {
-                fixer: match reviewer {
-                    Some(_) => stage.fixer,
-                    None => Fixer::Implementer,
-                },
-                reviewer,
-            })
-        })
+        .map(check_stage)
         .collect::<Result<Vec<_>, String>>()?;
     Ok(state.tasks.insert(|id| Task {
         id,
@@ -1092,6 +1118,7 @@ pub fn create(
         pr: None,
         merge_requested_at: None,
         merge_armed: false,
+        marked_ready: Some(false),
         merge_in_flight: false,
         attention: None,
         cleaned_up: false,
@@ -1331,6 +1358,55 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
             mgr.tasks.wake();
             Ok(())
         }
+        TaskAction::AddStages { stages } => {
+            if stages.is_empty() {
+                return Err("No review stages given".into());
+            }
+            if stages.len() > MAX_STAGES {
+                return Err(format!("At most {MAX_STAGES} review stages"));
+            }
+            let stages = stages
+                .iter()
+                .map(check_stage)
+                .collect::<Result<Vec<_>, String>>()?;
+            let mgr = state.read().await;
+            let added = mgr.tasks.update(id, |task| {
+                changing_stages(task)?;
+                if task.stages.len() + stages.len() > MAX_STAGES {
+                    return Err(format!("At most {MAX_STAGES} review stages"));
+                }
+                task.stages.extend(stages);
+                // The runner turns off auto-merge and drafts the pull request first.
+                runner::review_again(task);
+                Ok(())
+            });
+            added.ok_or_else(|| format!("No task #{id}"))??;
+            mgr.tasks.wake();
+            Ok(())
+        }
+        TaskAction::RemoveStage {
+            index,
+            expected_stages,
+        } => {
+            let mgr = state.read().await;
+            let removed = mgr.tasks.update(id, |task| {
+                changing_stages(task)?;
+                if expected_stages.is_some_and(|stages| stages != task.stages) {
+                    return Err("Review stages changed; choose a stage again".into());
+                }
+                if index >= task.stages.len() {
+                    return Err("Review stage is out of range".into());
+                }
+                if index < task.stages_started() {
+                    return Err(format!("Review stage {} has already started", index + 1));
+                }
+                task.stages.remove(index);
+                Ok(())
+            });
+            removed.ok_or_else(|| format!("No task #{id}"))??;
+            mgr.tasks.wake();
+            Ok(())
+        }
         TaskAction::Merge => match runner::merge(state, id).await? {
             true => Ok(()),
             false => Err("The task isn't ready to merge".into()),
@@ -1366,6 +1442,24 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
             Ok(())
         }
     }
+}
+
+/// Whether a task's review stages may change now.
+fn changing_stages(task: &Task) -> Result<(), String> {
+    if task.phase.finished() || task.phase == Phase::Merged {
+        return Err("The task has finished".into());
+    }
+    if task
+        .pr
+        .as_ref()
+        .is_some_and(|pr| pr.status == PrStatus::Merged)
+    {
+        return Err("The pull request was merged".into());
+    }
+    if task.merge_in_flight {
+        return Err(MERGING.into());
+    }
+    Ok(())
 }
 
 const ENDED: &str = "This step has already ended: stop here, without further changes";
@@ -2013,6 +2107,156 @@ pub(crate) mod tests {
         assert_eq!(other.tasks.list().len(), 1);
         assert_eq!(create(&other, spec()).unwrap(), 2);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn reviewer(cli: AgentCli) -> ReviewStage {
+        ReviewStage {
+            reviewer: Some(AgentSpec {
+                cli,
+                model: None,
+                effort: None,
+            }),
+            fixer: Fixer::Reviewer,
+        }
+    }
+
+    #[tokio::test]
+    async fn stages_change_only_where_they_have_not_started() {
+        let dir = std::env::temp_dir().join(format!("btmux-tasks-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("tasks.json");
+        let mgr = manager();
+        mgr.tasks.load(path.clone());
+        let id = create(&mgr, spec()).unwrap();
+        mgr.tasks.update(id, |task| {
+            task.phase = Phase::Running;
+            let mut review = Step::new(StepKind::Review, Some(0), agent());
+            review.launched = true;
+            task.steps = vec![Step::new(StepKind::Implement, None, agent()), review];
+        });
+        let state: crate::AppState = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
+        let stages = async || state.read().await.tasks.get(id).unwrap().stages;
+        let add = |clis: &[AgentCli]| TaskAction::AddStages {
+            stages: clis.iter().map(|&cli| reviewer(cli)).collect(),
+        };
+
+        act(&state, id, add(&[AgentCli::Codex, AgentCli::Agy]))
+            .await
+            .unwrap();
+        let clis = |stages: Vec<ReviewStage>| {
+            stages
+                .iter()
+                .map(|s| s.reviewer.as_ref().unwrap().cli)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            clis(stages().await),
+            [AgentCli::Claude, AgentCli::Codex, AgentCli::Agy]
+        );
+        // Checked as on creation.
+        let mut bad = reviewer(AgentCli::Codex);
+        bad.reviewer.as_mut().unwrap().model = Some("-x".into());
+        let refused = act(&state, id, TaskAction::AddStages { stages: vec![bad] }).await;
+        assert!(refused.unwrap_err().contains("Invalid model"));
+        let many = act(&state, id, add(&[AgentCli::Codex; MAX_STAGES])).await;
+        assert!(many.unwrap_err().contains("At most"));
+        assert!(act(&state, id, add(&[])).await.is_err());
+
+        // The stage underway stays; one that hasn't started goes.
+        let remove = |index| TaskAction::RemoveStage {
+            index,
+            expected_stages: None,
+        };
+        let started = act(&state, id, remove(0)).await.unwrap_err();
+        assert!(started.contains("already started"), "{started}");
+        assert!(act(&state, id, remove(3)).await.is_err());
+        assert_eq!(
+            act(&state, id, remove(usize::MAX)).await.unwrap_err(),
+            "Review stage is out of range"
+        );
+        let previous = stages().await;
+        act(&state, id, remove(1)).await.unwrap();
+        let stale = TaskAction::RemoveStage {
+            index: 1,
+            expected_stages: Some(previous),
+        };
+        assert!(act(&state, id, stale)
+            .await
+            .unwrap_err()
+            .contains("stages changed"));
+        assert_eq!(clis(stages().await), [AgentCli::Claude, AgentCli::Agy]);
+
+        // Kept in tasks.json.
+        let other = manager();
+        other.tasks.load(path);
+        assert_eq!(
+            clis(other.tasks.get(id).unwrap().stages),
+            [AgentCli::Claude, AgentCli::Agy]
+        );
+
+        // Not while merging, nor once merged or finished.
+        let set = async |f: fn(&mut Task)| {
+            state.read().await.tasks.update(id, f);
+        };
+        set(|t| t.merge_in_flight = true).await;
+        assert!(act(&state, id, remove(1)).await.is_err());
+        set(|t| t.merge_in_flight = false).await;
+        for phase in [Phase::Merged, Phase::Done, Phase::Canceled] {
+            state.read().await.tasks.update(id, |t| t.phase = phase);
+            let refused = act(&state, id, add(&[AgentCli::Codex])).await.unwrap_err();
+            assert!(refused.contains("finished"), "{refused}");
+            assert!(act(&state, id, remove(1)).await.is_err());
+        }
+        assert_eq!(stages().await.len(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_stage_added_to_a_ready_task_reviews_it_again() {
+        let mgr = manager();
+        let id = create(&mgr, spec()).unwrap();
+        mgr.tasks.update(id, |task| {
+            task.phase = Phase::Ready;
+            let mut implement = Step::new(StepKind::Implement, None, agent());
+            implement.ended_at = Some(1);
+            let mut review = Step::new(StepKind::Review, Some(0), agent());
+            review.ended_at = Some(2);
+            task.steps = vec![implement, review];
+            task.merge_requested_at = Some(3);
+            task.attention = Some(Attention {
+                reason: AttentionReason::ChecksFailed,
+                message: None,
+                pane_id: None,
+                since: 0,
+            });
+        });
+        let state: crate::AppState = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
+        let stage = ReviewStage {
+            reviewer: None,
+            fixer: Fixer::Reviewer,
+        };
+        let action = TaskAction::AddStages {
+            stages: vec![stage],
+        };
+        act(&state, id, action).await.unwrap();
+        let task = state.read().await.tasks.get(id).unwrap();
+        assert_eq!(task.phase, Phase::Running);
+        assert_eq!(task.merge_requested_at, None);
+        assert!(task.attention.is_none());
+        let step = task.current_step().unwrap();
+        assert_eq!((step.kind, step.stage), (StepKind::SelfReview, Some(1)));
+        assert_eq!(task.stages[1].fixer, Fixer::Implementer);
+        // It has started, so it stays.
+        let refused = act(
+            &state,
+            id,
+            TaskAction::RemoveStage {
+                index: 1,
+                expected_stages: None,
+            },
+        )
+        .await;
+        assert!(refused.unwrap_err().contains("already started"));
     }
 
     #[test]
