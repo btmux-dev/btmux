@@ -872,6 +872,11 @@ pub(crate) async fn api_pane_notify(
     );
     tracing::debug!(pane_id = %pane_id, body = notif_body.as_deref().unwrap_or("-"), "hook notification body");
 
+    // Not held either, so it can't go out once the step has moved on.
+    if mgr.tasks.runs_agent(pane_id) {
+        tracing::debug!(pane_id = %pane_id, "alert left to the task runner");
+        return StatusCode::NO_CONTENT.into_response();
+    }
     let alert = PaneAlert {
         level,
         title,
@@ -902,8 +907,18 @@ pub(crate) fn deliver_pane_alert(
         tracing::debug!(pane_id = %pane_id, "alert left to the task runner");
         return;
     }
+    alert_pane(mgr, pane_id, event, alert);
+}
+
+/// Marks the pane and notifies every client. Returns whether the pane exists.
+pub(crate) fn alert_pane(
+    mgr: &mut crate::session::manager::SessionManager,
+    pane_id: Uuid,
+    event: String,
+    alert: PaneAlert,
+) -> bool {
     let Some(pane) = mgr.find_pane_mut(pane_id) else {
-        return;
+        return false;
     };
     pane.notify(alert.clone());
     ws::control::broadcast_state(mgr);
@@ -916,6 +931,7 @@ pub(crate) fn deliver_pane_alert(
         os_client: mgr.alert_client(),
     };
     let _ = mgr.events().send(serde_json::to_string(&msg).unwrap());
+    true
 }
 
 #[derive(Deserialize)]
@@ -2201,17 +2217,35 @@ mod pane_notification_tests {
         assert_eq!(notified(), vec![other]);
         assert!(unread(other).await.is_some());
 
-        // Once the task is over, its panes notify as usual.
+        // An agent kept for later steps notifies; the current step's doesn't.
+        state.write().await.find_pane_mut(agent).unwrap().unread = None;
+        state.read().await.tasks.update(id, |task| {
+            let mut step = crate::tasks::Step::new(
+                crate::tasks::StepKind::Review,
+                Some(0),
+                task.implementer.clone(),
+            );
+            step.pane_id = Some(other);
+            task.steps.push(step);
+        });
+        for pane in [agent, other] {
+            for event in ["UserPromptSubmit", "Stop"] {
+                hook(pane, event).await;
+            }
+        }
+        assert_eq!(notified(), vec![agent]);
+        assert!(unread(agent).await.is_some());
+
+        // So does it while the pull request waits.
         state
             .read()
             .await
             .tasks
-            .update(id, |task| task.phase = crate::tasks::Phase::Done);
+            .update(id, |task| task.phase = crate::tasks::Phase::Ready);
         for event in ["UserPromptSubmit", "Stop"] {
-            hook(agent, event).await;
+            hook(other, event).await;
         }
-        assert_eq!(notified(), vec![agent]);
-        assert!(unread(agent).await.is_some());
+        assert_eq!(notified(), vec![other]);
     }
 
     #[tokio::test]

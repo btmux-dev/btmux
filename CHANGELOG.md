@@ -25,9 +25,9 @@ actions, saved state, and API types can change in any release.
 
 ### Changed
 
-- A task's agents no longer notify on their own while it runs, so a question
-  or permission prompt notifies once, and routine turn ends not at all. The
-  task's notification about an agent opens its pane. An agent that stops on an
+- A task's agent no longer notifies on its own while it works on a step, so a
+  question or permission prompt notifies once, and routine turn ends not at
+  all. The task's notification about an agent marks and opens its pane. An agent that stops on an
   error, such as a rate limit, is shown as an agent error, at error level,
   rather than reminded to report. ([#239](https://github.com/btmux-dev/btmux/pull/239))
 - Settings put optional help in info tips beside field labels and add tips
