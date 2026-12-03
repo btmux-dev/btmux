@@ -17,6 +17,8 @@ actions, saved state, and API types can change in any release.
   `btmux task profile`, the `profile` field of `POST /api/tasks` and
   `create_task`, `/api/task-profiles`, and the task profile MCP tools.
   ([PR 243](https://github.com/btmux-dev/btmux/pull/243))
+- The agent view's Tasks tab selects the next or previous task with `Up` and
+  `Down`, or `j` and `k`.
 
 ## [0.0.232] - 2026-12-03
 

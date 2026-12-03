@@ -39,7 +39,7 @@ import { KeyHint } from './KeyHint';
 import { usePressHint } from '../hooks/usePressHint';
 import { chromePalette } from '../lib/chrome-colors';
 import { AgentUsageView } from './AgentUsageView';
-import { TasksView } from './tasks/TasksView';
+import { TasksView, type TasksKeys } from './tasks/TasksView';
 import { layerTakesEscape } from '../lib/layerEscape';
 import { needsYouCount } from '../lib/tasks';
 import { Badge } from '@astryxdesign/core/Badge';
@@ -436,6 +436,7 @@ export function AgentGrid({ send, request }: Props) {
   // A synthetic Tab moves no focus, so hints must reach the dialog's handler.
   const focusDialog = useCallback(() => dialogRef.current?.focus(), []);
   const pressHint = usePressHint(dialogRef, focusDialog);
+  const tasksKeys = useRef<TasksKeys>(null);
   const wasOpen = useRef(false);
 
   useEffect(() => {
@@ -558,6 +559,9 @@ export function AgentGrid({ send, request }: Props) {
     }
     if (cycleTabs(e, VIEWS, view, changeView)) return;
     if (view !== 'panes') {
+      // From the tab strip, Down still enters the panel.
+      const inTabs = !!(e.target as Element).closest('[role="tablist"]');
+      if (view === 'tasks' && !inTabs && tasksKeys.current?.keyDown(e)) return;
       enterTabPanel(e);
       return;
     }
@@ -1065,7 +1069,7 @@ export function AgentGrid({ send, request }: Props) {
             </VStack>
             {view === 'tasks' && open && (
               <VStack id="agents-tasks" role="tabpanel" aria-label="Tasks" className="h-full">
-                <TasksView request={request} onGoToPane={goToPane} />
+                <TasksView request={request} onGoToPane={goToPane} keys={tasksKeys} />
               </VStack>
             )}
             {view === 'usage' && open && (
@@ -1078,11 +1082,16 @@ export function AgentGrid({ send, request }: Props) {
         footer={
           <LayoutFooter hasDivider>
             <HStack gap={4} wrap="wrap">
-              {(view !== 'panes' || !allEntries.length ? CLOSE_HINTS : entries.length ? HINTS : SESSION_HINTS).map(
-                ([keys, label]) => (
-                  <KeyHint key={label} keys={keys} label={label} onPress={pressHint} />
-                ),
-              )}
+              {(view === 'tasks'
+                ? TASK_HINTS
+                : view !== 'panes' || !allEntries.length
+                  ? CLOSE_HINTS
+                  : entries.length
+                    ? HINTS
+                    : SESSION_HINTS
+              ).map(([keys, label]) => (
+                <KeyHint key={label} keys={keys} label={label} onPress={pressHint} />
+              ))}
             </HStack>
           </LayoutFooter>
         }
@@ -1103,6 +1112,12 @@ const HINTS: [string[], string][] = [
   [['b'], 'broadcast prompt'],
   [['r'], 'reset agent state'],
   [['x'], 'kill agent session'],
+  [['esc'], 'close'],
+];
+
+const TASK_HINTS: [string[], string][] = [
+  [['tab'], 'next tab'],
+  [['up', 'down'], 'select task'],
   [['esc'], 'close'],
 ];
 
