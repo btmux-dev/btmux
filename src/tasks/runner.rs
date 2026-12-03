@@ -28,12 +28,12 @@ const START_GRACE: Duration = Duration::from_secs(90);
 const SETTLE_GRACE: Duration = Duration::from_secs(20);
 /// Seconds an agent may keep working on its last message after reporting.
 const WIND_DOWN: u64 = 60;
-/// Seconds GitHub may take to report a pushed commit as the pull request's head.
+/// Seconds the forge may take to report a pushed commit as the pull request's head.
 const HEAD_GRACE: u64 = 120;
 /// Seconds before passed checks count: more may start after a push, or once
 /// the pull request isn't a draft.
 const SETTLE: u64 = 60;
-/// Seconds a merge request may take to show in GitHub's merge queue.
+/// Seconds a merge request may take to show in the forge's merge queue.
 const QUEUE_GRACE: u64 = 20;
 /// Failed polls in a row before the user hears of it.
 const POLL_FAILURES: u32 = 5;
@@ -453,7 +453,7 @@ its input with Ctrl+U in the pane, or submit it."
         let shell = state.read().await.shell().to_owned();
         let dir = task_dir(task)?;
         // By URL, which names its repository.
-        let current = match git::pr_view(&shell, &dir, &pr.url, None).await {
+        let current = match git::pr_view(&shell, &dir, pr.forge, &pr.url).await {
             Ok(current) => current,
             Err(error) => {
                 // Such as waking without a network: polled again, and cleared then.
@@ -512,18 +512,21 @@ its input with Ctrl+U in the pane, or submit it."
             && waited
             && !current.auto_merge
             && matches!(judged, Checks::Pending | Checks::Passed)
-            && matches!(git::pr_queued(&shell, &dir, &pr.url).await, Ok(Some(false)))
+            && matches!(
+                git::pr_queued(&shell, &dir, pr.forge, &pr.url).await,
+                Ok(Some(false))
+            )
         {
             state.read().await.tasks.update(task.id, |task| {
                 if task.merge_requested_at == requested {
                     task.merge_requested_at = None;
                 }
             });
-            return Err(
-                "GitHub dropped the merge btmux asked for, such as after its merge queue's \
-checks failed. Retry, or merge again, once that's resolved."
-                    .into(),
-            );
+            return Err(format!(
+                "{} dropped the merge btmux asked for, such as after its merge queue's \
+checks failed. Retry, or merge again, once that's resolved.",
+                pr.forge.name()
+            ));
         }
         match current.status {
             PrStatus::Merged => {
@@ -550,7 +553,7 @@ checks failed. Retry, or merge again, once that's resolved."
                 Checks::Stale | Checks::Pending => attend(state, task, None).await,
                 Checks::Passed => {
                     attend(state, task, None).await;
-                    // Once asked, GitHub merges when it can; nothing to repeat.
+                    // Once asked, the forge merges when it can; nothing to repeat.
                     let auto = task.merge == MergeMode::Auto && task.merge_requested_at.is_none();
                     if auto && current.status == PrStatus::Open {
                         // Not if the user acted meanwhile.
@@ -583,7 +586,7 @@ checks failed. Retry, or merge again, once that's resolved."
 /// What a ready task's pull request checks call for.
 #[derive(Debug, PartialEq)]
 enum Checks {
-    /// GitHub hasn't caught up with the last push.
+    /// The forge hasn't caught up with the last push.
     Stale,
     Pending,
     Passed,
@@ -642,7 +645,7 @@ fn judge_checks(task: &Task, pr: &TaskPr, head_since: u64, fix_limit: u32, now: 
 }
 
 async fn unreachable(state: &AppState, task: &Task, error: String) {
-    let need = (AttentionReason::GithubUnreachable, Some(error), None);
+    let need = (AttentionReason::ForgeUnreachable, Some(error), None);
     attend(state, task, Some(need)).await;
 }
 
@@ -656,7 +659,7 @@ pub async fn disarm(state: &AppState, task: &Task) -> Result<(), String> {
         return Ok(());
     };
     let shell = state.read().await.shell().to_owned();
-    git::pr_disable_auto(&shell, &task_dir(task)?, &pr.url).await?;
+    git::pr_disable_auto(&shell, &task_dir(task)?, pr.forge, &pr.url).await?;
     state.read().await.tasks.update(task.id, |task| {
         task.merge_armed = false;
         task.merge_requested_at = None;
@@ -1126,10 +1129,10 @@ fn next_step(task: &Task, finished: &Step) -> Option<Step> {
     }
 }
 
-/// `origin`'s repository on GitHub, or a GitHub host the config names.
-async fn github_repo(state: &AppState, worktree: &Path) -> Option<String> {
-    let hosts = state.read().await.github_config().hosts.clone();
-    git::github_repo(worktree, &hosts).await
+/// `origin`'s repository on a forge's own site or a host the config names.
+async fn forge_repo(state: &AppState, worktree: &Path) -> Option<crate::forge::Repo> {
+    let hosts = state.read().await.forge_hosts();
+    git::forge_repo(worktree, &hosts).await
 }
 
 /// Whether `branch` is the task's: the one it has, or that renamed before its
@@ -1192,7 +1195,7 @@ or pushed. Switch it back to {own}, then retry."
         // The user may have merged or closed it meanwhile; pushing would
         // bring back its branch.
         if let Some(known) = &pr {
-            if let Some(seen) = git::pr_view(&shell, &worktree, &known.url, None).await? {
+            if let Some(seen) = git::pr_view(&shell, &worktree, known.forge, &known.url).await? {
                 pr = Some(seen);
             }
         }
@@ -1221,7 +1224,7 @@ retry, or cancel the task.";
         }
         git::push(&worktree, &branch).await?;
         let repo = match pr {
-            None => github_repo(state, &worktree).await,
+            None => forge_repo(state, &worktree).await,
             Some(_) => None,
         };
         if let Some(repo) = repo {
@@ -1233,7 +1236,7 @@ retry, or cancel the task.";
                 .as_ref()
                 .map(|r| r.summary.as_str())
                 .unwrap_or("");
-            // No `#`, which GitHub would link to another issue or pull request.
+            // No `#`, which forges would link to another issue or pull request.
             let body = format!("{summary}\n\n---\nbtmux task {}", task.id);
             let base = task.base.as_deref().ok_or("The task has no base branch")?;
             pr = Some(
@@ -1250,7 +1253,7 @@ retry, or cancel the task.";
             if !current().await {
                 return Ok(());
             }
-            git::pr_ready(&shell, &worktree, &open.url).await?;
+            git::pr_ready(&shell, &worktree, open.forge, &open.url).await?;
             open.status = PrStatus::Open;
         }
     }
@@ -1288,8 +1291,8 @@ retry, or cancel the task.";
     Ok(())
 }
 
-/// Asks GitHub to merge the task's pull request at the commit last checked.
-/// The task is merged once a poll sees it: GitHub may only queue it.
+/// Asks the forge to merge the task's pull request at the commit last checked.
+/// The task is merged once a poll sees it: the forge may only queue it.
 /// Returns whether the task was ready to merge.
 pub async fn merge(state: &AppState, id: TaskId) -> Result<bool, String> {
     // Claimed against the current task, so a cancel can't slip in.
@@ -1312,11 +1315,11 @@ pub async fn merge(state: &AppState, id: TaskId) -> Result<bool, String> {
         let mgr = state.read().await;
         (mgr.shell().to_owned(), mgr.tasks_config().merge_method)
     };
-    let result = git::pr_merge(&shell, &dir, &pr.url, method, pr.head.as_deref()).await;
-    // GitHub may find conflicts, as with a base that moved on, only when asked to merge.
+    let result = git::pr_merge(&shell, &dir, pr.forge, &pr.url, method, pr.head.as_deref()).await;
+    // The forge may find conflicts, as with a base that moved on, only when asked to merge.
     let conflicts = match &result {
         Ok(()) => None,
-        Err(_) => git::pr_view_mergeable(&shell, &dir, &pr.url)
+        Err(_) => git::pr_view_mergeable(&shell, &dir, pr.forge, &pr.url)
             .await
             .ok()
             .flatten()
@@ -1404,7 +1407,7 @@ pub async fn clean_up(
             .is_some_and(|pr| pr.status == PrStatus::Merged)
             || task.phase == Phase::Merged;
         if merged && git::has_origin(root).await {
-            // GitHub may have deleted it already.
+            // The forge may have deleted it already.
             let _ = git::git(root, &["push", "origin", "--delete", "--", branch]).await;
         }
     }
@@ -2037,6 +2040,7 @@ mod tests {
 
     fn pr(head: &str, checks: Option<ChecksStatus>) -> TaskPr {
         TaskPr {
+            forge: crate::forge::Forge::Github,
             number: 7,
             url: "u".into(),
             status: PrStatus::Open,
@@ -2088,7 +2092,7 @@ mod tests {
         );
         assert!(next_step(&started, step).is_none(), "then the checks again");
 
-        // GitHub still shows the last head's failure right after a push.
+        // The forge still shows the last head's failure right after a push.
         let once = fixed(task.clone(), "b", 2000);
         assert_eq!(
             judge_checks(&once, &pr("a", failure), 0, 3, 2010),

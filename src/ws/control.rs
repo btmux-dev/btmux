@@ -117,8 +117,8 @@ fn initial_messages(mgr: &crate::session::manager::SessionManager) -> Vec<String
     let health = crate::multipass::health();
     messages.push(serde_json::to_string(&ServerMessage::Sandbox { health }).unwrap());
     // Sent when empty too, replacing what a tab kept from before.
-    let statuses = crate::github::statuses();
-    messages.push(serde_json::to_string(&ServerMessage::Github { statuses }).unwrap());
+    let statuses = crate::forge::status::statuses();
+    messages.push(serde_json::to_string(&ServerMessage::Forge { statuses }).unwrap());
     // Sent when empty too, replacing what a tab kept from before.
     messages.push(
         serde_json::to_string(&ServerMessage::Popups {
@@ -1343,8 +1343,8 @@ pub enum ServerMessage {
         health: Option<crate::multipass::SandboxHealth>,
     },
     /// Pull request and CI status of pane branches; sent on connect and on change.
-    Github {
-        statuses: Vec<crate::github::GithubStatus>,
+    Forge {
+        statuses: Vec<crate::forge::status::ForgeStatus>,
     },
     /// Every task; sent on connect and on change.
     Tasks {
@@ -1507,7 +1507,7 @@ mod tests {
         );
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(github).unwrap(),
-            serde_json::json!({"type": "github", "statuses": []})
+            serde_json::json!({"type": "forge", "statuses": []})
         );
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(widgets).unwrap()["type"],

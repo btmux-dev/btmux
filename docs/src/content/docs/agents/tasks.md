@@ -72,18 +72,19 @@ You can also create one from a shell or an agent; see
 4. **Ready.** After the last stage, the pull request is marked ready for
    review. Automatic merging waits for checks to pass on the commit btmux
    pushed, and a minute more in case others start (with no checks at all, 5
-   minutes after the push); otherwise choose **Merge**. Either asks GitHub to
-   merge that commit, and the task shows **Merging** until GitHub has: a
-   branch with a merge queue only queues it. If the queue drops it, the task
-   asks you. A pull request merged on GitHub counts too.
+   minutes after the push); otherwise choose **Merge**. Either asks the forge
+   to merge that commit, and the task shows **Merging** until it has: a
+   branch with a merge queue only queues it, and GitLab merges once a running
+   pipeline passes. If the queue drops it, the task asks you. A pull request
+   merged on the forge counts too.
 5. **Fix checks**, if any fail once all have finished. The implementer is
-   told which checks failed, reads their logs with `gh`, fixes and commits,
+   told which checks failed, reads their logs with the forge's CLI, fixes and commits,
    and btmux pushes, so the checks run again. This repeats up to `fix-checks` times (3 by
    default). A failure the change didn't cause, such as a flaky test, gets
    no fix: the implementer says so, and the task waits for you.
 6. **Resolve conflicts**, if the pull request conflicts with its base, such
    as after the base moved on. This comes before checks, which may not run
-   on a conflicting pull request, and also when GitHub refuses a merge for
+   on a conflicting pull request, and also when the forge refuses a merge for
    it. The implementer merges the base into its branch, resolves the
    conflicts, and commits; btmux pushes. Rebasing would need a force push,
    so it doesn't. After 3 rounds in a row, or one that changed nothing, the
@@ -95,11 +96,13 @@ You can also create one from a shell or an agent; see
    **Clean up** to discard them. The same goes for commits the merge didn't
    include, whose branch **Clean up** keeps.
 
-Pull requests need a GitHub `origin` and [`gh`](https://cli.github.com).
-Without one, a task stops at **Ready** with its work on the branch, and
-**Clean up** removes the worktree and window but keeps the branch. btmux names
-the repository from `origin`'s URL in every `gh` command, so `gh`'s default
-repository and `GH_REPO` don't change which pull request a task acts on.
+Pull requests need an `origin` on GitHub, GitLab, or Gitea and the forge's
+CLI, logged in (see [Pull request status](../features/files-and-git.md#pull-request-status)):
+`gh`, `glab` (which opens merge requests), or `gt`. Without one, a task stops
+at **Ready** with its work on the branch, and **Clean up** removes the
+worktree and window but keeps the branch. btmux names the repository from
+`origin`'s URL in every command, so a CLI's default repository and variables
+like `GH_REPO` don't change which pull request a task acts on.
 
 ## Questions
 
@@ -144,7 +147,7 @@ and the Tasks tab shows how many tasks are waiting. That happens when:
 | Checks failed         | Checks still fail after the implementer's fixes, or it found none |
 | Conflicts             | The pull request still conflicts with its base after resolutions  |
 | Pull request closed   | The pull request was closed without merging                       |
-| Error                 | Setup, a push, or `gh` failed; the message says what              |
+| Error                 | Setup, a push, or the forge's CLI failed; the message says what   |
 
 Beside a task's details is a live preview of the pane it most wants you to
 see: the current step's agent, or the one waiting for you. Click it, or

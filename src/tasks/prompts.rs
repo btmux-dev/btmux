@@ -2,6 +2,7 @@
 //! `btmux task report`, which is how the runner knows a step is done.
 
 use super::{trimmed, Fixer, Questions, Step, StepKind, Task};
+use crate::forge::Forge;
 
 /// The current step's number, so a late report can't end a later one.
 fn report_done(task: &Task) -> String {
@@ -97,7 +98,7 @@ const CRITERIA: &str = "whether it does what the task asks, correctness, edge ca
 handling, tests, and code quality. Verify your findings rather than guessing.";
 
 const TAIL: &str = "Stay on the task's branch: don't create or switch to another. Write the task number without `#` in commits and reports (\"task 12\", not \
-\"#12\"): GitHub links `#12` to issue or pull request 12. Run `btmux` as `\"$BTMUX_BIN\"` if \
+\"#12\"): forges link `#12` to issue or pull request 12. Run `btmux` as `\"$BTMUX_BIN\"` if \
 it isn't on PATH. The report is how btmux knows you're finished, so always end with it, then \
 stop.";
 
@@ -144,13 +145,15 @@ const MAX_CHECKS: usize = 20;
 fn fix_checks(task: &Task, step: &Step) -> String {
     let done = report_done(task);
     let ask = questions(task, step);
-    let (number, url, failed) = match &task.pr {
-        Some(pr) => (pr.number.to_string(), pr.url.as_str(), pr.failed.as_slice()),
-        None => ("?".into(), "?", &[][..]),
+    let (forge, number, url, failed) = match &task.pr {
+        Some(pr) => (
+            pr.forge,
+            pr.number.to_string(),
+            pr.url.as_str(),
+            pr.failed.as_slice(),
+        ),
+        None => (Forge::Github, "?".into(), "?", &[][..]),
     };
-    // As `gh --repo` takes it; gh's own guess may be another repository.
-    let repo = url.split("/pull/").next().unwrap_or(url);
-    let repo = repo.strip_prefix("https://").unwrap_or(repo);
     let mut list = String::new();
     for check in failed.iter().take(MAX_CHECKS) {
         list.push_str(&format!("- {}", check.name));
@@ -165,10 +168,43 @@ fn fix_checks(task: &Task, step: &Step) -> String {
     if list.is_empty() {
         list.push_str("(btmux couldn't tell which ones)\n");
     }
+    let (change, how) = match forge {
+        Forge::Github => {
+            // As `gh --repo` takes it; gh's own guess may be another repository.
+            let repo = url.split("/pull/").next().unwrap_or(url);
+            let repo = repo.strip_prefix("https://").unwrap_or(repo);
+            (
+                format!("pull request {number}"),
+                format!(
+                    "`gh pr checks {url}` lists them, and `gh run view <run id> --repo {repo} \
+--log-failed` shows a failed GitHub Actions job's log"
+                ),
+            )
+        }
+        Forge::Gitlab => {
+            let repo = url.split("/-/merge_requests/").next().unwrap_or(url);
+            (
+                format!("merge request !{number}"),
+                format!(
+                    "`glab ci view --repo {repo}` shows the pipeline, and `glab ci trace <job id> \
+--repo {repo}` a job's log"
+                ),
+            )
+        }
+        Forge::Gitea => {
+            let repo = url.split("/pulls/").next().unwrap_or(url);
+            (
+                format!("pull request {number}"),
+                format!(
+                    "`gt pr checks {url}` lists them, and `gt run view <run id> --repo {repo} \
+--log-failed` shows a failed Actions job's log"
+                ),
+            )
+        }
+    };
     format!(
-        "Checks failed on pull request {number} for task {}:\n\n{list}\n\
-Find out why: `gh pr checks {url}` lists them, and `gh run view <run id> --repo {repo} --log-failed` shows a \
-failed GitHub Actions job's log. Reproduce the failure locally where you can.\n\n\
+        "Checks failed on {change} for task {}:\n\n{list}\n\
+Find out why: {how}. Reproduce the failure locally where you can.\n\n\
 If the change caused it, fix it, commit with clear messages, and leave the working tree clean. \
 Don't push: btmux does, and the checks run again. If the failure isn't caused by the change, \
 such as a flaky test, an outage, or missing secrets, don't change anything, and say so in \
@@ -189,13 +225,17 @@ pub fn pr_base(task: &Task) -> Option<&str> {
 fn resolve_conflicts(task: &Task, step: &Step) -> String {
     let done = report_done(task);
     let ask = questions(task, step);
-    let number = task
-        .pr
-        .as_ref()
-        .map_or("?".into(), |pr| pr.number.to_string());
+    let (change, forge) = match &task.pr {
+        Some(pr) if pr.forge == Forge::Gitlab => {
+            (format!("Merge request !{}", pr.number), pr.forge)
+        }
+        Some(pr) => (format!("Pull request {}", pr.number), pr.forge),
+        None => ("Pull request ?".into(), Forge::Github),
+    };
+    let forge = forge.name();
     let base = pr_base(task).unwrap_or("main");
     format!(
-        "Pull request {number} for task {} conflicts with its base branch `{base}`, so GitHub \
+        "{change} for task {} conflicts with its base branch `{base}`, so {forge} \
 can't merge it.\n\n\
 Run `git fetch origin refs/heads/{base}` and `git merge FETCH_HEAD`, then resolve each conflict \
 so that both the task's changes and those made on `{base}` keep working. Run the tests where the \
@@ -446,6 +486,7 @@ mod tests {
     fn check_fixes_name_the_failed_checks() {
         let mut task = task(Fixer::Reviewer);
         task.pr = Some(TaskPr {
+            forge: crate::forge::Forge::Github,
             number: 7,
             url: "https://github.com/a/b/pull/7".into(),
             status: PrStatus::Open,
@@ -465,6 +506,12 @@ mod tests {
         assert!(text.contains("gh pr checks https://github.com/a/b/pull/7"));
         assert!(text.contains("--repo github.com/a/b --log-failed"));
         assert!(start(&task, &step).contains("you take over"));
+        let pr = task.pr.as_mut().unwrap();
+        pr.forge = Forge::Gitlab;
+        pr.url = "https://gitlab.com/g/p/-/merge_requests/7".into();
+        let text = follow_up(&task, &step);
+        assert!(text.contains("Checks failed on merge request !7"));
+        assert!(text.contains("glab ci trace <job id> --repo https://gitlab.com/g/p`"));
     }
 
     #[test]
@@ -479,6 +526,7 @@ mod tests {
         assert!(text.contains("Don't rebase"));
         // The pull request's base now, as it may have been changed.
         task.pr = Some(TaskPr {
+            forge: crate::forge::Forge::Github,
             number: 7,
             url: "https://github.com/a/b/pull/7".into(),
             status: PrStatus::Open,

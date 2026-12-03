@@ -295,10 +295,12 @@ and with `Decide` an agent that stops without a report is reminded once
 from ending a later step in the same pane. Agent states without a report become
 attention (question, blocked, exited), which notifies. After each step btmux
 commits leftovers and pushes; after the implementation it opens a draft PR
-with `gh` (`git.rs`, GitHub `origin` only), marks it ready after the last
-stage, polls it every 30 s, merges (`merge-method`), and cleans up. `gh`
-commands name the repository (`--repo`, from origin's configured URL through
-`github::repo_slug`) or the PR's URL, never a bare number. Failed checks
+through the forge of `origin` (`git.rs` dispatches to `forge/{github,gitlab,
+gitea}.rs`: `gh`, `glab` merge requests, `gt`; `TaskPr::forge` says which),
+marks it ready after the last stage, polls it every 30 s, merges
+(`merge-method`), and cleans up. Commands name the repository (`--repo`, from
+origin's configured URL through `forge::parse_remote_url`) or the PR's URL
+(GitLab's IID with its project URL), never a bare number. Failed checks
 become a `fix_checks` step for the implementer (`judge_checks`), up to
 `fix-checks` times or until one changes nothing; checks count only for the
 head btmux pushed (`headRefOid`, for 2 minutes), and none yet means pending
@@ -307,7 +309,7 @@ push too; a pass counts a minute after (`SETTLE`). A failure counts once no
 check is pending; `STALE` is a failure, as the check never finished, unless a
 newer run superseded it (`current_checks`). A pull request that conflicts
 with its base, polled or when a merge is refused (`pr_view_mergeable` waits
-out GitHub's `UNKNOWN`), becomes a `resolve_conflicts` step before checks
+out GitHub's `UNKNOWN` and GitLab's `CHECKING`), becomes a `resolve_conflicts` step before checks
 count: the implementer merges the PR's current base (`baseRefName`), up to 3
 times in a row. Failed polls are retried. `finish` refuses a worktree on a branch that isn't
 the task's (`owns_branch`: its own, or, before its PR, that renamed by its
@@ -420,30 +422,40 @@ steps for `tasks-browser-test.ts` and lists fake models.
   `../<repo>-<branch>`) with a window and removes one, closing its panes, for
   the control socket (`prefix + W`/`X`), REST, MCP, and `btmux
   new-worktree`/`remove-worktree`; it runs the `git` CLI off the lock.
-- **GitHub status** (`github.rs`): the pull request and CI checks of each pane
-  branch, from `gh api graphql` (`[github] enabled`, default on), so btmux
-  never reads a credential; `gh` is found as plan limits find agent CLIs, but
-  polling starts the shell for its `PATH` only once. Only
-  github.com and `[github] hosts` are asked, always with `--hostname` (gh sends
-  `GH_ENTERPRISE_TOKEN` to any host, and follows `GH_HOST`). The repo's git
-  config on disk gives the GitHub repo: gh's default (`gh-resolved`: `base`
+- **Forge status** (`forge/`): the pull request and CI checks of each pane
+  branch on GitHub, GitLab, or Gitea (`Forge`), from the forge's CLI (`gh api
+  graphql`, `glab api graphql`, `gt api`; `[github]`, `[gitlab]`, `[gitea]`
+  `enabled`, default on), so btmux never reads a credential; CLIs are found as
+  plan limits find agent CLIs (`forge::cli`), but polling starts the shell for
+  its `PATH` only once. Only github.com, gitlab.com, gitea.com, and each
+  table's `hosts` are asked (`forge::Hosts`), always naming the host
+  (`--hostname`, `--host`, a URL), with the CLIs' host and repo variables
+  removed (gh sends `GH_ENTERPRISE_TOKEN` to any host, and follows `GH_HOST`).
+  `forge/status.rs` is the shared poller. The repo's git config on disk gives
+  the forge repo: the CLI's default (`gh-resolved`, `glab-resolved`: `base`
   or `owner/repo`), else `upstream`, else the push remote (`origin` when it is
   a bare URL, as `gh pr checkout` leaves a fork's branch); a PR's head owner
-  must match the push remote's `pushurl`, else its `url`. The branch's name
+  must match the push remote's `pushurl`, else its `url`. GitLab owners may be
+  nested groups. The branch's name
   there is its upstream's only with `push.default = upstream`, as in `git
   push`, or when tracking a bare URL. Git config and
-  `packed-refs` are reparsed only when their size or mtime changes. Check counts
-  come from the rollup's `*CountsByState`, grouped as `gh pr checks` does, names
-  from its first 100 contexts. One query per repo covers its branches, all repos
+  `packed-refs` are reparsed only when their size or mtime changes. GitHub
+  check counts come from the rollup's `*CountsByState`, grouped as `gh pr
+  checks` does, names from its first 100 contexts; GitLab's are the head
+  pipeline's jobs (ignoring retried and allowed-to-fail ones), 3 branches per
+  query for its complexity limit; Gitea's are the head commit's combined
+  status, and its pull requests the 50 most recently updated, as it can't
+  filter by branch. One query per repo covers its branches, all repos
   at once, polled every 60 s while a control socket is connected, every 15 s for
   30 minutes while checks are pending or for 2 minutes after the remote-tracking
   ref moves (a push or fetch), which also refreshes at once. Errors back off 5
-  minutes; a second in a row, or `gh` going missing, drops the status. `ServerMessage::Github` carries
-  every status on change and on connect; `GithubBadge` shows it in
-  `PaneCorner` (and the title bar) for every branch on GitHub, with or
+  minutes; a second in a row, or the CLI going missing, drops the status. `ServerMessage::Forge` carries
+  every status on change and on connect; `ForgeBadge` shows it, with the
+  forge's logo, in
+  `PaneCorner` (and the title bar) for every branch on a forge, with or
   without a PR or checks, opening the PR or branch on click. The
-  browser tests' fake `gh` (`frontend/test-bin`) answers from the stack's `gh`
-  directory.
+  browser tests' fake `gh`, `glab`, and `gt` (`frontend/test-bin`) answer from
+  the stack's `gh`, `glab`, and `gt` directories.
 - **Windows shells** (`shell.rs`): `shell` is a command line (`wsl.exe -d Ubuntu`)
   whose program picks a `Dialect` (PowerShell, cmd, POSIX for Git Bash, WSL) for
   typed commands (`cd`, `open-editor`, capture-pane) and paths. `pty/windows.rs`

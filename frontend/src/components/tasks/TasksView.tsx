@@ -31,6 +31,7 @@ import {
 } from '../../lib/tasks';
 import { NewTaskDialog } from './NewTaskDialog';
 import { MirrorPane } from '../MirrorPane';
+import { FORGES, changeRef } from '../ForgeBadge';
 import { STARTUP_THEME } from '../../state/startupTheme';
 
 interface Props {
@@ -320,9 +321,10 @@ function TaskDetail({ task, now, act, isBusy, confirm, onGoToPane, paneExists }:
           isDisabled={isBusy('merge')}
           onClick={() =>
             confirm({
-              title: `Merge pull request #${task.pr?.number}?`,
-              description:
-                'Asks GitHub to merge it, or to queue it when the branch needs that. Once merged, btmux removes the task’s worktree, window, and branch.',
+              title: task.pr
+                ? `Merge ${FORGES[task.pr.forge].change} ${changeRef(task.pr.forge, task.pr.number)}?`
+                : 'Merge?',
+              description: `Asks ${task.pr ? FORGES[task.pr.forge].name : 'the forge'} to merge it, or to queue it when the branch needs that. Once merged, btmux removes the task’s worktree, window, and branch.`,
               actionLabel: 'Merge',
               action: { type: 'merge' },
             })
@@ -458,8 +460,10 @@ function attentionTitle(task: Task): string {
       return 'Checks failed on the pull request';
     case 'conflicts':
       return 'The pull request conflicts with its base';
-    case 'github_unreachable':
-      return 'Can’t reach the pull request on GitHub; btmux keeps trying';
+    case 'forge_unreachable':
+      return task.pr
+        ? `Can’t reach the ${FORGES[task.pr.forge].change} on ${FORGES[task.pr.forge].name}; btmux keeps trying`
+        : 'Can’t reach the pull request; btmux keeps trying';
     case 'pr_closed':
       return 'The pull request was closed';
     default:
@@ -473,11 +477,11 @@ function TaskFacts({ task }: { task: Task }) {
     ['Branch', task.branch && `${task.branch}${task.base ? ` from ${task.base}` : ''}`],
     ['Worktree', !task.cleaned_up && task.worktree],
     [
-      'Pull request',
+      task.pr?.forge === 'gitlab' ? 'Merge request' : 'Pull request',
       task.pr && (
         <HStack gap={2} vAlign="center">
           <Link href={task.pr.url} isExternalLink>
-            #{task.pr.number}
+            {changeRef(task.pr.forge, task.pr.number)}
           </Link>
           <Text type="supporting" color="secondary">
             {task.pr.status}

@@ -19,7 +19,7 @@ import {
 } from '../state/layout';
 import { animateGhost } from '../lib/paneMotion';
 import { ClientMessage } from '../protocol/messages';
-import { githubKey, useStore } from '../state/store';
+import { forgeKey, useStore } from '../state/store';
 import { useFileStore } from '../state/fileStore';
 import { STARTUP_THEME } from '../state/startupTheme';
 import { recordWindowMruVisit } from '../state/windowMru';
@@ -334,7 +334,7 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
                 title={pane.title}
                 cwd={pane.cwd}
                 agentStatus={pane.agent_status}
-                githubKey={pane.git?.branch ? githubKey(pane.git.repo_id, pane.git.branch) : undefined}
+                forgeKey={pane.git?.branch ? forgeKey(pane.git.repo_id, pane.git.branch) : undefined}
                 paneIndex={paneNumberById.get(pane.id) ?? 0}
                 visible={visible}
                 isZoomed={isZoomed}

@@ -1,0 +1,472 @@
+//! Gitea, through `gt`: its REST API (`gt api`) lists a repository's recent
+//! pull requests, and commit statuses give each branch's checks; tasks' pull
+//! requests use `gt pr`.
+use std::path::Path;
+
+use serde_json::Value;
+
+use super::status::{Branch, CheckState, Checks, PrState, PullRequest, Target, MAX_NAMES};
+use super::{Cli, Forge, Repo, Viewed, CLI_TIMEOUT};
+use crate::tasks::{ChecksStatus, FailedCheck, PrStatus, TaskPr};
+
+/// Recently updated pull requests searched for a branch's: Gitea can't filter
+/// by head branch. Its default maximum page size.
+const RECENT_PULLS: usize = 50;
+
+/// `gt api` on the repository's instance.
+async fn api(cli: &Cli, dir: &Path, repo_host: &str, endpoint: &str) -> Result<Value, String> {
+    let mut command = cli.command(dir);
+    command.args([
+        "api",
+        "--host",
+        &format!("https://{repo_host}"),
+        "-X",
+        "GET",
+    ]);
+    command.args(["--no-input", endpoint]);
+    let json = super::text(command, "gt api", super::status::QUERY_TIMEOUT).await?;
+    serde_json::from_str(&json).map_err(|e| format!("gt api: {e}"))
+}
+
+fn pulls_endpoint(repo: &Repo) -> String {
+    format!(
+        "repos/{}/pulls?state=all&sort=recentupdate&limit={RECENT_PULLS}",
+        repo.path()
+    )
+}
+
+/// The combined status of a commit or branch.
+fn status_endpoint(repo: &Repo, reference: &str) -> String {
+    format!(
+        "repos/{}/commits/{}/status",
+        repo.path(),
+        super::encode_component(reference)
+    )
+}
+
+pub(super) async fn fetch(
+    cli: &Cli,
+    repo: &Repo,
+    targets: &[Target],
+) -> Result<Vec<Branch>, String> {
+    let dir = std::env::temp_dir();
+    let pulls = api(cli, &dir, &repo.host, &pulls_endpoint(repo)).await?;
+    let pulls = pulls.as_array().ok_or("gt api: unexpected reply")?;
+    let branches = futures_util::future::join_all(targets.iter().map(|target| {
+        let dir = dir.clone();
+        async move {
+            let pr = find_pull(pulls, &target.head, &target.head_ref);
+            // A fork's branch would need its own repository; its PR has checks.
+            let reference = match pr {
+                Some(pr) => pr.pointer("/head/sha").and_then(Value::as_str),
+                // The pushed commit: a branch name's slashes don't route.
+                None => target
+                    .pushed
+                    .as_deref()
+                    .filter(|_| target.head == target.base),
+            };
+            let status = match reference {
+                Some(reference) => {
+                    Some(api(cli, &dir, &repo.host, &status_endpoint(repo, reference)).await?)
+                }
+                None => None,
+            };
+            let site = format!("https://{}", repo.host);
+            Ok::<_, String>(Branch {
+                url: match pr {
+                    Some(pr) => pr["html_url"].as_str().unwrap_or_default().to_string(),
+                    None => super::status::branch_url(target),
+                },
+                pr: pr.map(parse_pull),
+                checks: status
+                    .as_ref()
+                    .and_then(|status| parse_status(status, &site).0),
+            })
+        }
+    }))
+    .await;
+    branches.into_iter().collect()
+}
+
+/// The open pull request of `branch` pushed to `head`, else its latest.
+fn find_pull<'a>(pulls: &'a [Value], head: &Repo, branch: &str) -> Option<&'a Value> {
+    let ours: Vec<&Value> = pulls
+        .iter()
+        .filter(|pr| {
+            pr.pointer("/head/ref").and_then(Value::as_str) == Some(branch)
+                // `null` once the fork is deleted.
+                && pr
+                    .pointer("/head/repo/full_name")
+                    .and_then(Value::as_str)
+                    .is_none_or(|name| name.eq_ignore_ascii_case(&head.path()))
+        })
+        .collect();
+    ours.iter()
+        .find(|pr| pr["state"] == "open")
+        .or(ours.first())
+        .copied()
+}
+
+fn pr_state(pr: &Value) -> PrState {
+    if pr["merged"] == true {
+        PrState::Merged
+    } else if pr["state"] == "closed" {
+        PrState::Closed
+    } else if pr["draft"] == true {
+        PrState::Draft
+    } else {
+        PrState::Open
+    }
+}
+
+fn parse_pull(pr: &Value) -> PullRequest {
+    PullRequest {
+        number: pr["number"].as_u64().unwrap_or_default() as u32,
+        title: pr["title"].as_str().unwrap_or_default().to_string(),
+        state: pr_state(pr),
+        // Gitea's pull requests don't sum their reviews up.
+        review: None,
+    }
+}
+
+/// A commit status's state.
+fn outcome(state: &str) -> Option<CheckState> {
+    match state {
+        "success" | "warning" => None,
+        "pending" => Some(CheckState::Pending),
+        _ => Some(CheckState::Failure),
+    }
+}
+
+/// A combined status's checks and failed ones; links are relative to `site`.
+fn parse_status(status: &Value, site: &str) -> (Option<Checks>, Vec<FailedCheck>) {
+    let statuses = status["statuses"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    if statuses.is_empty() {
+        return (None, Vec::new());
+    }
+    let mut checks = Checks {
+        state: CheckState::Success,
+        total: status["total_count"]
+            .as_u64()
+            .unwrap_or(statuses.len() as u64) as u32,
+        failed: 0,
+        pending: 0,
+        failed_names: Vec::new(),
+        pending_names: Vec::new(),
+    };
+    let mut failed = Vec::new();
+    for item in statuses {
+        let state = item["status"]
+            .as_str()
+            .or_else(|| item["state"].as_str())
+            .unwrap_or_default();
+        let name = item["context"].as_str().unwrap_or_default().to_string();
+        let (count, names) = match outcome(state) {
+            Some(CheckState::Failure) => {
+                let url = item["target_url"]
+                    .as_str()
+                    .filter(|url| !url.is_empty())
+                    .map(|url| {
+                        if url.starts_with('/') {
+                            format!("{site}{url}")
+                        } else {
+                            url.to_owned()
+                        }
+                    });
+                failed.push(FailedCheck {
+                    name: name.clone(),
+                    url,
+                });
+                (&mut checks.failed, &mut checks.failed_names)
+            }
+            Some(CheckState::Pending) => (&mut checks.pending, &mut checks.pending_names),
+            _ => continue,
+        };
+        *count += 1;
+        if names.len() < MAX_NAMES {
+            names.push(name);
+        }
+    }
+    // A failure counts once nothing is pending, as the rest may fail too.
+    checks.state = if checks.pending > 0 {
+        CheckState::Pending
+    } else if checks.failed > 0 {
+        CheckState::Failure
+    } else {
+        CheckState::Success
+    };
+    (Some(checks), failed)
+}
+
+// Tasks' pull requests.
+
+/// A pull request URL's site, repository path, and number.
+fn parse_url(url: &str) -> Option<(String, String, String)> {
+    let (origin, path) = super::split_url(url)?;
+    let (repo, number) = path.split_once("/pulls/")?;
+    let number = number.split(['/', '?', '#']).next()?;
+    let host = origin.split_once("://")?.1;
+    (repo.split('/').count() == 2
+        && !number.is_empty()
+        && number.bytes().all(|b| b.is_ascii_digit()))
+    .then(|| (host.to_owned(), repo.to_owned(), number.to_owned()))
+}
+
+/// Its checks, from its head's combined status.
+async fn viewed(cli: &Cli, dir: &Path, repo: &Repo, pr: &Value) -> Result<Viewed, String> {
+    let head = pr.pointer("/head/sha").and_then(Value::as_str);
+    let status = match head {
+        Some(head) => Some(api(cli, dir, &repo.host, &status_endpoint(repo, head)).await?),
+        None => None,
+    };
+    let site = format!("https://{}", repo.host);
+    let (checks, failed) = status
+        .as_ref()
+        .map(|status| parse_status(status, &site))
+        .unwrap_or_default();
+    task_pr(pr, checks, failed).ok_or_else(|| "gt api: unexpected reply".to_string())
+}
+
+fn task_pr(pr: &Value, checks: Option<Checks>, failed: Vec<FailedCheck>) -> Option<Viewed> {
+    let status = match pr_state(pr) {
+        PrState::Merged => PrStatus::Merged,
+        PrState::Closed => PrStatus::Closed,
+        PrState::Draft => PrStatus::Draft,
+        PrState::Open => PrStatus::Open,
+    };
+    let open = matches!(status, PrStatus::Draft | PrStatus::Open);
+    Some(Viewed {
+        pr: TaskPr {
+            forge: Forge::Gitea,
+            number: pr["number"].as_u64()? as u32,
+            url: pr["html_url"].as_str()?.to_string(),
+            status,
+            checks: checks.map(|checks| match checks.state {
+                CheckState::Success => ChecksStatus::Success,
+                CheckState::Failure => ChecksStatus::Failure,
+                CheckState::Pending => ChecksStatus::Pending,
+            }),
+            failed,
+            head: pr
+                .pointer("/head/sha")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            // btmux never schedules one.
+            auto_merge: false,
+            // Gitea says whether it can be merged, which it can't with conflicts.
+            conflicts: open && pr["mergeable"] == false,
+            base: pr
+                .pointer("/base/ref")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        },
+        mergeable_known: true,
+    })
+}
+
+pub(crate) async fn view(cli: &Cli, dir: &Path, url: &str) -> Result<Option<Viewed>, String> {
+    let (host, path, number) =
+        parse_url(url).ok_or_else(|| format!("Not a pull request URL: {url}"))?;
+    let repo = super::repo_at(Forge::Gitea, host, &path)
+        .ok_or_else(|| format!("Not a pull request URL: {url}"))?;
+    let pr = api(
+        cli,
+        dir,
+        &repo.host,
+        &format!("repos/{path}/pulls/{number}"),
+    )
+    .await?;
+    viewed(cli, dir, &repo, &pr).await.map(Some)
+}
+
+pub(crate) async fn view_branch(
+    cli: &Cli,
+    dir: &Path,
+    repo: &Repo,
+    branch: &str,
+) -> Result<Option<Viewed>, String> {
+    let pulls = api(cli, dir, &repo.host, &pulls_endpoint(repo)).await?;
+    let pulls = pulls.as_array().ok_or("gt api: unexpected reply")?;
+    match find_pull(pulls, repo, branch) {
+        Some(pr) => viewed(cli, dir, repo, pr).await.map(Some),
+        None => Ok(None),
+    }
+}
+
+pub(crate) async fn create(
+    cli: &Cli,
+    dir: &Path,
+    repo: &Repo,
+    branch: &str,
+    base: &str,
+    title: &str,
+    body: &str,
+) -> Result<(), String> {
+    let mut command = cli.command(dir);
+    command.args(["pr", "create", "--repo", &repo.slug(), "--draft", "--head"]);
+    command.args([branch, "--base", base, "--title", title, "--body", body]);
+    command.args(["--yes", "--no-input"]);
+    super::text(command, "gt pr create", CLI_TIMEOUT)
+        .await
+        .map(|_| ())
+}
+
+pub(crate) async fn ready(cli: &Cli, dir: &Path, url: &str) -> Result<(), String> {
+    let mut command = cli.command(dir);
+    command.args(["pr", "ready", url, "--no-input"]);
+    super::text(command, "gt pr ready", CLI_TIMEOUT)
+        .await
+        .map(|_| ())
+}
+
+pub(crate) async fn merge(
+    cli: &Cli,
+    dir: &Path,
+    url: &str,
+    method: crate::config::MergeMethod,
+    head: Option<&str>,
+) -> Result<(), String> {
+    let mut command = cli.command(dir);
+    command.args(["pr", "merge", url, method.flag(), "--yes", "--no-input"]);
+    if let Some(head) = head {
+        command.args(["--match-head-commit", head]);
+    }
+    super::text(command, "gt pr merge", CLI_TIMEOUT)
+        .await
+        .map(|_| ())
+}
+
+/// Gitea merges at once or not at all, as btmux never schedules a merge.
+pub(crate) async fn queued(cli: &Cli, dir: &Path, url: &str) -> Result<Option<bool>, String> {
+    Ok(view(cli, dir, url).await?.and_then(|viewed| {
+        matches!(viewed.pr.status, PrStatus::Draft | PrStatus::Open).then_some(false)
+    }))
+}
+
+pub(crate) async fn disable_auto(cli: &Cli, dir: &Path, url: &str) -> Result<(), String> {
+    let mut command = cli.command(dir);
+    command.args(["pr", "merge", url, "--disable-auto", "--yes", "--no-input"]);
+    super::text(command, "gt pr merge --disable-auto", CLI_TIMEOUT)
+        .await
+        .map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn repo(owner: &str, name: &str) -> Repo {
+        Repo {
+            forge: Forge::Gitea,
+            host: "gitea.com".into(),
+            owner: owner.into(),
+            name: name.into(),
+        }
+    }
+
+    /// As Gitea's API returns it.
+    fn pull(number: u64, state: &str, merged: bool, head_repo: Option<&str>) -> Value {
+        json!({
+            "number": number, "title": format!("PR {number}"), "state": state,
+            "merged": merged, "draft": false, "mergeable": true,
+            "html_url": format!("https://gitea.com/o/r/pulls/{number}"),
+            "head": {"ref": "feat", "sha": "abc",
+                "repo": head_repo.map(|name| json!({"full_name": name}))},
+            "base": {"ref": "main", "sha": "def"},
+        })
+    }
+
+    #[test]
+    fn finds_the_open_pull_request_of_the_head_repository() {
+        let pulls = [
+            pull(3, "open", false, Some("someone/r")),
+            pull(2, "closed", true, Some("O/R")),
+            pull(1, "open", false, None),
+        ];
+        assert_eq!(
+            find_pull(&pulls, &repo("o", "r"), "feat").unwrap()["number"],
+            1
+        );
+        assert_eq!(find_pull(&pulls, &repo("o", "r"), "other"), None);
+        assert_eq!(parse_pull(&pulls[1]).state, PrState::Merged);
+        assert_eq!(parse_pull(&pulls[0]).state, PrState::Open);
+        let closed = pull(4, "closed", false, None);
+        assert_eq!(parse_pull(&closed).state, PrState::Closed);
+    }
+
+    #[test]
+    fn sums_commit_statuses_up() {
+        let status = json!({
+            "state": "failure", "total_count": 4,
+            "statuses": [
+                {"context": "CI / test (pull_request)", "status": "failure",
+                    "target_url": "/o/r/actions/runs/1/jobs/2"},
+                {"context": "CI / lint (pull_request)", "status": "success", "target_url": ""},
+                {"context": "deploy", "status": "warning", "target_url": ""},
+                {"context": "ext", "status": "error", "target_url": "https://ci.example/9"},
+            ],
+        });
+        let (checks, failed) = parse_status(&status, "https://gitea.com");
+        let checks = checks.unwrap();
+        assert_eq!(checks.state, CheckState::Failure);
+        assert_eq!((checks.total, checks.failed, checks.pending), (4, 2, 0));
+        assert_eq!(checks.failed_names, ["CI / test (pull_request)", "ext"]);
+        assert_eq!(
+            failed,
+            [
+                FailedCheck {
+                    name: "CI / test (pull_request)".into(),
+                    url: Some("https://gitea.com/o/r/actions/runs/1/jobs/2".into()),
+                },
+                FailedCheck {
+                    name: "ext".into(),
+                    url: Some("https://ci.example/9".into()),
+                },
+            ]
+        );
+        let pending = json!({"total_count": 2, "statuses": [
+            {"context": "a", "status": "failure"}, {"context": "b", "status": "pending"},
+        ]});
+        assert_eq!(
+            parse_status(&pending, "").0.unwrap().state,
+            CheckState::Pending,
+            "the rest may fail too"
+        );
+        assert_eq!(
+            parse_status(&json!({"total_count": 0, "statuses": []}), "").0,
+            None
+        );
+    }
+
+    #[test]
+    fn parses_task_pull_requests() {
+        assert_eq!(
+            parse_url("https://code.example:3000/o/r/pulls/12"),
+            Some(("code.example:3000".into(), "o/r".into(), "12".into()))
+        );
+        assert_eq!(parse_url("https://gitea.com/o/r/issues/12"), None);
+        let mut value = pull(7, "open", false, Some("o/r"));
+        let viewed = task_pr(&value, None, Vec::new()).unwrap();
+        assert_eq!(viewed.pr.forge, Forge::Gitea);
+        assert_eq!(viewed.pr.status, PrStatus::Open);
+        assert_eq!(viewed.pr.head.as_deref(), Some("abc"));
+        assert_eq!(viewed.pr.base.as_deref(), Some("main"));
+        assert!(!viewed.pr.conflicts);
+        value["mergeable"] = json!(false);
+        assert!(task_pr(&value, None, Vec::new()).unwrap().pr.conflicts);
+        value["draft"] = json!(true);
+        assert_eq!(
+            task_pr(&value, None, Vec::new()).unwrap().pr.status,
+            PrStatus::Draft
+        );
+        value["merged"] = json!(true);
+        value["state"] = json!("closed");
+        let merged = task_pr(&value, None, Vec::new()).unwrap().pr;
+        assert_eq!(merged.status, PrStatus::Merged);
+        assert!(!merged.conflicts, "only open ones conflict");
+    }
+}

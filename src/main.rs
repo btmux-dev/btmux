@@ -20,11 +20,11 @@ mod file_git;
 mod file_git_ops;
 mod file_search;
 mod fish_integration;
+mod forge;
 mod forward;
 mod fs_ops;
 mod fzf;
 mod git;
-mod github;
 #[cfg(unix)]
 mod handoff;
 #[cfg(windows)]
@@ -526,7 +526,7 @@ async fn main() {
     spawn_agent_reaper(state.clone(), agent_manifest_dir());
     spawn_meta_change_handler(meta_rx, state.clone());
     update_check::spawn(state.clone());
-    github::spawn(state.clone());
+    forge::status::spawn(state.clone());
     if let Some(dir) = state_file.as_ref().and_then(|p| p.parent()) {
         state.read().await.tasks.load(dir.join("tasks.json"));
     }

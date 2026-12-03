@@ -718,8 +718,13 @@ impl SessionManager {
         &self.shell
     }
 
-    pub fn github_config(&self) -> &crate::config::GithubConfig {
-        &self.file_config.github
+    pub fn file_config(&self) -> &crate::config::FileConfig {
+        &self.file_config
+    }
+
+    /// The forge hosts tasks and statuses ask.
+    pub fn forge_hosts(&self) -> crate::forge::Hosts {
+        crate::forge::Hosts::from_config(&self.file_config)
     }
 
     pub fn tasks_config(&self) -> &crate::config::TasksConfig {

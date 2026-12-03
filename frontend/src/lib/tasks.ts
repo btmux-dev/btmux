@@ -88,7 +88,7 @@ export const ATTENTION_LABELS: Record<AttentionReason, string> = {
   error: 'Error',
   checks_failed: 'Checks failed',
   conflicts: 'Conflicts',
-  github_unreachable: 'GitHub unreachable',
+  forge_unreachable: 'Forge unreachable',
   pr_closed: 'Pull request closed',
 };
 

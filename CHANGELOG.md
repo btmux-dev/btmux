@@ -8,6 +8,13 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Added
+
+- GitLab and Gitea join GitHub: panes on their branches show the merge or
+  pull request and CI status, with each forge's logo, and tasks open, check,
+  and merge their pull requests there, through `glab` and `gt`. `[gitlab]` and
+  `[gitea]` list self-hosted instances. The Health tab checks both CLIs.
+
 ### Changed
 
 - Settings put optional help in info tips beside field labels and add tips

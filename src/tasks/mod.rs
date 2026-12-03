@@ -304,8 +304,8 @@ pub enum AttentionReason {
     ChecksFailed,
     /// The pull request still conflicts with its base.
     Conflicts,
-    /// `gh` keeps failing to reach the pull request.
-    GithubUnreachable,
+    /// The forge CLI keeps failing to reach the pull request.
+    ForgeUnreachable,
     /// The pull request was closed without being merged.
     PrClosed,
 }
@@ -348,7 +348,7 @@ pub enum ChecksStatus {
     Failure,
 }
 
-/// A check that failed, as `gh` names it.
+/// A check that failed, as the forge names it (a job, on GitLab).
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
 #[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 pub struct FailedCheck {
@@ -359,6 +359,9 @@ pub struct FailedCheck {
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
 #[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 pub struct TaskPr {
+    /// Where it is: a GitLab merge request, else a pull request.
+    #[serde(default)]
+    pub forge: crate::forge::Forge,
     pub number: u32,
     pub url: String,
     pub status: PrStatus,
@@ -369,7 +372,7 @@ pub struct TaskPr {
     /// The commit the checks are for.
     #[serde(default)]
     pub head: Option<String>,
-    /// GitHub merges it by itself once it can.
+    /// The forge merges it by itself once it can.
     #[serde(default)]
     pub auto_merge: bool,
     /// It can't be merged without resolving conflicts with its base.
@@ -418,16 +421,16 @@ pub struct Task {
     /// The session was created for this task, and goes with it if empty.
     pub created_session: bool,
     pub pr: Option<TaskPr>,
-    /// Unix seconds when GitHub accepted a merge, which may only queue it or
-    /// turn on auto-merge; the task is merged once GitHub says so.
+    /// Unix seconds when the forge accepted a merge, which may only queue it
+    /// or turn on auto-merge; the task is merged once the forge says so.
     #[serde(default)]
     #[cfg_attr(test, ts(type = "number | null"))]
     pub merge_requested_at: Option<u64>,
-    /// A merge btmux asked for may have turned on GitHub's auto-merge, which
-    /// outlasts failed checks and pushes.
+    /// A merge btmux asked for may have turned on the forge's auto-merge,
+    /// which outlasts failed checks and pushes.
     #[serde(default)]
     pub merge_armed: bool,
-    /// btmux is asking GitHub to merge, so cancelling waits.
+    /// btmux is asking the forge to merge, so cancelling waits.
     #[serde(skip)]
     #[cfg_attr(test, ts(skip))]
     pub merge_in_flight: bool,
@@ -789,7 +792,7 @@ async fn submitted(
         .ok()
 }
 
-const MERGING: &str = "btmux is asking GitHub to merge the pull request; try again in a moment";
+const MERGING: &str = "btmux is asking the forge to merge the pull request; try again in a moment";
 
 /// Runs a user action on a task.
 pub async fn act(state: &AppState, id: TaskId, action: TaskAction) -> Result<(), String> {
@@ -840,7 +843,8 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
                 let shell = state.read().await.shell().to_owned();
                 if let Some(dir) = task.worktree.as_deref().or(task.repo_root.as_deref()) {
                     if let Err(error) =
-                        git::pr_disable_auto(&shell, std::path::Path::new(dir), &pr.url).await
+                        git::pr_disable_auto(&shell, std::path::Path::new(dir), pr.forge, &pr.url)
+                            .await
                     {
                         tracing::warn!("task #{id}: {error}");
                     }
@@ -1184,6 +1188,7 @@ mod tests {
         mgr.tasks.update(id, |task| {
             task.phase = Phase::Ready;
             task.pr = Some(TaskPr {
+                forge: crate::forge::Forge::Github,
                 number: 7,
                 url: "https://github.com/o/r/pull/7".into(),
                 status: PrStatus::Open,
@@ -1224,6 +1229,7 @@ mod tests {
             state.read().await.tasks.update(id, |task| {
                 task.phase = Phase::Ready;
                 task.pr = Some(TaskPr {
+                    forge: crate::forge::Forge::Github,
                     number: 7,
                     url: "u".into(),
                     status,

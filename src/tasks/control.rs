@@ -311,6 +311,7 @@ mod tests {
         task.merge = MergeMode::Auto;
         assert_eq!(TaskState::of(&task), TaskState::Ready, "no pull request");
         task.pr = Some(TaskPr {
+            forge: crate::forge::Forge::Github,
             number: 1,
             url: String::new(),
             status: PrStatus::Open,

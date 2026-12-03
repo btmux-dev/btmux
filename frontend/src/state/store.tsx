@@ -8,7 +8,7 @@ import type {
   AgentTelemetry,
   ConnectStatus,
   Editor,
-  GithubStatus,
+  ForgeStatus,
   Task,
   PopupSummary,
   TailscaleStatus,
@@ -19,7 +19,7 @@ import type {
 import { mergeTelemetry } from '../lib/agentUsage';
 import { cacheThemes } from './startupTheme';
 
-export const githubKey = (repoId: string, branch: string) => `${repoId}\n${branch}`;
+export const forgeKey = (repoId: string, branch: string) => `${repoId}\n${branch}`;
 
 export type FileBrowserMode = 'files' | 'git' | 'process';
 
@@ -54,12 +54,12 @@ interface AppStore {
   popups: PopupSummary[];
   /** The popup this tab shows, which owns the keyboard. */
   popupShown: PopupSummary | null;
-  /** Pull request and CI status by `githubKey(repo_id, branch)`. */
-  github: Map<string, GithubStatus>;
+  /** Pull request and CI status by `forgeKey(repo_id, branch)`. */
+  forges: Map<string, ForgeStatus>;
   /** Every task, as the server last sent them. */
   tasks: Task[];
   setTasks: (tasks: Task[]) => void;
-  setGithub: (statuses: GithubStatus[]) => void;
+  setForges: (statuses: ForgeStatus[]) => void;
   agentTelemetry: Record<string, AgentTelemetry>;
   updateAgentTelemetry: (panes: AgentTelemetry[], replace?: boolean, removed?: string[]) => void;
   // The server's `--tailscale` status; null without it.
@@ -278,10 +278,10 @@ export const useStore = create<AppStore>((set, get) => ({
   widgets: [],
   popups: [],
   popupShown: null,
-  github: new Map(),
+  forges: new Map(),
   tasks: [],
   setTasks: (tasks) => set({ tasks }),
-  setGithub: (statuses) => set({ github: new Map(statuses.map((s) => [githubKey(s.repo_id, s.branch), s])) }),
+  setForges: (statuses) => set({ forges: new Map(statuses.map((s) => [forgeKey(s.repo_id, s.branch), s])) }),
   agentTelemetry: {},
   updateAgentTelemetry: (panes, replace = false, removed = []) =>
     set((state) => {
