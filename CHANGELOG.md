@@ -8,6 +8,8 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+## [0.0.233] - 2026-12-03
+
 ### Added
 
 - The Nix flake's `source` package lets Home Manager build and run commits
@@ -25,6 +27,7 @@ actions, saved state, and API types can change in any release.
   ([PR 243](https://github.com/btmux-dev/btmux/pull/243))
 - The agent view's Tasks tab selects the next or previous task with `Up` and
   `Down`, or `j` and `k`.
+  ([#242](https://github.com/btmux-dev/btmux/pull/242))
 
 ## [0.0.232] - 2026-12-03
 
