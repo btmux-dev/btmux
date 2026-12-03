@@ -1,11 +1,14 @@
 import { Grid } from '@astryxdesign/core/Grid';
 import { Heading } from '@astryxdesign/core/Heading';
+import { InfoTip } from '@astryxdesign/core/InfoTip';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { ProgressBar } from '@astryxdesign/core/ProgressBar';
 import { Text } from '@astryxdesign/core/Text';
 import type { AgentLimits, LimitSeverity } from '../generated/protocol';
 import { formatLimitPercent, formatLimitReset, limitsAreStale } from '../lib/agentUsage';
 import { Spinner } from './Spinner';
+
+const LIMITS_TIP = 'For the accounts logged in on this server, including use outside btmux.';
 
 const VARIANTS: Record<LimitSeverity, 'accent' | 'warning' | 'error'> = {
   normal: 'accent',
@@ -24,7 +27,10 @@ export function AgentLimitsPanel({ agents, now }: { agents: AgentLimits[] | null
   if (agents.length === 0) return null;
   return (
     <VStack gap={3} className="w-full" data-agent-limits>
-      <Heading level={3}>Plan limits</Heading>
+      <HStack gap={1} vAlign="center">
+        <Heading level={3}>Plan limits</Heading>
+        <InfoTip label="About plan limits" content={LIMITS_TIP} />
+      </HStack>
       <Grid columns={{ minWidth: 280, max: 2 }} gap={6}>
         {agents.map((agent) => (
           <VStack key={agent.agent} gap={3} className="min-w-0" data-agent-limit-agent={agent.agent}>
@@ -61,9 +67,6 @@ export function AgentLimitsPanel({ agents, now }: { agents: AgentLimits[] | null
           </VStack>
         ))}
       </Grid>
-      <Text type="supporting" color="secondary">
-        For the accounts logged in on this server, including use outside btmux.
-      </Text>
     </VStack>
   );
 }

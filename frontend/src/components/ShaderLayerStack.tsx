@@ -119,7 +119,7 @@ function ShaderLayerCard({
               {shaderAcceptsInput(shader) && (
                 <Switch
                   label="Interactive"
-                  description="Follow the mouse or terminal cursor, as enabled above."
+                  labelTooltip="Follow the mouse or terminal cursor, as enabled above."
                   value={layer.interactive}
                   onChange={(interactive) => set({ interactive })}
                   labelPosition="start"

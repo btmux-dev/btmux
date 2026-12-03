@@ -5,6 +5,13 @@ const CONTROLS = 'a[href], button, input, select, textarea, [tabindex]:not([tabi
 const PANEL = '[role="tabpanel"]';
 const TABLIST = '[role="tablist"]';
 
+/** Enter a field directly. Its label's info tip stays in the Tab order. */
+export function firstControl(root: HTMLElement | null): HTMLElement | undefined {
+  return [...(root?.querySelectorAll<HTMLElement>(CONTROLS) ?? [])].find(
+    (item) => !item.matches(':disabled, .astryx-field-label + button') && item.checkVisibility(),
+  );
+}
+
 /** Whether the key is the dialog's to handle: controls outside the tab strip keep theirs. */
 function navigates(e: KeyboardEvent<HTMLElement>): boolean {
   const target = e.target as Element;
@@ -47,9 +54,7 @@ export function enterTabPanel(e: KeyboardEvent<HTMLElement>): boolean {
   if (!navigates(e) || (e.target as Element).closest(PANEL)) return false;
   const panel = [...e.currentTarget.querySelectorAll<HTMLElement>(PANEL)].find((item) => item.checkVisibility());
   if (!panel) return false;
-  const control = [...panel.querySelectorAll<HTMLElement>(CONTROLS)].find(
-    (item) => !item.matches(':disabled') && item.checkVisibility(),
-  );
+  const control = firstControl(panel);
   e.preventDefault();
   if (!control) panel.tabIndex = -1;
   (control ?? panel).focus();
