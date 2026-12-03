@@ -8,6 +8,11 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Changed
+
+- Task steps show only their report's first line until expanded, and how
+  long each step took, to the second, beside it.
+
 ### Fixed
 
 - The Nix flake's `source` package builds with recent nixpkgs, which made it

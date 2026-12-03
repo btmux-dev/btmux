@@ -9,10 +9,12 @@ import {
   emptySpec,
   focusPane,
   followsUp,
+  formatDuration,
   groupTasks,
   needsYouCount,
   plannedSteps,
   profileOf,
+  rowSpan,
   stepAgent,
   stepRows,
   stepStage,
@@ -343,6 +345,33 @@ test('checks and the merge follow the steps that pushed', () => {
   expect(checksSummary(round(1, 'running', { done: 3 }))).toBe('3 passed; waiting in case more start');
   expect(checksSummary(round(1, 'passed', { total: 0 }))).toBe('None ran');
   expect(checksSummary(null)).toBe('Waiting for checks to start');
+});
+
+test('rows take the time from launch, checks, or a merge request until they end', () => {
+  const spans = (t: Task) => taskRows(t).map(({ row }) => rowSpan(t, row));
+  const launched = { ...step('implement'), started_at: 10, ended_at: 25 };
+  const starting = { ...step('implement', false), launched: false };
+  expect(spans(task(1, { stages: [], steps: [launched] }))).toEqual([{ start: 10, end: 25 }]);
+  expect(spans(task(1, { stages: [], steps: [starting] }))).toEqual([null]);
+  // Planned steps and checks have none; a requested merge counts while it waits.
+  const checks = { ...round(1, 'running'), started_at: 30, ended_at: null };
+  expect(spans(task(1, { steps: [launched] }))).toEqual([{ start: 10, end: 25 }, null]);
+  expect(
+    spans(task(1, { phase: 'ready', stages: [], steps: [launched], pr: openPr, check_rounds: [checks] })),
+  ).toEqual([{ start: 10, end: 25 }, { start: 30, end: null }, null]);
+  expect(
+    spans(task(1, { phase: 'ready', stages: [], steps: [launched], pr: openPr, merge_requested_at: 40 })).at(-1),
+  ).toEqual({ start: 40, end: null });
+});
+
+test('durations are to the second under an hour', () => {
+  expect(formatDuration(0)).toBe('0s');
+  expect(formatDuration(-3)).toBe('0s');
+  expect(formatDuration(45.9)).toBe('45s');
+  expect(formatDuration(60)).toBe('1m 0s');
+  expect(formatDuration(12 * 60 + 5)).toBe('12m 5s');
+  expect(formatDuration(3600 + 5 * 60 + 59)).toBe('1h 5m');
+  expect(formatDuration(2 * 86400 + 3 * 3600 + 1)).toBe('2d 3h');
 });
 
 test('steps name the model the agent used, else the one asked for', () => {

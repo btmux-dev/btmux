@@ -112,7 +112,7 @@ try {
   await detail.getByText('Checks running: 1 of 2 done').first().waitFor();
   await detail.locator('[data-task-step="merge"]').getByText(/^Automatic, once checks pass/).waitFor();
   // The implementer's model, as its telemetry reported it.
-  await detail.locator('[data-task-step="implement"]').getByText(/^Claude Code · fake-opus-1 · /).waitFor();
+  await detail.locator('[data-task-step="implement"]').getByText(/^Claude Code · fake-opus-1/).waitFor();
 
   // Failed checks go to the implementer, whose fix passes them. The merge only
   // queues the pull request, so the task waits for GitHub to merge it.

@@ -224,6 +224,11 @@ those still to come dimmed. Each step shows its agent, effort, and the models
 named by its requests in [telemetry](usage.md), the most used first. Without that information,
 it shows the requested model or says **model unknown**.
 
+Each step, round of checks, and requested merge shows how long it took at
+its right, counting up while it runs. A step's report shows only its
+summary's first line until you click **Show more**, which shows the whole
+summary and any findings.
+
 Once the task has a pull request, the **Pull request** stage ends with
 **Checks** and **Merge**. Each round of checks follows the step whose commit
 it checks, so a task whose checks failed shows that round, with links to the

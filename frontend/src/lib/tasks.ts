@@ -318,6 +318,40 @@ export function taskRows(task: Task): { row: TaskRow; progress: RowProgress }[] 
   return rows;
 }
 
+/** When a row's work started and, once it has, ended, in Unix seconds. */
+export interface RowSpan {
+  start: number;
+  end: number | null;
+}
+
+/** The time a row took or has taken so far, if it has started. */
+export function rowSpan(task: Task, row: TaskRow): RowSpan | null {
+  switch (row.type) {
+    case 'step':
+      return 'launched' in row.step && row.step.launched
+        ? { start: row.step.started_at, end: row.step.ended_at }
+        : null;
+    case 'checks':
+      return row.round && { start: row.round.started_at, end: row.round.ended_at };
+    case 'merge':
+      return task.merge_requested_at != null && task.phase === 'ready'
+        ? { start: task.merge_requested_at, end: null }
+        : null;
+  }
+}
+
+/** A duration, to the second under an hour: "45s", "12m 5s", "1h 5m", "2d 3h". */
+export function formatDuration(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const minutes = Math.floor(s / 60);
+  const hours = Math.floor(minutes / 60);
+  const days = Math.floor(hours / 24);
+  if (minutes < 1) return `${s}s`;
+  if (hours < 1) return `${minutes}m ${s % 60}s`;
+  if (days < 1) return `${hours}h ${minutes % 60}m`;
+  return `${days}d ${hours % 24}h`;
+}
+
 /** How a round of checks went, in a few words. */
 export function checksSummary(round: ChecksRound | null): string {
   if (!round || round.state === 'waiting') return 'Waiting for checks to start';

@@ -548,20 +548,33 @@ try {
   for (const step of ['Implement', 'Review 1', 'Fix review 1', 'Review 2', 'Review 3']) {
     await detail.getByText(step, { exact: true }).waitFor();
   }
-  await detail.getByText('1. hello.txt:1 greets nobody; say hello to the world.').waitFor();
+  // Reports start collapsed to their summary's first line; findings show once expanded.
+  const findings = detail.getByText('1. hello.txt:1 greets nobody; say hello to the world.');
+  const review = detail.locator('[data-task-step="review"]').first();
+  await review.getByText('Findings for the implementer.').waitFor();
+  assert.equal(await findings.count(), 0, 'findings start collapsed');
+  await review.getByRole('button', { name: 'Show more' }).click();
+  await findings.waitFor();
+  await review.getByRole('button', { name: 'Show less' }).click();
+  await findings.waitFor({ state: 'detached' });
   await detail.getByText('Decided and noted it.').waitFor();
+  // Every step taken shows how long it took.
+  for (const time of await detail.locator('[data-task-step] [data-task-time]').allTextContents()) {
+    assert.match(time, /^(\d+s|\d+m \d+s)$/);
+  }
+  assert.equal(await detail.locator('[data-task-step] [data-task-time]').count(), 5);
   // Without a pull request, it waits for the user, with nothing after its steps.
   await page.locator('[data-task-group="cleanup"] [data-task-row="1"]').waitFor();
   assert.equal(await detail.locator('[data-task-step="checks"], [data-task-step="merge"]').count(), 0);
   // Each step names the model its agent reported, which may differ from the one asked for.
   await detail
     .locator('[data-task-step="implement"]')
-    .getByText(/^Claude Code · fake-opus-1 · max effort · /)
+    .getByText('Claude Code · fake-opus-1 · max effort', { exact: true })
     .waitFor();
   await detail
     .locator('[data-task-step="review"]')
     .first()
-    .getByText(/^Codex · fake-gpt-mini · /)
+    .getByText(/^Codex · fake-gpt-mini/)
     .waitFor();
   assert.equal((await tasks(page))[0].attention, null);
   assert.deepEqual(
@@ -723,9 +736,11 @@ try {
     ['plan', 'plan_review', 'revise', 'implement'],
   );
   // Steps are grouped by stage, with the revised plan.
-  for (const text of ['Planning', 'Implementation', 'Review plan', 'Revise plan', '1. Greet the world, not nobody.']) {
+  for (const text of ['Planning', 'Implementation', 'Review plan', 'Revise plan']) {
     await planned.getByText(text, { exact: true }).waitFor();
   }
+  await planned.locator('[data-task-step="plan_review"]').getByRole('button', { name: 'Show more' }).click();
+  await planned.getByText('1. Greet the world, not nobody.', { exact: true }).waitFor();
   await planned.getByText('1. Add hello.txt greeting the world.', { exact: true }).waitFor();
   const plannerPanes = readFileSync(path.join(agents, 'planner-panes'), 'utf8').trim().split('\n');
   assert.equal(plannerPanes.length, 3);
