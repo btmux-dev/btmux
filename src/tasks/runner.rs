@@ -966,7 +966,7 @@ pub fn fix_checks(task: &mut Task) {
 /// the task left the phase it was `seen` in, as when the user canceled it.
 async fn attend(state: &AppState, seen: &Task, need: Need) {
     let id = seen.id;
-    let mgr = state.read().await;
+    let mut mgr = state.write().await;
     let mut notify = None;
     mgr.tasks.update(id, |task| {
         if task.phase != seen.phase || task.steps.len() != seen.steps.len() {
@@ -992,7 +992,6 @@ async fn attend(state: &AppState, seen: &Task, need: Need) {
     let Some((title, reason, body, pane_id)) = notify else {
         return;
     };
-    drop(mgr);
     let level = match reason {
         AttentionReason::AgentError => NotificationLevel::Error,
         _ => NotificationLevel::Attention,
@@ -1000,7 +999,6 @@ async fn attend(state: &AppState, seen: &Task, need: Need) {
     let title = format!("Task #{id} needs you: {title}");
     // Marked like an agent's alert: a click goes to the pane, and no toast
     // shows while it's in view.
-    let mut mgr = state.write().await;
     if let Some(pane_id) = pane_id {
         let alert = PaneAlert {
             level,
@@ -2349,6 +2347,29 @@ mod tests {
         assert_eq!(event["type"], "notification");
         assert_eq!(event["level"], "attention");
         assert_eq!(event["body"], "CI failed");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cancel_before_attention_marks_no_pane() {
+        let (_, state, task, pane) = stalled().await;
+        let mgr = state.read().await;
+        let mut events = mgr.events().subscribe();
+        let need = Some((AttentionReason::Blocked, None, Some(pane)));
+        let mut notifying = std::pin::pin!(attend(&state, &task, need));
+        assert!(futures_util::poll!(&mut notifying).is_pending());
+        mgr.tasks.update(task.id, |t| {
+            t.phase = Phase::Canceled;
+            t.attention = None;
+        });
+        drop(mgr);
+        notifying.await;
+
+        assert!(state.read().await.find_pane(pane).unwrap().unread.is_none());
+        while let Ok(event) = events.try_recv() {
+            let event: serde_json::Value = serde_json::from_str(&event).unwrap();
+            assert_eq!(event["type"], "tasks");
+        }
     }
 
     #[cfg(unix)]
