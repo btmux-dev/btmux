@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test';
 import type { Task } from './src/generated/protocol';
 import {
   agentLabel,
+  applyProfile,
   canChangeStages,
   checksSummary,
   emptySpec,
@@ -11,6 +12,7 @@ import {
   groupTasks,
   needsYouCount,
   plannedSteps,
+  profileOf,
   stepAgent,
   stepRows,
   stepStage,
@@ -120,8 +122,18 @@ test('goes to the pane the task waits in, else the current agent, else the shell
   expect(focusPane(task(1))).toBe('shell');
   expect(taskStatus(task(1, { steps: [step] }))).toBe('Review 1: working');
   expect(taskStatus(task(1, { attention }))).toBe('Waiting for an answer');
-  const pr = { number: 7, url: 'u', status: 'open' as const, checks: 'success' as const, failed: [], head: 'a', auto_merge: false };
-  const passed = [{ after: 0, head: 'a', started_at: 0, ended_at: 1, state: 'passed' as const, done: 1, total: 1, failed: [] }];
+  const pr = {
+    number: 7,
+    url: 'u',
+    status: 'open' as const,
+    checks: 'success' as const,
+    failed: [],
+    head: 'a',
+    auto_merge: false,
+  };
+  const passed = [
+    { after: 0, head: 'a', started_at: 0, ended_at: 1, state: 'passed' as const, done: 1, total: 1, failed: [] },
+  ];
   expect(taskStatus(task(1, { phase: 'ready', pr, check_rounds: passed }))).toBe('Ready to merge');
   expect(taskStatus(task(1, { phase: 'ready', pr, merge_requested_at: 5, check_rounds: passed }))).toBe('Merging');
 });
@@ -188,9 +200,21 @@ test('only tasks agents work on are animated', () => {
   expect(taskIsActive(task(1, { steps: [{ ...step('plan', false), launched: false }] }))).toBe(false);
   expect(taskIsActive(task(1, { phase: 'setup' }))).toBe(true);
   expect(taskIsActive(task(1, { phase: 'done' }))).toBe(false);
-  const pr = { number: 7, url: 'u', status: 'open' as const, checks: 'pending' as const, failed: [], head: 'a', auto_merge: false, conflicts: false, base: null };
+  const pr = {
+    number: 7,
+    url: 'u',
+    status: 'open' as const,
+    checks: 'pending' as const,
+    failed: [],
+    head: 'a',
+    auto_merge: false,
+    conflicts: false,
+    base: null,
+  };
   expect(taskIsActive(task(1, { phase: 'ready', pr }))).toBe(true);
-  const passed = [{ after: 0, head: 'a', started_at: 0, ended_at: 1, state: 'passed' as const, done: 1, total: 1, failed: [] }];
+  const passed = [
+    { after: 0, head: 'a', started_at: 0, ended_at: 1, state: 'passed' as const, done: 1, total: 1, failed: [] },
+  ];
   expect(taskIsActive(task(1, { phase: 'ready', pr: { ...pr, checks: 'success' }, check_rounds: passed }))).toBe(false);
 });
 
@@ -223,29 +247,36 @@ function round(after: number, state: Task['check_rounds'][number]['state'], chan
 }
 
 test('ready to merge only once checks passed, and only for the user', () => {
-  const ready = (change: Partial<Task>) => task(1, { phase: 'ready', steps: [step('implement')], pr: openPr, ...change });
+  const ready = (change: Partial<Task>) =>
+    task(1, { phase: 'ready', steps: [step('implement')], pr: openPr, ...change });
   expect(taskGroup(ready({}))).toBe('checks');
   expect(taskGroup(ready({ check_rounds: [round(1, 'running')] }))).toBe('checks');
   expect(taskGroup(ready({ check_rounds: [round(1, 'passed')] }))).toBe('ready');
-  expect(taskGroup(ready({
-    pr: { ...openPr, checks: null, checks_total: 0, checks_done: 0 },
-    check_rounds: [round(1, 'passed', { total: 0, done: 0 })],
-  }))).toBe('ready');
+  expect(
+    taskGroup(
+      ready({
+        pr: { ...openPr, checks: null, checks_total: 0, checks_done: 0 },
+        check_rounds: [round(1, 'passed', { total: 0, done: 0 })],
+      }),
+    ),
+  ).toBe('ready');
   expect(taskGroup(ready({ check_rounds: [round(1, 'passed')], merge: 'auto' }))).toBe('merging');
   expect(taskGroup(ready({ check_rounds: [round(1, 'running')], merge: 'auto' }))).toBe('checks');
   expect(taskGroup(ready({ check_rounds: [round(1, 'running')], merge_requested_at: 5 }))).toBe('checks');
   expect(taskGroup(ready({ pr: null }))).toBe('cleanup');
   expect(taskGroup(ready({ check_rounds: [round(1, 'passed')], pr: { ...openPr, auto_merge: true } }))).toBe('merging');
-  expect(taskGroup(ready({ check_rounds: [round(1, 'passed')], pr: { ...openPr, status: 'draft' } }))).toBe('attention');
+  expect(taskGroup(ready({ check_rounds: [round(1, 'passed')], pr: { ...openPr, status: 'draft' } }))).toBe(
+    'attention',
+  );
   expect(taskGroup(ready({ check_rounds: [round(1, 'passed')], pr: { ...openPr, head: 'new' } }))).toBe('checks');
   // Passed before a later step, which pushed again.
   expect(taskGroup(ready({ steps: [step('implement'), step('fix_checks')], check_rounds: [round(1, 'passed')] }))).toBe(
     'checks',
   );
   expect(taskGroup(task(1, { phase: 'merged', pr: openPr }))).toBe('merging');
-  expect(taskGroup(ready({ check_rounds: [round(1, 'failed')], attention: { ...attention, reason: 'checks_failed' } }))).toBe(
-    'attention',
-  );
+  expect(
+    taskGroup(ready({ check_rounds: [round(1, 'failed')], attention: { ...attention, reason: 'checks_failed' } })),
+  ).toBe('attention');
   expect(taskIsActive(ready({ check_rounds: [round(1, 'running')] }))).toBe(true);
   expect(taskIsActive(ready({ check_rounds: [round(1, 'passed')] }))).toBe(false);
   expect(taskStatus(ready({ check_rounds: [round(1, 'running')] }))).toBe('Checks running: 1 of 3 done');
@@ -255,7 +286,8 @@ test('ready to merge only once checks passed, and only for the user', () => {
 
 test('checks and the merge follow the steps that pushed', () => {
   const failed = round(1, 'failed', { failed: [{ name: 'CI / test', url: null }] });
-  const rows = (t: Task) => taskRows(t).map(({ row, progress }) => `${row.type === 'step' ? row.step.kind : row.type}:${progress}`);
+  const rows = (t: Task) =>
+    taskRows(t).map(({ row, progress }) => `${row.type === 'step' ? row.step.kind : row.type}:${progress}`);
   // Planned once there's a pull request.
   expect(rows(task(1, { stages: [], steps: [step('implement', false)] }))).toEqual(['implement:active']);
   expect(rows(task(1, { stages: [], steps: [step('implement', false)], pr: openPr }))).toEqual([
@@ -264,8 +296,19 @@ test('checks and the merge follow the steps that pushed', () => {
     'merge:planned',
   ]);
   // Failed, fixed, and checked again.
-  const fixing = task(1, { stages: [], steps: [step('implement'), step('fix_checks', false)], pr: openPr, check_rounds: [failed] });
-  expect(rows(fixing)).toEqual(['implement:done', 'checks:done', 'fix_checks:active', 'checks:planned', 'merge:planned']);
+  const fixing = task(1, {
+    stages: [],
+    steps: [step('implement'), step('fix_checks', false)],
+    pr: openPr,
+    check_rounds: [failed],
+  });
+  expect(rows(fixing)).toEqual([
+    'implement:done',
+    'checks:done',
+    'fix_checks:active',
+    'checks:planned',
+    'merge:planned',
+  ]);
   const checking = { ...fixing, phase: 'ready' as const, steps: [step('implement'), step('fix_checks')] };
   expect(rows({ ...checking, check_rounds: [failed, round(2, 'running')] })).toEqual([
     'implement:done',
@@ -276,16 +319,26 @@ test('checks and the merge follow the steps that pushed', () => {
   ]);
   // Just ready: about to be recorded.
   expect(rows(checking).slice(-2)).toEqual(['checks:active', 'merge:planned']);
-  expect(rows({ ...checking, check_rounds: [failed, round(2, 'passed')] }).slice(-2)).toEqual(['checks:done', 'merge:active']);
+  expect(rows({ ...checking, check_rounds: [failed, round(2, 'passed')] }).slice(-2)).toEqual([
+    'checks:done',
+    'merge:active',
+  ]);
   // Failed checks the user decides on stay underway.
   expect(rows({ ...checking, check_rounds: [failed, round(2, 'failed')] }).slice(-2)).toEqual([
     'checks:active',
     'merge:planned',
   ]);
   const done = { ...checking, phase: 'done' as const, pr: { ...openPr, status: 'merged' as const } };
-  expect(rows({ ...done, check_rounds: [failed, round(2, 'passed')] }).slice(-2)).toEqual(['checks:done', 'merge:done']);
+  expect(rows({ ...done, check_rounds: [failed, round(2, 'passed')] }).slice(-2)).toEqual([
+    'checks:done',
+    'merge:done',
+  ]);
   expect(rows({ ...checking, phase: 'canceled' })).toEqual(['implement:done', 'checks:done', 'fix_checks:done']);
-  expect(rows({ ...checking, pr: { ...openPr, status: 'closed' } })).toEqual(['implement:done', 'checks:done', 'fix_checks:done']);
+  expect(rows({ ...checking, pr: { ...openPr, status: 'closed' } })).toEqual([
+    'implement:done',
+    'checks:done',
+    'fix_checks:done',
+  ]);
   expect(checksSummary(failed)).toBe('1 of 3 failed');
   expect(checksSummary(round(1, 'running', { done: 3 }))).toBe('3 passed; waiting in case more start');
   expect(checksSummary(round(1, 'passed', { total: 0 }))).toBe('None ran');
@@ -315,4 +368,31 @@ test('review stages change only where they have not started, until the task ends
   );
   expect(canChangeStages(task(1, { phase: 'ready' }))).toBe(true);
   for (const phase of ['merged', 'done', 'canceled'] as const) expect(canChangeStages(task(1, { phase }))).toBe(false);
+});
+
+test('profiles keep settings, and a repository only when asked', () => {
+  const spec = {
+    ...emptySpec(),
+    title: 'T',
+    body: 'B',
+    repo: ' /r ',
+    base: 'dev',
+    merge: 'auto' as const,
+    stages: [],
+  };
+  expect(profileOf(' P ', spec, false)).toMatchObject({ name: 'P', repo: null, base: null, merge: 'auto', stages: [] });
+  expect(profileOf('P', spec, true)).toMatchObject({ repo: '/r', base: 'dev' });
+
+  const other = { ...emptySpec(), title: 'Mine', repo: '/mine', base: 'release' };
+  const withoutRepo = applyProfile(other, profileOf('P', spec, false));
+  expect(withoutRepo).toMatchObject({ title: 'Mine', repo: '/mine', base: 'release', merge: 'auto', stages: [] });
+  expect(applyProfile(other, profileOf('P', spec, true))).toMatchObject({ repo: '/r', base: 'dev' });
+  expect(applyProfile(other, profileOf('P', { ...spec, base: null }, true))).toMatchObject({
+    repo: '/r',
+    base: null,
+  });
+  expect(applyProfile(other, profileOf('P', { ...spec, repo: '' }, true))).toMatchObject({
+    repo: '/mine',
+    base: 'dev',
+  });
 });

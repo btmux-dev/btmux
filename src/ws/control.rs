@@ -134,6 +134,7 @@ fn initial_messages(mgr: &crate::session::manager::SessionManager) -> Vec<String
         .unwrap(),
     );
     messages.push(mgr.tasks.message());
+    messages.push(mgr.tasks.profiles.message());
     messages
 }
 
@@ -302,6 +303,19 @@ async fn handle_command(
     }
     if let ClientMessage::TaskAction { id, action } = cmd {
         return crate::tasks::act(state, id, action).await;
+    }
+    if let ClientMessage::SaveTaskProfile { profile } = &cmd {
+        let mgr = state.read().await;
+        return mgr
+            .tasks
+            .profiles
+            .save(profile)
+            .map(|_| ())
+            .map_err(|e| e.to_string());
+    }
+    if let ClientMessage::DeleteTaskProfile { name } = &cmd {
+        let mgr = state.read().await;
+        return mgr.tasks.profiles.delete(name).map_err(|e| e.to_string());
     }
 
     // Worktree commands run git off the lock and broadcast their own state.
@@ -595,6 +609,8 @@ async fn handle_command(
         | ClientMessage::RemoveWorktree { .. }
         | ClientMessage::CreateTask { .. }
         | ClientMessage::TaskAction { .. }
+        | ClientMessage::SaveTaskProfile { .. }
+        | ClientMessage::DeleteTaskProfile { .. }
         | ClientMessage::UpdateConfig { .. }
         | ClientMessage::SaveConfig { .. }
         | ClientMessage::ResetConfig
@@ -1215,12 +1231,19 @@ pub(crate) enum ClientMessage {
     },
     /// Queue a task for agents to carry out.
     CreateTask {
-        task: Box<crate::tasks::TaskSpec>,
+        task: Box<crate::tasks::TaskRequest>,
     },
     TaskAction {
         #[cfg_attr(test, ts(type = "number"))]
         id: u64,
         action: crate::tasks::TaskAction,
+    },
+    /// Save a task profile, replacing one of the same name.
+    SaveTaskProfile {
+        profile: Box<crate::tasks::profiles::TaskProfile>,
+    },
+    DeleteTaskProfile {
+        name: String,
     },
     UpdateConfig {
         update: Box<crate::config::ConfigUpdate>,
@@ -1349,6 +1372,10 @@ pub enum ServerMessage {
     /// Every task; sent on connect and on change.
     Tasks {
         tasks: Vec<crate::tasks::Task>,
+    },
+    /// Every task profile; sent on connect and on change.
+    TaskProfiles {
+        profiles: Vec<crate::tasks::profiles::TaskProfile>,
     },
 }
 
@@ -1483,14 +1510,18 @@ mod tests {
             Err(tokio::sync::broadcast::error::RecvError::Lagged(_))
         ));
         let state = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
-        let [config, snapshot, update, sandbox, github, popups, widgets, tasks] =
+        let [config, snapshot, update, sandbox, github, popups, widgets, tasks, profiles] =
             &resynchronize(&mut events, &state).await[..]
         else {
-            panic!("expected config, state, update, sandbox, github, popups, widgets, and tasks");
+            panic!("expected config, state, update, sandbox, github, popups, widgets, tasks, and task profiles");
         };
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(tasks).unwrap(),
             serde_json::json!({"type": "tasks", "tasks": []})
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(profiles).unwrap(),
+            serde_json::json!({"type": "task_profiles", "profiles": []})
         );
         // Sent unknown too, so tabs drop a status from before a restart.
         assert_eq!(
