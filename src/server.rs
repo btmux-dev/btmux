@@ -559,32 +559,35 @@ pub(crate) struct AgyToolCall {
 }
 
 impl PaneNotifyRequest {
+    fn reported_event(&self) -> &str {
+        self.hook_event_name
+            .as_deref()
+            .or(self.event.as_deref())
+            .unwrap_or("unknown")
+    }
+
     fn resolve_event(&self) -> String {
-        let event = self
-            .hook_event_name
-            .clone()
-            .or_else(|| self.event.clone())
-            .unwrap_or_else(|| "unknown".to_string());
+        let event = self.reported_event();
         // Antigravity has one Stop event, with a reason. Its docs spell
         // reasons in lowercase; 1.5.14 sends them in uppercase.
         let reason = self
             .termination_reason
             .as_deref()
             .map(str::to_ascii_uppercase);
-        match (event.as_str(), reason.as_deref()) {
+        match (event, reason.as_deref()) {
             ("Stop", Some("USER_CANCELED" | "USER_CANCELLED")) => "Interrupt".into(),
             // Step, invocation, and token limits end the turn unfinished.
             ("Stop", Some(reason)) if reason == "ERROR" || reason.starts_with("MAX_") => {
                 "StopFailure".into()
             }
-            _ => event,
+            _ => event.into(),
         }
     }
 
     /// An Antigravity turn that ended with background tasks still running:
     /// they resume it, and its last Stop finishes it.
-    fn awaits_background_work(&self, event: &str) -> bool {
-        event == "Stop" && self.fully_idle == Some(false)
+    fn awaits_background_work(&self) -> bool {
+        self.reported_event() == "Stop" && self.fully_idle == Some(false)
     }
 
     /// What a StopFailure failed with: its error, else Antigravity's reason.
@@ -806,10 +809,10 @@ pub(crate) async fn api_pane_notify(
     headers: HeaderMap,
     Json(body): Json<PaneNotifyRequest>,
 ) -> Response {
-    let event = body.resolve_event();
-    if body.awaits_background_work(&event) {
+    if body.awaits_background_work() {
         return StatusCode::NO_CONTENT.into_response();
     }
+    let event = body.resolve_event();
     let level = body.level.unwrap_or_else(|| infer_level(&event));
     let (title, notif_body) = body.resolve_title_body(&event);
     let lineage = if matches!(
@@ -2381,6 +2384,8 @@ mod pane_notification_tests {
             ),
             (start.clone(), AgentState::Working, None),
             (stop("NO_TOOL_CALL", false, ""), AgentState::Working, None),
+            (stop("ERROR", false, "boom"), AgentState::Working, None),
+            (stop("MAX_STEPS", false, ""), AgentState::Working, None),
             (start.clone(), AgentState::Working, None),
             (
                 stop("NO_TOOL_CALL", true, ""),
