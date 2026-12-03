@@ -13,14 +13,15 @@ and puts the ones waiting for you at the top.
 
 The list groups tasks by what they wait for:
 
-| Group          | Tasks                                                                               |
-| -------------- | ----------------------------------------------------------------------------------- |
-| Needs you      | Waiting for [your answer or decision](#when-a-task-needs-you)                       |
-| Running        | Setting up, or with agents at work on a step                                        |
-| Running checks | Waiting for the pull request's checks                                               |
-| Merging        | Merging once checks pass, being merged, or cleaning up after the merge              |
-| Ready to merge | Checks passed (or there are none), and you merge; or done without a pull request    |
-| Finished       | Merged and cleaned up, or canceled                                                  |
+| Group             | Tasks                                                                            |
+| ----------------- | -------------------------------------------------------------------------------- |
+| Needs you         | Waiting for [your answer or decision](#when-a-task-needs-you)                    |
+| Running           | Setting up or working on a step                                                  |
+| Running checks    | Waiting for the pull request's checks                                            |
+| Merging           | Ready to merge automatically, awaiting GitHub, or cleaning up after the merge    |
+| Ready to merge    | Checks passed or none ran, and the pull request waits for you to merge it         |
+| Ready to clean up | Done without a pull request and waiting for you to clean up                       |
+| Finished          | Merged and cleaned up, or canceled                                               |
 
 btmux runs tasks itself, so they keep going while no browser is open, and
 after `btmux upgrade`, which keeps agents running. A restart stops them: each
@@ -274,9 +275,9 @@ A listed task has a `state`:
 
 | State       | The task                                                                          |
 | ----------- | --------------------------------------------------------------------------------- |
-| `running`   | Is setting up, being worked on, running checks, or merging                        |
-| `attention` | Waits for you; its `attention` says [why](#when-a-task-needs-you) and the pane    |
-| `ready`     | Passed its checks and waits for you to merge, or for a cleanup without a pull request |
+| `running`   | Is setting up, being worked on, or merging                                        |
+| `attention` | Waits for you. Its `attention` says [why](#when-a-task-needs-you) and names the pane |
+| `ready`     | Agent steps are done and the task waits for a manual merge or cleanup             |
 | `finished`  | Is merged and cleaned up, or canceled                                             |
 
 Waiting ends on `attention`, `ready`, or `finished` unless you name others

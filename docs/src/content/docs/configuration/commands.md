@@ -799,9 +799,9 @@ Options:
           Repeatable
 
           Possible values:
-          - running:   Setting up, working, running checks, or merging; nothing to do but wait
+          - running:   Setting up, working, or merging; nothing to do but wait
           - attention: Waiting for the user; its `attention` says why
-          - ready:     Every step is done and checks passed; waiting for someone to merge it or clean it up
+          - ready:     Every step is done; waiting for someone to merge it or clean it up
           - finished:  Done or canceled
 
       --timeout <TIMEOUT>

@@ -73,7 +73,7 @@ test('tasks needing the user come first, newest first in each group', () => {
   expect(groups.map(([group, members]) => [group, members.map((t) => t.id)])).toEqual([
     ['attention', [3]],
     ['running', [4, 2]],
-    ['ready', [5]],
+    ['cleanup', [5]],
     ['finished', [6, 1]],
   ]);
   expect(needsYouCount([task(1, { attention }), task(2), task(3, { phase: 'done', attention })])).toBe(1);
@@ -120,7 +120,7 @@ test('goes to the pane the task waits in, else the current agent, else the shell
   const pr = { number: 7, url: 'u', status: 'open' as const, checks: 'success' as const, failed: [], head: 'a', auto_merge: false };
   const passed = [{ after: 0, head: 'a', started_at: 0, ended_at: 1, state: 'passed' as const, done: 1, total: 1, failed: [] }];
   expect(taskStatus(task(1, { phase: 'ready', pr, check_rounds: passed }))).toBe('Ready to merge');
-  expect(taskStatus(task(1, { phase: 'ready', pr, merge_requested_at: 5 }))).toBe('Merging');
+  expect(taskStatus(task(1, { phase: 'ready', pr, merge_requested_at: 5, check_rounds: passed }))).toBe('Merging');
 });
 
 test('steps a task never ran are not shown as done', () => {
@@ -224,10 +224,17 @@ test('ready to merge only once checks passed, and only for the user', () => {
   expect(taskGroup(ready({}))).toBe('checks');
   expect(taskGroup(ready({ check_rounds: [round(1, 'running')] }))).toBe('checks');
   expect(taskGroup(ready({ check_rounds: [round(1, 'passed')] }))).toBe('ready');
+  expect(taskGroup(ready({
+    pr: { ...openPr, checks: null, checks_total: 0, checks_done: 0 },
+    check_rounds: [round(1, 'passed', { total: 0, done: 0 })],
+  }))).toBe('ready');
   expect(taskGroup(ready({ check_rounds: [round(1, 'passed')], merge: 'auto' }))).toBe('merging');
   expect(taskGroup(ready({ check_rounds: [round(1, 'running')], merge: 'auto' }))).toBe('checks');
-  expect(taskGroup(ready({ check_rounds: [round(1, 'running')], merge_requested_at: 5 }))).toBe('merging');
-  expect(taskGroup(ready({ pr: null }))).toBe('ready');
+  expect(taskGroup(ready({ check_rounds: [round(1, 'running')], merge_requested_at: 5 }))).toBe('checks');
+  expect(taskGroup(ready({ pr: null }))).toBe('cleanup');
+  expect(taskGroup(ready({ check_rounds: [round(1, 'passed')], pr: { ...openPr, auto_merge: true } }))).toBe('merging');
+  expect(taskGroup(ready({ check_rounds: [round(1, 'passed')], pr: { ...openPr, status: 'draft' } }))).toBe('attention');
+  expect(taskGroup(ready({ check_rounds: [round(1, 'passed')], pr: { ...openPr, head: 'new' } }))).toBe('checks');
   // Passed before a later step, which pushed again.
   expect(taskGroup(ready({ steps: [step('implement'), step('fix_checks')], check_rounds: [round(1, 'passed')] }))).toBe(
     'checks',
@@ -274,6 +281,8 @@ test('checks and the merge follow the steps that pushed', () => {
   ]);
   const done = { ...checking, phase: 'done' as const, pr: { ...openPr, status: 'merged' as const } };
   expect(rows({ ...done, check_rounds: [failed, round(2, 'passed')] }).slice(-2)).toEqual(['checks:done', 'merge:done']);
+  expect(rows({ ...checking, phase: 'canceled' })).toEqual(['implement:done', 'checks:done', 'fix_checks:done']);
+  expect(rows({ ...checking, pr: { ...openPr, status: 'closed' } })).toEqual(['implement:done', 'checks:done', 'fix_checks:done']);
   expect(checksSummary(failed)).toBe('1 of 3 failed');
   expect(checksSummary(round(1, 'running', { done: 3 }))).toBe('3 passed; waiting in case more start');
   expect(checksSummary(round(1, 'passed', { total: 0 }))).toBe('None ran');

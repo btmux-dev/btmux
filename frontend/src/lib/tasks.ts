@@ -10,7 +10,7 @@ import type {
   TaskSpec,
 } from '../generated/protocol';
 
-export type TaskGroup = 'attention' | 'running' | 'checks' | 'merging' | 'ready' | 'finished';
+export type TaskGroup = 'attention' | 'running' | 'checks' | 'merging' | 'ready' | 'cleanup' | 'finished';
 
 export const TASK_GROUP_LABELS: Record<TaskGroup, string> = {
   attention: 'Needs you',
@@ -18,10 +18,11 @@ export const TASK_GROUP_LABELS: Record<TaskGroup, string> = {
   checks: 'Running checks',
   merging: 'Merging',
   ready: 'Ready to merge',
+  cleanup: 'Ready to clean up',
   finished: 'Finished',
 };
 
-const GROUP_ORDER: TaskGroup[] = ['attention', 'running', 'checks', 'merging', 'ready', 'finished'];
+const GROUP_ORDER: TaskGroup[] = ['attention', 'running', 'checks', 'merging', 'ready', 'cleanup', 'finished'];
 
 /** The round of checks since the last step, as the server judges it. */
 export function currentRound(task: Pick<Task, 'check_rounds' | 'steps'>): ChecksRound | null {
@@ -29,9 +30,14 @@ export function currentRound(task: Pick<Task, 'check_rounds' | 'steps'>): Checks
   return round?.after === task.steps.length ? round : null;
 }
 
-/** Whether a ready task's checks passed, or it has no pull request to check. */
-export function checksPassed(task: Task): boolean {
-  return !task.pr || currentRound(task)?.state === 'passed';
+/** Whether the current pull request head passed its checks. */
+function checksPassed(task: Task): boolean {
+  const round = currentRound(task);
+  return round?.state === 'passed' && round.head === task.pr?.head;
+}
+
+function mergeRequested(task: Task): boolean {
+  return task.merge_requested_at != null || !!task.pr?.auto_merge;
 }
 
 export function taskGroup(task: Task): TaskGroup {
@@ -42,12 +48,17 @@ export function taskGroup(task: Task): TaskGroup {
       return 'running';
     case 'merged':
       return 'merging';
-    case 'ready':
+    case 'ready': {
       // Without a pull request, the branch waits for the user.
-      if (!task.pr) return 'ready';
-      if (task.merge_requested_at != null) return 'merging';
+      if (!task.pr) return 'cleanup';
+      if (task.pr.status === 'merged') return 'merging';
+      if (task.pr.status === 'closed') return 'attention';
+      const state = currentRound(task)?.state;
+      if (task.pr.conflicts || state === 'failed' || state === 'stopped') return 'running';
       if (!checksPassed(task)) return 'checks';
-      return task.merge === 'auto' ? 'merging' : 'ready';
+      if (task.pr.status === 'draft') return 'attention';
+      return mergeRequested(task) || task.merge === 'auto' ? 'merging' : 'ready';
+    }
     case 'done':
     case 'canceled':
       return 'finished';
@@ -222,6 +233,8 @@ export function taskIsActive(task: Task): boolean {
       return true;
     case 'running':
       return !!task.steps[task.steps.length - 1]?.launched;
+    case 'merged':
+      return true;
     case 'ready':
       return taskGroup(task) === 'checks' || taskGroup(task) === 'merging';
     default:
@@ -267,7 +280,11 @@ export function taskRows(task: Task): { row: TaskRow; progress: RowProgress }[] 
     rows.push({ row: { type: 'step', step }, progress: ended ? 'done' : running ? 'active' : 'planned' });
     if (index >= taken) return;
     for (const round of task.check_rounds.filter((r) => r.after === index + 1)) {
-      const underway = round === current && task.phase === 'ready' && round.state !== 'passed';
+      const underway =
+        round === current &&
+        task.phase === 'ready' &&
+        (task.pr?.status === 'open' || task.pr?.status === 'draft') &&
+        round.state !== 'passed';
       rows.push({
         row: { type: 'checks', round },
         progress: underway ? 'active' : 'done',
@@ -275,13 +292,18 @@ export function taskRows(task: Task): { row: TaskRow; progress: RowProgress }[] 
     }
   });
   if (!task.pr) return rows;
+  const merged = task.pr.status === 'merged';
+  const finished = task.phase === 'done' || task.phase === 'canceled';
+  if (finished || task.pr.status === 'closed') {
+    if (merged) rows.push({ row: { type: 'merge' }, progress: 'done' });
+    return rows;
+  }
   // Planned, or about to be recorded for a task just ready.
-  if (!current && task.phase !== 'merged' && task.phase !== 'done') {
+  if (!current && !merged) {
     rows.push({ row: { type: 'checks', round: null }, progress: task.phase === 'ready' ? 'active' : 'planned' });
   }
-  const merged = task.phase === 'done' && task.pr.status === 'merged';
-  const merging = task.phase === 'merged' || (task.phase === 'ready' && checksPassed(task));
-  rows.push({ row: { type: 'merge' }, progress: merged ? 'done' : merging ? 'active' : 'planned' });
+  const merging = merged || (task.phase === 'ready' && !task.pr.conflicts && checksPassed(task));
+  rows.push({ row: { type: 'merge' }, progress: merging ? 'active' : 'planned' });
   return rows;
 }
 
@@ -304,11 +326,14 @@ export function checksSummary(round: ChecksRound | null): string {
 
 /** Where the pull request's merge stands, in a few words. */
 export function mergeSummary(task: Task): string {
-  if (task.phase === 'done' && task.pr?.status === 'merged') return 'Merged';
-  if (task.phase === 'merged') return 'Merged; cleaning up';
-  if (task.merge_requested_at != null) return 'Requested; GitHub merges it once it can';
-  if (task.phase === 'ready' && checksPassed(task))
+  if (task.pr?.status === 'merged')
+    return task.phase === 'done' || task.phase === 'canceled' ? 'Merged' : 'Merged · cleaning up';
+  if (task.pr?.conflicts) return 'After conflicts are resolved';
+  if (mergeRequested(task)) return 'Requested · GitHub merges it once it can';
+  if (task.phase === 'ready' && checksPassed(task)) {
+    if (task.pr?.status === 'draft') return 'Waiting for you to mark the pull request ready';
     return task.merge === 'auto' ? 'Merging' : 'Waiting for you to merge';
+  }
   return task.merge === 'auto' ? 'Automatic, once checks pass' : 'By you, once checks pass';
 }
 
@@ -325,16 +350,21 @@ export function taskStatus(task: Task): string {
     }
     case 'ready': {
       if (!task.pr) return 'Done; no pull request';
-      if (task.merge_requested_at != null) return 'Merging';
+      if (task.pr.status === 'merged') return 'Merged · cleaning up';
+      if (task.pr.status === 'closed') return 'Pull request closed';
+      if (task.pr.conflicts) return 'Resolving pull request conflicts';
+      if (checksPassed(task)) {
+        if (task.pr.status === 'draft') return 'Pull request is a draft';
+        return mergeRequested(task) || task.merge === 'auto' ? 'Merging' : 'Ready to merge';
+      }
       const round = currentRound(task);
-      if (round?.state === 'passed') return task.merge === 'auto' ? 'Merging' : 'Ready to merge';
       if (round?.state === 'running') return `Checks running: ${checksSummary(round)}`;
       if (round?.state === 'failed') return 'Checks failed';
       if (round?.state === 'stopped') return 'Checks stopped';
       return 'Waiting for checks to start';
     }
     case 'merged':
-      return 'Merged; cleaning up';
+      return 'Merged · cleaning up';
     case 'done':
       return task.pr?.status === 'merged' ? 'Merged' : 'Done';
     case 'canceled':

@@ -142,7 +142,7 @@ try {
   );
   await checks.first().getByText(/^1 of 2 failed/).waitFor();
   await checks.first().getByRole('link', { name: 'CI / test' }).waitFor();
-  await detail.locator('[data-task-step="merge"]').getByText(/^Requested; GitHub merges it once it can/).waitFor();
+  await detail.locator('[data-task-step="merge"]').getByText(/^Requested · GitHub merges it once it can/).waitFor();
   const calls = readFileSync(path.join(gh, 'log'), 'utf8');
   // The repository from origin's URL, then the pull request by URL, merged at the checked commit.
   assert.match(calls, /^pr create --repo github\.com\/test\/hello-ci --draft --head 1-hello --base main /m);
@@ -221,15 +221,35 @@ try {
   writeFileSync(path.join(gh, 'pr', 'conflict'), '');
   writeFileSync(path.join(gh, 'pr', 'unknown'), '');
   const logged = readFileSync(path.join(gh, 'log'), 'utf8').length;
-  await create('Say hello once more', 'Merge once checks pass');
+  await create('Say hello once more', 'I merge the pull request');
+  const third = page.locator('[data-task-detail="3"]');
+  const readyToMerge = page.locator('[data-task-group="ready"] [data-task-row="3"]');
   const implemented = await waitForTask(3, (task) => task.steps[0]?.head != null);
   // The task's hello.txt meets another on main.
   writeFileSync(path.join(repo, 'hello.txt'), 'Hi.\n');
   git(repo, 'add', 'hello.txt');
   git(repo, 'commit', '-qm', 'Say hi');
   git(repo, 'push', '-q', 'origin', 'main');
+  await readyToMerge.click({ timeout: 120_000 });
+  const merge = async () => {
+    await third.getByRole('button', { name: 'Merge', exact: true }).click();
+    await page.getByRole('alertdialog', { name: 'Merge pull request #7?' }).getByRole('button', { name: 'Merge' }).click();
+  };
+  await merge();
+  await waitForTask(3, (task) => task.steps.length === 2);
+  await readyToMerge.waitFor({ timeout: 120_000 });
+  const thirdSteps = third.locator('[data-task-stage="merge"] [data-task-step]');
+  assert.deepEqual(
+    await thirdSteps.evaluateAll((els) => els.map((el) => el.getAttribute('data-task-step'))),
+    ['checks', 'resolve_conflicts', 'checks', 'merge'],
+  );
+  await merge();
   const merged = await waitForTask(3, (task) => task.phase === 'done' || !!task.attention, 240_000);
   assert.equal(merged.attention, null, JSON.stringify(merged.attention));
+  assert.deepEqual(
+    merged.check_rounds.map((round) => [round.after, round.state]),
+    [[1, 'passed'], [2, 'passed']],
+  );
   assert.deepEqual(
     merged.steps.map((s) => s.kind),
     ['implement', 'resolve_conflicts'],

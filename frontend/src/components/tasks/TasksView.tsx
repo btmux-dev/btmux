@@ -59,6 +59,7 @@ const GROUP_DOT: Record<TaskGroup, 'warning' | 'accent' | 'success' | 'neutral'>
   checks: 'accent',
   merging: 'accent',
   ready: 'success',
+  cleanup: 'neutral',
   finished: 'neutral',
 };
 
@@ -727,7 +728,7 @@ function rowKey(row: TaskRow, index: number): string {
     case 'step':
       return `${row.step.kind}-${row.step.stage}-${index}`;
     case 'checks':
-      return `checks-${row.round?.after ?? 'next'}`;
+      return `checks-${row.round?.after ?? 'next'}-${index}`;
     case 'merge':
       return 'merge';
   }

@@ -29,11 +29,11 @@ actions, saved state, and API types can change in any release.
 - A task's steps end with its pull request's checks, showing how many have
   finished and which failed, and its merge; failed checks, their fix, and the
   next round each have their own step. Tasks running checks or merging have
-  their own groups, so **Ready to merge** holds only tasks whose checks passed
-  and that wait for you, as does `btmux task wait`'s `ready` state.
-  ([#237](https://github.com/btmux-dev/btmux/pull/237))
-- Steps name the model the agent used, from its telemetry, rather than only
-  one the task asked for. ([#237](https://github.com/btmux-dev/btmux/pull/237))
+  their own groups. **Ready to merge** holds tasks that wait for you to merge
+  after checks pass or when there are no checks. Tasks without a pull request
+  wait in **Ready to clean up**. ([#238](https://github.com/btmux-dev/btmux/pull/238))
+- Steps show the models reported in the agent's telemetry for each step.
+  ([#238](https://github.com/btmux-dev/btmux/pull/238))
 
 ## [0.0.231] - 2026-12-03
 

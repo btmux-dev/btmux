@@ -594,14 +594,6 @@ impl Task {
         self.check_rounds.last().filter(|r| r.after == after)
     }
 
-    /// Whether a ready task's checks passed, or it has no pull request to check.
-    pub fn checks_passed(&self) -> bool {
-        self.pr.is_none()
-            || self
-                .current_round()
-                .is_some_and(|r| r.state == ChecksState::Passed)
-    }
-
     /// Ends the current round of checks, as the task moves on before they did.
     pub fn end_checks(&mut self) {
         let after = self.steps.len();
@@ -613,11 +605,7 @@ impl Task {
             return;
         };
         round.ended_at = Some(now());
-        round.state = if round.failed.is_empty() {
-            ChecksState::Stopped
-        } else {
-            ChecksState::Failed
-        };
+        round.state = ChecksState::Stopped;
     }
 
     fn current_step_mut(&mut self) -> Option<&mut Step> {
