@@ -142,8 +142,7 @@ hosts = ["gitea.example.com"]
 
 If your Gitea instance uses a custom port or serves from a subpath, list its
 full base URL, such as `https://gitea.example.com:8443/git`, and use a web
-remote on that URL. Gitea badges look for pull requests among the 50 most
-recently updated in the repository.
+remote on that URL.
 
-Gitea can't look pull requests up by branch, so btmux searches the 50 most
+Gitea can't look pull requests up by branch, so badges search the 50 most
 recently updated ones.

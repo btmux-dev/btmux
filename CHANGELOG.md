@@ -14,7 +14,7 @@ actions, saved state, and API types can change in any release.
   pull request and CI status, with each forge's logo, and tasks open, check,
   and merge their pull requests there, through `glab` and `gt`. `[gitlab]` and
   `[gitea]` list self-hosted instances. The Health tab checks both CLIs.
-  [PR 237](https://github.com/btmux-dev/btmux/pull/237)
+  ([#237](https://github.com/btmux-dev/btmux/pull/237))
 
 ### Changed
 
