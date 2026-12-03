@@ -768,6 +768,7 @@ mod tests {
     }
 
     /// Makes the pane's shell a detected `agent` whose screen the detector reads.
+    #[cfg(unix)]
     async fn detected(state: &AppState, pane_id: Uuid, agent: &str) {
         use crate::session::agent::AgentProcess;
         use crate::session::detection::Detector;
@@ -780,6 +781,7 @@ mod tests {
         mgr.set_detector(detector);
     }
 
+    #[cfg(unix)]
     async fn turn_start(state: &AppState, pane_id: Uuid) {
         use crate::session::agent::{AgentEvent, AgentReport};
         let report = AgentReport {
@@ -801,6 +803,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     async fn screen_contains(state: &AppState, pane_id: Uuid, text: &str) {
         let deadline = Instant::now() + Duration::from_secs(5);
         while !capture_pane(state, pane_id, 0, None)

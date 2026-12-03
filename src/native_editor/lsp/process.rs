@@ -361,9 +361,11 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[derive(Clone, Default)]
     struct Captured(Arc<Mutex<Vec<u8>>>);
 
+    #[cfg(unix)]
     impl std::io::Write for Captured {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
             self.0.lock().unwrap().extend_from_slice(bytes);
@@ -377,8 +379,10 @@ mod tests {
     /// Never enabled, but never rules a callsite out: tracing caches each
     /// callsite's interest globally, so one first hit on another test's
     /// thread, with no subscriber, would stay disabled for this thread's.
+    #[cfg(unix)]
     struct Undecided;
 
+    #[cfg(unix)]
     impl tracing::Subscriber for Undecided {
         fn register_callsite(
             &self,
@@ -403,6 +407,7 @@ mod tests {
     }
 
     /// Captures this thread's logs.
+    #[cfg(unix)]
     fn capture() -> (Captured, tracing::subscriber::DefaultGuard) {
         static UNDECIDED: std::sync::Once = std::sync::Once::new();
         UNDECIDED.call_once(|| {

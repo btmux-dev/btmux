@@ -1092,6 +1092,7 @@ mod tests {
         (state, app, pane)
     }
 
+    #[cfg(unix)]
     fn wait_request(pane: Uuid, id: Uuid) -> Request<Body> {
         Request::get(format!("/api/panes/{pane}/popup/{id}"))
             .body(Body::empty())
