@@ -7,3 +7,4 @@ desktop/node_modules/
 .DS_Store
 .playwright-cli/
 .playwright-mcp/
+result

@@ -25,6 +25,7 @@ The `justfile` is the source of truth (`just` lists all recipes). Common ones:
 - `just install` — production build + `cargo install --path .`
 - `just vm <cmd>` — Ubuntu VM via Multipass (`scripts/vm.sh`, `scripts/vm-cloud-init.yaml`) for Linux testing and clean demos. `up` creates it; `deploy` builds this working tree in the VM, `release [TAG]` installs a release binary, and both (re)start btmux as a systemd user service on `0.0.0.0:8004` (in-place `btmux upgrade` when running); `info` prints the host-reachable URL and token; `shell`, `stop`, `delete`.
 - `just fmt` (alias `just format`) — format the whole codebase (`cargo fmt` + prettier). **Always run this before committing.**
+- `just nix-frontend-deps` — regenerate `nix/frontend-deps.nix` (bun2nix) after `frontend/bun.lock` changes; CI fails when it is stale. The flake's `source` package (`nix/source-package.nix`) builds btmux from the checkout with it: the frontend in its own derivation, then Cargo with `BTMUX_PREBUILT_FRONTEND` set, which makes `build.rs` use that `frontend/dist` instead of running Bun.
 
 `just test` runs the Rust regression suite. `just protocol` regenerates the frontend
 wire types and the REST API's OpenAPI document (`docs/public/openapi.json`); the

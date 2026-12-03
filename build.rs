@@ -9,6 +9,15 @@ fn main() {
         std::fs::create_dir_all("frontend/dist").expect("create frontend asset directory");
         return;
     }
+    // Nix builds the frontend separately and copies it to frontend/dist.
+    println!("cargo:rerun-if-env-changed=BTMUX_PREBUILT_FRONTEND");
+    if std::env::var_os("BTMUX_PREBUILT_FRONTEND").is_some() {
+        assert!(
+            std::path::Path::new("frontend/dist/index.html").exists(),
+            "BTMUX_PREBUILT_FRONTEND is set but frontend/dist has no index.html"
+        );
+        return;
+    }
     println!("cargo:rerun-if-changed=frontend/src");
     println!("cargo:rerun-if-changed=frontend/index.html");
     println!("cargo:rerun-if-changed=frontend/package.json");

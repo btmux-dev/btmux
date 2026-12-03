@@ -78,6 +78,32 @@ jobs:
       - name: Test
         run: just test-frontend
 
+  nix:
+    name: Nix source package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: cachix/install-nix-action@v32
+
+      - uses: extractions/setup-just@v4
+
+      - name: Check frontend dependencies are current
+        run: |
+          just nix-frontend-deps
+          git diff --exit-code nix/frontend-deps.nix || {
+            echo "::error::nix/frontend-deps.nix is stale; run 'just nix-frontend-deps'"
+            exit 1
+          }
+
+      - name: Build
+        run: nix build .#source -L
+
+      - name: Smoke test
+        run: |
+          ./result/bin/btmux version
+          ./result/bin/btmux completions fish > /dev/null
+
   browser:
     name: Browser (${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
