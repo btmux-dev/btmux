@@ -1187,6 +1187,10 @@ created_session: boolean, pr: TaskPr | null,
  */
 merge_requested_at: number | null,
 /**
+ * Seconds from the accepted request until btmux saw the merge.
+ */
+merge_duration: number | null,
+/**
  * A merge btmux asked for may have turned on the forge's auto-merge,
  * which outlasts failed checks and pushes.
  */

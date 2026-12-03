@@ -33,8 +33,8 @@ import {
   formatDuration,
   groupTasks,
   mergeSummary,
-  rowSpan,
   rowStage,
+  rowTiming,
   stepAgent,
   stepLabel,
   stepStage,
@@ -43,7 +43,7 @@ import {
   taskRows,
   taskStatus,
   type RowProgress,
-  type RowSpan,
+  type RowTiming,
   type TaskGroup,
   type TaskRow,
   type TaskStage,
@@ -766,9 +766,9 @@ function StepReport({ report, step }: { report: Report; step: string }) {
 }
 
 /** How long a row took, counting up while it runs. */
-function RowTime({ span }: { span: RowSpan }) {
-  const now = useNow(span.end == null ? 1_000 : null);
-  const took = formatDuration((span.end ?? now) - span.start);
+function RowTime({ timing }: { timing: RowTiming }) {
+  const now = useNow('startedAt' in timing ? 1_000 : null);
+  const took = formatDuration('startedAt' in timing ? now - timing.startedAt : timing.seconds);
   return (
     <Text type="supporting" color="secondary" hasTabularNumbers className="ms-auto whitespace-nowrap" data-task-time="">
       {took}
@@ -843,7 +843,7 @@ function TaskSteps({
               >
                 {rows.map(({ row, progress }, index) => {
                   const view = rowView(task, row, progress);
-                  const span = rowSpan(task, row);
+                  const timing = rowTiming(task, row);
                   const stage = removable(row);
                   return (
                     <StepperStep
@@ -863,7 +863,7 @@ function TaskSteps({
                             onClick={() => onRemoveStage?.(stage)}
                           />
                         ) : (
-                          span && <RowTime span={span} />
+                          timing && <RowTime timing={timing} />
                         )
                       }
                     >

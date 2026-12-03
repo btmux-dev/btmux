@@ -14,7 +14,7 @@ import {
   needsYouCount,
   plannedSteps,
   profileOf,
-  rowSpan,
+  rowTiming,
   stepAgent,
   stepRows,
   stepStage,
@@ -57,6 +57,7 @@ function task(id: number, change: Partial<Task> = {}): Task {
     created_session: false,
     pr: null,
     merge_requested_at: null,
+    merge_duration: null,
     merge_armed: false,
     marked_ready: false,
     attention: null,
@@ -348,25 +349,27 @@ test('checks and the merge follow the steps that pushed', () => {
 });
 
 test('rows take the time from launch, checks, or a merge request until they end', () => {
-  const spans = (t: Task) => taskRows(t).map(({ row }) => rowSpan(t, row));
+  const times = (t: Task) => taskRows(t).map(({ row }) => rowTiming(t, row));
   const launched = { ...step('implement'), started_at: 10, ended_at: 25 };
   const starting = { ...step('implement', false), launched: false };
-  expect(spans(task(1, { stages: [], steps: [launched] }))).toEqual([{ start: 10, end: 25 }]);
+  expect(times(task(1, { stages: [], steps: [launched] }))).toEqual([{ seconds: 15 }]);
   const active = { ...launched, ended_at: null };
-  expect(spans(task(1, { stages: [], steps: [active] }))).toEqual([{ start: 10, end: null }]);
-  expect(spans(task(1, { phase: 'canceled', stages: [], steps: [active], finished_at: 27 }))).toEqual([
-    { start: 10, end: 27 },
+  expect(times(task(1, { stages: [], steps: [active] }))).toEqual([{ startedAt: 10 }]);
+  expect(times(task(1, { phase: 'canceled', stages: [], steps: [active], finished_at: 27 }))).toEqual([
+    { seconds: 17 },
   ]);
-  expect(spans(task(1, { stages: [], steps: [starting] }))).toEqual([null]);
+  expect(times(task(1, { stages: [], steps: [starting] }))).toEqual([null]);
   // Planned steps and checks have none; a requested merge counts while it waits.
   const checks = { ...round(1, 'running'), started_at: 30, ended_at: null };
-  expect(spans(task(1, { steps: [launched] }))).toEqual([{ start: 10, end: 25 }, null]);
+  expect(times(task(1, { steps: [launched] }))).toEqual([{ seconds: 15 }, null]);
   expect(
-    spans(task(1, { phase: 'ready', stages: [], steps: [launched], pr: openPr, check_rounds: [checks] })),
-  ).toEqual([{ start: 10, end: 25 }, { start: 30, end: null }, null]);
+    times(task(1, { phase: 'ready', stages: [], steps: [launched], pr: openPr, check_rounds: [checks] })),
+  ).toEqual([{ seconds: 15 }, { startedAt: 30 }, null]);
   expect(
-    spans(task(1, { phase: 'ready', stages: [], steps: [launched], pr: openPr, merge_requested_at: 40 })).at(-1),
-  ).toEqual({ start: 40, end: null });
+    times(task(1, { phase: 'ready', stages: [], steps: [launched], pr: openPr, merge_requested_at: 40 })).at(-1),
+  ).toEqual({ startedAt: 40 });
+  const merged = task(1, { phase: 'done', pr: { ...openPr, status: 'merged' }, merge_duration: 0 });
+  expect(times(merged).at(-1)).toEqual({ seconds: 0 });
 });
 
 test('durations are to the second under an hour', () => {

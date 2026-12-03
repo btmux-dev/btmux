@@ -159,6 +159,17 @@ try {
   assert.equal(dropped.merge_requested_at, null);
   await detail.getByRole('button', { name: 'Retry' }).click();
   await waitForTask(1, (task) => task.merge_requested_at != null);
+  const mergeTime = detail.locator('[data-task-step="merge"] [data-task-time]');
+  await mergeTime.waitFor();
+  const queuedTime = await mergeTime.textContent();
+  await waitForAsync(
+    page,
+    (previous) => {
+      const current = document.querySelector('[data-task-detail="1"] [data-task-step="merge"] [data-task-time]');
+      return current != null && current.textContent !== previous;
+    },
+    queuedTime,
+  );
 
   // Merged on GitHub, but the worktree has the user's edit: it waits for them.
   const worktree = queued.worktree!;
@@ -168,11 +179,15 @@ try {
   assert.equal(stuck.phase, 'merged');
   assert.match(stuck.attention!.message!, /uncommitted changes/);
   assert.equal(readFileSync(path.join(worktree, 'notes.txt'), 'utf8'), 'mine\n', 'the edit is kept');
+  await mergeTime.waitFor();
+  const mergedTime = await mergeTime.textContent();
+  assert.match(mergedTime ?? '', /^\d+(s|m \d+s)$/);
   rmSync(path.join(worktree, 'notes.txt'));
   await detail.getByRole('button', { name: 'Retry' }).click();
   await waitForTask(1, (task) => task.phase === 'done');
   assert.equal(git(origin, 'branch', '--list', '1-hello'), '', 'the merged branch is deleted');
   await detail.locator('[data-task-step="merge"]').getByText('Merged', { exact: true }).waitFor();
+  assert.equal(await mergeTime.textContent(), mergedTime, 'cleanup keeps the completed merge duration');
   rmSync(path.join(gh, 'pr', 'queue'));
 
   // A fix that changes nothing leaves the failure to the user, who can ask again.

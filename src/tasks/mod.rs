@@ -657,6 +657,10 @@ pub struct Task {
     #[serde(default)]
     #[cfg_attr(test, ts(type = "number | null"))]
     pub merge_requested_at: Option<u64>,
+    /// Seconds from the accepted request until btmux saw the merge.
+    #[serde(default)]
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub merge_duration: Option<u64>,
     /// A merge btmux asked for may have turned on the forge's auto-merge,
     /// which outlasts failed checks and pushes.
     #[serde(default)]
@@ -1220,6 +1224,7 @@ pub fn create(
         created_session: false,
         pr: None,
         merge_requested_at: None,
+        merge_duration: None,
         merge_armed: false,
         marked_ready: Some(false),
         merge_in_flight: false,

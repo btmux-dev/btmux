@@ -318,25 +318,22 @@ export function taskRows(task: Task): { row: TaskRow; progress: RowProgress }[] 
   return rows;
 }
 
-/** When a row's work started and, once it has, ended, in Unix seconds. */
-export interface RowSpan {
-  start: number;
-  end: number | null;
-}
+export type RowTiming = { startedAt: number } | { seconds: number };
 
 /** The time a row took or has taken so far, if it has started. */
-export function rowSpan(task: Task, row: TaskRow): RowSpan | null {
+export function rowTiming(task: Task, row: TaskRow): RowTiming | null {
+  const timing = (start: number, end: number | null): RowTiming =>
+    end == null ? { startedAt: start } : { seconds: end - start };
   switch (row.type) {
     case 'step':
       return 'launched' in row.step && row.step.launched
-        ? { start: row.step.started_at, end: row.step.ended_at ?? task.finished_at }
+        ? timing(row.step.started_at, row.step.ended_at ?? task.finished_at)
         : null;
     case 'checks':
-      return row.round && { start: row.round.started_at, end: row.round.ended_at };
+      return row.round && timing(row.round.started_at, row.round.ended_at);
     case 'merge':
-      return task.merge_requested_at != null && task.phase === 'ready'
-        ? { start: task.merge_requested_at, end: null }
-        : null;
+      if (task.merge_duration != null) return { seconds: task.merge_duration };
+      return task.merge_requested_at != null && task.phase === 'ready' ? { startedAt: task.merge_requested_at } : null;
   }
 }
 
