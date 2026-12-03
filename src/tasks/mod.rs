@@ -9,6 +9,7 @@ pub mod cli;
 pub mod control;
 mod git;
 pub(crate) use git::merge_conflicts;
+pub mod profiles;
 mod prompts;
 mod runner;
 mod trust;
@@ -194,10 +195,16 @@ pub struct TaskSpec {
     #[serde(default)]
     pub body: String,
     /// A directory in a Git repository (absolute, or `~/…`), or a URL to clone.
+    /// May be empty with a `profile` that names one.
+    #[serde(default)]
     pub repo: String,
     /// The branch to start from and merge into; the remote's default when absent.
     #[serde(default)]
     pub base: Option<String>,
+    /// A saved task profile whose settings the task takes. A `repo` or `base`
+    /// given here wins over the profile's; the other settings must be left out.
+    #[serde(default)]
+    pub profile: Option<String>,
     /// Plans first when given.
     #[serde(default)]
     pub plan: Option<PlanStage>,
@@ -782,19 +789,23 @@ pub struct Tasks {
     wake: Arc<Notify>,
     /// Sent on every change.
     changes: watch::Sender<()>,
+    /// Saved settings for new tasks.
+    pub profiles: profiles::Profiles,
 }
 
 impl Tasks {
     pub fn new(events: broadcast::Sender<String>) -> Self {
         Self {
             inner: Mutex::default(),
+            profiles: profiles::Profiles::new(events.clone()),
             events,
             wake: Arc::default(),
             changes: watch::Sender::default(),
         }
     }
 
-    /// Loads the saved tasks and saves changes to `path` from now on.
+    /// Loads the saved tasks, and the profiles beside them, and saves changes
+    /// to `path` from now on.
     pub fn load(&self, path: PathBuf) {
         let saved = match std::fs::read(&path) {
             Ok(bytes) => serde_json::from_slice::<Saved>(&bytes).unwrap_or_else(|error| {
@@ -807,6 +818,7 @@ impl Tasks {
                 Saved::default()
             }
         };
+        self.profiles.load(path.with_file_name(profiles::FILE_NAME));
         let mut inner = self.inner.lock().unwrap();
         inner.saved = saved;
         inner.path = Some(path);
@@ -1021,11 +1033,81 @@ fn check_stage(stage: &ReviewStage) -> Result<ReviewStage, String> {
     })
 }
 
+fn check_repo(repo: &str) -> Result<String, String> {
+    let repo = repo.trim().to_string();
+    if repo.starts_with('-') {
+        return Err(format!("Invalid repository: {repo:?}"));
+    }
+    if !git::is_url(&repo) && !crate::config::expand_home(&repo).is_absolute() {
+        return Err(format!("{repo:?} is neither an absolute path nor a URL"));
+    }
+    Ok(repo)
+}
+
+/// The base branch, `None` if empty.
+fn check_base(base: Option<&str>) -> Result<Option<String>, String> {
+    let base = base.map(str::trim).filter(|b| !b.is_empty());
+    if base.is_some_and(|b| b.starts_with('-')) {
+        return Err("Invalid base branch".into());
+    }
+    Ok(base.map(str::to_string))
+}
+
+fn check_plan(plan: &PlanStage) -> Result<PlanStage, String> {
+    Ok(PlanStage {
+        planner: check_agent(&plan.planner)?,
+        review: plan
+            .review
+            .as_ref()
+            .map(|review| {
+                Ok::<_, String>(PlanReview {
+                    reviewer: check_agent(&review.reviewer)?,
+                    reviser: review.reviser,
+                })
+            })
+            .transpose()?,
+    })
+}
+
+/// The agents and stages, checked; the implementer is `None` when the planner implements.
+type Agents = (Option<PlanStage>, Option<AgentSpec>, Vec<ReviewStage>);
+
+fn check_agents(
+    plan: Option<&PlanStage>,
+    implementer: Option<&AgentSpec>,
+    stages: &[ReviewStage],
+) -> Result<Agents, String> {
+    if stages.len() > MAX_STAGES {
+        return Err(format!("At most {MAX_STAGES} review stages"));
+    }
+    let plan = plan.map(check_plan).transpose()?;
+    let implementer = implementer.map(check_agent).transpose()?;
+    if implementer.is_none() && plan.is_none() {
+        return Err("Name an implementer: only a planner can implement without one".into());
+    }
+    let stages = stages
+        .iter()
+        .map(check_stage)
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok((plan, implementer, stages))
+}
+
 /// Checks a submitted task and queues it.
 pub fn create(
     state: &crate::session::manager::SessionManager,
     spec: TaskSpec,
 ) -> Result<TaskId, String> {
+    let spec = match spec.profile.as_deref() {
+        Some(name) => {
+            let profile = state
+                .tasks
+                .profiles
+                .get(name)
+                .ok_or_else(|| format!("No task profile named {:?}", name.trim()))?;
+            profile.apply(spec)?
+        }
+        None => spec,
+    };
     let title = spec.title.trim().to_string();
     if title.is_empty() {
         return Err("The task needs a title".into());
@@ -1037,59 +1119,17 @@ pub fn create(
     if body.len() > MAX_BODY {
         return Err("The description is too long".into());
     }
-    let repo = spec.repo.trim().to_string();
-    if repo.is_empty() {
+    if spec.repo.trim().is_empty() {
         return Err("The task needs a repository".into());
     }
-    if repo.starts_with('-') {
-        return Err(format!("Invalid repository: {repo:?}"));
-    }
-    if !git::is_url(&repo) && !crate::config::expand_home(&repo).is_absolute() {
-        return Err(format!("{repo:?} is neither an absolute path nor a URL"));
-    }
-    let base = spec
-        .base
-        .as_deref()
-        .map(str::trim)
-        .filter(|b| !b.is_empty())
-        .map(str::to_string);
-    if base.as_deref().is_some_and(|b| b.starts_with('-')) {
-        return Err("Invalid base branch".into());
-    }
-    if spec.stages.len() > MAX_STAGES {
-        return Err(format!("At most {MAX_STAGES} review stages"));
-    }
-    let plan = spec
-        .plan
-        .as_ref()
-        .map(|plan| {
-            Ok::<_, String>(PlanStage {
-                planner: check_agent(&plan.planner)?,
-                review: plan
-                    .review
-                    .as_ref()
-                    .map(|review| {
-                        Ok::<_, String>(PlanReview {
-                            reviewer: check_agent(&review.reviewer)?,
-                            reviser: review.reviser,
-                        })
-                    })
-                    .transpose()?,
-            })
-        })
-        .transpose()?;
-    let implementer = match (&spec.implementer, &plan) {
-        (Some(implementer), _) => check_agent(implementer)?,
-        (None, Some(plan)) => plan.planner.clone(),
-        (None, None) => {
-            return Err("Name an implementer: only a planner can implement without one".into())
-        }
+    let repo = check_repo(&spec.repo)?;
+    let base = check_base(spec.base.as_deref())?;
+    let (plan, implementer, stages) =
+        check_agents(spec.plan.as_ref(), spec.implementer.as_ref(), &spec.stages)?;
+    let planner_implements = implementer.is_none();
+    let Some(implementer) = implementer.or_else(|| plan.as_ref().map(|p| p.planner.clone())) else {
+        return Err("The task needs an implementer".into());
     };
-    let stages = spec
-        .stages
-        .iter()
-        .map(check_stage)
-        .collect::<Result<Vec<_>, String>>()?;
     Ok(state.tasks.insert(|id| Task {
         id,
         title,
@@ -1098,7 +1138,7 @@ pub fn create(
         repo_root: None,
         base,
         base_commit: None,
-        planner_implements: spec.implementer.is_none(),
+        planner_implements,
         plan,
         implementer,
         stages,
@@ -1587,6 +1627,7 @@ pub(crate) mod tests {
                 .to_string_lossy()
                 .into_owned(),
             base: Some(" ".into()),
+            profile: None,
             plan: None,
             implementer: Some(agent()),
             stages: vec![ReviewStage {

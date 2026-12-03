@@ -21,6 +21,11 @@ pub enum TaskCommand {
     Create(Box<CreateArgs>),
     /// Print every task as JSON, without descriptions and reports.
     List,
+    /// Manage task profiles: saved settings that `create --profile` takes.
+    Profile {
+        #[command(subcommand)]
+        command: ProfileCommand,
+    },
     /// Print a task as JSON, with its description, steps, and reports.
     Show { id: TaskId },
     /// Wait until a task needs the user, is ready, or is finished (or a
@@ -99,13 +104,37 @@ pub struct CreateArgs {
     /// What should be accomplished; agents read it as written. Read from
     /// stdin if `-`, or if omitted and stdin isn't a terminal.
     body: Option<String>,
-    /// A directory in a Git repository, or a URL to clone.
-    #[arg(long, default_value = ".")]
-    repo: String,
-    /// The branch to start from and merge into; by default the remote's
-    /// default branch.
+    /// A directory in a Git repository, or a URL to clone. By default the
+    /// profile's, else the current directory.
+    #[arg(long)]
+    repo: Option<String>,
+    /// The branch to start from and merge into; by default the profile's,
+    /// else the remote's default branch.
     #[arg(long)]
     base: Option<String>,
+    /// Take the agents, stages, questions, and merging from a saved task
+    /// profile (see `btmux task profile`).
+    #[arg(long, conflicts_with_all = SETTINGS)]
+    profile: Option<String>,
+    #[command(flatten)]
+    settings: SettingsArgs,
+}
+
+/// The flags of `SettingsArgs`, which a profile replaces.
+const SETTINGS: [&str; 8] = [
+    "plan",
+    "plan_review",
+    "implementer",
+    "stages",
+    "auto_merge",
+    "planner_questions",
+    "implementer_questions",
+    "reviewer_questions",
+];
+
+/// A task's agents, stages, questions, and merging.
+#[derive(clap::Args, Clone)]
+pub struct SettingsArgs {
     /// Plan first: AGENT[,model=MODEL][,effort=EFFORT], where AGENT is
     /// claude, codex, or agy.
     #[arg(long, value_name = "AGENT", value_parser = parse_agent)]
@@ -135,6 +164,53 @@ pub struct CreateArgs {
     /// Whether reviewers ask the user questions or decide themselves.
     #[arg(long, value_enum, default_value_t = Questions::Decide)]
     reviewer_questions: Questions,
+}
+
+impl SettingsArgs {
+    /// The settings' fields in a task or profile.
+    fn json(&self) -> serde_json::Map<String, serde_json::Value> {
+        let value = serde_json::json!({
+            "plan": self.plan.clone().map(|planner| PlanStage {
+                planner,
+                review: self.plan_review.clone(),
+            }),
+            "implementer": self.implementer.0,
+            "stages": self.stages,
+            "merge": if self.auto_merge { MergeMode::Auto } else { MergeMode::Manual },
+            "planner_questions": self.planner_questions,
+            "implementer_questions": self.implementer_questions,
+            "reviewer_questions": self.reviewer_questions,
+        });
+        match value {
+            serde_json::Value::Object(map) => map,
+            _ => unreachable!(),
+        }
+    }
+}
+
+#[derive(clap::Subcommand, Clone)]
+pub enum ProfileCommand {
+    /// Print every task profile as JSON.
+    List,
+    /// Print a task profile as JSON.
+    Show { name: String },
+    /// Save a task's settings under a name, replacing a profile of that name.
+    Save(Box<SaveProfileArgs>),
+    /// Delete a task profile.
+    Delete { name: String },
+}
+
+#[derive(clap::Args, Clone)]
+pub struct SaveProfileArgs {
+    name: String,
+    /// A directory in a Git repository, or a URL to clone, for its tasks.
+    #[arg(long)]
+    repo: Option<String>,
+    /// The branch its tasks start from and merge into.
+    #[arg(long)]
+    base: Option<String>,
+    #[command(flatten)]
+    settings: SettingsArgs,
 }
 
 /// `None` for the planner.
@@ -233,6 +309,7 @@ pub async fn run(profile: Option<&str>, command: &TaskCommand) -> i32 {
     let (id, action) = match command {
         TaskCommand::Create(args) => return create(profile, args).await,
         TaskCommand::List => return print(profile, "/api/tasks").await,
+        TaskCommand::Profile { command } => return profile_command(profile, command).await,
         TaskCommand::Show { id } => return print(profile, &format!("/api/tasks/{id}")).await,
         TaskCommand::Wait {
             id,
@@ -305,36 +382,97 @@ fn absolute_repo(repo: &str) -> Result<String, String> {
         .map_err(|_| format!("{repo} isn't valid UTF-8"))
 }
 
+fn profile_path(name: &str) -> String {
+    format!(
+        "/api/task-profiles/{}",
+        crate::forge::encode_component(name.trim())
+    )
+}
+
+async fn profile_command(profile: Option<&str>, command: &ProfileCommand) -> i32 {
+    let timeout = Duration::from_secs(10);
+    match command {
+        ProfileCommand::List => print(profile, "/api/task-profiles").await,
+        ProfileCommand::Show { name } => print(profile, &profile_path(name)).await,
+        ProfileCommand::Delete { name } => {
+            match request(profile, Method::DELETE, &profile_path(name), None, timeout).await {
+                Ok(_) => 0,
+                Err(error) => fail(&error),
+            }
+        }
+        ProfileCommand::Save(args) => {
+            let repo = match args.repo.as_deref().map(absolute_repo).transpose() {
+                Ok(repo) => repo,
+                Err(error) => return fail(&error),
+            };
+            let mut body = args.settings.json();
+            body.insert("name".into(), args.name.clone().into());
+            body.insert("repo".into(), repo.into());
+            body.insert("base".into(), args.base.clone().into());
+            let body = serde_json::Value::Object(body);
+            match request(
+                profile,
+                Method::POST,
+                "/api/task-profiles",
+                Some(body),
+                timeout,
+            )
+            .await
+            {
+                Ok(_) => 0,
+                Err(error) => fail(&error),
+            }
+        }
+    }
+}
+
 async fn create(profile: Option<&str>, args: &CreateArgs) -> i32 {
     let body = match &args.body {
         None if std::io::stdin().is_terminal() => Ok(String::new()),
         body => text_or_stdin(body),
     };
-    let (body, repo) = match body.and_then(|body| Ok((body, absolute_repo(&args.repo)?))) {
-        Ok(found) => found,
+    let body = match body {
+        Ok(body) => body,
         Err(error) => return fail(&error),
     };
-    let spec = serde_json::json!({
-        "title": args.title,
-        "body": body,
-        "repo": repo,
-        "base": args.base,
-        "plan": args.plan.clone().map(|planner| PlanStage {
-            planner,
-            review: args.plan_review.clone(),
-        }),
-        "implementer": args.implementer.0,
-        "stages": args.stages,
-        "merge": if args.auto_merge { MergeMode::Auto } else { MergeMode::Manual },
-        "planner_questions": args.planner_questions,
-        "implementer_questions": args.implementer_questions,
-        "reviewer_questions": args.reviewer_questions,
-    });
+    // A profile's repository, unless one is given; else the current directory.
+    let repo = match (&args.repo, &args.profile) {
+        (Some(repo), _) => Some(repo.as_str()),
+        (None, Some(name)) => {
+            let reply = request(
+                profile,
+                Method::GET,
+                &profile_path(name),
+                None,
+                Duration::from_secs(10),
+            )
+            .await;
+            match reply.map(|reply| serde_json::from_str::<serde_json::Value>(&reply)) {
+                Ok(Ok(found)) if found["repo"].is_string() => None,
+                Ok(_) => Some("."),
+                Err(error) => return fail(&error),
+            }
+        }
+        (None, None) => Some("."),
+    };
+    let repo = match repo.map(absolute_repo).transpose() {
+        Ok(repo) => repo.unwrap_or_default(),
+        Err(error) => return fail(&error),
+    };
+    let mut spec = match &args.profile {
+        Some(_) => serde_json::Map::new(),
+        None => args.settings.json(),
+    };
+    spec.insert("title".into(), args.title.clone().into());
+    spec.insert("body".into(), body.into());
+    spec.insert("repo".into(), repo.into());
+    spec.insert("base".into(), args.base.clone().into());
+    spec.insert("profile".into(), args.profile.clone().into());
     match request(
         profile,
         Method::POST,
         "/api/tasks",
-        Some(spec),
+        Some(serde_json::Value::Object(spec)),
         Duration::from_secs(30),
     )
     .await
@@ -517,6 +655,43 @@ mod tests {
         assert!(parse_implementer("planner").unwrap().0.is_none());
         let agent = parse_implementer("agy,model=m").unwrap().0.unwrap();
         assert_eq!(agent.model.as_deref(), Some("m"));
+    }
+
+    #[derive(clap::Parser)]
+    struct Cli {
+        #[command(subcommand)]
+        command: TaskCommand,
+    }
+
+    fn parse(args: &[&str]) -> Result<TaskCommand, clap::Error> {
+        use clap::Parser;
+        Cli::try_parse_from(std::iter::once("task").chain(args.iter().copied()))
+            .map(|cli| cli.command)
+    }
+
+    #[test]
+    fn profiles_replace_the_settings_flags() {
+        let Ok(TaskCommand::Create(args)) = parse(&["create", "t", "--profile", "p"]) else {
+            panic!("no create");
+        };
+        assert_eq!(args.profile.as_deref(), Some("p"));
+        assert!(parse(&["create", "t", "--profile", "p", "--base", "dev"]).is_ok());
+        for flag in ["--review=codex", "--auto-merge", "--implementer=codex"] {
+            assert!(
+                parse(&["create", "t", "--profile", "p", flag]).is_err(),
+                "{flag}"
+            );
+        }
+        let Ok(TaskCommand::Profile {
+            command: ProfileCommand::Save(args),
+        }) = parse(&["profile", "save", "p", "--review=self", "--auto-merge"])
+        else {
+            panic!("no save");
+        };
+        let settings = args.settings.json();
+        assert_eq!(settings["merge"], "auto");
+        assert_eq!(settings["stages"][0]["reviewer"], serde_json::Value::Null);
+        assert_eq!(settings["implementer"]["cli"], "claude");
     }
 
     #[test]

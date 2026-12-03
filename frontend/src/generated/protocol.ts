@@ -956,12 +956,18 @@ export type TaskSpec = { title: string,
 body: string,
 /**
  * A directory in a Git repository (absolute, or `~/…`), or a URL to clone.
+ * May be empty with a `profile` that names one.
  */
 repo: string,
 /**
  * The branch to start from and merge into; the remote's default when absent.
  */
 base: string | null,
+/**
+ * A saved task profile whose settings the task takes. A `repo` or `base`
+ * given here wins over the profile's; the other settings must be left out.
+ */
+profile: string | null,
 /**
  * Plans first when given.
  */
@@ -974,6 +980,25 @@ implementer: AgentSpec | null, stages: Array<ReviewStage>, merge: MergeMode, pla
  * Unlike the planner and implementer, reviewers decide unless told to ask.
  */
 reviewer_questions: Questions, };
+
+// prettier-ignore
+export type TaskProfile = {
+/**
+ * Saving under a profile's name replaces it.
+ */
+name: string,
+/**
+ * A repository for its tasks, as in a task; a task may name another.
+ */
+repo: string | null,
+/**
+ * A base branch for its tasks; a task may name another.
+ */
+base: string | null, plan: PlanStage | null,
+/**
+ * `None` has the planner implement its plan, in its session.
+ */
+implementer: AgentSpec | null, stages: Array<ReviewStage>, merge: MergeMode, planner_questions: Questions, implementer_questions: Questions, reviewer_questions: Questions, };
 
 // prettier-ignore
 export type Phase = "setup" | "running" | "ready" | "merged" | "done" | "canceled";
@@ -1199,7 +1224,7 @@ folder: string | null, } | { "type": "kill_agent", pane_id: string, agent_id: nu
 /**
  * The workspace of the window to open it in; all windows without one.
  */
-folder: string | null, } | { "type": "editor_view", pane_id: string, op: EditorViewOp, } | { "type": "shut_down_editor", editor: Editor, } | { "type": "run_command", command: string, session_id: string, } | { "type": "create_worktree", pane_id: string, branch: string, } | { "type": "remove_worktree", pane_id: string, } | { "type": "create_task", task: TaskSpec, } | { "type": "task_action", id: number, action: TaskAction, } | { "type": "update_config", update: ConfigUpdate, } | { "type": "save_config", update: ConfigUpdate, } | { "type": "reset_config" };
+folder: string | null, } | { "type": "editor_view", pane_id: string, op: EditorViewOp, } | { "type": "shut_down_editor", editor: Editor, } | { "type": "run_command", command: string, session_id: string, } | { "type": "create_worktree", pane_id: string, branch: string, } | { "type": "remove_worktree", pane_id: string, } | { "type": "create_task", task: TaskSpec, } | { "type": "task_action", id: number, action: TaskAction, } | { "type": "save_task_profile", profile: TaskProfile, } | { "type": "delete_task_profile", name: string, } | { "type": "update_config", update: ConfigUpdate, } | { "type": "save_config", update: ConfigUpdate, } | { "type": "reset_config" };
 
 // prettier-ignore
 export type ServerMessage = { "type": "agent_telemetry", panes: Array<AgentTelemetry>, removed_panes: Array<string>, replace: boolean, } | { "type": "command_result", request_id: string | null, error: string | null, } | { "type": "state", sessions: Array<SessionSummary>, all_sessions: Array<SessionSnapshot>, agent_panes: Array<string>, } | { "type": "config", config: ClientConfig, } | { "type": "toast", message: string, level: NotificationLevel,
@@ -1214,7 +1239,7 @@ os_client: number | null, } | { "type": "notification", level: NotificationLevel
 /**
  * The client that should show an OS notification; `None` lets every client decide.
  */
-os_client: number | null, } | { "type": "client", id: number, } | { "type": "open_file_browser", pane_id: string, path: string, mode: FileBrowserMode, focus_file: string | null, } | { "type": "focus_pane", pane_id: string, } | { "type": "editor_reveal", pane_id: string, path: string, line: number, } | { "type": "open_nvim", pane_id: string, } | { "type": "open_vscode", pane_id: string, path: string | null, line: number | null, explicit: boolean, } | { "type": "editor_shut_down", editor: Editor, id: string | null, replay: boolean, } | { "type": "tailscale", status: TailscaleStatus, } | { "type": "update", status: UpdateStatus | null, } | { "type": "connect", status: ConnectStatus, } | { "type": "widgets", widgets: Array<WidgetSummary>, } | { "type": "popups", popups: Array<PopupSummary>, } | { "type": "sandbox", health: SandboxHealth | null, } | { "type": "forge", statuses: Array<ForgeStatus>, } | { "type": "tasks", tasks: Array<Task>, };
+os_client: number | null, } | { "type": "client", id: number, } | { "type": "open_file_browser", pane_id: string, path: string, mode: FileBrowserMode, focus_file: string | null, } | { "type": "focus_pane", pane_id: string, } | { "type": "editor_reveal", pane_id: string, path: string, line: number, } | { "type": "open_nvim", pane_id: string, } | { "type": "open_vscode", pane_id: string, path: string | null, line: number | null, explicit: boolean, } | { "type": "editor_shut_down", editor: Editor, id: string | null, replay: boolean, } | { "type": "tailscale", status: TailscaleStatus, } | { "type": "update", status: UpdateStatus | null, } | { "type": "connect", status: ConnectStatus, } | { "type": "widgets", widgets: Array<WidgetSummary>, } | { "type": "popups", popups: Array<PopupSummary>, } | { "type": "sandbox", health: SandboxHealth | null, } | { "type": "forge", statuses: Array<ForgeStatus>, } | { "type": "tasks", tasks: Array<Task>, } | { "type": "task_profiles", profiles: Array<TaskProfile>, };
 
 // prettier-ignore
 export type FileBrowserMode = "files" | "git" | "process";

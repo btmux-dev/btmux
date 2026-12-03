@@ -53,8 +53,35 @@ the efforts the chosen model takes. A repository given as a URL is cloned
 into `clone-dir` (`~/src` by default), or reused if it is already there.
 Tasks are numbered 1, 2, 3, and so on.
 
-You can also create one from a shell or an agent; see
-[Automation](#automation).
+To start from saved settings, pick a [profile](#profiles). You can also
+create one from a shell or an agent; see [Automation](#automation).
+
+## Profiles
+
+A profile saves a task's settings under a name, so new tasks can start from
+them: the plan, implementer, review stages, questions, and merging, and
+optionally the repository and base branch. In the new task form, pick one
+under **Profile** to fill in its settings, then change anything you like; the
+profile stays as saved. **Save as profile** saves the form's settings, and
+saving under an existing name replaces that profile. The trash button beside
+**Profile** deletes the one picked. Tasks created from a profile keep their
+settings when it changes or is deleted.
+
+Scripts and agents use profiles by name:
+
+```sh
+btmux task profile save thorough --plan claude --review codex,fixer=implementer --review self
+btmux task create 'Fix the login timeout' --profile thorough
+btmux task profile list
+btmux task profile delete thorough
+```
+
+`profile save` takes the same flags as `create`, and `--repo` and `--base`
+only when given. `create --profile` takes the profile's settings, so it
+refuses the flags that set them; `--repo` and `--base` win over the
+profile's. Without either, the repository is the current directory. Over
+MCP and REST, `create_task` and `POST /api/tasks` take `profile` the same
+way. Profiles are kept in `task-profiles.json` beside the state file.
 
 ## Changing review stages
 
@@ -300,6 +327,10 @@ and `--reviewer-questions` are the form's other fields.
 | `btmux task wait`                        | `wait_for_task` | `GET /api/tasks/<id>/wait`    | Waits until the task is in one of some states |
 | `btmux task cancel`, `retry`, `merge`, … | `task_action`   | `POST /api/tasks/<id>/action` | Does what the task's buttons do               |
 | `btmux task add-review`, `remove-review` | `task_action`   | `POST /api/tasks/<id>/action` | Changes review stages that haven't started    |
+| `btmux task profile list`                | `list_task_profiles`  | `GET /api/task-profiles`        | Lists [profiles](#profiles)         |
+| `btmux task profile show`                | `list_task_profiles`  | `GET /api/task-profiles/<name>` | Returns one                         |
+| `btmux task profile save`                | `save_task_profile`   | `POST /api/task-profiles`       | Saves one, replacing its namesake   |
+| `btmux task profile delete`              | `delete_task_profile` | `DELETE /api/task-profiles/<name>` | Deletes one                      |
 
 A listed task has a `state`:
 

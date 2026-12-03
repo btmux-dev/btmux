@@ -3605,6 +3605,249 @@
         }
       }
     },
+    "/api/task-profiles": {
+      "get": {
+        "tags": [
+          "Tasks"
+        ],
+        "summary": "List task profiles",
+        "description": "Saved task settings that new tasks can start from, by name.",
+        "operationId": "list-task-profiles",
+        "responses": {
+          "200": {
+            "description": "Every task profile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TaskProfile"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong access token",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Tasks"
+        ],
+        "summary": "Save a task profile",
+        "description": "Saves a task's settings under a name, replacing a profile of the same name. A task created with `profile` takes them.",
+        "operationId": "save-a-task-profile",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskProfile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The profile as saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskProfile"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid profile; or a malformed JSON body",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong access token",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+          },
+          "413": {
+            "description": "A body over the size limit",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "No `Content-Type: application/json`",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A body that doesn't match its schema",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/task-profiles/{name}": {
+      "get": {
+        "tags": [
+          "Tasks"
+        ],
+        "summary": "Get a task profile",
+        "operationId": "get-a-task-profile",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The profile's name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The profile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskProfile"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A malformed ID",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong access token",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+          },
+          "404": {
+            "description": "No such profile",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Tasks"
+        ],
+        "summary": "Delete a task profile",
+        "description": "Tasks created with it keep their settings.",
+        "operationId": "delete-a-task-profile",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The profile's name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "400": {
+            "description": "A malformed ID",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong access token",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+          },
+          "404": {
+            "description": "No such profile",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/panes/{pane_id}/worktree": {
       "post": {
         "tags": [
@@ -8631,12 +8874,77 @@
           }
         }
       },
+      "TaskProfile": {
+        "type": "object",
+        "description": "A task's settings without its title and description, saved under a name.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Saving under a profile's name replaces it."
+          },
+          "repo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A repository for its tasks, as in a task; a task may name another."
+          },
+          "base": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A base branch for its tasks; a task may name another."
+          },
+          "plan": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PlanStage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "implementer": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentSpec",
+                "description": "`None` has the planner implement its plan, in its session."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReviewStage"
+            }
+          },
+          "merge": {
+            "$ref": "#/components/schemas/MergeMode"
+          },
+          "planner_questions": {
+            "$ref": "#/components/schemas/Questions"
+          },
+          "implementer_questions": {
+            "$ref": "#/components/schemas/Questions"
+          },
+          "reviewer_questions": {
+            "$ref": "#/components/schemas/Questions"
+          }
+        }
+      },
       "TaskSpec": {
         "type": "object",
         "description": "A task as submitted.",
         "required": [
-          "title",
-          "repo"
+          "title"
         ],
         "properties": {
           "title": {
@@ -8648,7 +8956,7 @@
           },
           "repo": {
             "type": "string",
-            "description": "A directory in a Git repository (absolute, or `~/…`), or a URL to clone."
+            "description": "A directory in a Git repository (absolute, or `~/…`), or a URL to clone.\nMay be empty with a `profile` that names one."
           },
           "base": {
             "type": [
@@ -8656,6 +8964,13 @@
               "null"
             ],
             "description": "The branch to start from and merge into; the remote's default when absent."
+          },
+          "profile": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A saved task profile whose settings the task takes. A `repo` or `base`\ngiven here wins over the profile's; the other settings must be left out."
           },
           "plan": {
             "oneOf": [

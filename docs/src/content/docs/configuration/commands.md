@@ -677,6 +677,7 @@ Usage: btmux task <COMMAND>
 Commands:
   create             Create a task and print its number. Refused in the panes of an unfinished task
   list               Print every task as JSON, without descriptions and reports
+  profile            Manage task profiles: saved settings that `create --profile` takes
   show               Print a task as JSON, with its description, steps, and reports
   wait               Wait until a task needs the user, is ready, or is finished (or a `--state`), then print it as JSON. Exits 2 on timeout
   cancel             Stop a task's agents, keeping its worktree, branch, and pull request
@@ -686,7 +687,7 @@ Commands:
   nudge              Remind the current step's agent to report
   fix-checks         Have the implementer fix the pull request's failed checks
   resolve-conflicts  Have the implementer resolve the pull request's conflicts with its base
-  merge              Ask GitHub to merge the pull request
+  merge              Ask the forge to merge the pull request
   add-review         Add review stages after the others. A task ready to merge goes back to review
   remove-review      Remove a review stage that hasn't started
   clean-up           Remove the worktree, discarding changes in it, and its window
@@ -711,12 +712,13 @@ Arguments:
 
 Options:
       --repo <REPO>
-          A directory in a Git repository, or a URL to clone
-
-          [default: .]
+          A directory in a Git repository, or a URL to clone. By default the profile's, else the current directory
 
       --base <BASE>
-          The branch to start from and merge into; by default the remote's default branch
+          The branch to start from and merge into; by default the profile's, else the remote's default branch
+
+      --profile <PROFILE>
+          Take the agents, stages, questions, and merging from a saved task profile (see `btmux task profile`)
 
       --plan <AGENT>
           Plan first: AGENT[,model=MODEL][,effort=EFFORT], where AGENT is claude, codex, or agy
@@ -772,6 +774,117 @@ Print every task as JSON, without descriptions and reports
 
 ```text
 Usage: btmux task list
+```
+
+#### `btmux task profile`
+
+Manage task profiles: saved settings that `create --profile` takes
+
+```text
+Usage: btmux task profile <COMMAND>
+
+Commands:
+  list    Print every task profile as JSON
+  show    Print a task profile as JSON
+  save    Save a task's settings under a name, replacing a profile of that name
+  delete  Delete a task profile
+  help    Print this message or the help of the given subcommand(s)
+```
+
+##### `btmux task profile list`
+
+Print every task profile as JSON
+
+```text
+Usage: btmux task profile list
+```
+
+##### `btmux task profile show`
+
+Print a task profile as JSON
+
+```text
+Usage: btmux task profile show <NAME>
+
+Arguments:
+  <NAME>
+```
+
+##### `btmux task profile save`
+
+Save a task's settings under a name, replacing a profile of that name
+
+```text
+Usage: btmux task profile save [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+
+
+Options:
+      --repo <REPO>
+          A directory in a Git repository, or a URL to clone, for its tasks
+
+      --base <BASE>
+          The branch its tasks start from and merge into
+
+      --plan <AGENT>
+          Plan first: AGENT[,model=MODEL][,effort=EFFORT], where AGENT is claude, codex, or agy
+
+      --plan-review <AGENT>
+          A review of the plan: AGENT[,model=MODEL][,effort=EFFORT][,reviser=REVISER], where REVISER is reviewer (default) or planner
+
+      --implementer <AGENT>
+          AGENT[,model=MODEL][,effort=EFFORT], where AGENT is claude, codex, or agy; or `planner`, for the planner to implement its plan
+
+          [default: claude]
+
+      --review <AGENT>
+          A review stage: AGENT[,model=MODEL][,effort=EFFORT][,fixer=FIXER], where FIXER is reviewer (default) or implementer; or `self`, for the implementer to review its own work. Repeatable
+
+      --auto-merge
+          Merge once checks pass, rather than when the user says so
+
+      --planner-questions <PLANNER_QUESTIONS>
+          Whether the planner asks the user questions or decides itself
+
+          Possible values:
+          - ask:    Ask the user
+          - decide: Decide and say so in the report; a reviewer whose findings the implementer fixes passes them on as findings
+
+          [default: ask]
+
+      --implementer-questions <IMPLEMENTER_QUESTIONS>
+          Whether the implementer asks the user questions or decides itself
+
+          Possible values:
+          - ask:    Ask the user
+          - decide: Decide and say so in the report; a reviewer whose findings the implementer fixes passes them on as findings
+
+          [default: ask]
+
+      --reviewer-questions <REVIEWER_QUESTIONS>
+          Whether reviewers ask the user questions or decide themselves
+
+          Possible values:
+          - ask:    Ask the user
+          - decide: Decide and say so in the report; a reviewer whose findings the implementer fixes passes them on as findings
+
+          [default: decide]
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+##### `btmux task profile delete`
+
+Delete a task profile
+
+```text
+Usage: btmux task profile delete <NAME>
+
+Arguments:
+  <NAME>
 ```
 
 #### `btmux task show`
@@ -897,7 +1010,7 @@ Arguments:
 
 #### `btmux task merge`
 
-Ask GitHub to merge the pull request
+Ask the forge to merge the pull request
 
 ```text
 Usage: btmux task merge <ID>

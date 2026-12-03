@@ -212,6 +212,13 @@ findings back to the planner), and `--implementer planner` has the planner
 implement its plan in its own session. Use `--auto-merge` only if the user
 asked for it.
 
+Profiles are saved task settings. When the user names one, or `btmux task
+profile list` has one that fits, create with `--profile NAME` instead of the
+flags that set agents, stages, questions, and merging (they're refused with
+it); `--repo` and `--base` still override the profile's. Save or delete
+profiles (`btmux task profile save NAME [flags]`, `delete NAME`) only when
+the user asks.
+
 ```sh
 btmux task list                     # every task, as JSON
 btmux task show "$id"               # one, with its steps and their reports

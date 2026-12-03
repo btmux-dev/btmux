@@ -211,6 +211,8 @@ export function useControlSocket() {
           useStore.getState().setForges(msg.statuses);
         } else if (msg.type === 'tasks') {
           useStore.getState().setTasks(msg.tasks);
+        } else if (msg.type === 'task_profiles') {
+          useStore.getState().setTaskProfiles(msg.profiles);
         }
       };
 

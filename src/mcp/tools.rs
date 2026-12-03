@@ -96,6 +96,12 @@ struct TaskRefParams {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct TaskProfileRefParams {
+    /// The profile's name.
+    name: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct WaitForTaskParams {
     /// The task's number.
     task_id: TaskId,
@@ -665,7 +671,7 @@ impl BtmuxMcpServer {
     }
 
     #[tool(
-        description = "Queue a task for agents to carry out: an optional planner plans it, an implementer agent works on it in a new worktree and window, review stages check it in order, and it ends in a pull request. Returns the task, whose id the other task tools take. Follow it with wait_for_task. Refused from the panes of an unfinished task: a task's agents can't create tasks."
+        description = "Queue a task for agents to carry out: an optional planner plans it, an implementer agent works on it in a new worktree and window, review stages check it in order, and it ends in a pull request. With `profile`, the task takes a saved profile's settings (see list_task_profiles): give only title, body, and optionally repo and base, which win over the profile's. Returns the task, whose id the other task tools take. Follow it with wait_for_task. Refused from the panes of an unfinished task: a task's agents can't create tasks."
     )]
     async fn create_task(
         &self,
@@ -680,6 +686,37 @@ impl BtmuxMcpServer {
         match control::create(&self.state, caller, spec).await {
             Ok(task) => ok_json(task),
             Err(error) => tool_error(error.message()),
+        }
+    }
+
+    #[tool(
+        description = "List task profiles: saved task settings (repository, base branch, planner, implementer, review stages, questions, merging) that create_task's `profile` takes by name."
+    )]
+    async fn list_task_profiles(&self) -> Result<CallToolResult, ErrorData> {
+        ok_json(self.state.read().await.tasks.profiles.list())
+    }
+
+    #[tool(
+        description = "Save a task profile, replacing one of the same name. Fields are as in create_task, without title and body; repo and base are optional. Save or replace profiles only when the user asked for it."
+    )]
+    async fn save_task_profile(
+        &self,
+        Parameters(profile): Parameters<tasks::profiles::TaskProfile>,
+    ) -> Result<CallToolResult, ErrorData> {
+        match self.state.read().await.tasks.profiles.save(&profile) {
+            Ok(profile) => ok_json(profile),
+            Err(error) => tool_error(error),
+        }
+    }
+
+    #[tool(description = "Delete a task profile. Delete only when the user asked for it.")]
+    async fn delete_task_profile(
+        &self,
+        Parameters(TaskProfileRefParams { name }): Parameters<TaskProfileRefParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        match self.state.read().await.tasks.profiles.delete(&name) {
+            true => ok_text("ok"),
+            false => tool_error(format!("no task profile named {:?}", name.trim())),
         }
     }
 

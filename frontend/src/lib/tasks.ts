@@ -8,6 +8,7 @@ import type {
   Step,
   StepKind,
   Task,
+  TaskProfile,
   TaskSpec,
 } from '../generated/protocol';
 
@@ -397,6 +398,7 @@ export function emptySpec(): TaskSpec {
     body: '',
     repo: '',
     base: null,
+    profile: null,
     plan: null,
     implementer: defaultAgent(),
     stages: [{ reviewer: defaultAgent('codex'), fixer: 'reviewer' }],
@@ -404,5 +406,37 @@ export function emptySpec(): TaskSpec {
     planner_questions: 'ask',
     implementer_questions: 'ask',
     reviewer_questions: 'decide',
+  };
+}
+
+/** `spec` with a profile's settings, and its repository and base if it has them. */
+export function applyProfile(spec: TaskSpec, profile: TaskProfile): TaskSpec {
+  return {
+    ...spec,
+    repo: profile.repo ?? spec.repo,
+    base: profile.base ?? spec.base,
+    plan: profile.plan,
+    implementer: profile.implementer,
+    stages: profile.stages,
+    merge: profile.merge,
+    planner_questions: profile.planner_questions,
+    implementer_questions: profile.implementer_questions,
+    reviewer_questions: profile.reviewer_questions,
+  };
+}
+
+/** A profile of `spec`'s settings, with its repository and base if `withRepo`. */
+export function profileOf(name: string, spec: TaskSpec, withRepo: boolean): TaskProfile {
+  return {
+    name: name.trim(),
+    repo: withRepo && spec.repo.trim() ? spec.repo.trim() : null,
+    base: withRepo && spec.base?.trim() ? spec.base.trim() : null,
+    plan: spec.plan,
+    implementer: spec.implementer,
+    stages: spec.stages,
+    merge: spec.merge,
+    planner_questions: spec.planner_questions,
+    implementer_questions: spec.implementer_questions,
+    reviewer_questions: spec.reviewer_questions,
   };
 }
