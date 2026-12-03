@@ -268,6 +268,8 @@ fn task_pr(mr: &Value) -> Option<TaskPr> {
             CheckState::Failure => ChecksStatus::Failure,
             CheckState::Pending => ChecksStatus::Pending,
         });
+    let (checks_done, checks_total) =
+        parse_pipeline(pipeline).map_or((0, 0), |c| (c.total.saturating_sub(c.pending), c.total));
     let site = origin(&url).to_owned();
     let failed = failed_jobs(pipeline)
         .into_iter()
@@ -291,6 +293,8 @@ fn task_pr(mr: &Value) -> Option<TaskPr> {
         auto_merge: mr["autoMergeEnabled"] == true,
         conflicts: mr["conflicts"] == true || mr["detailedMergeStatus"] == "CONFLICT",
         base: mr["targetBranch"].as_str().map(str::to_owned),
+        checks_done,
+        checks_total,
     })
 }
 
@@ -701,10 +705,13 @@ mod tests {
         assert_eq!(pr.head.as_deref(), Some("abc"));
         assert_eq!(pr.base.as_deref(), Some("main"));
         assert!(!pr.conflicts);
+        assert_eq!((pr.checks_done, pr.checks_total), (3, 5), "2 pending");
         value["headPipeline"] = pipeline("SUCCESS", "synthetic-merge-commit");
         assert_eq!(task_pr(&value).unwrap().checks, Some(ChecksStatus::Success));
         value["headPipeline"] = Value::Null;
-        assert_eq!(task_pr(&value).unwrap().checks, None);
+        let pr = task_pr(&value).unwrap();
+        assert_eq!(pr.checks, None);
+        assert_eq!((pr.checks_done, pr.checks_total), (0, 0));
         value["detailedMergeStatus"] = json!("CONFLICT");
         assert!(task_pr(&value).unwrap().conflicts);
         assert!(mergeable_known(&value));

@@ -316,6 +316,9 @@ fn task_pr(pr: &Value, checks: Option<Checks>, failed: Vec<FailedCheck>) -> Opti
         PrState::Draft => PrStatus::Draft,
         PrState::Open => PrStatus::Open,
     };
+    let (checks_done, checks_total) = checks
+        .as_ref()
+        .map_or((0, 0), |c| (c.total.saturating_sub(c.pending), c.total));
     Some(Viewed {
         pr: TaskPr {
             forge: Forge::Gitea,
@@ -339,6 +342,8 @@ fn task_pr(pr: &Value, checks: Option<Checks>, failed: Vec<FailedCheck>) -> Opti
                 .pointer("/base/ref")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
+            checks_done,
+            checks_total,
         },
         mergeable_known: status != PrStatus::Open || pr["mergeable"] == true,
     })
@@ -531,6 +536,14 @@ mod tests {
         let checks = checks.unwrap();
         assert_eq!(checks.state, CheckState::Pending, "the rest may fail too");
         assert_eq!((checks.total, checks.failed, checks.pending), (2, 1, 1));
+        let viewed = task_pr(
+            &pull(7, "open", false, Some("o/r")),
+            Some(checks),
+            Vec::new(),
+        );
+        let pr = viewed.unwrap().pr;
+        assert_eq!(pr.checks, Some(ChecksStatus::Pending));
+        assert_eq!((pr.checks_done, pr.checks_total), (1, 2));
         assert_eq!(
             parse_status(&[json!({"total_count": 0, "statuses": []})], "").0,
             None

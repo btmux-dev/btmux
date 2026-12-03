@@ -474,6 +474,12 @@ try {
   }
   await detail.getByText('1. hello.txt:1 greets nobody; say hello to the world.').waitFor();
   await detail.getByText('Decided and noted it.').waitFor();
+  // Without a pull request, it waits for the user, with nothing after its steps.
+  await page.locator('[data-task-group="cleanup"] [data-task-row="1"]').waitFor();
+  assert.equal(await detail.locator('[data-task-step="checks"], [data-task-step="merge"]').count(), 0);
+  // Each step names the model its agent reported, which may differ from the one asked for.
+  await detail.locator('[data-task-step="implement"]').getByText(/^Claude Code · fake-opus-1 · max effort · /).waitFor();
+  await detail.locator('[data-task-step="review"]').first().getByText(/^Codex · fake-gpt-mini · /).waitFor();
   assert.equal((await tasks(page))[0].attention, null);
   assert.deepEqual(
     (await tasks(page))[0].steps.map((step) => step.reminded),

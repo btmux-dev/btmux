@@ -11,6 +11,18 @@ or you do. The **Tasks** tab
 in the agent view (`<prefix> + a`, then Tab) shows where each task stands,
 and puts the ones waiting for you at the top.
 
+The list groups tasks by what they wait for:
+
+| Group             | Tasks                                                                            |
+| ----------------- | -------------------------------------------------------------------------------- |
+| Needs you         | Waiting for [your answer or decision](#when-a-task-needs-you)                    |
+| Running           | Setting up or working on a step                                                  |
+| Running checks    | Waiting for the pull request's checks                                            |
+| Merging           | Ready to merge automatically, awaiting the forge, or cleaning up after the merge |
+| Ready to merge    | Checks passed or none ran, and the pull request waits for you to merge it         |
+| Ready to clean up | Done without a pull request and waiting for you to clean up                       |
+| Finished          | Merged and cleaned up, or canceled                                               |
+
 btmux runs tasks itself, so they keep going while no browser is open, and
 after `btmux upgrade`, which keeps agents running. A restart stops them: each
 step that was underway starts again with a new agent, told to check the
@@ -88,27 +100,30 @@ You can also create one from a shell or an agent; see
    agent left uncommitted and pushes after every step. The implementer names
    the branch; if an agent switches to another, or renames it once the pull
    request is open, btmux commits and pushes nothing and asks you.
-5. **Ready.** After the last stage, the pull request is marked ready for
-   review. Automatic merging waits for checks to pass on the commit btmux
-   pushed, and a minute more in case others start (with no checks at all, 5
-   minutes after the push); otherwise choose **Merge**. Either asks the forge
-   to merge that commit, and the task shows **Merging** until it has: a
-   branch with a merge queue only queues it, and GitLab merges once a running
-   pipeline passes. If the queue drops it, the task asks you. A pull request
-   merged on the forge counts too.
-6. **Fix checks**, if any fail once all have finished. The implementer is
+5. **Checks.** After the last stage, the pull request is marked ready for
+   review, and btmux waits for its checks to pass on the commit it pushed,
+   and a minute more in case others start (with no checks at all, 5 minutes
+   after the push). The task's steps show how many have finished and which
+   failed.
+6. **Merge.** Automatic merging starts once checks pass; otherwise the task
+   is ready for you to choose **Merge**. Either asks the forge to merge that
+   commit, and the task shows **Merging** until it has: a branch with a merge
+   queue only queues it, and GitLab merges once a running pipeline passes. If
+   the queue drops it, the task asks you. A pull request merged on the forge
+   counts too.
+7. **Fix checks**, if any fail once all have finished. The implementer is
    told which checks failed, reads their logs with the forge's CLI, fixes and commits,
    and btmux pushes, so the checks run again. This repeats up to `fix-checks` times (3 by
    default). A failure the change didn't cause, such as a flaky test, gets
    no fix: the implementer says so, and the task waits for you.
-7. **Resolve conflicts**, if the pull request conflicts with its base, such
+8. **Resolve conflicts**, if the pull request conflicts with its base, such
    as after the base moved on. This comes before checks, which may not run
    on a conflicting pull request, and also when the forge refuses a merge for
    it. The implementer merges the base into its branch, resolves the
    conflicts, and commits; btmux pushes. Rebasing would need a force push,
    so it doesn't. After 3 rounds in a row, or one that changed nothing, the
    task waits for you.
-8. **Clean up.** After the merge, btmux removes the worktree, its window, and
+9. **Clean up.** After the merge, btmux removes the worktree, its window, and
    the branch, local and remote. It also closes the session if the task
    created it and nothing else runs there. If you changed files in the
    worktree, it waits for you: **Retry** once they're committed or gone, or
@@ -118,7 +133,7 @@ You can also create one from a shell or an agent; see
 Pull requests need an `origin` on GitHub, GitLab, or Gitea and the forge's
 CLI, logged in (see [Pull request status](../features/files-and-git.md#pull-request-status)):
 `gh`, `glab` (which opens merge requests), or `gt`. Without one, a task stops
-at **Ready** with its work on the branch, and **Clean up** removes the
+after its last step with its work on the branch, and **Clean up** removes the
 worktree and window but keeps the branch. btmux names the repository from
 `origin`'s URL in every command, so a CLI's default repository and variables
 like `GH_REPO` don't change which pull request a task acts on.
@@ -153,6 +168,26 @@ Each agent ends its step by running `btmux task report`, which is how btmux
 knows the step is done; agents are told how in their prompt. Only a step's
 first report counts, and none once you mark the step done.
 
+## Steps
+
+A task's details list its steps, grouped by stage, in the stage's color, with
+those still to come dimmed. Each step shows its agent, effort, and the models
+named by its requests in [telemetry](usage.md), the most used first. Without that information,
+it shows the requested model or says **model unknown**.
+
+Once the task has a pull request, the **Pull request** stage ends with
+**Checks** and **Merge**. Each round of checks follows the step whose commit
+it checks, so a task whose checks failed shows that round, with links to the
+failed checks, then **Fix checks**, then the next round. A round that ended
+because the pull request conflicts with its base shows as stopped, before
+**Resolve conflicts**. **Merge** says whether you merge or btmux does, and
+when the forge is merging it.
+
+While agents work, checks run, or a merge is underway, the current step's
+ring ripples and the task's status shimmers, in its details and in the list;
+a task waiting for you stays still. Turning `animations` off, or the system's
+reduced motion setting, stops this.
+
 ## When a task needs you
 
 A task that waits for you moves to **Needs you** and sends a notification,
@@ -168,11 +203,6 @@ and the Tasks tab shows how many tasks are waiting. That happens when:
 | Conflicts             | The pull request still conflicts with its base after resolutions  |
 | Pull request closed   | The pull request was closed without merging                       |
 | Error                 | Setup, a push, or the forge's CLI failed; the message says what   |
-
-Steps are grouped by stage, in the stage's color. While agents work, the
-current step's ring ripples and the task's status shimmers, in its details
-and in the list; a task waiting for you stays still. Turning `animations` off,
-or the system's reduced motion setting, stops this.
 
 Beside a task's details is a live preview of the pane it most wants you to
 see: the current step's agent, or the one waiting for you. Click it, or
@@ -249,8 +279,8 @@ A listed task has a `state`:
 | State       | The task                                                                          |
 | ----------- | --------------------------------------------------------------------------------- |
 | `running`   | Is setting up, being worked on, or merging                                        |
-| `attention` | Waits for you; its `attention` says [why](#when-a-task-needs-you) and the pane    |
-| `ready`     | Has finished its steps and waits for a merge, or a cleanup without a pull request |
+| `attention` | Waits for you. Its `attention` says [why](#when-a-task-needs-you) and names the pane |
+| `ready`     | Agent steps are done and the task waits for a manual merge or cleanup             |
 | `finished`  | Is merged and cleaned up, or canceled                                             |
 
 Waiting ends on `attention`, `ready`, or `finished` unless you name others
