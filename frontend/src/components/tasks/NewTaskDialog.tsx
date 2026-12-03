@@ -46,7 +46,7 @@ const DEFAULT_MODEL = '';
 // Longer menus get a search field.
 const SEARCH_FROM = 9;
 
-export async function fetchModels(cli: AgentCli): Promise<AgentModels> {
+async function fetchModels(cli: AgentCli): Promise<AgentModels> {
   try {
     const response = await fetch(`/api/agent-models/${cli}`, { cache: 'no-store' });
     if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
