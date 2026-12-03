@@ -696,7 +696,10 @@ function rowView(task: Task, row: TaskRow, progress: RowProgress) {
       const { step } = row;
       const real = 'agent' in step ? step : undefined;
       const agent = stepAgent(task, step);
-      const state = !real ? 'planned' : real.launched ? null : real.ended_at != null ? 'not started' : 'starting';
+      let state: string | null = null;
+      if (!real) state = 'planned';
+      else if (task.phase === 'canceled' && real.ended_at === null) state = 'canceled';
+      else if (!real.launched) state = real.ended_at == null ? 'starting' : 'not started';
       const label = stepLabel(step);
       return {
         label,

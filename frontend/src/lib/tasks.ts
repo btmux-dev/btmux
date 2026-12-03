@@ -329,7 +329,7 @@ export function rowSpan(task: Task, row: TaskRow): RowSpan | null {
   switch (row.type) {
     case 'step':
       return 'launched' in row.step && row.step.launched
-        ? { start: row.step.started_at, end: row.step.ended_at }
+        ? { start: row.step.started_at, end: row.step.ended_at ?? task.finished_at }
         : null;
     case 'checks':
       return row.round && { start: row.round.started_at, end: row.round.ended_at };

@@ -352,6 +352,11 @@ test('rows take the time from launch, checks, or a merge request until they end'
   const launched = { ...step('implement'), started_at: 10, ended_at: 25 };
   const starting = { ...step('implement', false), launched: false };
   expect(spans(task(1, { stages: [], steps: [launched] }))).toEqual([{ start: 10, end: 25 }]);
+  const active = { ...launched, ended_at: null };
+  expect(spans(task(1, { stages: [], steps: [active] }))).toEqual([{ start: 10, end: null }]);
+  expect(spans(task(1, { phase: 'canceled', stages: [], steps: [active], finished_at: 27 }))).toEqual([
+    { start: 10, end: 27 },
+  ]);
   expect(spans(task(1, { stages: [], steps: [starting] }))).toEqual([null]);
   // Planned steps and checks have none; a requested merge counts while it waits.
   const checks = { ...round(1, 'running'), started_at: 30, ended_at: null };
