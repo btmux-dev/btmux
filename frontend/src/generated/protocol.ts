@@ -1013,7 +1013,19 @@ restarted: boolean,
 /**
  * btmux reminded the agent to decide and report.
  */
-reminded: boolean, };
+reminded: boolean,
+/**
+ * The models observed in the agent's request telemetry for this step,
+ * the most used first.
+ */
+models: Array<string>,
+/**
+ * The time range for attributing requests in a reused pane.
+ */
+model_window: ModelWindow | null, };
+
+// prettier-ignore
+export type ModelWindow = { since: number, until: number | null, };
 
 // prettier-ignore
 export type AttentionReason = "question" | "agent_error" | "blocked" | "agent_exited" | "pane_closed" | "error" | "checks_failed" | "conflicts" | "github_unreachable" | "pr_closed";
@@ -1055,7 +1067,29 @@ conflicts: boolean,
 /**
  * Its base branch now, which may have been changed since the task began.
  */
-base: string | null, };
+base: string | null,
+/**
+ * Checks that ended, of `checks_total`.
+ */
+checks_done: number, checks_total: number, };
+
+// prettier-ignore
+export type ChecksState = "waiting" | "running" | "passed" | "failed" | "stopped";
+
+// prettier-ignore
+export type ChecksRound = {
+/**
+ * Steps taken before it, which places it among them.
+ */
+after: number,
+/**
+ * The commit checked.
+ */
+head: string | null, started_at: number, ended_at: number | null, state: ChecksState,
+/**
+ * Checks that ended, of `total`.
+ */
+done: number, total: number, failed: Array<FailedCheck>, };
 
 // prettier-ignore
 export type Task = { id: number, title: string, body: string,
@@ -1108,7 +1142,11 @@ merge_armed: boolean, attention: Attention | null,
 /**
  * The worktree and window were removed.
  */
-cleaned_up: boolean, };
+cleaned_up: boolean,
+/**
+ * The pull request's checks each time the task was ready, oldest first.
+ */
+check_rounds: Array<ChecksRound>, };
 
 // prettier-ignore
 export type TaskAction = { "type": "cancel" } | { "type": "retry" } | { "type": "restart_step" } | { "type": "mark_done", summary: string | null, } | { "type": "nudge" } | { "type": "fix_checks" } | { "type": "resolve_conflicts" } | { "type": "merge" } | { "type": "clean_up", keep_branch: boolean, } | { "type": "delete" };

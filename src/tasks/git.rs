@@ -305,6 +305,7 @@ fn parse_pr(value: &serde_json::Value) -> Option<TaskPr> {
     };
     let rollup = &value["statusCheckRollup"];
     let checks = checks(rollup);
+    let (checks_done, checks_total) = progress(rollup);
     Some(TaskPr {
         number,
         url,
@@ -316,7 +317,22 @@ fn parse_pr(value: &serde_json::Value) -> Option<TaskPr> {
         // `UNKNOWN` while GitHub works it out.
         conflicts: value["mergeable"].as_str() == Some("CONFLICTING"),
         base: value["baseRefName"].as_str().map(str::to_owned),
+        checks_done,
+        checks_total,
     })
+}
+
+/// How many current checks ended, of how many.
+fn progress(rollup: &serde_json::Value) -> (u32, u32) {
+    let items = current_checks(rollup);
+    let done = items
+        .iter()
+        .filter(|item| {
+            let state = check_state(item);
+            is_failure(state) || matches!(state, "SUCCESS" | "NEUTRAL" | "SKIPPED")
+        })
+        .count();
+    (done as u32, items.len() as u32)
 }
 
 /// A check run's conclusion, or a status context's state.
@@ -634,6 +650,26 @@ mod tests {
         ] {
             assert_eq!(checks(&rollup), Some(ChecksStatus::Failure));
         }
+    }
+
+    #[test]
+    fn counts_checks_that_ended() {
+        assert_eq!(progress(&json!([])), (0, 0));
+        let rollup = json!([
+            {"status": "COMPLETED", "conclusion": "SUCCESS"},
+            {"status": "IN_PROGRESS", "conclusion": ""},
+            {"state": "PENDING"},
+            {"state": "FAILURE"},
+            {"status": "COMPLETED", "conclusion": "SKIPPED"},
+        ]);
+        assert_eq!(progress(&rollup), (3, 5));
+        // A superseded run doesn't count.
+        let run = |conclusion: &str, at: &str| json!({"name": "test", "conclusion": conclusion, "startedAt": at});
+        let rollup = json!([
+            run("", "2026-01-01T00:01:00Z"),
+            run("CANCELLED", "2026-01-01T00:00:00Z")
+        ]);
+        assert_eq!(progress(&rollup), (0, 1));
     }
 
     #[test]

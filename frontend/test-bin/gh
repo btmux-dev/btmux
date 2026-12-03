@@ -8,7 +8,8 @@ if [ "${1:-}" = --version ]; then
   exit 0
 fi
 # With $BTMUX_FAKE_GH/pr, `pr` commands serve one pull request from files
-# there. Its checks fail until the pushed commit has a ci-fixed.txt. With
+# there. Of its two checks, lint passes, and test fails until the pushed
+# commit has a ci-fixed.txt; with pr/pending, test is still running. With
 # pr/queue, a merge only queues it (pr/queued), as a merge queue does.
 # `api graphql` says whether it's queued. With pr/conflict, it conflicts with
 # its base until the pushed commit contains the base's tip; with pr/unknown
@@ -53,7 +54,10 @@ if [ -n "$state" ] && [ -d "$state/pr" ] && [ "${1:-}" = pr ]; then
       ;;
     esac
     head=$(git ls-remote origin "refs/heads/$branch" | cut -f1)
-    if [ -n "$head" ] && git cat-file -e "$head:ci-fixed.txt" 2>/dev/null; then
+    status=COMPLETED
+    if [ -e "$pr/pending" ]; then
+      status=IN_PROGRESS conclusion=''
+    elif [ -n "$head" ] && git cat-file -e "$head:ci-fixed.txt" 2>/dev/null; then
       conclusion=SUCCESS
     else
       conclusion=FAILURE
@@ -63,8 +67,8 @@ if [ -n "$state" ] && [ -d "$state/pr" ] && [ "${1:-}" = pr ]; then
       rm "$pr/computing"
       mergeable=UNKNOWN
     fi
-    printf '{"number":7,"url":"https://github.com/test/repo/pull/7","state":"%s","isDraft":%s,"headRefOid":"%s","baseRefName":"%s","mergeable":"%s","statusCheckRollup":[{"name":"test","workflowName":"CI","status":"COMPLETED","conclusion":"%s","detailsUrl":"https://github.com/test/repo/actions/runs/1"}]}\n' \
-      "$(cat "$pr/state")" "$(cat "$pr/draft")" "$head" "$(cat "$pr/base")" "$mergeable" "$conclusion"
+    printf '{"number":7,"url":"https://github.com/test/repo/pull/7","state":"%s","isDraft":%s,"headRefOid":"%s","baseRefName":"%s","mergeable":"%s","statusCheckRollup":[{"name":"test","workflowName":"CI","status":"%s","conclusion":"%s","detailsUrl":"https://github.com/test/repo/actions/runs/1"},{"name":"lint","workflowName":"CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://github.com/test/repo/actions/runs/2"}]}\n' \
+      "$(cat "$pr/state")" "$(cat "$pr/draft")" "$head" "$(cat "$pr/base")" "$mergeable" "$status" "$conclusion"
     ;;
   ready) echo false >"$pr/draft" ;;
   merge)
