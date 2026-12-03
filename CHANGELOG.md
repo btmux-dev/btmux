@@ -8,6 +8,12 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Fixed
+
+- The Nix flake's `source` package builds with recent nixpkgs, which made it
+  look for system zstd and AWS-LC libraries.
+  ([#246](https://github.com/btmux-dev/btmux/pull/246))
+
 ## [0.0.233] - 2026-12-03
 
 ### Added
