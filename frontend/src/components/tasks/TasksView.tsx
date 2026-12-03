@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type Ref } from 'react';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Button } from '@astryxdesign/core/Button';
@@ -56,7 +56,18 @@ interface Props {
   request: (msg: ClientMessage) => Promise<string | null>;
   /** Shows the pane and closes agent view. */
   onGoToPane: (paneId: string) => void;
+  /** Agent view passes its keys on through this. */
+  keys?: Ref<TasksKeys>;
 }
+
+export interface TasksKeys {
+  /** Handles the key if it's the list's: j/k and the up and down arrows. */
+  keyDown: (e: KeyboardEvent<HTMLElement>) => boolean;
+}
+
+// Controls that take these keys themselves.
+const OWN_KEYS =
+  'input, textarea, select, [contenteditable="true"], [role="combobox"], [role="listbox"], [role="menu"]';
 
 const GROUP_DOT: Record<TaskGroup, 'warning' | 'accent' | 'success' | 'neutral'> = {
   attention: 'warning',
@@ -101,7 +112,7 @@ function useNow(intervalMs: number) {
 }
 
 /** Tasks in agent view: what each is doing, what it waits on, and its steps. */
-export function TasksView({ request, onGoToPane }: Props) {
+export function TasksView({ request, onGoToPane, keys }: Props) {
   const tasks = useStore((s) => s.tasks);
   const allSessions = useStore((s) => s.allSessions);
   const now = useNow(15_000);
@@ -117,6 +128,39 @@ export function TasksView({ request, onGoToPane }: Props) {
   const selected = ordered.find((task) => task.id === selectedId) ?? (narrow ? undefined : ordered[0]);
   const showList = !narrow || (!selected && ordered.length > 0);
   const showDetail = !narrow || !!selected || ordered.length === 0;
+
+  useImperativeHandle(
+    keys,
+    () => ({
+      keyDown(e) {
+        if (e.metaKey || e.ctrlKey || e.altKey) return false;
+        const down = e.key === 'ArrowDown' || e.key === 'j';
+        const up = e.key === 'ArrowUp' || e.key === 'k';
+        if (!down && !up) return false;
+        const target = e.target as Element;
+        // Dialogs over the tab and fields keep their keys.
+        if (target !== e.currentTarget && !target.closest('[data-task-view]')) return false;
+        if (target.closest(OWN_KEYS)) return false;
+        e.preventDefault();
+        const index = selected ? ordered.indexOf(selected) : -1;
+        const next = index < 0 ? ordered[down ? 0 : ordered.length - 1] : ordered[index + (down ? 1 : -1)];
+        if (!next) return true;
+        setSelectedId(next.id);
+        const dialog = e.currentTarget;
+        requestAnimationFrame(() => {
+          const row = document.querySelector<HTMLElement>(`[data-task-row="${next.id}"]`);
+          row?.scrollIntoView({ block: 'nearest' });
+          // Focus follows into the list, as Down once entered the panel, and Tab goes on from there.
+          // The detail's controls are replaced, and narrow screens hide the list: keep keys on the dialog.
+          const button = row?.querySelector<HTMLElement>('button, a[href]');
+          if (button) button.focus();
+          else if (!dialog.contains(document.activeElement)) dialog.focus();
+        });
+        return true;
+      },
+    }),
+    [ordered, selected],
+  );
 
   const paneExists = (paneId: string | null) =>
     !!paneId && allSessions.some((s) => s.windows.some((w) => w.panes.some((p) => p.id === paneId)));
@@ -170,7 +214,7 @@ export function TasksView({ request, onGoToPane }: Props) {
   );
 
   return (
-    <HStack gap={4} className="h-full min-h-0" vAlign="stretch">
+    <HStack gap={4} className="h-full min-h-0" vAlign="stretch" data-task-view>
       <AlertDialog
         isOpen={confirm !== null}
         onOpenChange={(open) => {

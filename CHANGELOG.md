@@ -16,6 +16,8 @@ actions, saved state, and API types can change in any release.
   ([#244](https://github.com/btmux-dev/btmux/pull/244))
 - `btmux --version` (`-V`) prints the version, as `btmux version` does.
   ([#244](https://github.com/btmux-dev/btmux/pull/244))
+- The agent view's Tasks tab selects the next or previous task with `Up` and
+  `Down`, or `j` and `k`.
 
 ## [0.0.232] - 2026-12-03
 
