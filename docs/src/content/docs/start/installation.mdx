@@ -218,20 +218,18 @@ and you can run `btmux upgrade` later.
 
 #### Unreleased versions
 
-To try changes on `main`, or any commit, before they're released, use
-`packages.<system>.source`. It builds the server and CLI from the flake's
-source on your machine instead of downloading a release, which takes a few
-minutes. The desktop app has no such package.
+Use `packages.<system>.source` to try changes on `main` before release.
+Nix builds the server and CLI locally from the flake's source.
 
 ```nix
 programs.btmux.package = inputs.btmux.packages.${pkgs.system}.source;
 ```
 
-The package's version is the last release's plus the commit, such as
-`0.0.232-85484bb`, though `btmux version` shows only the release. The input
-decides what you build: `github:btmux-dev/btmux` follows `main`, and
-`nix flake update btmux` moves to its latest commit; add a branch or commit
-to the URL, as in `github:btmux-dev/btmux/<commit>`, to pin one.
+The Nix package version includes the commit when available, such as
+`0.0.232-85484bb`. The CLI prints the version from `Cargo.toml`.
+With `github:btmux-dev/btmux`, run `nix flake update btmux` to move the
+input to the latest commit on `main`. To select a specific commit, use
+`github:btmux-dev/btmux/<commit>`.
 
 ### From source
 
