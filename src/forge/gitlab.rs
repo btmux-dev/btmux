@@ -129,22 +129,7 @@ fn parse_branch(project: &Value, i: usize, target: &Target) -> Branch {
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or_default();
-    let head = target.head.path();
-    let ours: Vec<&Value> = mrs
-        .iter()
-        .filter(|mr| {
-            // `null` when the source project is gone or hidden.
-            mr.pointer("/sourceProject/fullPath")
-                .and_then(Value::as_str)
-                .is_none_or(|path| path.eq_ignore_ascii_case(&head))
-        })
-        .collect();
-    let mr = ours
-        .iter()
-        .find(|mr| mr["state"] == "opened")
-        .or(ours.first())
-        .copied();
-    match mr {
+    match find_mr(mrs, &target.head) {
         Some(mr) => Branch {
             url: mr["webUrl"].as_str().unwrap_or_default().to_string(),
             pr: Some(parse_mr(mr)),
@@ -158,6 +143,20 @@ fn parse_branch(project: &Value, i: usize, target: &Target) -> Branch {
                 .and_then(parse_pipeline),
         },
     }
+}
+
+fn find_mr<'a>(mrs: &'a [Value], source: &Repo) -> Option<&'a Value> {
+    let path = source.path();
+    let mut ours = mrs.iter().filter(|mr| {
+        mr.pointer("/sourceProject/fullPath")
+            .and_then(Value::as_str)
+            .is_some_and(|source| source.eq_ignore_ascii_case(&path))
+    });
+    let first = ours.next()?;
+    if first["state"] == "opened" {
+        return Some(first);
+    }
+    ours.find(|mr| mr["state"] == "opened").or(Some(first))
 }
 
 fn parse_mr(mr: &Value) -> PullRequest {
@@ -389,22 +388,12 @@ pub(crate) async fn view_branch(
         vec![("branch".into(), json!([branch]))],
     )
     .await?;
-    let path = repo.path();
-    let mrs: Vec<&Value> = project["mergeRequests"]["nodes"]
+    let mrs = project["mergeRequests"]["nodes"]
         .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|mr| {
-            mr.pointer("/sourceProject/fullPath")
-                .and_then(Value::as_str)
-                .is_none_or(|source| source.eq_ignore_ascii_case(&path))
-        })
-        .collect();
-    let mr = mrs
-        .iter()
-        .find(|mr| mr["state"] == "opened")
-        .or(mrs.first());
-    Ok(mr.and_then(|mr| viewed(mr)))
+        .ok_or("glab: unexpected merge requests reply")?;
+    find_mr(mrs, repo)
+        .map(|mr| viewed(mr).ok_or_else(|| "glab: unexpected merge request reply".to_string()))
+        .transpose()
 }
 
 pub(crate) async fn create(
@@ -604,9 +593,10 @@ mod tests {
         let project = json!({
             "webUrl": "https://gitlab.com/g/p",
             "b0": {"nodes": [
+                mr("4", "opened", None),
                 mr("3", "opened", Some("someone/p")),
                 mr("2", "merged", Some("G/P")),
-                mr("1", "opened", None),
+                mr("1", "opened", Some("g/p")),
             ]},
         });
         let status = parse_branch(&project, 0, &target(repo("g", "p"), "feat"));
