@@ -8611,6 +8611,15 @@
             "description": "Unix seconds when the forge accepted a merge, which may only queue it\nor turn on auto-merge; the task is merged once the forge says so.",
             "minimum": 0
           },
+          "merge_duration": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Seconds from the accepted request until btmux saw the merge.",
+            "minimum": 0
+          },
           "merge_armed": {
             "type": "boolean",
             "description": "A merge btmux asked for may have turned on the forge's auto-merge,\nwhich outlasts failed checks and pushes."

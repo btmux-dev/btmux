@@ -1,9 +1,9 @@
-import { useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type Ref } from 'react';
+import { useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type Ref } from 'react';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Button } from '@astryxdesign/core/Button';
 import { IconButton } from '@astryxdesign/core/IconButton';
-import { Text } from '@astryxdesign/core/Text';
+import { Text, useTruncation } from '@astryxdesign/core/Text';
 import { Banner } from '@astryxdesign/core/Banner';
 import { InfoTip } from '@astryxdesign/core/InfoTip';
 import { Link } from '@astryxdesign/core/Link';
@@ -13,11 +13,11 @@ import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Stepper, Step as StepperStep } from '@astryxdesign/core/Stepper';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
-import { ArrowLeft, ListTodo, Plus, X } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronUp, ListTodo, Plus, X } from 'lucide-react';
 import clsx from 'clsx';
 import { NARROW_QUERY } from '../../lib/touch';
 import { getAnimations } from '../../state/configDefaults';
-import type { ChecksRound, FailedCheck, Step, Task, TaskAction } from '../../generated/protocol';
+import type { ChecksRound, FailedCheck, Report, Step, Task, TaskAction } from '../../generated/protocol';
 import type { ClientMessage } from '../../protocol/messages';
 import { useStore } from '../../state/store';
 import { formatSince } from '../../lib/agentGroups';
@@ -30,9 +30,11 @@ import {
   checksSummary,
   focusPane,
   followsUp,
+  formatDuration,
   groupTasks,
   mergeSummary,
   rowStage,
+  rowTiming,
   stepAgent,
   stepLabel,
   stepStage,
@@ -41,6 +43,7 @@ import {
   taskRows,
   taskStatus,
   type RowProgress,
+  type RowTiming,
   type TaskGroup,
   type TaskRow,
   type TaskStage,
@@ -102,9 +105,13 @@ interface Confirm {
   action: TaskAction;
 }
 
-function useNow(intervalMs: number) {
+/** The time in Unix seconds, updated every `intervalMs` unless null. */
+function useNow(intervalMs: number | null) {
   const [now, setNow] = useState(() => Date.now() / 1000);
   useEffect(() => {
+    if (intervalMs == null) return;
+    // From now, as the time may be from long before the interval started.
+    setNow(Date.now() / 1000);
     const timer = window.setInterval(() => setNow(Date.now() / 1000), intervalMs);
     return () => window.clearInterval(timer);
   }, [intervalMs]);
@@ -551,7 +558,6 @@ function TaskDetail({ task, now, act, isBusy, confirm, onAddReview, onGoToPane, 
         <TaskFacts task={task} />
         <TaskSteps
           task={task}
-          now={now}
           animate={animate}
           onRemoveStage={
             canChangeStages(task) && !isBusy('remove_stage')
@@ -685,64 +691,99 @@ const ROUND_STATUS: Partial<Record<ChecksRound['state'], 'success' | 'error' | '
 };
 
 /** A row's label, description, status, and details. */
-function rowView(task: Task, row: TaskRow, progress: RowProgress, now: number) {
+function rowView(task: Task, row: TaskRow, progress: RowProgress) {
   const attention = progress === 'active' && task.attention ? ('warning' as const) : undefined;
   switch (row.type) {
     case 'step': {
       const { step } = row;
       const real = 'agent' in step ? step : undefined;
       const agent = stepAgent(task, step);
-      const time = real?.launched ? formatSince(real.started_at, real.ended_at ?? now) : real ? 'starting' : 'planned';
+      let state: string | null = null;
+      if (!real) state = 'planned';
+      else if (task.phase === 'canceled' && real.ended_at === null) state = 'canceled';
+      else if (!real.launched) state = real.ended_at == null ? 'starting' : 'not started';
+      const label = stepLabel(step);
       return {
-        label: stepLabel(step),
-        description: agent ? `${agentLabel(agent, real?.models, real?.launched)} · ${time}` : time,
+        label,
+        description: [agent && agentLabel(agent, real?.models, real?.launched), state].filter(Boolean).join(' · '),
         status: attention ?? (progress === 'done' ? ('success' as const) : undefined),
-        details: real?.report && (
-          <VStack gap={1}>
-            <Text type="supporting" className="whitespace-pre-wrap">
-              {real.report.summary}
-            </Text>
-            {real.report.findings && (
-              <Text type="supporting" color="secondary" className="whitespace-pre-wrap">
-                {real.report.findings}
-              </Text>
-            )}
-          </VStack>
-        ),
+        details: real?.report && <StepReport report={real.report} step={label} />,
       };
     }
     case 'checks': {
       const { round } = row;
-      const summary = progress === 'planned' ? 'On the pull request · planned' : checksSummary(round);
-      const time = round && progress !== 'planned' ? ` · ${formatSince(round.started_at, round.ended_at ?? now)}` : '';
       return {
         label: 'Checks',
-        description: summary + time,
+        description: progress === 'planned' ? 'On the pull request · planned' : checksSummary(round),
         status: (round && ROUND_STATUS[round.state]) ?? attention,
         details: !!round?.failed.length && <FailedChecks checks={round.failed} />,
       };
     }
-    case 'merge': {
-      const since = task.merge_requested_at;
-      const time = since != null && task.phase === 'ready' ? ` · ${formatSince(since, now)}` : '';
+    case 'merge':
       return {
         label: 'Merge',
-        description: mergeSummary(task) + time,
+        description: mergeSummary(task),
         status: attention ?? (progress === 'done' ? ('success' as const) : undefined),
         details: undefined,
       };
-    }
   }
+}
+
+/** A step's report, its summary's first line until expanded. */
+function StepReport({ report, step }: { report: Report; step: string }) {
+  const [open, setOpen] = useState(false);
+  const { ref, isTruncated } = useTruncation({ maxLines: 1, isExpanded: open });
+  const id = useId();
+  const label = open ? 'Show less' : 'Show more';
+  return (
+    <VStack gap={1} hAlign="start">
+      <VStack gap={1} id={id} className="w-full">
+        <Text
+          ref={ref}
+          type="supporting"
+          className={open ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'block truncate'}
+        >
+          {open ? report.summary : report.summary.split('\n', 1)[0]}
+        </Text>
+        {open && report.findings && (
+          <Text type="supporting" color="secondary" className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+            {report.findings}
+          </Text>
+        )}
+      </VStack>
+      {(open || isTruncated || !!report.findings || report.summary.includes('\n')) && (
+        <Button
+          label={label}
+          variant="ghost"
+          size="sm"
+          icon={<Icon icon={open ? ChevronUp : ChevronDown} size="xsm" />}
+          aria-expanded={open}
+          aria-controls={id}
+          aria-label={`${label} for ${step}`}
+          onClick={() => setOpen(!open)}
+        />
+      )}
+    </VStack>
+  );
+}
+
+/** How long a row took, counting up while it runs. */
+function RowTime({ timing }: { timing: RowTiming }) {
+  const now = useNow('startedAt' in timing ? 1_000 : null);
+  const took = formatDuration('startedAt' in timing ? now - timing.startedAt : timing.seconds);
+  return (
+    <Text type="supporting" color="secondary" hasTabularNumbers className="ms-auto whitespace-nowrap" data-task-time="">
+      {took}
+    </Text>
+  );
 }
 
 function TaskSteps({
   task,
-  now,
   animate,
   onRemoveStage,
 }: {
   task: Task;
-  now: number;
   animate: true | undefined;
   /** Removes a review stage that hasn't started. */
   onRemoveStage?: (index: number) => void;
@@ -803,7 +844,8 @@ function TaskSteps({
                 label={`Task #${task.id} ${STAGE_LABELS[stage].toLowerCase()} steps`}
               >
                 {rows.map(({ row, progress }, index) => {
-                  const view = rowView(task, row, progress, now);
+                  const view = rowView(task, row, progress);
+                  const timing = rowTiming(task, row);
                   const stage = removable(row);
                   return (
                     <StepperStep
@@ -814,7 +856,7 @@ function TaskSteps({
                       status={view.status}
                       data-task-step={row.type === 'step' ? row.step.kind : row.type}
                       endContent={
-                        stage != null && (
+                        stage != null ? (
                           <IconButton
                             label={`Remove ${view.label.toLowerCase()}`}
                             icon={<X />}
@@ -822,6 +864,8 @@ function TaskSteps({
                             size="sm"
                             onClick={() => onRemoveStage?.(stage)}
                           />
+                        ) : (
+                          timing && <RowTime timing={timing} />
                         )
                       }
                     >

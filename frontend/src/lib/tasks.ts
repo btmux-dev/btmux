@@ -318,6 +318,37 @@ export function taskRows(task: Task): { row: TaskRow; progress: RowProgress }[] 
   return rows;
 }
 
+export type RowTiming = { startedAt: number } | { seconds: number };
+
+/** The time a row took or has taken so far, if it has started. */
+export function rowTiming(task: Task, row: TaskRow): RowTiming | null {
+  const timing = (start: number, end: number | null): RowTiming =>
+    end == null ? { startedAt: start } : { seconds: end - start };
+  switch (row.type) {
+    case 'step':
+      return 'launched' in row.step && row.step.launched
+        ? timing(row.step.started_at, row.step.ended_at ?? task.finished_at)
+        : null;
+    case 'checks':
+      return row.round && timing(row.round.started_at, row.round.ended_at);
+    case 'merge':
+      if (task.merge_duration != null) return { seconds: task.merge_duration };
+      return task.merge_requested_at != null && task.phase === 'ready' ? { startedAt: task.merge_requested_at } : null;
+  }
+}
+
+/** A duration, to the second under an hour: "45s", "12m 5s", "1h 5m", "2d 3h". */
+export function formatDuration(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const minutes = Math.floor(s / 60);
+  const hours = Math.floor(minutes / 60);
+  const days = Math.floor(hours / 24);
+  if (minutes < 1) return `${s}s`;
+  if (hours < 1) return `${minutes}m ${s % 60}s`;
+  if (days < 1) return `${hours}h ${minutes % 60}m`;
+  return `${days}d ${hours % 24}h`;
+}
+
 /** How a round of checks went, in a few words. */
 export function checksSummary(round: ChecksRound | null): string {
   if (!round || round.state === 'waiting') return 'Waiting for checks to start';

@@ -522,8 +522,18 @@ its input with Ctrl+U in the pane, or submit it."
         }
         state.read().await.tasks.update(task.id, |task| {
             if task.phase == Phase::Ready {
+                let at = now();
                 task.pr = Some(current.clone());
-                record_checks(task, &current, &judged, now());
+                record_checks(task, &current, &judged, at);
+                if current.status == PrStatus::Merged {
+                    task.end_checks();
+                    task.phase = Phase::Merged;
+                    task.merge_duration = task
+                        .merge_requested_at
+                        .take()
+                        .map(|start| at.saturating_sub(start));
+                    task.attention = None;
+                }
             }
         });
         let open = matches!(current.status, PrStatus::Draft | PrStatus::Open);
@@ -569,16 +579,7 @@ checks failed. Retry, or merge again, once that's resolved.",
         }
         match current.status {
             PrStatus::Merged => {
-                let mgr = state.read().await;
-                mgr.tasks.update(task.id, |task| {
-                    if task.phase == Phase::Ready {
-                        task.end_checks();
-                        task.phase = Phase::Merged;
-                        task.merge_requested_at = None;
-                        task.attention = None;
-                    }
-                });
-                mgr.tasks.wake();
+                state.read().await.tasks.wake();
             }
             PrStatus::Closed => {
                 let message = "The pull request was closed without being merged.";
@@ -1854,6 +1855,7 @@ mod tests {
             created_session: false,
             pr: None,
             merge_requested_at: None,
+            merge_duration: None,
             merge_armed: false,
             marked_ready: Some(false),
             merge_in_flight: false,

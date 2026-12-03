@@ -112,7 +112,7 @@ try {
   await detail.getByText('Checks running: 1 of 2 done').first().waitFor();
   await detail.locator('[data-task-step="merge"]').getByText(/^Automatic, once checks pass/).waitFor();
   // The implementer's model, as its telemetry reported it.
-  await detail.locator('[data-task-step="implement"]').getByText(/^Claude Code · fake-opus-1 · /).waitFor();
+  await detail.locator('[data-task-step="implement"]').getByText(/^Claude Code · fake-opus-1/).waitFor();
 
   // Failed checks go to the implementer, whose fix passes them. The merge only
   // queues the pull request, so the task waits for GitHub to merge it.
@@ -159,6 +159,17 @@ try {
   assert.equal(dropped.merge_requested_at, null);
   await detail.getByRole('button', { name: 'Retry' }).click();
   await waitForTask(1, (task) => task.merge_requested_at != null);
+  const mergeTime = detail.locator('[data-task-step="merge"] [data-task-time]');
+  await mergeTime.waitFor();
+  const queuedTime = await mergeTime.textContent();
+  await waitForAsync(
+    page,
+    (previous) => {
+      const current = document.querySelector('[data-task-detail="1"] [data-task-step="merge"] [data-task-time]');
+      return current != null && current.textContent !== previous;
+    },
+    queuedTime,
+  );
 
   // Merged on GitHub, but the worktree has the user's edit: it waits for them.
   const worktree = queued.worktree!;
@@ -168,11 +179,15 @@ try {
   assert.equal(stuck.phase, 'merged');
   assert.match(stuck.attention!.message!, /uncommitted changes/);
   assert.equal(readFileSync(path.join(worktree, 'notes.txt'), 'utf8'), 'mine\n', 'the edit is kept');
+  await mergeTime.waitFor();
+  const mergedTime = await mergeTime.textContent();
+  assert.match(mergedTime ?? '', /^\d+(s|m \d+s)$/);
   rmSync(path.join(worktree, 'notes.txt'));
   await detail.getByRole('button', { name: 'Retry' }).click();
   await waitForTask(1, (task) => task.phase === 'done');
   assert.equal(git(origin, 'branch', '--list', '1-hello'), '', 'the merged branch is deleted');
   await detail.locator('[data-task-step="merge"]').getByText('Merged', { exact: true }).waitFor();
+  assert.equal(await mergeTime.textContent(), mergedTime, 'cleanup keeps the completed merge duration');
   rmSync(path.join(gh, 'pr', 'queue'));
 
   // A fix that changes nothing leaves the failure to the user, who can ask again.

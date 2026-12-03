@@ -588,6 +588,7 @@ mod tests {
             created_session: false,
             pr: None,
             merge_requested_at: None,
+            merge_duration: None,
             merge_armed: false,
             marked_ready: Some(false),
             merge_in_flight: false,
