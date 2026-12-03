@@ -200,6 +200,8 @@ pub enum StepKind {
     Fix,
     /// The implementer fixes the pull request's failed checks.
     FixChecks,
+    /// The implementer merges the base branch into its own, resolving conflicts.
+    ResolveConflicts,
 }
 
 impl StepKind {
@@ -210,7 +212,10 @@ impl StepKind {
 
     /// Sent to the implementer's pane while it runs, rather than to a new one.
     pub fn follows_up(self) -> bool {
-        matches!(self, Self::SelfReview | Self::Fix | Self::FixChecks)
+        matches!(
+            self,
+            Self::SelfReview | Self::Fix | Self::FixChecks | Self::ResolveConflicts
+        )
     }
 }
 
@@ -297,6 +302,8 @@ pub enum AttentionReason {
     /// Something btmux ran failed; retry once it's fixed.
     Error,
     ChecksFailed,
+    /// The pull request still conflicts with its base.
+    Conflicts,
     /// `gh` keeps failing to reach the pull request.
     GithubUnreachable,
     /// The pull request was closed without being merged.
@@ -365,6 +372,9 @@ pub struct TaskPr {
     /// GitHub merges it by itself once it can.
     #[serde(default)]
     pub auto_merge: bool,
+    /// It can't be merged without resolving conflicts with its base.
+    #[serde(default)]
+    pub conflicts: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
@@ -473,6 +483,8 @@ pub enum TaskAction {
     Nudge,
     /// Have the implementer fix the pull request's failed checks.
     FixChecks,
+    /// Have the implementer resolve the pull request's conflicts with its base.
+    ResolveConflicts,
     /// Merge the pull request now.
     Merge,
     /// Remove the worktree and window, and the branch unless `keep_branch`.
@@ -948,6 +960,30 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
             mgr.tasks.wake();
             Ok(())
         }
+        TaskAction::ResolveConflicts => {
+            // The resolution isn't to merge by itself.
+            runner::disarm(state, &task).await?;
+            let mgr = state.read().await;
+            let started = mgr.tasks.update(id, |task| {
+                let Some(pr) = task.pr.as_ref().filter(|_| task.phase == Phase::Ready) else {
+                    return Err("The task has no pull request waiting");
+                };
+                if !matches!(pr.status, PrStatus::Draft | PrStatus::Open) {
+                    return Err("The pull request isn't open");
+                }
+                if !pr.conflicts {
+                    return Err("The pull request doesn't conflict with its base");
+                }
+                if task.merge_in_flight {
+                    return Err(MERGING);
+                }
+                runner::resolve_conflicts(task);
+                Ok(())
+            });
+            started.ok_or_else(|| format!("No task #{id}"))??;
+            mgr.tasks.wake();
+            Ok(())
+        }
         TaskAction::Merge => match runner::merge(state, id).await? {
             true => Ok(()),
             false => Err("The task isn't ready to merge".into()),
@@ -1152,6 +1188,7 @@ mod tests {
                 failed: Vec::new(),
                 head: Some("a".into()),
                 auto_merge: false,
+                conflicts: false,
             });
             task.merge_in_flight = true;
         });
@@ -1193,6 +1230,7 @@ mod tests {
                     }],
                     head: None,
                     auto_merge: false,
+                    conflicts: false,
                 });
             });
         };

@@ -22,6 +22,11 @@ actions, saved state, and API types can change in any release.
   client can take the size back with **Fit to this screen**, a click, or
   typing. ([#233](https://github.com/btmux-dev/btmux/pull/233))
 
+### Fixed
+
+- A task whose pull request conflicts with its base no longer fails to
+  merge: the implementer merges the base in and resolves the conflicts.
+
 ## [0.0.230] - 2026-12-02
 
 ### Added

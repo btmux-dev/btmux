@@ -48,6 +48,8 @@ pub enum TaskCommand {
     Nudge { id: TaskId },
     /// Have the implementer fix the pull request's failed checks.
     FixChecks { id: TaskId },
+    /// Have the implementer resolve the pull request's conflicts with its base.
+    ResolveConflicts { id: TaskId },
     /// Ask GitHub to merge the pull request.
     Merge { id: TaskId },
     /// Remove the worktree, discarding changes in it, and its window.
@@ -197,6 +199,7 @@ pub async fn run(profile: Option<&str>, command: &TaskCommand) -> i32 {
         }
         TaskCommand::Nudge { id } => (id, TaskAction::Nudge),
         TaskCommand::FixChecks { id } => (id, TaskAction::FixChecks),
+        TaskCommand::ResolveConflicts { id } => (id, TaskAction::ResolveConflicts),
         TaskCommand::Merge { id } => (id, TaskAction::Merge),
         TaskCommand::CleanUp { id, delete_branch } => {
             let keep_branch = !delete_branch;

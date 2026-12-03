@@ -51,6 +51,7 @@ const FOLLOW_UPS: Partial<Record<Step['kind'], string>> = {
   self_review: 'review request',
   fix: 'findings',
   fix_checks: 'failed checks',
+  resolve_conflicts: 'request to resolve conflicts',
 };
 
 interface Confirm {
@@ -302,6 +303,15 @@ function TaskDetail({ task, now, act, isBusy, confirm, onGoToPane, paneExists }:
           onClick={() => void act({ type: 'fix_checks' })}
         />
       )}
+      {task.phase === 'ready' && prOpen && task.pr?.conflicts && (
+        <Button
+          label="Resolve conflicts"
+          size="sm"
+          variant={attention ? 'primary' : 'secondary'}
+          isDisabled={isBusy('resolve_conflicts')}
+          onClick={() => void act({ type: 'resolve_conflicts' })}
+        />
+      )}
       {task.phase === 'ready' && prOpen && task.merge_requested_at == null && (
         <Button
           label="Merge"
@@ -390,7 +400,7 @@ function TaskDetail({ task, now, act, isBusy, confirm, onGoToPane, paneExists }:
         )}
         {attention && (
           <Banner
-            status={attention.reason === 'error' || attention.reason === 'checks_failed' ? 'error' : 'warning'}
+            status={['error', 'checks_failed', 'conflicts'].includes(attention.reason) ? 'error' : 'warning'}
             title={attentionTitle(task)}
             description={attention.message ?? undefined}
           />
@@ -446,6 +456,8 @@ function attentionTitle(task: Task): string {
       return `The step's pane was closed${where}`;
     case 'checks_failed':
       return 'Checks failed on the pull request';
+    case 'conflicts':
+      return 'The pull request conflicts with its base';
     case 'github_unreachable':
       return 'Can’t reach the pull request on GitHub; btmux keeps trying';
     case 'pr_closed':
@@ -470,6 +482,7 @@ function TaskFacts({ task }: { task: Task }) {
           <Text type="supporting" color="secondary">
             {task.pr.status}
             {task.pr.checks && ` · checks ${task.pr.checks}`}
+            {task.pr.conflicts && ' · conflicts with its base'}
           </Text>
         </HStack>
       ),
@@ -531,7 +544,7 @@ function TaskSteps({ task, now }: { task: Task; now: number }) {
         <Text type="label">Steps</Text>
         <InfoTip
           label="About steps"
-          content="Steps still to come are dimmed. A fix runs only when its review finds something for the implementer. When the pull request's checks fail, the implementer fixes them, up to [tasks] fix-checks times."
+          content="Steps still to come are dimmed. A fix runs only when its review finds something for the implementer. When the pull request's checks fail, the implementer fixes them, up to [tasks] fix-checks times. When it conflicts with its base, the implementer merges the base in."
         />
       </HStack>
       <Stepper activeStep={active} orientation="vertical" density="compact" label={`Task #${task.id} steps`}>

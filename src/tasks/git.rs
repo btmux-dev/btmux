@@ -294,6 +294,8 @@ fn parse_pr(value: &serde_json::Value) -> Option<TaskPr> {
         failed: failed(rollup),
         head: value["headRefOid"].as_str().map(str::to_owned),
         auto_merge: value["autoMergeRequest"].is_object(),
+        // `UNKNOWN` while GitHub works it out.
+        conflicts: value["mergeable"].as_str() == Some("CONFLICTING"),
     })
 }
 
@@ -387,7 +389,8 @@ fn failed(rollup: &serde_json::Value) -> Vec<FailedCheck> {
         .collect()
 }
 
-const PR_FIELDS: &str = "number,url,state,isDraft,headRefOid,autoMergeRequest,statusCheckRollup";
+const PR_FIELDS: &str =
+    "number,url,state,isDraft,headRefOid,autoMergeRequest,mergeable,statusCheckRollup";
 
 /// The pull request `selector` names: its URL, or a branch of `repo`.
 pub async fn pr_view(
@@ -612,6 +615,14 @@ mod tests {
         assert_eq!(pr.status, PrStatus::Draft);
         assert_eq!(pr.checks, None);
         assert!(!pr.auto_merge);
+        assert!(!pr.conflicts);
+        let conflicting = |mergeable: &str| {
+            let value = json!({"number": 7, "url": "u", "state": "OPEN", "mergeable": mergeable});
+            parse_pr(&value).unwrap().conflicts
+        };
+        assert!(conflicting("CONFLICTING"));
+        assert!(!conflicting("UNKNOWN"), "not known yet");
+        assert!(!conflicting("MERGEABLE"));
         let queued = |state: &str, queued: bool| {
             parse_queued(&json!({"data": {"resource": {"state": state, "isInMergeQueue": queued}}}))
         };

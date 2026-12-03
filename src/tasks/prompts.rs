@@ -114,7 +114,7 @@ pub fn start(task: &Task, step: &Step) -> String {
     match step.kind {
         StepKind::Implement => implement(task, step),
         StepKind::Review => review(task, step),
-        StepKind::SelfReview | StepKind::Fix | StepKind::FixChecks => {
+        StepKind::SelfReview | StepKind::Fix | StepKind::FixChecks | StepKind::ResolveConflicts => {
             let mut text = header(task, "implementer");
             text.push('\n');
             text.push_str(&place(task, step));
@@ -132,6 +132,7 @@ pub fn follow_up(task: &Task, step: &Step) -> String {
     match step.kind {
         StepKind::SelfReview => self_review(task, step),
         StepKind::FixChecks => fix_checks(task, step),
+        StepKind::ResolveConflicts => resolve_conflicts(task, step),
         _ => fix(task, step),
     }
 }
@@ -173,6 +174,28 @@ Don't push: btmux does, and the checks run again. If the failure isn't caused by
 such as a flaky test, an outage, or missing secrets, don't change anything, and say so in \
 your summary. {ask}\n\n\
 When you're finished, report what you found and fixed:\n\n{done}\n\n{TAIL}\n",
+        task.id,
+    )
+}
+
+/// Sent to the implementer when the pull request conflicts with its base.
+fn resolve_conflicts(task: &Task, step: &Step) -> String {
+    let done = report_done(task);
+    let ask = questions(task, step);
+    let number = task
+        .pr
+        .as_ref()
+        .map_or("?".into(), |pr| pr.number.to_string());
+    let base = task.base.as_deref().unwrap_or("main");
+    format!(
+        "Pull request {number} for task {} conflicts with its base branch `{base}`, so GitHub \
+can't merge it.\n\n\
+Run `git fetch origin {base}` and `git merge origin/{base}`, then resolve each conflict so that \
+both the task's changes and those made on `{base}` keep working. Run the tests where the \
+project has them, commit the merge, and leave the working tree clean. Don't rebase or amend \
+commits already pushed: btmux pushes without force. Don't push either: btmux does, and the \
+checks run again. {ask}\n\n\
+When you're finished, report how you resolved the conflicts:\n\n{done}\n\n{TAIL}\n",
         task.id,
     )
 }
@@ -381,6 +404,7 @@ mod tests {
                     fix(&task, &step),
                     nudge(&task, &step),
                     fix_checks(&task, &step),
+                    resolve_conflicts(&task, &step),
                 ] {
                     // Apart from the instruction showing what not to write.
                     assert!(!text.replace(TAIL, "").contains("#12"), "{text}");
@@ -425,12 +449,24 @@ mod tests {
             }],
             head: None,
             auto_merge: false,
+            conflicts: false,
         });
         let step = Step::new(StepKind::FixChecks, None, task.implementer.clone());
         let text = follow_up(&task, &step);
         assert!(text.contains("- CI / test: https://x/1"));
         assert!(text.contains("gh pr checks https://github.com/a/b/pull/7"));
         assert!(text.contains("--repo github.com/a/b --log-failed"));
+        assert!(start(&task, &step).contains("you take over"));
+    }
+
+    #[test]
+    fn conflict_resolutions_merge_the_base() {
+        let mut task = task(Fixer::Reviewer);
+        task.base = Some("trunk".into());
+        let step = Step::new(StepKind::ResolveConflicts, None, task.implementer.clone());
+        let text = follow_up(&task, &step);
+        assert!(text.contains("git merge origin/trunk"));
+        assert!(text.contains("Don't rebase"));
         assert!(start(&task, &step).contains("you take over"));
     }
 
@@ -443,6 +479,7 @@ mod tests {
             StepKind::SelfReview,
             StepKind::Fix,
             StepKind::FixChecks,
+            StepKind::ResolveConflicts,
         ];
         let own: Vec<Step> = kinds.into_iter().map(step).collect();
         let review = step(StepKind::Review);

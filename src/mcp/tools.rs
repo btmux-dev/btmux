@@ -120,6 +120,8 @@ enum TaskActionName {
     Nudge,
     /// Have the implementer fix the pull request's failed checks.
     FixChecks,
+    /// Have the implementer resolve the pull request's conflicts with its base.
+    ResolveConflicts,
     /// Ask GitHub to merge the pull request.
     Merge,
     /// Remove the worktree, discarding changes in it, and its window.
@@ -738,6 +740,7 @@ impl BtmuxMcpServer {
             TaskActionName::MarkDone => TaskAction::MarkDone { summary },
             TaskActionName::Nudge => TaskAction::Nudge,
             TaskActionName::FixChecks => TaskAction::FixChecks,
+            TaskActionName::ResolveConflicts => TaskAction::ResolveConflicts,
             TaskActionName::Merge => TaskAction::Merge,
             TaskActionName::CleanUp => TaskAction::CleanUp {
                 keep_branch: !delete_branch.unwrap_or(false),

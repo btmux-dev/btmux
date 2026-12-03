@@ -6,7 +6,8 @@
 # prompts. A reviewer waits while $BTMUX_FAKE_AGENTS/ask exists, as if for the
 # user's answer. One that fixes stops without reporting, until reminded, if
 # $BTMUX_FAKE_AGENTS/stall exists. Asked to fix failed checks, it adds ci-fixed.txt, which the
-# fake `gh` passes, unless $BTMUX_FAKE_AGENTS/flaky exists.
+# fake `gh` passes, unless $BTMUX_FAKE_AGENTS/flaky exists. Asked to resolve
+# conflicts, it adds conflict-resolved.txt, which the fake `gh` takes as resolved.
 # Status comes from hooks, as for real agents.
 set -euo pipefail
 dir="${BTMUX_FAKE_AGENTS:-}"
@@ -58,6 +59,12 @@ turn() {
   case "$1" in
   *"is waiting for you to finish this step"*)
     report done "Decided and noted it."
+    ;;
+  *"conflicts with its base branch"*)
+    echo "Resolved." >conflict-resolved.txt
+    git add conflict-resolved.txt
+    git commit -qm "Merge main"
+    report done "Merged main."
     ;;
   *"Checks failed on pull request"*)
     if [ -e "$dir/flaky" ]; then

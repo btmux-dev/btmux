@@ -8,6 +8,7 @@ import { chromium, type Page } from 'playwright';
 import { waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
+const backend = process.env.BTMUX_TEST_BACKEND_URL ?? url;
 const token = process.env.BTMUX_AUTH_TOKEN;
 const agents = process.env.BTMUX_TEST_AGENTS;
 const gh = process.env.BTMUX_TEST_GH;
@@ -169,6 +170,33 @@ try {
   });
   await second.getByRole('button', { name: 'Merge' }).waitFor({ state: 'detached' });
   assert.equal(await second.getByRole('button', { name: 'Fix checks' }).count(), 0);
+  // The fake serves one pull request, which task 3 takes over.
+  const cancel = await fetch(`${backend}/api/tasks/2/action`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ type: 'cancel' }),
+  });
+  assert(cancel.ok, await cancel.text());
+  rmSync(path.join(agents, 'flaky'));
+
+  // The base moved on: GitHub finds the conflict only when asked to merge, and
+  // the implementer merges the base in.
+  writeFileSync(path.join(repo, 'ci-fixed.txt'), 'Passes.\n');
+  git(repo, 'add', 'ci-fixed.txt');
+  git(repo, 'commit', '-qm', 'Pass the checks');
+  git(repo, 'push', '-q', 'origin', 'main');
+  writeFileSync(path.join(gh, 'pr', 'conflict'), '');
+  writeFileSync(path.join(gh, 'pr', 'unknown'), '');
+  const logged = readFileSync(path.join(gh, 'log'), 'utf8').length;
+  await create('Say hello once more', 'Merge once checks pass');
+  const merged = await waitForTask(3, (task) => task.phase === 'done' || !!task.attention, 240_000);
+  assert.equal(merged.attention, null, JSON.stringify(merged.attention));
+  assert.deepEqual(
+    merged.steps.map((s) => s.kind),
+    ['implement', 'resolve_conflicts'],
+  );
+  const merges = readFileSync(path.join(gh, 'log'), 'utf8').slice(logged).match(/^pr merge /gm);
+  assert.equal(merges?.length, 2, 'refused, then merged once resolved');
 
   assert.deepEqual(errors, []);
 } finally {

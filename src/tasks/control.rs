@@ -318,6 +318,7 @@ mod tests {
             failed: Vec::new(),
             head: None,
             auto_merge: false,
+            conflicts: false,
         });
         assert_eq!(TaskState::of(&task), TaskState::Running, "merges itself");
         task.merge = MergeMode::Manual;

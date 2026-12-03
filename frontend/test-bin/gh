@@ -10,10 +10,21 @@ fi
 # With $BTMUX_FAKE_GH/pr, `pr` commands serve one pull request from files
 # there. Its checks fail until the pushed commit has a ci-fixed.txt. With
 # pr/queue, a merge only queues it (pr/queued), as a merge queue does.
-# `api graphql` says whether it's queued.
+# `api graphql` says whether it's queued. With pr/conflict, it conflicts with
+# its base until the pushed commit has a conflict-resolved.txt; with
+# pr/unknown too, GitHub doesn't know that until a merge is tried.
 if [ -n "$state" ] && [ -d "$state/pr" ] && [ "${1:-}" = pr ]; then
   printf '%s\n' "$*" >> "$state/log"
   pr="$state/pr"
+  mergeable() {
+    if [ ! -e "$pr/conflict" ] || { [ -n "$1" ] && git cat-file -e "$1:conflict-resolved.txt" 2>/dev/null; }; then
+      echo MERGEABLE
+    elif [ -e "$pr/unknown" ]; then
+      echo UNKNOWN
+    else
+      echo CONFLICTING
+    fi
+  }
   case "${2:-}" in
   create)
     shift 2
@@ -31,14 +42,21 @@ if [ -n "$state" ] && [ -d "$state/pr" ] && [ "${1:-}" = pr ]; then
       exit 1
     fi
     branch=$(cat "$pr/branch")
+    case "${3:-}" in
+    https://* | "$branch") ;;
+    *)
+      echo "no pull requests found for branch \"${3:-}\"" >&2
+      exit 1
+      ;;
+    esac
     head=$(git ls-remote origin "refs/heads/$branch" | cut -f1)
     if [ -n "$head" ] && git cat-file -e "$head:ci-fixed.txt" 2>/dev/null; then
       conclusion=SUCCESS
     else
       conclusion=FAILURE
     fi
-    printf '{"number":7,"url":"https://github.com/test/repo/pull/7","state":"%s","isDraft":%s,"headRefOid":"%s","statusCheckRollup":[{"name":"test","workflowName":"CI","status":"COMPLETED","conclusion":"%s","detailsUrl":"https://github.com/test/repo/actions/runs/1"}]}\n' \
-      "$(cat "$pr/state")" "$(cat "$pr/draft")" "$head" "$conclusion"
+    printf '{"number":7,"url":"https://github.com/test/repo/pull/7","state":"%s","isDraft":%s,"headRefOid":"%s","mergeable":"%s","statusCheckRollup":[{"name":"test","workflowName":"CI","status":"COMPLETED","conclusion":"%s","detailsUrl":"https://github.com/test/repo/actions/runs/1"}]}\n' \
+      "$(cat "$pr/state")" "$(cat "$pr/draft")" "$head" "$(mergeable "$head")" "$conclusion"
     ;;
   ready) echo false >"$pr/draft" ;;
   merge)
@@ -54,6 +72,10 @@ if [ -n "$state" ] && [ -d "$state/pr" ] && [ "${1:-}" = pr ]; then
     head=$(git ls-remote origin "refs/heads/$(cat "$pr/branch")" | cut -f1)
     if [ -n "$match" ] && [ "$match" != "$head" ]; then
       echo "Head branch was modified" >&2
+      exit 1
+    fi
+    if [ "$(rm -f "$pr/unknown"; mergeable "$head")" = CONFLICTING ]; then
+      echo "X Pull request test/repo#7 is not mergeable: the merge commit cannot be cleanly created." >&2
       exit 1
     fi
     if [ -e "$pr/queue" ]; then
