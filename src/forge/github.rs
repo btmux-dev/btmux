@@ -484,6 +484,7 @@ mod tests {
         Repo {
             forge: Forge::Github,
             host: "github.com".into(),
+            gitea_site: None,
             owner: owner.into(),
             name: name.into(),
         }

@@ -124,6 +124,8 @@ impl Hosts {
 pub struct Repo {
     pub forge: Forge,
     pub host: String,
+    /// A configured Gitea base URL, including its scheme, port, and path.
+    pub gitea_site: Option<String>,
     pub owner: String,
     pub name: String,
 }
@@ -136,7 +138,13 @@ impl Repo {
 
     /// Its page, which `glab` and `gt` take as `--repo`.
     pub fn url(&self) -> String {
-        format!("https://{}/{}", self.host, self.path())
+        format!("{}/{}", self.site(), self.path())
+    }
+
+    pub fn site(&self) -> String {
+        self.gitea_site
+            .clone()
+            .unwrap_or_else(|| format!("https://{}", self.host))
     }
 
     /// As each CLI's `--repo` takes it.
@@ -151,24 +159,68 @@ impl Repo {
 /// The repository on a forge a remote URL names, from any URL form git accepts.
 pub fn parse_remote_url(url: &str, hosts: &Hosts) -> Option<Repo> {
     let url = url.trim();
-    let (host, path) = if let Some((scheme, rest)) = url.split_once("://") {
+    let (scheme, authority, path) = if let Some((scheme, rest)) = url.split_once("://") {
         if !matches!(scheme, "https" | "http" | "ssh" | "git" | "git+ssh") {
             return None;
         }
         let (authority, path) = rest.split_once('/')?;
-        let host = authority.rsplit('@').next()?;
-        let host = host.split(':').next()?;
-        (host, path)
+        (scheme, authority.rsplit('@').next()?, path)
     } else {
         // scp-like: [user@]host:path
         let (authority, path) = url.split_once(':')?;
         if authority.contains('/') {
             return None;
         }
-        (authority.rsplit('@').next()?, path)
+        ("ssh", authority.rsplit('@').next()?, path)
     };
+    let host = authority.split(':').next()?;
+    if matches!(scheme, "http" | "https") {
+        // Honor the exact web endpoint the user configured, including a port
+        // or prefix. Plain host entries describe HTTPS.
+        if let Some(repo) = hosts
+            .gitea
+            .iter()
+            .find_map(|site| gitea_remote(site, scheme, authority, path))
+        {
+            return Some(repo);
+        }
+        // The CLI's default account is usually for the default HTTPS port.
+        // Require an explicitly configured endpoint for other Gitea ports.
+        let default_https = scheme == "https"
+            && (authority == host || authority.strip_suffix(":443") == Some(host));
+        if !default_https
+            && hosts
+                .forge(host)
+                .is_some_and(|(forge, _)| forge == Forge::Gitea)
+        {
+            return None;
+        }
+    }
     let (forge, host) = hosts.forge(host)?;
     repo_at(forge, host, path)
+}
+
+fn gitea_remote(site: &str, scheme: &str, authority: &str, path: &str) -> Option<Repo> {
+    let (web_scheme, rest) = site.split_once("://").unwrap_or(("https", site));
+    let rest = rest.trim_end_matches('/');
+    let (web_authority, prefix) = rest.split_once('/').unwrap_or((rest, ""));
+    if web_scheme != scheme || !authority.eq_ignore_ascii_case(web_authority) {
+        return None;
+    }
+    let repo_path = if prefix.is_empty() {
+        path
+    } else {
+        path.strip_prefix(prefix)?.strip_prefix('/')?
+    };
+    let mut repo = repo_at(Forge::Gitea, web_authority.to_ascii_lowercase(), repo_path)?;
+    if scheme != "https" || !prefix.is_empty() {
+        repo.gitea_site = Some(
+            format!("{scheme}://{}/{prefix}", repo.host)
+                .trim_end_matches('/')
+                .to_string(),
+        );
+    }
+    Some(repo)
 }
 
 /// The repo at `owner/name` (`group/…/name` on GitLab).
@@ -187,6 +239,7 @@ pub fn repo_at(forge: Forge, host: String, path: &str) -> Option<Repo> {
     Some(Repo {
         forge,
         host,
+        gitea_site: None,
         owner: owner.to_ascii_lowercase(),
         name: name.to_ascii_lowercase(),
     })
@@ -238,17 +291,23 @@ impl Cli {
                     .env("GLAB_CHECK_UPDATE", "0")
                     .env("GLAB_SEND_TELEMETRY", "0")
                     .env("GLAB_DISPLAY_HYPERLINKS", "0");
-                for var in ["GITLAB_HOST", "GITLAB_URI", "GL_HOST", "GITLAB_REPO"] {
+                for var in [
+                    "GITLAB_HOST",
+                    "GITLAB_URI",
+                    "GITLAB_URL",
+                    "GL_HOST",
+                    "GITLAB_REPO",
+                ] {
                     command.env_remove(var);
                 }
             }
             Forge::Gitea => {
                 command
                     .env("GITEA_CLI_NO_UPDATE_NOTIFIER", "1")
-                    .env("GITEA_CLI_COLOR", "never");
-                for var in ["GITEA_CLI_HOST", "GITEA_INSTANCE_URL", "GITEA_CLI_REPO"] {
-                    command.env_remove(var);
-                }
+                    .env("GITEA_CLI_COLOR", "never")
+                    // gt uses these host variables to scope GITEA_TOKEN.
+                    // Every request selects its own instance explicitly.
+                    .env_remove("GITEA_CLI_REPO");
             }
         }
         command
@@ -380,6 +439,7 @@ mod tests {
         Repo {
             forge,
             host: host.into(),
+            gitea_site: None,
             owner: owner.into(),
             name: name.into(),
         }
@@ -469,6 +529,29 @@ mod tests {
         assert_eq!(gitlab.slug(), "https://gitlab.com/a/b/c");
         let github = repo(Forge::Github, "github.com", "o", "r");
         assert_eq!(github.slug(), "github.com/o/r");
+    }
+
+    #[test]
+    fn keeps_configured_gitea_web_endpoints() {
+        let hosts = Hosts {
+            gitea: vec![
+                "http://code.example:3000/git".into(),
+                "code.example:8443".into(),
+            ],
+            ..Hosts::default()
+        };
+        for site in ["http://code.example:3000/git", "https://code.example:8443"] {
+            let repo = parse_remote_url(&format!("{site}/o/r.git"), &hosts).unwrap();
+            assert_eq!(repo.forge, Forge::Gitea);
+            assert_eq!(repo.url(), format!("{site}/o/r"));
+        }
+        for url in [
+            "https://code.example:3000/git/o/r.git",
+            "http://code.example:3000/git-other/o/r.git",
+            "http://gitea.com/o/r.git",
+        ] {
+            assert_eq!(parse_remote_url(url, &hosts), None, "{url}");
+        }
     }
 
     #[test]

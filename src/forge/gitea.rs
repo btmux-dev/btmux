@@ -17,18 +17,12 @@ const RECENT_PULLS: usize = 50;
 async fn api(
     cli: &Cli,
     dir: &Path,
-    repo_host: &str,
+    repo: &Repo,
     endpoint: &str,
     paginate: bool,
 ) -> Result<Value, String> {
     let mut command = cli.command(dir);
-    command.args([
-        "api",
-        "--host",
-        &format!("https://{repo_host}"),
-        "-X",
-        "GET",
-    ]);
+    command.args(["api", "--host", &repo.site(), "-X", "GET"]);
     if paginate {
         command.args(["--paginate", "--slurp"]);
     }
@@ -66,7 +60,7 @@ pub(super) async fn fetch(
     targets: &[Target],
 ) -> Result<Vec<Branch>, String> {
     let dir = std::env::temp_dir();
-    let pulls = api(cli, &dir, &repo.host, &pulls_endpoint(repo), false).await?;
+    let pulls = api(cli, &dir, repo, &pulls_endpoint(repo), false).await?;
     let pulls = pulls.as_array().ok_or("gt api: unexpected reply")?;
     let branches = futures_util::future::join_all(targets.iter().map(|target| {
         let dir = dir.clone();
@@ -195,16 +189,10 @@ async fn commit_status(
     repo: &Repo,
     reference: &str,
 ) -> Result<(Option<Checks>, Vec<FailedCheck>), String> {
-    let reply = api(
-        cli,
-        dir,
-        &repo.host,
-        &status_endpoint(repo, reference),
-        true,
-    )
-    .await?;
-    let site = format!("https://{}", repo.host);
-    Ok(parse_status(pages(&reply)?, &site))
+    let reply = api(cli, dir, repo, &status_endpoint(repo, reference), true).await?;
+    let site = repo.site();
+    let origin = super::split_url(&site).map_or(site.as_str(), |(origin, _)| origin);
+    Ok(parse_status(pages(&reply)?, origin))
 }
 
 /// Every page of a combined status; links are relative to `site`.
@@ -270,16 +258,32 @@ fn parse_status(pages: &[Value], site: &str) -> (Option<Checks>, Vec<FailedCheck
 
 // Tasks' pull requests.
 
-/// A pull request URL's site, repository path, and number.
-fn parse_url(url: &str) -> Option<(String, String, String)> {
+/// A pull request URL's repository and number.
+fn parse_url(url: &str) -> Option<(Repo, &str)> {
     let (origin, path) = super::split_url(url)?;
-    let (repo, number) = path.split_once("/pulls/")?;
+    let (path, number) = path.rsplit_once("/pulls/")?;
     let number = number.split(['/', '?', '#']).next()?;
-    let host = origin.split_once("://")?.1;
-    (repo.split('/').count() == 2
-        && !number.is_empty()
-        && number.bytes().all(|b| b.is_ascii_digit()))
-    .then(|| (host.to_owned(), repo.to_owned(), number.to_owned()))
+    let (scheme, host) = origin.split_once("://")?;
+    if !matches!(scheme, "https" | "http")
+        || number.is_empty()
+        || !number.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let (parent, _) = path.rsplit_once('/')?;
+    let prefix = parent.rsplit_once('/').map_or("", |(prefix, _)| prefix);
+    let repo_path = if prefix.is_empty() {
+        path
+    } else {
+        path.strip_prefix(prefix)?.strip_prefix('/')?
+    };
+    let mut repo = super::repo_at(Forge::Gitea, host.to_owned(), repo_path)?;
+    if !prefix.is_empty() {
+        repo.gitea_site = Some(format!("{origin}/{prefix}"));
+    } else if scheme != "https" {
+        repo.gitea_site = Some(origin.to_owned());
+    }
+    Some((repo, number))
 }
 
 /// Its checks, from its head's combined status.
@@ -340,15 +344,12 @@ fn task_pr(pr: &Value, checks: Option<Checks>, failed: Vec<FailedCheck>) -> Opti
 }
 
 pub(crate) async fn view(cli: &Cli, dir: &Path, url: &str) -> Result<Option<Viewed>, String> {
-    let (host, path, number) =
-        parse_url(url).ok_or_else(|| format!("Not a pull request URL: {url}"))?;
-    let repo = super::repo_at(Forge::Gitea, host, &path)
-        .ok_or_else(|| format!("Not a pull request URL: {url}"))?;
+    let (repo, number) = parse_url(url).ok_or_else(|| format!("Not a pull request URL: {url}"))?;
     let pr = api(
         cli,
         dir,
-        &repo.host,
-        &format!("repos/{path}/pulls/{number}"),
+        &repo,
+        &format!("repos/{}/pulls/{number}", repo.path()),
         false,
     )
     .await?;
@@ -362,7 +363,7 @@ pub(crate) async fn view_branch(
     branch: &str,
 ) -> Result<Option<Viewed>, String> {
     let endpoint = format!("repos/{}/pulls?state=open", repo.path());
-    let pulls = api(cli, dir, &repo.host, &endpoint, true).await?;
+    let pulls = api(cli, dir, repo, &endpoint, true).await?;
     for page in pages(&pulls)? {
         let pulls = page
             .as_array()
@@ -393,11 +394,25 @@ pub(crate) async fn create(
 }
 
 pub(crate) async fn ready(cli: &Cli, dir: &Path, url: &str) -> Result<(), String> {
+    super::text(
+        pr_command(cli, dir, url, "ready")?,
+        "gt pr ready",
+        CLI_TIMEOUT,
+    )
+    .await
+    .map(|_| ())
+}
+
+fn pr_command(
+    cli: &Cli,
+    dir: &Path,
+    url: &str,
+    action: &str,
+) -> Result<tokio::process::Command, String> {
+    let (repo, number) = parse_url(url).ok_or_else(|| format!("Not a pull request URL: {url}"))?;
     let mut command = cli.command(dir);
-    command.args(["pr", "ready", url, "--no-input"]);
-    super::text(command, "gt pr ready", CLI_TIMEOUT)
-        .await
-        .map(|_| ())
+    command.args(["pr", action, number, "--repo", &repo.slug(), "--no-input"]);
+    Ok(command)
 }
 
 pub(crate) async fn merge(
@@ -407,8 +422,8 @@ pub(crate) async fn merge(
     method: crate::config::MergeMethod,
     head: Option<&str>,
 ) -> Result<(), String> {
-    let mut command = cli.command(dir);
-    command.args(["pr", "merge", url, method.flag(), "--yes", "--no-input"]);
+    let mut command = pr_command(cli, dir, url, "merge")?;
+    command.args([method.flag(), "--yes"]);
     if let Some(head) = head {
         command.args(["--match-head-commit", head]);
     }
@@ -425,8 +440,8 @@ pub(crate) async fn queued(cli: &Cli, dir: &Path, url: &str) -> Result<Option<bo
 }
 
 pub(crate) async fn disable_auto(cli: &Cli, dir: &Path, url: &str) -> Result<(), String> {
-    let mut command = cli.command(dir);
-    command.args(["pr", "merge", url, "--disable-auto", "--yes", "--no-input"]);
+    let mut command = pr_command(cli, dir, url, "merge")?;
+    command.args(["--disable-auto", "--yes"]);
     super::text(command, "gt pr merge --disable-auto", CLI_TIMEOUT)
         .await
         .map(|_| ())
@@ -441,6 +456,7 @@ mod tests {
         Repo {
             forge: Forge::Gitea,
             host: "gitea.com".into(),
+            gitea_site: None,
             owner: owner.into(),
             name: name.into(),
         }
@@ -523,10 +539,10 @@ mod tests {
 
     #[test]
     fn parses_task_pull_requests() {
-        assert_eq!(
-            parse_url("https://code.example:3000/o/r/pulls/12"),
-            Some(("code.example:3000".into(), "o/r".into(), "12".into()))
-        );
+        let (repo, number) = parse_url("http://code.example:3000/git/o/r/pulls/12").unwrap();
+        assert_eq!(repo.site(), "http://code.example:3000/git");
+        assert_eq!(repo.path(), "o/r");
+        assert_eq!(number, "12");
         assert_eq!(parse_url("https://gitea.com/o/r/issues/12"), None);
         let mut value = pull(7, "open", false, Some("o/r"));
         let viewed = task_pr(&value, None, Vec::new()).unwrap();

@@ -502,6 +502,7 @@ mod tests {
         Repo {
             forge: Forge::Gitlab,
             host: "gitlab.com".into(),
+            gitea_site: None,
             owner: owner.into(),
             name: name.into(),
         }

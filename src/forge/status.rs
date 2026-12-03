@@ -531,7 +531,9 @@ fn target(
             };
             parse_remote_url(url(remote)?, hosts)
         })
-        .filter(|base| base.host == head.host && base.forge == head.forge)
+        .filter(|base| {
+            base.host == head.host && base.forge == head.forge && base.gitea_site == head.gitea_site
+        })
         .unwrap_or_else(|| head.clone());
     // `git push` sends a branch to its upstream's name only with `upstream`;
     // `simple` refuses a different name, and `current` uses the branch's. A
@@ -688,6 +690,7 @@ mod tests {
         Repo {
             forge: Forge::Github,
             host: "github.com".into(),
+            gitea_site: None,
             owner: owner.into(),
             name: name.into(),
         }
