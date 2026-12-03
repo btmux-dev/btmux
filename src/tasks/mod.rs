@@ -880,7 +880,9 @@ pub fn create(
     let implementer = match (&spec.implementer, &plan) {
         (Some(implementer), _) => check_agent(implementer)?,
         (None, Some(plan)) => plan.planner.clone(),
-        (None, None) => return Err("Only a planner can implement its plan".into()),
+        (None, None) => {
+            return Err("Name an implementer: only a planner can implement without one".into())
+        }
     };
     let stages = spec
         .stages
@@ -1226,6 +1228,12 @@ your latest prompt asks, report with --step {current}"
     let summary = trimmed(summary, MAX_REPORT);
     match kind {
         ReportKind::Findings => {
+            if step.kind == StepKind::PlanReview && !task.reports_findings(step) {
+                return Err(
+                    "This step revises the plan itself: report the whole plan, revised, as done"
+                        .into(),
+                );
+            }
             if !task.reports_findings(step) {
                 return Err(
                     "This step fixes what it finds itself: fix the findings, then report done"
@@ -1340,7 +1348,8 @@ mod tests {
         let mgr = manager();
         let mut spec = spec();
         spec.implementer = None;
-        assert!(create(&mgr, spec.clone()).is_err(), "no planner");
+        let error = create(&mgr, spec.clone()).unwrap_err();
+        assert!(error.contains("Name an implementer"), "{error}");
         spec.plan = Some(PlanStage {
             planner: AgentSpec {
                 cli: AgentCli::Codex,
@@ -1479,7 +1488,7 @@ mod tests {
             task.steps.push(step);
         });
         let findings = || report(&mgr, pane, ReportKind::Findings, "", Some("1. x"), None);
-        assert!(findings().is_err());
+        assert!(findings().unwrap_err().contains("revises the plan"));
         mgr.tasks.update(id, |task| {
             task.plan.as_mut().unwrap().review.as_mut().unwrap().reviser = Reviser::Planner;
         });
