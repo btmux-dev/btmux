@@ -8,12 +8,14 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+## [0.0.231] - 2026-12-03
+
 ### Added
 
 - Create, follow, and manage tasks from the shell (`btmux task create`,
   `list`, `show`, `wait`, `cancel`, and more), the REST API, and MCP. The
   btmux skill teaches agents how. A task's own agents can't create tasks.
-  [PR 232](https://github.com/btmux-dev/btmux/pull/232)
+  ([#232](https://github.com/btmux-dev/btmux/pull/232))
 
 ### Changed
 
@@ -26,7 +28,7 @@ actions, saved state, and API types can change in any release.
 
 - A task whose pull request conflicts with its base no longer fails to
   merge: the implementer merges the base in and resolves the conflicts.
-  [PR 234](https://github.com/btmux-dev/btmux/pull/234)
+  ([#234](https://github.com/btmux-dev/btmux/pull/234))
 
 ## [0.0.230] - 2026-12-02
 
