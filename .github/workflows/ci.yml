@@ -101,7 +101,7 @@ jobs:
 
       - name: Smoke test
         run: |
-          ./result/bin/btmux version
+          ./result/bin/btmux --version
           ./result/bin/btmux completions fish > /dev/null
 
   browser:

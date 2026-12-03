@@ -24,6 +24,7 @@ Options:
       --no-browser               Do not open a browser tab on startup
       --tailscale                Serve over HTTPS on the tailnet (`tailscale serve`), at this port of the machine's tailnet name
   -h, --help                     Print help
+  -V, --version                  Print version
 ```
 
 ## Environment
