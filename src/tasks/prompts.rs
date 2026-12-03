@@ -186,8 +186,8 @@ fn fix_checks(task: &Task, step: &Step) -> String {
             (
                 format!("merge request !{number}"),
                 format!(
-                    "`glab ci view --repo {repo}` shows the pipeline, and `glab ci trace <job id> \
---repo {repo}` a job's log"
+                    "`glab ci get --merge-request {number} --repo {repo}` lists the pipeline's \
+jobs, and `glab ci trace <job id> --repo {repo}` prints a job's log"
                 ),
             )
         }
@@ -511,7 +511,9 @@ mod tests {
         pr.url = "https://gitlab.com/g/p/-/merge_requests/7".into();
         let text = follow_up(&task, &step);
         assert!(text.contains("Checks failed on merge request !7"));
+        assert!(text.contains("glab ci get --merge-request 7 --repo https://gitlab.com/g/p`"));
         assert!(text.contains("glab ci trace <job id> --repo https://gitlab.com/g/p`"));
+        assert!(!text.contains("ci view"), "interactive");
     }
 
     #[test]
