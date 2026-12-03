@@ -222,7 +222,7 @@ Use `packages.<system>.source` to try changes on `main` before release.
 Nix builds the server and CLI locally from the flake's source.
 
 ```nix
-programs.btmux.package = inputs.btmux.packages.${pkgs.system}.source;
+programs.btmux.package = inputs.btmux.packages.${pkgs.stdenv.hostPlatform.system}.source;
 ```
 
 The Nix package version includes the commit when available, such as

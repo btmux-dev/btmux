@@ -121,7 +121,7 @@ in
         else
           null;
       defaultText = lib.literalExpression "pkgs.btmux or ./nix/package.nix";
-      example = lib.literalExpression "inputs.btmux.packages.\${pkgs.system}.default";
+      example = lib.literalExpression "inputs.btmux.packages.\${pkgs.stdenv.hostPlatform.system}.default";
       description = ''
         The btmux package to install and run. If the selected nixpkgs already
         provides `btmux`, it is used automatically; otherwise set this to a
@@ -151,7 +151,7 @@ in
           else
             null;
         defaultText = lib.literalExpression "pkgs.callPackage ./nix/desktop-package.nix { }";
-        example = lib.literalExpression "inputs.btmux.packages.\${pkgs.system}.desktop";
+        example = lib.literalExpression "inputs.btmux.packages.\${pkgs.stdenv.hostPlatform.system}.desktop";
         description = "Desktop app package to install when desktop.enable is set.";
       };
     };
