@@ -713,6 +713,15 @@ try {
   await page.getByRole('dialog').first().focus();
   await page.keyboard.press('k');
   await detailShown(3);
+  // Focus moves into the list, so Tab reaches the tab's controls.
+  await waitForAsync(page, async () => !!document.activeElement?.closest('[data-task-row="3"]'));
+  // A control in the detail, which the next task's replaces, hands focus to the list.
+  await page.locator('[data-task-detail="3"]').getByRole('button').first().focus();
+  await page.keyboard.press('j');
+  await detailShown(2);
+  await waitForAsync(page, async () => !!document.activeElement?.closest('[data-task-row="2"]'));
+  await page.keyboard.press('k');
+  await detailShown(3);
 
   assert.deepEqual(errors, []);
 } finally {

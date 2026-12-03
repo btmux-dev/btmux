@@ -147,12 +147,14 @@ export function TasksView({ request, onGoToPane, keys }: Props) {
         if (!next) return true;
         setSelectedId(next.id);
         const dialog = e.currentTarget;
-        const inRow = !!target.closest('[data-task-row]');
         requestAnimationFrame(() => {
           const row = document.querySelector<HTMLElement>(`[data-task-row="${next.id}"]`);
           row?.scrollIntoView({ block: 'nearest' });
-          // Focus follows from a row, so Enter opens the selected one; narrow screens hide the list.
-          if (inRow) (row?.querySelector<HTMLElement>('button, a[href]') ?? dialog).focus();
+          // Focus follows into the list, as Down once entered the panel, and Tab goes on from there.
+          // The detail's controls are replaced, and narrow screens hide the list: keep keys on the dialog.
+          const button = row?.querySelector<HTMLElement>('button, a[href]');
+          if (button) button.focus();
+          else if (!dialog.contains(document.activeElement)) dialog.focus();
         });
         return true;
       },
