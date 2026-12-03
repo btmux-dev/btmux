@@ -379,7 +379,8 @@ export function Overlay({ sessionId, send, config }: Props) {
                   <>
                     <TextInput
                       label="Mount"
-                      labelTooltip="Mounted read-write at the same path, with a linked worktree's repository .git. Not your home directory."
+                      description="The sandbox can change files in this directory on the host."
+                      labelTooltip="Choose a project directory. It mounts at the same path, along with the repository's .git directory for a linked worktree. Your home directory and its parents are excluded."
                       value={sandbox.mount}
                       onChange={(mount) => setSandbox({ mount })}
                       onEnter={submit}
