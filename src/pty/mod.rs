@@ -1018,7 +1018,8 @@ impl PtyHandle {
 
     // The first interactive viewer owns the shared PTY dimensions until it
     // disconnects or another viewer claims them. Followers receive ordered size
-    // events; mirrors never acquire ownership.
+    // events; mirrors never acquire ownership, except the Tasks preview, which
+    // attaches only as it claims.
     pub fn attach_viewer(&mut self, id: Uuid, cols: u16, rows: u16) {
         self.viewers.push((id, cols, rows));
         if self.viewers.len() == 1 {

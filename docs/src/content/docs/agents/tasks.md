@@ -141,7 +141,14 @@ and the Tasks tab shows how many tasks are waiting. That happens when:
 Beside a task's details is a live preview of the pane it most wants you to
 see: the current step's agent, or the one waiting for you. Click it, or
 choose **Go to pane**, to answer in the agent's pane. The task carries on by
-itself once the agent works again. Other actions:
+itself once the agent works again.
+
+While shown in the focused client, the preview sizes the pane to its box so
+the agent draws for that shape. When it closes, the previous client takes
+the size back. Another client showing the pane can take the size back with
+**Fit to this screen**, a click, or typing.
+
+Other actions:
 
 | Action             | Does                                                                      |
 | ------------------ | ------------------------------------------------------------------------- |

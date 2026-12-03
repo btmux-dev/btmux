@@ -21,19 +21,41 @@ interface Props {
   visible: boolean;
   /** Reports the pane's current natural (unscaled) pixel size: on attach, then on live resizes. */
   onNaturalSize?: (width: number, height: number) => void;
+  /** While shown, takes over the PTY's size, so its program draws for this box. */
+  sizesPane?: boolean;
+}
+
+// The PTY sizes a sizing mirror asks for; the maximum is the server's.
+const MIN_COLS = 80;
+const MIN_ROWS = 24;
+const MAX_COLS = 500;
+const MAX_ROWS = 200;
+
+/** The grid that fills a box at the terminal font, or smaller if the minimum needs it. */
+function gridForBox(box: HTMLElement, cell: { width: number; height: number }) {
+  const { clientWidth, clientHeight } = box;
+  if (!clientWidth || !clientHeight) return null;
+  const scale = Math.min(1, clientWidth / (MIN_COLS * cell.width), clientHeight / (MIN_ROWS * cell.height));
+  // Rounding errors must not lose the minimum.
+  const count = (size: number, unit: number, min: number, max: number) =>
+    Math.min(max, Math.max(min, Math.floor(size / (unit * scale))));
+  return {
+    cols: count(clientWidth, cell.width, MIN_COLS, MAX_COLS),
+    rows: count(clientHeight, cell.height, MIN_ROWS, MAX_ROWS),
+  };
 }
 
 /**
  * A read-only, scaled-down live mirror of a pane, used as a window-grid thumbnail.
  *
- * Unlike TerminalPane it never sends input or resizes the PTY: a PTY has a single
- * shared size, so a thumbnail must adopt the pane's *real* cols×rows (pushed by
- * the backend via `{type:"size"}` frames over `?mirror=1`) and then shrink purely
- * with CSS `transform: scale(...)`. Sizing the emulator small instead would reflow
- * the live shell and clear its scrollback. DOM text re-renders at the scaled size,
- * so TUIs stay faithful.
+ * A thumbnail adopts the pane's grid from `{type:"size"}` frames and scales it
+ * with CSS. DOM text re-renders at the scaled size, so TUIs stay faithful.
+ *
+ * With `sizesPane` it still sends no input, but claims the PTY's size for its box
+ * (`&preview=1`) until it unmounts or another viewer claims. The emulator's grid
+ * follows the server's `size` frames either way.
  */
-export function MirrorPane({ paneId, config: configOverride, visible, onNaturalSize }: Props) {
+export function MirrorPane({ paneId, config: configOverride, visible, onNaturalSize, sizesPane = false }: Props) {
   const cellRef = useRef<HTMLDivElement>(null);
   const scalerRef = useRef<HTMLDivElement>(null);
   const [term, setTerm] = useState<PaneTerminal | null>(null);
@@ -52,6 +74,10 @@ export function MirrorPane({ paneId, config: configOverride, visible, onNaturalS
   visibleRef.current = visible;
   const onNaturalSizeRef = useRef(onNaturalSize);
   onNaturalSizeRef.current = onNaturalSize;
+  // These outlive a terminal rebuild. The first claim is decided once per mount;
+  // later ones only follow a dropped connection that owned the size.
+  const claimDecidedRef = useRef(false);
+  const reclaimRef = useRef(false);
 
   useEffect(() => {
     const scaler = scalerRef.current;
@@ -96,8 +122,8 @@ export function MirrorPane({ paneId, config: configOverride, visible, onNaturalS
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       // cols/rows in the query only matter if this mirror is the very first attach
       // to a never-spawned pane (spawns the shell at this size); a real viewer will
-      // resize it on switch. The backend never resizes the PTY for a mirror.
-      const url = `${protocol}//${window.location.host}/ws/pane/${paneId}?mirror=1&cols=${DEFAULT_PTY_COLS}&rows=${DEFAULT_PTY_ROWS}`;
+      // resize it on switch. A preview always spawns it at the defaults.
+      const url = `${protocol}//${window.location.host}/ws/pane/${paneId}?mirror=1${sizesPane ? '&preview=1' : ''}&cols=${DEFAULT_PTY_COLS}&rows=${DEFAULT_PTY_ROWS}`;
       let ws: WebSocket;
       let timer = 0;
       const revealWhenReady = () => {
@@ -115,6 +141,61 @@ export function MirrorPane({ paneId, config: configOverride, visible, onNaturalS
         );
       };
       revealRef.current = revealWhenReady;
+      // Size ownership, per connection.
+      let owner = false;
+      let claimed = false;
+      let claimPending = false;
+      let reported = '';
+      let claimTimer = 0;
+      let reportTimer = 0;
+      const reportSize = () => {
+        const cell = term.measureCell();
+        const grid = cellRef.current && cell && gridForBox(cellRef.current, cell);
+        if (!grid || ws.readyState !== WebSocket.OPEN) return false;
+        const key = `${grid.cols}x${grid.rows}`;
+        if (key !== reported) {
+          reported = key;
+          ws.send(JSON.stringify({ type: 'resize', ...grid }));
+        }
+        return true;
+      };
+      const tryClaim = () => {
+        if (!reclaimRef.current && !document.hasFocus()) {
+          claimDecidedRef.current = true;
+          claimPending = false;
+          return;
+        }
+        // A box that can't be measured yet gets another chance on resize.
+        if (!reportSize()) return;
+        ws.send(JSON.stringify({ type: 'claim' }));
+        claimDecidedRef.current = true;
+        reclaimRef.current = false;
+        claimPending = false;
+        claimed = true;
+      };
+      const claimWhenReady = () => {
+        const beginClaim = () => {
+          claimPending = true;
+          tryClaim();
+        };
+        if (reclaimRef.current) {
+          beginClaim();
+        } else if (!claimDecidedRef.current) {
+          clearTimeout(claimTimer);
+          // Clicking through tasks shouldn't resize every agent, nor should a
+          // view left open take the size from the client in use.
+          claimTimer = window.setTimeout(beginClaim, 300);
+        }
+      };
+      const dropOwnership = () => {
+        clearTimeout(claimTimer);
+        clearTimeout(reportTimer);
+        if (owner) reclaimRef.current = true;
+        owner = false;
+        claimed = false;
+        claimPending = false;
+        reported = '';
+      };
       const connect = () => {
         if (disposed) return;
         timer = 0;
@@ -134,7 +215,9 @@ export function MirrorPane({ paneId, config: configOverride, visible, onNaturalS
               if (msg.type === 'ready') {
                 replayReadyRef.current = true;
                 revealWhenReady();
+                if (sizesPane) claimWhenReady();
               }
+              if (msg.type === 'owner') owner = msg.owner;
               if (msg.type === 'current_size' && msg.cols > 0 && msg.rows > 0) {
                 reportNaturalSize(msg.cols, msg.rows);
               }
@@ -152,6 +235,7 @@ export function MirrorPane({ paneId, config: configOverride, visible, onNaturalS
         const lost = () => {
           messages.dispose();
           if (disposed || ws !== socket || timer) return;
+          dropOwnership();
           timer = window.setTimeout(connect, 2000);
         };
         ws.onclose = lost;
@@ -176,11 +260,20 @@ export function MirrorPane({ paneId, config: configOverride, visible, onNaturalS
       const observer = new ResizeObserver(() => {
         refit();
         reportLastSize();
+        if (claimPending) {
+          tryClaim();
+          return;
+        }
+        if (!claimed) return;
+        clearTimeout(reportTimer);
+        reportTimer = window.setTimeout(reportSize, 150);
       });
       if (cellRef.current) observer.observe(cellRef.current);
+      if (sizesPane) term.observeCellSize(observer);
 
       return () => {
         clearTimeout(timer);
+        dropOwnership();
         offWake();
         cancelAnimationFrame(revealRafRef.current);
         if (revealRef.current === revealWhenReady) revealRef.current = null;
@@ -198,7 +291,7 @@ export function MirrorPane({ paneId, config: configOverride, visible, onNaturalS
     };
     // Rebuild on config/font change, matching TerminalPane. paneId is stable
     // for the component's lifetime.
-  }, [paneId, termOptions]);
+  }, [paneId, termOptions, sizesPane]);
 
   const allowTransparency = terminalTransparency(config);
   useEffect(() => {
