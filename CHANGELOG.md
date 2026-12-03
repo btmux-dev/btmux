@@ -16,6 +16,10 @@ actions, saved state, and API types can change in any release.
   implement its plan in its own session. Also `btmux task create --plan`,
   `--plan-review`, and `--implementer planner`.
   ([#236](https://github.com/btmux-dev/btmux/pull/236))
+- Review stages can be added to an unfinished task with **Add review**, and
+  removed before they start, without recreating it. A task ready to merge
+  goes back to review, its pull request a draft again until the new stage is
+  done. Also `btmux task add-review` and `remove-review`.
 
 ### Changed
 

@@ -3500,7 +3500,7 @@
           "Tasks"
         ],
         "summary": "Act on a task",
-        "description": "Cancels, retries, or merges a task, or does anything else its buttons in the app do.",
+        "description": "Cancels, retries, or merges a task, adds or removes review stages, or does anything else its buttons in the app do.",
         "operationId": "act-on-a-task",
         "parameters": [
           {
@@ -8190,6 +8190,10 @@
             "type": "boolean",
             "description": "A merge btmux asked for may have turned on GitHub's auto-merge, which\noutlasts failed checks and pushes."
           },
+          "marked_ready": {
+            "type": "boolean",
+            "description": "btmux marked the pull request ready, so a review stage added later\ndrafts it again."
+          },
           "attention": {
             "oneOf": [
               {
@@ -8330,6 +8334,48 @@
                 "type": "string",
                 "enum": [
                   "merge"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Add review stages after the others. A ready task goes back to review.",
+            "required": [
+              "stages",
+              "type"
+            ],
+            "properties": {
+              "stages": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ReviewStage"
+                }
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "add_stages"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Remove a review stage that hasn't started, by its index from 0.",
+            "required": [
+              "index",
+              "type"
+            ],
+            "properties": {
+              "index": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "remove_stage"
                 ]
               }
             }

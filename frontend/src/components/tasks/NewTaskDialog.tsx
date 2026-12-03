@@ -24,6 +24,7 @@ import type {
   PlanReview,
   PlanStage,
   Questions,
+  ReviewStage,
   Reviser,
   TaskSpec,
 } from '../../generated/protocol';
@@ -39,13 +40,13 @@ interface Props {
 
 // The last submitted agents, stages, questions, merge mode, and repository, per browser.
 const DEFAULTS_KEY = 'btmux-task-defaults';
-const MAX_STAGES = 8;
+export const MAX_STAGES = 8;
 const DEFAULT_EFFORT = '';
 const DEFAULT_MODEL = '';
 // Longer menus get a search field.
 const SEARCH_FROM = 9;
 
-async function fetchModels(cli: AgentCli): Promise<AgentModels> {
+export async function fetchModels(cli: AgentCli): Promise<AgentModels> {
   try {
     const response = await fetch(`/api/agent-models/${cli}`, { cache: 'no-store' });
     if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
@@ -207,6 +208,82 @@ function AgentFields({
   );
 }
 
+/** One review stage's reviewer and who fixes what it finds. */
+export function StageFields({
+  index,
+  stage,
+  implementer,
+  models,
+  onChange,
+  onRemove,
+}: {
+  /** From 0. */
+  index: number;
+  stage: ReviewStage;
+  /** Shown when the implementer reviews. */
+  implementer: AgentSpec;
+  models: Partial<Record<AgentCli, AgentModels>>;
+  onChange: (change: { reviewer?: AgentSpec | null; fixer?: Fixer }) => void;
+  onRemove?: () => void;
+}) {
+  return (
+    <HStack gap={2} vAlign="end" wrap="wrap">
+      <Text type="supporting" color="secondary" hasTabularNumbers>
+        {index + 1}.
+      </Text>
+      <AgentFields
+        label={`Stage ${index + 1} reviewer`}
+        agent={stage.reviewer ?? implementer}
+        same={{
+          value: 'implementer',
+          label: 'Implementer',
+          message: "The implementer's",
+          isSelected: !stage.reviewer,
+          onSelect: () => onChange({ reviewer: null }),
+        }}
+        models={models[(stage.reviewer ?? implementer).cli]}
+        onChange={(reviewer) => onChange({ reviewer })}
+      />
+      <HStack gap={2} vAlign="end">
+        <Selector
+          label="Fixes"
+          width={190}
+          options={[
+            { value: 'reviewer', label: 'Reviewer fixes' },
+            { value: 'implementer', label: 'Implementer fixes' },
+          ]}
+          isDisabled={!stage.reviewer}
+          disabledMessage="The implementer fixes what it finds in its own work"
+          // The stage's own choice comes back with another reviewer.
+          value={stage.reviewer ? stage.fixer : 'implementer'}
+          onChange={(fixer) => onChange({ fixer: fixer as Fixer })}
+        />
+        {onRemove && <IconButton label={`Remove stage ${index + 1}`} icon={<X />} variant="ghost" onClick={onRemove} />}
+      </HStack>
+    </HStack>
+  );
+}
+
+/** Each listed CLI's models, asked for once while `isOpen`. */
+export function useAgentModels(isOpen: boolean, clis: AgentCli[]) {
+  const [models, setModels] = useState<Partial<Record<AgentCli, AgentModels>>>({});
+  const requested = useRef(new Set<AgentCli>());
+  const key = [...new Set(clis)].sort().join(' ');
+  useEffect(() => {
+    if (!isOpen) {
+      requested.current.clear();
+      return;
+    }
+    for (const cli of key.split(' ') as AgentCli[]) {
+      if (requested.current.has(cli)) continue;
+      requested.current.add(cli);
+      // The last list stays shown meanwhile.
+      void fetchModels(cli).then((list) => setModels((prev) => ({ ...prev, [cli]: list })));
+    }
+  }, [isOpen, key]);
+  return models;
+}
+
 // Literal class names, for Tailwind to find.
 const STAGE_RAILS: Record<TaskStage, string> = {
   plan: 'border-purple-ring',
@@ -270,33 +347,15 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
     return [...roots].sort();
   }, [allSessions]);
 
-  // Each CLI's models, asked for once per opening.
-  const [models, setModels] = useState<Partial<Record<AgentCli, AgentModels>>>({});
-  const requested = useRef(new Set<AgentCli>());
   // The planner's agent when it implements.
   const implementer = spec.implementer ?? spec.plan?.planner ?? defaultAgent();
-  const clis = [
-    ...new Set([
-      implementer.cli,
-      ...(spec.plan ? [spec.plan.planner.cli] : []),
-      ...(spec.plan?.review ? [spec.plan.review.reviewer.cli] : []),
-      ...spec.stages.map((stage) => (stage.reviewer ?? implementer).cli),
-    ]),
-  ]
-    .sort()
-    .join(' ');
-  useEffect(() => {
-    if (!isOpen) {
-      requested.current.clear();
-      return;
-    }
-    for (const cli of clis.split(' ') as AgentCli[]) {
-      if (requested.current.has(cli)) continue;
-      requested.current.add(cli);
-      // The last list stays shown meanwhile.
-      void fetchModels(cli).then((list) => setModels((prev) => ({ ...prev, [cli]: list })));
-    }
-  }, [isOpen, clis]);
+  // Each CLI's models, asked for once per opening.
+  const models = useAgentModels(isOpen, [
+    implementer.cli,
+    ...(spec.plan ? [spec.plan.planner.cli] : []),
+    ...(spec.plan?.review ? [spec.plan.review.reviewer.cli] : []),
+    ...spec.stages.map((stage) => (stage.reviewer ?? implementer).cli),
+  ]);
 
   const wasOpen = useRef(false);
   useEffect(() => {
@@ -541,45 +600,15 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
                   </Text>
                 )}
                 {spec.stages.map((stage, index) => (
-                  <HStack key={index} gap={2} vAlign="end" wrap="wrap">
-                    <Text type="supporting" color="secondary" hasTabularNumbers>
-                      {index + 1}.
-                    </Text>
-                    <AgentFields
-                      label={`Stage ${index + 1} reviewer`}
-                      agent={stage.reviewer ?? implementer}
-                      same={{
-                        value: 'implementer',
-                        label: 'Implementer',
-                        message: "The implementer's",
-                        isSelected: !stage.reviewer,
-                        onSelect: () => setStage(index, { reviewer: null }),
-                      }}
-                      models={models[(stage.reviewer ?? implementer).cli]}
-                      onChange={(reviewer) => setStage(index, { reviewer })}
-                    />
-                    <HStack gap={2} vAlign="end">
-                      <Selector
-                        label="Fixes"
-                        width={190}
-                        options={[
-                          { value: 'reviewer', label: 'Reviewer fixes' },
-                          { value: 'implementer', label: 'Implementer fixes' },
-                        ]}
-                        isDisabled={!stage.reviewer}
-                        disabledMessage="The implementer fixes what it finds in its own work"
-                        // The stage's own choice comes back with another reviewer.
-                        value={stage.reviewer ? stage.fixer : 'implementer'}
-                        onChange={(fixer) => setStage(index, { fixer: fixer as Fixer })}
-                      />
-                      <IconButton
-                        label={`Remove stage ${index + 1}`}
-                        icon={<X />}
-                        variant="ghost"
-                        onClick={() => update({ stages: spec.stages.filter((_, i) => i !== index) })}
-                      />
-                    </HStack>
-                  </HStack>
+                  <StageFields
+                    key={index}
+                    index={index}
+                    stage={stage}
+                    implementer={implementer}
+                    models={models}
+                    onChange={(change) => setStage(index, change)}
+                    onRemove={() => update({ stages: spec.stages.filter((_, i) => i !== index) })}
+                  />
                 ))}
                 {hasReviewers && (
                   <Selector

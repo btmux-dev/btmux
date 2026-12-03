@@ -1,7 +1,7 @@
 /** Run with `bun browser-test-stack.ts tasks-checks-browser-test.ts`. */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { chromium, type Page } from 'playwright';
@@ -49,6 +49,7 @@ type Task = {
   steps: { kind: string; head: string | null }[];
   worktree: string | null;
   merge_requested_at: number | null;
+  marked_ready: boolean;
 };
 const taskOf = (page: Page, id: number) =>
   page.evaluate(async (id) => {
@@ -208,6 +209,42 @@ try {
   assert.equal(git(origin, 'rev-list', '--parents', '-n', '1', resolution).split(' ').length, 3);
   assert.equal(git(origin, 'merge-base', '--is-ancestor', implemented.steps[0].head!, resolution), '');
   assert.equal(git(origin, 'show', `${resolution}:hello.txt`), 'Hello.\nHi.');
+
+  // A review added once btmux marked the pull request ready: the auto-merge its
+  // merge turned on goes off, and the pull request is a draft until the review is done.
+  for (const file of ['conflict', 'unknown']) rmSync(path.join(gh, 'pr', file), { force: true });
+  writeFileSync(path.join(gh, 'pr', 'auto'), '');
+  await create('Say hello for review', 'I merge the pull request');
+  await waitForTask(4, (task) => task.phase === 'ready' && task.marked_ready);
+  await page.locator('[data-task-row="4"]').click();
+  const fourth = page.locator('[data-task-detail="4"]');
+  await fourth.getByRole('button', { name: 'Merge' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Merge' }).click();
+  await waitForTask(4, (task) => task.merge_requested_at != null);
+  assert(existsSync(path.join(gh, 'pr', 'automerge')), 'GitHub merges it by itself');
+  const reopened = readFileSync(path.join(gh, 'log'), 'utf8').length;
+  await fourth.getByRole('button', { name: 'Add review' }).click();
+  const addForm = page.getByRole('dialog', { name: 'Add a review stage to task #4' });
+  await addForm.getByText(/becomes a draft again/).waitFor();
+  await addForm.getByRole('button', { name: 'Add stage' }).click();
+  await addForm.waitFor({ state: 'hidden' });
+  const reviewing = await waitForTask(4, (task) => task.phase === 'running');
+  assert.equal(reviewing.merge_requested_at, null);
+  const reviewed = await waitForTask(4, (task) => task.phase === 'ready' && task.steps.length === 2, 120_000);
+  assert.equal(reviewed.attention, null, JSON.stringify(reviewed.attention));
+  assert.deepEqual(
+    reviewed.steps.map((s) => s.kind),
+    ['implement', 'review'],
+  );
+  assert(!existsSync(path.join(gh, 'pr', 'automerge')), 'auto-merge is off');
+  const pr = 'https://github.com/test/repo/pull/7';
+  const reviewCalls = readFileSync(path.join(gh, 'log'), 'utf8')
+    .slice(reopened)
+    .split('\n')
+    .filter((call) => /^pr (merge|ready) /.test(call));
+  assert.deepEqual(reviewCalls, [`pr merge ${pr} --disable-auto`, `pr ready ${pr} --undo`, `pr ready ${pr}`]);
+  assert.equal(readFileSync(path.join(gh, 'pr', 'draft'), 'utf8').trim(), 'false', 'ready again after the review');
+  assert.equal(reviewed.marked_ready, true);
 
   assert.deepEqual(errors, []);
 } finally {

@@ -9,7 +9,8 @@ if [ "${1:-}" = --version ]; then
 fi
 # With $BTMUX_FAKE_GH/pr, `pr` commands serve one pull request from files
 # there. Its checks fail until the pushed commit has a ci-fixed.txt. With
-# pr/queue, a merge only queues it (pr/queued), as a merge queue does.
+# pr/queue, a merge only queues it (pr/queued), as a merge queue does; with
+# pr/auto, it only turns on auto-merge (pr/automerge).
 # `api graphql` says whether it's queued. With pr/conflict, it conflicts with
 # its base until the pushed commit contains the base's tip; with pr/unknown
 # too, GitHub doesn't know that until a merge is tried, and the next view
@@ -63,16 +64,24 @@ if [ -n "$state" ] && [ -d "$state/pr" ] && [ "${1:-}" = pr ]; then
       rm "$pr/computing"
       mergeable=UNKNOWN
     fi
-    printf '{"number":7,"url":"https://github.com/test/repo/pull/7","state":"%s","isDraft":%s,"headRefOid":"%s","baseRefName":"%s","mergeable":"%s","statusCheckRollup":[{"name":"test","workflowName":"CI","status":"COMPLETED","conclusion":"%s","detailsUrl":"https://github.com/test/repo/actions/runs/1"}]}\n' \
-      "$(cat "$pr/state")" "$(cat "$pr/draft")" "$head" "$(cat "$pr/base")" "$mergeable" "$conclusion"
+    auto=null
+    [ -e "$pr/automerge" ] && auto='{}'
+    printf '{"number":7,"url":"https://github.com/test/repo/pull/7","state":"%s","isDraft":%s,"headRefOid":"%s","baseRefName":"%s","mergeable":"%s","autoMergeRequest":%s,"statusCheckRollup":[{"name":"test","workflowName":"CI","status":"COMPLETED","conclusion":"%s","detailsUrl":"https://github.com/test/repo/actions/runs/1"}]}\n' \
+      "$(cat "$pr/state")" "$(cat "$pr/draft")" "$head" "$(cat "$pr/base")" "$mergeable" "$auto" "$conclusion"
     ;;
-  ready) echo false >"$pr/draft" ;;
+  ready)
+    if [ "${4:-}" = --undo ]; then
+      echo true >"$pr/draft"
+    else
+      echo false >"$pr/draft"
+    fi
+    ;;
   merge)
     shift 3
     match=''
     while [ $# -gt 0 ]; do
       case "$1" in
-      --disable-auto) rm -f "$pr/queued"; exit 0 ;;
+      --disable-auto) rm -f "$pr/queued" "$pr/automerge"; exit 0 ;;
       --match-head-commit) match="$2" ;;
       esac
       shift
@@ -87,7 +96,9 @@ if [ -n "$state" ] && [ -d "$state/pr" ] && [ "${1:-}" = pr ]; then
       echo "X Pull request test/repo#7 is not mergeable: the merge commit cannot be cleanly created." >&2
       exit 1
     fi
-    if [ -e "$pr/queue" ]; then
+    if [ -e "$pr/auto" ]; then
+      touch "$pr/automerge"
+    elif [ -e "$pr/queue" ]; then
       touch "$pr/queued"
     else
       echo MERGED >"$pr/state"

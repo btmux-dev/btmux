@@ -151,7 +151,7 @@ pub(crate) async fn wait_for_task(
     tag = "Tasks",
     operation_id = "act-on-a-task",
     summary = "Act on a task",
-    description = "Cancels, retries, or merges a task, or does anything else its buttons in the app do.",
+    description = "Cancels, retries, or merges a task, adds or removes review stages, or does anything else its buttons in the app do.",
     params(
         ("task_id" = u64, Path, description = "Task number"),
     ),

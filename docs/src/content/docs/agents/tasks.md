@@ -44,6 +44,20 @@ Tasks are numbered 1, 2, 3, and so on.
 You can also create one from a shell or an agent; see
 [Automation](#automation).
 
+## Changing review stages
+
+A task's review stages can change until it's merged or canceled, without
+losing its work. Choose **Add review** in its details to add a stage after
+the others, with the same fields as in the form. A stage that hasn't started
+shows a remove button in the task's steps; stages that have started, or are
+underway, stay as they are.
+
+A task ready to merge goes back to review: btmux turns off any auto-merge its
+merge turned on and, if it marked the pull request ready, makes it a draft
+again, so it isn't merged mid-review. After the new last stage, the pull
+request is marked ready again. A stage added while the implementer fixes
+checks or resolves conflicts runs once that's done.
+
 ## How a task runs
 
 1. **Setup.** btmux finds or creates a session named after the repository
@@ -190,6 +204,7 @@ Other actions:
 | Restart step       | Closes the step's pane and starts a new agent for it; a fix, the implementer's own review, a plan revision, or the planner's implementation is sent to it again |
 | Retry              | Tries again after an error, or after you reopen a closed pull request     |
 | Merge              | Asks GitHub to merge the pull request at the commit last checked          |
+| Add review         | Adds a review stage after the others; see [Changing review stages](#changing-review-stages) |
 | Fix checks         | Has the implementer fix the failed checks once more, or before the rest end |
 | Resolve conflicts  | Has the implementer merge the base and resolve conflicts once more        |
 | Cancel task        | Stops its agents and any auto-merge btmux turned on, keeping the rest     |
@@ -240,6 +255,7 @@ and `--reviewer-questions` are the form's other fields.
 | `btmux task show`                        | `get_task`      | `GET /api/tasks/<id>`         | Returns one with everything                   |
 | `btmux task wait`                        | `wait_for_task` | `GET /api/tasks/<id>/wait`    | Waits until the task is in one of some states |
 | `btmux task cancel`, `retry`, `merge`, … | `task_action`   | `POST /api/tasks/<id>/action` | Does what the task's buttons do               |
+| `btmux task add-review`, `remove-review` | `task_action`   | `POST /api/tasks/<id>/action` | Changes review stages that haven't started    |
 
 A listed task has a `state`:
 
@@ -258,7 +274,13 @@ agent works again.
 Actions are `cancel`, `retry`, `restart-step`, `mark-done`, `nudge` (remind to
 report), `fix-checks`, `resolve-conflicts`, `merge`, `clean-up`, and `delete`. Over REST the body is
 `{"type": "cancel"}`, with underscores (`restart_step`); `mark_done` takes a
-`summary`, and `clean_up` needs `keep_branch`. The command and the MCP tool
+`summary`, and `clean_up` needs `keep_branch`.
+
+`btmux task add-review ID AGENT…` adds a stage per argument, in `--review`'s
+syntax, and `btmux task remove-review ID STAGE` removes a stage by its number,
+from 1. Over REST and MCP, `add_stages` takes `stages` as in a new task, and
+`remove_stage` takes the stage's index from 0 (`index`, or the tool's
+`stage_index`), as steps' `stage` gives it. The command and the MCP tool
 keep the branch unless told to delete it (`--delete-branch`,
 `delete_branch`). Deletion removes the local branch and, if the pull request
 was merged, the remote branch.

@@ -1104,14 +1104,19 @@ merge_requested_at: number | null,
  * A merge btmux asked for may have turned on GitHub's auto-merge, which
  * outlasts failed checks and pushes.
  */
-merge_armed: boolean, attention: Attention | null,
+merge_armed: boolean,
+/**
+ * btmux marked the pull request ready, so a review stage added later
+ * drafts it again.
+ */
+marked_ready: boolean, attention: Attention | null,
 /**
  * The worktree and window were removed.
  */
 cleaned_up: boolean, };
 
 // prettier-ignore
-export type TaskAction = { "type": "cancel" } | { "type": "retry" } | { "type": "restart_step" } | { "type": "mark_done", summary: string | null, } | { "type": "nudge" } | { "type": "fix_checks" } | { "type": "resolve_conflicts" } | { "type": "merge" } | { "type": "clean_up", keep_branch: boolean, } | { "type": "delete" };
+export type TaskAction = { "type": "cancel" } | { "type": "retry" } | { "type": "restart_step" } | { "type": "mark_done", summary: string | null, } | { "type": "nudge" } | { "type": "fix_checks" } | { "type": "resolve_conflicts" } | { "type": "merge" } | { "type": "add_stages", stages: Array<ReviewStage>, } | { "type": "remove_stage", index: number, } | { "type": "clean_up", keep_branch: boolean, } | { "type": "delete" };
 
 // prettier-ignore
 export type ConfigUpdate = { prefix?: string, shell?: string, show_pane_titles?: boolean, keys?: { [key in string]: string }, session_sort?: SessionSort, window_sort?: WindowSort, editor?: Editor,

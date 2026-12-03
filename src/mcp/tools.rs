@@ -124,6 +124,10 @@ enum TaskActionName {
     ResolveConflicts,
     /// Ask GitHub to merge the pull request.
     Merge,
+    /// Add `stages` after the task's review stages; a task ready to merge goes back to review.
+    AddStages,
+    /// Remove the review stage at `stage_index`, which mustn't have started.
+    RemoveStage,
     /// Remove the worktree, discarding changes in it, and its window.
     CleanUp,
     /// Remove a finished task from the list.
@@ -139,6 +143,10 @@ struct TaskActionParams {
     summary: Option<String>,
     /// For clean_up: also delete the local branch, and the remote branch if merged. Default false.
     delete_branch: Option<bool>,
+    /// For add_stages: the review stages to add, as in create_task.
+    stages: Option<Vec<tasks::ReviewStage>>,
+    /// For remove_stage: the stage's index from 0, as steps' `stage` gives it.
+    stage_index: Option<usize>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -722,7 +730,7 @@ impl BtmuxMcpServer {
     }
 
     #[tool(
-        description = "Cancel, retry, merge, or clean up a task, or act on its current step. merge only asks GitHub, which may queue it; wait_for_task tells when the task is finished. Merge, clean up, or delete only when the user asked for it."
+        description = "Cancel, retry, merge, or clean up a task, add or remove review stages, or act on its current step. merge only asks GitHub, which may queue it; wait_for_task tells when the task is finished. Merge, clean up, or delete only when the user asked for it."
     )]
     async fn task_action(
         &self,
@@ -731,6 +739,8 @@ impl BtmuxMcpServer {
             action,
             summary,
             delete_branch,
+            stages,
+            stage_index,
         }): Parameters<TaskActionParams>,
     ) -> Result<CallToolResult, ErrorData> {
         let action = match action {
@@ -742,6 +752,15 @@ impl BtmuxMcpServer {
             TaskActionName::FixChecks => TaskAction::FixChecks,
             TaskActionName::ResolveConflicts => TaskAction::ResolveConflicts,
             TaskActionName::Merge => TaskAction::Merge,
+            TaskActionName::AddStages => TaskAction::AddStages {
+                stages: stages
+                    .ok_or_else(|| ErrorData::invalid_params("add_stages needs stages", None))?,
+            },
+            TaskActionName::RemoveStage => TaskAction::RemoveStage {
+                index: stage_index.ok_or_else(|| {
+                    ErrorData::invalid_params("remove_stage needs stage_index", None)
+                })?,
+            },
             TaskActionName::CleanUp => TaskAction::CleanUp {
                 keep_branch: !delete_branch.unwrap_or(false),
             },

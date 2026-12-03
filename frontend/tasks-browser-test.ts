@@ -461,6 +461,55 @@ try {
   await detail.waitFor({ state: 'hidden' });
   pty.ws.close();
 
+  const cli = (args: string[], input?: string) =>
+    spawnSync(path.join(import.meta.dir, '..', 'target', 'debug', 'btmux'), ['task', ...args], {
+      cwd: parent,
+      env: { ...process.env, BTMUX_API_URL: process.env.BTMUX_TEST_BACKEND_URL },
+      encoding: 'utf8',
+      input,
+      timeout: 15_000,
+    });
+
+  // While the first review waits, a stage is added after the others, and one that hasn't started removed.
+  type Stage = { reviewer: { cli: string } | null; fixer: string };
+  const stagesOf = async () =>
+    ((await tasks(page)).find((t) => t.id === 1) as unknown as { stages: Stage[] }).stages;
+  const stagesBefore = await stagesOf();
+  await setOpen(page, true);
+  assert.equal(await detail.getByRole('button', { name: 'Remove review 1' }).count(), 0, 'review 1 has started');
+  await detail.getByRole('button', { name: 'Add review' }).click();
+  const addForm = page.getByRole('dialog', { name: 'Add a review stage to task #1' });
+  // Like the last stage: the implementer's own review.
+  await addForm.getByRole('combobox', { name: 'Stage 4 reviewer agent' }).getByText('Implementer').waitFor();
+  await addForm.getByRole('button', { name: 'Add stage' }).click();
+  await addForm.waitFor({ state: 'hidden' });
+  await detail.getByText('Review 4', { exact: true }).waitFor();
+  await detail.getByRole('button', { name: 'Remove review 3' }).click();
+  await detail.getByText('Review 4', { exact: true }).waitFor({ state: 'detached' });
+  assert.deepEqual(await stagesOf(), stagesBefore, 'the added stage took the removed one’s place');
+  // Also from the CLI, which counts stages from 1.
+  const addedByCli = cli(['add-review', '1', 'agy,model=m,fixer=implementer', 'self']);
+  assert.equal(addedByCli.status, 0, addedByCli.stderr);
+  const added = (await waitForAsync(page, async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    const stages = useStore.getState().tasks.find((t: { id: number }) => t.id === 1)?.stages;
+    return stages?.length === 5 ? stages : null;
+  })) as Stage[];
+  assert.deepEqual(added.slice(3), [
+    { reviewer: { cli: 'agy', model: 'm', effort: null }, fixer: 'implementer' },
+    { reviewer: null, fixer: 'implementer' },
+  ]);
+  const started = cli(['remove-review', '1', '1']);
+  assert.equal(started.status, 1);
+  assert.match(started.stderr, /Review stage 1 has already started/);
+  for (const stage of ['5', '4']) {
+    const removed = cli(['remove-review', '1', stage]);
+    assert.equal(removed.status, 0, removed.stderr);
+  }
+  assert.deepEqual(await stagesOf(), stagesBefore);
+  await setOpen(page, false);
+  await detail.waitFor({ state: 'hidden' });
+
   // Answered: the review goes on, its findings go to the implementer, then the second stage.
   rmSync(path.join(agents, 'ask'));
   await setOpen(page, true);
@@ -555,14 +604,6 @@ try {
   await phone.getByRole('heading', { name: 'No tasks yet' }).waitFor();
   await page.getByRole('heading', { name: 'No tasks yet' }).waitFor();
 
-  const cli = (args: string[], input?: string) =>
-    spawnSync(path.join(import.meta.dir, '..', 'target', 'debug', 'btmux'), ['task', ...args], {
-      cwd: parent,
-      env: { ...process.env, BTMUX_API_URL: process.env.BTMUX_TEST_BACKEND_URL },
-      encoding: 'utf8',
-      input,
-      timeout: 15_000,
-    });
   const created = cli(['create', 'Try a missing repo', '--repo', './missing'], 'Description from stdin.');
   assert.equal(created.status, 0, created.stderr);
   const id = created.stdout.trim();

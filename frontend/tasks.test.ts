@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test';
 import type { Task } from './src/generated/protocol';
 import {
   activeStep,
+  canChangeStages,
   emptySpec,
   focusPane,
   followsUp,
@@ -12,6 +13,7 @@ import {
   stepAgent,
   stepRows,
   stepStage,
+  stagesStarted,
   taskIsActive,
   taskStatus,
 } from './src/lib/tasks';
@@ -49,6 +51,7 @@ function task(id: number, change: Partial<Task> = {}): Task {
     pr: null,
     merge_requested_at: null,
     merge_armed: false,
+    marked_ready: false,
     attention: null,
     cleaned_up: false,
     ...change,
@@ -180,4 +183,17 @@ test('only tasks agents work on are animated', () => {
   const pr = { number: 7, url: 'u', status: 'open' as const, checks: 'pending' as const, failed: [], head: 'a', auto_merge: false, conflicts: false, base: null };
   expect(taskIsActive(task(1, { phase: 'ready', pr }))).toBe(true);
   expect(taskIsActive(task(1, { phase: 'ready', pr: { ...pr, checks: 'success' } }))).toBe(false);
+});
+
+test('review stages change only where they have not started, until the task ends', () => {
+  const step = (kind: Task['steps'][number]['kind'], stage: number | null) =>
+    ({ kind, stage }) as Task['steps'][number];
+  expect(stagesStarted(task(1))).toBe(0);
+  expect(stagesStarted(task(1, { steps: [step('plan', null), step('implement', null)] }))).toBe(0);
+  expect(stagesStarted(task(1, { steps: [step('implement', null), step('review', 0), step('fix', 0)] }))).toBe(1);
+  expect(stagesStarted(task(1, { steps: [step('review', 0), step('self_review', 1), step('fix_checks', null)] }))).toBe(
+    2,
+  );
+  expect(canChangeStages(task(1, { phase: 'ready' }))).toBe(true);
+  for (const phase of ['merged', 'done', 'canceled'] as const) expect(canChangeStages(task(1, { phase }))).toBe(false);
 });

@@ -502,6 +502,15 @@ pub async fn pr_ready(shell: &str, worktree: &Path, url: &str) -> Result<(), Str
     output(command, "gh pr ready", GH_TIMEOUT).await.map(|_| ())
 }
 
+/// Converts the pull request back to a draft.
+pub async fn pr_draft(shell: &str, dir: &Path, url: &str) -> Result<(), String> {
+    let mut command = gh(shell, dir).await?;
+    command.args(["pr", "ready", url, "--undo"]);
+    output(command, "gh pr ready --undo", GH_TIMEOUT)
+        .await
+        .map(|_| ())
+}
+
 /// Asks GitHub to merge the pull request, only if its head is still `head`.
 /// GitHub may only queue it or turn on auto-merge, so it isn't merged yet.
 pub async fn pr_merge(

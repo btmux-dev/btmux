@@ -684,6 +684,8 @@ Commands:
   restart-step       Start the current step again with a new agent
   mark-done          End the current step without its agent's report
   nudge              Remind the current step's agent to report
+  add-review         Add review stages after the task's others. A task ready to merge goes back to review, its pull request a draft again
+  remove-review      Remove a review stage that hasn't started
   fix-checks         Have the implementer fix the pull request's failed checks
   resolve-conflicts  Have the implementer resolve the pull request's conflicts with its base
   merge              Ask GitHub to merge the pull request
@@ -901,6 +903,30 @@ Ask GitHub to merge the pull request
 Usage: btmux task merge <ID>
 
 Arguments:
+#### `btmux task add-review`
+
+Add review stages after the task's others. A task ready to merge goes back to review, its pull request a draft again
+
+```text
+Usage: btmux task add-review <ID> <AGENT>...
+
+Arguments:
+  <ID>
+  <AGENT>...  AGENT[,model=MODEL][,effort=EFFORT][,fixer=FIXER], where FIXER is reviewer (default) or implementer; or `self`, for the implementer to review its own work. One stage each
+```
+
+#### `btmux task remove-review`
+
+Remove a review stage that hasn't started
+
+```text
+Usage: btmux task remove-review <ID> <STAGE>
+
+Arguments:
+  <ID>
+  <STAGE>  The stage's number, from 1
+```
+
   <ID>
 ```
 
