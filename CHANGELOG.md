@@ -16,6 +16,13 @@ actions, saved state, and API types can change in any release.
   ([#244](https://github.com/btmux-dev/btmux/pull/244))
 - `btmux --version` (`-V`) prints the version, as `btmux version` does.
   ([#244](https://github.com/btmux-dev/btmux/pull/244))
+- Task profiles save a task's agents, review stages, questions, and merging,
+  and optionally its repository and base branch, under a name. Pick one in the
+  new task form to fill it in, or save the form's settings with **Save as
+  profile**. Scripts and agents use them with `btmux task create --profile`,
+  `btmux task profile`, the `profile` field of `POST /api/tasks` and
+  `create_task`, `/api/task-profiles`, and the task profile MCP tools.
+  ([PR 243](https://github.com/btmux-dev/btmux/pull/243))
 - The agent view's Tasks tab selects the next or previous task with `Up` and
   `Down`, or `j` and `k`.
 

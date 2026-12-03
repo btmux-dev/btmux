@@ -9,7 +9,7 @@ use axum::http::HeaderMap;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{Attention, MergeMode, Phase, StepKind, Task, TaskId, TaskPr, TaskSpec, Tasks};
+use super::{Attention, MergeMode, Phase, StepKind, Task, TaskId, TaskPr, TaskRequest, Tasks};
 use crate::session::manager::SessionManager;
 use crate::AppState;
 
@@ -151,12 +151,15 @@ impl CreateError {
 pub async fn create(
     state: &AppState,
     caller: TaskCaller,
-    spec: TaskSpec,
+    request: TaskRequest,
 ) -> Result<TaskSummary, CreateError> {
     refuse_agents(state, caller)
         .await
         .map_err(CreateError::TaskPane)?;
     let mgr = state.write().await;
+    let spec = request
+        .resolve(&mgr.tasks.profiles)
+        .map_err(CreateError::Invalid)?;
     let id = super::create(&mgr, spec).map_err(CreateError::Invalid)?;
     let task = mgr
         .tasks

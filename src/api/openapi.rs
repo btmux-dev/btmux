@@ -96,6 +96,10 @@ use crate::{
         tasks::api::get_task,
         tasks::api::wait_for_task,
         tasks::api::task_action,
+        tasks::api::list_profiles,
+        tasks::api::save_profile,
+        tasks::api::get_profile,
+        tasks::api::delete_profile,
         worktrees::api_create_worktree,
         worktrees::api_remove_worktree,
         popup::api_popup,
@@ -1095,6 +1099,46 @@ mod tests {
         for (status, method, template, uri, body) in calls {
             check.expect(status, method, template, uri, body).await;
         }
+
+        let profiles = "/api/task-profiles";
+        let profile_item = "/api/task-profiles/{name}";
+        let profile_uri = "/api/task-profiles/Review%20%2F%20caf%C3%A9";
+        let profile = json!({
+            "name": "Review / café",
+            "implementer": {"cli": "claude"},
+            "merge": "auto",
+        });
+        assert!(check.accepts(&M::POST, profiles, &profile));
+        check
+            .expect(S::OK, M::POST, profiles, profiles, Some(profile))
+            .await;
+        let saved = check
+            .expect(S::OK, M::GET, profile_item, profile_uri, None)
+            .await;
+        assert_eq!(saved["name"], "Review / café");
+        let listed = check.expect(S::OK, M::GET, profiles, profiles, None).await;
+        assert_eq!(listed, json!([saved]));
+        let mut task = json!({
+            "title": "Use a saved profile",
+            "profile": "Review / café",
+            "fallback_repo": std::env::temp_dir().join("nonexistent"),
+        });
+        assert!(check.accepts(&M::POST, tasks, &task));
+        let created = check
+            .expect(S::OK, M::POST, tasks, tasks, Some(task.clone()))
+            .await;
+        assert_eq!(created["merge"], "auto");
+        task["merge"] = json!("manual");
+        assert!(!check.accepts(&M::POST, tasks, &task));
+        check
+            .expect(S::UNPROCESSABLE_ENTITY, M::POST, tasks, tasks, Some(task))
+            .await;
+        check
+            .expect(S::NO_CONTENT, M::DELETE, profile_item, profile_uri, None)
+            .await;
+        check
+            .expect(S::NOT_FOUND, M::GET, profile_item, profile_uri, None)
+            .await;
 
         check
             .expect(

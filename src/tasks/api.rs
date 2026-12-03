@@ -13,7 +13,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::control::{self, CreateError, TaskCaller, TaskState, TaskSummary};
-use super::{prompts, AgentCli, AgentSpec, ReportKind, TaskAction, TaskId, TaskSpec};
+use super::profiles::{ProfileError, TaskProfile};
+use super::{prompts, AgentCli, AgentSpec, ReportKind, TaskAction, TaskId, TaskRequest};
 use crate::config::TasksConfig;
 use crate::AppState;
 
@@ -23,6 +24,11 @@ pub fn routes() -> Router<AppState> {
         .route("/api/tasks/{task_id}", get(get_task))
         .route("/api/tasks/{task_id}/wait", get(wait_for_task))
         .route("/api/tasks/{task_id}/action", post(task_action))
+        .route("/api/task-profiles", get(list_profiles).post(save_profile))
+        .route(
+            "/api/task-profiles/{name}",
+            get(get_profile).delete(delete_profile),
+        )
         .route("/api/panes/{pane_id}/task-agent", get(agent))
         .route(
             "/api/panes/{pane_id}/task-report",
@@ -57,7 +63,7 @@ pub(crate) async fn list_tasks(State(state): State<AppState>) -> Response {
     tag = "Tasks",
     operation_id = "create-a-task",
     summary = "Create a task",
-    description = "Queues a task for agents to carry out. Refused from the panes of an unfinished task, so a task's agents can't create more.",
+    description = "Queues a task for agents to carry out. Supply the settings or the name of a saved task profile. Refused from the panes of an unfinished task, so a task's agents can't create more.",
     responses(
         (status = 200, description = "The new task", body = TaskSummary),
         (status = 400, description = "An invalid task", body = String, content_type = "text/plain"),
@@ -68,13 +74,13 @@ pub(crate) async fn create_task(
     State(state): State<AppState>,
     peer: Option<axum::Extension<ConnectInfo<std::net::SocketAddr>>>,
     headers: HeaderMap,
-    Json(spec): Json<TaskSpec>,
+    Json(request): Json<TaskRequest>,
 ) -> Response {
     let caller = TaskCaller::from_request(
         &headers,
         peer.map(|axum::Extension(ConnectInfo(addr))| addr),
     );
-    match control::create(&state, caller, spec).await {
+    match control::create(&state, caller, request).await {
         Ok(task) => Json(task).into_response(),
         Err(CreateError::TaskPane(error)) => (StatusCode::CONFLICT, error).into_response(),
         Err(CreateError::Invalid(error)) => (StatusCode::BAD_REQUEST, error).into_response(),
@@ -172,6 +178,112 @@ pub(crate) async fn task_action(
     match super::act(&state, id, action).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(error) => (StatusCode::CONFLICT, error).into_response(),
+    }
+}
+
+fn no_profile(name: &str) -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        format!("No task profile named {:?}", name.trim()),
+    )
+        .into_response()
+}
+
+fn profile_error(error: ProfileError) -> Response {
+    let status = match error {
+        ProfileError::Invalid(_) => StatusCode::BAD_REQUEST,
+        ProfileError::Missing(_) => StatusCode::NOT_FOUND,
+        ProfileError::Write(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    (status, error.to_string()).into_response()
+}
+
+#[cfg_attr(test, utoipa::path(
+    get,
+    path = "/api/task-profiles",
+    tag = "Tasks",
+    operation_id = "list-task-profiles",
+    summary = "List task profiles",
+    description = "Saved task settings that new tasks can start from, by name.",
+    responses(
+        (status = 200, description = "Every task profile", body = Vec<TaskProfile>),
+    ),
+))]
+pub(crate) async fn list_profiles(State(state): State<AppState>) -> Response {
+    Json(state.read().await.tasks.profiles.list()).into_response()
+}
+
+#[cfg_attr(test, utoipa::path(
+    post,
+    path = "/api/task-profiles",
+    tag = "Tasks",
+    operation_id = "save-a-task-profile",
+    summary = "Save a task profile",
+    description = "Saves a task's settings under a name, replacing a profile of the same name. A task created with `profile` takes them.",
+    request_body = TaskProfile,
+    responses(
+        (status = 200, description = "The profile as saved", body = TaskProfile),
+        (status = 400, description = "An invalid profile", body = String, content_type = "text/plain"),
+        (status = 500, description = "The profile could not be written", body = String, content_type = "text/plain"),
+    ),
+))]
+pub(crate) async fn save_profile(
+    State(state): State<AppState>,
+    Json(profile): Json<TaskProfile>,
+) -> Response {
+    match state.read().await.tasks.profiles.save(&profile) {
+        Ok(profile) => Json(profile).into_response(),
+        Err(error) => profile_error(error),
+    }
+}
+
+#[cfg_attr(test, utoipa::path(
+    get,
+    path = "/api/task-profiles/{name}",
+    tag = "Tasks",
+    operation_id = "get-a-task-profile",
+    summary = "Get a task profile",
+    params(
+        ("name" = String, Path, description = "The profile's name"),
+    ),
+    responses(
+        (status = 200, description = "The profile", body = TaskProfile),
+        (status = 404, description = "No such profile", body = String, content_type = "text/plain"),
+    ),
+))]
+pub(crate) async fn get_profile(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> Response {
+    match state.read().await.tasks.profiles.get(&name) {
+        Some(profile) => Json(profile).into_response(),
+        None => no_profile(&name),
+    }
+}
+
+#[cfg_attr(test, utoipa::path(
+    delete,
+    path = "/api/task-profiles/{name}",
+    tag = "Tasks",
+    operation_id = "delete-a-task-profile",
+    summary = "Delete a task profile",
+    description = "Tasks created with it keep their settings.",
+    params(
+        ("name" = String, Path, description = "The profile's name"),
+    ),
+    responses(
+        (status = 204, description = "Deleted"),
+        (status = 404, description = "No such profile", body = String, content_type = "text/plain"),
+        (status = 500, description = "The profile could not be deleted from disk", body = String, content_type = "text/plain"),
+    ),
+))]
+pub(crate) async fn delete_profile(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> Response {
+    match state.read().await.tasks.profiles.delete(&name) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => profile_error(error),
     }
 }
 

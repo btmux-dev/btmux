@@ -11,9 +11,10 @@ import { Banner } from '@astryxdesign/core/Banner';
 import { InfoTip } from '@astryxdesign/core/InfoTip';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Switch } from '@astryxdesign/core/Switch';
+import { Popover } from '@astryxdesign/core/Popover';
 import clsx from 'clsx';
 import { layerTakesEscape } from '../../lib/layerEscape';
-import { Plus, X } from 'lucide-react';
+import { Plus, Trash2, X } from 'lucide-react';
 import { STAGE_ICONS } from './stageIcons';
 import type {
   AgentCli,
@@ -26,11 +27,22 @@ import type {
   Questions,
   ReviewStage,
   Reviser,
+  TaskProfile,
   TaskSpec,
 } from '../../generated/protocol';
 import type { ClientMessage } from '../../protocol/messages';
 import { useStore } from '../../state/store';
-import { AGENT_CLIS, EFFORTS, STAGE_COLORS, defaultAgent, emptySpec, type TaskStage } from '../../lib/tasks';
+import {
+  AGENT_CLIS,
+  EFFORTS,
+  STAGE_COLORS,
+  applyProfile,
+  cliLabel,
+  defaultAgent,
+  emptySpec,
+  profileOf,
+  type TaskStage,
+} from '../../lib/tasks';
 
 interface Props {
   isOpen: boolean;
@@ -115,6 +127,116 @@ function saveDefaults(spec: TaskSpec) {
   } catch {
     // Storage full or disabled; nothing to keep.
   }
+}
+
+/** A line about what a profile sets up. */
+function describeProfile(profile: TaskProfile): string {
+  const implementer = profile.implementer ? cliLabel(profile.implementer.cli) : 'the planner';
+  const parts = [
+    ...(profile.plan ? [`${cliLabel(profile.plan.planner.cli)} plans`] : []),
+    `${implementer} implements`,
+    profile.stages.length === 1 ? '1 review' : `${profile.stages.length} reviews`,
+    ...(profile.merge === 'auto' ? ['merges itself'] : []),
+  ];
+  const repo = profile.repo?.split(/[\\/]/).filter(Boolean).pop();
+  return [...(repo ? [repo] : []), parts.join(', ')].join(' · ');
+}
+
+/** Saves the form's settings under a name. */
+function SaveProfileButton({
+  spec,
+  initialName,
+  request,
+  onSaved,
+}: {
+  spec: TaskSpec;
+  /** The profile last applied, offered to replace. */
+  initialName: string;
+  request: (msg: ClientMessage) => Promise<string | null>;
+  onSaved: (name: string) => void;
+}) {
+  const profiles = useStore((s) => s.taskProfiles);
+  const [isOpen, setIsOpen] = useState(false);
+  const [name, setName] = useState('');
+  const [withRepo, setWithRepo] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const replaces = profiles.some((p) => p.name === name.trim());
+
+  const open = (value: boolean) => {
+    if (value) {
+      const current = profiles.find((p) => p.name === initialName);
+      setName(initialName);
+      setWithRepo(!!(current?.repo || current?.base));
+      setError(null);
+    }
+    setIsOpen(value);
+  };
+  const save = async () => {
+    if (!name.trim() || saving) return;
+    setSaving(true);
+    const failure = await request({ type: 'save_task_profile', profile: profileOf(name, spec, withRepo) });
+    setSaving(false);
+    if (failure) {
+      setError(failure);
+      return;
+    }
+    useStore.getState().showToast(`Task profile saved: ${name.trim()}`, 'success');
+    onSaved(name.trim());
+    setIsOpen(false);
+  };
+
+  return (
+    <Popover
+      label="Save as profile"
+      placement="above"
+      width={340}
+      isOpen={isOpen}
+      onOpenChange={open}
+      content={
+        <VStack gap={3}>
+          <TextInput
+            label="Profile name"
+            isRequired
+            labelTooltip="New tasks can start from it: pick it here, or name it with --profile, the API, or MCP. Saving under an existing name replaces that profile."
+            value={name}
+            onChange={(value) => {
+              setName(value);
+              setError(null);
+            }}
+            onKeyDown={(e: React.KeyboardEvent) => {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                void save();
+              }
+            }}
+            placeholder="Thorough review"
+          />
+          <Switch
+            label="Include repository and base branch"
+            size="sm"
+            value={withRepo}
+            onChange={setWithRepo}
+            isDisabled={!spec.repo.trim() && !spec.base?.trim()}
+          />
+          {error && <Banner status="error" title="Can't save the profile" description={error} />}
+          <HStack gap={2} hAlign="end">
+            <Button label="Cancel" variant="secondary" size="sm" onClick={() => setIsOpen(false)} />
+            <Button
+              label={replaces ? 'Replace' : 'Save'}
+              variant="primary"
+              size="sm"
+              isDisabled={!name.trim()}
+              isLoading={saving}
+              onClick={() => void save()}
+            />
+          </HStack>
+        </VStack>
+      }
+    >
+      <Button label="Save as profile" variant="ghost" />
+    </Popover>
+  );
 }
 
 /** An agent of an earlier step offered for this one, which then runs in its session. */
@@ -333,6 +455,9 @@ const QUESTION_OPTIONS = [
 /** A task to queue: what to do, where, and which agents plan, implement, and review it. */
 export function NewTaskDialog({ isOpen, onClose, request }: Props) {
   const [spec, setSpec] = useState<TaskSpec>(loadDefaults);
+  // The profile last applied or saved.
+  const [profileName, setProfileName] = useState('');
+  const profiles = useStore((s) => s.taskProfiles);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const titleRef = useRef<HTMLDivElement>(null);
@@ -382,6 +507,7 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
     }
     saveDefaults(task);
     useStore.getState().showToast(`Task queued: ${task.title.trim()}`, 'success');
+    setProfileName('');
     setSpec({ ...loadDefaults(), title: '', body: '' });
     onClose();
   };
@@ -408,6 +534,23 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
   };
   const hasReviewers = !!spec.plan?.review || spec.stages.some((stage) => stage.reviewer);
 
+  const pickProfile = (name: string) => {
+    const profile = profiles.find((p) => p.name === name);
+    if (!profile) return;
+    setSpec((prev) => applyProfile(prev, profile));
+    setProfileName(name);
+  };
+  const deleteProfile = async (name: string) => {
+    const failure = await request({ type: 'delete_task_profile', name });
+    if (failure) {
+      useStore.getState().showToast(`Can't delete the profile: ${failure}`, 'error');
+      return;
+    }
+    setProfileName((current) => (current === name ? '' : current));
+    useStore.getState().showToast(`Task profile deleted: ${name}`, 'info');
+  };
+  const pickedProfile = profiles.some((p) => p.name === profileName) ? profileName : undefined;
+
   return (
     <Dialog
       isOpen={isOpen}
@@ -432,6 +575,28 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
         content={
           <LayoutContent padding={4}>
             <VStack gap={4}>
+              {profiles.length > 0 && (
+                <HStack gap={2} vAlign="end">
+                  <Selector
+                    label="Profile"
+                    labelTooltip="Fills in the saved agents, review stages, questions, and merging. A saved repository uses its saved base branch or the remote's default. You can edit the form after applying a profile."
+                    width={360}
+                    placeholder="Pick a saved profile"
+                    hasSearch={profiles.length >= SEARCH_FROM}
+                    options={profiles.map((p) => ({ value: p.name, label: p.name, description: describeProfile(p) }))}
+                    value={pickedProfile}
+                    onChange={pickProfile}
+                  />
+                  {pickedProfile && (
+                    <IconButton
+                      label={`Delete profile ${pickedProfile}`}
+                      icon={<Trash2 />}
+                      variant="ghost"
+                      onClick={() => void deleteProfile(pickedProfile)}
+                    />
+                  )}
+                </HStack>
+              )}
               <VStack ref={titleRef}>
                 <TextInput
                   label="Title"
@@ -646,15 +811,18 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
         }
         footer={
           <LayoutFooter hasDivider>
-            <HStack gap={2} hAlign="end">
-              <Button label="Cancel" variant="secondary" onClick={onClose} />
-              <Button
-                label="Create task"
-                variant="primary"
-                isDisabled={!canSubmit}
-                isLoading={submitting}
-                onClick={() => void submit()}
-              />
+            <HStack gap={2} hAlign="between">
+              <SaveProfileButton spec={spec} initialName={profileName} request={request} onSaved={setProfileName} />
+              <HStack gap={2}>
+                <Button label="Cancel" variant="secondary" onClick={onClose} />
+                <Button
+                  label="Create task"
+                  variant="primary"
+                  isDisabled={!canSubmit}
+                  isLoading={submitting}
+                  onClick={() => void submit()}
+                />
+              </HStack>
             </HStack>
           </LayoutFooter>
         }

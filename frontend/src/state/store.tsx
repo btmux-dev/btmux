@@ -10,6 +10,7 @@ import type {
   Editor,
   ForgeStatus,
   Task,
+  TaskProfile,
   PopupSummary,
   TailscaleStatus,
   SandboxHealth,
@@ -59,6 +60,8 @@ interface AppStore {
   /** Every task, as the server last sent them. */
   tasks: Task[];
   setTasks: (tasks: Task[]) => void;
+  taskProfiles: TaskProfile[];
+  setTaskProfiles: (taskProfiles: TaskProfile[]) => void;
   setForges: (statuses: ForgeStatus[]) => void;
   agentTelemetry: Record<string, AgentTelemetry>;
   updateAgentTelemetry: (panes: AgentTelemetry[], replace?: boolean, removed?: string[]) => void;
@@ -281,6 +284,8 @@ export const useStore = create<AppStore>((set, get) => ({
   forges: new Map(),
   tasks: [],
   setTasks: (tasks) => set({ tasks }),
+  taskProfiles: [],
+  setTaskProfiles: (taskProfiles) => set({ taskProfiles }),
   setForges: (statuses) => set({ forges: new Map(statuses.map((s) => [forgeKey(s.repo_id, s.branch), s])) }),
   agentTelemetry: {},
   updateAgentTelemetry: (panes, replace = false, removed = []) =>

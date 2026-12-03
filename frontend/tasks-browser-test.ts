@@ -1,7 +1,16 @@
 /** Run with `bun browser-test-stack.ts tasks-browser-test.ts`. */
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { chromium, type Page } from 'playwright';
@@ -34,7 +43,13 @@ writeFileSync(path.join(agents, 'ask'), '');
 // The second stops without reporting, so btmux reminds it to decide.
 writeFileSync(path.join(agents, 'stall'), '');
 
-type Task = { id: number; phase: string; attention: { reason: string } | null; worktree: string | null; steps: { reminded: boolean }[] };
+type Task = {
+  id: number;
+  phase: string;
+  attention: { reason: string } | null;
+  worktree: string | null;
+  steps: { reminded: boolean }[];
+};
 const tasks = (page: Page) =>
   page.evaluate(async () => {
     const { useStore } = await import('/src/state/store.tsx' as string);
@@ -342,25 +357,33 @@ try {
   // A click on the preview, like Go to pane, shows the reviewer in the task's window, in the repo's session.
   await detail.locator(`[data-task-preview="${reviewer}"]`).click();
   await page.waitForURL((u) => u.pathname.startsWith('/s/hello-repo/w/'));
-  const shown = await waitForAsync(page, async (pane) => {
-    const { useStore } = await import('/src/state/store.tsx' as string);
-    const state = useStore.getState();
-    if (state.agentGridOpen) return null;
-    const session = state.allSessions.find((s: any) => s.name === 'hello-repo');
-    const window = session?.windows[session.active_window];
-    return window?.panes[window.active_pane]?.id === pane ? window.name : null;
-  }, reviewer);
+  const shown = await waitForAsync(
+    page,
+    async (pane) => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      const state = useStore.getState();
+      if (state.agentGridOpen) return null;
+      const session = state.allSessions.find((s: any) => s.name === 'hello-repo');
+      const window = session?.windows[session.active_window];
+      return window?.panes[window.active_pane]?.id === pane ? window.name : null;
+    },
+    reviewer,
+  );
   assert.equal(shown, '1-hello', 'the window follows the branch the implementer named');
 
   // Its own terminal sizes the pane again, with nothing left to fit.
   const fitButton = page.getByRole('button', { name: 'Fit to this screen' });
   const restored = async (what: string) => {
-    const grids = await waitForAsync(page, async (pane) => {
-      const { useStore } = await import('/src/state/store.tsx' as string);
-      const term = useStore.getState().terminals.get(pane);
-      const fit = term?.proposeDimensions();
-      return fit && fit.cols === term.cols && fit.rows === term.rows ? `${fit.cols}x${fit.rows}` : null;
-    }, reviewer);
+    const grids = await waitForAsync(
+      page,
+      async (pane) => {
+        const { useStore } = await import('/src/state/store.tsx' as string);
+        const term = useStore.getState().terminals.get(pane);
+        const fit = term?.proposeDimensions();
+        return fit && fit.cols === term.cols && fit.rows === term.rows ? `${fit.cols}x${fit.rows}` : null;
+      },
+      reviewer,
+    );
     await pty.until(grids!, what);
     await fitButton.waitFor({ state: 'detached' });
     return grids!;
@@ -472,8 +495,7 @@ try {
 
   // While the first review waits, a stage is added after the others, and one that hasn't started removed.
   type Stage = { reviewer: { cli: string } | null; fixer: string };
-  const stagesOf = async () =>
-    ((await tasks(page)).find((t) => t.id === 1) as unknown as { stages: Stage[] }).stages;
+  const stagesOf = async () => ((await tasks(page)).find((t) => t.id === 1) as unknown as { stages: Stage[] }).stages;
   const stagesBefore = await stagesOf();
   await setOpen(page, true);
   assert.equal(await detail.getByRole('button', { name: 'Remove review 1' }).count(), 0, 'review 1 has started');
@@ -513,10 +535,15 @@ try {
   // Answered: the review goes on, its findings go to the implementer, then the second stage.
   rmSync(path.join(agents, 'ask'));
   await setOpen(page, true);
-  await waitForAsync(page, async () => {
-    const { useStore } = await import('/src/state/store.tsx' as string);
-    return useStore.getState().tasks[0]?.phase === 'ready';
-  }, undefined, 90_000);
+  await waitForAsync(
+    page,
+    async () => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      return useStore.getState().tasks[0]?.phase === 'ready';
+    },
+    undefined,
+    90_000,
+  );
   await detail.getByText('Done; no pull request').first().waitFor();
   for (const step of ['Implement', 'Review 1', 'Fix review 1', 'Review 2', 'Review 3']) {
     await detail.getByText(step, { exact: true }).waitFor();
@@ -527,8 +554,15 @@ try {
   await page.locator('[data-task-group="cleanup"] [data-task-row="1"]').waitFor();
   assert.equal(await detail.locator('[data-task-step="checks"], [data-task-step="merge"]').count(), 0);
   // Each step names the model its agent reported, which may differ from the one asked for.
-  await detail.locator('[data-task-step="implement"]').getByText(/^Claude Code · fake-opus-1 · max effort · /).waitFor();
-  await detail.locator('[data-task-step="review"]').first().getByText(/^Codex · fake-gpt-mini · /).waitFor();
+  await detail
+    .locator('[data-task-step="implement"]')
+    .getByText(/^Claude Code · fake-opus-1 · max effort · /)
+    .waitFor();
+  await detail
+    .locator('[data-task-step="review"]')
+    .first()
+    .getByText(/^Codex · fake-gpt-mini · /)
+    .waitFor();
   assert.equal((await tasks(page))[0].attention, null);
   assert.deepEqual(
     (await tasks(page))[0].steps.map((step) => step.reminded),
@@ -562,7 +596,15 @@ try {
   const codex = calls.filter((args) => args[0] === 'codex');
   assert.equal(claude.length, 1, 'the implementer fixes the findings and reviews in its own session');
   assert.equal(codex.length, 2, 'a reviewer per stage, but for the implementer’s own');
-  assert.deepEqual(claude[0].slice(1, 8), ['--permission-mode', 'auto', '--model', 'fake-opus', '--effort', 'max', '--']);
+  assert.deepEqual(claude[0].slice(1, 8), [
+    '--permission-mode',
+    'auto',
+    '--model',
+    'fake-opus',
+    '--effort',
+    'max',
+    '--',
+  ]);
   // Each is told what to do with questions, and reviewers what the implementer reported.
   assert.match(claude[0].join('\n'), /decide it yourself/);
   assert(codex.some((args) => /put them in your findings/.test(args.join('\n'))));
@@ -642,7 +684,10 @@ try {
   await form.getByRole('combobox', { name: 'Implementer agent' }).click();
   await page.getByRole('option', { name: 'Planner', exact: true }).click();
   // The planner's session implements, with its model and effort.
-  assert(await form.getByRole('combobox', { name: 'Model' }).nth(2).isDisabled(), "the implementer's model is the planner's");
+  assert(
+    await form.getByRole('combobox', { name: 'Model' }).nth(2).isDisabled(),
+    "the implementer's model is the planner's",
+  );
   const removeStage = form.getByRole('button', { name: /^Remove stage/ });
   while ((await removeStage.count()) > 0) await removeStage.first().click();
   await form.getByRole('button', { name: 'Create task' }).click();
@@ -663,10 +708,15 @@ try {
   assert.equal(await animation(planRing), 'none');
   await page.emulateMedia({ forcedColors: null, reducedMotion: null });
   rmSync(holdPlan);
-  await waitForAsync(page, async () => {
-    const { useStore } = await import('/src/state/store.tsx' as string);
-    return useStore.getState().tasks.find((t: { id: number }) => t.id === 3)?.phase === 'ready';
-  }, undefined, 90_000);
+  await waitForAsync(
+    page,
+    async () => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      return useStore.getState().tasks.find((t: { id: number }) => t.id === 3)?.phase === 'ready';
+    },
+    undefined,
+    90_000,
+  );
   const plannedTask = (await tasks(page)).find((t) => t.id === 3) as Task & { steps: { kind: string }[] };
   assert.deepEqual(
     plannedTask.steps.map((step) => step.kind),
@@ -722,6 +772,62 @@ try {
   await waitForAsync(page, async () => !!document.activeElement?.closest('[data-task-row="2"]'));
   await page.keyboard.press('k');
   await detailShown(3);
+
+  // Profiles: saved with the CLI, applied and saved again in the form, deleted there.
+  const savedProfile = cli(['profile', 'save', 'Quick', '--repo', repo, '--review=self', '--auto-merge']);
+  assert.equal(savedProfile.status, 0, savedProfile.stderr);
+  await page.getByRole('button', { name: 'New task' }).first().click();
+  await form.getByRole('textbox', { name: 'Repository' }).fill('');
+  const base = form.getByRole('textbox', { name: 'Base branch' });
+  await base.fill('old-branch');
+  await form.getByRole('combobox', { name: 'Profile' }).click();
+  await page.getByRole('option', { name: /^Quick/ }).click();
+  assert.equal(await form.getByRole('textbox', { name: 'Repository' }).inputValue(), repo);
+  assert.equal(await base.inputValue(), '', "a profile's repository can use its default branch");
+  await form.getByRole('combobox', { name: 'Merging' }).getByText('Merge once checks pass').waitFor();
+  await form.getByRole('combobox', { name: 'Stage 1 reviewer agent' }).getByText('Implementer').waitFor();
+  assert.equal(await form.getByRole('button', { name: /^Remove stage/ }).count(), 1);
+  await form.getByRole('button', { name: 'Add stage' }).click();
+  await form.getByRole('button', { name: 'Save as profile' }).click();
+  const naming = page.getByRole('dialog', { name: 'Save as profile' });
+  const profileName = naming.getByRole('textbox', { name: 'Profile name' });
+  assert.equal(await profileName.inputValue(), 'Quick', 'the applied profile is offered to replace');
+  await naming.getByRole('button', { name: 'Replace' }).waitFor();
+  await profileName.fill('Twice');
+  await naming.getByRole('switch', { name: 'Include repository and base branch' }).click();
+  await naming.getByRole('button', { name: 'Save', exact: true }).click();
+  await naming.waitFor({ state: 'hidden' });
+  const twice = JSON.parse(cli(['profile', 'show', 'Twice']).stdout);
+  assert.equal(twice.repo, null);
+  assert.equal(twice.merge, 'auto');
+  assert.deepEqual(
+    twice.stages.map((stage: Stage) => stage.reviewer),
+    [null, null],
+  );
+  const fromProfile = cli(['create', 'Use Twice', 'Profile smoke test.', '--profile', 'Twice']);
+  assert.equal(fromProfile.status, 0, fromProfile.stderr);
+  const fromProfileId = fromProfile.stdout.trim();
+  const profileTask = JSON.parse(cli(['show', fromProfileId]).stdout);
+  assert.equal(profileTask.repo, parent, 'the CLI falls back to its current directory');
+  assert.equal(profileTask.merge, 'auto');
+  assert.equal(cli(['cancel', fromProfileId]).status, 0);
+  await form.getByRole('button', { name: 'Delete profile Twice' }).click();
+  await waitForAsync(page, async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    return useStore.getState().taskProfiles.length === 1;
+  });
+  assert.deepEqual(
+    JSON.parse(cli(['profile', 'list']).stdout).map((p: { name: string }) => p.name),
+    ['Quick'],
+  );
+  await form.getByRole('button', { name: 'Cancel' }).click();
+  await form.waitFor({ state: 'hidden' });
+  const mixed = cli(['create', 'Mixed', '--profile', 'Quick', '--review=codex']);
+  assert.notEqual(mixed.status, 0, 'a profile replaces the settings flags');
+  const missing = cli(['create', 'Missing', '--profile', 'Nope']);
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /No task profile/);
+  assert.equal(cli(['profile', 'delete', 'Quick']).status, 0);
 
   assert.deepEqual(errors, []);
 } finally {

@@ -3249,13 +3249,13 @@
           "Tasks"
         ],
         "summary": "Create a task",
-        "description": "Queues a task for agents to carry out. Refused from the panes of an unfinished task, so a task's agents can't create more.",
+        "description": "Queues a task for agents to carry out. Supply the settings or the name of a saved task profile. Refused from the panes of an unfinished task, so a task's agents can't create more.",
         "operationId": "create-a-task",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TaskSpec"
+                "$ref": "#/components/schemas/TaskRequest"
               }
             }
           },
@@ -3594,6 +3594,269 @@
           },
           "422": {
             "description": "A body that doesn't match its schema",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/task-profiles": {
+      "get": {
+        "tags": [
+          "Tasks"
+        ],
+        "summary": "List task profiles",
+        "description": "Saved task settings that new tasks can start from, by name.",
+        "operationId": "list-task-profiles",
+        "responses": {
+          "200": {
+            "description": "Every task profile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TaskProfile"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong access token",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Tasks"
+        ],
+        "summary": "Save a task profile",
+        "description": "Saves a task's settings under a name, replacing a profile of the same name. A task created with `profile` takes them.",
+        "operationId": "save-a-task-profile",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskProfile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The profile as saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskProfile"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid profile; or a malformed JSON body",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong access token",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+          },
+          "413": {
+            "description": "A body over the size limit",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "No `Content-Type: application/json`",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A body that doesn't match its schema",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The profile could not be written",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/task-profiles/{name}": {
+      "get": {
+        "tags": [
+          "Tasks"
+        ],
+        "summary": "Get a task profile",
+        "operationId": "get-a-task-profile",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The profile's name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The profile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskProfile"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A malformed ID",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong access token",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+          },
+          "404": {
+            "description": "No such profile",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Tasks"
+        ],
+        "summary": "Delete a task profile",
+        "description": "Tasks created with it keep their settings.",
+        "operationId": "delete-a-task-profile",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The profile's name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "400": {
+            "description": "A malformed ID",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong access token",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+          },
+          "404": {
+            "description": "No such profile",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The profile could not be deleted from disk",
             "content": {
               "text/plain": {
                 "schema": {
@@ -7319,6 +7582,49 @@
           "closed"
         ]
       },
+      "ProfileTaskSpec": {
+        "type": "object",
+        "description": "A task that takes its agents, stages, questions, and merging from a profile.",
+        "required": [
+          "title",
+          "profile"
+        ],
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string",
+            "description": "What should be accomplished; agents read it as written."
+          },
+          "profile": {
+            "type": "string",
+            "description": "The name of a saved task profile."
+          },
+          "repo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Overrides the profile's repository when given."
+          },
+          "fallback_repo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Used when neither the task nor its profile names a repository."
+          },
+          "base": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Overrides the profile's base branch. An empty string uses the remote's default."
+          }
+        },
+        "additionalProperties": false
+      },
       "PromptOutcome": {
         "type": "object",
         "required": [
@@ -8631,6 +8937,83 @@
           }
         }
       },
+      "TaskProfile": {
+        "type": "object",
+        "description": "A task's settings without its title and description, saved under a name.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Saving under a profile's name replaces it."
+          },
+          "repo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A repository for its tasks, as in a task; a task may name another."
+          },
+          "base": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A base branch for its tasks; a task may name another."
+          },
+          "plan": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PlanStage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "implementer": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentSpec",
+                "description": "`None` has the planner implement its plan, in its session."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReviewStage"
+            }
+          },
+          "merge": {
+            "$ref": "#/components/schemas/MergeMode"
+          },
+          "planner_questions": {
+            "$ref": "#/components/schemas/Questions"
+          },
+          "implementer_questions": {
+            "$ref": "#/components/schemas/Questions"
+          },
+          "reviewer_questions": {
+            "$ref": "#/components/schemas/Questions"
+          }
+        }
+      },
+      "TaskRequest": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ProfileTaskSpec"
+          },
+          {
+            "$ref": "#/components/schemas/TaskSpec"
+          }
+        ],
+        "description": "Queue a task with explicit settings or with a saved profile."
+      },
       "TaskSpec": {
         "type": "object",
         "description": "A task as submitted.",
@@ -8698,7 +9081,8 @@
             "$ref": "#/components/schemas/Questions",
             "description": "Unlike the planner and implementer, reviewers decide unless told to ask."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "TaskState": {
         "type": "string",
