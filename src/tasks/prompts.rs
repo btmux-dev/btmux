@@ -553,6 +553,7 @@ mod tests {
             merge_in_flight: false,
             attention: None,
             cleaned_up: false,
+            check_rounds: Vec::new(),
         }
     }
 
@@ -631,6 +632,8 @@ mod tests {
             auto_merge: false,
             conflicts: false,
             base: None,
+            checks_done: 0,
+            checks_total: 0,
         });
         let step = Step::new(StepKind::FixChecks, None, task.implementer.clone());
         let text = follow_up(&task, &step);
@@ -661,6 +664,8 @@ mod tests {
             auto_merge: false,
             conflicts: true,
             base: Some("release".into()),
+            checks_done: 0,
+            checks_total: 0,
         });
         let text = follow_up(&task, &step);
         assert!(text.contains("git fetch origin refs/heads/release"));

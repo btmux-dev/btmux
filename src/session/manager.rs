@@ -266,6 +266,14 @@ impl SessionManager {
             .map(AgentLifecycle::shown)
     }
 
+    /// What the pane's agent's last turn failed with, while it is done or idle.
+    pub fn agent_failure(&self, pane_id: Uuid) -> Option<String> {
+        self.agents
+            .get(&pane_id)
+            .filter(|agent| agent.is_active())
+            .and_then(|agent| agent.failure().map(str::to_owned))
+    }
+
     /// Identifies the pane's active agent instance, including explicitly reported ones.
     pub fn agent_id(&self, pane_id: Uuid) -> Option<u64> {
         self.agents
@@ -2787,6 +2795,7 @@ mod agent_tests {
             agent: Some("codex".to_string()),
             source: Some("hook".to_string()),
             message: None,
+            failure: None,
         }
     }
 

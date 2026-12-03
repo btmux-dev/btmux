@@ -144,6 +144,7 @@ struct Sample {
     agent: &'static str,
     model: Option<String>,
     timestamp: u64,
+    request_at: Option<u64>,
     identity: u64,
     /// A delta metric point's start time and value, which scales `usage`.
     delta: Option<(u64, f64)>,
@@ -487,6 +488,19 @@ async fn collect(
         return StatusCode::NOT_FOUND.into_response();
     }
     let now = now_seconds();
+    // Not retries of records already counted.
+    let seen = mgr.telemetry.panes.get(&id).map(|pane| &pane.seen);
+    let mut fresh = HashSet::new();
+    let requests: Vec<_> = samples
+        .iter()
+        .filter(|sample| {
+            !seen.is_some_and(|seen| seen.contains(&sample.identity))
+                && fresh.insert(sample.identity)
+        })
+        .filter_map(|sample| Some((sample.request_at?, sample.agent, sample.model.as_deref()?)))
+        .filter(|(at, _, model)| *at / 1000 <= now && !model.is_empty())
+        .collect();
+    mgr.tasks.record_models(id, &requests);
     let previous: Vec<_> = mgr.telemetry.panes.keys().copied().collect();
     let changed = mgr.telemetry.ingest(id, samples, now);
     let removed_panes: Vec<_> = previous
@@ -632,6 +646,8 @@ fn parse_logs(request: ExportLogsServiceRequest) -> Result<Vec<Sample>, StatusCo
                     }
                     _ => continue,
                 }
+                let request_at = (usage.requests > 0.0 && record.time_unix_nano != 0)
+                    .then_some(record.time_unix_nano / 1_000_000);
                 let timestamp = if record.time_unix_nano == 0 {
                     record.observed_time_unix_nano
                 } else {
@@ -654,6 +670,7 @@ fn parse_logs(request: ExportLogsServiceRequest) -> Result<Vec<Sample>, StatusCo
                     agent,
                     model,
                     timestamp,
+                    request_at,
                     identity,
                     delta: None,
                     usage,
@@ -735,6 +752,7 @@ fn parse_metrics(request: ExportMetricsServiceRequest) -> Result<Vec<Sample>, St
                         model: text_attr(&point.attributes, "model")
                             .map(|s| s.chars().take(100).collect()),
                         timestamp: point.time_unix_nano,
+                        request_at: None,
                         identity: hasher.finish(),
                         delta: Some((point.start_time_unix_nano, value)),
                         usage,

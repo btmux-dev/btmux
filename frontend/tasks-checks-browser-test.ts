@@ -47,6 +47,7 @@ type Task = {
   phase: string;
   attention: { reason: string; message: string | null } | null;
   steps: { kind: string; head: string | null; launched: boolean }[];
+  check_rounds: { after: number; state: string }[];
   worktree: string | null;
   merge_requested_at: number | null;
   marked_ready: boolean | null;
@@ -98,20 +99,51 @@ try {
     }
   };
 
+  // While checks run, the task is among those running checks, and its steps
+  // say how far they got.
+  writeFileSync(path.join(gh, 'pr', 'queue'), '');
+  writeFileSync(path.join(gh, 'pr', 'pending'), '');
+  await create('Say hello', 'Merge once checks pass');
+  await waitForTask(1, (task) => task.check_rounds[0]?.state === 'running');
+  await page.locator('[data-task-group="checks"] [data-task-row="1"]').waitFor();
+  const detail = page.locator('[data-task-detail="1"]');
+  const checks = detail.locator('[data-task-step="checks"]');
+  await checks.getByText(/^1 of 2 done/).waitFor();
+  await detail.getByText('Checks running: 1 of 2 done').first().waitFor();
+  await detail.locator('[data-task-step="merge"]').getByText(/^Automatic, once checks pass/).waitFor();
+  // The implementer's model, as its telemetry reported it.
+  await detail.locator('[data-task-step="implement"]').getByText(/^Claude Code · fake-opus-1 · /).waitFor();
+
   // Failed checks go to the implementer, whose fix passes them. The merge only
   // queues the pull request, so the task waits for GitHub to merge it.
-  writeFileSync(path.join(gh, 'pr', 'queue'), '');
-  await create('Say hello', 'Merge once checks pass');
+  rmSync(path.join(gh, 'pr', 'pending'));
   const queued = await waitForTask(1, (task) => task.merge_requested_at != null, 180_000);
   assert.equal(queued.phase, 'ready');
   assert.deepEqual(
     queued.steps.map((s) => s.kind),
     ['implement', 'fix_checks'],
   );
-  const detail = page.locator('[data-task-detail="1"]');
   await detail.getByText('Merging', { exact: false }).first().waitFor();
   await detail.getByText('Fix checks', { exact: true }).waitFor();
   await detail.getByText('Fixed the build.').waitFor();
+  await page.locator('[data-task-group="merging"] [data-task-row="1"]').waitFor();
+  // The failed round, with what failed, the fix, then the round that passed.
+  assert.deepEqual(
+    queued.check_rounds.map((round) => [round.after, round.state]),
+    [
+      [1, 'failed'],
+      [2, 'passed'],
+    ],
+  );
+  const steps = detail.locator('[data-task-stage="merge"] [data-task-step]');
+  await checks.nth(1).getByText(/^2 passed/).waitFor();
+  assert.deepEqual(
+    await steps.evaluateAll((els) => els.map((el) => el.getAttribute('data-task-step'))),
+    ['checks', 'fix_checks', 'checks', 'merge'],
+  );
+  await checks.first().getByText(/^1 of 2 failed/).waitFor();
+  await checks.first().getByRole('link', { name: 'CI / test' }).waitFor();
+  await detail.locator('[data-task-step="merge"]').getByText(/^Requested · GitHub merges it once it can/).waitFor();
   const calls = readFileSync(path.join(gh, 'log'), 'utf8');
   // The repository from origin's URL, then the pull request by URL, merged at the checked commit.
   assert.match(calls, /^pr create --repo github\.com\/test\/hello-ci --draft --head 1-hello --base main /m);
@@ -140,6 +172,7 @@ try {
   await detail.getByRole('button', { name: 'Retry' }).click();
   await waitForTask(1, (task) => task.phase === 'done');
   assert.equal(git(origin, 'branch', '--list', '1-hello'), '', 'the merged branch is deleted');
+  await detail.locator('[data-task-step="merge"]').getByText('Merged', { exact: true }).waitFor();
   rmSync(path.join(gh, 'pr', 'queue'));
 
   // A fix that changes nothing leaves the failure to the user, who can ask again.
@@ -151,7 +184,7 @@ try {
   const task = (await taskOf(page, 2))!;
   assert.equal(task.attention?.reason, 'checks_failed');
   assert.equal(task.phase, 'ready');
-  const failedCheck = second.getByRole('link', { name: 'CI / test' });
+  const failedCheck = second.getByRole('link', { name: 'CI / test' }).first();
   assert.equal(await failedCheck.getAttribute('href'), 'https://github.com/test/repo/actions/runs/1');
   await second.getByRole('button', { name: 'Fix checks' }).click();
   await waitForAsync(page, async () => {
@@ -189,15 +222,35 @@ try {
   writeFileSync(path.join(gh, 'pr', 'conflict'), '');
   writeFileSync(path.join(gh, 'pr', 'unknown'), '');
   const logged = readFileSync(path.join(gh, 'log'), 'utf8').length;
-  await create('Say hello once more', 'Merge once checks pass');
+  await create('Say hello once more', 'I merge the pull request');
+  const third = page.locator('[data-task-detail="3"]');
+  const readyToMerge = page.locator('[data-task-group="ready"] [data-task-row="3"]');
   const implemented = await waitForTask(3, (task) => task.steps[0]?.head != null);
   // The task's hello.txt meets another on main.
   writeFileSync(path.join(repo, 'hello.txt'), 'Hi.\n');
   git(repo, 'add', 'hello.txt');
   git(repo, 'commit', '-qm', 'Say hi');
   git(repo, 'push', '-q', 'origin', 'main');
+  await readyToMerge.click({ timeout: 120_000 });
+  const merge = async () => {
+    await third.getByRole('button', { name: 'Merge', exact: true }).click();
+    await page.getByRole('alertdialog', { name: 'Merge pull request #7?' }).getByRole('button', { name: 'Merge' }).click();
+  };
+  await merge();
+  await waitForTask(3, (task) => task.steps.length === 2);
+  await readyToMerge.waitFor({ timeout: 120_000 });
+  const thirdSteps = third.locator('[data-task-stage="merge"] [data-task-step]');
+  assert.deepEqual(
+    await thirdSteps.evaluateAll((els) => els.map((el) => el.getAttribute('data-task-step'))),
+    ['checks', 'resolve_conflicts', 'checks', 'merge'],
+  );
+  await merge();
   const merged = await waitForTask(3, (task) => task.phase === 'done' || !!task.attention, 240_000);
   assert.equal(merged.attention, null, JSON.stringify(merged.attention));
+  assert.deepEqual(
+    merged.check_rounds.map((round) => [round.after, round.state]),
+    [[1, 'passed'], [2, 'passed']],
+  );
   assert.deepEqual(
     merged.steps.map((s) => s.kind),
     ['implement', 'resolve_conflicts'],

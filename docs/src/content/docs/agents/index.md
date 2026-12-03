@@ -206,7 +206,9 @@ marked, to tick again only if it didn't.
 btmux notifies you when an agent gets blocked, fails, or finishes. A turn
 that ends with background work running notifies only if the agent doesn't
 start again by itself: while it is **waiting**, the notification is held (up
-to 10 minutes), and the turn it resumes notifies instead.
+to 10 minutes), and the turn it resumes notifies instead. A
+[task](tasks.md)'s agents don't notify on their own while it runs: the task
+notifies when it needs you.
 
 - **A dot** on the pane and its window, in every connected client. Viewing the
   pane clears it everywhere.

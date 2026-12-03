@@ -320,6 +320,8 @@ mod tests {
             auto_merge: false,
             conflicts: false,
             base: None,
+            checks_done: 0,
+            checks_total: 0,
         });
         assert_eq!(TaskState::of(&task), TaskState::Running, "merges itself");
         task.merge = MergeMode::Manual;

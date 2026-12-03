@@ -17,7 +17,7 @@ import { ArrowLeft, ListTodo, Plus, X } from 'lucide-react';
 import clsx from 'clsx';
 import { NARROW_QUERY } from '../../lib/touch';
 import { getAnimations } from '../../state/configDefaults';
-import type { Step, Task, TaskAction } from '../../generated/protocol';
+import type { ChecksRound, FailedCheck, Step, Task, TaskAction } from '../../generated/protocol';
 import type { ClientMessage } from '../../protocol/messages';
 import { useStore } from '../../state/store';
 import { formatSince } from '../../lib/agentGroups';
@@ -25,20 +25,24 @@ import {
   STAGE_COLORS,
   STAGE_LABELS,
   TASK_GROUP_LABELS,
-  activeStep,
   agentLabel,
   canChangeStages,
+  checksSummary,
   focusPane,
   followsUp,
   groupTasks,
+  mergeSummary,
+  rowStage,
   stepAgent,
   stepLabel,
-  stepRows,
   stepStage,
   stagesStarted,
   taskIsActive,
+  taskRows,
   taskStatus,
+  type RowProgress,
   type TaskGroup,
+  type TaskRow,
   type TaskStage,
 } from '../../lib/tasks';
 import { MAX_STAGES, NewTaskDialog } from './NewTaskDialog';
@@ -56,7 +60,10 @@ interface Props {
 const GROUP_DOT: Record<TaskGroup, 'warning' | 'accent' | 'success' | 'neutral'> = {
   attention: 'warning',
   running: 'accent',
+  checks: 'accent',
+  merging: 'accent',
   ready: 'success',
+  cleanup: 'neutral',
   finished: 'neutral',
 };
 
@@ -327,7 +334,7 @@ function TaskDetail({ task, now, act, isBusy, confirm, onAddReview, onGoToPane, 
           onClick={() => pane && onGoToPane(pane)}
         />
       )}
-      {attention?.reason === 'question' && current?.launched && (
+      {(attention?.reason === 'question' || attention?.reason === 'agent_error') && current?.launched && (
         <Button
           label="Remind to report"
           size="sm"
@@ -487,7 +494,9 @@ function TaskDetail({ task, now, act, isBusy, confirm, onAddReview, onGoToPane, 
         )}
         {attention && (
           <Banner
-            status={['error', 'checks_failed', 'conflicts'].includes(attention.reason) ? 'error' : 'warning'}
+            status={
+              ['error', 'agent_error', 'checks_failed', 'conflicts'].includes(attention.reason) ? 'error' : 'warning'
+            }
             title={attentionTitle(task)}
             description={attention.message ?? undefined}
           />
@@ -544,6 +553,8 @@ function attentionTitle(task: Task): string {
   switch (task.attention?.reason) {
     case 'question':
       return `The agent may be asking you something${where}`;
+    case 'agent_error':
+      return `The agent stopped on an error${where}`;
     case 'blocked':
       return `The agent is waiting for a decision${where}`;
     case 'agent_exited':
@@ -583,22 +594,7 @@ function TaskFacts({ task }: { task: Task }) {
         </HStack>
       ),
     ],
-    [
-      'Failed checks',
-      !!task.pr?.failed.length && (
-        <VStack gap={0.5} className="min-w-0">
-          {task.pr.failed.map((check, index) =>
-            check.url ? (
-              <Link key={`${check.name}-${check.url}-${index}`} href={check.url} isExternalLink>
-                {check.name}
-              </Link>
-            ) : (
-              <Text key={`${check.name}-${index}`}>{check.name}</Text>
-            ),
-          )}
-        </VStack>
-      ),
-    ],
+    ['Failed checks', !!task.pr?.failed.length && <FailedChecks checks={task.pr.failed} />],
     ['Merging', <Text key="merge">{task.merge === 'auto' ? 'Automatic, once checks pass' : 'By you'}</Text>],
   ];
   return (
@@ -618,6 +614,79 @@ function TaskFacts({ task }: { task: Task }) {
   );
 }
 
+function FailedChecks({ checks }: { checks: FailedCheck[] }) {
+  return (
+    <VStack gap={0.5} className="min-w-0">
+      {checks.map((check, index) =>
+        check.url ? (
+          <Link key={`${check.name}-${check.url}-${index}`} href={check.url} isExternalLink>
+            {check.name}
+          </Link>
+        ) : (
+          <Text key={`${check.name}-${index}`}>{check.name}</Text>
+        ),
+      )}
+    </VStack>
+  );
+}
+
+const ROUND_STATUS: Partial<Record<ChecksRound['state'], 'success' | 'error' | 'warning'>> = {
+  passed: 'success',
+  failed: 'error',
+  stopped: 'warning',
+};
+
+/** A row's label, description, status, and details. */
+function rowView(task: Task, row: TaskRow, progress: RowProgress, now: number) {
+  const attention = progress === 'active' && task.attention ? ('warning' as const) : undefined;
+  switch (row.type) {
+    case 'step': {
+      const { step } = row;
+      const real = 'agent' in step ? step : undefined;
+      const agent = stepAgent(task, step);
+      const time = real?.launched ? formatSince(real.started_at, real.ended_at ?? now) : real ? 'starting' : 'planned';
+      return {
+        label: stepLabel(step),
+        description: agent ? `${agentLabel(agent, real?.models, real?.launched)} · ${time}` : time,
+        status: attention ?? (progress === 'done' ? ('success' as const) : undefined),
+        details: real?.report && (
+          <VStack gap={1}>
+            <Text type="supporting" className="whitespace-pre-wrap">
+              {real.report.summary}
+            </Text>
+            {real.report.findings && (
+              <Text type="supporting" color="secondary" className="whitespace-pre-wrap">
+                {real.report.findings}
+              </Text>
+            )}
+          </VStack>
+        ),
+      };
+    }
+    case 'checks': {
+      const { round } = row;
+      const summary = progress === 'planned' ? 'On the pull request · planned' : checksSummary(round);
+      const time = round && progress !== 'planned' ? ` · ${formatSince(round.started_at, round.ended_at ?? now)}` : '';
+      return {
+        label: 'Checks',
+        description: summary + time,
+        status: (round && ROUND_STATUS[round.state]) ?? attention,
+        details: !!round?.failed.length && <FailedChecks checks={round.failed} />,
+      };
+    }
+    case 'merge': {
+      const since = task.merge_requested_at;
+      const time = since != null && task.phase === 'ready' ? ` · ${formatSince(since, now)}` : '';
+      return {
+        label: 'Merge',
+        description: mergeSummary(task) + time,
+        status: attention ?? (progress === 'done' ? ('success' as const) : undefined),
+        details: undefined,
+      };
+    }
+  }
+}
+
 function TaskSteps({
   task,
   now,
@@ -630,39 +699,44 @@ function TaskSteps({
   /** Removes a review stage that hasn't started. */
   onRemoveStage?: (index: number) => void;
 }) {
-  // Steps taken, then those still planned, in runs by stage.
-  const rows = stepRows(task);
+  // Steps taken, with their checks, then those still planned, in runs by stage.
+  const rows = taskRows(task);
   const started = stagesStarted(task);
-  const active = activeStep(task, rows.length);
-  const groups: { stage: TaskStage; start: number; steps: typeof rows }[] = [];
-  rows.forEach((step, index) => {
-    const stage = stepStage(step.kind);
+  /** The review stage a planned row removes, if it can be removed. */
+  const removable = (row: TaskRow) =>
+    onRemoveStage &&
+    row.type === 'step' &&
+    !('agent' in row.step) &&
+    (row.step.kind === 'review' || row.step.kind === 'self_review') &&
+    row.step.stage != null &&
+    row.step.stage >= started
+      ? row.step.stage
+      : null;
+  const groups: { stage: TaskStage; rows: typeof rows }[] = [];
+  for (const entry of rows) {
+    const stage = rowStage(entry.row);
     const last = groups[groups.length - 1];
-    if (last?.stage === stage) last.steps.push(step);
-    else groups.push({ stage, start: index, steps: [step] });
-  });
-  const status = (step: Step | Pick<Step, 'kind' | 'stage'>, index: number) => {
-    if (index === active && task.attention) return 'warning' as const;
-    if ('ended_at' in step && step.ended_at != null) return 'success' as const;
-    return undefined;
-  };
+    if (last?.stage === stage) last.rows.push(entry);
+    else groups.push({ stage, rows: [entry] });
+  }
   return (
     <VStack gap={1}>
       <HStack gap={1} vAlign="center">
         <Text type="label">Steps</Text>
         <InfoTip
           label="About steps"
-          content="Steps are grouped by stage, each in its color, and those still to come are dimmed. A fix runs only when its review finds something for the implementer, and a plan revision only when the plan review finds something for the planner. When the pull request's checks fail, the implementer fixes them, up to [tasks] fix-checks times. When it conflicts with its base, the implementer merges the base in."
+          content="Steps are grouped by stage, each in its color, and those still to come are dimmed. A fix runs only when its review finds something for the implementer, and a plan revision only when the plan review finds something for the planner. Once the steps are done, the pull request's checks run, then it is merged. When checks fail, the implementer fixes them, up to [tasks] fix-checks times, and they run again. When the pull request conflicts with its base, the implementer merges the base in."
         />
       </HStack>
       <VStack gap={2}>
-        {groups.map(({ stage, start, steps }) => {
-          // Where this run stands: done, underway at a step, or not reached.
-          const local = active < 0 ? -1 : Math.min(Math.max(active - start, -1), steps.length);
-          const underway = local >= 0 && local < steps.length;
+        {groups.map(({ stage, rows }, group) => {
+          // The active row; with none, all done or not reached.
+          const active = rows.findIndex((r) => r.progress === 'active');
+          const local = active >= 0 ? active : rows.every((r) => r.progress === 'done') ? rows.length : -1;
+          const underway = active >= 0;
           return (
             <VStack
-              key={`${stage}-${start}`}
+              key={`${stage}-${group}`}
               gap={1}
               data-task-stage={stage}
               data-task-animate={underway ? animate : undefined}
@@ -680,50 +754,30 @@ function TaskSteps({
                 density="compact"
                 label={`Task #${task.id} ${STAGE_LABELS[stage].toLowerCase()} steps`}
               >
-                {steps.map((step, offset) => {
-                  const index = start + offset;
-                  const real = 'agent' in step ? step : undefined;
-                  const agent = stepAgent(task, step);
-                  const time = real?.launched
-                    ? formatSince(real.started_at, real.ended_at ?? now)
-                    : real
-                      ? 'starting'
-                      : 'planned';
+                {rows.map(({ row, progress }, index) => {
+                  const view = rowView(task, row, progress, now);
+                  const stage = removable(row);
                   return (
                     <StepperStep
-                      key={`${step.kind}-${step.stage}-${index}`}
-                      step={offset}
-                      label={stepLabel(step)}
-                      description={agent ? `${agentLabel(agent)} · ${time}` : time}
-                      status={status(step, index)}
+                      key={rowKey(row, index)}
+                      step={index}
+                      label={view.label}
+                      description={view.description}
+                      status={view.status}
+                      data-task-step={row.type === 'step' ? row.step.kind : row.type}
                       endContent={
-                        !real &&
-                        onRemoveStage &&
-                        (step.kind === 'review' || step.kind === 'self_review') &&
-                        step.stage != null &&
-                        step.stage >= started && (
+                        stage != null && (
                           <IconButton
-                            label={`Remove ${stepLabel(step).toLowerCase()}`}
+                            label={`Remove ${view.label.toLowerCase()}`}
                             icon={<X />}
                             variant="ghost"
                             size="sm"
-                            onClick={() => step.stage != null && onRemoveStage(step.stage)}
+                            onClick={() => onRemoveStage?.(stage)}
                           />
                         )
                       }
                     >
-                      {real?.report && (
-                        <VStack gap={1}>
-                          <Text type="supporting" className="whitespace-pre-wrap">
-                            {real.report.summary}
-                          </Text>
-                          {real.report.findings && (
-                            <Text type="supporting" color="secondary" className="whitespace-pre-wrap">
-                              {real.report.findings}
-                            </Text>
-                          )}
-                        </VStack>
-                      )}
+                      {view.details}
                     </StepperStep>
                   );
                 })}
@@ -734,4 +788,15 @@ function TaskSteps({
       </VStack>
     </VStack>
   );
+}
+
+function rowKey(row: TaskRow, index: number): string {
+  switch (row.type) {
+    case 'step':
+      return `${row.step.kind}-${row.step.stage}-${index}`;
+    case 'checks':
+      return `checks-${row.round?.after ?? 'next'}-${index}`;
+    case 'merge':
+      return 'merge';
+  }
 }

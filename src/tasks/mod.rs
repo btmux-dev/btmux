@@ -12,6 +12,7 @@ mod prompts;
 mod runner;
 mod trust;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -332,10 +333,22 @@ pub struct Step {
     /// btmux reminded the agent to decide and report.
     #[serde(default)]
     pub reminded: bool,
+    /// The models observed in the agent's request telemetry for this step,
+    /// the most used first.
+    #[serde(default)]
+    pub models: Vec<String>,
+    /// The time range for attributing requests in a reused pane.
+    #[serde(default)]
+    model_window: Option<ModelWindow>,
+    /// Requests per model since this server started, which order `models`;
+    /// not saved, so counting doesn't save and send every task.
+    #[serde(skip)]
+    #[cfg_attr(test, ts(skip))]
+    model_requests: HashMap<String, u32>,
 }
 
 impl Step {
-    fn new(kind: StepKind, stage: Option<usize>, agent: AgentSpec) -> Self {
+    pub(crate) fn new(kind: StepKind, stage: Option<usize>, agent: AgentSpec) -> Self {
         Self {
             kind,
             stage,
@@ -349,8 +362,27 @@ impl Step {
             head: None,
             restarted: false,
             reminded: false,
+            models: Vec::new(),
+            model_window: None,
+            model_requests: HashMap::new(),
         }
     }
+
+    fn stop_model_window(&mut self) {
+        if let Some(window) = &mut self.model_window {
+            window.until.get_or_insert_with(now_millis);
+        }
+    }
+}
+
+/// A step's launch and report times in Unix milliseconds.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
+pub(crate) struct ModelWindow {
+    #[cfg_attr(test, ts(type = "number"))]
+    since: u64,
+    #[cfg_attr(test, ts(type = "number | null"))]
+    until: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -359,6 +391,8 @@ impl Step {
 pub enum AttentionReason {
     /// The agent stopped without reporting, so it is likely asking something.
     Question,
+    /// The agent's turn ended on an error, such as a rate limit.
+    AgentError,
     /// The agent is waiting on a permission prompt or another dialog.
     Blocked,
     /// The agent isn't running in its pane anymore.
@@ -444,6 +478,47 @@ pub struct TaskPr {
     /// Its base branch now, which may have been changed since the task began.
     #[serde(default)]
     pub base: Option<String>,
+    /// Checks that ended, of `checks_total`.
+    #[serde(default)]
+    pub checks_done: u32,
+    #[serde(default)]
+    pub checks_total: u32,
+}
+
+/// Where a round of checks stands, as btmux judges it.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
+pub enum ChecksState {
+    /// None have started on the pushed commit yet.
+    Waiting,
+    /// Some are running, or all passed and more may yet start.
+    Running,
+    /// All passed, or none started in time.
+    Passed,
+    Failed,
+    /// The task moved on without a result, as when the pull request conflicts.
+    Stopped,
+}
+
+/// The pull request's checks after a run of steps, while the task is ready.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
+pub struct ChecksRound {
+    /// Steps taken before it, which places it among them.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub after: usize,
+    /// The commit checked.
+    pub head: Option<String>,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub started_at: u64,
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub ended_at: Option<u64>,
+    pub state: ChecksState,
+    /// Checks that ended, of `total`.
+    pub done: u32,
+    pub total: u32,
+    pub failed: Vec<FailedCheck>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
@@ -515,6 +590,9 @@ pub struct Task {
     pub attention: Option<Attention>,
     /// The worktree and window were removed.
     pub cleaned_up: bool,
+    /// The pull request's checks each time the task was ready, oldest first.
+    #[serde(default)]
+    pub check_rounds: Vec<ChecksRound>,
 }
 
 impl Task {
@@ -522,6 +600,26 @@ impl Task {
         (self.phase == Phase::Running)
             .then(|| self.steps.last())
             .flatten()
+    }
+
+    /// The round of checks since the last step, if there is one.
+    pub fn current_round(&self) -> Option<&ChecksRound> {
+        let after = self.steps.len();
+        self.check_rounds.last().filter(|r| r.after == after)
+    }
+
+    /// Ends the current round of checks, as the task moves on before they did.
+    pub fn end_checks(&mut self) {
+        let after = self.steps.len();
+        let Some(round) = self
+            .check_rounds
+            .last_mut()
+            .filter(|r| r.after == after && r.ended_at.is_none())
+        else {
+            return;
+        };
+        round.ended_at = Some(now());
+        round.state = ChecksState::Stopped;
     }
 
     fn current_step_mut(&mut self) -> Option<&mut Step> {
@@ -770,6 +868,67 @@ impl Tasks {
         })
     }
 
+    /// Whether `pane_id` runs an agent of an unfinished task, whose
+    /// notifications are the runner's to send.
+    pub fn runs_agent(&self, pane_id: Uuid) -> bool {
+        let inner = self.inner.lock().unwrap();
+        inner
+            .saved
+            .tasks
+            .iter()
+            .any(|task| !task.phase.finished() && task.agent_panes().contains(&pane_id))
+    }
+
+    /// Records named requests from an OTLP export in their original steps.
+    pub(crate) fn record_models(&self, pane: Uuid, requests: &[(u64, &str, &str)]) {
+        if requests.is_empty() {
+            return;
+        }
+        let mut inner = self.inner.lock().unwrap();
+        let mut changed = false;
+        for step in inner
+            .saved
+            .tasks
+            .iter_mut()
+            .flat_map(|task| &mut task.steps)
+        {
+            if step.pane_id != Some(pane) || !step.launched {
+                continue;
+            }
+            let Some(window) = &step.model_window else {
+                continue;
+            };
+            let agent = step.agent.cli.program();
+            let before = step.models.clone();
+            for &(at, cli, model) in requests {
+                if cli != agent
+                    || at < window.since
+                    || window.until.is_some_and(|until| at >= until)
+                {
+                    continue;
+                }
+                let known = step.models.iter().any(|m| m == model);
+                if !known && step.models.len() >= 32 {
+                    continue;
+                }
+                if !known {
+                    step.models.push(model.to_owned());
+                }
+                *step.model_requests.entry(model.to_owned()).or_default() += 1;
+            }
+            // Stable, so ties keep the order first seen.
+            let counts = &step.model_requests;
+            step.models
+                .sort_by_key(|m| std::cmp::Reverse(counts.get(m).copied().unwrap_or(0)));
+            changed |= step.models != before;
+        }
+        if changed {
+            Self::save(&inner);
+            drop(inner);
+            self.publish();
+        }
+    }
+
     /// Wakes the runner.
     pub fn wake(&self) {
         self.wake.notify_one();
@@ -806,9 +965,13 @@ impl Tasks {
 }
 
 pub(crate) fn now() -> u64 {
+    now_millis() / 1000
+}
+
+fn now_millis() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
+        .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
 }
 
@@ -959,6 +1122,7 @@ pub fn create(
         merge_in_flight: false,
         attention: None,
         cleaned_up: false,
+        check_rounds: Vec::new(),
     }))
 }
 
@@ -1012,6 +1176,10 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
                     }
                     if task.merge_in_flight {
                         return Err(MERGING.into());
+                    }
+                    task.end_checks();
+                    if let Some(step) = task.current_step_mut() {
+                        step.stop_model_window();
                     }
                     task.phase = Phase::Canceled;
                     task.attention = None;
@@ -1084,6 +1252,9 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
                     step.started_at = now();
                     step.restarted = true;
                     step.reminded = false;
+                    step.models.clear();
+                    step.model_requests.clear();
+                    step.model_window = None;
                 }
                 task.attention = None;
             });
@@ -1118,6 +1289,7 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
                     });
                     // Nothing to wait for.
                     step.reported_at = Some(0);
+                    step.stop_model_window();
                 }
                 task.attention = None;
                 Ok(())
@@ -1254,6 +1426,7 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
             let mgr = state.read().await;
             mgr.tasks.update(id, |task| {
                 if !task.phase.finished() {
+                    task.end_checks();
                     task.phase = Phase::Done;
                     task.finished_at = Some(now());
                 }
@@ -1363,6 +1536,7 @@ your latest prompt asks, report with --step {current}"
             by_user: false,
         });
         step.reported_at = Some(now());
+        step.stop_model_window();
         if task.attention.as_ref().is_some_and(|a| !a.reason.holds()) {
             task.attention = None;
         }
@@ -1376,7 +1550,7 @@ your latest prompt asks, report with --step {current}"
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn agent() -> AgentSpec {
@@ -1387,7 +1561,7 @@ mod tests {
         }
     }
 
-    pub(super) fn manager() -> crate::session::manager::SessionManager {
+    pub(crate) fn manager() -> crate::session::manager::SessionManager {
         let (exit_tx, _) = tokio::sync::mpsc::unbounded_channel();
         let (meta_tx, _) = tokio::sync::mpsc::unbounded_channel();
         crate::session::manager::SessionManager::new(
@@ -1400,7 +1574,7 @@ mod tests {
         )
     }
 
-    pub(super) fn spec() -> TaskSpec {
+    pub(crate) fn spec() -> TaskSpec {
         TaskSpec {
             title: " Fix it ".into(),
             body: "Details".into(),
@@ -1435,6 +1609,50 @@ mod tests {
         assert_eq!(task.phase, Phase::Setup);
         let message: serde_json::Value = serde_json::from_str(&events.try_recv().unwrap()).unwrap();
         assert_eq!(message["type"], "tasks");
+    }
+
+    #[test]
+    fn attributes_delayed_model_requests_to_the_step_that_used_them() {
+        let mgr = manager();
+        let id = create(&mgr, spec()).unwrap();
+        let pane = Uuid::new_v4();
+        mgr.tasks.update(id, |task| {
+            for (kind, since, until) in [
+                (StepKind::Implement, 10_100, Some(10_300)),
+                (StepKind::FixChecks, 10_600, None),
+            ] {
+                let mut step = Step::new(kind, None, task.implementer.clone());
+                step.pane_id = Some(pane);
+                step.launched = true;
+                step.model_window = Some(ModelWindow { since, until });
+                task.steps.push(step);
+            }
+        });
+        mgr.tasks.record_models(
+            pane,
+            &[
+                (10_700, "claude", "fix-model"),
+                (10_250, "claude", "implement-model"),
+                (10_100, "claude", "helper-model"),
+                (10_100, "claude", "helper-model"),
+                (10_300, "claude", "between-turns"),
+                (10_900, "codex", "other-agent"),
+                (10_050, "claude", "before-launch"),
+            ],
+        );
+        let task = mgr.tasks.get(id).unwrap();
+        // Named once each, the most used first.
+        assert_eq!(task.steps[0].models, ["helper-model", "implement-model"]);
+        assert_eq!(task.steps[1].models, ["fix-model"]);
+        mgr.tasks.record_models(
+            pane,
+            &[
+                (10_200, "claude", "implement-model"),
+                (10_210, "claude", "implement-model"),
+            ],
+        );
+        let task = mgr.tasks.get(id).unwrap();
+        assert_eq!(task.steps[0].models, ["implement-model", "helper-model"]);
     }
 
     #[test]
@@ -1623,6 +1841,8 @@ mod tests {
                 auto_merge: false,
                 conflicts: false,
                 base: None,
+                checks_done: 0,
+                checks_total: 0,
             });
             task.merge_in_flight = true;
         });
@@ -1666,6 +1886,8 @@ mod tests {
                     auto_merge: false,
                     conflicts: false,
                     base: None,
+                    checks_done: 0,
+                    checks_total: 0,
                 });
             });
         };
