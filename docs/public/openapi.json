@@ -4955,6 +4955,7 @@
         "type": "string",
         "enum": [
           "question",
+          "agent_error",
           "blocked",
           "agent_exited",
           "pane_closed",
@@ -5858,7 +5859,7 @@
               },
               {
                 "type": "object",
-                "description": "An agent hook or `btmux` alert for a pane.",
+                "description": "An agent hook or `btmux` alert for a pane, or a task needing the user there.",
                 "required": [
                   "type"
                 ],
@@ -5872,11 +5873,11 @@
                 }
               }
             ],
-            "description": "An agent hook or `btmux` alert for a pane."
+            "description": "An agent hook or `btmux` alert for a pane, or a task needing the user there."
           },
           {
             "type": "object",
-            "description": "`btmux send-notification` or `POST /api/notify`.",
+            "description": "`btmux send-notification`, `POST /api/notify`, or a task needing the user.",
             "required": [
               "level",
               "title",
