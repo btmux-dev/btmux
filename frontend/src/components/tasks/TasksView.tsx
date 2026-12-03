@@ -500,7 +500,7 @@ function TaskDetail({ task, now, act, isBusy, confirm, onAddReview, onGoToPane, 
           animate={animate}
           onRemoveStage={
             canChangeStages(task) && !isBusy('remove_stage')
-              ? (index) => void act({ type: 'remove_stage', index })
+              ? (index) => void act({ type: 'remove_stage', index, expected_stages: task.stages })
               : undefined
           }
         />

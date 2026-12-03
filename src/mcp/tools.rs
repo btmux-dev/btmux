@@ -147,6 +147,8 @@ struct TaskActionParams {
     stages: Option<Vec<tasks::ReviewStage>>,
     /// For remove_stage: the stage's index from 0, as steps' `stage` gives it.
     stage_index: Option<usize>,
+    /// For remove_stage: the stage list the caller selected from, if available.
+    expected_stages: Option<Vec<tasks::ReviewStage>>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -741,6 +743,7 @@ impl BtmuxMcpServer {
             delete_branch,
             stages,
             stage_index,
+            expected_stages,
         }): Parameters<TaskActionParams>,
     ) -> Result<CallToolResult, ErrorData> {
         let action = match action {
@@ -760,6 +763,7 @@ impl BtmuxMcpServer {
                 index: stage_index.ok_or_else(|| {
                     ErrorData::invalid_params("remove_stage needs stage_index", None)
                 })?,
+                expected_stages,
             },
             TaskActionName::CleanUp => TaskAction::CleanUp {
                 keep_branch: !delete_branch.unwrap_or(false),

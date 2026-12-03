@@ -8375,6 +8375,16 @@
                 "type": "integer",
                 "minimum": 0
               },
+              "expected_stages": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "$ref": "#/components/schemas/ReviewStage"
+                },
+                "description": "The stage list the caller selected from, if it has one."
+              },
               "type": {
                 "type": "string",
                 "enum": [

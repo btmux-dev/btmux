@@ -580,7 +580,7 @@ impl Task {
             .map(|r| r.summary.as_str())
     }
 
-    /// How many review stages have started: those that haven't come after.
+    /// Review stages up to and including the last scheduled stage.
     pub fn stages_started(&self) -> usize {
         self.steps
             .iter()
@@ -648,6 +648,9 @@ pub enum TaskAction {
     RemoveStage {
         #[cfg_attr(test, ts(type = "number"))]
         index: usize,
+        /// The stage list the caller selected from, if it has one.
+        #[serde(default)]
+        expected_stages: Option<Vec<ReviewStage>>,
     },
     /// Remove the worktree and window, and the branch unless `keep_branch`.
     CleanUp { keep_branch: bool },
@@ -1187,6 +1190,9 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
             if stages.is_empty() {
                 return Err("No review stages given".into());
             }
+            if stages.len() > MAX_STAGES {
+                return Err(format!("At most {MAX_STAGES} review stages"));
+            }
             let stages = stages
                 .iter()
                 .map(check_stage)
@@ -1206,12 +1212,18 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
             mgr.tasks.wake();
             Ok(())
         }
-        TaskAction::RemoveStage { index } => {
+        TaskAction::RemoveStage {
+            index,
+            expected_stages,
+        } => {
             let mgr = state.read().await;
             let removed = mgr.tasks.update(id, |task| {
                 changing_stages(task)?;
+                if expected_stages.is_some_and(|stages| stages != task.stages) {
+                    return Err("Review stages changed; choose a stage again".into());
+                }
                 if index >= task.stages.len() {
-                    return Err(format!("The task has no review stage {}", index + 1));
+                    return Err("Review stage is out of range".into());
                 }
                 if index < task.stages_started() {
                     return Err(format!("Review stage {} has already started", index + 1));
@@ -1929,11 +1941,27 @@ mod tests {
         assert!(act(&state, id, add(&[])).await.is_err());
 
         // The stage underway stays; one that hasn't started goes.
-        let remove = |index| TaskAction::RemoveStage { index };
+        let remove = |index| TaskAction::RemoveStage {
+            index,
+            expected_stages: None,
+        };
         let started = act(&state, id, remove(0)).await.unwrap_err();
         assert!(started.contains("already started"), "{started}");
         assert!(act(&state, id, remove(3)).await.is_err());
+        assert_eq!(
+            act(&state, id, remove(usize::MAX)).await.unwrap_err(),
+            "Review stage is out of range"
+        );
+        let previous = stages().await;
         act(&state, id, remove(1)).await.unwrap();
+        let stale = TaskAction::RemoveStage {
+            index: 1,
+            expected_stages: Some(previous),
+        };
+        assert!(act(&state, id, stale)
+            .await
+            .unwrap_err()
+            .contains("stages changed"));
         assert_eq!(clis(stages().await), [AgentCli::Claude, AgentCli::Agy]);
 
         // Kept in tasks.json.
@@ -1997,7 +2025,15 @@ mod tests {
         assert_eq!((step.kind, step.stage), (StepKind::SelfReview, Some(1)));
         assert_eq!(task.stages[1].fixer, Fixer::Implementer);
         // It has started, so it stays.
-        let refused = act(&state, id, TaskAction::RemoveStage { index: 1 }).await;
+        let refused = act(
+            &state,
+            id,
+            TaskAction::RemoveStage {
+                index: 1,
+                expected_stages: None,
+            },
+        )
+        .await;
         assert!(refused.unwrap_err().contains("already started"));
     }
 
