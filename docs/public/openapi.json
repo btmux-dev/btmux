@@ -3563,7 +3563,7 @@
             }
           },
           "409": {
-            "description": "The task's state doesn't allow it now, or Git or GitHub failed",
+            "description": "The task's state doesn't allow it now, or Git or the forge failed",
             "content": {
               "text/plain": {
                 "schema": {
@@ -4962,7 +4962,7 @@
           "error",
           "checks_failed",
           "conflicts",
-          "github_unreachable",
+          "forge_unreachable",
           "pr_closed"
         ]
       },
@@ -6116,7 +6116,7 @@
       },
       "FailedCheck": {
         "type": "object",
-        "description": "A check that failed, as `gh` names it.",
+        "description": "A check that failed, as the forge names it (a job, on GitLab).",
         "required": [
           "name"
         ],
@@ -6146,6 +6146,14 @@
         "enum": [
           "reviewer",
           "implementer"
+        ]
+      },
+      "Forge": {
+        "type": "string",
+        "enum": [
+          "github",
+          "gitlab",
+          "gitea"
         ]
       },
       "GuestShell": {
@@ -8294,12 +8302,12 @@
               "null"
             ],
             "format": "int64",
-            "description": "Unix seconds when GitHub accepted a merge, which may only queue it or\nturn on auto-merge; the task is merged once GitHub says so.",
+            "description": "Unix seconds when the forge accepted a merge, which may only queue it\nor turn on auto-merge; the task is merged once the forge says so.",
             "minimum": 0
           },
           "merge_armed": {
             "type": "boolean",
-            "description": "A merge btmux asked for may have turned on GitHub's auto-merge, which\noutlasts failed checks and pushes."
+            "description": "A merge btmux asked for may have turned on the forge's auto-merge,\nwhich outlasts failed checks and pushes."
           },
           "marked_ready": {
             "type": [
@@ -8556,6 +8564,10 @@
           "status"
         ],
         "properties": {
+          "forge": {
+            "$ref": "#/components/schemas/Forge",
+            "description": "Where it is: a GitLab merge request, else a pull request."
+          },
           "number": {
             "type": "integer",
             "format": "int32",
@@ -8593,7 +8605,7 @@
           },
           "auto_merge": {
             "type": "boolean",
-            "description": "GitHub merges it by itself once it can."
+            "description": "The forge merges it by itself once it can."
           },
           "conflicts": {
             "type": "boolean",

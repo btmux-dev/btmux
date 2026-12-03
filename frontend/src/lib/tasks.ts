@@ -3,12 +3,15 @@ import type {
   AgentSpec,
   AttentionReason,
   ChecksRound,
+  Forge,
   ReviewStage,
   Step,
   StepKind,
   Task,
   TaskSpec,
 } from '../generated/protocol';
+
+const FORGE_NAMES: Record<Forge, string> = { github: 'GitHub', gitlab: 'GitLab', gitea: 'Gitea' };
 
 export type TaskGroup = 'attention' | 'running' | 'checks' | 'merging' | 'ready' | 'cleanup' | 'finished';
 
@@ -257,7 +260,7 @@ export const ATTENTION_LABELS: Record<AttentionReason, string> = {
   error: 'Error',
   checks_failed: 'Checks failed',
   conflicts: 'Conflicts',
-  github_unreachable: 'GitHub unreachable',
+  forge_unreachable: 'Forge unreachable',
   pr_closed: 'Pull request closed',
 };
 
@@ -336,7 +339,7 @@ export function mergeSummary(task: Task): string {
   if (task.pr?.status === 'merged')
     return task.phase === 'done' || task.phase === 'canceled' ? 'Merged' : 'Merged · cleaning up';
   if (task.pr?.conflicts) return 'After conflicts are resolved';
-  if (mergeRequested(task)) return 'Requested · GitHub merges it once it can';
+  if (mergeRequested(task)) return `Requested · ${FORGE_NAMES[task.pr?.forge ?? 'github']} merges it once it can`;
   if (task.phase === 'ready' && checksPassed(task)) {
     if (task.pr?.status === 'draft') return 'Waiting for you to mark the pull request ready';
     return task.merge === 'auto' ? 'Merging' : 'Waiting for you to merge';

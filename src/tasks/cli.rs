@@ -53,7 +53,7 @@ pub enum TaskCommand {
     FixChecks { id: TaskId },
     /// Have the implementer resolve the pull request's conflicts with its base.
     ResolveConflicts { id: TaskId },
-    /// Ask GitHub to merge the pull request.
+    /// Ask the forge to merge the pull request.
     Merge { id: TaskId },
     /// Add review stages after the others. A task ready to merge goes back to review.
     AddReview {
@@ -272,7 +272,7 @@ pub async fn run(profile: Option<&str>, command: &TaskCommand) -> i32 {
         }
         TaskCommand::Delete { id } => (id, TaskAction::Delete),
     };
-    // Merging and cleaning up wait for GitHub and Git.
+    // Merging and cleaning up wait for the forge and Git.
     let timeout = Duration::from_secs(300);
     let path = format!("/api/tasks/{id}/action");
     let body = serde_json::to_value(action).unwrap();

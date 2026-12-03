@@ -25,13 +25,13 @@ import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Selector, SelectorOption, type SelectorOptionData } from '@astryxdesign/core/Selector';
 import { Bot, Eye, EyeOff, RotateCcw, X } from 'lucide-react';
-import { githubKey, useStore } from '../state/store';
+import { forgeKey, useStore } from '../state/store';
 import { ClientMessage } from '../protocol/messages';
 import type { AgentStatus, PaneGit } from '../state/types';
 import { AgentStatusBadge } from './PaneTitleBar';
 import { AGENTS } from './AgentIcon';
 import { AGENT_DOT_VARIANT } from './AgentNavItem';
-import { GithubBadge } from './GithubBadge';
+import { ForgeBadge } from './ForgeBadge';
 import { AGENT_GROUP_LABELS, formatSince, groupAgents, summarizeAgents } from '../lib/agentGroups';
 import { formatCost, formatTokens, recentUsage } from '../lib/agentUsage';
 import { MirrorPane } from './MirrorPane';
@@ -274,7 +274,7 @@ export function AgentGrid({ send, request }: Props) {
   const allSessions = useStore((s) => s.allSessions);
   const agentPanes = useStore((s) => s.agentPanes);
   const telemetry = useStore((s) => s.agentTelemetry);
-  const github = useStore((s) => s.github);
+  const forges = useStore((s) => s.forges);
   const config = useStore((s) => s.config);
   const location = useLocation();
   const navigate = useNavigate();
@@ -640,8 +640,8 @@ export function AgentGrid({ send, request }: Props) {
     ];
     return parts.filter(Boolean).join(' · ') || null;
   };
-  const githubStatus = (entry: AgentPaneEntry) =>
-    entry.git?.branch ? github.get(githubKey(entry.git.repo_id, entry.git.branch)) : undefined;
+  const forgeStatus = (entry: AgentPaneEntry) =>
+    entry.git?.branch ? forges.get(forgeKey(entry.git.repo_id, entry.git.branch)) : undefined;
   const since = (entry: AgentPaneEntry) => (entry.since == null ? null : formatSince(entry.since, now));
 
   const sidebar = (
@@ -819,7 +819,7 @@ export function AgentGrid({ send, request }: Props) {
           const n = number(entry);
           const size = packed.sizes[i];
           const detail = paneDetail(entry);
-          const status = githubStatus(entry);
+          const status = forgeStatus(entry);
           const spent = usage(entry);
           const time = since(entry);
           // The row gap, as a line of its own (gap-x-3's height).
@@ -906,7 +906,7 @@ export function AgentGrid({ send, request }: Props) {
                       {detail}
                     </Text>
                     {status ? (
-                      <GithubBadge status={status} size="sm" />
+                      <ForgeBadge status={status} size="sm" />
                     ) : (
                       entry.git?.branch && (
                         <Text type="supporting" color="secondary" maxLines={1} className="btm-mono max-w-1/3 min-w-0">

@@ -18,7 +18,7 @@ The list groups tasks by what they wait for:
 | Needs you         | Waiting for [your answer or decision](#when-a-task-needs-you)                    |
 | Running           | Setting up or working on a step                                                  |
 | Running checks    | Waiting for the pull request's checks                                            |
-| Merging           | Ready to merge automatically, awaiting GitHub, or cleaning up after the merge    |
+| Merging           | Ready to merge automatically, awaiting the forge, or cleaning up after the merge |
 | Ready to merge    | Checks passed or none ran, and the pull request waits for you to merge it         |
 | Ready to clean up | Done without a pull request and waiting for you to clean up                       |
 | Finished          | Merged and cleaned up, or canceled                                               |
@@ -119,18 +119,19 @@ resolves conflicts runs once that's done.
    after the push). The task's steps show how many have finished and which
    failed.
 6. **Merge.** Automatic merging starts once checks pass; otherwise the task
-   is ready for you to choose **Merge**. Either asks GitHub to merge that
-   commit, and the task shows **Merging** until GitHub has: a branch with a
-   merge queue only queues it. If the queue drops it, the task asks you. A
-   pull request merged on GitHub counts too.
+   is ready for you to choose **Merge**. Either asks the forge to merge that
+   commit, and the task shows **Merging** until it has: a branch with a merge
+   queue only queues it, and GitLab merges once a running pipeline passes. If
+   the queue drops it, the task asks you. A pull request merged on the forge
+   counts too.
 7. **Fix checks**, if any fail once all have finished. The implementer is
-   told which checks failed, reads their logs with `gh`, fixes and commits,
+   told which checks failed, reads their logs with the forge's CLI, fixes and commits,
    and btmux pushes, so the checks run again. This repeats up to `fix-checks` times (3 by
    default). A failure the change didn't cause, such as a flaky test, gets
    no fix: the implementer says so, and the task waits for you.
 8. **Resolve conflicts**, if the pull request conflicts with its base, such
    as after the base moved on. This comes before checks, which may not run
-   on a conflicting pull request, and also when GitHub refuses a merge for
+   on a conflicting pull request, and also when the forge refuses a merge for
    it. The implementer merges the base into its branch, resolves the
    conflicts, and commits; btmux pushes. Rebasing would need a force push,
    so it doesn't. After 3 rounds in a row, or one that changed nothing, the
@@ -142,11 +143,13 @@ resolves conflicts runs once that's done.
    **Clean up** to discard them. The same goes for commits the merge didn't
    include, whose branch **Clean up** keeps.
 
-Pull requests need a GitHub `origin` and [`gh`](https://cli.github.com).
-Without one, a task stops after its last step with its work on the branch, and
-**Clean up** removes the worktree and window but keeps the branch. btmux names
-the repository from `origin`'s URL in every `gh` command, so `gh`'s default
-repository and `GH_REPO` don't change which pull request a task acts on.
+Pull requests need an `origin` on GitHub, GitLab, or Gitea and the forge's
+CLI, logged in (see [Pull request status](../features/files-and-git.md#pull-request-status)):
+`gh`, `glab` (which opens merge requests), or `gt`. Without one, a task stops
+after its last step with its work on the branch, and **Clean up** removes the
+worktree and window but keeps the branch. btmux names the repository from
+`origin`'s URL in every command, so a CLI's default repository and variables
+like `GH_REPO` don't change which pull request a task acts on.
 
 ## Questions
 
@@ -194,7 +197,7 @@ it checks, so a task whose checks failed shows that round, with links to the
 failed checks, then **Fix checks**, then the next round. A round that ended
 because the pull request conflicts with its base shows as stopped, before
 **Resolve conflicts**. **Merge** says whether you merge or btmux does, and
-when GitHub is merging it.
+when the forge is merging it.
 
 While agents work, checks run, or a merge is underway, the current step's
 ring ripples and the task's status shimmers, in its details and in the list;
@@ -221,7 +224,7 @@ start yourself in the task's window notify as usual. That happens when:
 | Checks failed         | Checks still fail after the implementer's fixes, or it found none |
 | Conflicts             | The pull request still conflicts with its base after resolutions  |
 | Pull request closed   | The pull request was closed without merging                       |
-| Error                 | Setup, a push, or `gh` failed; the message says what              |
+| Error                 | Setup, a push, or the forge's CLI failed; the message says what   |
 
 Beside a task's details is a live preview of the pane it most wants you to
 see: the current step's agent, or the one waiting for you. Click it, or
@@ -241,7 +244,7 @@ Other actions:
 | Mark step done     | Ends the step without the agent's report                                  |
 | Restart step       | Closes the step's pane and starts a new agent for it; a fix, the implementer's own review, a plan revision, or the planner's implementation is sent to it again |
 | Retry              | Tries again after an error, or after you reopen a closed pull request     |
-| Merge              | Asks GitHub to merge the pull request at the commit last checked          |
+| Merge              | Asks the forge to merge at the commit last checked                       |
 | Add review         | Adds a review stage after the others; see [Changing review stages](#changing-review-stages) |
 | Fix checks         | Has the implementer fix the failed checks once more, or before the rest end |
 | Resolve conflicts  | Has the implementer merge the base and resolve conflicts once more        |
@@ -351,3 +354,8 @@ The values shown are the defaults. They come before the model, effort, and
 prompt, so they set how much an agent may do without asking. Claude Code
 and Codex start as `btmux claude` and `btmux codex` would start them, so their
 [usage](usage.md) is counted.
+
+For GitLab, `merge-method = "rebase"` requires a project that allows
+fast-forward merges without squashing. GitLab can fast-forward the checked
+commit when the branch is up to date, or rebase on the server if that project
+option is enabled.

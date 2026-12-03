@@ -108,16 +108,41 @@ The [session switcher](../start/first-steps.md#sessions) colors sessions by
 repository, shows each window's branch, and marks branches that are ahead,
 behind, or have changes.
 
-## GitHub status
+## Pull request status
 
-The pane's GitHub badge shows the pull request, review status, and check
-counts. Click it to open the PR or, if there's none, the branch.
+A pane on a branch pushed to GitHub, GitLab, or Gitea shows a badge with the
+forge's logo, its pull request (a merge request on GitLab, as `!12`), review
+status, and check counts (pipeline jobs on GitLab). Click it to open the pull
+request or, if there's none, the branch.
 
-Install the [GitHub CLI](https://cli.github.com) and run `gh auth login`.
-btmux fetches status through `gh`.
+btmux asks each forge through its CLI, so it never reads a credential. Install
+the one you need and log in:
+
+| Forge  | CLI                                         | Log in            |
+| ------ | ------------------------------------------- | ----------------- |
+| GitHub | [`gh`](https://cli.github.com)              | `gh auth login`   |
+| GitLab | [`glab`](https://gitlab.com/gitlab-org/cli) | `glab auth login` |
+| Gitea  | [`gt`](https://gitea.com/gitea/cli)         | `gt auth login`   |
+
+Only github.com, gitlab.com, gitea.com, and the hosts you list are asked, so a
+remote can't send a CLI's credentials elsewhere. List self-hosted instances,
+or turn a forge off:
 
 ```toml
 [github]
 enabled = true
 hosts = ["github.example.com"]   # GitHub Enterprise hosts to ask too
+
+[gitlab]
+hosts = ["gitlab.example.com"]
+
+[gitea]
+hosts = ["gitea.example.com"]
 ```
+
+If your Gitea instance uses a custom port or serves from a subpath, list its
+full base URL, such as `https://gitea.example.com:8443/git`, and use a web
+remote on that URL.
+
+Gitea can't look pull requests up by branch, so badges search the 50 most
+recently updated ones.

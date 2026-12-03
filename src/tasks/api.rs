@@ -158,7 +158,7 @@ pub(crate) async fn wait_for_task(
     responses(
         (status = 204, description = "Done; a merge may only be queued"),
         (status = 404, description = "No such task", body = String, content_type = "text/plain"),
-        (status = 409, description = "The task's state doesn't allow it now, or Git or GitHub failed", body = String, content_type = "text/plain"),
+        (status = 409, description = "The task's state doesn't allow it now, or Git or the forge failed", body = String, content_type = "text/plain"),
     ),
 ))]
 pub(crate) async fn task_action(

@@ -1,4 +1,4 @@
-//! Git and GitHub CLI commands the runner needs, run off the lock.
+//! Git and forge CLI commands the runner needs, run off the lock.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -7,11 +7,11 @@ use std::time::Duration;
 
 use tokio::process::Command;
 
-use super::{ChecksStatus, FailedCheck, PrStatus, TaskPr};
+use super::{PrStatus, TaskPr};
+use crate::forge::{gitea, github, gitlab, Cli, Forge, Hosts, Repo, Viewed};
 
 const GIT_TIMEOUT: Duration = Duration::from_secs(120);
 const CLONE_TIMEOUT: Duration = Duration::from_secs(1800);
-const GH_TIMEOUT: Duration = Duration::from_secs(60);
 
 async fn output(mut command: Command, what: &str, timeout: Duration) -> Result<String, String> {
     command
@@ -19,7 +19,6 @@ async fn output(mut command: Command, what: &str, timeout: Duration) -> Result<S
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GH_PROMPT_DISABLED", "1")
         .kill_on_drop(true);
     let output = tokio::time::timeout(timeout, command.output())
         .await
@@ -154,13 +153,13 @@ pub async fn start_point(repo: &Path, base: &str) -> Result<String, String> {
     Ok(local)
 }
 
-/// `origin`'s GitHub repository as `gh --repo` takes it (`host/owner/name`),
-/// from its configured URL, before any `insteadOf` rewrite.
-pub async fn github_repo(repo: &Path, hosts: &[String]) -> Option<String> {
+/// `origin`'s repository on a forge, from its configured URL, before any
+/// `insteadOf` rewrite.
+pub async fn forge_repo(repo: &Path, hosts: &Hosts) -> Option<Repo> {
     let url = git(repo, &["config", "--get", "remote.origin.url"])
         .await
         .ok()?;
-    crate::github::repo_slug(&url, hosts)
+    crate::forge::parse_remote_url(&url, hosts)
 }
 
 /// Creates `task-<id>` (or `task-<id>-2`, …) at `start` and returns its name.
@@ -192,6 +191,49 @@ pub async fn create_branch(repo: &Path, id: u64, start: &str) -> Result<String, 
 
 pub async fn head(worktree: &Path) -> Result<String, String> {
     git(worktree, &["rev-parse", "HEAD"]).await
+}
+
+/// Checks the forge's exact commits without changing refs or the worktree.
+pub(crate) async fn merge_conflicts(dir: &Path, base: &str, head: &str) -> Option<bool> {
+    for sha in [base, head] {
+        if !matches!(sha.len(), 40 | 64) || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        if git(dir, &["cat-file", "-e", &format!("{sha}^{{commit}}")])
+            .await
+            .is_err()
+        {
+            git(
+                dir,
+                &[
+                    "fetch",
+                    "--no-tags",
+                    "--no-write-fetch-head",
+                    "--no-recurse-submodules",
+                    "--refmap=",
+                    "origin",
+                    "--",
+                    sha,
+                ],
+            )
+            .await
+            .ok()?;
+        }
+    }
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(dir)
+        .args(["merge-tree", "--write-tree", base, head])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    match command.status().await.ok()?.code()? {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
 }
 
 pub async fn branch(worktree: &Path) -> Result<String, String> {
@@ -270,337 +312,183 @@ pub async fn push(worktree: &Path, branch: &str) -> Result<(), String> {
     .map(|_| ())
 }
 
-/// The GitHub CLI, found as the GitHub status finds it.
-async fn gh(shell: &str, dir: &Path) -> Result<Command, String> {
-    let gh = crate::github::gh(shell)
-        .await
-        .ok_or("The GitHub CLI (gh) isn't installed")?;
-    let mut command = Command::new(&gh.program);
-    if let Some(path) = &gh.path {
-        command.env("PATH", path);
-    }
-    // Commands name their repository or pull request themselves.
-    command.env_remove("GH_REPO").current_dir(dir);
-    Ok(command)
-}
-
-/// Whether GitHub has worked out if the pull request can be merged: it
-/// doesn't for one no longer open.
-fn mergeable_known(value: &serde_json::Value) -> bool {
-    value["state"].as_str() != Some("OPEN")
-        || matches!(
-            value["mergeable"].as_str(),
-            Some("MERGEABLE" | "CONFLICTING")
+/// A forge's CLI, found as the forge status finds it.
+async fn cli(shell: &str, forge: Forge) -> Result<Cli, String> {
+    crate::forge::cli(shell, forge).await.ok_or_else(|| {
+        format!(
+            "The {} CLI ({}) isn't installed",
+            forge.name(),
+            forge.program()
         )
-}
-
-fn parse_pr(value: &serde_json::Value) -> Option<TaskPr> {
-    let number = value["number"].as_u64()? as u32;
-    let url = value["url"].as_str()?.to_string();
-    let status = match value["state"].as_str()? {
-        "MERGED" => PrStatus::Merged,
-        "CLOSED" => PrStatus::Closed,
-        _ if value["isDraft"].as_bool() == Some(true) => PrStatus::Draft,
-        _ => PrStatus::Open,
-    };
-    let rollup = &value["statusCheckRollup"];
-    let checks = checks(rollup);
-    let (checks_done, checks_total) = progress(rollup);
-    Some(TaskPr {
-        number,
-        url,
-        status,
-        checks,
-        failed: failed(rollup),
-        head: value["headRefOid"].as_str().map(str::to_owned),
-        auto_merge: value["autoMergeRequest"].is_object(),
-        // `UNKNOWN` while GitHub works it out.
-        conflicts: value["mergeable"].as_str() == Some("CONFLICTING"),
-        base: value["baseRefName"].as_str().map(str::to_owned),
-        checks_done,
-        checks_total,
     })
 }
 
-/// How many current checks ended, of how many.
-fn progress(rollup: &serde_json::Value) -> (u32, u32) {
-    let items = current_checks(rollup);
-    let done = items
-        .iter()
-        .filter(|item| {
-            let state = check_state(item);
-            is_failure(state) || matches!(state, "SUCCESS" | "NEUTRAL" | "SKIPPED")
-        })
-        .count();
-    (done as u32, items.len() as u32)
-}
-
-/// A check run's conclusion, or a status context's state.
-fn check_state(item: &serde_json::Value) -> &str {
-    item["conclusion"]
-        .as_str()
-        .filter(|c| !c.is_empty())
-        .or_else(|| item["state"].as_str())
-        .unwrap_or("")
-}
-
-fn is_failure(state: &str) -> bool {
-    matches!(
-        state,
-        "FAILURE"
-            | "ERROR"
-            | "CANCELLED"
-            | "TIMED_OUT"
-            | "ACTION_REQUIRED"
-            | "STARTUP_FAILURE"
-            // Given up on by GitHub: it will neither pass nor fail.
-            | "STALE"
-    )
-}
-
-/// The rollup without runs that gave no result and were superseded by a newer
-/// run of the same check: canceled by `concurrency`, say. An older failure
-/// stays, since the newer run may be for another event.
-fn current_checks(rollup: &serde_json::Value) -> Vec<&serde_json::Value> {
-    let items = rollup.as_array().map(Vec::as_slice).unwrap_or_default();
-    let key = |item: &serde_json::Value| {
-        let text = |field: &str| item[field].as_str().unwrap_or("").to_owned();
-        (text("workflowName"), text("name"), text("context"))
-    };
-    let started = |item: &serde_json::Value| item["startedAt"].as_str().unwrap_or("").to_owned();
-    items
-        .iter()
-        .filter(|item| {
-            let no_result = matches!(check_state(item), "CANCELLED" | "SKIPPED" | "STALE");
-            !no_result
-                || !items
-                    .iter()
-                    .any(|other| key(other) == key(item) && started(other) > started(item))
-        })
-        .collect()
-}
-
-/// The rollup's overall state. A failure counts once nothing is pending, so a
-/// fix sees every failed check.
-fn checks(rollup: &serde_json::Value) -> Option<ChecksStatus> {
-    let items = current_checks(rollup);
-    if items.is_empty() {
-        return None;
-    }
-    let mut failure = false;
-    for item in items {
-        match check_state(item) {
-            state if is_failure(state) => failure = true,
-            "SUCCESS" | "NEUTRAL" | "SKIPPED" => {}
-            _ => return Some(ChecksStatus::Pending),
-        }
-    }
-    Some(if failure {
-        ChecksStatus::Failure
-    } else {
-        ChecksStatus::Success
-    })
-}
-
-/// Failed check runs (named with their workflow) and status contexts.
-fn failed(rollup: &serde_json::Value) -> Vec<FailedCheck> {
-    current_checks(rollup)
-        .into_iter()
-        .filter(|item| is_failure(check_state(item)))
-        .filter_map(|item| {
-            let name = match (item["workflowName"].as_str(), item["name"].as_str()) {
-                (Some(workflow), Some(name)) if !workflow.is_empty() => {
-                    format!("{workflow} / {name}")
-                }
-                (_, Some(name)) => name.to_owned(),
-                _ => item["context"].as_str()?.to_owned(),
-            };
-            let url = item["detailsUrl"]
-                .as_str()
-                .or_else(|| item["targetUrl"].as_str())
-                .filter(|u| !u.is_empty())
-                .map(str::to_owned);
-            Some(FailedCheck { name, url })
-        })
-        .collect()
-}
-
-const PR_FIELDS: &str = "number,url,state,isDraft,headRefOid,baseRefName,autoMergeRequest,\
-mergeable,statusCheckRollup";
-
-/// The pull request `selector` names: its URL, or a branch of `repo`.
+/// The pull request at `url` on `forge`.
 pub async fn pr_view(
     shell: &str,
     dir: &Path,
-    selector: &str,
-    repo: Option<&str>,
+    forge: Forge,
+    url: &str,
 ) -> Result<Option<TaskPr>, String> {
-    let value = view(shell, dir, selector, repo).await?;
-    Ok(value.as_ref().and_then(parse_pr))
+    Ok(view(shell, dir, forge, url).await?.map(|viewed| viewed.pr))
 }
 
-async fn view(
-    shell: &str,
-    dir: &Path,
-    selector: &str,
-    repo: Option<&str>,
-) -> Result<Option<serde_json::Value>, String> {
-    let mut command = gh(shell, dir).await?;
-    command.args(["pr", "view", selector, "--json", PR_FIELDS]);
-    if let Some(repo) = repo {
-        command.args(["--repo", repo]);
-    }
-    match output(command, "gh pr view", GH_TIMEOUT).await {
-        Ok(json) => serde_json::from_str(&json)
-            .map(Some)
-            .map_err(|e| format!("gh pr view: {e}")),
-        Err(error) if error.contains("no pull requests found") => Ok(None),
-        Err(error) => Err(error),
+async fn view(shell: &str, dir: &Path, forge: Forge, url: &str) -> Result<Option<Viewed>, String> {
+    let cli = cli(shell, forge).await?;
+    match forge {
+        Forge::Github => github::view(&cli, dir, url).await,
+        Forge::Gitlab => gitlab::view(&cli, dir, url).await,
+        Forge::Gitea => gitea::view(&cli, dir, url).await,
     }
 }
 
-/// Views at most this many times while GitHub works out mergeability.
+/// Views at most this many times while the forge works out mergeability.
 const MERGEABLE_TRIES: u32 = 6;
 /// Between those views.
-const MERGEABLE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+const MERGEABLE_WAIT: Duration = Duration::from_secs(3);
 
-/// The pull request at `url` once GitHub knows whether it conflicts, or as
-/// last seen if it doesn't after a while. GitHub works that out in the
+/// The pull request at `url` once the forge knows whether it conflicts, or as
+/// last seen if it doesn't after a while. Forges work that out in the
 /// background, as after a refused merge.
 pub async fn pr_view_mergeable(
     shell: &str,
     dir: &Path,
+    forge: Forge,
     url: &str,
 ) -> Result<Option<TaskPr>, String> {
     let mut tries = 1;
     loop {
-        let value = view(shell, dir, url, None).await?;
-        let known = value.as_ref().is_none_or(mergeable_known);
+        let viewed = view(shell, dir, forge, url).await?;
+        let known = viewed.as_ref().is_none_or(|viewed| viewed.mergeable_known);
         if known || tries >= MERGEABLE_TRIES {
-            return Ok(value.as_ref().and_then(parse_pr));
+            return Ok(viewed.map(|viewed| viewed.pr));
         }
         tries += 1;
         tokio::time::sleep(MERGEABLE_WAIT).await;
     }
 }
 
+/// The pull request of `branch` in `repo`.
+async fn pr_view_branch(
+    cli: &Cli,
+    dir: &Path,
+    repo: &Repo,
+    branch: &str,
+) -> Result<Option<TaskPr>, String> {
+    let viewed = match repo.forge {
+        Forge::Github => github::view_branch(cli, dir, repo, branch).await,
+        Forge::Gitlab => gitlab::view_branch(cli, dir, repo, branch).await,
+        Forge::Gitea => gitea::view_branch(cli, dir, repo, branch).await,
+    };
+    Ok(viewed?.map(|viewed| viewed.pr))
+}
+
 /// Opens a draft pull request for `branch` in `repo`, or finds the one already open.
-#[allow(clippy::too_many_arguments)]
 pub async fn pr_create(
     shell: &str,
     worktree: &Path,
-    repo: &str,
+    repo: &Repo,
     branch: &str,
     base: &str,
     title: &str,
     body: &str,
 ) -> Result<TaskPr, String> {
-    if let Some(pr) = pr_view(shell, worktree, branch, Some(repo)).await? {
+    let cli = cli(shell, repo.forge).await?;
+    if let Some(pr) = pr_view_branch(&cli, worktree, repo, branch).await? {
         if matches!(pr.status, PrStatus::Draft | PrStatus::Open) {
             return Ok(pr);
         }
     }
-    let mut command = gh(shell, worktree).await?;
-    command.args([
-        "pr", "create", "--repo", repo, "--draft", "--head", branch, "--base", base, "--title",
-        title, "--body", body,
-    ]);
-    output(command, "gh pr create", GH_TIMEOUT).await?;
-    pr_view(shell, worktree, branch, Some(repo))
+    let dir = worktree;
+    match repo.forge {
+        Forge::Github => github::create(&cli, dir, repo, branch, base, title, body).await,
+        Forge::Gitlab => gitlab::create(&cli, dir, repo, branch, base, title, body).await,
+        Forge::Gitea => gitea::create(&cli, dir, repo, branch, base, title, body).await,
+    }?;
+    pr_view_branch(&cli, worktree, repo, branch)
         .await?
-        .ok_or_else(|| "gh created no pull request".to_string())
+        .ok_or_else(|| format!("{} created no {}", cli.forge.program(), repo.forge.change()))
 }
 
-/// Later commands name the pull request by URL, which names its repository.
-pub async fn pr_ready(shell: &str, worktree: &Path, url: &str) -> Result<(), String> {
-    let mut command = gh(shell, worktree).await?;
-    command.args(["pr", "ready", url]);
-    output(command, "gh pr ready", GH_TIMEOUT).await.map(|_| ())
+/// Marks the draft ready.
+pub async fn pr_ready(shell: &str, dir: &Path, forge: Forge, url: &str) -> Result<(), String> {
+    let cli = cli(shell, forge).await?;
+    match forge {
+        Forge::Github => github::ready(&cli, dir, url).await,
+        Forge::Gitlab => gitlab::ready(&cli, dir, url).await,
+        Forge::Gitea => gitea::ready(&cli, dir, url).await,
+    }
 }
 
 /// Converts the pull request back to a draft.
-pub async fn pr_draft(shell: &str, dir: &Path, url: &str) -> Result<(), String> {
-    let mut command = gh(shell, dir).await?;
-    command.args(["pr", "ready", url, "--undo"]);
-    output(command, "gh pr ready --undo", GH_TIMEOUT)
-        .await
-        .map(|_| ())
+pub async fn pr_draft(shell: &str, dir: &Path, forge: Forge, url: &str) -> Result<(), String> {
+    let cli = cli(shell, forge).await?;
+    match forge {
+        Forge::Github => github::draft(&cli, dir, url).await,
+        Forge::Gitlab => gitlab::draft(&cli, dir, url).await,
+        Forge::Gitea => gitea::draft(&cli, dir, url).await,
+    }
 }
 
-/// Asks GitHub to merge the pull request, only if its head is still `head`.
-/// GitHub may only queue it or turn on auto-merge, so it isn't merged yet.
+/// Asks the forge to merge the pull request, only if its head is still
+/// `head`. It may only queue it or turn on auto-merge, so it isn't merged yet.
 pub async fn pr_merge(
     shell: &str,
     dir: &Path,
+    forge: Forge,
     url: &str,
     method: crate::config::MergeMethod,
     head: Option<&str>,
 ) -> Result<(), String> {
-    let mut command = gh(shell, dir).await?;
-    command.args(["pr", "merge", url, method.flag()]);
-    if let Some(head) = head {
-        command.args(["--match-head-commit", head]);
+    let cli = cli(shell, forge).await?;
+    match forge {
+        Forge::Github => github::merge(&cli, dir, url, method, head).await,
+        Forge::Gitlab => gitlab::merge(&cli, dir, url, method, head).await,
+        Forge::Gitea => gitea::merge(&cli, dir, url, method, head).await,
     }
-    output(command, "gh pr merge", GH_TIMEOUT).await.map(|_| ())
 }
 
-/// Whether GitHub still has the open pull request in its merge queue, or
-/// `None` if it's no longer open.
-pub async fn pr_queued(shell: &str, dir: &Path, url: &str) -> Result<Option<bool>, String> {
-    let value = pr_queue(shell, dir, url).await?;
-    parse_queued(&value).ok_or_else(|| "gh api graphql: unexpected reply".to_string())
-}
-
-/// Takes an open pull request out of the merge queue if it is still there.
-pub async fn pr_dequeue(shell: &str, dir: &Path, url: &str) -> Result<(), String> {
-    let value = pr_queue(shell, dir, url).await?;
-    match parse_queued(&value) {
-        Some(Some(false)) => return Ok(()),
-        Some(None) => return Err("The pull request is no longer open; retry to refresh it".into()),
-        Some(Some(true)) => {}
-        None => return Err("gh api graphql: unexpected reply".into()),
-    }
-    let id = value["data"]["resource"]["id"]
-        .as_str()
-        .ok_or("gh api graphql: no pull request ID")?;
-    const MUTATION: &str =
-        "mutation($id:ID!){dequeuePullRequest(input:{id:$id}){mergeQueueEntry{id}}}";
-    pr_graphql(shell, dir, url, MUTATION, format!("id={id}")).await?;
-    Ok(())
-}
-
-async fn pr_queue(shell: &str, dir: &Path, url: &str) -> Result<serde_json::Value, String> {
-    const QUERY: &str =
-        "query($url:URI!){resource(url:$url){...on PullRequest{id state isInMergeQueue}}}";
-    pr_graphql(shell, dir, url, QUERY, format!("url={url}")).await
-}
-
-async fn pr_graphql(
+/// Whether the forge still means to merge the open pull request, in a merge
+/// queue or train, or `None` if it's no longer open.
+pub async fn pr_queued(
     shell: &str,
     dir: &Path,
+    forge: Forge,
     url: &str,
-    query: &str,
-    variable: String,
-) -> Result<serde_json::Value, String> {
-    let host = url
-        .split_once("://")
-        .and_then(|(_, rest)| rest.split('/').next())
-        .ok_or_else(|| format!("Not a pull request URL: {url}"))?;
-    let mut command = gh(shell, dir).await?;
-    command.args(["api", "graphql", "--hostname", host, "-f"]);
-    command.arg(format!("query={query}"));
-    command.arg("-f").arg(variable);
-    let json = output(command, "gh api graphql", GH_TIMEOUT).await?;
-    serde_json::from_str(&json).map_err(|e| format!("gh api graphql: {e}"))
+) -> Result<Option<bool>, String> {
+    let cli = cli(shell, forge).await?;
+    match forge {
+        Forge::Github => github::queued(&cli, dir, url).await,
+        Forge::Gitlab => gitlab::queued(&cli, dir, url).await,
+        Forge::Gitea => gitea::queued(&cli, dir, url).await,
+    }
 }
 
-fn parse_queued(value: &serde_json::Value) -> Option<Option<bool>> {
-    let pr = &value["data"]["resource"];
-    let queued = pr["isInMergeQueue"].as_bool()?;
-    Some((pr["state"].as_str()? == "OPEN").then_some(queued))
+/// Takes an open pull request out of GitHub's merge queue if it is still
+/// there. Elsewhere a queued merge is auto-merge, which `pr_disable_auto` ends.
+pub async fn pr_dequeue(shell: &str, dir: &Path, forge: Forge, url: &str) -> Result<(), String> {
+    if forge != Forge::Github {
+        return Ok(());
+    }
+    github::dequeue(&cli(shell, forge).await?, dir, url).await
 }
 
-/// Whether `head`, merged on GitHub, holds every commit of the local `branch`.
+/// Turns off auto-merge that a merge request turned on.
+pub async fn pr_disable_auto(
+    shell: &str,
+    dir: &Path,
+    forge: Forge,
+    url: &str,
+) -> Result<(), String> {
+    let cli = cli(shell, forge).await?;
+    match forge {
+        Forge::Github => github::disable_auto(&cli, dir, url).await,
+        Forge::Gitlab => gitlab::disable_auto(&cli, dir, url).await,
+        Forge::Gitea => gitea::disable_auto(&cli, dir, url).await,
+    }
+}
+
+/// Whether `head`, merged on the forge, holds every commit of the local `branch`.
 pub async fn holds_branch(repo: &Path, branch: &str, head: &str) -> bool {
     let Ok(local) = git(
         repo,
@@ -618,26 +506,16 @@ pub async fn holds_branch(repo: &Path, branch: &str, head: &str) -> bool {
     if local == head {
         return true;
     }
-    // Commits added on GitHub, such as a merge of the base.
+    // Commits added on the forge, such as a merge of the base.
     let _ = git(repo, &["fetch", "origin", "--", head]).await;
     git(repo, &["merge-base", "--is-ancestor", &local, head])
         .await
         .is_ok()
 }
 
-/// Turns off auto-merge that a merge request turned on.
-pub async fn pr_disable_auto(shell: &str, dir: &Path, url: &str) -> Result<(), String> {
-    let mut command = gh(shell, dir).await?;
-    command.args(["pr", "merge", url, "--disable-auto"]);
-    output(command, "gh pr merge --disable-auto", GH_TIMEOUT)
-        .await
-        .map(|_| ())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn tells_urls_from_paths() {
@@ -650,130 +528,6 @@ mod tests {
         assert_eq!(clone_name("git@github.com:a/b.git").as_deref(), Some("b"));
         assert_eq!(clone_name("https://github.com/a/b/").as_deref(), Some("b"));
         assert_eq!(clone_name("https://x/-rf"), None);
-    }
-
-    #[test]
-    fn groups_checks() {
-        assert_eq!(checks(&json!([])), None);
-        assert_eq!(
-            checks(
-                &json!([{"status": "COMPLETED", "conclusion": "SUCCESS"}, {"state": "SUCCESS"}])
-            ),
-            Some(ChecksStatus::Success)
-        );
-        assert_eq!(
-            checks(&json!([{"status": "IN_PROGRESS", "conclusion": ""}, {"state": "SUCCESS"}])),
-            Some(ChecksStatus::Pending)
-        );
-        assert_eq!(
-            checks(&json!([{"state": "FAILURE"}, {"status": "IN_PROGRESS"}])),
-            Some(ChecksStatus::Pending),
-            "the rest may fail too"
-        );
-        assert_eq!(
-            checks(&json!([{"state": "FAILURE"}, {"state": "SUCCESS"}])),
-            Some(ChecksStatus::Failure)
-        );
-        assert_eq!(
-            checks(&json!([{"status": "COMPLETED", "conclusion": "STALE"}, {"state": "SUCCESS"}])),
-            Some(ChecksStatus::Failure),
-            "neither passed nor pending forever"
-        );
-        let run = |conclusion: &str, at: &str| json!({"name": "test", "workflowName": "CI", "conclusion": conclusion, "startedAt": at});
-        let (old, new) = ("2026-01-01T00:00:00Z", "2026-01-01T00:01:00Z");
-        let rollup = json!([run("SUCCESS", new), run("CANCELLED", old)]);
-        assert_eq!(checks(&rollup), Some(ChecksStatus::Success), "superseded");
-        assert!(failed(&rollup).is_empty());
-        for rollup in [
-            json!([run("CANCELLED", new), run("SUCCESS", old)]),
-            json!([run("SUCCESS", new), run("FAILURE", old)]),
-        ] {
-            assert_eq!(checks(&rollup), Some(ChecksStatus::Failure));
-        }
-    }
-
-    #[test]
-    fn counts_checks_that_ended() {
-        assert_eq!(progress(&json!([])), (0, 0));
-        let rollup = json!([
-            {"status": "COMPLETED", "conclusion": "SUCCESS"},
-            {"status": "IN_PROGRESS", "conclusion": ""},
-            {"state": "PENDING"},
-            {"state": "FAILURE"},
-            {"status": "COMPLETED", "conclusion": "SKIPPED"},
-        ]);
-        assert_eq!(progress(&rollup), (3, 5));
-        // A superseded run doesn't count.
-        let run = |conclusion: &str, at: &str| json!({"name": "test", "conclusion": conclusion, "startedAt": at});
-        let rollup = json!([
-            run("", "2026-01-01T00:01:00Z"),
-            run("CANCELLED", "2026-01-01T00:00:00Z")
-        ]);
-        assert_eq!(progress(&rollup), (0, 1));
-    }
-
-    #[test]
-    fn names_failed_checks() {
-        let rollup = json!([
-            {"name": "test", "workflowName": "CI", "conclusion": "FAILURE", "detailsUrl": "https://x/1"},
-            {"name": "lint", "workflowName": "CI", "conclusion": "SUCCESS", "detailsUrl": "https://x/2"},
-            {"context": "deploy", "state": "ERROR", "targetUrl": ""},
-        ]);
-        assert_eq!(
-            failed(&rollup),
-            [
-                FailedCheck {
-                    name: "CI / test".into(),
-                    url: Some("https://x/1".into())
-                },
-                FailedCheck {
-                    name: "deploy".into(),
-                    url: None
-                },
-            ]
-        );
-    }
-
-    #[test]
-    fn parses_pull_requests() {
-        let pr = parse_pr(&json!({
-            "number": 7, "url": "https://github.com/a/b/pull/7", "state": "OPEN",
-            "isDraft": true, "statusCheckRollup": []
-        }))
-        .unwrap();
-        assert_eq!(pr.status, PrStatus::Draft);
-        assert_eq!(pr.checks, None);
-        assert!(!pr.auto_merge);
-        assert!(!pr.conflicts);
-        let conflicting = |mergeable: &str| {
-            let value = json!({"number": 7, "url": "u", "state": "OPEN", "mergeable": mergeable});
-            parse_pr(&value).unwrap().conflicts
-        };
-        assert!(conflicting("CONFLICTING"));
-        assert!(!conflicting("UNKNOWN"), "not known yet");
-        assert!(!conflicting("MERGEABLE"));
-        assert!(!mergeable_known(
-            &json!({"state": "OPEN", "mergeable": "UNKNOWN"})
-        ));
-        assert!(mergeable_known(
-            &json!({"state": "OPEN", "mergeable": "CONFLICTING"})
-        ));
-        assert!(mergeable_known(
-            &json!({"state": "MERGED", "mergeable": "UNKNOWN"})
-        ));
-        let pr =
-            parse_pr(&json!({"number": 7, "url": "u", "state": "OPEN", "baseRefName": "release"}));
-        assert_eq!(pr.unwrap().base.as_deref(), Some("release"));
-        let queued = |state: &str, queued: bool| {
-            parse_queued(&json!({"data": {"resource": {"state": state, "isInMergeQueue": queued}}}))
-        };
-        assert_eq!(queued("OPEN", true), Some(Some(true)));
-        assert_eq!(queued("OPEN", false), Some(Some(false)));
-        assert_eq!(queued("MERGED", false), Some(None));
-        assert_eq!(parse_queued(&json!({"errors": []})), None);
-        let pr = parse_pr(&json!({"number": 7, "url": "u", "state": "MERGED", "isDraft": false}))
-            .unwrap();
-        assert_eq!(pr.status, PrStatus::Merged);
     }
 
     #[tokio::test]
@@ -843,7 +597,15 @@ mod tests {
         commit("b", "b\n").await;
         git(&dir, &["switch", "-q", "main"]).await.unwrap();
         commit("c", "c\n").await;
+        let base = head(&dir).await.unwrap();
         git(&dir, &["switch", "-q", "task"]).await.unwrap();
+        let before = head(&dir).await.unwrap();
+        assert_eq!(merge_conflicts(&dir, &base, &before).await, Some(true));
+        assert_eq!(merge_conflicts(&dir, &base, &base).await, Some(false));
+        assert!(git(&dir, &["status", "--porcelain"])
+            .await
+            .unwrap()
+            .is_empty());
         let merge = [
             "-c",
             "user.name=t",
@@ -854,7 +616,6 @@ mod tests {
             "main",
         ];
         assert!(git(&dir, &merge).await.is_err());
-        let before = head(&dir).await.unwrap();
         let error = commit_leftovers(&dir, "Task 1").await.unwrap_err();
         assert!(error.contains("unresolved conflicts (a.txt)"), "{error}");
         assert_eq!(head(&dir).await.unwrap(), before, "nothing committed");

@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# A fake `glab` for browser tests: every call is logged to $BTMUX_FAKE_GLAB/log
+# and `api graphql` prints $BTMUX_FAKE_GLAB/reply.json, so no test reaches GitLab.
+set -euo pipefail
+state="${BTMUX_FAKE_GLAB:-}"
+if [ "${1:-}" = --version ]; then
+  echo "glab 0.0.0-fake"
+  exit 0
+fi
+if [ -z "$state" ] || [ ! -f "$state/reply.json" ]; then
+  echo "x gitlab.com: No token found" >&2
+  exit 1
+fi
+printf '%s\n' "$*" >> "$state/log"
+if [ "${1:-} ${2:-}" = "api graphql" ]; then
+  cat "$state/reply.json"
+  exit 0
+fi
+echo "fake glab: unsupported: $*" >&2
+exit 1

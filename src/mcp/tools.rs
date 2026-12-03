@@ -732,7 +732,7 @@ impl BtmuxMcpServer {
     }
 
     #[tool(
-        description = "Cancel, retry, merge, or clean up a task, add or remove review stages, or act on its current step. merge only asks GitHub, which may queue it; wait_for_task tells when the task is finished. Merge, clean up, or delete only when the user asked for it."
+        description = "Cancel, retry, merge, or clean up a task, add or remove review stages, or act on its current step. merge only asks the forge, which may queue it; wait_for_task tells when the task is finished. Merge, clean up, or delete only when the user asked for it."
     )]
     async fn task_action(
         &self,

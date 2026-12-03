@@ -254,15 +254,22 @@ Every option with its default, as `btmux generate-config` prints it. Uncomment a
 # cloud-init = "~/btmux-cloud-init.yaml"   # instead of btmux's (packages, Claude Code, Codex)
 # copy = ["~/.config/fish/config.fish", "~/.config/starship.toml"]   # into the guest's home when a pane starts, if changed
 
-# Pull request and CI status in the corner of panes on a GitHub branch, from
-# the GitHub CLI (`gh`, logged in with `gh auth login`).
+# Pull request and CI status in the corner of panes on a GitHub, GitLab, or
+# Gitea branch, from the forge's CLI, logged in: `gh auth login`, `glab auth
+# login`, or `gt auth login`. Tasks open their pull requests there too.
 # [github]
 # enabled = true
 # hosts = ["github.example.com"]   # GitHub Enterprise hosts to ask too; others never are
+# [gitlab]
+# enabled = true
+# hosts = ["gitlab.example.com"]   # self-hosted GitLab to ask besides gitlab.com
+# [gitea]
+# enabled = true
+# hosts = ["gitea.example.com"]   # self-hosted Gitea to ask besides gitea.com
 
 # Tasks in the agent view: an implementer agent carries out a task in its own Git
 # worktree, review stages check the work, and it ends in a pull request (through
-# the GitHub CLI, `gh`). Agent arguments come before the model, effort, and prompt.
+# `gh`, `glab`, or `gt`). Agent arguments come before the model, effort, and prompt.
 # [tasks]
 # clone-dir = "~/src"   # where repositories given by URL are cloned
 # merge-method = "squash"   # "squash", "merge", or "rebase"

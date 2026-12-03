@@ -10,6 +10,11 @@ actions, saved state, and API types can change in any release.
 
 ### Added
 
+- GitLab and Gitea join GitHub: panes on their branches show the merge or
+  pull request and CI status, with each forge's logo, and tasks open, check,
+  and merge their pull requests there, through `glab` and `gt`. `[gitlab]` and
+  `[gitea]` list self-hosted instances. The Health tab checks both CLIs.
+  ([#237](https://github.com/btmux-dev/btmux/pull/237))
 - Tasks can plan first: a planner reports a plan, which an optional plan
   reviewer checks and revises, or sends back to the planner to revise, and
   the implementer follows. Choose **Planner** as the implementer to have it

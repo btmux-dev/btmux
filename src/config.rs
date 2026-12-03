@@ -847,18 +847,21 @@ pub struct LanguageConfig {
     pub language_servers: Vec<String>,
 }
 
-/// `[github]`: pull request and CI status on panes in GitHub repos.
+/// `[github]`, `[gitlab]`, `[gitea]`: pull request and CI status on panes in
+/// repos on that forge, and tasks' pull requests there.
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
-pub struct GithubConfig {
-    /// Ask the `gh` CLI for the status of branches panes are on.
+pub struct ForgeConfig {
+    /// Ask the forge's CLI (`gh`, `glab`, `gt`) for the status of branches
+    /// panes are on.
     pub enabled: bool,
-    /// GitHub Enterprise hosts to ask, besides github.com. Others are never
-    /// asked, so a remote can't send gh's credentials to its host.
+    /// Self-hosted instances to ask, besides github.com, gitlab.com, or
+    /// gitea.com. Others are never asked, so a remote can't send the CLI's
+    /// credentials to its host.
     pub hosts: Vec<String>,
 }
 
-impl Default for GithubConfig {
+impl Default for ForgeConfig {
     fn default() -> Self {
         Self {
             enabled: true,
@@ -1130,8 +1133,12 @@ pub struct FileConfig {
     pub browser: BrowserConfig,
     /// The Multipass instance for sandboxed sessions.
     pub multipass: MultipassConfig,
-    /// Pull request and CI status on panes.
-    pub github: GithubConfig,
+    /// Pull request and CI status on panes in GitHub repos.
+    pub github: ForgeConfig,
+    /// Merge request and pipeline status on panes in GitLab repos.
+    pub gitlab: ForgeConfig,
+    /// Pull request and CI status on panes in Gitea repos.
+    pub gitea: ForgeConfig,
     /// Tasks in agent view.
     pub tasks: TasksConfig,
     /// The native editor.
@@ -1223,7 +1230,9 @@ impl Default for FileConfig {
             vscode: VscodeConfig::default(),
             browser: BrowserConfig::default(),
             multipass: MultipassConfig::default(),
-            github: GithubConfig::default(),
+            github: ForgeConfig::default(),
+            gitlab: ForgeConfig::default(),
+            gitea: ForgeConfig::default(),
             tasks: TasksConfig::default(),
             native_editor: NativeEditorConfig::default(),
             key_overlay: KeyOverlayConfig::default(),
@@ -2366,15 +2375,22 @@ pub fn generate_config_toml() -> String {
 # cloud-init = "~/btmux-cloud-init.yaml"   # instead of btmux's (packages, Claude Code, Codex)
 # copy = ["~/.config/fish/config.fish", "~/.config/starship.toml"]   # into the guest's home when a pane starts, if changed
 
-# Pull request and CI status in the corner of panes on a GitHub branch, from
-# the GitHub CLI (`gh`, logged in with `gh auth login`).
+# Pull request and CI status in the corner of panes on a GitHub, GitLab, or
+# Gitea branch, from the forge's CLI, logged in: `gh auth login`, `glab auth
+# login`, or `gt auth login`. Tasks open their pull requests there too.
 # [github]
 # enabled = true
 # hosts = ["github.example.com"]   # GitHub Enterprise hosts to ask too; others never are
+# [gitlab]
+# enabled = true
+# hosts = ["gitlab.example.com"]   # self-hosted GitLab to ask besides gitlab.com
+# [gitea]
+# enabled = true
+# hosts = ["gitea.example.com"]   # self-hosted Gitea to ask besides gitea.com
 
 # Tasks in the agent view: an implementer agent carries out a task in its own Git
 # worktree, review stages check the work, and it ends in a pull request (through
-# the GitHub CLI, `gh`). Agent arguments come before the model, effort, and prompt.
+# `gh`, `glab`, or `gt`). Agent arguments come before the model, effort, and prompt.
 # [tasks]
 # clone-dir = "~/src"   # where repositories given by URL are cloned
 # merge-method = "squash"   # "squash", "merge", or "rebase"

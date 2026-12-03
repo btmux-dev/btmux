@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# A fake `gt` (Gitea CLI) for browser tests: every call is logged to
+# $BTMUX_FAKE_GT/log, and `api` prints $BTMUX_FAKE_GT/pulls.json for a list of
+# pull requests and $BTMUX_FAKE_GT/status.json for a commit status, so no test
+# reaches Gitea.
+set -euo pipefail
+state="${BTMUX_FAKE_GT:-}"
+if [ "${1:-}" = --version ]; then
+  echo "gt version 0.0.0-fake"
+  exit 0
+fi
+if [ -z "$state" ] || [ ! -f "$state/pulls.json" ]; then
+  echo "Error: not logged in to any Gitea instance; run gt auth login" >&2
+  exit 1
+fi
+printf '%s\n' "$*" >> "$state/log"
+if [ "${1:-}" = api ]; then
+  case "${!#}" in
+  */pulls\?*) cat "$state/pulls.json" ;;
+  */status) cat "$state/status.json" ;;
+  *)
+    echo "fake gt: unsupported: $*" >&2
+    exit 1
+    ;;
+  esac
+  exit 0
+fi
+if [ "${1:-}" = pr ] && [ "${2:-}" = view ]; then
+  printf '%s\n' '{"review_decision":"approved"}'
+  exit 0
+fi
+echo "fake gt: unsupported: $*" >&2
+exit 1

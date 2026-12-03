@@ -133,7 +133,7 @@ export type Checks = { state: CheckState, total: number, failed: number, pending
 failed_names: Array<string>, pending_names: Array<string>, };
 
 // prettier-ignore
-export type GithubStatus = { repo_id: string, branch: string,
+export type ForgeStatus = { forge: Forge, repo_id: string, branch: string,
 /**
  * The pull request's page, else the branch's.
  */
@@ -142,6 +142,9 @@ url: string, pr: PullRequest | null,
  * Of the pull request's head, else of the pushed branch.
  */
 checks: Checks | null, };
+
+// prettier-ignore
+export type Forge = "github" | "gitlab" | "gitea";
 
 // prettier-ignore
 export type PaneEditor = { shown: boolean,
@@ -1028,7 +1031,7 @@ model_window: ModelWindow | null, };
 export type ModelWindow = { since: number, until: number | null, };
 
 // prettier-ignore
-export type AttentionReason = "question" | "agent_error" | "blocked" | "agent_exited" | "pane_closed" | "error" | "checks_failed" | "conflicts" | "github_unreachable" | "pr_closed";
+export type AttentionReason = "question" | "agent_error" | "blocked" | "agent_exited" | "pane_closed" | "error" | "checks_failed" | "conflicts" | "forge_unreachable" | "pr_closed";
 
 // prettier-ignore
 export type Attention = { reason: AttentionReason, message: string | null,
@@ -1047,7 +1050,11 @@ export type ChecksStatus = "pending" | "success" | "failure";
 export type FailedCheck = { name: string, url: string | null, };
 
 // prettier-ignore
-export type TaskPr = { number: number, url: string, status: PrStatus,
+export type TaskPr = {
+/**
+ * Where it is: a GitLab merge request, else a pull request.
+ */
+forge: Forge, number: number, url: string, status: PrStatus,
 /**
  * `None` without checks.
  */
@@ -1057,7 +1064,7 @@ checks: ChecksStatus | null, failed: Array<FailedCheck>,
  */
 head: string | null,
 /**
- * GitHub merges it by itself once it can.
+ * The forge merges it by itself once it can.
  */
 auto_merge: boolean,
 /**
@@ -1130,13 +1137,13 @@ implementer_pane: string | null, worktree: string | null, branch: string | null,
  */
 created_session: boolean, pr: TaskPr | null,
 /**
- * Unix seconds when GitHub accepted a merge, which may only queue it or
- * turn on auto-merge; the task is merged once GitHub says so.
+ * Unix seconds when the forge accepted a merge, which may only queue it
+ * or turn on auto-merge; the task is merged once the forge says so.
  */
 merge_requested_at: number | null,
 /**
- * A merge btmux asked for may have turned on GitHub's auto-merge, which
- * outlasts failed checks and pushes.
+ * A merge btmux asked for may have turned on the forge's auto-merge,
+ * which outlasts failed checks and pushes.
  */
 merge_armed: boolean,
 /**
@@ -1207,7 +1214,7 @@ os_client: number | null, } | { "type": "notification", level: NotificationLevel
 /**
  * The client that should show an OS notification; `None` lets every client decide.
  */
-os_client: number | null, } | { "type": "client", id: number, } | { "type": "open_file_browser", pane_id: string, path: string, mode: FileBrowserMode, focus_file: string | null, } | { "type": "focus_pane", pane_id: string, } | { "type": "editor_reveal", pane_id: string, path: string, line: number, } | { "type": "open_nvim", pane_id: string, } | { "type": "open_vscode", pane_id: string, path: string | null, line: number | null, explicit: boolean, } | { "type": "editor_shut_down", editor: Editor, id: string | null, replay: boolean, } | { "type": "tailscale", status: TailscaleStatus, } | { "type": "update", status: UpdateStatus | null, } | { "type": "connect", status: ConnectStatus, } | { "type": "widgets", widgets: Array<WidgetSummary>, } | { "type": "popups", popups: Array<PopupSummary>, } | { "type": "sandbox", health: SandboxHealth | null, } | { "type": "github", statuses: Array<GithubStatus>, } | { "type": "tasks", tasks: Array<Task>, };
+os_client: number | null, } | { "type": "client", id: number, } | { "type": "open_file_browser", pane_id: string, path: string, mode: FileBrowserMode, focus_file: string | null, } | { "type": "focus_pane", pane_id: string, } | { "type": "editor_reveal", pane_id: string, path: string, line: number, } | { "type": "open_nvim", pane_id: string, } | { "type": "open_vscode", pane_id: string, path: string | null, line: number | null, explicit: boolean, } | { "type": "editor_shut_down", editor: Editor, id: string | null, replay: boolean, } | { "type": "tailscale", status: TailscaleStatus, } | { "type": "update", status: UpdateStatus | null, } | { "type": "connect", status: ConnectStatus, } | { "type": "widgets", widgets: Array<WidgetSummary>, } | { "type": "popups", popups: Array<PopupSummary>, } | { "type": "sandbox", health: SandboxHealth | null, } | { "type": "forge", statuses: Array<ForgeStatus>, } | { "type": "tasks", tasks: Array<Task>, };
 
 // prettier-ignore
 export type FileBrowserMode = "files" | "git" | "process";

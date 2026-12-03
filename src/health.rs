@@ -16,6 +16,7 @@ use futures_util::stream::{FuturesUnordered, StreamExt};
 use serde::Serialize;
 
 use crate::config::{Editor, VscodeServer};
+use crate::forge::Forge;
 use crate::system_info::{shell_version, version};
 use crate::AppState;
 
@@ -237,15 +238,16 @@ async fn agent_version(name: &str, search_path: Option<OsString>) -> Probe {
     probe_with(path, &["--version"], PROBE_TIMEOUT, Some(&search_path)).await
 }
 
-/// Found as GitHub status runs it.
-async fn gh_version(shell: &str) -> Probe {
+/// Found as forge status runs it.
+async fn forge_cli_version(shell: &str, forge: crate::forge::Forge) -> Probe {
+    let program = forge.program();
     let [path] = crate::agent_limits::programs_paths(
         shell,
-        [OsString::from("gh")],
+        [OsString::from(program)],
         crate::agent_limits::AskShell::Retry,
     )
     .await;
-    agent_version("gh", path).await
+    agent_version(program, path).await
 }
 
 fn check(name: &str, purpose: &str, status: HealthStatus, value: impl Into<String>) -> HealthCheck {
@@ -555,6 +557,27 @@ where
     }
 }
 
+/// A forge's CLI, for its pull requests on panes and tasks.
+fn forge_cli(name: &str, forge: Forge, shell: String) -> Planned {
+    planned(name, move |name| async move {
+        let purpose = format!(
+            "{} and CI status on panes in {} repos, and tasks' {}s there.",
+            match forge {
+                Forge::Gitlab => "Merge request",
+                Forge::Github | Forge::Gitea => "Pull request",
+            },
+            forge.name(),
+            forge.change(),
+        );
+        program(
+            &name,
+            &purpose,
+            forge_cli_version(&shell, forge).await,
+            (HealthStatus::Missing, None),
+        )
+    })
+}
+
 struct Plan {
     groups: Vec<(String, Vec<Planned>)>,
     path: Vec<String>,
@@ -655,17 +678,9 @@ async fn plan(state: &AppState) -> Plan {
                 ),
             )
         }),
-        planned("GitHub CLI", |name| {
-            let shell = shell.clone();
-            async move {
-                program(
-                    &name,
-                    "Pull request and CI status on panes in GitHub repos.",
-                    gh_version(&shell).await,
-                    (HealthStatus::Missing, None),
-                )
-            }
-        }),
+        forge_cli("GitHub CLI", Forge::Github, shell.clone()),
+        forge_cli("GitLab CLI", Forge::Gitlab, shell.clone()),
+        forge_cli("Gitea CLI", Forge::Gitea, shell.clone()),
         planned("Tailscale", |name| async move {
             let path = crate::tailscale::PROGRAMS
                 .iter()
