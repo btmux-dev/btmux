@@ -19,7 +19,12 @@ interface Props {
 
 /** Like the task's last stage, else a reviewer of another agent. */
 function defaultStage(task: Task | null): ReviewStage {
-  return task?.stages[task.stages.length - 1] ?? { reviewer: defaultAgent('codex'), fixer: 'reviewer' };
+  return (
+    task?.stages[task.stages.length - 1] ?? {
+      reviewer: defaultAgent(task?.implementer.cli === 'codex' ? 'claude' : 'codex'),
+      fixer: 'reviewer',
+    }
+  );
 }
 
 /** A review stage to add after an unfinished task's others. */
@@ -79,7 +84,7 @@ export function AddReviewDialog({ task, onClose, add }: Props) {
             <VStack gap={4}>
               <Text type="supporting" color="secondary">
                 {ready
-                  ? 'The task goes back to review: its pull request becomes a draft again until this stage is done, and isn’t merged meanwhile.'
+                  ? 'The task goes back to review. If btmux marked its pull request ready, it becomes a draft again until the review is done.'
                   : 'It runs after the task’s other review stages.'}
               </Text>
               {task && (

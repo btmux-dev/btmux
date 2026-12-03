@@ -46,10 +46,10 @@ type Task = {
   id: number;
   phase: string;
   attention: { reason: string; message: string | null } | null;
-  steps: { kind: string; head: string | null }[];
+  steps: { kind: string; head: string | null; launched: boolean }[];
   worktree: string | null;
   merge_requested_at: number | null;
-  marked_ready: boolean;
+  marked_ready: boolean | null;
 };
 const taskOf = (page: Page, id: number) =>
   page.evaluate(async (id) => {
@@ -245,6 +245,46 @@ try {
   assert.deepEqual(reviewCalls, [`pr merge ${pr} --disable-auto`, `pr ready ${pr} --undo`, `pr ready ${pr}`]);
   assert.equal(readFileSync(path.join(gh, 'pr', 'draft'), 'utf8').trim(), 'false', 'ready again after the review');
   assert.equal(reviewed.marked_ready, true);
+
+  const action = async (id: number, body: object) => {
+    const result = await fetch(`${backend}/api/tasks/${id}/action`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    assert(result.ok, await result.text());
+  };
+  const extraReview = { type: 'add_stages', stages: [{ reviewer: null, fixer: 'implementer' }] };
+
+  // A merge already in GitHub's queue has to be taken out of the queue.
+  rmSync(path.join(gh, 'pr', 'auto'));
+  writeFileSync(path.join(gh, 'pr', 'queue'), '');
+  await create('Say hello to the queue', 'I merge the pull request');
+  await waitForTask(5, (task) => task.phase === 'ready');
+  await action(5, { type: 'merge' });
+  assert(existsSync(path.join(gh, 'pr', 'queued')));
+  const queuedLog = readFileSync(path.join(gh, 'log'), 'utf8').length;
+  await action(5, extraReview);
+  const dequeued = await waitForTask(5, (task) => task.phase === 'ready' && task.steps.length === 2);
+  assert.equal(dequeued.steps[1].kind, 'self_review');
+  assert.equal(dequeued.merge_requested_at, null);
+  assert(!existsSync(path.join(gh, 'pr', 'queued')));
+  const queuedCalls = readFileSync(path.join(gh, 'log'), 'utf8').slice(queuedLog);
+  assert.match(queuedCalls, /dequeuePullRequest.*id=PR_test\n(?:.*\n)*?pr ready .* --undo\n/);
+
+  // A Ready poll saw a merge while the user added a review. The review never launches.
+  writeFileSync(path.join(gh, 'pr', 'hold-view'), '');
+  const deadline = Date.now() + 45_000;
+  while (!existsSync(path.join(gh, 'pr', 'view-held'))) {
+    assert(Date.now() < deadline, 'the Ready poll never reached its GitHub view');
+    await Bun.sleep(100);
+  }
+  await action(5, extraReview);
+  writeFileSync(path.join(gh, 'pr', 'state'), 'MERGED\n');
+  rmSync(path.join(gh, 'pr', 'hold-view'));
+  const alreadyMerged = await waitForTask(5, (task) => task.phase === 'done');
+  assert.equal(alreadyMerged.steps.length, 3);
+  assert.equal(alreadyMerged.steps[2].launched, false);
 
   assert.deepEqual(errors, []);
 } finally {

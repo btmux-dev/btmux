@@ -53,6 +53,10 @@ if [ -n "$state" ] && [ -d "$state/pr" ] && [ "${1:-}" = pr ]; then
       exit 1
       ;;
     esac
+    if [ -e "$pr/hold-view" ]; then
+      touch "$pr/view-held"
+      while [ -e "$pr/hold-view" ]; do sleep 0.05; done
+    fi
     head=$(git ls-remote origin "refs/heads/$branch" | cut -f1)
     if [ -n "$head" ] && git cat-file -e "$head:ci-fixed.txt" 2>/dev/null; then
       conclusion=SUCCESS
@@ -81,7 +85,7 @@ if [ -n "$state" ] && [ -d "$state/pr" ] && [ "${1:-}" = pr ]; then
     match=''
     while [ $# -gt 0 ]; do
       case "$1" in
-      --disable-auto) rm -f "$pr/queued" "$pr/automerge"; exit 0 ;;
+      --disable-auto) rm -f "$pr/automerge"; exit 0 ;;
       --match-head-commit) match="$2" ;;
       esac
       shift
@@ -114,7 +118,13 @@ fi
 if [ -n "$state" ] && [ -d "$state/pr" ] && [[ "$*" == "api graphql "*isInMergeQueue* ]]; then
   queued=false
   [ -e "$state/pr/queued" ] && queued=true
-  printf '{"data":{"resource":{"state":"%s","isInMergeQueue":%s}}}\n' "$(cat "$state/pr/state")" "$queued"
+  printf '{"data":{"resource":{"id":"PR_test","state":"%s","isInMergeQueue":%s}}}\n' "$(cat "$state/pr/state")" "$queued"
+  exit 0
+fi
+if [ -n "$state" ] && [ -d "$state/pr" ] && [[ "$*" == "api graphql "*dequeuePullRequest*" id=PR_test" ]]; then
+  printf '%s\n' "$*" >> "$state/log"
+  rm "$state/pr/queued"
+  printf '{"data":{"dequeuePullRequest":{"mergeQueueEntry":{"id":"entry_test"}}}}\n'
   exit 0
 fi
 if [ -z "$state" ] || [ ! -f "$state/reply.json" ]; then

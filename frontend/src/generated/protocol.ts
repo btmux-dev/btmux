@@ -1106,10 +1106,10 @@ merge_requested_at: number | null,
  */
 merge_armed: boolean,
 /**
- * btmux marked the pull request ready, so a review stage added later
- * drafts it again.
+ * btmux marked the pull request ready, or is about to. Older tasks
+ * didn't record this.
  */
-marked_ready: boolean, attention: Attention | null,
+marked_ready: boolean | null, attention: Attention | null,
 /**
  * The worktree and window were removed.
  */

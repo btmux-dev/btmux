@@ -235,11 +235,14 @@ resolved, or choose Clean up to discard the worktree's changes."
             .checked_sub(1)
             .ok_or("The task has no steps")?;
         let step = &task.steps[index];
+        if !step.launched
+            && matches!(step.kind, StepKind::Review | StepKind::SelfReview)
+            && !redraft(state, task, index).await?
+        {
+            return Ok(());
+        }
         // Unless the user marked it done meanwhile.
         if !step.launched && step.report.is_none() {
-            if matches!(step.kind, StepKind::Review | StepKind::SelfReview) {
-                redraft(state, task, index).await?;
-            }
             self.watches.insert((task.id, index), Watch::new());
             let launched = launch(state, task, index).await;
             // After launching, which types.
@@ -747,6 +750,10 @@ pub fn review_again(task: &mut Task) {
     let Some(step) = review_step(task, task.stages_started()) else {
         return;
     };
+    if task.pr.is_some() {
+        // A ready task saved before we tracked this likely marked its PR ready.
+        task.marked_ready.get_or_insert(true);
+    }
     task.steps.push(step);
     task.phase = Phase::Running;
     task.merge_requested_at = None;
@@ -754,43 +761,80 @@ pub fn review_again(task: &mut Task) {
 }
 
 /// Before a review added once the pull request was ready: turns off the
-/// auto-merge btmux turned on, and drafts the pull request again if btmux
-/// marked it ready, so it isn't merged mid-review.
-async fn redraft(state: &AppState, task: &Task, index: usize) -> Result<(), String> {
+/// merge btmux requested and drafts the pull request again if btmux marked it
+/// ready. Returns whether the review can proceed.
+async fn redraft(state: &AppState, task: &Task, index: usize) -> Result<bool, String> {
+    let marked_ready = task.marked_ready == Some(true);
     let Some(pr) = task
         .pr
         .as_ref()
-        .filter(|_| task.marked_ready || task.merge_armed)
+        .filter(|_| marked_ready || task.merge_armed)
     else {
-        return Ok(());
+        return Ok(true);
     };
     let shell = state.read().await.shell().to_owned();
     let dir = task_dir(task)?;
     // The last poll may predate an auto-merge.
     let mut seen = git::pr_view(&shell, &dir, &pr.url, None)
         .await?
-        .unwrap_or_else(|| pr.clone());
-    disarm(
-        state,
-        &Task {
-            pr: Some(seen.clone()),
-            ..task.clone()
-        },
-    )
-    .await?;
-    seen.auto_merge = false;
-    if task.marked_ready && seen.status == PrStatus::Open {
+        .ok_or("The pull request could not be found")?;
+    let current = |t: &Task| t.phase == Phase::Running && t.steps.len() == index + 1;
+    if matches!(seen.status, PrStatus::Merged | PrStatus::Closed) {
+        let merged = seen.status == PrStatus::Merged;
+        let mgr = state.read().await;
+        mgr.tasks.update(task.id, |t| {
+            if current(t) {
+                t.pr = Some(seen);
+                if merged {
+                    t.phase = Phase::Merged;
+                    t.attention = None;
+                    t.merge_armed = false;
+                }
+            }
+        });
+        mgr.tasks.wake();
+        drop(mgr);
+        if !merged {
+            let message = "The pull request was closed without being merged. Reopen it and retry.";
+            attend(
+                state,
+                task,
+                Some((AttentionReason::PrClosed, Some(message.into()), None)),
+            )
+            .await;
+        }
+        return Ok(false);
+    }
+    if task.merge_armed {
+        if seen.auto_merge {
+            disarm(
+                state,
+                &Task {
+                    pr: Some(seen.clone()),
+                    ..task.clone()
+                },
+            )
+            .await?;
+            seen.auto_merge = false;
+        } else {
+            git::pr_dequeue(&shell, &dir, &seen.url).await?;
+        }
+    }
+    if marked_ready && seen.status == PrStatus::Open {
         git::pr_draft(&shell, &dir, &seen.url).await?;
         seen.status = PrStatus::Draft;
     }
-    state.read().await.tasks.update(task.id, |t| {
-        if t.phase == Phase::Running && t.steps.len() == index + 1 {
+    let mgr = state.read().await;
+    let prepared = mgr.tasks.update(task.id, |t| {
+        if current(t) {
             t.pr = Some(seen);
-            t.marked_ready = false;
+            t.marked_ready = Some(false);
             t.merge_armed = false;
+            return t.steps[index].report.is_some() == task.steps[index].report.is_some();
         }
+        false
     });
-    Ok(())
+    Ok(prepared == Some(true))
 }
 
 /// Sends a ready task back to its implementer to fix failed checks.
@@ -812,7 +856,7 @@ async fn attend(state: &AppState, seen: &Task, need: Need) {
     let mgr = state.read().await;
     let mut notify = None;
     mgr.tasks.update(id, |task| {
-        if task.phase != seen.phase {
+        if task.phase != seen.phase || task.steps.len() != seen.steps.len() {
             return;
         }
         match (need, task.attention.as_mut()) {
@@ -1351,13 +1395,22 @@ retry, or cancel the task.";
     let next = next_step(task, step);
     if next.is_none() {
         if let Some(open) = pr.as_mut().filter(|pr| pr.status == PrStatus::Draft) {
-            if !current().await {
+            let mgr = state.read().await;
+            let preparing = mgr.tasks.update(task.id, |t| {
+                if !finishing(t, index) || t.stages != task.stages {
+                    return false;
+                }
+                // Saved before the remote change so a restart can undo it.
+                t.marked_ready = Some(true);
+                true
+            });
+            if preparing != Some(true) {
+                mgr.tasks.wake();
                 return Ok(());
             }
+            drop(mgr);
             git::pr_ready(&shell, &worktree, &open.url).await?;
             open.status = PrStatus::Open;
-            let mgr = state.read().await;
-            mgr.tasks.update(task.id, |t| t.marked_ready = true);
         }
     }
     // The lock keeps a cancel or restart from coming between.
@@ -1641,7 +1694,7 @@ mod tests {
             pr: None,
             merge_requested_at: None,
             merge_armed: false,
-            marked_ready: false,
+            marked_ready: Some(false),
             merge_in_flight: false,
             attention: None,
             cleaned_up: false,

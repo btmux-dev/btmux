@@ -504,10 +504,10 @@ pub struct Task {
     /// outlasts failed checks and pushes.
     #[serde(default)]
     pub merge_armed: bool,
-    /// btmux marked the pull request ready, so a review stage added later
-    /// drafts it again.
+    /// btmux marked the pull request ready, or is about to. Older tasks
+    /// didn't record this.
     #[serde(default)]
-    pub marked_ready: bool,
+    pub marked_ready: Option<bool>,
     /// btmux is asking GitHub to merge, so cancelling waits.
     #[serde(skip)]
     #[cfg_attr(test, ts(skip))]
@@ -952,7 +952,7 @@ pub fn create(
         pr: None,
         merge_requested_at: None,
         merge_armed: false,
-        marked_ready: false,
+        marked_ready: Some(false),
         merge_in_flight: false,
         attention: None,
         cleaned_up: false,

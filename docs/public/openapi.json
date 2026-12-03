@@ -8191,8 +8191,11 @@
             "description": "A merge btmux asked for may have turned on GitHub's auto-merge, which\noutlasts failed checks and pushes."
           },
           "marked_ready": {
-            "type": "boolean",
-            "description": "btmux marked the pull request ready, so a review stage added later\ndrafts it again."
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "btmux marked the pull request ready, or is about to. Older tasks\ndidn't record this."
           },
           "attention": {
             "oneOf": [

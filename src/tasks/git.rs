@@ -531,20 +531,51 @@ pub async fn pr_merge(
 /// Whether GitHub still has the open pull request in its merge queue, or
 /// `None` if it's no longer open.
 pub async fn pr_queued(shell: &str, dir: &Path, url: &str) -> Result<Option<bool>, String> {
+    let value = pr_queue(shell, dir, url).await?;
+    parse_queued(&value).ok_or_else(|| "gh api graphql: unexpected reply".to_string())
+}
+
+/// Takes an open pull request out of the merge queue if it is still there.
+pub async fn pr_dequeue(shell: &str, dir: &Path, url: &str) -> Result<(), String> {
+    let value = pr_queue(shell, dir, url).await?;
+    match parse_queued(&value) {
+        Some(Some(false)) => return Ok(()),
+        Some(None) => return Err("The pull request is no longer open; retry to refresh it".into()),
+        Some(Some(true)) => {}
+        None => return Err("gh api graphql: unexpected reply".into()),
+    }
+    let id = value["data"]["resource"]["id"]
+        .as_str()
+        .ok_or("gh api graphql: no pull request ID")?;
+    const MUTATION: &str =
+        "mutation($id:ID!){dequeuePullRequest(input:{id:$id}){mergeQueueEntry{id}}}";
+    pr_graphql(shell, dir, url, MUTATION, format!("id={id}")).await?;
+    Ok(())
+}
+
+async fn pr_queue(shell: &str, dir: &Path, url: &str) -> Result<serde_json::Value, String> {
     const QUERY: &str =
-        "query($url:URI!){resource(url:$url){...on PullRequest{state isInMergeQueue}}}";
+        "query($url:URI!){resource(url:$url){...on PullRequest{id state isInMergeQueue}}}";
+    pr_graphql(shell, dir, url, QUERY, format!("url={url}")).await
+}
+
+async fn pr_graphql(
+    shell: &str,
+    dir: &Path,
+    url: &str,
+    query: &str,
+    variable: String,
+) -> Result<serde_json::Value, String> {
     let host = url
         .split_once("://")
         .and_then(|(_, rest)| rest.split('/').next())
         .ok_or_else(|| format!("Not a pull request URL: {url}"))?;
     let mut command = gh(shell, dir).await?;
     command.args(["api", "graphql", "--hostname", host, "-f"]);
-    command.arg(format!("query={QUERY}"));
-    command.arg("-f").arg(format!("url={url}"));
+    command.arg(format!("query={query}"));
+    command.arg("-f").arg(variable);
     let json = output(command, "gh api graphql", GH_TIMEOUT).await?;
-    let value: serde_json::Value =
-        serde_json::from_str(&json).map_err(|e| format!("gh api graphql: {e}"))?;
-    parse_queued(&value).ok_or_else(|| "gh api graphql: unexpected reply".to_string())
+    serde_json::from_str(&json).map_err(|e| format!("gh api graphql: {e}"))
 }
 
 fn parse_queued(value: &serde_json::Value) -> Option<Option<bool>> {
