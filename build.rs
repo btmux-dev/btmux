@@ -12,8 +12,9 @@ fn main() {
     // Nix builds the frontend separately and copies it to frontend/dist.
     println!("cargo:rerun-if-env-changed=BTMUX_PREBUILT_FRONTEND");
     if std::env::var_os("BTMUX_PREBUILT_FRONTEND").is_some() {
+        println!("cargo:rerun-if-changed=frontend/dist");
         assert!(
-            std::path::Path::new("frontend/dist/index.html").exists(),
+            std::path::Path::new("frontend/dist/index.html").is_file(),
             "BTMUX_PREBUILT_FRONTEND is set but frontend/dist has no index.html"
         );
         return;
