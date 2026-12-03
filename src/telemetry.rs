@@ -488,8 +488,15 @@ async fn collect(
         return StatusCode::NOT_FOUND.into_response();
     }
     let now = now_seconds();
+    // Not retries of records already counted.
+    let seen = mgr.telemetry.panes.get(&id).map(|pane| &pane.seen);
+    let mut fresh = HashSet::new();
     let requests: Vec<_> = samples
         .iter()
+        .filter(|sample| {
+            !seen.is_some_and(|seen| seen.contains(&sample.identity))
+                && fresh.insert(sample.identity)
+        })
         .filter_map(|sample| Some((sample.request_at?, sample.agent, sample.model.as_deref()?)))
         .filter(|(at, _, model)| *at / 1000 <= now && !model.is_empty())
         .collect();

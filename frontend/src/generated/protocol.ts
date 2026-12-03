@@ -1015,7 +1015,8 @@ restarted: boolean,
  */
 reminded: boolean,
 /**
- * The models observed in the agent's request telemetry for this step.
+ * The models observed in the agent's request telemetry for this step,
+ * the most used first.
  */
 models: Array<string>,
 /**

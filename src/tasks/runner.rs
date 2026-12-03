@@ -108,6 +108,7 @@ pub(super) async fn resume_interrupted(state: &AppState) {
                 step.restarted = true;
                 step.reminded = false;
                 step.models.clear();
+                step.model_requests.clear();
                 step.model_window = None;
             }
         });

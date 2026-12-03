@@ -7904,7 +7904,7 @@
             "items": {
               "type": "string"
             },
-            "description": "The models observed in the agent's request telemetry for this step."
+            "description": "The models observed in the agent's request telemetry for this step,\nthe most used first."
           },
           "model_window": {
             "oneOf": [

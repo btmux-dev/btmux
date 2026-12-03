@@ -12,6 +12,7 @@ mod prompts;
 mod runner;
 mod trust;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -332,12 +333,18 @@ pub struct Step {
     /// btmux reminded the agent to decide and report.
     #[serde(default)]
     pub reminded: bool,
-    /// The models observed in the agent's request telemetry for this step.
+    /// The models observed in the agent's request telemetry for this step,
+    /// the most used first.
     #[serde(default)]
     pub models: Vec<String>,
     /// The time range for attributing requests in a reused pane.
     #[serde(default)]
     model_window: Option<ModelWindow>,
+    /// Requests per model since this server started, which order `models`;
+    /// not saved, so counting doesn't save and send every task.
+    #[serde(skip)]
+    #[cfg_attr(test, ts(skip))]
+    model_requests: HashMap<String, u32>,
 }
 
 impl Step {
@@ -357,6 +364,7 @@ impl Step {
             reminded: false,
             models: Vec::new(),
             model_window: None,
+            model_requests: HashMap::new(),
         }
     }
 
@@ -854,17 +862,28 @@ impl Tasks {
                 continue;
             };
             let agent = step.agent.cli.program();
+            let before = step.models.clone();
             for &(at, cli, model) in requests {
-                if cli == agent
-                    && at >= window.since
-                    && window.until.is_none_or(|until| at < until)
-                    && step.models.len() < 32
-                    && !step.models.iter().any(|known| known == model)
+                if cli != agent
+                    || at < window.since
+                    || window.until.is_some_and(|until| at >= until)
                 {
-                    step.models.push(model.to_owned());
-                    changed = true;
+                    continue;
                 }
+                let known = step.models.iter().any(|m| m == model);
+                if !known && step.models.len() >= 32 {
+                    continue;
+                }
+                if !known {
+                    step.models.push(model.to_owned());
+                }
+                *step.model_requests.entry(model.to_owned()).or_default() += 1;
             }
+            // Stable, so ties keep the order first seen.
+            let counts = &step.model_requests;
+            step.models
+                .sort_by_key(|m| std::cmp::Reverse(counts.get(m).copied().unwrap_or(0)));
+            changed |= step.models != before;
         }
         if changed {
             Self::save(&inner);
@@ -1194,6 +1213,7 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
                     step.restarted = true;
                     step.reminded = false;
                     step.models.clear();
+                    step.model_requests.clear();
                     step.model_window = None;
                 }
                 task.attention = None;
@@ -1514,8 +1534,18 @@ mod tests {
             ],
         );
         let task = mgr.tasks.get(id).unwrap();
-        assert_eq!(task.steps[0].models, ["implement-model", "helper-model"]);
+        // Named once each, the most used first.
+        assert_eq!(task.steps[0].models, ["helper-model", "implement-model"]);
         assert_eq!(task.steps[1].models, ["fix-model"]);
+        mgr.tasks.record_models(
+            pane,
+            &[
+                (10_200, "claude", "implement-model"),
+                (10_210, "claude", "implement-model"),
+            ],
+        );
+        let task = mgr.tasks.get(id).unwrap();
+        assert_eq!(task.steps[0].models, ["implement-model", "helper-model"]);
     }
 
     #[test]

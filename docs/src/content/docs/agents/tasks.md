@@ -168,8 +168,8 @@ first report counts, and none once you mark the step done.
 ## Steps
 
 A task's details list its steps, grouped by stage, in the stage's color, with
-those still to come dimmed. Each step shows its agent, effort, and any models
-named by its requests in [telemetry](usage.md). Without that information,
+those still to come dimmed. Each step shows its agent, effort, and the models
+named by its requests in [telemetry](usage.md), the most used first. Without that information,
 it shows the requested model or says **model unknown**.
 
 Once the task has a pull request, the **Pull request** stage ends with
