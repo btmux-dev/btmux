@@ -956,18 +956,12 @@ export type TaskSpec = { title: string,
 body: string,
 /**
  * A directory in a Git repository (absolute, or `~/…`), or a URL to clone.
- * May be empty with a `profile` that names one.
  */
 repo: string,
 /**
  * The branch to start from and merge into; the remote's default when absent.
  */
 base: string | null,
-/**
- * A saved task profile whose settings the task takes. A `repo` or `base`
- * given here wins over the profile's; the other settings must be left out.
- */
-profile: string | null,
 /**
  * Plans first when given.
  */
@@ -980,6 +974,32 @@ implementer: AgentSpec | null, stages: Array<ReviewStage>, merge: MergeMode, pla
  * Unlike the planner and implementer, reviewers decide unless told to ask.
  */
 reviewer_questions: Questions, };
+
+// prettier-ignore
+export type ProfileTaskSpec = { title: string,
+/**
+ * What should be accomplished; agents read it as written.
+ */
+body: string,
+/**
+ * The name of a saved task profile.
+ */
+profile: string,
+/**
+ * Overrides the profile's repository when given.
+ */
+repo: string | null,
+/**
+ * Used when neither the task nor its profile names a repository.
+ */
+fallback_repo: string | null,
+/**
+ * Overrides the profile's base branch. An empty string uses the remote's default.
+ */
+base: string | null, };
+
+// prettier-ignore
+export type TaskRequest = ProfileTaskSpec | TaskSpec;
 
 // prettier-ignore
 export type TaskProfile = {
@@ -1224,7 +1244,7 @@ folder: string | null, } | { "type": "kill_agent", pane_id: string, agent_id: nu
 /**
  * The workspace of the window to open it in; all windows without one.
  */
-folder: string | null, } | { "type": "editor_view", pane_id: string, op: EditorViewOp, } | { "type": "shut_down_editor", editor: Editor, } | { "type": "run_command", command: string, session_id: string, } | { "type": "create_worktree", pane_id: string, branch: string, } | { "type": "remove_worktree", pane_id: string, } | { "type": "create_task", task: TaskSpec, } | { "type": "task_action", id: number, action: TaskAction, } | { "type": "save_task_profile", profile: TaskProfile, } | { "type": "delete_task_profile", name: string, } | { "type": "update_config", update: ConfigUpdate, } | { "type": "save_config", update: ConfigUpdate, } | { "type": "reset_config" };
+folder: string | null, } | { "type": "editor_view", pane_id: string, op: EditorViewOp, } | { "type": "shut_down_editor", editor: Editor, } | { "type": "run_command", command: string, session_id: string, } | { "type": "create_worktree", pane_id: string, branch: string, } | { "type": "remove_worktree", pane_id: string, } | { "type": "create_task", task: TaskRequest, } | { "type": "task_action", id: number, action: TaskAction, } | { "type": "save_task_profile", profile: TaskProfile, } | { "type": "delete_task_profile", name: string, } | { "type": "update_config", update: ConfigUpdate, } | { "type": "save_config", update: ConfigUpdate, } | { "type": "reset_config" };
 
 // prettier-ignore
 export type ServerMessage = { "type": "agent_telemetry", panes: Array<AgentTelemetry>, removed_panes: Array<string>, replace: boolean, } | { "type": "command_result", request_id: string | null, error: string | null, } | { "type": "state", sessions: Array<SessionSummary>, all_sessions: Array<SessionSnapshot>, agent_panes: Array<string>, } | { "type": "config", config: ClientConfig, } | { "type": "toast", message: string, level: NotificationLevel,

@@ -76,12 +76,14 @@ btmux task profile list
 btmux task profile delete thorough
 ```
 
-`profile save` takes the same flags as `create`, and `--repo` and `--base`
-only when given. `create --profile` takes the profile's settings, so it
-refuses the flags that set them; `--repo` and `--base` win over the
-profile's. Without either, the repository is the current directory. Over
-MCP and REST, `create_task` and `POST /api/tasks` take `profile` the same
-way. Profiles are kept in `task-profiles.json` beside the state file.
+`profile save` takes the same settings flags as `create`. Give `--repo`
+and `--base` to include them in the profile. With `create --profile`, you
+can supply a title, description, repository, and base branch. Use
+`--base ''` to choose the remote's default branch. If the task and profile
+both omit the repository, the CLI uses the current directory. Over MCP and
+REST, `create_task` and `POST /api/tasks` take `profile` the same way, with
+an optional `fallback_repo` for tasks whose profile has no repository.
+Profiles are kept in `task-profiles.json` beside the state file.
 
 ## Changing review stages
 
@@ -328,7 +330,7 @@ and `--reviewer-questions` are the form's other fields.
 | `btmux task cancel`, `retry`, `merge`, … | `task_action`   | `POST /api/tasks/<id>/action` | Does what the task's buttons do               |
 | `btmux task add-review`, `remove-review` | `task_action`   | `POST /api/tasks/<id>/action` | Changes review stages that haven't started    |
 | `btmux task profile list`                | `list_task_profiles`  | `GET /api/task-profiles`        | Lists [profiles](#profiles)         |
-| `btmux task profile show`                | `list_task_profiles`  | `GET /api/task-profiles/<name>` | Returns one                         |
+| `btmux task profile show`                |                      | `GET /api/task-profiles/<name>` | Returns one                         |
 | `btmux task profile save`                | `save_task_profile`   | `POST /api/task-profiles`       | Saves one, replacing its namesake   |
 | `btmux task profile delete`              | `delete_task_profile` | `DELETE /api/task-profiles/<name>` | Deletes one                      |
 

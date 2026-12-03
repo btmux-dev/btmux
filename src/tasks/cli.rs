@@ -382,20 +382,27 @@ fn absolute_repo(repo: &str) -> Result<String, String> {
         .map_err(|_| format!("{repo} isn't valid UTF-8"))
 }
 
-fn profile_path(name: &str) -> String {
-    format!(
+fn profile_path(name: &str) -> Result<String, String> {
+    Ok(format!(
         "/api/task-profiles/{}",
-        crate::forge::encode_component(name.trim())
-    )
+        crate::forge::encode_component(super::profiles::check_name(name)?)
+    ))
 }
 
 async fn profile_command(profile: Option<&str>, command: &ProfileCommand) -> i32 {
     let timeout = Duration::from_secs(10);
     match command {
         ProfileCommand::List => print(profile, "/api/task-profiles").await,
-        ProfileCommand::Show { name } => print(profile, &profile_path(name)).await,
+        ProfileCommand::Show { name } => match profile_path(name) {
+            Ok(path) => print(profile, &path).await,
+            Err(error) => fail(&error),
+        },
         ProfileCommand::Delete { name } => {
-            match request(profile, Method::DELETE, &profile_path(name), None, timeout).await {
+            let path = match profile_path(name) {
+                Ok(path) => path,
+                Err(error) => return fail(&error),
+            };
+            match request(profile, Method::DELETE, &path, None, timeout).await {
                 Ok(_) => 0,
                 Err(error) => fail(&error),
             }
@@ -435,39 +442,30 @@ async fn create(profile: Option<&str>, args: &CreateArgs) -> i32 {
         Ok(body) => body,
         Err(error) => return fail(&error),
     };
-    // A profile's repository, unless one is given; else the current directory.
-    let repo = match (&args.repo, &args.profile) {
-        (Some(repo), _) => Some(repo.as_str()),
-        (None, Some(name)) => {
-            let reply = request(
-                profile,
-                Method::GET,
-                &profile_path(name),
-                None,
-                Duration::from_secs(10),
-            )
-            .await;
-            match reply.map(|reply| serde_json::from_str::<serde_json::Value>(&reply)) {
-                Ok(Ok(found)) if found["repo"].is_string() => None,
-                Ok(_) => Some("."),
+    let mut spec = if let Some(name) = &args.profile {
+        let mut spec = serde_json::Map::new();
+        spec.insert("profile".into(), name.clone().into());
+        if let Some(repo) = &args.repo {
+            match absolute_repo(repo) {
+                Ok(repo) => spec.insert("repo".into(), repo.into()),
                 Err(error) => return fail(&error),
-            }
+            };
+        } else if let Ok(cwd) = absolute_repo(".") {
+            spec.insert("fallback_repo".into(), cwd.into());
         }
-        (None, None) => Some("."),
-    };
-    let repo = match repo.map(absolute_repo).transpose() {
-        Ok(repo) => repo.unwrap_or_default(),
-        Err(error) => return fail(&error),
-    };
-    let mut spec = match &args.profile {
-        Some(_) => serde_json::Map::new(),
-        None => args.settings.json(),
+        spec
+    } else {
+        let repo = match absolute_repo(args.repo.as_deref().unwrap_or(".")) {
+            Ok(repo) => repo,
+            Err(error) => return fail(&error),
+        };
+        let mut spec = args.settings.json();
+        spec.insert("repo".into(), repo.into());
+        spec
     };
     spec.insert("title".into(), args.title.clone().into());
     spec.insert("body".into(), body.into());
-    spec.insert("repo".into(), repo.into());
     spec.insert("base".into(), args.base.clone().into());
-    spec.insert("profile".into(), args.profile.clone().into());
     match request(
         profile,
         Method::POST,
@@ -692,6 +690,16 @@ mod tests {
         assert_eq!(settings["merge"], "auto");
         assert_eq!(settings["stages"][0]["reviewer"], serde_json::Value::Null);
         assert_eq!(settings["implementer"]["cli"], "claude");
+    }
+
+    #[test]
+    fn profile_paths_encode_names_without_normalizing_them() {
+        for invalid in ["", " . ", ".."] {
+            assert!(profile_path(invalid).is_err());
+        }
+        let path = profile_path(" Release / café ").unwrap();
+        let url = reqwest::Url::parse(&format!("http://localhost{path}")).unwrap();
+        assert_eq!(url.path(), "/api/task-profiles/Release%20%2F%20caf%C3%A9");
     }
 
     #[test]

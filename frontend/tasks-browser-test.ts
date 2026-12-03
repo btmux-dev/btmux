@@ -771,6 +771,13 @@ try {
     twice.stages.map((stage: Stage) => stage.reviewer),
     [null, null],
   );
+  const fromProfile = cli(['create', 'Use Twice', 'Profile smoke test.', '--profile', 'Twice']);
+  assert.equal(fromProfile.status, 0, fromProfile.stderr);
+  const fromProfileId = fromProfile.stdout.trim();
+  const profileTask = JSON.parse(cli(['show', fromProfileId]).stdout);
+  assert.equal(profileTask.repo, parent, 'the CLI falls back to its current directory');
+  assert.equal(profileTask.merge, 'auto');
+  assert.equal(cli(['cancel', fromProfileId]).status, 0);
   await form.getByRole('button', { name: 'Delete profile Twice' }).click();
   await waitForAsync(page, async () => {
     const { useStore } = await import('/src/state/store.tsx' as string);

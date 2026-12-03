@@ -398,7 +398,6 @@ export function emptySpec(): TaskSpec {
     body: '',
     repo: '',
     base: null,
-    profile: null,
     plan: null,
     implementer: defaultAgent(),
     stages: [{ reviewer: defaultAgent('codex'), fixer: 'reviewer' }],

@@ -8,13 +8,30 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
 use super::{
-    check_agents, check_base, check_repo, AgentSpec, MergeMode, PlanStage, Questions, ReviewStage,
-    TaskSpec,
+    check_agents, check_base, check_repo, AgentSpec, MergeMode, PlanStage, ProfileTaskSpec,
+    Questions, ReviewStage, TaskSpec,
 };
 
 pub const FILE_NAME: &str = "task-profiles.json";
 const MAX_NAME: usize = 64;
 const MAX_PROFILES: usize = 100;
+
+pub(super) fn check_name(name: &str) -> Result<&str, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("The profile needs a name".into());
+    }
+    if name.chars().count() > MAX_NAME {
+        return Err(format!("The name is longer than {MAX_NAME} characters"));
+    }
+    if name.chars().any(char::is_control) {
+        return Err("The name has control characters".into());
+    }
+    if matches!(name, "." | "..") {
+        return Err("The profile name cannot be \".\" or \"..\"".into());
+    }
+    Ok(name)
+}
 
 /// A task's settings without its title and description, saved under a name.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, schemars::JsonSchema)]
@@ -48,16 +65,7 @@ pub struct TaskProfile {
 impl TaskProfile {
     /// The profile with its fields cleaned, or why it can't be saved.
     pub fn checked(&self) -> Result<Self, String> {
-        let name = self.name.trim().to_string();
-        if name.is_empty() {
-            return Err("The profile needs a name".into());
-        }
-        if name.chars().count() > MAX_NAME {
-            return Err(format!("The name is longer than {MAX_NAME} characters"));
-        }
-        if name.chars().any(char::is_control) {
-            return Err("The name has control characters".into());
-        }
+        let name = check_name(&self.name)?.to_owned();
         let repo = self
             .repo
             .as_deref()
@@ -77,41 +85,25 @@ impl TaskProfile {
         })
     }
 
-    /// `spec` with this profile's settings, refused if it has settings of its own.
-    pub fn apply(&self, spec: TaskSpec) -> Result<TaskSpec, String> {
-        let own_settings = spec.plan.is_some()
-            || spec.implementer.is_some()
-            || !spec.stages.is_empty()
-            || spec.merge != MergeMode::default()
-            || spec.planner_questions != Questions::Ask
-            || spec.implementer_questions != Questions::Ask
-            || spec.reviewer_questions != Questions::Decide;
-        if own_settings {
-            return Err(format!(
-                "Profile {:?} sets the agents, stages, questions, and merging: leave them out",
-                self.name
-            ));
-        }
-        let given = |value: &str| !value.trim().is_empty();
-        Ok(TaskSpec {
-            repo: match &self.repo {
-                Some(repo) if !given(&spec.repo) => repo.clone(),
-                _ => spec.repo,
-            },
-            base: spec
-                .base
-                .filter(|base| given(base))
-                .or_else(|| self.base.clone()),
-            profile: None,
-            plan: self.plan.clone(),
-            implementer: self.implementer.clone(),
-            stages: self.stages.clone(),
+    pub(super) fn apply(self, spec: ProfileTaskSpec) -> TaskSpec {
+        TaskSpec {
+            title: spec.title,
+            body: spec.body,
+            repo: spec
+                .repo
+                .filter(|repo| !repo.trim().is_empty())
+                .or(self.repo)
+                .or(spec.fallback_repo)
+                .unwrap_or_default(),
+            base: spec.base.or(self.base),
+            plan: self.plan,
+            implementer: self.implementer,
+            stages: self.stages,
             merge: self.merge,
             planner_questions: self.planner_questions,
             implementer_questions: self.implementer_questions,
             reviewer_questions: self.reviewer_questions,
-            ..spec
-        })
+        }
     }
 }
 
@@ -268,7 +260,7 @@ impl Profiles {
 #[cfg(test)]
 mod tests {
     use super::super::tests::{manager, spec};
-    use super::super::{create, AgentCli, Fixer};
+    use super::super::{create, AgentCli, Fixer, TaskRequest};
     use super::*;
 
     fn profile() -> TaskProfile {
@@ -301,19 +293,14 @@ mod tests {
     }
 
     /// A spec that names a profile and no settings.
-    fn bare(profile: &str) -> TaskSpec {
-        TaskSpec {
-            repo: String::new(),
+    fn bare(profile: &str) -> ProfileTaskSpec {
+        ProfileTaskSpec {
+            title: "Fix it".into(),
+            body: "Details".into(),
+            profile: profile.into(),
+            repo: None,
+            fallback_repo: None,
             base: None,
-            profile: Some(profile.into()),
-            plan: None,
-            implementer: None,
-            stages: Vec::new(),
-            merge: MergeMode::Manual,
-            planner_questions: Questions::Ask,
-            implementer_questions: Questions::Ask,
-            reviewer_questions: Questions::Decide,
-            ..spec()
         }
     }
 
@@ -351,6 +338,10 @@ mod tests {
                 ..profile()
             },
             TaskProfile {
+                name: " .. ".into(),
+                ..profile()
+            },
+            TaskProfile {
                 repo: Some("relative/path".into()),
                 ..profile()
             },
@@ -377,8 +368,16 @@ mod tests {
     fn tasks_take_a_profiles_settings() {
         let mgr = manager();
         mgr.tasks.profiles.save(&profile()).unwrap();
-        let id = create(&mgr, bare("Thorough")).unwrap();
-        let task = mgr.tasks.get(id).unwrap();
+        let queue = |spec| {
+            let spec = TaskRequest::Profile(spec).resolve(&mgr.tasks.profiles)?;
+            let id = create(&mgr, spec)?;
+            Ok::<_, String>(mgr.tasks.get(id).unwrap())
+        };
+        let task = queue(ProfileTaskSpec {
+            fallback_repo: Some("~/fallback".into()),
+            ..bare("Thorough")
+        })
+        .unwrap();
         assert_eq!(task.repo, spec().repo);
         assert_eq!(task.base.as_deref(), Some("main"));
         assert!(task.planner_implements);
@@ -387,22 +386,22 @@ mod tests {
         assert_eq!(task.reviewer_questions, Questions::Ask);
 
         // The task's own repository and base win.
-        let own = TaskSpec {
-            repo: "~/elsewhere".into(),
+        let own = ProfileTaskSpec {
+            repo: Some("~/elsewhere".into()),
             base: Some("dev".into()),
             ..bare("Thorough")
         };
-        let task = mgr.tasks.get(create(&mgr, own).unwrap()).unwrap();
+        let task = queue(own).unwrap();
         assert_eq!(task.repo, "~/elsewhere");
         assert_eq!(task.base.as_deref(), Some("dev"));
 
-        let error = create(&mgr, bare("Missing")).unwrap_err();
+        let error = queue(bare("Missing")).unwrap_err();
         assert!(error.contains("No task profile"), "{error}");
-        let mixed = TaskSpec {
-            merge: MergeMode::Auto,
+        let cleared = ProfileTaskSpec {
+            base: Some(String::new()),
             ..bare("Thorough")
         };
-        assert!(create(&mgr, mixed).is_err());
+        assert_eq!(queue(cleared).unwrap().base, None);
 
         let without_repo = TaskProfile {
             name: "nowhere".into(),
@@ -410,8 +409,48 @@ mod tests {
             ..profile()
         };
         mgr.tasks.profiles.save(&without_repo).unwrap();
-        let error = create(&mgr, bare("nowhere")).unwrap_err();
+        let error = queue(bare("nowhere")).unwrap_err();
         assert!(error.contains("repository"), "{error}");
+        let task = queue(ProfileTaskSpec {
+            fallback_repo: Some("~/fallback".into()),
+            ..bare("nowhere")
+        })
+        .unwrap();
+        assert_eq!(task.repo, "~/fallback");
+        mgr.tasks.profiles.delete("nowhere").unwrap();
+        assert_eq!(mgr.tasks.get(task.id).unwrap().merge, MergeMode::Auto);
+    }
+
+    #[test]
+    fn profiled_requests_refuse_explicit_settings_including_defaults() {
+        use serde_json::json;
+
+        let profiled = json!({"title": "Fix it", "profile": "Thorough"});
+        assert!(matches!(
+            serde_json::from_value(profiled.clone()).unwrap(),
+            TaskRequest::Profile(_)
+        ));
+        let schema = rmcp::handler::server::common::schema_for_input::<TaskRequest>().unwrap();
+        let validator =
+            jsonschema::validator_for(&serde_json::Value::Object((*schema).clone())).unwrap();
+        assert!(validator.is_valid(&profiled));
+        for (field, value) in [
+            ("plan", json!(null)),
+            ("implementer", json!(null)),
+            ("stages", json!([])),
+            ("merge", json!("manual")),
+            ("planner_questions", json!("ask")),
+            ("implementer_questions", json!("ask")),
+            ("reviewer_questions", json!("decide")),
+        ] {
+            let mut request = profiled.clone();
+            request[field] = value;
+            assert!(!validator.is_valid(&request), "{field}");
+            assert!(
+                serde_json::from_value::<TaskRequest>(request).is_err(),
+                "{field}"
+            );
+        }
     }
 
     #[test]

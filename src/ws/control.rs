@@ -1231,7 +1231,7 @@ pub(crate) enum ClientMessage {
     },
     /// Queue a task for agents to carry out.
     CreateTask {
-        task: Box<crate::tasks::TaskSpec>,
+        task: Box<crate::tasks::TaskRequest>,
     },
     TaskAction {
         #[cfg_attr(test, ts(type = "number"))]

@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use super::control::{self, CreateError, TaskCaller, TaskState, TaskSummary};
 use super::profiles::{ProfileError, TaskProfile};
-use super::{prompts, AgentCli, AgentSpec, ReportKind, TaskAction, TaskId, TaskSpec};
+use super::{prompts, AgentCli, AgentSpec, ReportKind, TaskAction, TaskId, TaskRequest};
 use crate::config::TasksConfig;
 use crate::AppState;
 
@@ -63,7 +63,7 @@ pub(crate) async fn list_tasks(State(state): State<AppState>) -> Response {
     tag = "Tasks",
     operation_id = "create-a-task",
     summary = "Create a task",
-    description = "Queues a task for agents to carry out. Refused from the panes of an unfinished task, so a task's agents can't create more.",
+    description = "Queues a task for agents to carry out. Supply the settings or the name of a saved task profile. Refused from the panes of an unfinished task, so a task's agents can't create more.",
     responses(
         (status = 200, description = "The new task", body = TaskSummary),
         (status = 400, description = "An invalid task", body = String, content_type = "text/plain"),
@@ -74,13 +74,13 @@ pub(crate) async fn create_task(
     State(state): State<AppState>,
     peer: Option<axum::Extension<ConnectInfo<std::net::SocketAddr>>>,
     headers: HeaderMap,
-    Json(spec): Json<TaskSpec>,
+    Json(request): Json<TaskRequest>,
 ) -> Response {
     let caller = TaskCaller::from_request(
         &headers,
         peer.map(|axum::Extension(ConnectInfo(addr))| addr),
     );
-    match control::create(&state, caller, spec).await {
+    match control::create(&state, caller, request).await {
         Ok(task) => Json(task).into_response(),
         Err(CreateError::TaskPane(error)) => (StatusCode::CONFLICT, error).into_response(),
         Err(CreateError::Invalid(error)) => (StatusCode::BAD_REQUEST, error).into_response(),

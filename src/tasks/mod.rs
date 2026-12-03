@@ -189,22 +189,17 @@ pub struct PlanStage {
 /// A task as submitted.
 #[derive(Deserialize, Clone, Debug, schemars::JsonSchema)]
 #[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
 pub struct TaskSpec {
     pub title: String,
     /// What should be accomplished; agents read it as written.
     #[serde(default)]
     pub body: String,
     /// A directory in a Git repository (absolute, or `~/…`), or a URL to clone.
-    /// May be empty with a `profile` that names one.
-    #[serde(default)]
     pub repo: String,
     /// The branch to start from and merge into; the remote's default when absent.
     #[serde(default)]
     pub base: Option<String>,
-    /// A saved task profile whose settings the task takes. A `repo` or `base`
-    /// given here wins over the profile's; the other settings must be left out.
-    #[serde(default)]
-    pub profile: Option<String>,
     /// Plans first when given.
     #[serde(default)]
     pub plan: Option<PlanStage>,
@@ -222,6 +217,49 @@ pub struct TaskSpec {
     /// Unlike the planner and implementer, reviewers decide unless told to ask.
     #[serde(default = "Questions::decide")]
     pub reviewer_questions: Questions,
+}
+
+/// A task that takes its agents, stages, questions, and merging from a profile.
+#[derive(Deserialize, Clone, Debug, schemars::JsonSchema)]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ProfileTaskSpec {
+    pub title: String,
+    /// What should be accomplished; agents read it as written.
+    #[serde(default)]
+    pub body: String,
+    /// The name of a saved task profile.
+    pub profile: String,
+    /// Overrides the profile's repository when given.
+    pub repo: Option<String>,
+    /// Used when neither the task nor its profile names a repository.
+    pub fallback_repo: Option<String>,
+    /// Overrides the profile's base branch. An empty string uses the remote's default.
+    pub base: Option<String>,
+}
+
+/// Queue a task with explicit settings or with a saved profile.
+#[derive(Deserialize, Clone, Debug, schemars::JsonSchema)]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
+#[schemars(extend("type" = "object"))]
+#[serde(untagged)]
+pub enum TaskRequest {
+    Profile(ProfileTaskSpec),
+    Explicit(TaskSpec),
+}
+
+impl TaskRequest {
+    fn resolve(self, profiles: &profiles::Profiles) -> Result<TaskSpec, String> {
+        match self {
+            Self::Explicit(spec) => Ok(spec),
+            Self::Profile(spec) => {
+                let profile = profiles
+                    .get(&spec.profile)
+                    .ok_or_else(|| format!("No task profile named {:?}", spec.profile.trim()))?;
+                Ok(profile.apply(spec))
+            }
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -1097,17 +1135,6 @@ pub fn create(
     state: &crate::session::manager::SessionManager,
     spec: TaskSpec,
 ) -> Result<TaskId, String> {
-    let spec = match spec.profile.as_deref() {
-        Some(name) => {
-            let profile = state
-                .tasks
-                .profiles
-                .get(name)
-                .ok_or_else(|| format!("No task profile named {:?}", name.trim()))?;
-            profile.apply(spec)?
-        }
-        None => spec,
-    };
     let title = spec.title.trim().to_string();
     if title.is_empty() {
         return Err("The task needs a title".into());
@@ -1627,7 +1654,6 @@ pub(crate) mod tests {
                 .to_string_lossy()
                 .into_owned(),
             base: Some(" ".into()),
-            profile: None,
             plan: None,
             implementer: Some(agent()),
             stages: vec![ReviewStage {

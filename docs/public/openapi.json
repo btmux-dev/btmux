@@ -3249,13 +3249,13 @@
           "Tasks"
         ],
         "summary": "Create a task",
-        "description": "Queues a task for agents to carry out. Refused from the panes of an unfinished task, so a task's agents can't create more.",
+        "description": "Queues a task for agents to carry out. Supply the settings or the name of a saved task profile. Refused from the panes of an unfinished task, so a task's agents can't create more.",
         "operationId": "create-a-task",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TaskSpec"
+                "$ref": "#/components/schemas/TaskRequest"
               }
             }
           },
@@ -7582,6 +7582,49 @@
           "closed"
         ]
       },
+      "ProfileTaskSpec": {
+        "type": "object",
+        "description": "A task that takes its agents, stages, questions, and merging from a profile.",
+        "required": [
+          "title",
+          "profile"
+        ],
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string",
+            "description": "What should be accomplished; agents read it as written."
+          },
+          "profile": {
+            "type": "string",
+            "description": "The name of a saved task profile."
+          },
+          "repo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Overrides the profile's repository when given."
+          },
+          "fallback_repo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Used when neither the task nor its profile names a repository."
+          },
+          "base": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Overrides the profile's base branch. An empty string uses the remote's default."
+          }
+        },
+        "additionalProperties": false
+      },
       "PromptOutcome": {
         "type": "object",
         "required": [
@@ -8960,11 +9003,23 @@
           }
         }
       },
+      "TaskRequest": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ProfileTaskSpec"
+          },
+          {
+            "$ref": "#/components/schemas/TaskSpec"
+          }
+        ],
+        "description": "Queue a task with explicit settings or with a saved profile."
+      },
       "TaskSpec": {
         "type": "object",
         "description": "A task as submitted.",
         "required": [
-          "title"
+          "title",
+          "repo"
         ],
         "properties": {
           "title": {
@@ -8976,7 +9031,7 @@
           },
           "repo": {
             "type": "string",
-            "description": "A directory in a Git repository (absolute, or `~/…`), or a URL to clone.\nMay be empty with a `profile` that names one."
+            "description": "A directory in a Git repository (absolute, or `~/…`), or a URL to clone."
           },
           "base": {
             "type": [
@@ -8984,13 +9039,6 @@
               "null"
             ],
             "description": "The branch to start from and merge into; the remote's default when absent."
-          },
-          "profile": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "A saved task profile whose settings the task takes. A `repo` or `base`\ngiven here wins over the profile's; the other settings must be left out."
           },
           "plan": {
             "oneOf": [
@@ -9033,7 +9081,8 @@
             "$ref": "#/components/schemas/Questions",
             "description": "Unlike the planner and implementer, reviewers decide unless told to ask."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "TaskState": {
         "type": "string",
