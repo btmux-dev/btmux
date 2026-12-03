@@ -84,9 +84,17 @@ export const EFFORTS: Record<AgentCli, string[]> = {
 
 export const cliLabel = (cli: AgentCli) => AGENT_CLIS.find((c) => c.value === cli)?.label ?? cli;
 
-/** The CLI, its model (`used`, as the agent reported it, else as asked for), and effort. */
-export function agentLabel(agent: AgentSpec, used?: string | null): string {
-  const model = used ?? agent.model ?? 'default model';
+/** The CLI, models reported by its requests or the model requested, and effort. */
+export function agentLabel(agent: AgentSpec, used: string[] = [], launched = false): string {
+  const model = used.length
+    ? used.join(', ')
+    : agent.model
+      ? launched
+        ? `${agent.model} requested`
+        : agent.model
+      : launched
+        ? 'model unknown'
+        : 'default model';
   return [cliLabel(agent.cli), model, agent.effort && `${agent.effort} effort`].filter(Boolean).join(' · ');
 }
 

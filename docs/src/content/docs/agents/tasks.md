@@ -167,11 +167,9 @@ first report counts, and none once you mark the step done.
 ## Steps
 
 A task's details list its steps, grouped by stage, in the stage's color, with
-those still to come dimmed. Each step names its agent, the model it used, and
-its effort. The model is the one the agent used most, as it reports in its
-[telemetry](usage.md), else the one the task asked for. When neither is
-known, as with Antigravity CLI, which reports no telemetry, the step says
-**default model**.
+those still to come dimmed. Each step shows its agent, effort, and any models
+named by its requests in [telemetry](usage.md). Without that information,
+it shows the requested model or says **model unknown**.
 
 Once the task has a pull request, the **Pull request** stage ends with
 **Checks** and **Merge**. Each round of checks follows the step whose commit

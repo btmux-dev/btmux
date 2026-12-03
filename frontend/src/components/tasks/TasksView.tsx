@@ -613,7 +613,7 @@ function rowView(task: Task, row: TaskRow, progress: RowProgress, now: number) {
       const time = real?.launched ? formatSince(real.started_at, real.ended_at ?? now) : real ? 'starting' : 'planned';
       return {
         label: stepLabel(step),
-        description: agent ? `${agentLabel(agent, real?.model)} · ${time}` : time,
+        description: agent ? `${agentLabel(agent, real?.models, real?.launched)} · ${time}` : time,
         status: attention ?? (progress === 'done' ? ('success' as const) : undefined),
         details: real?.report && (
           <VStack gap={1}>

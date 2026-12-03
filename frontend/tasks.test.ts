@@ -148,7 +148,8 @@ function step(kind: Task['steps'][number]['kind'], ended = true): Task['steps'][
     head: null,
     restarted: false,
     reminded: false,
-    model: null,
+    models: [],
+    model_window: null,
   };
 }
 
@@ -281,9 +282,12 @@ test('checks and the merge follow the steps that pushed', () => {
 
 test('steps name the model the agent used, else the one asked for', () => {
   expect(agentLabel(codex)).toBe('Codex · default model');
-  expect(agentLabel(codex, 'gpt-9')).toBe('Codex · gpt-9');
-  expect(agentLabel({ cli: 'claude', model: 'opus', effort: 'high' }, 'claude-opus-9')).toBe(
+  expect(agentLabel(codex, [], true)).toBe('Codex · model unknown');
+  expect(agentLabel(codex, ['first', 'second'], true)).toBe('Codex · first, second');
+  expect(agentLabel(codex, ['gpt-9'], true)).toBe('Codex · gpt-9');
+  expect(agentLabel({ cli: 'claude', model: 'opus', effort: 'high' }, ['claude-opus-9'], true)).toBe(
     'Claude Code · claude-opus-9 · high effort',
   );
   expect(agentLabel({ cli: 'claude', model: 'opus', effort: null })).toBe('Claude Code · opus');
+  expect(agentLabel({ cli: 'claude', model: 'opus', effort: null }, [], true)).toBe('Claude Code · opus requested');
 });

@@ -1015,9 +1015,16 @@ restarted: boolean,
  */
 reminded: boolean,
 /**
- * The model the agent used most, as its telemetry reports.
+ * The models observed in the agent's request telemetry for this step.
  */
-model: string | null, };
+models: Array<string>,
+/**
+ * The time range for attributing requests in a reused pane.
+ */
+model_window: ModelWindow | null, };
+
+// prettier-ignore
+export type ModelWindow = { since: number, until: number | null, };
 
 // prettier-ignore
 export type AttentionReason = "question" | "blocked" | "agent_exited" | "pane_closed" | "error" | "checks_failed" | "conflicts" | "github_unreachable" | "pr_closed";

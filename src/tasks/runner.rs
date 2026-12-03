@@ -11,9 +11,9 @@ use tokio::sync::broadcast;
 use uuid::Uuid;
 
 use super::{
-    git, now, prompts, AgentCli, Attention, AttentionReason, ChecksRound, ChecksState,
-    ChecksStatus, MergeMode, Phase, PrStatus, Questions, ReportKind, Step, StepKind, Task, TaskId,
-    TaskPr,
+    git, now, now_millis, prompts, Attention, AttentionReason, ChecksRound, ChecksState,
+    ChecksStatus, MergeMode, ModelWindow, Phase, PrStatus, Questions, ReportKind, Step, StepKind,
+    Task, TaskId, TaskPr,
 };
 use crate::session::manager::SessionManager;
 use crate::session::{AgentState, NotificationLevel};
@@ -42,8 +42,6 @@ const POLL_FAILURES: u32 = 5;
 const CHECKS_GRACE: u64 = 300;
 /// Conflict resolutions in a row before the user hears of it.
 const RESOLUTIONS: usize = 3;
-/// Seconds after a step ends that its agent's telemetry may still name its model.
-const MODEL_LAG: u64 = 120;
 
 pub fn spawn(state: AppState) {
     tokio::spawn(async move {
@@ -109,6 +107,8 @@ pub(super) async fn resume_interrupted(state: &AppState) {
                 step.started_at = now();
                 step.restarted = true;
                 step.reminded = false;
+                step.models.clear();
+                step.model_window = None;
             }
         });
     }
@@ -176,7 +176,6 @@ impl Runner {
         });
         self.polled
             .retain(|id, _| tasks.iter().any(|t| t.id == *id && t.phase == Phase::Ready));
-        record_models(state, &tasks).await;
         for task in tasks {
             if task.phase.finished() || task.attention.as_ref().is_some_and(|a| a.reason.holds()) {
                 if let Some(poll) = self.polled.get_mut(&task.id) {
@@ -603,47 +602,6 @@ enum Checks {
     Fix,
     /// The user decides, for this reason.
     Failed(String),
-}
-
-/// Records the model each step's agent used, from its pane's telemetry,
-/// while it works and for a while after, as exports lag.
-async fn record_models(state: &AppState, tasks: &[Task]) {
-    let mgr = state.read().await;
-    let at = now();
-    for task in tasks {
-        for (index, step) in task.steps.iter().enumerate() {
-            let agent = match step.agent.cli {
-                AgentCli::Claude => "claude",
-                AgentCli::Codex => "codex",
-                // Reports no telemetry.
-                AgentCli::Agy => continue,
-            };
-            let Some(pane) = step.pane_id.filter(|_| step.launched) else {
-                continue;
-            };
-            let until = match step.ended_at {
-                None => at,
-                Some(ended) if step.model.is_none() && at < ended + MODEL_LAG => ended,
-                Some(_) => continue,
-            };
-            let Some(model) = mgr
-                .telemetry
-                .main_model(pane, agent, step.started_at, until)
-                .filter(|model| step.model.as_deref() != Some(model))
-                .map(str::to_owned)
-            else {
-                continue;
-            };
-            mgr.tasks.update(task.id, |task| {
-                if let Some(current) = task.steps.get_mut(index) {
-                    // Not a restarted one.
-                    if current.pane_id == step.pane_id && current.started_at == step.started_at {
-                        current.model = Some(model);
-                    }
-                }
-            });
-        }
-    }
 }
 
 /// Records where the round of checks since the last step stands, starting
@@ -1076,6 +1034,7 @@ async fn launch(state: &AppState, task: &Task, index: usize) -> Result<(), Strin
                 "implementer"
             };
             if alive {
+                let started = now_millis();
                 match crate::automation::send_prompt_unless(
                     state,
                     pane,
@@ -1086,7 +1045,7 @@ async fn launch(state: &AppState, task: &Task, index: usize) -> Result<(), Strin
                 .await
                 {
                     Ok(_) => {
-                        mark_launched(state, task.id, index, pane, Roles::default()).await;
+                        mark_launched(state, task.id, index, pane, Roles::default(), started).await;
                         return Ok(());
                     }
                     // Not a second implementer beside it: they'd edit the same files.
@@ -1159,7 +1118,7 @@ pane to start a new {role}."
         implementer: task.by_implementer(step),
         planner: step.kind.by_planner(),
     };
-    if !mark_launched(state, task.id, index, pane_id, roles).await {
+    if !mark_launched(state, task.id, index, pane_id, roles, now_millis()).await {
         // Canceled while the pane was made, so nothing else would close it.
         let mut mgr = state.write().await;
         let _ = mgr.kill_pane_by_id(pane_id);
@@ -1196,6 +1155,7 @@ async fn mark_launched(
     index: usize,
     pane: Uuid,
     roles: Roles,
+    started: u64,
 ) -> bool {
     let marked = state.read().await.tasks.update(id, |task| {
         if task.phase != Phase::Running || task.steps.len() != index + 1 {
@@ -1210,7 +1170,11 @@ async fn mark_launched(
         let step = &mut task.steps[index];
         step.pane_id = Some(pane);
         step.launched = true;
-        step.started_at = now();
+        step.started_at = started / 1000;
+        step.model_window = Some(ModelWindow {
+            since: started,
+            until: None,
+        });
         true
     });
     marked == Some(true)

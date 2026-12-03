@@ -144,6 +144,7 @@ struct Sample {
     agent: &'static str,
     model: Option<String>,
     timestamp: u64,
+    request_at: Option<u64>,
     identity: u64,
     /// A delta metric point's start time and value, which scales `usage`.
     delta: Option<(u64, f64)>,
@@ -191,31 +192,6 @@ impl TelemetryStore {
             .collect();
         panes.sort_by_key(|pane| pane.pane_id);
         panes
-    }
-
-    /// The model `agent` used most in `pane` in the minutes from `since`
-    /// through `until` (Unix seconds): by tokens, then requests.
-    pub fn main_model(&self, pane: Uuid, agent: &str, since: u64, until: u64) -> Option<&str> {
-        let pane = self.panes.get(&pane)?;
-        let mut best: Option<(&str, f64, f64)> = None;
-        for series in &pane.series {
-            let Some(model) = series.model.as_deref().filter(|_| series.agent == agent) else {
-                continue;
-            };
-            let mut used = AgentUsage::default();
-            for (_, usage) in series.buckets.range(since / 60 * 60..=until) {
-                used.add(usage);
-            }
-            // Input includes cached tokens.
-            let tokens = used.input_tokens + used.output_tokens;
-            if tokens + used.requests == 0.0 {
-                continue;
-            }
-            if best.is_none_or(|(_, t, r)| (tokens, used.requests) > (t, r)) {
-                best = Some((model, tokens, used.requests));
-            }
-        }
-        best.map(|(model, _, _)| model)
     }
 
     fn ingest(&mut self, pane_id: Uuid, samples: Vec<Sample>, now: u64) -> bool {
@@ -512,6 +488,12 @@ async fn collect(
         return StatusCode::NOT_FOUND.into_response();
     }
     let now = now_seconds();
+    let requests: Vec<_> = samples
+        .iter()
+        .filter_map(|sample| Some((sample.request_at?, sample.agent, sample.model.as_deref()?)))
+        .filter(|(at, _, model)| *at / 1000 <= now && !model.is_empty())
+        .collect();
+    mgr.tasks.record_models(id, &requests);
     let previous: Vec<_> = mgr.telemetry.panes.keys().copied().collect();
     let changed = mgr.telemetry.ingest(id, samples, now);
     let removed_panes: Vec<_> = previous
@@ -657,6 +639,8 @@ fn parse_logs(request: ExportLogsServiceRequest) -> Result<Vec<Sample>, StatusCo
                     }
                     _ => continue,
                 }
+                let request_at = (usage.requests > 0.0 && record.time_unix_nano != 0)
+                    .then_some(record.time_unix_nano / 1_000_000);
                 let timestamp = if record.time_unix_nano == 0 {
                     record.observed_time_unix_nano
                 } else {
@@ -679,6 +663,7 @@ fn parse_logs(request: ExportLogsServiceRequest) -> Result<Vec<Sample>, StatusCo
                     agent,
                     model,
                     timestamp,
+                    request_at,
                     identity,
                     delta: None,
                     usage,
@@ -760,6 +745,7 @@ fn parse_metrics(request: ExportMetricsServiceRequest) -> Result<Vec<Sample>, St
                         model: text_attr(&point.attributes, "model")
                             .map(|s| s.chars().take(100).collect()),
                         timestamp: point.time_unix_nano,
+                        request_at: None,
                         identity: hasher.finish(),
                         delta: Some((point.start_time_unix_nano, value)),
                         usage,
@@ -883,38 +869,6 @@ mod tests {
             models,
             [(Some("main"), 20_000.0), (Some("helper"), 6_000.0)]
         );
-    }
-
-    #[test]
-    fn the_main_model_is_the_most_used_in_the_time_asked() {
-        let mut store = TelemetryStore::default();
-        let pane = Uuid::new_v4();
-        for (end, name, input) in [
-            (NOW - 600, "earlier", 10_000),
-            (NOW - 60, "main", 1000),
-            (NOW - 50, "helper", 100),
-            (NOW, "main", 1000),
-        ] {
-            store.ingest(
-                pane,
-                parse_logs(model_completion(end, name, input)).unwrap(),
-                NOW,
-            );
-        }
-        assert_eq!(
-            store.main_model(pane, "codex", NOW - 120, NOW),
-            Some("main")
-        );
-        assert_eq!(
-            store.main_model(pane, "codex", NOW - 700, NOW - 400),
-            Some("earlier")
-        );
-        assert_eq!(
-            store.main_model(pane, "claude", NOW - 120, NOW),
-            None,
-            "another agent's"
-        );
-        assert_eq!(store.main_model(Uuid::new_v4(), "codex", 0, NOW), None);
     }
 
     #[test]

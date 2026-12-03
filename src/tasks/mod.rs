@@ -332,9 +332,12 @@ pub struct Step {
     /// btmux reminded the agent to decide and report.
     #[serde(default)]
     pub reminded: bool,
-    /// The model the agent used most, as its telemetry reports.
+    /// The models observed in the agent's request telemetry for this step.
     #[serde(default)]
-    pub model: Option<String>,
+    pub models: Vec<String>,
+    /// The time range for attributing requests in a reused pane.
+    #[serde(default)]
+    model_window: Option<ModelWindow>,
 }
 
 impl Step {
@@ -352,9 +355,26 @@ impl Step {
             head: None,
             restarted: false,
             reminded: false,
-            model: None,
+            models: Vec::new(),
+            model_window: None,
         }
     }
+
+    fn stop_model_window(&mut self) {
+        if let Some(window) = &mut self.model_window {
+            window.until.get_or_insert_with(now_millis);
+        }
+    }
+}
+
+/// A step's launch and report times in Unix milliseconds.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
+pub(crate) struct ModelWindow {
+    #[cfg_attr(test, ts(type = "number"))]
+    since: u64,
+    #[cfg_attr(test, ts(type = "number | null"))]
+    until: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -826,6 +846,45 @@ impl Tasks {
         })
     }
 
+    /// Records named requests from an OTLP export in their original steps.
+    pub(crate) fn record_models(&self, pane: Uuid, requests: &[(u64, &str, &str)]) {
+        if requests.is_empty() {
+            return;
+        }
+        let mut inner = self.inner.lock().unwrap();
+        let mut changed = false;
+        for step in inner
+            .saved
+            .tasks
+            .iter_mut()
+            .flat_map(|task| &mut task.steps)
+        {
+            if step.pane_id != Some(pane) || !step.launched {
+                continue;
+            }
+            let Some(window) = &step.model_window else {
+                continue;
+            };
+            let agent = step.agent.cli.program();
+            for &(at, cli, model) in requests {
+                if cli == agent
+                    && at >= window.since
+                    && window.until.is_none_or(|until| at < until)
+                    && step.models.len() < 32
+                    && !step.models.iter().any(|known| known == model)
+                {
+                    step.models.push(model.to_owned());
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            Self::save(&inner);
+            drop(inner);
+            self.publish();
+        }
+    }
+
     /// Wakes the runner.
     pub fn wake(&self) {
         self.wake.notify_one();
@@ -862,9 +921,13 @@ impl Tasks {
 }
 
 pub(crate) fn now() -> u64 {
+    now_millis() / 1000
+}
+
+fn now_millis() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
+        .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
 }
 
@@ -1068,6 +1131,9 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
                         return Err(MERGING.into());
                     }
                     task.end_checks();
+                    if let Some(step) = task.current_step_mut() {
+                        step.stop_model_window();
+                    }
                     task.phase = Phase::Canceled;
                     task.attention = None;
                     task.finished_at = Some(now());
@@ -1139,7 +1205,8 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
                     step.started_at = now();
                     step.restarted = true;
                     step.reminded = false;
-                    step.model = None;
+                    step.models.clear();
+                    step.model_window = None;
                 }
                 task.attention = None;
             });
@@ -1174,6 +1241,7 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
                     });
                     // Nothing to wait for.
                     step.reported_at = Some(0);
+                    step.stop_model_window();
                 }
                 task.attention = None;
                 Ok(())
@@ -1353,6 +1421,7 @@ your latest prompt asks, report with --step {current}"
             by_user: false,
         });
         step.reported_at = Some(now());
+        step.stop_model_window();
         if task.attention.as_ref().is_some_and(|a| !a.reason.holds()) {
             task.attention = None;
         }
@@ -1425,6 +1494,40 @@ mod tests {
         assert_eq!(task.phase, Phase::Setup);
         let message: serde_json::Value = serde_json::from_str(&events.try_recv().unwrap()).unwrap();
         assert_eq!(message["type"], "tasks");
+    }
+
+    #[test]
+    fn attributes_delayed_model_requests_to_the_step_that_used_them() {
+        let mgr = manager();
+        let id = create(&mgr, spec()).unwrap();
+        let pane = Uuid::new_v4();
+        mgr.tasks.update(id, |task| {
+            for (kind, since, until) in [
+                (StepKind::Implement, 10_100, Some(10_300)),
+                (StepKind::FixChecks, 10_600, None),
+            ] {
+                let mut step = Step::new(kind, None, task.implementer.clone());
+                step.pane_id = Some(pane);
+                step.launched = true;
+                step.model_window = Some(ModelWindow { since, until });
+                task.steps.push(step);
+            }
+        });
+        mgr.tasks.record_models(
+            pane,
+            &[
+                (10_700, "claude", "fix-model"),
+                (10_250, "claude", "implement-model"),
+                (10_100, "claude", "helper-model"),
+                (10_100, "claude", "helper-model"),
+                (10_300, "claude", "between-turns"),
+                (10_900, "codex", "other-agent"),
+                (10_050, "claude", "before-launch"),
+            ],
+        );
+        let task = mgr.tasks.get(id).unwrap();
+        assert_eq!(task.steps[0].models, ["implement-model", "helper-model"]);
+        assert_eq!(task.steps[1].models, ["fix-model"]);
     }
 
     #[test]

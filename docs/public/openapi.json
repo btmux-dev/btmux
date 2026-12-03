@@ -6437,6 +6437,28 @@
           }
         }
       },
+      "ModelWindow": {
+        "type": "object",
+        "description": "A step's launch and report times in Unix milliseconds.",
+        "required": [
+          "since"
+        ],
+        "properties": {
+          "since": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "until": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "NavigateRequest": {
         "type": "object",
         "required": [
@@ -7877,12 +7899,23 @@
             "type": "boolean",
             "description": "btmux reminded the agent to decide and report."
           },
-          "model": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The model the agent used most, as its telemetry reports."
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The models observed in the agent's request telemetry for this step."
+          },
+          "model_window": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ModelWindow",
+                "description": "The time range for attributing requests in a reused pane."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
