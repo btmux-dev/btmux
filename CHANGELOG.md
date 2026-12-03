@@ -14,6 +14,8 @@ actions, saved state, and API types can change in any release.
   from `main` before release. Set `programs.btmux.package` to
   `inputs.btmux.packages.${pkgs.stdenv.hostPlatform.system}.source`.
   ([#244](https://github.com/btmux-dev/btmux/pull/244))
+- `btmux --version` (`-V`) prints the version, as `btmux version` does.
+  ([#244](https://github.com/btmux-dev/btmux/pull/244))
 
 ## [0.0.232] - 2026-12-03
 

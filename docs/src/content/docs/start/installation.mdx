@@ -225,8 +225,9 @@ Nix builds the server and CLI locally from the flake's source.
 programs.btmux.package = inputs.btmux.packages.${pkgs.stdenv.hostPlatform.system}.source;
 ```
 
-The Nix package version includes the commit when available, such as
-`0.0.232-85484bb`. The CLI prints the version from `Cargo.toml`.
+The build takes a few minutes. The Nix package version includes the commit
+when available, such as `0.0.232-85484bb`; `btmux --version` prints only the
+last release's number, `0.0.232`.
 With `github:btmux-dev/btmux`, run `nix flake update btmux` to move the
 input to the latest commit on `main`. To select a specific commit, use
 `github:btmux-dev/btmux/<commit>`.
