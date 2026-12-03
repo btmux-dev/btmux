@@ -2,6 +2,7 @@ import type {
   AgentCli,
   AgentSpec,
   AttentionReason,
+  ChecksRound,
   ReviewStage,
   Step,
   StepKind,
@@ -9,22 +10,48 @@ import type {
   TaskSpec,
 } from '../generated/protocol';
 
-export type TaskGroup = 'attention' | 'running' | 'ready' | 'finished';
+export type TaskGroup = 'attention' | 'running' | 'checks' | 'merging' | 'ready' | 'finished';
 
 export const TASK_GROUP_LABELS: Record<TaskGroup, string> = {
   attention: 'Needs you',
   running: 'Running',
+  checks: 'Running checks',
+  merging: 'Merging',
   ready: 'Ready to merge',
   finished: 'Finished',
 };
 
-const GROUP_ORDER: TaskGroup[] = ['attention', 'running', 'ready', 'finished'];
+const GROUP_ORDER: TaskGroup[] = ['attention', 'running', 'checks', 'merging', 'ready', 'finished'];
+
+/** The round of checks since the last step, as the server judges it. */
+export function currentRound(task: Pick<Task, 'check_rounds' | 'steps'>): ChecksRound | null {
+  const round = task.check_rounds[task.check_rounds.length - 1];
+  return round?.after === task.steps.length ? round : null;
+}
+
+/** Whether a ready task's checks passed, or it has no pull request to check. */
+export function checksPassed(task: Task): boolean {
+  return !task.pr || currentRound(task)?.state === 'passed';
+}
 
 export function taskGroup(task: Task): TaskGroup {
   if (task.attention && task.phase !== 'done' && task.phase !== 'canceled') return 'attention';
-  if (task.phase === 'setup' || task.phase === 'running') return 'running';
-  if (task.phase === 'ready' || task.phase === 'merged') return 'ready';
-  return 'finished';
+  switch (task.phase) {
+    case 'setup':
+    case 'running':
+      return 'running';
+    case 'merged':
+      return 'merging';
+    case 'ready':
+      // Without a pull request, the branch waits for the user.
+      if (!task.pr) return 'ready';
+      if (task.merge_requested_at != null) return 'merging';
+      if (!checksPassed(task)) return 'checks';
+      return task.merge === 'auto' ? 'merging' : 'ready';
+    case 'done':
+    case 'canceled':
+      return 'finished';
+  }
 }
 
 /** Tasks by group in display order, newest first within a group, skipping empty groups. */
@@ -57,8 +84,10 @@ export const EFFORTS: Record<AgentCli, string[]> = {
 
 export const cliLabel = (cli: AgentCli) => AGENT_CLIS.find((c) => c.value === cli)?.label ?? cli;
 
-export function agentLabel(agent: AgentSpec): string {
-  return [cliLabel(agent.cli), agent.model, agent.effort && `${agent.effort} effort`].filter(Boolean).join(' · ');
+/** The CLI, its model (`used`, as the agent reported it, else as asked for), and effort. */
+export function agentLabel(agent: AgentSpec, used?: string | null): string {
+  const model = used ?? agent.model ?? 'default model';
+  return [cliLabel(agent.cli), model, agent.effort && `${agent.effort} effort`].filter(Boolean).join(' · ');
 }
 
 /** The parts of a task, each with its own color. */
@@ -176,7 +205,7 @@ export function followsUp(task: Pick<Task, 'planner_implements'>, kind: StepKind
   );
 }
 
-/** Whether agents are at work on the task, rather than it waiting for someone. */
+/** Whether agents, checks, or btmux are at work on the task, rather than it waiting for someone. */
 export function taskIsActive(task: Task): boolean {
   if (task.attention) return false;
   switch (task.phase) {
@@ -186,7 +215,7 @@ export function taskIsActive(task: Task): boolean {
     case 'running':
       return !!task.steps[task.steps.length - 1]?.launched;
     case 'ready':
-      return !!task.pr && (task.merge_requested_at != null || task.pr.checks === 'pending');
+      return taskGroup(task) === 'checks' || taskGroup(task) === 'merging';
     default:
       return false;
   }
@@ -204,19 +233,75 @@ export const ATTENTION_LABELS: Record<AttentionReason, string> = {
   pr_closed: 'Pull request closed',
 };
 
-/** The step shown as underway, of `count`; -1 when none is, which completes none either. */
-export function activeStep(task: Task, count: number): number {
-  switch (task.phase) {
-    case 'running':
-      return task.steps.filter((s) => s.ended_at != null).length;
-    case 'ready':
-    case 'merged':
-    case 'done':
-      return count;
-    case 'setup':
-    case 'canceled':
-      return -1;
+/** A row of the Steps list: a step, a round of the pull request's checks, or its merge. */
+export type TaskRow =
+  | { type: 'step'; step: Step | Pick<Step, 'kind' | 'stage'> }
+  /** `round` is null until the server records one. */
+  | { type: 'checks'; round: ChecksRound | null }
+  | { type: 'merge' };
+
+export type RowProgress = 'done' | 'active' | 'planned';
+
+export const rowStage = (row: TaskRow): TaskStage => (row.type === 'step' ? stepStage(row.step.kind) : 'merge');
+
+/**
+ * Steps taken, each followed by the checks on what it pushed, then those
+ * still planned, then the checks and merge to come. Rows are done, then at
+ * most one active, then planned.
+ */
+export function taskRows(task: Task): { row: TaskRow; progress: RowProgress }[] {
+  const rows: { row: TaskRow; progress: RowProgress }[] = [];
+  const taken = task.steps.length;
+  const current = currentRound(task);
+  stepRows(task).forEach((step, index) => {
+    const ended = 'ended_at' in step && step.ended_at != null;
+    const running = task.phase === 'running' && index === taken - 1;
+    rows.push({ row: { type: 'step', step }, progress: ended ? 'done' : running ? 'active' : 'planned' });
+    if (index >= taken) return;
+    for (const round of task.check_rounds.filter((r) => r.after === index + 1)) {
+      const underway = round === current && task.phase === 'ready' && round.state !== 'passed';
+      rows.push({
+        row: { type: 'checks', round },
+        progress: underway ? 'active' : 'done',
+      });
+    }
+  });
+  if (!task.pr) return rows;
+  // Planned, or about to be recorded for a task just ready.
+  if (!current && task.phase !== 'merged' && task.phase !== 'done') {
+    rows.push({ row: { type: 'checks', round: null }, progress: task.phase === 'ready' ? 'active' : 'planned' });
   }
+  const merged = task.phase === 'done' && task.pr.status === 'merged';
+  const merging = task.phase === 'merged' || (task.phase === 'ready' && checksPassed(task));
+  rows.push({ row: { type: 'merge' }, progress: merged ? 'done' : merging ? 'active' : 'planned' });
+  return rows;
+}
+
+/** How a round of checks went, in a few words. */
+export function checksSummary(round: ChecksRound | null): string {
+  if (!round || round.state === 'waiting') return 'Waiting for checks to start';
+  const { done, total, failed } = round;
+  const failures = failed.length ? `, ${failed.length} failed` : '';
+  switch (round.state) {
+    case 'running':
+      return done === total ? `${total} passed; waiting in case more start` : `${done} of ${total} done${failures}`;
+    case 'passed':
+      return total ? `${total} passed` : 'None ran';
+    case 'failed':
+      return `${failed.length} of ${total} failed`;
+    case 'stopped':
+      return total ? `Stopped at ${done} of ${total} done${failures}` : 'Stopped';
+  }
+}
+
+/** Where the pull request's merge stands, in a few words. */
+export function mergeSummary(task: Task): string {
+  if (task.phase === 'done' && task.pr?.status === 'merged') return 'Merged';
+  if (task.phase === 'merged') return 'Merged; cleaning up';
+  if (task.merge_requested_at != null) return 'Requested; GitHub merges it once it can';
+  if (task.phase === 'ready' && checksPassed(task))
+    return task.merge === 'auto' ? 'Merging' : 'Waiting for you to merge';
+  return task.merge === 'auto' ? 'Automatic, once checks pass' : 'By you, once checks pass';
 }
 
 /** What the task is doing, in a few words. */
@@ -230,11 +315,16 @@ export function taskStatus(task: Task): string {
       if (!step) return 'Starting';
       return step.report ? `${stepLabel(step)}: wrapping up` : `${stepLabel(step)}: working`;
     }
-    case 'ready':
+    case 'ready': {
       if (!task.pr) return 'Done; no pull request';
       if (task.merge_requested_at != null) return 'Merging';
-      if (task.pr.checks === 'pending') return 'Checks running';
-      return task.merge === 'auto' ? 'Merging when checks pass' : 'Ready to merge';
+      const round = currentRound(task);
+      if (round?.state === 'passed') return task.merge === 'auto' ? 'Merging' : 'Ready to merge';
+      if (round?.state === 'running') return `Checks running: ${checksSummary(round)}`;
+      if (round?.state === 'failed') return 'Checks failed';
+      if (round?.state === 'stopped') return 'Checks stopped';
+      return 'Waiting for checks to start';
+    }
     case 'merged':
       return 'Merged; cleaning up';
     case 'done':

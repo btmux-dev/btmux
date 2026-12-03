@@ -193,6 +193,31 @@ impl TelemetryStore {
         panes
     }
 
+    /// The model `agent` used most in `pane` in the minutes from `since`
+    /// through `until` (Unix seconds): by tokens, then requests.
+    pub fn main_model(&self, pane: Uuid, agent: &str, since: u64, until: u64) -> Option<&str> {
+        let pane = self.panes.get(&pane)?;
+        let mut best: Option<(&str, f64, f64)> = None;
+        for series in &pane.series {
+            let Some(model) = series.model.as_deref().filter(|_| series.agent == agent) else {
+                continue;
+            };
+            let mut used = AgentUsage::default();
+            for (_, usage) in series.buckets.range(since / 60 * 60..=until) {
+                used.add(usage);
+            }
+            // Input includes cached tokens.
+            let tokens = used.input_tokens + used.output_tokens;
+            if tokens + used.requests == 0.0 {
+                continue;
+            }
+            if best.is_none_or(|(_, t, r)| (tokens, used.requests) > (t, r)) {
+                best = Some((model, tokens, used.requests));
+            }
+        }
+        best.map(|(model, _, _)| model)
+    }
+
     fn ingest(&mut self, pane_id: Uuid, samples: Vec<Sample>, now: u64) -> bool {
         if samples.is_empty() {
             return false;
@@ -858,6 +883,38 @@ mod tests {
             models,
             [(Some("main"), 20_000.0), (Some("helper"), 6_000.0)]
         );
+    }
+
+    #[test]
+    fn the_main_model_is_the_most_used_in_the_time_asked() {
+        let mut store = TelemetryStore::default();
+        let pane = Uuid::new_v4();
+        for (end, name, input) in [
+            (NOW - 600, "earlier", 10_000),
+            (NOW - 60, "main", 1000),
+            (NOW - 50, "helper", 100),
+            (NOW, "main", 1000),
+        ] {
+            store.ingest(
+                pane,
+                parse_logs(model_completion(end, name, input)).unwrap(),
+                NOW,
+            );
+        }
+        assert_eq!(
+            store.main_model(pane, "codex", NOW - 120, NOW),
+            Some("main")
+        );
+        assert_eq!(
+            store.main_model(pane, "codex", NOW - 700, NOW - 400),
+            Some("earlier")
+        );
+        assert_eq!(
+            store.main_model(pane, "claude", NOW - 120, NOW),
+            None,
+            "another agent's"
+        );
+        assert_eq!(store.main_model(Uuid::new_v4(), "codex", 0, NOW), None);
     }
 
     #[test]

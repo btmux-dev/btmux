@@ -4965,6 +4965,76 @@
           "pr_closed"
         ]
       },
+      "ChecksRound": {
+        "type": "object",
+        "description": "The pull request's checks after a run of steps, while the task is ready.",
+        "required": [
+          "after",
+          "started_at",
+          "state",
+          "done",
+          "total",
+          "failed"
+        ],
+        "properties": {
+          "after": {
+            "type": "integer",
+            "description": "Steps taken before it, which places it among them.",
+            "minimum": 0
+          },
+          "head": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The commit checked."
+          },
+          "started_at": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "ended_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "state": {
+            "$ref": "#/components/schemas/ChecksState"
+          },
+          "done": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Checks that ended, of `total`.",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "failed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FailedCheck"
+            }
+          }
+        }
+      },
+      "ChecksState": {
+        "type": "string",
+        "description": "Where a round of checks stands, as btmux judges it.",
+        "enum": [
+          "waiting",
+          "running",
+          "passed",
+          "failed",
+          "stopped"
+        ]
+      },
       "ChecksStatus": {
         "type": "string",
         "enum": [
@@ -7806,6 +7876,13 @@
           "reminded": {
             "type": "boolean",
             "description": "btmux reminded the agent to decide and report."
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The model the agent used most, as its telemetry reports."
           }
         }
       },
@@ -8203,6 +8280,13 @@
           "cleaned_up": {
             "type": "boolean",
             "description": "The worktree and window were removed."
+          },
+          "check_rounds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChecksRound"
+            },
+            "description": "The pull request's checks each time the task was ready, oldest first."
           }
         }
       },
@@ -8428,6 +8512,17 @@
               "null"
             ],
             "description": "Its base branch now, which may have been changed since the task began."
+          },
+          "checks_done": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Checks that ended, of `checks_total`.",
+            "minimum": 0
+          },
+          "checks_total": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
           }
         }
       },

@@ -332,6 +332,9 @@ pub struct Step {
     /// btmux reminded the agent to decide and report.
     #[serde(default)]
     pub reminded: bool,
+    /// The model the agent used most, as its telemetry reports.
+    #[serde(default)]
+    pub model: Option<String>,
 }
 
 impl Step {
@@ -349,6 +352,7 @@ impl Step {
             head: None,
             restarted: false,
             reminded: false,
+            model: None,
         }
     }
 }
@@ -444,6 +448,47 @@ pub struct TaskPr {
     /// Its base branch now, which may have been changed since the task began.
     #[serde(default)]
     pub base: Option<String>,
+    /// Checks that ended, of `checks_total`.
+    #[serde(default)]
+    pub checks_done: u32,
+    #[serde(default)]
+    pub checks_total: u32,
+}
+
+/// Where a round of checks stands, as btmux judges it.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
+pub enum ChecksState {
+    /// None have started on the pushed commit yet.
+    Waiting,
+    /// Some are running, or all passed and more may yet start.
+    Running,
+    /// All passed, or none started in time.
+    Passed,
+    Failed,
+    /// The task moved on without a result, as when the pull request conflicts.
+    Stopped,
+}
+
+/// The pull request's checks after a run of steps, while the task is ready.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
+pub struct ChecksRound {
+    /// Steps taken before it, which places it among them.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub after: usize,
+    /// The commit checked.
+    pub head: Option<String>,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub started_at: u64,
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub ended_at: Option<u64>,
+    pub state: ChecksState,
+    /// Checks that ended, of `total`.
+    pub done: u32,
+    pub total: u32,
+    pub failed: Vec<FailedCheck>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
@@ -511,6 +556,9 @@ pub struct Task {
     pub attention: Option<Attention>,
     /// The worktree and window were removed.
     pub cleaned_up: bool,
+    /// The pull request's checks each time the task was ready, oldest first.
+    #[serde(default)]
+    pub check_rounds: Vec<ChecksRound>,
 }
 
 impl Task {
@@ -518,6 +566,38 @@ impl Task {
         (self.phase == Phase::Running)
             .then(|| self.steps.last())
             .flatten()
+    }
+
+    /// The round of checks since the last step, if there is one.
+    pub fn current_round(&self) -> Option<&ChecksRound> {
+        let after = self.steps.len();
+        self.check_rounds.last().filter(|r| r.after == after)
+    }
+
+    /// Whether a ready task's checks passed, or it has no pull request to check.
+    pub fn checks_passed(&self) -> bool {
+        self.pr.is_none()
+            || self
+                .current_round()
+                .is_some_and(|r| r.state == ChecksState::Passed)
+    }
+
+    /// Ends the current round of checks, as the task moves on before they did.
+    pub fn end_checks(&mut self) {
+        let after = self.steps.len();
+        let Some(round) = self
+            .check_rounds
+            .last_mut()
+            .filter(|r| r.after == after && r.ended_at.is_none())
+        else {
+            return;
+        };
+        round.ended_at = Some(now());
+        round.state = if round.failed.is_empty() {
+            ChecksState::Stopped
+        } else {
+            ChecksState::Failed
+        };
     }
 
     fn current_step_mut(&mut self) -> Option<&mut Step> {
@@ -932,6 +1012,7 @@ pub fn create(
         merge_in_flight: false,
         attention: None,
         cleaned_up: false,
+        check_rounds: Vec::new(),
     }))
 }
 
@@ -986,6 +1067,7 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
                     if task.merge_in_flight {
                         return Err(MERGING.into());
                     }
+                    task.end_checks();
                     task.phase = Phase::Canceled;
                     task.attention = None;
                     task.finished_at = Some(now());
@@ -1057,6 +1139,7 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
                     step.started_at = now();
                     step.restarted = true;
                     step.reminded = false;
+                    step.model = None;
                 }
                 task.attention = None;
             });
@@ -1178,6 +1261,7 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
             let mgr = state.read().await;
             mgr.tasks.update(id, |task| {
                 if !task.phase.finished() {
+                    task.end_checks();
                     task.phase = Phase::Done;
                     task.finished_at = Some(now());
                 }
@@ -1529,6 +1613,8 @@ mod tests {
                 auto_merge: false,
                 conflicts: false,
                 base: None,
+                checks_done: 0,
+                checks_total: 0,
             });
             task.merge_in_flight = true;
         });
@@ -1572,6 +1658,8 @@ mod tests {
                     auto_merge: false,
                     conflicts: false,
                     base: None,
+                    checks_done: 0,
+                    checks_total: 0,
                 });
             });
         };

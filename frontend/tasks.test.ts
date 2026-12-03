@@ -2,7 +2,8 @@
 import { expect, test } from 'bun:test';
 import type { Task } from './src/generated/protocol';
 import {
-  activeStep,
+  agentLabel,
+  checksSummary,
   emptySpec,
   focusPane,
   followsUp,
@@ -12,7 +13,9 @@ import {
   stepAgent,
   stepRows,
   stepStage,
+  taskGroup,
   taskIsActive,
+  taskRows,
   taskStatus,
 } from './src/lib/tasks';
 
@@ -51,6 +54,7 @@ function task(id: number, change: Partial<Task> = {}): Task {
     merge_armed: false,
     attention: null,
     cleaned_up: false,
+    check_rounds: [],
     ...change,
   };
 }
@@ -114,15 +118,17 @@ test('goes to the pane the task waits in, else the current agent, else the shell
   expect(taskStatus(task(1, { steps: [step] }))).toBe('Review 1: working');
   expect(taskStatus(task(1, { attention }))).toBe('Waiting for an answer');
   const pr = { number: 7, url: 'u', status: 'open' as const, checks: 'success' as const, failed: [], head: 'a', auto_merge: false };
-  expect(taskStatus(task(1, { phase: 'ready', pr }))).toBe('Ready to merge');
+  const passed = [{ after: 0, head: 'a', started_at: 0, ended_at: 1, state: 'passed' as const, done: 1, total: 1, failed: [] }];
+  expect(taskStatus(task(1, { phase: 'ready', pr, check_rounds: passed }))).toBe('Ready to merge');
   expect(taskStatus(task(1, { phase: 'ready', pr, merge_requested_at: 5 }))).toBe('Merging');
 });
 
 test('steps a task never ran are not shown as done', () => {
-  expect(activeStep(task(1, { phase: 'setup' }), 3)).toBe(-1);
-  expect(activeStep(task(1, { phase: 'canceled' }), 3)).toBe(-1);
-  expect(activeStep(task(1), 3)).toBe(0);
-  expect(activeStep(task(1, { phase: 'ready' }), 3)).toBe(3);
+  const progress = (t: Task) => taskRows(t).map((r) => r.progress);
+  expect(progress(task(1, { phase: 'setup' }))).toEqual(['planned', 'planned']);
+  expect(progress(task(1, { phase: 'canceled', steps: [step('implement', false)] }))).toEqual(['planned', 'planned']);
+  expect(progress(task(1, { steps: [step('implement', false)] }))).toEqual(['active', 'planned']);
+  expect(progress(task(1, { phase: 'ready', stages: [], steps: [step('implement')] }))).toEqual(['done']);
 });
 
 const codex = { cli: 'codex' as const, model: null, effort: null };
@@ -142,6 +148,7 @@ function step(kind: Task['steps'][number]['kind'], ended = true): Task['steps'][
     head: null,
     restarted: false,
     reminded: false,
+    model: null,
   };
 }
 
@@ -179,5 +186,104 @@ test('only tasks agents work on are animated', () => {
   expect(taskIsActive(task(1, { phase: 'done' }))).toBe(false);
   const pr = { number: 7, url: 'u', status: 'open' as const, checks: 'pending' as const, failed: [], head: 'a', auto_merge: false, conflicts: false, base: null };
   expect(taskIsActive(task(1, { phase: 'ready', pr }))).toBe(true);
-  expect(taskIsActive(task(1, { phase: 'ready', pr: { ...pr, checks: 'success' } }))).toBe(false);
+  const passed = [{ after: 0, head: 'a', started_at: 0, ended_at: 1, state: 'passed' as const, done: 1, total: 1, failed: [] }];
+  expect(taskIsActive(task(1, { phase: 'ready', pr: { ...pr, checks: 'success' }, check_rounds: passed }))).toBe(false);
+});
+
+const openPr = {
+  number: 7,
+  url: 'u',
+  status: 'open' as const,
+  checks: 'pending' as const,
+  failed: [],
+  head: 'a',
+  auto_merge: false,
+  conflicts: false,
+  base: null,
+  checks_done: 1,
+  checks_total: 3,
+};
+
+function round(after: number, state: Task['check_rounds'][number]['state'], change = {}) {
+  return {
+    after,
+    head: 'a',
+    started_at: 0,
+    ended_at: state === 'waiting' || state === 'running' ? null : 1,
+    state,
+    done: 1,
+    total: 3,
+    failed: [],
+    ...change,
+  };
+}
+
+test('ready to merge only once checks passed, and only for the user', () => {
+  const ready = (change: Partial<Task>) => task(1, { phase: 'ready', steps: [step('implement')], pr: openPr, ...change });
+  expect(taskGroup(ready({}))).toBe('checks');
+  expect(taskGroup(ready({ check_rounds: [round(1, 'running')] }))).toBe('checks');
+  expect(taskGroup(ready({ check_rounds: [round(1, 'passed')] }))).toBe('ready');
+  expect(taskGroup(ready({ check_rounds: [round(1, 'passed')], merge: 'auto' }))).toBe('merging');
+  expect(taskGroup(ready({ check_rounds: [round(1, 'running')], merge: 'auto' }))).toBe('checks');
+  expect(taskGroup(ready({ check_rounds: [round(1, 'running')], merge_requested_at: 5 }))).toBe('merging');
+  expect(taskGroup(ready({ pr: null }))).toBe('ready');
+  // Passed before a later step, which pushed again.
+  expect(taskGroup(ready({ steps: [step('implement'), step('fix_checks')], check_rounds: [round(1, 'passed')] }))).toBe(
+    'checks',
+  );
+  expect(taskGroup(task(1, { phase: 'merged', pr: openPr }))).toBe('merging');
+  expect(taskGroup(ready({ check_rounds: [round(1, 'failed')], attention: { ...attention, reason: 'checks_failed' } }))).toBe(
+    'attention',
+  );
+  expect(taskIsActive(ready({ check_rounds: [round(1, 'running')] }))).toBe(true);
+  expect(taskIsActive(ready({ check_rounds: [round(1, 'passed')] }))).toBe(false);
+  expect(taskStatus(ready({ check_rounds: [round(1, 'running')] }))).toBe('Checks running: 1 of 3 done');
+  expect(taskStatus(ready({}))).toBe('Waiting for checks to start');
+  expect(taskStatus(ready({ check_rounds: [round(1, 'passed')], merge: 'auto' }))).toBe('Merging');
+});
+
+test('checks and the merge follow the steps that pushed', () => {
+  const failed = round(1, 'failed', { failed: [{ name: 'CI / test', url: null }] });
+  const rows = (t: Task) => taskRows(t).map(({ row, progress }) => `${row.type === 'step' ? row.step.kind : row.type}:${progress}`);
+  // Planned once there's a pull request.
+  expect(rows(task(1, { stages: [], steps: [step('implement', false)] }))).toEqual(['implement:active']);
+  expect(rows(task(1, { stages: [], steps: [step('implement', false)], pr: openPr }))).toEqual([
+    'implement:active',
+    'checks:planned',
+    'merge:planned',
+  ]);
+  // Failed, fixed, and checked again.
+  const fixing = task(1, { stages: [], steps: [step('implement'), step('fix_checks', false)], pr: openPr, check_rounds: [failed] });
+  expect(rows(fixing)).toEqual(['implement:done', 'checks:done', 'fix_checks:active', 'checks:planned', 'merge:planned']);
+  const checking = { ...fixing, phase: 'ready' as const, steps: [step('implement'), step('fix_checks')] };
+  expect(rows({ ...checking, check_rounds: [failed, round(2, 'running')] })).toEqual([
+    'implement:done',
+    'checks:done',
+    'fix_checks:done',
+    'checks:active',
+    'merge:planned',
+  ]);
+  // Just ready: about to be recorded.
+  expect(rows(checking).slice(-2)).toEqual(['checks:active', 'merge:planned']);
+  expect(rows({ ...checking, check_rounds: [failed, round(2, 'passed')] }).slice(-2)).toEqual(['checks:done', 'merge:active']);
+  // Failed checks the user decides on stay underway.
+  expect(rows({ ...checking, check_rounds: [failed, round(2, 'failed')] }).slice(-2)).toEqual([
+    'checks:active',
+    'merge:planned',
+  ]);
+  const done = { ...checking, phase: 'done' as const, pr: { ...openPr, status: 'merged' as const } };
+  expect(rows({ ...done, check_rounds: [failed, round(2, 'passed')] }).slice(-2)).toEqual(['checks:done', 'merge:done']);
+  expect(checksSummary(failed)).toBe('1 of 3 failed');
+  expect(checksSummary(round(1, 'running', { done: 3 }))).toBe('3 passed; waiting in case more start');
+  expect(checksSummary(round(1, 'passed', { total: 0 }))).toBe('None ran');
+  expect(checksSummary(null)).toBe('Waiting for checks to start');
+});
+
+test('steps name the model the agent used, else the one asked for', () => {
+  expect(agentLabel(codex)).toBe('Codex · default model');
+  expect(agentLabel(codex, 'gpt-9')).toBe('Codex · gpt-9');
+  expect(agentLabel({ cli: 'claude', model: 'opus', effort: 'high' }, 'claude-opus-9')).toBe(
+    'Claude Code · claude-opus-9 · high effort',
+  );
+  expect(agentLabel({ cli: 'claude', model: 'opus', effort: null })).toBe('Claude Code · opus');
 });

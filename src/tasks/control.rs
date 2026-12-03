@@ -20,11 +20,12 @@ use crate::AppState;
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(test, derive(utoipa::ToSchema))]
 pub enum TaskState {
-    /// Setting up, working, or merging; nothing to do but wait.
+    /// Setting up, working, running checks, or merging; nothing to do but wait.
     Running,
     /// Waiting for the user; its `attention` says why.
     Attention,
-    /// Every step is done; waiting for someone to merge it or clean it up.
+    /// Every step is done and checks passed; waiting for someone to merge it
+    /// or clean it up.
     Ready,
     /// Done or canceled.
     Finished,
@@ -40,7 +41,7 @@ impl TaskState {
         match task.phase {
             phase if phase.finished() => Self::Finished,
             _ if task.attention.is_some() => Self::Attention,
-            Phase::Ready if !merging => Self::Ready,
+            Phase::Ready if !merging && task.checks_passed() => Self::Ready,
             _ => Self::Running,
         }
     }
@@ -320,9 +321,41 @@ mod tests {
             auto_merge: false,
             conflicts: false,
             base: None,
+            checks_done: 0,
+            checks_total: 0,
         });
         assert_eq!(TaskState::of(&task), TaskState::Running, "merges itself");
         task.merge = MergeMode::Manual;
+        assert_eq!(
+            TaskState::of(&task),
+            TaskState::Running,
+            "checks yet to run"
+        );
+        let mut round = super::super::ChecksRound {
+            after: task.steps.len(),
+            head: None,
+            started_at: 0,
+            ended_at: None,
+            state: super::super::ChecksState::Running,
+            done: 1,
+            total: 2,
+            failed: Vec::new(),
+        };
+        task.check_rounds.push(round.clone());
+        assert_eq!(TaskState::of(&task), TaskState::Running, "checks running");
+        round.state = super::super::ChecksState::Passed;
+        task.check_rounds = vec![round.clone()];
+        assert_eq!(TaskState::of(&task), TaskState::Ready);
+        // Passed before a fix, whose checks are yet to run.
+        let fix = super::super::Step::new(StepKind::FixChecks, None, task.implementer.clone());
+        task.steps.push(fix);
+        assert_eq!(
+            TaskState::of(&task),
+            TaskState::Running,
+            "the last step's round counts"
+        );
+        round.after = task.steps.len();
+        task.check_rounds.push(round);
         assert_eq!(TaskState::of(&task), TaskState::Ready);
         task.merge_requested_at = Some(1);
         assert_eq!(TaskState::of(&task), TaskState::Running, "merging");

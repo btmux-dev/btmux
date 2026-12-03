@@ -11,8 +11,9 @@ use tokio::sync::broadcast;
 use uuid::Uuid;
 
 use super::{
-    git, now, prompts, Attention, AttentionReason, ChecksStatus, MergeMode, Phase, PrStatus,
-    Questions, ReportKind, Step, StepKind, Task, TaskId, TaskPr,
+    git, now, prompts, AgentCli, Attention, AttentionReason, ChecksRound, ChecksState,
+    ChecksStatus, MergeMode, Phase, PrStatus, Questions, ReportKind, Step, StepKind, Task, TaskId,
+    TaskPr,
 };
 use crate::session::manager::SessionManager;
 use crate::session::{AgentState, NotificationLevel};
@@ -41,6 +42,8 @@ const POLL_FAILURES: u32 = 5;
 const CHECKS_GRACE: u64 = 300;
 /// Conflict resolutions in a row before the user hears of it.
 const RESOLUTIONS: usize = 3;
+/// Seconds after a step ends that its agent's telemetry may still name its model.
+const MODEL_LAG: u64 = 120;
 
 pub fn spawn(state: AppState) {
     tokio::spawn(async move {
@@ -173,6 +176,7 @@ impl Runner {
         });
         self.polled
             .retain(|id, _| tasks.iter().any(|t| t.id == *id && t.phase == Phase::Ready));
+        record_models(state, &tasks).await;
         for task in tasks {
             if task.phase.finished() || task.attention.as_ref().is_some_and(|a| a.reason.holds()) {
                 if let Some(poll) = self.polled.get_mut(&task.id) {
@@ -482,12 +486,16 @@ its input with Ctrl+U in the pane, or submit it."
         let fix_limit = state.read().await.tasks_config().fix_checks;
         let judged = judge_checks(task, &current, seen_since, fix_limit, now());
         if judged == Checks::Stale && matches!(current.status, PrStatus::Draft | PrStatus::Open) {
+            state.read().await.tasks.update(task.id, |task| {
+                record_checks(task, &current, &judged, now());
+            });
             attend(state, task, None).await;
             return Ok(());
         }
         state.read().await.tasks.update(task.id, |task| {
             if task.phase == Phase::Ready {
                 task.pr = Some(current.clone());
+                record_checks(task, &current, &judged, now());
             }
         });
         let open = matches!(current.status, PrStatus::Draft | PrStatus::Open);
@@ -533,6 +541,7 @@ checks failed. Retry, or merge again, once that's resolved."
                 let mgr = state.read().await;
                 mgr.tasks.update(task.id, |task| {
                     if task.phase == Phase::Ready {
+                        task.end_checks();
                         task.phase = Phase::Merged;
                         task.merge_requested_at = None;
                         task.attention = None;
@@ -594,6 +603,105 @@ enum Checks {
     Fix,
     /// The user decides, for this reason.
     Failed(String),
+}
+
+/// Records the model each step's agent used, from its pane's telemetry,
+/// while it works and for a while after, as exports lag.
+async fn record_models(state: &AppState, tasks: &[Task]) {
+    let mgr = state.read().await;
+    let at = now();
+    for task in tasks {
+        for (index, step) in task.steps.iter().enumerate() {
+            let agent = match step.agent.cli {
+                AgentCli::Claude => "claude",
+                AgentCli::Codex => "codex",
+                // Reports no telemetry.
+                AgentCli::Agy => continue,
+            };
+            let Some(pane) = step.pane_id.filter(|_| step.launched) else {
+                continue;
+            };
+            let until = match step.ended_at {
+                None => at,
+                Some(ended) if step.model.is_none() && at < ended + MODEL_LAG => ended,
+                Some(_) => continue,
+            };
+            let Some(model) = mgr
+                .telemetry
+                .main_model(pane, agent, step.started_at, until)
+                .filter(|model| step.model.as_deref() != Some(model))
+                .map(str::to_owned)
+            else {
+                continue;
+            };
+            mgr.tasks.update(task.id, |task| {
+                if let Some(current) = task.steps.get_mut(index) {
+                    // Not a restarted one.
+                    if current.pane_id == step.pane_id && current.started_at == step.started_at {
+                        current.model = Some(model);
+                    }
+                }
+            });
+        }
+    }
+}
+
+/// Records where the round of checks since the last step stands, starting
+/// one when the task has just become ready.
+fn record_checks(task: &mut Task, pr: &TaskPr, judged: &Checks, at: u64) {
+    if task.phase != Phase::Ready {
+        return;
+    }
+    let after = task.steps.len();
+    if task.current_round().is_none() {
+        task.check_rounds.push(ChecksRound {
+            after,
+            head: None,
+            started_at: at,
+            ended_at: None,
+            state: ChecksState::Waiting,
+            done: 0,
+            total: 0,
+            failed: Vec::new(),
+        });
+    }
+    let Some(round) = task.check_rounds.last_mut() else {
+        return;
+    };
+    let mut state = match judged {
+        Checks::Stale => ChecksState::Waiting,
+        Checks::Pending if pr.checks.is_none() => ChecksState::Waiting,
+        Checks::Pending => ChecksState::Running,
+        Checks::Passed => ChecksState::Passed,
+        Checks::Fix | Checks::Failed(_) => ChecksState::Failed,
+    };
+    // Checks may not run on a pull request that conflicts.
+    let open = matches!(pr.status, PrStatus::Draft | PrStatus::Open);
+    if open && pr.conflicts && matches!(state, ChecksState::Waiting | ChecksState::Running) {
+        state = ChecksState::Stopped;
+    }
+    if *judged == Checks::Stale {
+        // What GitHub reports is for an older commit.
+        round.head = task.steps.iter().rev().find_map(|s| s.head.clone());
+        round.done = 0;
+        round.total = 0;
+        round.failed.clear();
+    } else {
+        round.head = pr.head.clone();
+        round.done = pr.checks_done;
+        round.total = pr.checks_total;
+        round.failed = pr.failed.clone();
+    }
+    let ends = matches!(
+        state,
+        ChecksState::Passed | ChecksState::Failed | ChecksState::Stopped
+    );
+    round.ended_at = match round.ended_at {
+        Some(ended) if ends && round.state == state => Some(ended),
+        _ if ends => Some(at),
+        _ => None,
+    };
+    round.state = state;
 }
 
 /// `head_since` is when the pull request's head was first seen, as someone
@@ -729,6 +837,7 @@ pub fn resolve_conflicts(task: &mut Task) {
     if task.phase != Phase::Ready || task.merge_in_flight {
         return;
     }
+    task.end_checks();
     let step = Step::new(StepKind::ResolveConflicts, None, task.implementer.clone());
     task.steps.push(step);
     task.phase = Phase::Running;
@@ -741,6 +850,7 @@ pub fn fix_checks(task: &mut Task) {
     if task.phase != Phase::Ready || task.merge_in_flight {
         return;
     }
+    task.end_checks();
     let step = Step::new(StepKind::FixChecks, None, task.implementer.clone());
     task.steps.push(step);
     task.phase = Phase::Running;
@@ -1578,6 +1688,7 @@ mod tests {
             merge_in_flight: false,
             attention: None,
             cleaned_up: false,
+            check_rounds: Vec::new(),
         }
     }
 
@@ -2251,6 +2362,8 @@ mod tests {
             auto_merge: false,
             conflicts: false,
             base: None,
+            checks_done: 0,
+            checks_total: 0,
         }
     }
 
@@ -2268,6 +2381,99 @@ mod tests {
         });
         task.phase = Phase::Ready;
         task
+    }
+
+    #[test]
+    fn each_ready_run_of_steps_gets_a_round_of_checks() {
+        let mut task = ready_task();
+        task.pr = Some(pr("a", None));
+        let mut running = pr("a", Some(ChecksStatus::Pending));
+        running.checks_done = 1;
+        running.checks_total = 3;
+        record_checks(&mut task, &pr("z", None), &Checks::Stale, 1001);
+        let round = task.current_round().unwrap();
+        assert_eq!(
+            (round.state, round.head.as_deref()),
+            (ChecksState::Waiting, Some("a"))
+        );
+        record_checks(&mut task, &running, &Checks::Pending, 1010);
+        let round = task.current_round().unwrap();
+        assert_eq!(
+            (round.state, round.done, round.total),
+            (ChecksState::Running, 1, 3)
+        );
+        assert_eq!(
+            (round.after, round.started_at, round.ended_at),
+            (1, 1001, None)
+        );
+        // Failed: a fix follows the round, and its own starts once it's ready.
+        let mut failed = pr("a", Some(ChecksStatus::Failure));
+        failed.failed = vec![super::super::FailedCheck {
+            name: "CI / test".into(),
+            url: None,
+        }];
+        record_checks(&mut task, &failed, &Checks::Fix, 1020);
+        record_checks(&mut task, &failed, &Checks::Fix, 1030);
+        assert_eq!(task.current_round().unwrap().ended_at, Some(1020));
+        let mut task = fixed(task, "b", 2000);
+        assert!(task.current_round().is_none());
+        record_checks(
+            &mut task,
+            &pr("b", Some(ChecksStatus::Success)),
+            &Checks::Passed,
+            2070,
+        );
+        assert_eq!(task.check_rounds.len(), 2);
+        let [first, second] = &task.check_rounds[..] else {
+            unreachable!()
+        };
+        assert_eq!((first.after, first.state), (1, ChecksState::Failed));
+        assert_eq!(first.failed.len(), 1);
+        assert_eq!((second.after, second.state), (2, ChecksState::Passed));
+        assert!(task.checks_passed());
+        // Someone pushed: running again.
+        record_checks(
+            &mut task,
+            &pr("c", Some(ChecksStatus::Pending)),
+            &Checks::Pending,
+            2100,
+        );
+        assert_eq!(task.check_rounds[1].ended_at, None);
+        assert!(!task.checks_passed());
+        // A conflict stops them, and the resolution starts another round.
+        let mut conflicting = pr("c", Some(ChecksStatus::Pending));
+        conflicting.conflicts = true;
+        record_checks(&mut task, &conflicting, &Checks::Pending, 2110);
+        assert_eq!(task.check_rounds[1].state, ChecksState::Stopped);
+        resolve_conflicts(&mut task);
+        assert_eq!(task.check_rounds[1].ended_at, Some(2110));
+        // Not recorded while the resolution runs.
+        record_checks(&mut task, &pr("c", None), &Checks::Pending, 2120);
+        assert_eq!(task.check_rounds.len(), 2);
+    }
+
+    #[test]
+    fn moving_on_ends_a_round_of_checks() {
+        let mut task = ready_task();
+        record_checks(
+            &mut task,
+            &pr("a", Some(ChecksStatus::Pending)),
+            &Checks::Pending,
+            1010,
+        );
+        task.end_checks();
+        assert_eq!(task.current_round().unwrap().state, ChecksState::Stopped);
+        assert!(task.current_round().unwrap().ended_at.is_some());
+        // Failed checks the user has fixed before the rest ended.
+        let mut task = ready_task();
+        let mut failing = pr("a", Some(ChecksStatus::Pending));
+        failing.failed = vec![super::super::FailedCheck {
+            name: "lint".into(),
+            url: None,
+        }];
+        record_checks(&mut task, &failing, &Checks::Pending, 1010);
+        fix_checks(&mut task);
+        assert_eq!(task.check_rounds[0].state, ChecksState::Failed);
     }
 
     #[test]

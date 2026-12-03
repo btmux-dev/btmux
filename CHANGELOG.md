@@ -26,6 +26,14 @@ actions, saved state, and API types can change in any release.
 - The **New task** form shows each stage in its own color, as do the task's
   steps, grouped by stage. While agents work, the current step and the task's
   status move. ([#236](https://github.com/btmux-dev/btmux/pull/236))
+- A task's steps end with its pull request's checks, showing how many have
+  finished and which failed, and its merge; failed checks, their fix, and the
+  next round each have their own step. Tasks running checks or merging have
+  their own groups, so **Ready to merge** holds only tasks whose checks passed
+  and that wait for you, as does `btmux task wait`'s `ready` state.
+  ([#237](https://github.com/btmux-dev/btmux/pull/237))
+- Steps name the model the agent used, from its telemetry, rather than only
+  one the task asked for. ([#237](https://github.com/btmux-dev/btmux/pull/237))
 
 ## [0.0.231] - 2026-12-03
 
