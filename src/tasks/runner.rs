@@ -429,9 +429,12 @@ its input with Ctrl+U in the pane, or submit it."
                         "."
                     };
                     let mut text = format!("The agent stopped on an error: {failure}{stop}");
-                    // A program's error status already quotes it.
-                    if let Some(message) = message.filter(|m| !m.contains(failure.as_str())) {
-                        text = format!("{text} {message}");
+                    if let Some(message) = message {
+                        let detail = message.strip_prefix("Error: ").unwrap_or(&message);
+                        if !detail.eq_ignore_ascii_case(&failure) {
+                            text.push(' ');
+                            text.push_str(&message);
+                        }
                     }
                     return Some((AttentionReason::AgentError, Some(text), Some(pane)));
                 }
@@ -2247,7 +2250,7 @@ mod tests {
             ancestors: Vec::new(),
             agent: Some("claude".into()),
             source: Some("hook".into()),
-            message: Some("API Error: 529 Overloaded".into()),
+            message: Some("API Error: 529 overloaded".into()),
             failure: failure.map(str::to_owned),
         };
         {
