@@ -8,6 +8,8 @@
   cmake,
   pkg-config,
   zlib,
+  makeSetupHook,
+  writeText,
   # The flake's Git revision, appended to the version.
   rev ? null,
 }:
@@ -43,6 +45,13 @@ let
       bunNix = ./frontend-deps.nix;
       # Native tools (tsc, rolldown, lightningcss, Tailwind) need the store's loader.
       autoPatchElf = stdenv.hostPlatform.isLinux;
+      # Every platform's binaries are fetched, but only the host's are installed;
+      # others (Solaris, musl) need libraries Nix lacks.
+      nativeBuildInputs = lib.optional stdenv.hostPlatform.isLinux (
+        makeSetupHook { name = "ignore-missing-elf-deps"; } (
+          writeText "ignore-missing-elf-deps.sh" ''autoPatchelfIgnoreMissingDeps=("*")''
+        )
+      );
     };
 
     buildPhase = ''
