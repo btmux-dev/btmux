@@ -8,6 +8,12 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Added
+
+- The Nix flake's `source` package builds btmux from source, so Home Manager
+  can run `main`, or any commit, before it's released:
+  `programs.btmux.package = inputs.btmux.packages.${pkgs.system}.source;`.
+
 ## [0.0.232] - 2026-12-03
 
 ### Added
