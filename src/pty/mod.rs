@@ -928,9 +928,15 @@ impl PtyHandle {
         pending.push_back(pgrp);
     }
 
-    /// A shell can stop reading replies and restore line mode before giving
-    /// up the foreground group. Check both just before writing a reply.
+    /// Whether the program that queried is still in the foreground.
     fn accepts_terminal_reply(probe: &Mutex<Option<Probe>>, pgrp: Option<Pid>) -> bool {
+        Self::reply_pgrp(probe) == pgrp
+    }
+
+    /// A shell can stop reading replies and restore line mode before giving up
+    /// the foreground group. Backend replies skip the line mode check: they
+    /// are written at once, often before the querier leaves line mode.
+    fn accepts_cursor_report(probe: &Mutex<Option<Probe>>, pgrp: Option<Pid>) -> bool {
         let guard = probe.lock().unwrap();
         let probe = guard.as_ref();
         probe.and_then(foreground) == pgrp && !probe.is_some_and(reads_lines)
@@ -957,7 +963,7 @@ impl PtyHandle {
                     if params.contains(&b';') {
                         let recorded_pgrp = pending_cpr_pgrps.lock().unwrap().pop_front();
                         if recorded_pgrp
-                            .is_some_and(|pgrp| Self::accepts_terminal_reply(probe, pgrp))
+                            .is_some_and(|pgrp| Self::accepts_cursor_report(probe, pgrp))
                         {
                             out.extend_from_slice(&data[i..end + 1]);
                         }
@@ -1803,25 +1809,18 @@ mod lifecycle_tests {
     }
 
     #[tokio::test]
-    async fn device_attributes_reach_only_raw_mode_readers() {
+    async fn device_attributes_reach_readers_leaving_line_mode() {
         let mut pane = pane("/bin/sh");
         pane.ensure_spawned(80, 24).unwrap();
         let (mut rx, _) = pane.subscribe_replay();
+        // The reply arrives in line mode, before the reader turns it off.
         pane.input_tx
-            .send(b"set +m; stty -icanon -echo; printf '\\033[0c'; head -c 9 | tr '\\033' E; stty icanon echo; echo RAW_''DONE\n".to_vec())
+            .send(b"set +m; printf '\\033[0c'; sleep 0.2; stty -icanon -echo; head -c 9 | tr '\\033' E; stty icanon echo; echo RAW_''DONE\n".to_vec())
             .unwrap();
         let text = read_until(&mut rx, "RAW_DONE").await;
         assert!(text.contains("E[?62;22c"), "{text:?}");
-
-        pane.input_tx
-            .send(b"printf '\\033[0c'; echo LINE_''MODE; read x; echo \"GOT:$x:END\"\n".to_vec())
-            .unwrap();
-        read_until(&mut rx, "LINE_MODE").await;
-        pane.input_tx.send(b"ok\n".to_vec()).unwrap();
-        let text = read_until(&mut rx, ":END").await;
-        assert!(text.contains("GOT:ok:END"), "{text:?}");
-        assert!(!text.contains("[?62;22c"), "{text:?}");
     }
+
     #[tokio::test]
     async fn filtered_reads_add_no_events() {
         let pane = pane("/bin/sh");
