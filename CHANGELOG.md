@@ -8,6 +8,8 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+## [0.0.234] - 2026-12-04
+
 ### Added
 
 - Draft tasks: saved and listed, but not run until you start them, and
@@ -33,7 +35,7 @@ actions, saved state, and API types can change in any release.
 - btmux reconnects at once after you unlock your phone. It shows a small
   "Reconnecting…" note while you wait and opens a dialog if reconnecting
   takes a few seconds or an attempt fails while you're back in the app.
-  ([PR 251](https://github.com/btmux-dev/btmux/pull/251))
+  ([#251](https://github.com/btmux-dev/btmux/pull/251))
 - The Nix flake's `source` package builds with recent nixpkgs, which made it
   look for system zstd and AWS-LC libraries.
   ([#246](https://github.com/btmux-dev/btmux/pull/246))
