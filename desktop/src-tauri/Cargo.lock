@@ -347,7 +347,7 @@ dependencies = [
 
 [[package]]
 name = "btmux-desktop"
-version = "0.0.233"
+version = "0.0.234"
 dependencies = [
  "libc",
  "notify-rust",
