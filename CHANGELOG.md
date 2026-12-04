@@ -8,6 +8,12 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Added
+
+- The native editor supports C# with Roslyn (`roslyn-ls`) when it is on
+  `PATH`.
+  ([#250](https://github.com/btmux-dev/btmux/pull/250))
+
 ### Changed
 
 - Task steps show their report's first line until expanded and display how

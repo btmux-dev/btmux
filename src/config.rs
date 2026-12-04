@@ -821,6 +821,10 @@ pub struct KeyOverlayConfig {
 pub struct LanguageServerConfig {
     /// The program, found on `PATH` (else the shell's).
     pub command: String,
+    /// Programs run instead when `command` isn't found, in order (built-in
+    /// servers only).
+    #[serde(skip)]
+    pub fallbacks: Vec<String>,
     pub args: Vec<String>,
     pub environment: BTreeMap<String, String>,
     /// Settings, answered to `workspace/configuration` by section.
@@ -829,6 +833,20 @@ pub struct LanguageServerConfig {
     /// Seconds it may stay silent while starting, or on a request, before it
     /// counts as failed or not responding. 0 turns this off. Defaults to 20.
     pub timeout: Option<u64>,
+}
+
+impl LanguageServerConfig {
+    /// `command`, then its fallbacks.
+    pub fn programs(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(&self.command)
+            .chain(&self.fallbacks)
+            .map(String::as_str)
+    }
+
+    /// The programs for messages: "a or b".
+    pub fn program_names(&self) -> String {
+        self.programs().collect::<Vec<_>>().join(" or ")
+    }
 }
 
 /// `[[language]]`: which files a language covers and its servers.
@@ -2401,11 +2419,12 @@ pub fn generate_config_toml() -> String {
 # fix-checks = 3   # times the implementer may fix failed checks before asking you; 0 is off
 
 # Language servers for the native editor. Built in: rust-analyzer,
-# typescript-language-server, ty and ruff, gopls, clangd, lua-language-server, nil,
-# bash-language-server, taplo, just-lsp, yaml-language-server, the
-# vscode-langservers-extracted servers (JSON, CSS, HTML), and rumdl and harper-ls
-# (Markdown), each used when found on PATH. A table of the same name replaces a
-# built-in one.
+# typescript-language-server, ty and ruff, gopls, clangd, roslyn (C#,
+# Microsoft.CodeAnalysis.LanguageServer or roslyn-language-server),
+# lua-language-server, nil, bash-language-server, taplo, just-lsp,
+# yaml-language-server, the vscode-langservers-extracted servers (JSON, CSS,
+# HTML), and rumdl and harper-ls (Markdown), each used when found on PATH. A
+# table of the same name replaces a built-in one.
 # [native-editor]
 # format-on-save = false
 # vim = false   # Vim keybindings; :w saves, :q hides, a double Esc hides only from normal mode
