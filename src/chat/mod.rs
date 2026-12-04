@@ -2,6 +2,7 @@
 //! browser as a chat. The host is the authority for its chat's events; the
 //! server keeps a copy for browsers and automation.
 
+pub mod agents;
 pub mod api;
 pub mod cli;
 pub mod drivers;

@@ -386,7 +386,11 @@ The server forwards the first browser answer to a request (`Chats::answer`).
 sends a prompt command and returns the last reply as `screen`; `POST
 /api/chats`, `GET /api/panes/{id}/chat`, and MCP's `create_chat`/`read_chat`
 are in `api.rs`. `[chat]` holds `default-agent`, `permissions` (`ask`,
-`accept-edits`, `bypass`), and `*-args`. Markdown never renders raw HTML,
+`accept-edits`, `bypass`), and `*-args`. `ClientConfig.chat_agents` lists the
+agents whose CLI `agents.rs` finds (as plan limits do, the shell's `PATH` asked
+once at startup), for the `new-chat` picker and the status bar's `ChatMenu`;
+sandboxed sessions offer `guest_chat_agents`, what cloud-init installs, as
+their chats run in the guest. Markdown never renders raw HTML,
 links open with `noopener`, and remote images aren't loaded. The fake agents
 (`frontend/test-bin/lib/fake-chat.ts`, behind `claude`, `codex`, `agy`) run
 `chat-browser-test.ts`.

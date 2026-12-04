@@ -558,6 +558,7 @@ async fn main() {
     tasks::spawn(state.clone());
     multipass::spawn_heartbeat(state.clone());
     vscode::find_program(state.clone());
+    chat::agents::find_programs(state.clone());
 
     // Persist the session tree to disk on every state change (debounced).
     if let Some(path) = &state_file {

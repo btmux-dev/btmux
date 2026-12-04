@@ -89,6 +89,8 @@ export type Overlay =
       title: string;
       items: PickerItem[];
       onSelect: (id: string) => void;
+      /** A menu: Enter picks with this hint, and nothing is applied before. */
+      pickLabel?: string;
     };
 
 export interface NewSessionSandbox {

@@ -11,7 +11,7 @@ import { Activity, Box, Cast, Ellipsis, FolderOpen, GitBranch, Globe, Menu } fro
 import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
 import { NARROW_QUERY } from '../lib/touch';
-import { useStore, type FileBrowserMode } from '../state/store';
+import { chatOver, useStore, type FileBrowserMode } from '../state/store';
 import { chromePalette } from '../lib/chrome-colors';
 import { sortWindows, WINDOW_MRU_EVENT } from '../state/windowMru';
 import { getAnimations, getWindowSort } from '../state/configDefaults';
@@ -23,6 +23,9 @@ import { runAction } from '../hooks/useKeybindings';
 import { TailscaleButton } from './TailscaleButton';
 import { MultipassButton } from './MultipassButton';
 import { EditorMenu } from './EditorMenu';
+import { ChatMenu, chatMenuItems } from './ChatMenu';
+import { chatAgents, newChat } from '../lib/chat/agents';
+import type { AgentCli } from '../generated/protocol';
 import { ReconnectingIndicator } from './ConnectionBanner';
 import type { AgentState } from '../state/types';
 
@@ -47,9 +50,12 @@ export function StatusBar({ sessionId, send }: { sessionId: string; send: (messa
     () => mruVersion,
   );
   const session = sessions.find((session) => session.id === sessionId);
-  if (!session) return null;
-  const activeWindow = session.windows[session.active_window];
+  const activeWindow = session?.windows[session.active_window];
   const pane = activeWindow?.panes[activeWindow.active_pane];
+  // The pane `toggle-chat` acts on.
+  const chatPane = activeWindow?.panes.find((item) => item.id === (activeWindow.zoomed_pane ?? pane?.id));
+  const chatShown = useStore((state) => chatOver(state, chatPane?.id));
+  if (!session) return null;
   const state = useStore.getState;
   const closeModals = () => {
     state().setOverlay(null);
@@ -75,6 +81,21 @@ export function StatusBar({ sessionId, send }: { sessionId: string; send: (messa
     closeModals();
     state().setFileBrowserOpen(false);
     runAction('browser', session.id, send, (name) => navigate(`/s/${encodeURIComponent(name)}`));
+  };
+  const chat = {
+    hasChat: !!chatPane?.chat,
+    shown: chatShown,
+    agents: chatAgents(config, session),
+    onToggle: () => {
+      closeModals();
+      state().setFileBrowserOpen(false);
+      runAction('toggle-chat', session.id, send, (name) => navigate(`/s/${encodeURIComponent(name)}`));
+    },
+    onNew: (agent: AgentCli) => {
+      closeModals();
+      state().setFileBrowserOpen(false);
+      newChat(session.id, agent);
+    },
   };
   const animations = getAnimations(config);
   return (
@@ -177,6 +198,7 @@ export function StatusBar({ sessionId, send }: { sessionId: string; send: (messa
           items={[
             { label: editorLabel.label, icon: editorLabel.icon, onClick: toggleEditor },
             ...(config?.browser ? [{ label: 'Browser', icon: <Globe />, onClick: toggleBrowser }] : []),
+            ...chatMenuItems(chat, true),
             { label: 'File browser', icon: <FolderOpen />, onClick: () => openFiles('files') },
             { label: 'Git mode', icon: <GitBranch />, onClick: () => openFiles('git') },
             { label: 'Process viewer', icon: <Activity />, onClick: () => openFiles('process') },
@@ -217,6 +239,7 @@ export function StatusBar({ sessionId, send }: { sessionId: string; send: (messa
               onClick={toggleBrowser}
             />
           )}
+          {(chat.hasChat || chat.agents.length > 0) && <ChatMenu {...chat} />}
           <IconButton
             label="File browser"
             tooltip="File browser"

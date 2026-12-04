@@ -292,12 +292,65 @@ try {
   await page.getByRole('menuitem', { name: 'End the chat', exact: true }).click();
   await surface(page, agy).waitFor({ state: 'detached', timeout: 20_000 });
 
-  // New chat (prefix + A) starts the default agent beside the active pane.
-  await page.locator(`[data-pane-terminal]`).first().click();
-  const before = chatLog('claude').filter((entry) => entry.args).length;
-  await page.keyboard.press('Control+a');
-  await page.keyboard.press('Shift+A');
-  await until('new-chat', () => chatLog('claude').filter((entry) => entry.args).length > before);
+  // New chat (prefix + A) lists the installed agents, the default first; Enter starts one beside the active pane.
+  const started = (agent: string) => chatLog(agent).filter((entry) => entry.args).length;
+  const picker = page.locator('dialog[open]');
+  const openNewChat = async (keys: () => Promise<void>) => {
+    await page.locator(`[data-pane-terminal]`).first().click();
+    await keys();
+    await page.getByRole('heading', { name: 'New chat', exact: true }).waitFor();
+  };
+  const prefixA = async () => {
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Shift+A');
+  };
+  await openNewChat(prefixA);
+  const listed = await picker.innerText();
+  const order = ['Claude Code', 'Codex', 'Antigravity CLI'].map((name) => listed.indexOf(name));
+  assert(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1])), listed);
+  let before = started('claude');
+  await page.keyboard.press('Enter');
+  await picker.waitFor({ state: 'hidden' });
+  await until('new-chat', () => started('claude') > before);
+
+  // The palette's New chat opens the same menu; arrow keys pick another agent.
+  await openNewChat(async () => {
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press(':');
+    await page.keyboard.type('New chat');
+    await page.keyboard.press('Enter');
+  });
+  before = started('codex');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await until('new-chat codex', () => started('codex') > before);
+
+  // The status bar's chat button hides and shows the active pane's chat, or starts one.
+  const activeChat = () =>
+    page.evaluate(async () => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      const session = useStore.getState().allSessions[0];
+      const win = session.windows[session.active_window];
+      const pane = win.panes[win.active_pane];
+      return pane.chat ? (pane.id as string) : null;
+    });
+  await until('the new chat is active', async () => (await activeChat()) !== null);
+  const codexPane = (await activeChat())!;
+  await surface(page, codexPane).waitFor();
+  const chatButton = page
+    .getByRole('toolbar', { name: 'Terminal controls' })
+    .getByRole('button', { name: 'Chat', exact: true });
+  const chatMenu = async (item: string) => {
+    await chatButton.click();
+    await page.getByRole('menuitem', { name: item, exact: true }).click();
+  };
+  await chatMenu('Hide chat');
+  await until('the chat hidden', async () => (await surface(page, codexPane).getAttribute('aria-hidden')) === 'true');
+  await chatMenu('Show chat');
+  await until('the chat shown', async () => (await surface(page, codexPane).getAttribute('aria-hidden')) !== 'true');
+  before = started('agy');
+  await chatMenu('Antigravity CLI');
+  await until('a chat from the button', () => started('agy') > before);
 
   assert.deepEqual(errors, []);
   await context.close();

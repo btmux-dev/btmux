@@ -716,6 +716,14 @@ vim_mode: boolean,
  */
 chat_default_agent: AgentCli,
 /**
+ * The chat agents whose CLI the server found, for the chat menus.
+ */
+chat_agents: Array<AgentCli>,
+/**
+ * The chat agents a sandboxed session's guest has.
+ */
+guest_chat_agents: Array<AgentCli>,
+/**
  * `[chat] permissions`.
  */
 chat_permissions: Permissions,

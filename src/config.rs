@@ -942,7 +942,7 @@ impl Default for TasksConfig {
 #[derive(Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
 pub struct ChatConfig {
-    /// The agent `btmux chat` and `new-chat` start.
+    /// The agent `btmux chat` starts, and first in the New chat menus.
     pub default_agent: crate::tasks::AgentCli,
     /// When the agent asks before acting.
     pub permissions: crate::chat::drivers::Permissions,
@@ -1828,6 +1828,10 @@ pub struct ClientConfig {
     pub vim_mode: bool,
     /// `[chat] default-agent`.
     pub chat_default_agent: crate::tasks::AgentCli,
+    /// The chat agents whose CLI the server found, for the chat menus.
+    pub chat_agents: Vec<crate::tasks::AgentCli>,
+    /// The chat agents a sandboxed session's guest has.
+    pub guest_chat_agents: Vec<crate::tasks::AgentCli>,
     /// `[chat] permissions`.
     pub chat_permissions: crate::chat::drivers::Permissions,
     /// `[tasks] interface`, which new tasks start with.
@@ -1892,8 +1896,7 @@ pub struct ClientConfig {
 /// frontend handler. Note `0-9` window-select is special-cased in the frontend
 /// and intentionally absent here, as are `kill-session`, `last-window`,
 /// `editor-native`, `editor-neovim`, `editor-vscode`, `shut-down-neovim`,
-/// `shut-down-vscode`, `new-chat-claude`, `new-chat-codex`, `new-chat-agy`,
-/// `toggle-chat`, and the native editor's `editor-*` commands (quick
+/// `shut-down-vscode`, `toggle-chat`, and the native editor's `editor-*` commands (quick
 /// open, language server, and Git commands; unbound by default).
 const DEFAULT_BINDS: &[(&str, &str)] = &[
     ("%", "split-vertical"),
@@ -2488,9 +2491,9 @@ pub fn generate_config_toml() -> String {
 # chat-permissions = "accept-edits"   # a task's chats: "ask", "accept-edits", or "bypass"
 
 # Chats: Claude Code, Codex, or Antigravity CLI run headless in a pane and shown
-# as a chat over it (`btmux chat`, the new-chat key binding).
+# as a chat over it (`btmux chat`, the chat button, or the new-chat key binding).
 # [chat]
-# default-agent = "claude"   # "claude", "codex", or "agy"
+# default-agent = "claude"   # "claude", "codex", or "agy"; first in New chat menus
 # permissions = "ask"   # "ask", "accept-edits" (edits without asking), or "bypass" (never asks)
 # claude-args = []
 # codex-args = []   # only "-c", "KEY=VALUE" and "--enable", "FEATURE" pairs
@@ -2848,6 +2851,8 @@ pub fn resolve_binds(file: &FileConfig, system: ColorMode) -> ClientConfig {
         format_on_save: file.native_editor.format_on_save,
         vim_mode: file.native_editor.vim,
         chat_default_agent: file.chat.default_agent,
+        chat_agents: crate::chat::agents::installed(),
+        guest_chat_agents: crate::chat::agents::GUEST.to_vec(),
         task_interface: file.tasks.interface,
         chat_permissions: file.chat.permissions,
         virtual_text: file.native_editor.virtual_text,

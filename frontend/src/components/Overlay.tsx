@@ -448,7 +448,7 @@ export function Overlay({ sessionId, send, config }: Props) {
             event.preventDefault();
             setPickerIndex((pickerIndex + direction + count) % count);
           }
-          if (event.key === ' ') {
+          if (event.key === ' ' && !overlay.pickLabel) {
             event.preventDefault();
             select(pickerIndex);
           }
@@ -473,7 +473,7 @@ export function Overlay({ sessionId, send, config }: Props) {
                         <Text color="secondary">Applied</Text>
                       ) : undefined
                     }
-                    onClick={() => select(index)}
+                    onClick={() => select(index, !!overlay.pickLabel)}
                   />
                 ))}
               </List>
@@ -488,9 +488,15 @@ export function Overlay({ sessionId, send, config }: Props) {
             <LayoutFooter hasDivider>
               <HStack gap={4} vAlign="center">
                 <KeyHint keys={['up', 'down']} label="navigate" onPress={pressHint} />
-                <KeyHint keys={['space']} label="apply" onPress={pressHint} />
-                <KeyHint keys={['enter']} label="confirm" onPress={pressHint} />
-                <Button label="Done" onClick={close} className="ms-auto" />
+                {overlay.pickLabel ? (
+                  <KeyHint keys={['enter']} label={overlay.pickLabel} onPress={pressHint} />
+                ) : (
+                  <>
+                    <KeyHint keys={['space']} label="apply" onPress={pressHint} />
+                    <KeyHint keys={['enter']} label="confirm" onPress={pressHint} />
+                    <Button label="Done" onClick={close} className="ms-auto" />
+                  </>
+                )}
               </HStack>
             </LayoutFooter>
           }

@@ -19,6 +19,7 @@ import {
 import { findPane, vscodeFolderFor, workspaceFolder } from '../lib/vscodeFolder';
 import { ClientMessage } from '../protocol/messages';
 import type { Appearance } from '../state/types';
+import type { AgentCli } from '../generated/protocol';
 import { Overlay, PickerItem } from '../state/types';
 import { paneIdsInOrder } from '../state/layout';
 import { adjacentSession } from '../state/sessionNavigation';
@@ -50,7 +51,8 @@ import { APPEARANCES } from '../lib/appearance';
 import { worktreeLabel } from '../lib/gitIdentity';
 import { actionLabel, popupIndex } from '../lib/actionLabel';
 import { keyCaster } from '../lib/keyCast';
-import { startChat } from '../lib/chat/start';
+import { chatAgents, NO_CHAT_AGENTS, newChat } from '../lib/chat/agents';
+import { cliLabel } from '../lib/tasks';
 import { OPEN_SETTINGS, workbenchKey, type WorkbenchKey } from '../lib/workbenchKeys';
 
 /** How long the display-panes (prefix + q) number overlay stays up, in ms. */
@@ -770,14 +772,19 @@ export function runAction(
       store.toggleChat(paneId, !over);
       break;
     }
-    case 'new-chat':
-    case 'new-chat-claude':
-    case 'new-chat-codex':
-    case 'new-chat-agy': {
-      const win = session?.windows[session.active_window];
-      const paneId = win?.panes[win.active_pane]?.id ?? null;
-      const agent = action === 'new-chat' ? null : action.slice('new-chat-'.length);
-      void startChat({ agent, pane_id: paneId, session_id: paneId ? null : sessionId });
+    case 'new-chat': {
+      const agents = chatAgents(store.config, session);
+      if (!agents.length) {
+        store.showToast(NO_CHAT_AGENTS, 'info');
+        break;
+      }
+      openOverlay({
+        mode: 'picker',
+        title: 'New chat',
+        items: agents.map((agent) => ({ id: agent, label: cliLabel(agent) })),
+        pickLabel: 'start',
+        onSelect: (id) => newChat(sessionId, id as AgentCli),
+      });
       break;
     }
     case 'browser': {
