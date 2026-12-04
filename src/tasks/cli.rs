@@ -10,7 +10,7 @@ use super::api::AgentLaunch;
 use super::control::TaskState;
 use super::{
     AgentCli, AgentSpec, Fixer, MergeMode, PlanReview, PlanStage, Questions, ReviewStage, Reviser,
-    TaskAction, TaskId,
+    Task, TaskAction, TaskId, TaskRequest,
 };
 use crate::api_client::request;
 
@@ -471,14 +471,13 @@ fn request_json(
         body => text_or_stdin(body)?,
     };
     let repo = args.repo.as_deref().map(absolute_repo).transpose()?;
-    let (kept_repo, kept_fallback) = kept.unwrap_or_default();
-    let cwd = || absolute_repo(".").ok();
+    let (kept_repo, kept_fallback) = kept.unwrap_or_else(|| (None, absolute_repo(".").ok()));
     let mut spec = if let Some(name) = &args.profile {
         let mut spec = serde_json::Map::new();
         spec.insert("profile".into(), name.clone().into());
         match repo.or(kept_repo) {
             Some(repo) => spec.insert("repo".into(), repo.into()),
-            None => spec.insert("fallback_repo".into(), kept_fallback.or_else(cwd).into()),
+            None => spec.insert("fallback_repo".into(), kept_fallback.into()),
         };
         spec
     } else {
@@ -539,11 +538,19 @@ async fn edit(profile: Option<&str>, id: TaskId, args: &RequestArgs) -> i32 {
         )
         .await
         {
-            Ok(body) => serde_json::from_str::<serde_json::Value>(&body).unwrap_or_default(),
+            Ok(body) => match serde_json::from_str::<Task>(&body) {
+                Ok(draft) => draft,
+                Err(error) => return fail(&error.to_string()),
+            },
             Err(error) => return fail(&error),
         };
-        let field = |name: &str| draft["request"][name].as_str().map(str::to_owned);
-        Some((field("repo"), field("fallback_repo")))
+        let Some(request) = draft.request else {
+            return fail("The task isn't a draft");
+        };
+        Some(match request {
+            TaskRequest::Profile(spec) if args.profile.is_some() => (spec.repo, spec.fallback_repo),
+            _ => (Some(draft.repo), None),
+        })
     } else {
         None
     };

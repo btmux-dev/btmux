@@ -860,12 +860,12 @@ try {
   assert.match(missing.stderr, /No task profile/);
 
   // Drafts: saved and listed, but nothing runs until started; amended from the CLI and the form.
-  const drafted = cli(['create', 'Draft hello', 'Draft body.', '--profile', 'Quick', '--draft']);
+  const drafted = cli(['create', 'Draft hello', 'Draft body.', '--profile', ' Quick ', '--draft']);
   assert.equal(drafted.status, 0, drafted.stderr);
   const draftId = drafted.stdout.trim();
   const draftOf = () => JSON.parse(cli(['show', draftId]).stdout);
   assert.equal(draftOf().phase, 'draft');
-  assert.equal(draftOf().request.profile, 'Quick', 'a draft keeps the profile as given');
+  assert.equal(draftOf().request.profile, ' Quick ', 'a draft keeps the profile as given');
   const draftWait = cli(['wait', draftId, '--timeout', '60']);
   assert.equal(draftWait.status, 0, draftWait.stderr);
   assert.equal(JSON.parse(draftWait.stdout).task.state, 'draft', 'waiting on a draft returns at once');
@@ -885,7 +885,7 @@ try {
   await draftForm.waitFor({ state: 'hidden' });
   assert.equal(draftOf().title, 'Draft hello again');
   assert.equal(draftOf().phase, 'draft');
-  assert.equal(draftOf().request.profile, 'Quick', 'unchanged settings stay the profile’s');
+  assert.equal(draftOf().request.profile, ' Quick ', 'unchanged settings stay the profile’s');
   // The CLI replaces the request, keeping the repository it named.
   const edited = cli(['edit', draftId, 'Draft edited', 'Edited body.', '--profile', 'Quick']);
   assert.equal(edited.status, 0, edited.stderr);
@@ -909,31 +909,61 @@ try {
   // A new task saved as a draft, then deleted.
   await page.getByRole('button', { name: 'New task' }).first().click();
   await form.getByRole('textbox', { name: 'Title' }).fill('Second draft');
-  await form.getByRole('textbox', { name: 'Repository' }).fill(repo);
+  await form.getByRole('textbox', { name: 'Repository' }).fill('');
+  await form.getByRole('combobox', { name: 'Profile' }).click();
+  await page.getByRole('option', { name: /^Quick/ }).click();
   await form.getByRole('button', { name: 'Save as draft' }).click();
   await form.waitFor({ state: 'hidden' });
   const second = (await tasks(page)).find((t) => t.title === 'Second draft');
   assert(second, 'the draft is listed');
   assert.equal(second.phase, 'draft');
-  const secondDetail = page.locator(`[data-task-detail="${second.id}"]`);
+  const secondOf = () => JSON.parse(cli(['show', String(second.id)]).stdout);
+  assert.equal(secondOf().request.profile, 'Quick');
+  assert.equal(secondOf().request.repo, null, 'the draft inherits the profile repository');
+  assert.equal(secondOf().request.base, null, 'the draft inherits the profile base branch');
+  assert.equal(secondOf().request.fallback_repo, null);
+  assert.equal(cli(['edit', String(second.id), 'Second draft', 'CLI edit', '--profile', 'Quick']).status, 0);
+  assert.equal(secondOf().request.fallback_repo, null, 'edit keeps a missing fallback repository');
+  assert.equal(cli(['profile', 'delete', 'Quick']).status, 0);
   await page.locator(`[data-task-row="${second.id}"]`).click();
-  await page.getByRole('dialog', { name: `Draft #${second.id}` }).getByRole('button', { name: 'Cancel', exact: true }).click();
-  await secondDetail.getByRole('button', { name: 'Delete', exact: true }).click();
-  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click();
+  const secondForm = page.getByRole('dialog', { name: `Draft #${second.id}` });
+  await secondForm.getByText('Profile Quick was deleted.').waitFor();
+  const secondTitle = secondForm.getByRole('textbox', { name: 'Title' });
+  await secondTitle.fill('Unsaved draft title');
+  await secondForm.getByRole('button', { name: 'Start', exact: true }).click();
+  await secondForm
+    .getByRole('group', { name: 'Content' })
+    .getByText(/No task profile named/)
+    .waitFor();
+  assert.equal(secondOf().phase, 'draft');
+  assert.equal(secondOf().title, 'Second draft', 'failed starts do not save edits');
+  await secondForm.getByRole('button', { name: 'Delete', exact: true }).click();
+  const confirmation = page.getByRole('alertdialog');
+  await confirmation.getByRole('button', { name: 'Cancel', exact: true }).click();
+  assert.equal(await secondTitle.inputValue(), 'Unsaved draft title');
+  await secondForm.getByRole('button', { name: 'Use current settings' }).click();
+  await secondForm.getByRole('button', { name: 'Save draft' }).click();
+  await secondForm.waitFor({ state: 'hidden' });
+  assert.equal(secondOf().request.profile, undefined);
+  assert.equal(secondOf().request.repo, repo);
+  await page.locator(`[data-task-row="${second.id}"]`).click();
+  await secondForm.getByRole('button', { name: 'Delete', exact: true }).click();
+  await confirmation.getByRole('button', { name: 'Delete', exact: true }).click();
   await page.locator(`[data-task-row="${second.id}"]`).waitFor({ state: 'detached' });
 
   // Started from the form, it keeps its number and runs; here its repository is missing.
   assert.equal(cli(['edit', draftId, 'Draft edited', '--repo', './missing-draft']).status, 0);
   await draftRow.click();
+  await draftTitle.fill('Started from the form');
   await draftForm.getByRole('button', { name: 'Start', exact: true }).click();
   await draftForm.waitFor({ state: 'hidden' });
   const startedDraft = JSON.parse(cli(['wait', draftId, '--timeout', '30']).stdout).task;
   assert.equal(startedDraft.state, 'attention');
+  assert.equal(startedDraft.title, 'Started from the form');
   assert.equal(startedDraft.repo, path.join(parent, 'missing-draft'));
   assert.equal(draftOf().request, null);
   await page.locator(`[data-task-detail="${draftId}"]`).getByRole('button', { name: 'Retry' }).waitFor();
   assert.equal(cli(['cancel', draftId]).status, 0);
-  assert.equal(cli(['profile', 'delete', 'Quick']).status, 0);
 
   assert.deepEqual(errors, []);
 } finally {
