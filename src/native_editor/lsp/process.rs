@@ -413,14 +413,16 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn sandboxed_servers_fall_back_to_the_first_program_found() {
+        // Prints each argument with the shell's printf, the same everywhere.
+        let (dir, tool) = crate::health::tests::test_script(r#"printf '%s|' "$@""#, 0o755);
         let config = LanguageServerConfig {
             command: "btmux_roslyn_test_function".into(),
             fallbacks: vec![
                 "btmux-no-such-server".into(),
-                "printf".into(),
+                tool.to_str().unwrap().into(),
                 "false".into(),
             ],
-            args: vec!["%s|".into(), "--".into(), "a b".into()],
+            args: vec!["--".into(), "a b".into()],
             ..Default::default()
         };
         let args = sandbox_args("btmux-sandbox", std::path::Path::new("/w"), &config);
@@ -451,6 +453,7 @@ mod tests {
             .status()
             .unwrap();
         assert_eq!(status.code(), Some(NOT_FOUND));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[cfg(unix)]
