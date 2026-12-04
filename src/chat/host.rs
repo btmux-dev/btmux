@@ -176,6 +176,8 @@ impl Host {
         let mut child = crate::agent_launch::piped(agent.into(), &argv)?
             .spawn()
             .map_err(|e| format!("cannot run {}: {e}", agent.program()))?;
+        #[cfg(windows)]
+        let tree = crate::health::ProcessTree::new(&child);
         let group = child.id();
         let stdin = child.stdin.take().ok_or("no agent stdin")?;
         let stdout = child.stdout.take().ok_or("no agent stdout")?;
@@ -222,6 +224,8 @@ impl Host {
             .serve(stdout, stderr, &mut link_in, &mut child, signals)
             .await;
         stop_agent(&mut child, group).await;
+        #[cfg(windows)]
+        drop(tree);
         match exit {
             Exit::Stop => {
                 host.bye(false).await;
