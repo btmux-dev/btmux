@@ -125,6 +125,9 @@ interface AppStore {
   terminals: Map<string, Terminal>;
   // Panes whose LaTeX overlay is open. Local UI state, never sent to the server.
   latexPanes: Set<string>;
+  // Chat panes rendering `$…$` and `$$…$$` math. Local UI state.
+  chatMath: Set<string>;
+  setChatMath: (paneId: string, on: boolean) => void;
   // Chat panes showing their terminal instead of the chat. Local UI state.
   chatHidden: Set<string>;
   toggleChat: (paneId: string, shown?: boolean) => void;
@@ -347,6 +350,15 @@ export const useStore = create<AppStore>((set, get) => ({
   controlOutage: null,
   terminals: new Map(),
   latexPanes: new Set(),
+  chatMath: new Set(),
+  setChatMath: (paneId, on) =>
+    set((s) => {
+      if (s.chatMath.has(paneId) === on) return s;
+      const next = new Set(s.chatMath);
+      if (on) next.add(paneId);
+      else next.delete(paneId);
+      return { chatMath: next };
+    }),
   chatHidden: new Set(),
   toggleChat: (paneId, shown) =>
     set((s) => {
@@ -443,11 +455,13 @@ export const useStore = create<AppStore>((set, get) => ({
   setBrowserRect: (rect) => set((s) => (sameRect(s.browserRect, rect) ? s : { browserRect: rect })),
   hideEditorSurfaces: (paneId) => set((s) => surfacesOff(s, paneId)),
   showToast: (message, level = 'info', opts) => showNotification({ message, level, ...opts }),
+  // A chat shown over the pane renders math inline; a terminal gets the overlay.
   toggleLatex: (paneId) =>
     set((s) => {
-      const next = new Set(s.latexPanes);
+      const key = chatOver(s, paneId) ? 'chatMath' : 'latexPanes';
+      const next = new Set(s[key]);
       if (!next.delete(paneId)) next.add(paneId);
-      return { latexPanes: next };
+      return { [key]: next };
     }),
   setNavigateFn: (fn) => set({ navigateFn: fn }),
   setControlSendFn: (fn) => set({ controlSendFn: fn }),

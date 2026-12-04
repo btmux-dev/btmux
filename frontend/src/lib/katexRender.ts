@@ -1,4 +1,4 @@
-// Loaded on demand (see latexScan.ts) so KaTeX stays out of the main bundle.
+// Loaded on demand (katexLoad.ts) so KaTeX stays out of the main bundle.
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
 

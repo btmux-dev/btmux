@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PaneTerminal } from './paneTerminal';
 import { detectLatex, type LatexKind, type ScanLine } from './latexDetect';
+import { loadRenderTex } from './katexLoad';
 
 export interface PaneLatexMatch {
   kind: LatexKind;
@@ -18,11 +19,12 @@ const MAX_WAIT_MS = 1000;
 const MARGIN_ROWS = 30;
 const HTML_CACHE_MAX = 500;
 
-type Render = (tex: string, display: boolean) => string | null;
-let renderPromise: Promise<Render> | null = null;
-const loadRender = () => (renderPromise ??= import('./katexRender').then((m) => m.renderTex));
-
 const htmlCache = new Map<string, string | null>();
+
+// After KaTeX fails to load, scans skip it this long, so streaming output
+// doesn't request it every second while offline.
+const LOAD_RETRY_MS = 30_000;
+let loadRetryAt = 0;
 
 interface Row extends ScanLine {
   /** String index → cell column. */
@@ -72,7 +74,19 @@ export function useLatexScan(term: PaneTerminal | null, enabled: boolean) {
       lastText = text;
       // Cheap pass first: KaTeX is only fetched once something looks like TeX.
       if (detectLatex(rows).length === 0) return publish([]);
-      const render = await loadRender();
+      // Retried on a change after the backoff.
+      if (Date.now() < loadRetryAt) {
+        lastText = null;
+        return;
+      }
+      let render;
+      try {
+        render = await loadRenderTex();
+      } catch {
+        loadRetryAt = Date.now() + LOAD_RETRY_MS;
+        lastText = null;
+        return;
+      }
       if (disposed || text !== lastText) return;
       if (htmlCache.size > HTML_CACHE_MAX) htmlCache.clear();
       const html = (tex: string, display: boolean) => {
