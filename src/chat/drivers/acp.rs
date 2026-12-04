@@ -561,6 +561,7 @@ impl Driver for Acp {
                     text: text.clone(),
                     images: images.len() as u32,
                     queued: self.prompt.is_some(),
+                    automated: false,
                 });
                 if queued {
                     self.queue.push((text, images));

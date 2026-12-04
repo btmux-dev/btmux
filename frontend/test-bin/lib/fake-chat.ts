@@ -93,10 +93,22 @@ function script(text: string): Step[] {
   ];
 }
 
+// The task of the chat's first step; follow-ups name only `btmux task report`.
+let task: string | undefined;
+const taskStep = (text: string) => {
+  task ??= /btmux task (\d+)/.exec(text)?.[1];
+  return task !== undefined && /btmux task report/.test(text);
+};
+
 /** A task step: the fake agent's turn, as for a TUI. */
 async function taskTurn(text: string): Promise<string> {
   const proc = Bun.spawn([join(import.meta.dir, '..', 'claude'), text], {
-    env: { ...process.env, FAKE_TURN_ONLY: '1', FAKE_AGENT_NAME: agent === 'agy' ? 'agy' : agent },
+    env: {
+      ...process.env,
+      FAKE_TURN_ONLY: '1',
+      FAKE_TASK: task,
+      FAKE_AGENT_NAME: agent === 'agy' ? 'agy' : agent,
+    },
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',
@@ -169,7 +181,7 @@ async function claude() {
       index++;
     };
     const steps = script(text);
-    if (/btmux task \d+/.test(text)) steps.push({ kind: 'say', text: await taskTurn(text) });
+    if (taskStep(text)) steps.push({ kind: 'say', text: await taskTurn(text) });
     for (const step of steps) {
       if (interrupted) break;
       switch (step.kind) {
@@ -296,7 +308,7 @@ async function codex() {
       notify('item/completed', { threadId: thread, turnId, item: { type: 'agentMessage', id: item, text: body } });
     };
     const steps = script(text);
-    if (/btmux task \d+/.test(text)) steps.push({ kind: 'say', text: await taskTurn(text) });
+    if (taskStep(text)) steps.push({ kind: 'say', text: await taskTurn(text) });
     let failed: string | undefined;
     for (const step of steps) {
       if (interrupted) break;
@@ -434,7 +446,7 @@ async function agy() {
       }
     };
     const steps = script(text);
-    if (/btmux task \d+/.test(text)) steps.push({ kind: 'say', text: await taskTurn(text) });
+    if (taskStep(text)) steps.push({ kind: 'say', text: await taskTurn(text) });
     let refused = false;
     for (const step of steps) {
       if (interrupted) break;

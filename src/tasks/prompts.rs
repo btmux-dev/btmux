@@ -574,6 +574,7 @@ mod tests {
             planner_questions: Questions::Ask,
             implementer_questions: Questions::Ask,
             reviewer_questions: Questions::Ask,
+            interface: Interface::Tui,
             created_at: 0,
             finished_at: None,
             phase: Phase::Running,

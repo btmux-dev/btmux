@@ -60,6 +60,9 @@ pub struct TaskProfile {
     pub implementer_questions: Questions,
     #[serde(default = "Questions::decide")]
     pub reviewer_questions: Questions,
+    /// Terminals or chats; `[tasks] interface` when absent.
+    #[serde(default)]
+    pub interface: Option<super::Interface>,
 }
 
 impl TaskProfile {
@@ -103,6 +106,7 @@ impl TaskProfile {
             planner_questions: self.planner_questions,
             implementer_questions: self.implementer_questions,
             reviewer_questions: self.reviewer_questions,
+            interface: self.interface,
         }
     }
 }
@@ -289,6 +293,7 @@ mod tests {
             planner_questions: Questions::Decide,
             implementer_questions: Questions::Decide,
             reviewer_questions: Questions::Ask,
+            interface: None,
         }
     }
 

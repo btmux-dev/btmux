@@ -686,6 +686,7 @@ impl Driver for Claude {
                     text,
                     images: images.len() as u32,
                     queued,
+                    automated: false,
                 });
                 self.start_turn(out);
             }

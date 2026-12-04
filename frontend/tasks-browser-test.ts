@@ -965,6 +965,43 @@ try {
   await page.locator(`[data-task-detail="${draftId}"]`).getByRole('button', { name: 'Retry' }).waitFor();
   assert.equal(cli(['cancel', draftId]).status, 0);
 
+  // Agents as chats: the self review is a prompt to the implementer's chat, with the task's permissions.
+  const chatCreated = cli(['create', 'Chat task', '--repo', repo, '--interface', 'chat', '--review', 'self'], 'Hi.');
+  assert.equal(chatCreated.status, 0, chatCreated.stderr);
+  const chatTaskId = chatCreated.stdout.trim();
+  type ChatStep = { kind: string; pane_id: string | null; chat: { id: string; agent: string } | null };
+  const showChatTask = () =>
+    JSON.parse(cli(['show', chatTaskId]).stdout) as { phase: string; interface: string; steps: ChatStep[] };
+  const chatDeadline = Date.now() + 60_000;
+  while (showChatTask().phase !== 'ready') {
+    assert(Date.now() < chatDeadline, `the chat task never got ready: ${JSON.stringify(showChatTask())}`);
+    await page.waitForTimeout(250);
+  }
+  const chatTask = showChatTask();
+  assert.equal(chatTask.interface, 'chat');
+  assert.deepEqual(
+    chatTask.steps.map((step) => step.kind),
+    ['implement', 'self_review'],
+  );
+  const [implemented, reviewed] = chatTask.steps;
+  assert(implemented.chat && implemented.chat.agent === 'claude', JSON.stringify(implemented));
+  assert.equal(reviewed.pane_id, implemented.pane_id);
+  assert.equal(reviewed.chat?.id, implemented.chat.id);
+  const chatLog = readFileSync(path.join(agents, 'chat-claude.log'), 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line) as { args?: string[]; prompt?: string });
+  const chatStart = chatLog.findLastIndex((entry) => entry.args);
+  const chatArgs = chatLog[chatStart].args!;
+  assert.equal(chatArgs[chatArgs.indexOf('--permission-mode') + 1], 'acceptEdits', chatArgs.join(' '));
+  const chatPrompts = chatLog.slice(chatStart).flatMap((entry) => (entry.prompt ? [entry.prompt] : []));
+  assert(chatPrompts[0].includes('You are the implementer'), chatPrompts[0]);
+  assert(chatPrompts.some((prompt) => prompt.includes('As its implementer, review the work')), chatPrompts.join('\n'));
+  const transcript = (await (
+    await page.request.get(`${url}/api/panes/${implemented.pane_id}/chat`)
+  ).json()) as { events: { type: string; text?: string }[] };
+  assert(transcript.events.some((event) => event.type === 'assistant_message'));
+
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

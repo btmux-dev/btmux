@@ -12,8 +12,8 @@ use uuid::Uuid;
 
 use super::{
     git, now, now_millis, prompts, Attention, AttentionReason, ChecksRound, ChecksState,
-    ChecksStatus, MergeMode, ModelWindow, Phase, PrStatus, Questions, ReportKind, Step, StepKind,
-    Task, TaskId, TaskPr,
+    ChecksStatus, Interface, MergeMode, ModelWindow, Phase, PrStatus, Questions, ReportKind, Step,
+    StepKind, Task, TaskId, TaskPr,
 };
 use crate::session::manager::SessionManager;
 use crate::session::{AgentState, NotificationLevel, PaneAlert};
@@ -118,14 +118,32 @@ pub(super) async fn resume_interrupted(state: &AppState) {
     }
 }
 
+/// The pane's `InputSender::typed`, and when its chat was last prompted by
+/// someone.
+type Typed = (u64, Option<u64>);
+
+fn typed(mgr: &SessionManager, pane: Uuid) -> Option<Typed> {
+    let found = mgr.find_pane(pane)?;
+    Some((found.pty.input_tx.typed(), mgr.chats.typed_at(pane)))
+}
+
+/// Whether the pane's agent can take a follow-up: a chat's only while its
+/// host runs.
+fn agent_alive(mgr: &SessionManager, task: &Task, pane: Uuid) -> bool {
+    match task.interface {
+        Interface::Chat => mgr.chats.live(pane),
+        Interface::Tui => mgr.find_pane(pane).is_some() && mgr.agent_status(pane).is_some(),
+    }
+}
+
 /// What a pass saw of a step's agent; not saved, so a restart starts over.
 struct Watch {
     since: Instant,
     seen_agent: bool,
     seen_working: bool,
     settled_since: Option<Instant>,
-    /// The pane's `InputSender::typed` once this server launched the step.
-    typed: Option<u64>,
+    /// What was typed in the pane once this server launched the step.
+    typed: Option<Typed>,
     /// Why a reminder couldn't be submitted, until the agent works again.
     unsent: Option<String>,
     blocked: bool,
@@ -256,9 +274,7 @@ resolved, or choose Clean up to discard the worktree's changes."
             let mgr = state.read().await;
             let pane = mgr.tasks.get(task.id).and_then(|t| t.steps[index].pane_id);
             if let Some(watch) = self.watches.get_mut(&(task.id, index)) {
-                watch.typed = pane
-                    .and_then(|pane| mgr.find_pane(pane))
-                    .map(|pane| pane.pty.input_tx.typed());
+                watch.typed = pane.and_then(|pane| typed(&mgr, pane));
             }
             return launched;
         }
@@ -301,10 +317,7 @@ resolved, or choose Clean up to discard the worktree's changes."
         let Some(before) = watch.typed else {
             return need;
         };
-        let typed = |mgr: &SessionManager| {
-            mgr.find_pane(pane)
-                .is_none_or(|p| p.pty.input_tx.typed() != before)
-        };
+        let typed = |mgr: &SessionManager| typed(mgr, pane).is_none_or(|now| now != before);
         if typed(&*state.read().await) {
             return need;
         }
@@ -367,9 +380,11 @@ its input with Ctrl+U in the pane, or submit it."
         let pane = task.steps[index].pane_id?;
         let (exists, status, failure) = {
             let mgr = state.read().await;
+            // A chat's agent ended with its host.
+            let ended = task.interface == Interface::Chat && !mgr.chats.live(pane);
             (
                 mgr.find_pane(pane).is_some(),
-                mgr.agent_status(pane),
+                mgr.agent_status(pane).filter(|_| !ended),
                 mgr.agent_failure(pane),
             )
         };
@@ -1216,10 +1231,7 @@ async fn launch(state: &AppState, task: &Task, index: usize) -> Result<(), Strin
     let worktree = PathBuf::from(task.worktree.as_deref().ok_or("The task has no worktree")?);
     if task.follows_up(step) {
         if let Some(pane) = task.follow_up_pane(step) {
-            let alive = {
-                let mgr = state.read().await;
-                mgr.find_pane(pane).is_some() && mgr.agent_status(pane).is_some()
-            };
+            let alive = agent_alive(&*state.read().await, task, pane);
             let role = if step.kind.by_planner() {
                 "planner"
             } else {
@@ -1238,6 +1250,10 @@ async fn launch(state: &AppState, task: &Task, index: usize) -> Result<(), Strin
                 {
                     Ok(_) => {
                         mark_launched(state, task.id, index, pane, Roles::default(), started).await;
+                        let mgr = state.read().await;
+                        if let Some(chat) = mgr.chats.info(pane) {
+                            mgr.tasks.record_chat(pane, &chat);
+                        }
                         return Ok(());
                     }
                     // Not a second implementer beside it: they'd edit the same files.
@@ -1609,7 +1625,7 @@ retry, or cancel the task.";
             && Some(pane) != task.implementer_pane
             && mgr.find_pane(pane).is_some()
         {
-            let _ = mgr.kill_pane_by_id(pane);
+            super::close_agent_pane(state, &mut mgr, pane);
             broadcast_state(&mgr);
         }
     }
@@ -1647,7 +1663,7 @@ async fn finish_plan(state: &AppState, task: &Task, index: usize) -> Result<(), 
     let mut closed = false;
     for pane in close {
         if mgr.find_pane(pane).is_some() {
-            let _ = mgr.kill_pane_by_id(pane);
+            super::close_agent_pane(state, &mut mgr, pane);
             closed = true;
         }
     }
@@ -1844,6 +1860,7 @@ mod tests {
             planner_questions: Questions::Ask,
             implementer_questions: Questions::Ask,
             reviewer_questions: Questions::Ask,
+            interface: Interface::Tui,
             created_at: 0,
             finished_at: None,
             phase: Phase::Running,
@@ -2144,7 +2161,7 @@ mod tests {
         let mut runner = Runner::default();
         let mut watch = Watch::new();
         watch.settled_since = Instant::now().checked_sub(SETTLE_GRACE);
-        watch.typed = Some(mgr.find_pane(pane).unwrap().pty.input_tx.typed());
+        watch.typed = typed(&mgr, pane);
         runner.watches.insert((id, 0), watch);
         let state = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
         set_state(&state, pane, AgentState::Idle).await;
@@ -2222,6 +2239,78 @@ mod tests {
         assert!(runner.remind(&state, &task, 0, need()).await.is_some());
     }
 
+    /// `stalled`, with its agent in a chat whose host commands come out of
+    /// the receiver.
+    #[cfg(unix)]
+    async fn stalled_chat() -> (
+        Runner,
+        AppState,
+        Task,
+        Uuid,
+        tokio::sync::mpsc::UnboundedReceiver<crate::chat::event::ServerToHost>,
+        u64,
+    ) {
+        let (runner, state, task, pane) = stalled().await;
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let conn = {
+            let mgr = state.read().await;
+            mgr.tasks
+                .update(task.id, |task| task.interface = Interface::Chat);
+            let chat = crate::chat::store::PaneChat {
+                id: Uuid::new_v4(),
+                agent: AgentCli::Claude,
+                session_id: None,
+            };
+            mgr.chats.attach(pane, chat, tx).1
+        };
+        let task = get(&state, task.id).await;
+        (runner, state, task, pane, rx, conn)
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn chat_steps_are_reminded_with_prompts() {
+        use crate::chat::event::{ChatEvent, HostCommand, SeqEvent, ServerToHost};
+        let need = || Some((AttentionReason::Question, None, None));
+        let (mut runner, state, task, _, mut commands, _) = stalled_chat().await;
+        assert!(runner.remind(&state, &task, 0, need()).await.is_none());
+        assert!(get(&state, task.id).await.steps[0].reminded);
+        match commands.try_recv() {
+            Ok(ServerToHost::Command {
+                command: HostCommand::Prompt { text, .. },
+            }) => assert!(text.contains("is waiting for you"), "{text}"),
+            _ => panic!("no prompt"),
+        }
+
+        // Someone wrote to it in the chat: not reminded.
+        let (mut runner, state, task, pane, mut commands, conn) = stalled_chat().await;
+        let message = ChatEvent::UserMessage {
+            text: "a draft of mine".into(),
+            images: 0,
+            queued: false,
+            automated: false,
+        };
+        let event = SeqEvent {
+            seq: 1,
+            at: 0,
+            event: message,
+        };
+        state
+            .read()
+            .await
+            .chats
+            .host_events(pane, conn, vec![event]);
+        assert!(runner.remind(&state, &task, 0, need()).await.is_some());
+        assert!(commands.try_recv().is_err());
+
+        // Its host ended: the agent exited.
+        let (mut runner, state, task, pane, _, conn) = stalled_chat().await;
+        runner.observe(&state, &task, 0).await;
+        state.read().await.chats.detach(pane, conn);
+        let (reason, ..) = runner.observe(&state, &task, 0).await.unwrap();
+        assert_eq!(reason, AttentionReason::AgentExited);
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn steps_marked_done_get_no_reminder() {
@@ -2245,9 +2334,8 @@ mod tests {
         assert!(runner.remind(&state, &task, 0, need()).await.is_none());
         marking.await.unwrap().unwrap();
         let mgr = state.read().await;
-        let typed = mgr.find_pane(pane).unwrap().pty.input_tx.typed();
         assert_eq!(
-            Some(typed),
+            typed(&mgr, pane),
             runner.watches[&(task.id, 0)].typed,
             "left in the input"
         );
@@ -2478,9 +2566,8 @@ mod tests {
         assert!(runner.remind(&state, &task, 0, need).await.is_none());
         restarting.await.unwrap().unwrap();
         let mgr = state.read().await;
-        let typed = mgr.find_pane(pane).unwrap().pty.input_tx.typed();
         assert_eq!(
-            Some(typed),
+            typed(&mgr, pane),
             runner.watches[&(task.id, 0)].typed,
             "left in the input"
         );

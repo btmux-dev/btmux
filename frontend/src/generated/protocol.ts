@@ -222,7 +222,11 @@ images: number,
 /**
  * Sent while a turn ran: queued, or steering it (Codex).
  */
-queued: boolean, } | { "type": "assistant_delta", id: string, text: string, } | { "type": "assistant_message", id: string, text: string, } | { "type": "thinking_delta", id: string, text: string, } | { "type": "thinking", id: string, text: string, } | { "type": "tool_call", id: string, kind: ToolKind, title: string, input: unknown, locations: Array<Location>, edits: Array<FileEdit>, } | { "type": "tool_update", id: string, status: ToolStatus, title: string | null, output: string | null, edits: Array<FileEdit>, } | { "type": "plan", entries: Array<PlanEntry>, } | { "type": "permission", request_id: string, title: string, detail: string | null, tool_call_id: string | null, options: Array<PermissionOption>, } | { "type": "question", request_id: string, questions: Array<Question>, } | { "type": "request_done", request_id: string, outcome: string | null, } | { "type": "turn_started" } | { "type": "turn_ended", reason: TurnEnd, usage: TurnUsage | null, message: string | null, } | { "type": "session_info", info: SessionInfo, } | { "type": "error", message: string, };
+queued: boolean,
+/**
+ * Not typed: the prompt the chat was started with.
+ */
+automated: boolean, } | { "type": "assistant_delta", id: string, text: string, } | { "type": "assistant_message", id: string, text: string, } | { "type": "thinking_delta", id: string, text: string, } | { "type": "thinking", id: string, text: string, } | { "type": "tool_call", id: string, kind: ToolKind, title: string, input: unknown, locations: Array<Location>, edits: Array<FileEdit>, } | { "type": "tool_update", id: string, status: ToolStatus, title: string | null, output: string | null, edits: Array<FileEdit>, } | { "type": "plan", entries: Array<PlanEntry>, } | { "type": "permission", request_id: string, title: string, detail: string | null, tool_call_id: string | null, options: Array<PermissionOption>, } | { "type": "question", request_id: string, questions: Array<Question>, } | { "type": "request_done", request_id: string, outcome: string | null, } | { "type": "turn_started" } | { "type": "turn_ended", reason: TurnEnd, usage: TurnUsage | null, message: string | null, } | { "type": "session_info", info: SessionInfo, } | { "type": "error", message: string, };
 
 // prettier-ignore
 export type SeqEvent = { seq: number,
@@ -237,7 +241,11 @@ images: number,
 /**
  * Sent while a turn ran: queued, or steering it (Codex).
  */
-queued: boolean, } | { "type": "assistant_delta", id: string, text: string, } | { "type": "assistant_message", id: string, text: string, } | { "type": "thinking_delta", id: string, text: string, } | { "type": "thinking", id: string, text: string, } | { "type": "tool_call", id: string, kind: ToolKind, title: string, input: unknown, locations: Array<Location>, edits: Array<FileEdit>, } | { "type": "tool_update", id: string, status: ToolStatus, title: string | null, output: string | null, edits: Array<FileEdit>, } | { "type": "plan", entries: Array<PlanEntry>, } | { "type": "permission", request_id: string, title: string, detail: string | null, tool_call_id: string | null, options: Array<PermissionOption>, } | { "type": "question", request_id: string, questions: Array<Question>, } | { "type": "request_done", request_id: string, outcome: string | null, } | { "type": "turn_started" } | { "type": "turn_ended", reason: TurnEnd, usage: TurnUsage | null, message: string | null, } | { "type": "session_info", info: SessionInfo, } | { "type": "error", message: string, });
+queued: boolean,
+/**
+ * Not typed: the prompt the chat was started with.
+ */
+automated: boolean, } | { "type": "assistant_delta", id: string, text: string, } | { "type": "assistant_message", id: string, text: string, } | { "type": "thinking_delta", id: string, text: string, } | { "type": "thinking", id: string, text: string, } | { "type": "tool_call", id: string, kind: ToolKind, title: string, input: unknown, locations: Array<Location>, edits: Array<FileEdit>, } | { "type": "tool_update", id: string, status: ToolStatus, title: string | null, output: string | null, edits: Array<FileEdit>, } | { "type": "plan", entries: Array<PlanEntry>, } | { "type": "permission", request_id: string, title: string, detail: string | null, tool_call_id: string | null, options: Array<PermissionOption>, } | { "type": "question", request_id: string, questions: Array<Question>, } | { "type": "request_done", request_id: string, outcome: string | null, } | { "type": "turn_started" } | { "type": "turn_ended", reason: TurnEnd, usage: TurnUsage | null, message: string | null, } | { "type": "session_info", info: SessionInfo, } | { "type": "error", message: string, });
 
 // prettier-ignore
 export type ChatImage = { mime: string,
@@ -712,6 +720,10 @@ chat_default_agent: AgentCli,
  */
 chat_permissions: Permissions,
 /**
+ * `[tasks] interface`, which new tasks start with.
+ */
+task_interface: Interface,
+/**
  * `[native-editor] virtual-text`.
  */
 virtual_text: boolean,
@@ -1128,6 +1140,9 @@ export type MergeMode = "manual" | "auto";
 export type Questions = "ask" | "decide";
 
 // prettier-ignore
+export type Interface = "tui" | "chat";
+
+// prettier-ignore
 export type TaskSpec = { title: string,
 /**
  * What should be accomplished; agents read it as written.
@@ -1152,7 +1167,11 @@ implementer: AgentSpec | null, stages: Array<ReviewStage>, merge: MergeMode, pla
 /**
  * Unlike the planner and implementer, reviewers decide unless told to ask.
  */
-reviewer_questions: Questions, };
+reviewer_questions: Questions,
+/**
+ * Terminals or chats; `[tasks] interface` when absent.
+ */
+interface: Interface | null, };
 
 // prettier-ignore
 export type ProfileTaskSpec = { title: string,
@@ -1197,7 +1216,11 @@ base: string | null, plan: PlanStage | null,
 /**
  * `None` has the planner implement its plan, in its session.
  */
-implementer: AgentSpec | null, stages: Array<ReviewStage>, merge: MergeMode, planner_questions: Questions, implementer_questions: Questions, reviewer_questions: Questions, };
+implementer: AgentSpec | null, stages: Array<ReviewStage>, merge: MergeMode, planner_questions: Questions, implementer_questions: Questions, reviewer_questions: Questions,
+/**
+ * Terminals or chats; `[tasks] interface` when absent.
+ */
+interface: Interface | null, };
 
 // prettier-ignore
 export type Phase = "draft" | "setup" | "running" | "ready" | "merged" | "done" | "canceled";
@@ -1347,7 +1370,7 @@ implementer: AgentSpec,
 /**
  * The planner implements its plan, in its session.
  */
-planner_implements: boolean, stages: Array<ReviewStage>, merge: MergeMode, planner_questions: Questions, implementer_questions: Questions, reviewer_questions: Questions, created_at: number, finished_at: number | null, phase: Phase, steps: Array<Step>, session_id: string | null, window_id: string | null,
+planner_implements: boolean, stages: Array<ReviewStage>, merge: MergeMode, planner_questions: Questions, implementer_questions: Questions, reviewer_questions: Questions, interface: Interface, created_at: number, finished_at: number | null, phase: Phase, steps: Array<Step>, session_id: string | null, window_id: string | null,
 /**
  * The window's first pane, a shell in the worktree.
  */

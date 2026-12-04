@@ -96,6 +96,7 @@ impl Codex {
             text,
             images: images.len() as u32,
             queued: self.running,
+            automated: false,
         });
         match (&self.turn, self.running) {
             (Some(turn), true) => {

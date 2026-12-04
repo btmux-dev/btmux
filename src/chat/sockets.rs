@@ -84,13 +84,21 @@ async fn host_socket(state: AppState, pane_id: Uuid, socket: WebSocket) {
             mgr.set_host_status(pane_id, shown.status(agent), shown.failure);
         }
         let merged = mgr.chats.info(pane_id);
+        if let Some(chat) = &merged {
+            mgr.tasks.record_chat(pane_id, chat);
+        }
         if let Some(pane) = mgr.find_pane_mut(pane_id) {
             pane.chat = merged;
         }
         broadcast_state(&mgr);
         let config = &mgr.file_config().chat;
+        // A task's agent asks as tasks say.
+        let permissions = match mgr.tasks.step_of_pane(pane_id) {
+            Some(_) => mgr.tasks_config().chat_permissions,
+            None => config.permissions,
+        };
         let settings = HostSettings {
-            permissions: config.permissions,
+            permissions,
             extra_args: config.args(agent).to_vec(),
         };
         (last_seq, conn, settings)
@@ -187,6 +195,8 @@ async fn host_events(
     if let Some(session_id) = changes.session_id {
         if let Some(chat) = mgr.find_pane_mut(pane_id).and_then(|p| p.chat.as_mut()) {
             chat.session_id = session_id.filter(|id| valid_session(id));
+            let chat = chat.clone();
+            mgr.tasks.record_chat(pane_id, &chat);
         }
     }
     broadcast_state(&mgr);

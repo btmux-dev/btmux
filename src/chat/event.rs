@@ -189,6 +189,9 @@ pub enum ChatEvent {
         /// Sent while a turn ran: queued, or steering it (Codex).
         #[serde(default)]
         queued: bool,
+        /// Not typed: the prompt the chat was started with.
+        #[serde(default)]
+        automated: bool,
     },
     /// Assistant text as it streams; `AssistantMessage` with the same id ends it.
     AssistantDelta {

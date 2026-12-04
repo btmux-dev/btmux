@@ -92,6 +92,8 @@ struct Host {
     /// Answers typed for the oldest question, by question id.
     typed: BTreeMap<String, String>,
     session: Option<String>,
+    /// The launch prompt's message is still to come.
+    launch_prompt: bool,
 }
 
 enum Exit {
@@ -185,6 +187,7 @@ impl Host {
             writes,
             typed: BTreeMap::new(),
             session: args.resume.clone(),
+            launch_prompt: !args.prompt.is_empty(),
         };
         let mut out = Out::default();
         host.driver.start(&mut out);
@@ -392,7 +395,11 @@ impl Host {
             return;
         }
         let mut sent = Vec::with_capacity(out.events.len());
-        for event in out.events {
+        for mut event in out.events {
+            // The first prompt is the launch's, wherever a driver queued it.
+            if let ChatEvent::UserMessage { automated, .. } = &mut event {
+                *automated = std::mem::take(&mut self.launch_prompt);
+            }
             if let ChatEvent::RequestDone { request_id, .. } = &event {
                 if self
                     .transcript

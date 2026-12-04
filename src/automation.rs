@@ -367,7 +367,7 @@ async fn submit_prompt(
     refuse: Refuse<'_>,
 ) -> Result<Option<PromptOutcome>, Error> {
     if state.read().await.chats.live(pane_id) {
-        return chat_prompt(state, pane_id, agent_id, prompt, wait, timeout).await;
+        return chat_prompt(state, pane_id, agent_id, prompt, wait, timeout, refuse).await;
     }
     let replaced =
         |mgr: &SessionManager| agent_id.is_some_and(|id| mgr.agent_id(pane_id) != Some(id));
@@ -522,6 +522,7 @@ async fn chat_prompt(
     prompt: &str,
     wait: bool,
     timeout: Duration,
+    refuse: Refuse<'_>,
 ) -> Result<Option<PromptOutcome>, Error> {
     let text = prompt.trim_end_matches(['\r', '\n']);
     if text.len() > MAX_INPUT {
@@ -546,15 +547,15 @@ async fn chat_prompt(
                     .into(),
             ));
         }
+        if let Some(reason) = refuse(&mgr) {
+            return Err(Error::Conflict(reason.into()));
+        }
         let command = crate::chat::event::HostCommand::Prompt {
             text: text.into(),
             images: Vec::new(),
         };
         crate::chat::sockets::check_command(&command).map_err(Error::Invalid)?;
-        let sent_after = mgr
-            .chats
-            .snapshot(pane_id, None)
-            .map_or(0, |chat| chat.last_seq);
+        let sent_after = mgr.chats.last_seq(pane_id).unwrap_or(0);
         mgr.chats
             .send(pane_id, command, true)
             .map_err(Error::Conflict)?;

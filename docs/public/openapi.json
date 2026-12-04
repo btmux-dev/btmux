@@ -5433,6 +5433,10 @@
                 "type": "boolean",
                 "description": "Sent while a turn ran: queued, or steering it (Codex)."
               },
+              "automated": {
+                "type": "boolean",
+                "description": "Not typed: the prompt the chat was started with."
+              },
               "type": {
                 "type": "string",
                 "enum": [
@@ -7259,6 +7263,14 @@
         ],
         "description": "`GET /api/info`: the fixed `ServerInfo` and what changes while it runs."
       },
+      "Interface": {
+        "type": "string",
+        "description": "How a task's agents run.",
+        "enum": [
+          "tui",
+          "chat"
+        ]
+      },
       "LastTurn": {
         "type": "object",
         "description": "How the last turn ended.",
@@ -7708,6 +7720,17 @@
               "reviewer_questions": {
                 "$ref": "#/components/schemas/Questions",
                 "description": "Unlike the planner and implementer, reviewers decide unless told to ask."
+              },
+              "interface": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Interface",
+                    "description": "Terminals or chats; `[tasks] interface` when absent."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "draft": {
                 "type": "boolean",
@@ -9722,6 +9745,9 @@
           "reviewer_questions": {
             "$ref": "#/components/schemas/Questions"
           },
+          "interface": {
+            "$ref": "#/components/schemas/Interface"
+          },
           "created_at": {
             "type": "integer",
             "format": "int64",
@@ -10270,6 +10296,17 @@
           },
           "reviewer_questions": {
             "$ref": "#/components/schemas/Questions"
+          },
+          "interface": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Interface",
+                "description": "Terminals or chats; `[tasks] interface` when absent."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -10350,6 +10387,17 @@
           "reviewer_questions": {
             "$ref": "#/components/schemas/Questions",
             "description": "Unlike the planner and implementer, reviewers decide unless told to ask."
+          },
+          "interface": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Interface",
+                "description": "Terminals or chats; `[tasks] interface` when absent."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false

@@ -155,6 +155,29 @@ impl Questions {
     }
 }
 
+/// How a task's agents run.
+#[derive(
+    Serialize,
+    Deserialize,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Debug,
+    Default,
+    clap::ValueEnum,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
+pub enum Interface {
+    /// The agent's own TUI, in a terminal.
+    #[default]
+    Tui,
+    /// Headless, shown as a chat over its pane.
+    Chat,
+}
+
 /// Who revises a plan with what its review finds.
 #[derive(
     Serialize,
@@ -227,6 +250,9 @@ pub struct TaskSpec {
     /// Unlike the planner and implementer, reviewers decide unless told to ask.
     #[serde(default = "Questions::decide")]
     pub reviewer_questions: Questions,
+    /// Terminals or chats; `[tasks] interface` when absent.
+    #[serde(default)]
+    pub interface: Option<Interface>,
 }
 
 /// A task that takes its agents, stages, questions, and merging from a profile.
@@ -648,6 +674,8 @@ pub struct Task {
     pub implementer_questions: Questions,
     #[serde(default)]
     pub reviewer_questions: Questions,
+    #[serde(default)]
+    pub interface: Interface,
     #[cfg_attr(test, ts(type = "number"))]
     pub created_at: u64,
     #[cfg_attr(test, ts(type = "number | null"))]
@@ -945,6 +973,20 @@ impl Tasks {
         self.inner.lock().unwrap().saved.tasks.clone()
     }
 
+    /// Records the chat a step's agent runs in, as its pane's host says.
+    pub fn record_chat(&self, pane_id: Uuid, chat: &crate::chat::store::PaneChat) {
+        let Some((task, index)) = self.step_of_pane(pane_id) else {
+            return;
+        };
+        self.update(task.id, |task| {
+            if let Some(step) = task.steps.get_mut(index) {
+                if step.pane_id == Some(pane_id) {
+                    step.chat = Some(chat.clone());
+                }
+            }
+        });
+    }
+
     pub fn get(&self, id: TaskId) -> Option<Task> {
         let inner = self.inner.lock().unwrap();
         inner.saved.tasks.iter().find(|t| t.id == id).cloned()
@@ -1218,7 +1260,8 @@ fn check_agents(
 }
 
 /// Checks a submitted task, returning it unsaved and numbered 0.
-fn checked(spec: TaskSpec) -> Result<Task, String> {
+/// `interface` is the default for a spec without one.
+fn checked(spec: TaskSpec, interface: Interface) -> Result<Task, String> {
     let title = spec.title.trim().to_string();
     if title.is_empty() {
         return Err("The task needs a title".into());
@@ -1257,6 +1300,7 @@ fn checked(spec: TaskSpec) -> Result<Task, String> {
         planner_questions: spec.planner_questions,
         implementer_questions: spec.implementer_questions,
         reviewer_questions: spec.reviewer_questions,
+        interface: spec.interface.unwrap_or(interface),
         created_at: now(),
         finished_at: None,
         phase: Phase::Setup,
@@ -1283,8 +1327,12 @@ fn checked(spec: TaskSpec) -> Result<Task, String> {
 }
 
 /// A draft of `request`, checked as a task would be.
-fn draft_of(profiles: &profiles::Profiles, request: TaskRequest) -> Result<Task, String> {
-    let task = checked(request.clone().resolve(profiles)?)?;
+fn draft_of(
+    profiles: &profiles::Profiles,
+    request: TaskRequest,
+    interface: Interface,
+) -> Result<Task, String> {
+    let task = checked(request.clone().resolve(profiles)?, interface)?;
     Ok(Task {
         phase: Phase::Draft,
         request: Some(request),
@@ -1292,12 +1340,43 @@ fn draft_of(profiles: &profiles::Profiles, request: TaskRequest) -> Result<Task,
     })
 }
 
+/// How long a chat's host gets to stop before its pane closes.
+const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Closes an agent's pane. A chat's host is told to stop first, so its chat
+/// ends rather than waiting to be resumed; its pane closes once it has.
+pub(crate) fn close_agent_pane(
+    state: &AppState,
+    mgr: &mut crate::session::manager::SessionManager,
+    pane: Uuid,
+) {
+    if mgr
+        .chats
+        .send(pane, crate::chat::event::HostCommand::Stop, true)
+        .is_err()
+    {
+        let _ = mgr.kill_pane_by_id(pane);
+        return;
+    }
+    let state = state.clone();
+    tokio::spawn(async move {
+        let deadline = tokio::time::Instant::now() + STOP_WAIT;
+        while state.read().await.chats.live(pane) && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let mut mgr = state.write().await;
+        if mgr.kill_pane_by_id(pane).is_ok() {
+            crate::ws::control::broadcast_state(&mgr);
+        }
+    });
+}
+
 /// Checks a submitted task and queues it.
 pub fn create(
     state: &crate::session::manager::SessionManager,
     spec: TaskSpec,
 ) -> Result<TaskId, String> {
-    let task = checked(spec)?;
+    let task = checked(spec, state.tasks_config().interface)?;
     Ok(state.tasks.insert(|id| Task { id, ..task }))
 }
 
@@ -1306,7 +1385,11 @@ pub fn create_draft(
     state: &crate::session::manager::SessionManager,
     request: TaskRequest,
 ) -> Result<TaskId, String> {
-    let task = draft_of(&state.tasks.profiles, request)?;
+    let task = draft_of(
+        &state.tasks.profiles,
+        request,
+        state.tasks_config().interface,
+    )?;
     Ok(state.tasks.insert(|id| Task { id, ..task }))
 }
 
@@ -1377,7 +1460,7 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
                 let task = canceled.ok_or_else(|| format!("No task #{id}"))??;
                 for pane in task.agent_panes() {
                     if Some(pane) != task.shell_pane && mgr.find_pane(pane).is_some() {
-                        let _ = mgr.kill_pane_by_id(pane);
+                        close_agent_pane(state, &mut mgr, pane);
                     }
                 }
                 crate::ws::control::broadcast_state(&mgr);
@@ -1425,6 +1508,10 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
                 }
             }
             mgr.tasks.update(id, |task| {
+                if let Some(step) = task.current_step_mut() {
+                    // A fresh chat, not the old one resumed.
+                    step.chat = None;
+                }
                 // Its new agent takes over the role.
                 if !follows_up && task.by_implementer(&step) {
                     task.implementer_pane = None;
@@ -1625,7 +1712,7 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
         TaskAction::Delete => state.read().await.tasks.remove(id),
         TaskAction::UpdateDraft { request } => {
             let mgr = state.read().await;
-            let draft = draft_of(&mgr.tasks.profiles, *request)?;
+            let draft = draft_of(&mgr.tasks.profiles, *request, mgr.tasks_config().interface)?;
             let updated = mgr.tasks.update(id, |task| {
                 if task.phase != Phase::Draft {
                     return Err(NOT_DRAFT);
@@ -1643,6 +1730,7 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
         TaskAction::Start { request } => {
             let mgr = state.read().await;
             let profiles = &mgr.tasks.profiles;
+            let interface = mgr.tasks_config().interface;
             let started = mgr.tasks.update(id, |task| {
                 if task.phase != Phase::Draft {
                     return Err(NOT_DRAFT.to_string());
@@ -1652,7 +1740,7 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
                     .or_else(|| task.request.clone())
                     .ok_or_else(|| "The draft has no request".to_string())?;
                 // Profiles may have changed since it was saved.
-                let started = checked(request.resolve(profiles)?)?;
+                let started = checked(request.resolve(profiles)?, interface)?;
                 *task = Task { id, ..started };
                 Ok(())
             });
@@ -1817,6 +1905,7 @@ pub(crate) mod tests {
             planner_questions: Questions::Ask,
             implementer_questions: Questions::Ask,
             reviewer_questions: Questions::Ask,
+            interface: None,
         }
     }
 

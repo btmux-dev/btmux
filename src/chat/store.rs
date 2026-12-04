@@ -379,6 +379,9 @@ impl Chats {
                 ChatEvent::RequestDone { request_id, .. } => {
                     chat.answered.remove(request_id);
                 }
+                ChatEvent::UserMessage {
+                    automated: true, ..
+                } => {}
                 ChatEvent::UserMessage { .. } => {
                     if chat.automated > 0 {
                         chat.automated -= 1;
@@ -491,6 +494,11 @@ impl Chats {
     }
 
     /// When someone last prompted the pane's chat themselves, in Unix ms.
+    pub fn last_seq(&self, pane: Uuid) -> Option<u64> {
+        let chats = self.chats.lock().unwrap();
+        chats.get(&pane).map(|chat| chat.transcript.last_seq())
+    }
+
     pub fn typed_at(&self, pane: Uuid) -> Option<u64> {
         self.chats.lock().unwrap().get(&pane)?.typed_at
     }
@@ -802,21 +810,26 @@ mod tests {
             text: "x".into(),
             images: vec![],
         };
-        let user = |seq| {
+        let message = |seq, automated| {
             at(
                 seq,
                 ChatEvent::UserMessage {
                     text: "x".into(),
                     images: 0,
                     queued: false,
+                    automated,
                 },
             )
         };
+        let user = |seq| message(seq, false);
+        // The launch prompt.
+        chats.host_events(pane, conn, vec![message(1, true)]);
+        assert_eq!(chats.typed_at(pane), None);
         chats.send(pane, prompt(), true).unwrap();
-        chats.host_events(pane, conn, vec![user(1)]);
+        chats.host_events(pane, conn, vec![user(2)]);
         assert_eq!(chats.typed_at(pane), None);
         // Typed in the pane.
-        chats.host_events(pane, conn, vec![user(2)]);
+        chats.host_events(pane, conn, vec![user(3)]);
         assert!(chats.typed_at(pane).is_some());
     }
 

@@ -916,6 +916,10 @@ pub struct TasksConfig {
     /// How many times the implementer may fix the pull request's failed
     /// checks before the task waits for the user; 0 turns it off.
     pub fix_checks: u32,
+    /// Where new tasks run their agents: terminals, or chats.
+    pub interface: crate::tasks::Interface,
+    /// When a task's chats ask before acting. They take `[chat]`'s arguments.
+    pub chat_permissions: crate::chat::drivers::Permissions,
 }
 
 impl Default for TasksConfig {
@@ -928,6 +932,8 @@ impl Default for TasksConfig {
             agy_args: vec!["--mode".into(), "auto".into()],
             trust_worktrees: true,
             fix_checks: 3,
+            interface: crate::tasks::Interface::Tui,
+            chat_permissions: crate::chat::drivers::Permissions::AcceptEdits,
         }
     }
 }
@@ -1824,6 +1830,8 @@ pub struct ClientConfig {
     pub chat_default_agent: crate::tasks::AgentCli,
     /// `[chat] permissions`.
     pub chat_permissions: crate::chat::drivers::Permissions,
+    /// `[tasks] interface`, which new tasks start with.
+    pub task_interface: crate::tasks::Interface,
     /// `[native-editor] virtual-text`.
     pub virtual_text: bool,
     /// `[native-editor] soft-wrap`.
@@ -2476,6 +2484,8 @@ pub fn generate_config_toml() -> String {
 # agy-args = ["--mode", "auto"]
 # trust-worktrees = true   # agy: trust a worktree of a repository it trusts, for the session
 # fix-checks = 3   # times the implementer may fix failed checks before asking you; 0 is off
+# interface = "tui"   # "tui" runs agents in terminals, "chat" as chats over their panes
+# chat-permissions = "accept-edits"   # a task's chats: "ask", "accept-edits", or "bypass"
 
 # Chats: Claude Code, Codex, or Antigravity CLI run headless in a pane and shown
 # as a chat over it (`btmux chat`, the new-chat key binding).
@@ -2838,6 +2848,7 @@ pub fn resolve_binds(file: &FileConfig, system: ColorMode) -> ClientConfig {
         format_on_save: file.native_editor.format_on_save,
         vim_mode: file.native_editor.vim,
         chat_default_agent: file.chat.default_agent,
+        task_interface: file.tasks.interface,
         chat_permissions: file.chat.permissions,
         virtual_text: file.native_editor.virtual_text,
         soft_wrap: file.native_editor.soft_wrap,
