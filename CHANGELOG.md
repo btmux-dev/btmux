@@ -12,7 +12,7 @@ actions, saved state, and API types can change in any release.
 
 - Phones and narrow windows automatically fit the pane they show when it
   appears or the page becomes visible and focused again.
-  ([PR 249](https://github.com/btmux-dev/btmux/pull/249))
+  ([#249](https://github.com/btmux-dev/btmux/pull/249))
 - Task steps show their report's first line until expanded and display how
   long each step took.
   ([#247](https://github.com/btmux-dev/btmux/pull/247))
