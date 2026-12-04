@@ -24,6 +24,7 @@ use uuid::Uuid;
 
 use crate::AppState;
 
+pub use crate::chat::drivers::Permissions;
 pub use runner::spawn;
 
 pub type TaskId = u64;
@@ -253,6 +254,9 @@ pub struct TaskSpec {
     /// Terminals or chats; `[tasks] interface` when absent.
     #[serde(default)]
     pub interface: Option<Interface>,
+    /// When its agents ask before acting; `[tasks] permissions` when absent.
+    #[serde(default)]
+    pub permissions: Option<Permissions>,
 }
 
 /// A task that takes its agents, stages, questions, and merging from a profile.
@@ -272,6 +276,9 @@ pub struct ProfileTaskSpec {
     pub fallback_repo: Option<String>,
     /// Overrides the profile's base branch. An empty string uses the remote's default.
     pub base: Option<String>,
+    /// Overrides the profile's approval mode.
+    #[serde(default)]
+    pub permissions: Option<Permissions>,
 }
 
 /// Queue a task with explicit settings or with a saved profile.
@@ -676,6 +683,9 @@ pub struct Task {
     pub reviewer_questions: Questions,
     #[serde(default)]
     pub interface: Interface,
+    /// When its agents ask before acting.
+    #[serde(default)]
+    pub permissions: Permissions,
     #[cfg_attr(test, ts(type = "number"))]
     pub created_at: u64,
     #[cfg_attr(test, ts(type = "number | null"))]
@@ -1268,9 +1278,9 @@ fn check_agents(
     Ok((plan, implementer, stages))
 }
 
-/// Checks a submitted task, returning it unsaved and numbered 0.
-/// `interface` is the default for a spec without one.
-fn checked(spec: TaskSpec, interface: Interface) -> Result<Task, String> {
+/// Checks a submitted task, returning it unsaved and numbered 0. `config`
+/// gives what the spec leaves out.
+fn checked(spec: TaskSpec, config: &crate::config::TasksConfig) -> Result<Task, String> {
     let title = spec.title.trim().to_string();
     if title.is_empty() {
         return Err("The task needs a title".into());
@@ -1309,7 +1319,8 @@ fn checked(spec: TaskSpec, interface: Interface) -> Result<Task, String> {
         planner_questions: spec.planner_questions,
         implementer_questions: spec.implementer_questions,
         reviewer_questions: spec.reviewer_questions,
-        interface: spec.interface.unwrap_or(interface),
+        interface: spec.interface.unwrap_or(config.interface),
+        permissions: spec.permissions.unwrap_or(config.permissions),
         created_at: now(),
         finished_at: None,
         phase: Phase::Setup,
@@ -1339,9 +1350,9 @@ fn checked(spec: TaskSpec, interface: Interface) -> Result<Task, String> {
 fn draft_of(
     profiles: &profiles::Profiles,
     request: TaskRequest,
-    interface: Interface,
+    config: &crate::config::TasksConfig,
 ) -> Result<Task, String> {
-    let task = checked(request.clone().resolve(profiles)?, interface)?;
+    let task = checked(request.clone().resolve(profiles)?, config)?;
     Ok(Task {
         phase: Phase::Draft,
         request: Some(request),
@@ -1398,7 +1409,7 @@ pub fn create(
     state: &crate::session::manager::SessionManager,
     spec: TaskSpec,
 ) -> Result<TaskId, String> {
-    let task = checked(spec, state.tasks_config().interface)?;
+    let task = checked(spec, state.tasks_config())?;
     Ok(state.tasks.insert(|id| Task { id, ..task }))
 }
 
@@ -1407,11 +1418,7 @@ pub fn create_draft(
     state: &crate::session::manager::SessionManager,
     request: TaskRequest,
 ) -> Result<TaskId, String> {
-    let task = draft_of(
-        &state.tasks.profiles,
-        request,
-        state.tasks_config().interface,
-    )?;
+    let task = draft_of(&state.tasks.profiles, request, state.tasks_config())?;
     Ok(state.tasks.insert(|id| Task { id, ..task }))
 }
 
@@ -1740,7 +1747,7 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
         TaskAction::Delete => state.read().await.tasks.remove(id),
         TaskAction::UpdateDraft { request } => {
             let mgr = state.read().await;
-            let draft = draft_of(&mgr.tasks.profiles, *request, mgr.tasks_config().interface)?;
+            let draft = draft_of(&mgr.tasks.profiles, *request, mgr.tasks_config())?;
             let updated = mgr.tasks.update(id, |task| {
                 if task.phase != Phase::Draft {
                     return Err(NOT_DRAFT);
@@ -1758,7 +1765,7 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
         TaskAction::Start { request } => {
             let mgr = state.read().await;
             let profiles = &mgr.tasks.profiles;
-            let interface = mgr.tasks_config().interface;
+            let config = mgr.tasks_config();
             let started = mgr.tasks.update(id, |task| {
                 if task.phase != Phase::Draft {
                     return Err(NOT_DRAFT.to_string());
@@ -1768,7 +1775,7 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
                     .or_else(|| task.request.clone())
                     .ok_or_else(|| "The draft has no request".to_string())?;
                 // Profiles may have changed since it was saved.
-                let started = checked(request.resolve(profiles)?, interface)?;
+                let started = checked(request.resolve(profiles)?, config)?;
                 *task = Task { id, ..started };
                 Ok(())
             });
@@ -1934,6 +1941,7 @@ pub(crate) mod tests {
             implementer_questions: Questions::Ask,
             reviewer_questions: Questions::Ask,
             interface: None,
+            permissions: None,
         }
     }
 

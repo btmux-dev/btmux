@@ -18,6 +18,7 @@ import { Plus, Trash2, X } from 'lucide-react';
 import { STAGE_ICONS } from './stageIcons';
 import type {
   Interface,
+  Permissions,
   AgentCli,
   AgentModels,
   AgentSpec,
@@ -39,6 +40,8 @@ import { useStore } from '../../state/store';
 import {
   AGENT_CLIS,
   EFFORTS,
+  PERMISSIONS_TIP,
+  PERMISSION_OPTIONS,
   STAGE_COLORS,
   applyProfile,
   cliLabel,
@@ -65,7 +68,7 @@ interface Props {
 interface ProfileLink {
   settings: string;
   /** Keep the overrides while the displayed repository and base are unchanged. */
-  request: Pick<ProfileTaskSpec, 'profile' | 'repo' | 'fallback_repo' | 'base'>;
+  request: Pick<ProfileTaskSpec, 'profile' | 'repo' | 'fallback_repo' | 'base' | 'permissions'>;
   repo: string;
   base: string;
 }
@@ -120,6 +123,7 @@ function loadDefaults(): TaskSpec {
         implementer_questions: saved.implementer_questions === 'decide' ? 'decide' : 'ask',
         reviewer_questions: saved.reviewer_questions === 'ask' ? 'ask' : 'decide',
         interface: saved.interface === 'tui' || saved.interface === 'chat' ? saved.interface : null,
+        permissions: PERMISSION_OPTIONS.some((p) => p.value === saved.permissions) ? saved.permissions : null,
       };
     }
   } catch {
@@ -144,6 +148,7 @@ function saveDefaults(spec: TaskSpec) {
         implementer_questions,
         reviewer_questions,
         interface: spec.interface,
+        permissions: spec.permissions,
       }),
     );
   } catch {
@@ -488,6 +493,7 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete }: Pro
   const titleRef = useRef<HTMLDivElement>(null);
   const allSessions = useStore((s) => s.allSessions);
   const defaultInterface = useStore((s) => s.config?.task_interface ?? 'tui');
+  const defaultPermissions = useStore((s) => s.config?.task_permissions ?? 'auto');
 
   // Main worktrees of panes' repos, for picking one quickly.
   const knownRepos = useMemo(() => {
@@ -566,6 +572,7 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete }: Pro
       fallback_repo: sameRepo ? linked.request.fallback_repo : null,
       // Empty: the remote's default, not the profile's.
       base: sameBase ? linked.request.base : base,
+      permissions: linked.request.permissions,
     };
   };
 
@@ -641,6 +648,7 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete }: Pro
         repo: null,
         fallback_repo: spec.repo.trim() || null,
         base: applied.base === profile.base ? null : applied.base,
+        permissions: null,
       },
       repo: applied.repo,
       base: applied.base ?? '',
@@ -778,7 +786,7 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete }: Pro
                 />
                 <Selector
                   label="Agents run as"
-                  labelTooltip="For every agent of the task. Chats run agents headless, shown as a chat over their pane; their permissions follow [tasks] chat-permissions. Unset, [tasks] interface decides."
+                  labelTooltip="For every agent of the task. Chats run agents headless, shown as a chat over their pane. Unset, [tasks] interface decides."
                   width={190}
                   options={[
                     { value: 'tui', label: 'Terminals' },
@@ -787,7 +795,22 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete }: Pro
                   value={spec.interface ?? defaultInterface}
                   onChange={(value) => update({ interface: value as Interface })}
                 />
+                <Selector
+                  label="Approval mode"
+                  labelTooltip={`${PERMISSIONS_TIP} Unset, [tasks] permissions decides.`}
+                  width={190}
+                  options={PERMISSION_OPTIONS}
+                  value={spec.permissions ?? defaultPermissions}
+                  onChange={(value) => update({ permissions: value as Permissions })}
+                />
               </HStack>
+              {(spec.permissions ?? defaultPermissions) === 'bypass' && (
+                <Banner
+                  status="warning"
+                  title="Agents run without a sandbox"
+                  description="With Bypass, the task's agents never ask and run directly on this host, with your access to every file and command."
+                />
+              )}
               <StageSection
                 stage="plan"
                 title="Plan"

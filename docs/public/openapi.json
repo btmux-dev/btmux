@@ -7646,6 +7646,17 @@
                 ],
                 "description": "Overrides the profile's base branch. An empty string uses the remote's default."
               },
+              "permissions": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Permissions",
+                    "description": "Overrides the profile's approval mode."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "draft": {
                 "type": "boolean",
                 "description": "Save it without starting it, to amend and start later. Allowed from tasks' panes, as a draft runs nothing.",
@@ -7726,6 +7737,17 @@
                   {
                     "$ref": "#/components/schemas/Interface",
                     "description": "Terminals or chats; `[tasks] interface` when absent."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "permissions": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Permissions",
+                    "description": "When its agents ask before acting; `[tasks] permissions` when absent."
                   },
                   {
                     "type": "null"
@@ -8472,6 +8494,16 @@
           }
         }
       },
+      "Permissions": {
+        "type": "string",
+        "description": "How freely the agent may act, mapped onto each protocol.",
+        "enum": [
+          "ask",
+          "accept-edits",
+          "auto",
+          "bypass"
+        ]
+      },
       "Phase": {
         "type": "string",
         "enum": [
@@ -8710,6 +8742,17 @@
               "null"
             ],
             "description": "Overrides the profile's base branch. An empty string uses the remote's default."
+          },
+          "permissions": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Permissions",
+                "description": "Overrides the profile's approval mode."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -9748,6 +9791,10 @@
           "interface": {
             "$ref": "#/components/schemas/Interface"
           },
+          "permissions": {
+            "$ref": "#/components/schemas/Permissions",
+            "description": "When its agents ask before acting."
+          },
           "created_at": {
             "type": "integer",
             "format": "int64",
@@ -10307,6 +10354,17 @@
                 "type": "null"
               }
             ]
+          },
+          "permissions": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Permissions",
+                "description": "When agents ask before acting; `[tasks] permissions` when absent."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -10393,6 +10451,17 @@
               {
                 "$ref": "#/components/schemas/Interface",
                 "description": "Terminals or chats; `[tasks] interface` when absent."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "permissions": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Permissions",
+                "description": "When its agents ask before acting; `[tasks] permissions` when absent."
               },
               {
                 "type": "null"

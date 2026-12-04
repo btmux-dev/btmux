@@ -904,7 +904,8 @@ pub struct TasksConfig {
     pub clone_dir: String,
     /// How a task's pull request is merged.
     pub merge_method: MergeMethod,
-    /// Arguments every task's Claude Code gets, before its model and effort.
+    /// Arguments every task's Claude Code gets, before its approval mode,
+    /// model, and effort.
     pub claude_args: Vec<String>,
     /// Arguments every task's Codex gets.
     pub codex_args: Vec<String>,
@@ -918,8 +919,9 @@ pub struct TasksConfig {
     pub fix_checks: u32,
     /// Where new tasks run their agents: terminals, or chats.
     pub interface: crate::tasks::Interface,
-    /// When a task's chats ask before acting. They take `[chat]`'s arguments.
-    pub chat_permissions: crate::chat::drivers::Permissions,
+    /// When a task's agents ask before acting, in terminals or chats; a task
+    /// may set its own. Chats take `[chat]`'s arguments.
+    pub permissions: crate::chat::drivers::Permissions,
 }
 
 impl Default for TasksConfig {
@@ -927,13 +929,13 @@ impl Default for TasksConfig {
         Self {
             clone_dir: "~/src".into(),
             merge_method: MergeMethod::Squash,
-            claude_args: vec!["--permission-mode".into(), "auto".into()],
-            codex_args: vec!["--approve-for-me".into()],
-            agy_args: vec!["--mode".into(), "auto".into()],
+            claude_args: Vec::new(),
+            codex_args: Vec::new(),
+            agy_args: Vec::new(),
             trust_worktrees: true,
             fix_checks: 3,
             interface: crate::tasks::Interface::Tui,
-            chat_permissions: crate::chat::drivers::Permissions::Auto,
+            permissions: crate::chat::drivers::Permissions::Auto,
         }
     }
 }
@@ -1836,6 +1838,8 @@ pub struct ClientConfig {
     pub chat_permissions: crate::chat::drivers::Permissions,
     /// `[tasks] interface`, which new tasks start with.
     pub task_interface: crate::tasks::Interface,
+    /// `[tasks] permissions`, which new tasks start with.
+    pub task_permissions: crate::chat::drivers::Permissions,
     /// `[native-editor] virtual-text`.
     pub virtual_text: bool,
     /// `[native-editor] soft-wrap`.
@@ -2478,23 +2482,24 @@ pub fn generate_config_toml() -> String {
 
 # Tasks in the agent view: an implementer agent carries out a task in its own Git
 # worktree, review stages check the work, and it ends in a pull request (through
-# `gh`, `glab`, or `gt`). Agent arguments come before the model, effort, and prompt.
+# `gh`, `glab`, or `gt`). Agent arguments come before the approval mode, model,
+# effort, and prompt.
 # [tasks]
 # clone-dir = "~/src"   # where repositories given by URL are cloned
 # merge-method = "squash"   # "squash", "merge", or "rebase"
-# claude-args = ["--permission-mode", "auto"]
-# codex-args = ["--approve-for-me"]
-# agy-args = ["--mode", "auto"]
+# permissions = "auto"   # "ask", "accept-edits", "auto", or "bypass" (no sandbox); a task may set its own
+# claude-args = []
+# codex-args = []
+# agy-args = []
 # trust-worktrees = true   # agy: trust a worktree of a repository it trusts, for the session
 # fix-checks = 3   # times the implementer may fix failed checks before asking you; 0 is off
 # interface = "tui"   # "tui" runs agents in terminals, "chat" as chats over their panes
-# chat-permissions = "auto"   # a task's chats: "ask", "accept-edits", "auto", or "bypass"
 
 # Chats: Claude Code, Codex, or Antigravity CLI run headless in a pane and shown
 # as a chat over it (`btmux chat`, the chat button, or the new-chat key binding).
 # [chat]
 # default-agent = "claude"   # "claude", "codex", or "agy"; first in New chat menus
-# permissions = "ask"   # "ask", "accept-edits" (edits without asking), "auto" (the agent decides), or "bypass" (never asks)
+# permissions = "auto"   # "ask", "accept-edits" (edits without asking), "auto" (the agent decides), or "bypass" (never asks)
 # claude-args = []
 # codex-args = []   # only "-c", "KEY=VALUE" and "--enable", "FEATURE" pairs
 # agy-args = []
@@ -2853,6 +2858,7 @@ pub fn resolve_binds(file: &FileConfig, system: ColorMode) -> ClientConfig {
         chat_default_agent: file.chat.default_agent,
         chat_agents: crate::chat::agents::installed(),
         task_interface: file.tasks.interface,
+        task_permissions: file.tasks.permissions,
         chat_permissions: file.chat.permissions,
         virtual_text: file.native_editor.virtual_text,
         soft_wrap: file.native_editor.soft_wrap,
@@ -3696,7 +3702,7 @@ palette:
         assert_eq!(file.chat, ChatConfig::default());
         assert_eq!(
             file.chat.permissions,
-            crate::chat::drivers::Permissions::Ask
+            crate::chat::drivers::Permissions::Auto
         );
         let file: FileConfig = toml::from_str(
             "[chat]\ndefault-agent = \"codex\"\npermissions = \"accept-edits\"\ncodex-args = [\"-c\", \"model=x\"]\n",
@@ -3707,12 +3713,7 @@ palette:
             file.chat.permissions,
             crate::chat::drivers::Permissions::AcceptEdits
         );
-        let file: FileConfig = toml::from_str("[chat]\npermissions = \"auto\"\n").unwrap();
-        assert_eq!(
-            file.chat.permissions,
-            crate::chat::drivers::Permissions::Auto
-        );
-        // Tasks' chats default to the agents' auto modes, as their TUIs do.
+        // Tasks default to the agents' auto modes too.
         let tasks = example
             .lines()
             .skip_while(|line| *line != "# [tasks]")
@@ -3723,15 +3724,15 @@ palette:
         let file: FileConfig = toml::from_str(&tasks).unwrap();
         assert_eq!(file.tasks, TasksConfig::default());
         assert_eq!(
-            file.tasks.chat_permissions,
+            file.tasks.permissions,
             crate::chat::drivers::Permissions::Auto
         );
-        let file: FileConfig =
-            toml::from_str("[tasks]\nchat-permissions = \"accept-edits\"\n").unwrap();
+        let file: FileConfig = toml::from_str("[tasks]\npermissions = \"accept-edits\"\n").unwrap();
         assert_eq!(
-            file.tasks.chat_permissions,
+            file.tasks.permissions,
             crate::chat::drivers::Permissions::AcceptEdits
         );
+        assert!(toml::from_str::<FileConfig>("[tasks]\nchat-permissions = \"ask\"\n").is_err());
         for bad in [r#"["--yolo"]"#, r#"["-c"]"#, r#"["-c", "--yolo"]"#] {
             assert!(
                 toml::from_str::<FileConfig>(&format!("[chat]\ncodex-args = {bad}\n")).is_err(),

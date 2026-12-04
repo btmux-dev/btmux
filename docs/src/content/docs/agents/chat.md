@@ -80,9 +80,9 @@ dictation. Each tab keeps its own text draft through reloads.
 
 | Value          | Asks before                                        |
 | -------------- | -------------------------------------------------- |
-| `ask`          | Edits and commands. The default                    |
+| `ask`          | Edits and commands                                 |
 | `accept-edits` | Commands                                           |
-| `auto`         | As the agent's own automatic approval rules decide |
+| `auto`         | As the agent's own automatic approval rules decide. The default |
 | `bypass`       | Nothing                                            |
 
 `auto` is each agent's own auto mode, as its terminal interface runs it for
@@ -100,6 +100,14 @@ leaving it. `auto` is the same, but its reviewer approves or denies what
 you'd be asked about. `ask` is its `untrusted` approvals, and `bypass` is `never` with full
 access.
 
+The mode menu in the chat's header changes the mode of a running chat.
+Claude Code and Antigravity CLI change it at once; Codex changes it from the
+next message you send, so the menu shows the new mode once that turn starts.
+Switching keeps the sandbox settings from your Codex config, such as extra
+writable directories and network access. A Claude Code chat offers **Bypass
+permissions** only if it started with `bypass`; a Codex chat can switch to it
+at any time. Codex has no plan mode.
+
 The Settings dialog's General tab sets it and the default agent too.
 
 ## Scripts and agents
@@ -115,7 +123,7 @@ agents as chats.
 ```toml
 [chat]
 default-agent = "claude"   # "claude", "codex", or "agy"; first in New chat menus
-permissions = "ask"        # "ask", "accept-edits", "auto", or "bypass"
+permissions = "auto"       # "ask", "accept-edits", "auto", or "bypass"
 claude-args = []           # more arguments for each agent
 codex-args = []            # only "-c", "KEY=VALUE" and "--enable", "FEATURE" pairs
 agy-args = []

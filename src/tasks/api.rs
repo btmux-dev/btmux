@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use super::control::{self, CreateError, NewTask, TaskCaller, TaskState, TaskSummary};
 use super::profiles::{ProfileError, TaskProfile};
-use super::{prompts, AgentCli, AgentSpec, ReportKind, TaskAction, TaskId};
+use super::{prompts, AgentCli, AgentSpec, Permissions, ReportKind, TaskAction, TaskId};
 use crate::config::TasksConfig;
 use crate::AppState;
 
@@ -304,16 +304,43 @@ pub struct AgentLaunch {
     pub chat: Option<crate::chat::store::Launch>,
 }
 
-/// The configured arguments, the model and effort, then the prompt.
-/// `agy_settings` is a `--settings` value for agy (see `trust.rs`).
+/// The flags for an approval mode in each CLI's TUI.
+fn permission_args(cli: AgentCli, permissions: Permissions) -> &'static [&'static str] {
+    match (cli, permissions) {
+        // The CLI lists `manual` for Ask; `default` is what Claude reports.
+        (AgentCli::Claude, Permissions::Ask) => &["--permission-mode", "default"],
+        (AgentCli::Claude, Permissions::AcceptEdits) => &["--permission-mode", "acceptEdits"],
+        (AgentCli::Claude, Permissions::Auto) => &["--permission-mode", "auto"],
+        (AgentCli::Claude, Permissions::Bypass) => &["--permission-mode", "bypassPermissions"],
+        // Codex no longer takes `untrusted`: read-only asks before edits too.
+        (AgentCli::Codex, Permissions::Ask) => &["-a", "on-request", "-s", "read-only"],
+        (AgentCli::Codex, Permissions::AcceptEdits) => {
+            &["-a", "on-request", "-s", "workspace-write"]
+        }
+        (AgentCli::Codex, Permissions::Auto) => &["--approve-for-me"],
+        (AgentCli::Codex, Permissions::Bypass) => &["--dangerously-bypass-approvals-and-sandbox"],
+        // agy asks by default.
+        (AgentCli::Agy, Permissions::Ask) => &[],
+        (AgentCli::Agy, Permissions::AcceptEdits) => &["--mode", "accept-edits"],
+        (AgentCli::Agy, Permissions::Auto) => &["--mode", "auto"],
+        (AgentCli::Agy, Permissions::Bypass) => &["--dangerously-skip-permissions"],
+    }
+}
+
+/// The configured arguments, the approval mode, the model and effort, then
+/// the prompt. `agy_settings` is a `--settings` value for agy (see `trust.rs`).
 pub fn launch_args(
     config: &TasksConfig,
     agent: &AgentSpec,
+    permissions: Permissions,
     prompt: String,
     agy_settings: Option<String>,
 ) -> Vec<String> {
     let model = agent.model.clone();
     let effort = agent.effort.clone();
+    let mode = permission_args(agent.cli, permissions)
+        .iter()
+        .map(|a| a.to_string());
     match agent.cli {
         AgentCli::Claude | AgentCli::Agy => {
             let mut args = if agent.cli == AgentCli::Claude {
@@ -330,6 +357,7 @@ pub fn launch_args(
                 }
                 args
             };
+            args.extend(mode);
             if let Some(model) = model {
                 args.extend(["--model".into(), model]);
             }
@@ -345,6 +373,7 @@ pub fn launch_args(
         }
         AgentCli::Codex => {
             let mut args = config.codex_args.clone();
+            args.extend(mode);
             if let Some(model) = model {
                 args.extend(["--model".into(), model]);
             }
@@ -408,7 +437,7 @@ async fn agent(State(state): State<AppState>, Path(pane_id): Path<Uuid>) -> Resp
     }
     Json(AgentLaunch {
         cli: step.agent.cli,
-        args: launch_args(&config, &step.agent, prompt, agy_settings),
+        args: launch_args(&config, &step.agent, task.permissions, prompt, agy_settings),
         chat: None,
     })
     .into_response()
@@ -470,7 +499,13 @@ mod tests {
             effort: Some("high".into()),
         };
         assert_eq!(
-            launch_args(&config, &spec(AgentCli::Claude), "p".into(), None),
+            launch_args(
+                &config,
+                &spec(AgentCli::Claude),
+                Permissions::Auto,
+                "p".into(),
+                None
+            ),
             [
                 "--permission-mode",
                 "auto",
@@ -483,7 +518,13 @@ mod tests {
             ]
         );
         assert_eq!(
-            launch_args(&config, &spec(AgentCli::Codex), "p".into(), None),
+            launch_args(
+                &config,
+                &spec(AgentCli::Codex),
+                Permissions::Auto,
+                "p".into(),
+                None
+            ),
             [
                 "--approve-for-me",
                 "--model",
@@ -495,7 +536,13 @@ mod tests {
             ]
         );
         assert_eq!(
-            launch_args(&config, &spec(AgentCli::Agy), "p".into(), None),
+            launch_args(
+                &config,
+                &spec(AgentCli::Agy),
+                Permissions::Auto,
+                "p".into(),
+                None
+            ),
             [
                 "--mode",
                 "auto",
@@ -512,7 +559,7 @@ mod tests {
             model: None,
             effort: Some("a\"b\\c".into()),
         };
-        let args = launch_args(&config, &quoted, "p".into(), None);
+        let args = launch_args(&config, &quoted, Permissions::Auto, "p".into(), None);
         let parsed: toml::Table = toml::from_str(&args[2]).unwrap();
         assert_eq!(
             parsed["model_reasoning_effort"].as_str(),
@@ -524,8 +571,52 @@ mod tests {
             effort: None,
         };
         assert_eq!(
-            launch_args(&config, &bare, "p".into(), None),
+            launch_args(&config, &bare, Permissions::Auto, "p".into(), None),
             ["--permission-mode", "auto", "--", "p"]
+        );
+        // The mode follows the configured arguments, which are only for extras.
+        let config = TasksConfig {
+            codex_args: vec!["--search".into()],
+            ..TasksConfig::default()
+        };
+        let mode = |cli, permissions| {
+            let agent = AgentSpec {
+                cli,
+                model: None,
+                effort: None,
+            };
+            let mut args = launch_args(&config, &agent, permissions, "p".into(), None);
+            args.truncate(args.len() - 2);
+            args
+        };
+        assert_eq!(
+            mode(AgentCli::Claude, Permissions::Ask),
+            ["--permission-mode", "default"]
+        );
+        assert_eq!(
+            mode(AgentCli::Claude, Permissions::Bypass),
+            ["--permission-mode", "bypassPermissions"]
+        );
+        assert_eq!(
+            mode(AgentCli::Codex, Permissions::Ask),
+            ["--search", "-a", "on-request", "-s", "read-only"]
+        );
+        assert_eq!(
+            mode(AgentCli::Codex, Permissions::AcceptEdits),
+            ["--search", "-a", "on-request", "-s", "workspace-write"]
+        );
+        assert_eq!(
+            mode(AgentCli::Codex, Permissions::Bypass),
+            ["--search", "--dangerously-bypass-approvals-and-sandbox"]
+        );
+        assert!(mode(AgentCli::Agy, Permissions::Ask).is_empty());
+        assert_eq!(
+            mode(AgentCli::Agy, Permissions::AcceptEdits),
+            ["--mode", "accept-edits"]
+        );
+        assert_eq!(
+            mode(AgentCli::Agy, Permissions::Bypass),
+            ["--dangerously-skip-permissions"]
         );
     }
 
@@ -539,25 +630,38 @@ mod tests {
         };
         let trust = || Some("{\"trustedWorkspaces\":[\"/w\"]}".to_string());
         assert_eq!(
-            launch_args(&config, &agy, "p".into(), trust()),
+            launch_args(&config, &agy, Permissions::Auto, "p".into(), trust()),
             [
-                "--mode",
-                "auto",
                 "--settings",
                 "{\"trustedWorkspaces\":[\"/w\"]}",
+                "--mode",
+                "auto",
                 "--prompt-interactive",
                 "p"
             ]
         );
         config.agy_args = vec!["--settings".into(), "/mine.json".into()];
         assert_eq!(
-            launch_args(&config, &agy, "p".into(), trust()),
-            ["--settings", "/mine.json", "--prompt-interactive", "p"]
+            launch_args(&config, &agy, Permissions::Auto, "p".into(), trust()),
+            [
+                "--settings",
+                "/mine.json",
+                "--mode",
+                "auto",
+                "--prompt-interactive",
+                "p"
+            ]
         );
         config.agy_args = vec!["--settings=/mine.json".into()];
         assert_eq!(
-            launch_args(&config, &agy, "p".into(), trust()),
-            ["--settings=/mine.json", "--prompt-interactive", "p"]
+            launch_args(&config, &agy, Permissions::Auto, "p".into(), trust()),
+            [
+                "--settings=/mine.json",
+                "--mode",
+                "auto",
+                "--prompt-interactive",
+                "p"
+            ]
         );
     }
 }

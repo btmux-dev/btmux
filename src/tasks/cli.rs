@@ -142,7 +142,7 @@ pub struct RequestArgs {
     settings: SettingsArgs,
 }
 
-/// The flags of `SettingsArgs`, which a profile replaces.
+/// The flags of `SettingsArgs` a profile replaces; `--permissions` overrides it.
 const SETTINGS: [&str; 9] = [
     "plan",
     "plan_review",
@@ -191,6 +191,11 @@ pub struct SettingsArgs {
     /// interface`.
     #[arg(long, value_enum)]
     interface: Option<super::Interface>,
+    /// When agents ask before acting: ask (every tool call stalls the step
+    /// until answered), accept-edits, auto, or bypass (no sandbox, on the
+    /// host); by default the profile's, else `[tasks] permissions`.
+    #[arg(long, value_enum)]
+    permissions: Option<super::Permissions>,
 }
 
 impl SettingsArgs {
@@ -208,6 +213,7 @@ impl SettingsArgs {
             "implementer_questions": self.implementer_questions,
             "reviewer_questions": self.reviewer_questions,
             "interface": self.interface,
+            "permissions": self.permissions,
         });
         match value {
             serde_json::Value::Object(map) => map,
@@ -485,6 +491,9 @@ fn request_json(
             Some(repo) => spec.insert("repo".into(), repo.into()),
             None => spec.insert("fallback_repo".into(), kept_fallback.into()),
         };
+        if let Some(permissions) = args.settings.permissions {
+            spec.insert("permissions".into(), serde_json::json!(permissions));
+        }
         spec
     } else {
         let repo = match repo.or(kept_repo).or(kept_fallback) {
@@ -784,6 +793,17 @@ mod tests {
         assert!(parse(&["edit", "1", "t", "--profile", "p", "--auto-merge"]).is_err());
         assert!(parse(&["edit", "1", "t", "--draft"]).is_err());
         assert!(parse(&["create", "t", "--profile", "p", "--base", "dev"]).is_ok());
+        // A profile's task may still choose its approval mode.
+        let Ok(TaskCommand::Create(args)) =
+            parse(&["create", "t", "--profile", "p", "--permissions", "bypass"])
+        else {
+            panic!("no create");
+        };
+        assert_eq!(
+            args.request.settings.permissions,
+            Some(super::super::Permissions::Bypass)
+        );
+        assert!(parse(&["create", "t", "--permissions", "yolo"]).is_err());
         for flag in ["--review=codex", "--auto-merge", "--implementer=codex"] {
             assert!(
                 parse(&["create", "t", "--profile", "p", flag]).is_err(),

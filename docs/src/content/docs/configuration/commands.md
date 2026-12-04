@@ -790,6 +790,15 @@ Options:
           - tui:  The agent's own TUI, in a terminal
           - chat: Headless, shown as a chat over its pane
 
+      --permissions <PERMISSIONS>
+          When agents ask before acting: ask (every tool call stalls the step until answered), accept-edits, auto, or bypass (no sandbox, on the host); by default the profile's, else `[tasks] permissions`
+
+          Possible values:
+          - ask:          Ask before edits and commands
+          - accept-edits: Edit files without asking; ask before commands
+          - auto:         The agent decides what needs approval, as its auto mode does
+          - bypass:       Never ask
+
       --draft
           Save it without starting it, for the user to review and start (`btmux task start`) or amend (`btmux task edit`). A draft with `--profile` takes the profile's settings when it starts
 
@@ -874,6 +883,15 @@ Options:
           Possible values:
           - tui:  The agent's own TUI, in a terminal
           - chat: Headless, shown as a chat over its pane
+
+      --permissions <PERMISSIONS>
+          When agents ask before acting: ask (every tool call stalls the step until answered), accept-edits, auto, or bypass (no sandbox, on the host); by default the profile's, else `[tasks] permissions`
+
+          Possible values:
+          - ask:          Ask before edits and commands
+          - accept-edits: Edit files without asking; ask before commands
+          - auto:         The agent decides what needs approval, as its auto mode does
+          - bypass:       Never ask
 
   -h, --help
           Print help (see a summary with '-h')
@@ -1000,6 +1018,15 @@ Options:
           Possible values:
           - tui:  The agent's own TUI, in a terminal
           - chat: Headless, shown as a chat over its pane
+
+      --permissions <PERMISSIONS>
+          When agents ask before acting: ask (every tool call stalls the step until answered), accept-edits, auto, or bypass (no sandbox, on the host); by default the profile's, else `[tasks] permissions`
+
+          Possible values:
+          - ask:          Ask before edits and commands
+          - accept-edits: Edit files without asking; ask before commands
+          - auto:         The agent decides what needs approval, as its auto mode does
+          - bypass:       Never ask
 
   -h, --help
           Print help (see a summary with '-h')

@@ -270,23 +270,24 @@ Every option with its default, as `btmux generate-config` prints it. Uncomment a
 
 # Tasks in the agent view: an implementer agent carries out a task in its own Git
 # worktree, review stages check the work, and it ends in a pull request (through
-# `gh`, `glab`, or `gt`). Agent arguments come before the model, effort, and prompt.
+# `gh`, `glab`, or `gt`). Agent arguments come before the approval mode, model,
+# effort, and prompt.
 # [tasks]
 # clone-dir = "~/src"   # where repositories given by URL are cloned
 # merge-method = "squash"   # "squash", "merge", or "rebase"
-# claude-args = ["--permission-mode", "auto"]
-# codex-args = ["--approve-for-me"]
-# agy-args = ["--mode", "auto"]
+# permissions = "auto"   # "ask", "accept-edits", "auto", or "bypass" (no sandbox); a task may set its own
+# claude-args = []
+# codex-args = []
+# agy-args = []
 # trust-worktrees = true   # agy: trust a worktree of a repository it trusts, for the session
 # fix-checks = 3   # times the implementer may fix failed checks before asking you; 0 is off
 # interface = "tui"   # "tui" runs agents in terminals, "chat" as chats over their panes
-# chat-permissions = "auto"   # a task's chats: "ask", "accept-edits", "auto", or "bypass"
 
 # Chats: Claude Code, Codex, or Antigravity CLI run headless in a pane and shown
 # as a chat over it (`btmux chat`, the chat button, or the new-chat key binding).
 # [chat]
 # default-agent = "claude"   # "claude", "codex", or "agy"; first in New chat menus
-# permissions = "ask"   # "ask", "accept-edits" (edits without asking), "auto" (the agent decides), or "bypass" (never asks)
+# permissions = "auto"   # "ask", "accept-edits" (edits without asking), "auto" (the agent decides), or "bypass" (never asks)
 # claude-args = []
 # codex-args = []   # only "-c", "KEY=VALUE" and "--enable", "FEATURE" pairs
 # agy-args = []

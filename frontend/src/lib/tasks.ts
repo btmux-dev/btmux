@@ -4,6 +4,7 @@ import type {
   AttentionReason,
   ChecksRound,
   Forge,
+  Permissions,
   ProfileTaskSpec,
   ReviewStage,
   Step,
@@ -101,6 +102,20 @@ export const EFFORTS: Record<AgentCli, string[]> = {
   codex: ['minimal', 'low', 'medium', 'high', 'xhigh'],
   agy: ['low', 'medium', 'high', 'xhigh', 'max'],
 };
+
+/** A task's approval modes, as `[tasks] permissions` names them. */
+export const PERMISSION_OPTIONS: { value: Permissions; label: string }[] = [
+  { value: 'ask', label: 'Ask' },
+  { value: 'accept-edits', label: 'Accept edits' },
+  { value: 'auto', label: 'Auto' },
+  { value: 'bypass', label: 'Bypass' },
+];
+
+export const permissionsLabel = (permissions: Permissions) =>
+  PERMISSION_OPTIONS.find((p) => p.value === permissions)?.label ?? permissions;
+
+export const PERMISSIONS_TIP =
+  "When the task's agents ask before acting, for every agent of the task. Ask: before edits and commands; each request is an attention notice that stalls the step until you answer. Accept edits: edits files without asking, asks before commands. Auto: the agent's own auto mode decides what needs approval. Bypass: never asks, and runs directly on this host with no sandbox (tasks never run in sandboxed sessions), so an agent can change or delete anything you can.";
 
 export const cliLabel = (cli: AgentCli) => AGENT_CLIS.find((c) => c.value === cli)?.label ?? cli;
 
@@ -459,6 +474,7 @@ export function emptySpec(): TaskSpec {
     implementer_questions: 'ask',
     reviewer_questions: 'decide',
     interface: null,
+    permissions: null,
   };
 }
 
@@ -476,6 +492,7 @@ export function applyProfile(spec: TaskSpec, profile: TaskProfile): TaskSpec {
     implementer_questions: profile.implementer_questions,
     reviewer_questions: profile.reviewer_questions,
     interface: profile.interface,
+    permissions: profile.permissions,
   };
 }
 
@@ -493,6 +510,7 @@ export function profileOf(name: string, spec: TaskSpec, withRepo: boolean): Task
     implementer_questions: spec.implementer_questions,
     reviewer_questions: spec.reviewer_questions,
     interface: spec.interface,
+    permissions: spec.permissions,
   };
 }
 
@@ -508,6 +526,7 @@ export function settingsKey(spec: TaskSpec): string {
     implementer_questions,
     reviewer_questions,
     spec.interface,
+    spec.permissions,
   ]);
 }
 
@@ -531,6 +550,7 @@ export function draftSpec(task: Task, profiles: TaskProfile[]): TaskSpec {
     implementer_questions: task.implementer_questions,
     reviewer_questions: task.reviewer_questions,
     interface: task.interface,
+    permissions: task.permissions,
   };
   if (!request) return resolved;
   const profile = profiles.find((p) => p.name === request.profile.trim());
@@ -541,6 +561,7 @@ export function draftSpec(task: Task, profiles: TaskProfile[]): TaskSpec {
     body: request.body,
     repo: request.repo?.trim() || profile.repo || request.fallback_repo || '',
     base: request.base ?? profile.base,
+    permissions: request.permissions ?? profile.permissions,
   };
 }
 
@@ -563,5 +584,6 @@ export function draftView(task: Task, profiles: TaskProfile[]): Task {
     planner_questions: spec.planner_questions,
     implementer_questions: spec.implementer_questions,
     reviewer_questions: spec.reviewer_questions,
+    permissions: spec.permissions ?? task.permissions,
   };
 }

@@ -63,6 +63,9 @@ pub struct TaskProfile {
     /// Terminals or chats; `[tasks] interface` when absent.
     #[serde(default)]
     pub interface: Option<super::Interface>,
+    /// When agents ask before acting; `[tasks] permissions` when absent.
+    #[serde(default)]
+    pub permissions: Option<super::Permissions>,
 }
 
 impl TaskProfile {
@@ -107,6 +110,7 @@ impl TaskProfile {
             implementer_questions: self.implementer_questions,
             reviewer_questions: self.reviewer_questions,
             interface: self.interface,
+            permissions: spec.permissions.or(self.permissions),
         }
     }
 }
@@ -294,6 +298,7 @@ mod tests {
             implementer_questions: Questions::Decide,
             reviewer_questions: Questions::Ask,
             interface: None,
+            permissions: None,
         }
     }
 
@@ -306,6 +311,7 @@ mod tests {
             repo: None,
             fallback_repo: None,
             base: None,
+            permissions: None,
         }
     }
 

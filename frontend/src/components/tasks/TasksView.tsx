@@ -23,6 +23,7 @@ import type { ClientMessage } from '../../protocol/messages';
 import { useStore } from '../../state/store';
 import { formatSince } from '../../lib/agentGroups';
 import {
+  PERMISSIONS_TIP,
   STAGE_COLORS,
   STAGE_LABELS,
   TASK_GROUP_LABELS,
@@ -35,6 +36,7 @@ import {
   formatDuration,
   groupTasks,
   mergeSummary,
+  permissionsLabel,
   rowStage,
   rowTiming,
   stepAgent,
@@ -714,6 +716,16 @@ function TaskFacts({ task }: { task: Task }) {
     ],
     ['Failed checks', !!task.pr?.failed.length && <FailedChecks checks={task.pr.failed} />],
     ['Merging', <Text key="merge">{task.merge === 'auto' ? 'Automatic, once checks pass' : 'By you'}</Text>],
+    [
+      'Approval mode',
+      <HStack key="permissions" gap={1} vAlign="center">
+        <Text>
+          {permissionsLabel(task.permissions)}
+          {task.permissions === 'bypass' && ' · no sandbox'}
+        </Text>
+        <InfoTip label="Approval modes" content={PERMISSIONS_TIP} />
+      </HStack>,
+    ],
   ];
   return (
     <VStack gap={1}>

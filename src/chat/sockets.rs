@@ -114,7 +114,7 @@ async fn host_socket(state: AppState, pane_id: Uuid, socket: WebSocket) {
         let config = &mgr.file_config().chat;
         // A task's agent asks as tasks say.
         let permissions = match mgr.tasks.step_of_pane(pane_id) {
-            Some(_) => mgr.tasks_config().chat_permissions,
+            Some((task, _)) => task.permissions,
             None => config.permissions,
         };
         let settings = HostSettings {
@@ -790,7 +790,7 @@ mod link_tests {
         assert_eq!(last_seq, 0);
         assert_eq!(
             settings.unwrap().permissions,
-            crate::chat::drivers::Permissions::Ask
+            crate::chat::drivers::Permissions::Auto
         );
         {
             let mgr = state.read().await;
