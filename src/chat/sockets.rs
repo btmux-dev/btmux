@@ -21,7 +21,7 @@ use crate::AppState;
 /// A host's frames: batches of events.
 const MAX_HOST_MESSAGE: usize = 16 * 1024 * 1024;
 /// A browser's: a prompt with its images.
-const MAX_CLIENT_MESSAGE: usize = 48 * 1024 * 1024;
+pub(super) const MAX_CLIENT_MESSAGE: usize = 48 * 1024 * 1024;
 const MAX_PROMPT: usize = 256 * 1024;
 const MAX_IMAGES: usize = 4;
 /// Base64 bytes of one image.
@@ -302,6 +302,7 @@ pub async fn browser(
     }
     let since = query.chat.zip(query.since);
     ws.max_message_size(MAX_CLIENT_MESSAGE)
+        .max_frame_size(MAX_CLIENT_MESSAGE)
         .on_upgrade(move |socket| browser_socket(state, pane_id, since, socket))
 }
 
@@ -640,9 +641,15 @@ mod link_tests {
         let (in_tx, mut from_link) = mpsc::unbounded_channel();
         let (to_link, out_rx) = mpsc::unbounded_channel();
         tokio::spawn(link(url, "token".into(), pane, hello_rx, in_tx, out_rx));
-        let LinkIn::Welcome { last_seq, settings } = next(&mut from_link).await else {
+        let LinkIn::Welcome {
+            last_seq,
+            settings,
+            replay,
+        } = next(&mut from_link).await
+        else {
             panic!("no welcome")
         };
+        replay.send(Vec::new()).unwrap();
         assert_eq!(last_seq, 0);
         assert_eq!(
             settings.unwrap().permissions,
@@ -698,7 +705,10 @@ mod link_tests {
             },
             other,
         );
-        let LinkIn::Welcome { last_seq, .. } = next(&mut from_link).await else {
+        let LinkIn::Welcome {
+            last_seq, replay, ..
+        } = next(&mut from_link).await
+        else {
             panic!("no second welcome")
         };
         assert_eq!(last_seq, 2);
@@ -707,15 +717,30 @@ mod link_tests {
             usage: None,
             message: None,
         };
-        to_link.send(LinkOut::Events(vec![at(3, done)])).unwrap();
+        to_link.send(LinkOut::Events(vec![at(4, done)])).unwrap();
+        replay
+            .send(vec![at(
+                3,
+                ChatEvent::AssistantMessage {
+                    id: "reply".into(),
+                    text: "Buffered while disconnected".into(),
+                },
+            )])
+            .unwrap();
         until(&state, |mgr| {
             mgr.agent_status(pane)
                 .is_some_and(|s| s.state == AgentState::Done)
         })
         .await;
         let read = crate::chat::api::read(&state, pane, Some(1)).await.unwrap();
-        assert_eq!(read.last_seq, 3);
-        assert_eq!(read.events.len(), 2);
+        assert_eq!(read.last_seq, 4);
+        assert_eq!(
+            read.events
+                .iter()
+                .map(|event| event.seq)
+                .collect::<Vec<_>>(),
+            [2, 3, 4]
+        );
 
         // Bye ends the chat in the pane.
         let (sent, bye) = tokio::sync::oneshot::channel();
@@ -739,7 +764,10 @@ mod link_tests {
         let (in_tx, mut from_link) = mpsc::unbounded_channel();
         let (to_link, out_rx) = mpsc::unbounded_channel();
         let task = tokio::spawn(link(url, "token".into(), pane, hello_rx, in_tx, out_rx));
-        next(&mut from_link).await;
+        let LinkIn::Welcome { replay, .. } = next(&mut from_link).await else {
+            panic!("no welcome")
+        };
+        replay.send(Vec::new()).unwrap();
         to_link
             .send(LinkOut::Events(vec![at(1, ChatEvent::TurnStarted)]))
             .unwrap();

@@ -23,8 +23,6 @@ use super::transcript::{Transcript, BUDGET};
 
 /// One line from an agent; longer ones are dropped.
 const MAX_LINE: usize = 64 * 1024 * 1024;
-/// One message from the server.
-pub const MAX_COMMAND: usize = 16 * 1024 * 1024;
 /// Events per frame to the server.
 const BATCH_BYTES: usize = 4 * 1024 * 1024;
 const WELCOME_TIMEOUT: Duration = Duration::from_secs(5);
@@ -58,6 +56,7 @@ pub(super) enum LinkIn {
     Welcome {
         last_seq: u64,
         settings: Option<HostSettings>,
+        replay: oneshot::Sender<Vec<SeqEvent>>,
     },
     Command(HostCommand),
     /// The server says the pane is gone.
@@ -141,9 +140,11 @@ impl Host {
                 Ok(Some(LinkIn::Welcome {
                     last_seq,
                     settings: given,
+                    replay,
                 })) => {
                     server_seq = last_seq;
                     settings = given;
+                    let _ = replay.send(Vec::new());
                 }
                 Ok(Some(LinkIn::Gone)) => return Err("this pane is gone".into()),
                 _ => eprintln!("btmux: the server didn't answer; continuing"),
@@ -286,7 +287,9 @@ impl Host {
                     _ => stderr_open = false,
                 },
                 message = link_in.recv(), if self.link.is_some() => match message {
-                    Some(LinkIn::Welcome { last_seq, .. }) => self.resend(last_seq),
+                    Some(LinkIn::Welcome { last_seq, replay, .. }) => {
+                        let _ = replay.send(self.replay(last_seq));
+                    }
                     Some(LinkIn::Command(HostCommand::Stop)) => return Exit::Stop,
                     Some(LinkIn::Command(HostCommand::ContinueInTui)) => return Exit::Tui,
                     Some(LinkIn::Command(command)) => self.command(command),
@@ -449,16 +452,13 @@ impl Host {
     }
 
     /// Sends what the server lacks after a (re)connect.
-    fn resend(&mut self, server_seq: u64) {
+    fn replay(&mut self, server_seq: u64) -> Vec<SeqEvent> {
         if server_seq > self.transcript.last_seq() {
             // The server's copy runs ahead (this host started without it).
             self.transcript.skip_to(server_seq);
-            return;
+            return Vec::new();
         }
-        let events: Vec<_> = self.transcript.since(server_seq).cloned().collect();
-        if let (Some(link), false) = (&self.link, events.is_empty()) {
-            let _ = link.send(LinkOut::Events(events));
-        }
+        self.transcript.since(server_seq).cloned().collect()
     }
 
     async fn bye(&mut self, tui: bool) {
@@ -692,8 +692,8 @@ pub(super) async fn link(
             pane.to_string().parse().expect("uuid header"),
         );
         let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
-            .max_message_size(Some(MAX_COMMAND))
-            .max_frame_size(Some(MAX_COMMAND));
+            .max_message_size(Some(super::sockets::MAX_CLIENT_MESSAGE))
+            .max_frame_size(Some(super::sockets::MAX_CLIENT_MESSAGE));
         let socket = match tokio::time::timeout(
             Duration::from_secs(10),
             tokio_tungstenite::connect_async_with_config(request, Some(config), false),
@@ -713,8 +713,12 @@ pub(super) async fn link(
             let greeting = serde_json::to_string(&*hello.borrow()).unwrap_or_default();
             if socket.send(Message::text(greeting)).await.is_ok() {
                 backoff = Duration::from_millis(250);
+                let mut ready = false;
+                let welcome_deadline = tokio::time::sleep(WELCOME_TIMEOUT);
+                tokio::pin!(welcome_deadline);
                 loop {
                     tokio::select! {
+                        _ = &mut welcome_deadline, if !ready => break,
                         message = socket.next() => {
                             let text = match message {
                                 Some(Ok(Message::Text(text))) => text,
@@ -726,7 +730,18 @@ pub(super) async fn link(
                             };
                             let message = match message {
                                 ServerToHost::Welcome { last_seq, settings } => {
-                                    LinkIn::Welcome { last_seq, settings }
+                                    let (replay, events) = oneshot::channel();
+                                    if to_host.send(LinkIn::Welcome { last_seq, settings, replay }).is_err() {
+                                        return;
+                                    }
+                                    let Ok(Ok(events)) = tokio::time::timeout(WELCOME_TIMEOUT, events).await else {
+                                        break;
+                                    };
+                                    if send_events(&mut socket, events).await.is_err() {
+                                        break;
+                                    }
+                                    ready = true;
+                                    continue;
                                 }
                                 ServerToHost::Command { command } => LinkIn::Command(command),
                             };
@@ -736,7 +751,7 @@ pub(super) async fn link(
                         }
                         out = from_host.recv() => match out {
                             Some(LinkOut::Events(events)) => {
-                                if send_events(&mut socket, events).await.is_err() {
+                                if ready && send_events(&mut socket, events).await.is_err() {
                                     break;
                                 }
                             }
