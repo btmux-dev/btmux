@@ -94,6 +94,7 @@ export const AGENT_CLIS: { value: AgentCli; label: string }[] = [
   { value: 'claude', label: 'Claude Code' },
   { value: 'codex', label: 'Codex' },
   { value: 'agy', label: 'Antigravity CLI' },
+  { value: 'grok', label: 'Grok Build' },
 ];
 
 /** Effort levels each CLI accepts; empty means its default. */
@@ -101,6 +102,7 @@ export const EFFORTS: Record<AgentCli, string[]> = {
   claude: ['low', 'medium', 'high', 'xhigh', 'max'],
   codex: ['minimal', 'low', 'medium', 'high', 'xhigh'],
   agy: ['low', 'medium', 'high', 'xhigh', 'max'],
+  grok: ['minimal', 'low', 'medium', 'high', 'xhigh'],
 };
 
 /** A task's approval modes, as `[tasks] permissions` names them. */

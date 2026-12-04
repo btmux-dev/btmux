@@ -8,7 +8,7 @@ use super::event::AgentCli;
 
 #[derive(clap::Args, Clone, Debug)]
 pub struct ChatArgs {
-    /// claude, codex, or agy; default `[chat] default-agent`.
+    /// claude, codex, agy, or grok; default `[chat] default-agent`.
     #[arg(value_enum)]
     pub agent: Option<AgentCli>,
     /// The model, as the agent names it; default the agent's.

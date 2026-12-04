@@ -611,6 +611,8 @@ fn parse_logs(request: ExportLogsServiceRequest) -> Result<Vec<Sample>, StatusCo
                 let mut usage = AgentUsage::default();
                 let agent = if event.starts_with("codex.") {
                     "codex"
+                } else if event.starts_with("grok_code.") {
+                    "grok"
                 } else if event.starts_with("claude_code.")
                     || matches!(event, "api_request" | "tool_result")
                 {
@@ -641,9 +643,18 @@ fn parse_logs(request: ExportLogsServiceRequest) -> Result<Vec<Sample>, StatusCo
                         usage.requests = 1.0;
                         usage.duration_ms = number_attr(attrs, &["duration_ms"]);
                     }
-                    "codex.tool_result" | "claude_code.tool_result" | "tool_result" => {
-                        usage.tool_calls = 1.0
+                    "grok_code.api_request" => {
+                        usage.input_tokens = number_attr(attrs, &["input_tokens"]);
+                        usage.output_tokens = number_attr(attrs, &["output_tokens"]);
+                        usage.cached_tokens = number_attr(attrs, &["cache_read_tokens"]);
+                        usage.reasoning_tokens = number_attr(attrs, &["reasoning_tokens"]);
+                        usage.requests = 1.0;
+                        usage.duration_ms = number_attr(attrs, &["duration_ms"]);
                     }
+                    "codex.tool_result"
+                    | "claude_code.tool_result"
+                    | "grok_code.tool_result"
+                    | "tool_result" => usage.tool_calls = 1.0,
                     _ => continue,
                 }
                 let request_at = (usage.requests > 0.0 && record.time_unix_nano != 0)
@@ -999,6 +1010,41 @@ mod tests {
         assert_eq!(total.reasoning_tokens, 30.0);
         assert_eq!(total.requests, 1.0);
         assert_eq!(total.cost_usd, None);
+    }
+
+    #[test]
+    fn grok_requests_and_tools_come_from_logs() {
+        let mut store = TelemetryStore::default();
+        let pane = Uuid::new_v4();
+        let request = log(
+            NOW,
+            "grok_code.api_request",
+            vec![
+                kv("model", json!({"stringValue": "grok-4.7"})),
+                kv("input_tokens", json!({"intValue": "1000"})),
+                kv("output_tokens", json!({"intValue": "100"})),
+                kv("cache_read_tokens", json!({"intValue": "600"})),
+                kv("reasoning_tokens", json!({"intValue": "40"})),
+                kv("duration_ms", json!({"intValue": "900"})),
+            ],
+        );
+        store.ingest(pane, parse_logs(request).unwrap(), NOW);
+        store.ingest(
+            pane,
+            parse_logs(log(NOW, "grok_code.tool_result", vec![])).unwrap(),
+            NOW,
+        );
+        store.ingest(
+            pane,
+            parse_logs(log(NOW, "grok_code.user_prompt", vec![])).unwrap(),
+            NOW,
+        );
+        let snapshot = &store.snapshots(NOW)[0];
+        assert_eq!(snapshot.models[0].agent, "grok");
+        let total = &snapshot.totals;
+        assert_eq!((total.input_tokens, total.output_tokens), (1000.0, 100.0));
+        assert_eq!((total.cached_tokens, total.reasoning_tokens), (600.0, 40.0));
+        assert_eq!((total.requests, total.tool_calls), (1.0, 1.0));
     }
 
     #[test]

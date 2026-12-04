@@ -351,6 +351,16 @@ try {
   await page.getByRole('menuitem', { name: 'End the chat', exact: true }).click();
   await surface(page, agy).waitFor({ state: 'detached', timeout: 20_000 });
 
+  // Grok Build over ACP: `grok agent stdio`, with auto mode asked for when the session opens.
+  const grok = await createChat(page, { pane_id: first, agent: 'grok', prompt: 'hello grok' });
+  await shows(page, grok, 'You said: hello grok');
+  const grokSession = chatLog('grok').find((e) => e.session)?.session as Record<string, unknown>;
+  assert.deepEqual(grokSession._meta, { autoMode: true });
+  assert.deepEqual(chatLog('grok')[0].args, []);
+  await surface(page, grok).getByRole('button', { name: 'Chat actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'End the chat', exact: true }).click();
+  await surface(page, grok).waitFor({ state: 'detached', timeout: 20_000 });
+
   // New chat (prefix + A) lists the installed agents, the default first; Enter starts one beside the active pane.
   const started = (agent: string) => chatLog(agent).filter((entry) => entry.args).length;
   const picker = page.getByRole('dialog', { name: 'New chat', exact: true });
@@ -369,7 +379,7 @@ try {
     await choices.evaluateAll((buttons) =>
       buttons.map((button) => button.getAttribute('aria-label') ?? button.textContent?.trim()),
     ),
-    ['Codex', 'Claude Code', 'Antigravity CLI'],
+    ['Codex', 'Claude Code', 'Antigravity CLI', 'Grok Build'],
   );
   await picker.getByRole('button', { name: 'Codex', exact: true }).and(picker.locator(':focus')).waitFor();
   let before = started('codex');

@@ -30,7 +30,7 @@ pub fn routes() -> Router<AppState> {
 #[derive(Deserialize, Serialize, Debug, Default, schemars::JsonSchema)]
 #[cfg_attr(test, derive(utoipa::ToSchema))]
 pub struct NewChat {
-    /// claude, codex, or agy; default `[chat] default-agent`.
+    /// claude, codex, agy, or grok; default `[chat] default-agent`.
     #[serde(default)]
     pub agent: Option<AgentCli>,
     #[serde(default)]

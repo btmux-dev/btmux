@@ -497,6 +497,12 @@ Options:
           Error out when config.toml contains fields that are not recognized by this version of
           Codex
 
+      --cloud
+          Open the session on Codex Cloud
+
+      --env <ENV_ID>
+          Use this saved Cloud environment when starting a thread with --cloud
+
   -i, --image <FILE>...
           Optional image(s) to attach to the initial prompt
 
@@ -565,15 +571,157 @@ Options:
           Print version
 ```
 
+### `btmux grok`
+
+Grok Build TUI
+
+```text
+Usage: grok [OPTIONS] [PROMPT]... [COMMAND]
+
+Arguments:
+  [PROMPT]...  Initial prompt for the interactive session
+
+Options:
+      --add-dir <DIR>
+          Also work in this folder, in addition to the working directory (repeatable)
+      --agent <NAME>
+          Agent name or definition file path
+      --agents <JSON>
+          Inline subagent definitions as JSON
+      --allow <RULE>
+          Permission allow rule (compat aliases: --allowedTools, --allowed-tools)
+      --always-approve
+          Auto-approve all tool executions
+  -c, --continue
+          Continue the most recent session for the current working directory
+      --cwd <CWD>
+          Working directory
+      --debug
+          Enable debug logging
+      --debug-file <FILE>
+          Write debug logs to FILE
+      --deny <RULE>
+          Permission deny rule (compat alias: --disallowedTools)
+      --disable-web-search
+          Disable web search and web fetch tools
+      --disallowed-tools <TOOLS>
+          Built-in tools to remove (comma-separated, repeatable; the lists join)
+      --fork-session
+          When resuming, create a new session ID instead of reusing the original
+      --fullscreen
+          Open in the standard fullscreen TUI for this session
+  -h, --help
+          Print help (see more with 'grok help')
+      --include-partial-messages
+          Emit incremental text and thinking deltas alongside whole messages
+      --json-schema <SCHEMA>
+          JSON Schema for structured output
+      --leader-socket <PATH>
+          Use a custom leader socket path instead of the default `~/.grok/leader.sock`
+  -m, --model <MODEL>
+          Model ID to use
+      --max-turns <N>
+          Maximum number of agent turns
+      --memory-flush
+          Wait for memory capture before a headless run exits
+      --minimal
+          Experimental: scrollback-native rendering
+      --no-alt-screen
+          Run inline instead of using the terminal alternate screen
+      --no-memory
+          Disable cross-session memory for this process
+      --no-plan
+          Disable plan mode
+      --no-subagents
+          Disable subagent spawning
+      --oauth
+          Force browser (loopback) login when the welcome screen authenticates
+      --output-format <OUTPUT_FORMAT>
+          Output format for headless mode [default: plain] [possible values: plain, json, streaming-json, streaming-messages-json, stream-json]
+  -p, --single [<PROMPT>]
+          Single-turn prompt. Prints the response to stdout and exits
+      --permission-mode <MODE>
+          Permission mode [possible values: default, acceptEdits, auto, dontAsk, bypassPermissions, plan]
+      --prompt-file <PATH>
+          Single-turn prompt from a file
+      --prompt-json <JSON>
+          Single-turn prompt as JSON content blocks
+  -r, --resume [<SESSION_ID_OR_TITLE>]
+          Resume a session by ID or title, or the most recent if omitted
+      --reasoning-effort <EFFORT>
+          Reasoning effort for reasoning models [aliases: --effort]
+      --restore-code
+          Restore the original session's repository snapshot when resuming
+      --rules <RULES>
+          Extra rules to append to the system prompt
+  -s, --session-id <SESSION_ID>
+          Use a specific session UUID for a new conversation
+      --sandbox <PROFILE>
+          Sandbox profile for filesystem and network access, or `enabled` / `disabled` [env: GROK_SANDBOX=]
+      --system-prompt <PROMPT_OR_PATH>
+          Override the agent's system prompt with a file's text, or with the value itself
+      --system-prompt-file <PATH>
+          Override the agent's system prompt with the text of a file
+      --system-prompt-override <PROMPT>
+          Override the agent's system prompt
+      --tools <TOOLS>
+          Built-in tools to allow (comma-separated, repeatable; the lists join)
+  -v, --version
+          Print version
+      --verbatim
+          Send the prompt exactly as given
+  -w, --worktree [<WORKTREE>]
+          Start the session in a new git worktree, optionally named
+      --worktree-ref <WORKTREE_REF>
+          Branch, tag, or commit to base the worktree on (with `--worktree`) [aliases: --ref]
+
+Commands:
+  about          Display version, system, and account information
+  agent          Run Grok without the interactive UI
+  agent-host     Run or inspect the agent-host daemon [aliases: ah]
+  automations    Validate and deploy declarative automation YAML files
+  bedrock        Run models on your own AWS account through Amazon Bedrock
+  clone          Lazy-clone a git repository via grove (NFS on macOS, FUSE on Linux)
+  cloud          Manage cloud agents (list, get, send, transcript)
+  completions    Generate shell completion scripts (bash, zsh, fish, powershell, ...)
+  dashboard      Open the Agent Dashboard view at startup
+  doctor         Check terminal, clipboard, color, and input support without starting Grok
+  du             Show what the grok home (~/.grok) uses on disk [aliases: disk-usage]
+  env            Manage cloud-agent environments (list, get, deploy, delete)
+  export         Export a session transcript as Markdown
+  generate-rule  Generate a new Cursor rule with interactive prompts [aliases: rule]
+  help           Print this message or the help of the given subcommand(s)
+  inspect        Show the configuration Grok discovers for this directory
+  leader         Manage running leader processes
+  login          Sign in to Grok
+  logout         Sign out and clear cached credentials
+  mcp            Manage MCP server configurations
+  memory         Manage cross-session memory
+  models         List available models and exit
+  persist        List, attach to or stop a session that survives terminal disconnects
+  plugin         Manage plugins and marketplace sources
+  sessions       List, search, or restore sessions
+  setup          Fetch and install managed configuration
+  team           List the teams of the account this CLI signs in to
+  trace          Export or upload session trace data
+  update         Check for updates or install a specific version
+  usage          Print your plan's usage limit, or a session's persisted token and cost usage
+  version        Print version information [aliases: v]
+  whoami         Show the account this CLI signs in to
+  worker         Run this machine as a Cursor private worker
+  worktree       Manage git worktrees
+  wrap           Run any command with local clipboard support
+```
+
 ### `btmux chat`
 
-Run Claude Code, Codex, or Antigravity CLI headless as a chat, shown in the browser over this pane (or, with --split or --window, a new one). Its transcript shows in the pane too, where a number answers a request
+Run Claude Code, Codex, Antigravity CLI, or Grok Build headless as a chat, shown in the browser over this pane (or, with --split or --window, a new one). Its transcript shows in the pane too, where a number answers a request
 
 ```text
 Usage: btmux chat [OPTIONS] [AGENT] [-- <PROMPT>...]
 
 Arguments:
-  [AGENT]      claude, codex, or agy; default `[chat] default-agent` [possible values: claude, codex, agy]
+  [AGENT]      claude, codex, agy, or grok; default `[chat] default-agent` [possible values: claude, codex, agy, grok]
   [PROMPT]...  The first message
 
 Options:
@@ -586,13 +734,13 @@ Options:
 
 ### `btmux skill`
 
-Set up coding agents (Claude Code, Codex, Antigravity CLI) to use btmux: a skill that teaches them its CLI, and a hook that tells them which pane they run in. Both take their text from the installed btmux when they run
+Set up coding agents (Claude Code, Codex, Antigravity CLI, Grok Build) to use btmux: a skill that teaches them its CLI, and a hook that tells them which pane they run in. Both take their text from the installed btmux when they run
 
 ```text
 Usage: btmux skill <COMMAND>
 
 Commands:
-  setup   Set up the agents found here (Claude Code, Codex, Gemini CLI, Antigravity CLI), or those given with --agent: hooks that report their state to btmux, and for all but Gemini CLI the btmux skill and a hook telling them their pane. With no agent found, the skill alone goes into ~/.agents/skills, which most agents read. Safe to run again; it updates what an older btmux installed
+  setup   Set up the agents found here (Claude Code, Codex, Gemini CLI, Antigravity CLI, Grok Build), or those given with --agent: hooks that report their state to btmux, for all but Gemini CLI the btmux skill, and for all but Gemini CLI and Grok Build a hook telling them their pane. With no agent found, the skill alone goes into ~/.agents/skills, which most agents read. Safe to run again; it updates what an older btmux installed
   status  Report what is installed for each agent
   remove  Remove what setup installed, leaving a skill btmux didn't install and every other hook alone
   show    Print the guide the skill gives agents
@@ -601,13 +749,13 @@ Commands:
 
 #### `btmux skill setup`
 
-Set up the agents found here (Claude Code, Codex, Gemini CLI, Antigravity CLI), or those given with --agent: hooks that report their state to btmux, and for all but Gemini CLI the btmux skill and a hook telling them their pane. With no agent found, the skill alone goes into ~/.agents/skills, which most agents read. Safe to run again; it updates what an older btmux installed
+Set up the agents found here (Claude Code, Codex, Gemini CLI, Antigravity CLI, Grok Build), or those given with --agent: hooks that report their state to btmux, for all but Gemini CLI the btmux skill, and for all but Gemini CLI and Grok Build a hook telling them their pane. With no agent found, the skill alone goes into ~/.agents/skills, which most agents read. Safe to run again; it updates what an older btmux installed
 
 ```text
 Usage: btmux skill setup [OPTIONS]
 
 Options:
-      --agent <AGENT>  Only this agent. Repeatable [possible values: claude, codex, gemini, agy]
+      --agent <AGENT>  Only this agent. Repeatable [possible values: claude, codex, gemini, agy, grok]
       --dry-run        Report what would change without changing anything
       --force          Replace a skill named btmux that btmux didn't install (moved to the trash)
       --json           Print the result as JSON
@@ -632,7 +780,7 @@ Remove what setup installed, leaving a skill btmux didn't install and every othe
 Usage: btmux skill remove [OPTIONS]
 
 Options:
-      --agent <AGENT>  Only this agent. Repeatable [possible values: claude, codex, gemini, agy]
+      --agent <AGENT>  Only this agent. Repeatable [possible values: claude, codex, gemini, agy, grok]
       --dry-run        Report what would change without changing anything
       --json           Print the result as JSON
 ```
@@ -740,13 +888,13 @@ Options:
           Take the agents, stages, questions, and merging from a saved task profile (see `btmux task profile`)
 
       --plan <AGENT>
-          Plan first: AGENT[,model=MODEL][,effort=EFFORT], where AGENT is claude, codex, or agy
+          Plan first: AGENT[,model=MODEL][,effort=EFFORT], where AGENT is claude, codex, agy, or grok
 
       --plan-review <AGENT>
           A review of the plan: AGENT[,model=MODEL][,effort=EFFORT][,reviser=REVISER], where REVISER is reviewer (default) or planner
 
       --implementer <AGENT>
-          AGENT[,model=MODEL][,effort=EFFORT], where AGENT is claude, codex, or agy; or `planner`, for the planner to implement its plan
+          AGENT[,model=MODEL][,effort=EFFORT], where AGENT is claude, codex, agy, or grok; or `planner`, for the planner to implement its plan
 
           [default: claude]
 
@@ -834,13 +982,13 @@ Options:
           Take the agents, stages, questions, and merging from a saved task profile (see `btmux task profile`)
 
       --plan <AGENT>
-          Plan first: AGENT[,model=MODEL][,effort=EFFORT], where AGENT is claude, codex, or agy
+          Plan first: AGENT[,model=MODEL][,effort=EFFORT], where AGENT is claude, codex, agy, or grok
 
       --plan-review <AGENT>
           A review of the plan: AGENT[,model=MODEL][,effort=EFFORT][,reviser=REVISER], where REVISER is reviewer (default) or planner
 
       --implementer <AGENT>
-          AGENT[,model=MODEL][,effort=EFFORT], where AGENT is claude, codex, or agy; or `planner`, for the planner to implement its plan
+          AGENT[,model=MODEL][,effort=EFFORT], where AGENT is claude, codex, agy, or grok; or `planner`, for the planner to implement its plan
 
           [default: claude]
 
@@ -969,13 +1117,13 @@ Options:
           The branch its tasks start from and merge into
 
       --plan <AGENT>
-          Plan first: AGENT[,model=MODEL][,effort=EFFORT], where AGENT is claude, codex, or agy
+          Plan first: AGENT[,model=MODEL][,effort=EFFORT], where AGENT is claude, codex, agy, or grok
 
       --plan-review <AGENT>
           A review of the plan: AGENT[,model=MODEL][,effort=EFFORT][,reviser=REVISER], where REVISER is reviewer (default) or planner
 
       --implementer <AGENT>
-          AGENT[,model=MODEL][,effort=EFFORT], where AGENT is claude, codex, or agy; or `planner`, for the planner to implement its plan
+          AGENT[,model=MODEL][,effort=EFFORT], where AGENT is claude, codex, agy, or grok; or `planner`, for the planner to implement its plan
 
           [default: claude]
 
@@ -1924,6 +2072,14 @@ Print an Antigravity CLI hooks.json for btmux pane notifications
 
 ```text
 Usage: btmux generate-antigravity-hooks
+```
+
+### `btmux generate-grok-hooks`
+
+Print a Grok Build hooks file (~/.grok/hooks/btmux.json) for btmux pane notifications
+
+```text
+Usage: btmux generate-grok-hooks
 ```
 
 ### `btmux install-fish-integration`

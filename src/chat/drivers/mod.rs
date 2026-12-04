@@ -84,6 +84,7 @@ pub fn driver(agent: AgentCli, options: Options) -> Box<dyn Driver> {
         AgentCli::Claude => Box::new(claude::Claude::new(options)),
         AgentCli::Codex => Box::new(codex::Codex::new(options)),
         AgentCli::Agy => Box::new(acp::Acp::new(acp::Flavor::Agy, options)),
+        AgentCli::Grok => Box::new(acp::Acp::new(acp::Flavor::Grok, options)),
     }
 }
 
@@ -94,6 +95,8 @@ pub fn permissions_of(agent: AgentCli, mode: &str) -> Option<Permissions> {
         AgentCli::Codex => codex::permissions_of(mode),
         // agy shows `default` for Bypass too, which is a flag.
         AgentCli::Agy => None,
+        // Grok's approval modes are flags, not session modes.
+        AgentCli::Grok => None,
     }
 }
 
@@ -103,6 +106,7 @@ pub fn tui_resume_args(agent: AgentCli, session: &str) -> Vec<String> {
         AgentCli::Claude => vec!["--resume".into(), session.into()],
         AgentCli::Codex => vec!["resume".into(), session.into()],
         AgentCli::Agy => vec!["--conversation".into(), session.into()],
+        AgentCli::Grok => vec!["--resume".into(), session.into()],
     }
 }
 
@@ -112,6 +116,7 @@ pub fn min_version(agent: AgentCli) -> [u64; 3] {
         AgentCli::Claude => [2, 1, 336],
         AgentCli::Codex => [0, 173, 0],
         AgentCli::Agy => [1, 5, 24],
+        AgentCli::Grok => [2, 0, 9],
     }
 }
 

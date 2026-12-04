@@ -56,6 +56,7 @@ pub enum AgentCli {
     Claude,
     Codex,
     Agy,
+    Grok,
 }
 
 impl AgentCli {
@@ -64,6 +65,7 @@ impl AgentCli {
             Self::Claude => "claude",
             Self::Codex => "codex",
             Self::Agy => "agy",
+            Self::Grok => "grok",
         }
     }
 }

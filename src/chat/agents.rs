@@ -7,7 +7,12 @@ use crate::agent_limits::{find_in, programs_paths, AskShell};
 use crate::tasks::AgentCli;
 use crate::AppState;
 
-pub(crate) const ALL: [AgentCli; 3] = [AgentCli::Claude, AgentCli::Codex, AgentCli::Agy];
+pub(crate) const ALL: [AgentCli; 4] = [
+    AgentCli::Claude,
+    AgentCli::Codex,
+    AgentCli::Agy,
+    AgentCli::Grok,
+];
 
 /// The pane shell's `PATH`, once asked at startup.
 static SHELL_PATH: std::sync::RwLock<Option<OsString>> = std::sync::RwLock::new(None);

@@ -1,6 +1,7 @@
-//! The Agent Client Protocol (v1) over stdio, as `agy acp` speaks it. This
-//! client advertises no capabilities, so agents keep files and terminals to
-//! themselves; `Flavor` holds what is particular to an agent.
+//! The Agent Client Protocol (v1) over stdio, as `agy acp` and `grok agent
+//! stdio` speak it. This client advertises no capabilities, so agents keep
+//! files and terminals to themselves; `Flavor` holds what is particular to an
+//! agent.
 
 use std::collections::{HashMap, VecDeque};
 
@@ -14,19 +15,32 @@ use crate::chat::event::{
 
 const MAX_OUTPUT: usize = crate::chat::transcript::MAX_OUTPUT;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum Flavor {
     Agy,
+    Grok,
 }
 
 impl Flavor {
-    fn args(self, permissions: Permissions) -> Vec<String> {
+    fn args(self, options: &Options) -> Vec<String> {
         match self {
             Self::Agy => {
                 let mut args = vec!["acp".to_string()];
-                if permissions == Permissions::Bypass {
+                if options.permissions == Permissions::Bypass {
                     args.push("--dangerously-skip-permissions".into());
                 }
+                args.extend(options.extra_args.iter().cloned());
+                args
+            }
+            // `stdio` takes no options of its own; `agent` takes them all.
+            // The approval mode goes in `session_meta`.
+            Self::Grok => {
+                let mut args = vec!["agent".to_string()];
+                if let Some(effort) = &options.effort {
+                    args.extend(["--reasoning-effort".into(), effort.clone()]);
+                }
+                args.extend(options.extra_args.iter().cloned());
+                args.push("stdio".into());
                 args
             }
         }
@@ -40,7 +54,25 @@ impl Flavor {
             (Self::Agy, Permissions::AcceptEdits) => &["accept-edits"],
             (Self::Agy, Permissions::Auto) => &["auto", "accept-edits"],
             (Self::Agy, Permissions::Bypass) => &[],
+            // Grok's modes are Agent, Plan, and Ask (questions only); its
+            // approval mode is set apart, in `session_meta`.
+            (Self::Grok, _) => &["default"],
         }
+    }
+
+    /// `_meta` for opening a session. Grok has no accept-edits mode, so it
+    /// asks then.
+    fn session_meta(self, permissions: Permissions) -> Option<Value> {
+        match (self, permissions) {
+            (Self::Grok, Permissions::Auto) => Some(json!({ "autoMode": true })),
+            (Self::Grok, Permissions::Bypass) => Some(json!({ "yoloMode": true })),
+            _ => None,
+        }
+    }
+
+    /// Effort is a session config option, not a flag.
+    fn effort_option(self) -> bool {
+        self == Self::Agy
     }
 }
 
@@ -213,7 +245,12 @@ impl Acp {
                 self.info.model = Some(model);
             }
         }
-        if let Some(effort) = self.options.effort.clone() {
+        if let Some(effort) = self
+            .options
+            .effort
+            .clone()
+            .filter(|_| self.flavor.effort_option())
+        {
             self.request(
                 "session/set_config_option",
                 json!({ "sessionId": session, "configId": "thought_level", "value": effort }),
@@ -255,25 +292,22 @@ impl Acp {
                     return;
                 }
                 self.phase = Phase::Opening;
-                let cwd = self.options.cwd.clone();
+                let mut params = json!({ "cwd": self.options.cwd, "mcpServers": [] });
+                if let Some(meta) = self.flavor.session_meta(self.options.permissions) {
+                    params["_meta"] = meta;
+                }
                 match self.options.resume.clone() {
                     Some(session) if self.can_resume => {
-                        self.request(
-                            "session/resume",
-                            json!({ "sessionId": session, "cwd": cwd, "mcpServers": [] }),
-                            out,
-                        );
+                        params["sessionId"] = session.into();
+                        self.request("session/resume", params, out);
                     }
                     Some(session) if self.can_load => {
                         self.loading = true;
-                        self.request(
-                            "session/load",
-                            json!({ "sessionId": session, "cwd": cwd, "mcpServers": [] }),
-                            out,
-                        );
+                        params["sessionId"] = session.into();
+                        self.request("session/load", params, out);
                     }
                     _ => {
-                        self.request("session/new", json!({ "cwd": cwd, "mcpServers": [] }), out);
+                        self.request("session/new", params, out);
                     }
                 }
             }
@@ -555,9 +589,7 @@ fn locations(update: &Value) -> Vec<Location> {
 
 impl Driver for Acp {
     fn args(&self) -> Vec<String> {
-        let mut args = self.flavor.args(self.options.permissions);
-        args.extend(self.options.extra_args.iter().cloned());
-        args
+        self.flavor.args(&self.options)
     }
 
     fn start(&mut self, out: &mut Out) {
@@ -914,6 +946,68 @@ mod tests {
             .map(|w| w["params"]["modeId"].as_str().unwrap().to_string())
             .collect();
         (acp, set)
+    }
+
+    #[test]
+    fn grok_sets_approval_in_session_meta_and_effort_as_a_flag() {
+        let options = |permissions, resume: Option<&str>| Options {
+            permissions,
+            effort: Some("high".into()),
+            resume: resume.map(Into::into),
+            extra_args: vec!["--no-memory".into()],
+            ..Options::default()
+        };
+        let opened = |permissions, resume, capabilities: Value| {
+            let mut acp = Acp::new(Flavor::Grok, options(permissions, resume));
+            let mut out = Out::default();
+            acp.start(&mut out);
+            acp.receive(
+                json!({"jsonrpc": "2.0", "id": 1, "result": {"agentCapabilities": capabilities}}),
+                &mut out,
+            );
+            (acp, out.writes.pop().unwrap())
+        };
+        let (acp, open) = opened(Permissions::Auto, None, json!({}));
+        assert_eq!(
+            acp.args(),
+            [
+                "agent",
+                "--reasoning-effort",
+                "high",
+                "--no-memory",
+                "stdio"
+            ]
+        );
+        assert_eq!(open["method"], "session/new");
+        assert_eq!(open["params"]["_meta"], json!({ "autoMode": true }));
+        let resume = json!({"sessionCapabilities": {"resume": {}}});
+        let (_, open) = opened(Permissions::Bypass, Some("s"), resume);
+        assert_eq!(open["method"], "session/resume");
+        assert_eq!(open["params"]["sessionId"], "s");
+        assert_eq!(open["params"]["_meta"], json!({ "yoloMode": true }));
+        let (_, open) = opened(Permissions::AcceptEdits, None, json!({}));
+        assert!(open["params"].get("_meta").is_none());
+        // Effort isn't a session option, and Ask is no approval mode.
+        let mut acp = Acp::new(Flavor::Grok, options(Permissions::Ask, None));
+        let mut out = Out::default();
+        acp.start(&mut out);
+        acp.receive(
+            json!({"jsonrpc": "2.0", "id": 1, "result": {"agentCapabilities": {}}}),
+            &mut out,
+        );
+        acp.receive(
+            json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "s", "modes": {
+                "currentModeId": "plan",
+                "availableModes": [{"id": "default"}, {"id": "plan"}, {"id": "ask"}]}}}),
+            &mut out,
+        );
+        let methods: Vec<_> = out.writes.iter().map(|w| w["method"].clone()).collect();
+        assert!(!methods.contains(&json!("session/set_config_option")));
+        let mode = out
+            .writes
+            .iter()
+            .find(|w| w["method"] == "session/set_mode");
+        assert_eq!(mode.unwrap()["params"]["modeId"], "default");
     }
 
     #[test]

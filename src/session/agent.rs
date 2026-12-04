@@ -152,6 +152,48 @@ pub fn detect_pane_agents(
         .collect()
 }
 
+/// `grok` subcommands, from `grok --help`.
+const GROK_COMMANDS: &[&str] = &[
+    "about",
+    "agent",
+    "agent-host",
+    "ah",
+    "automations",
+    "bedrock",
+    "clone",
+    "cloud",
+    "completions",
+    "doctor",
+    "du",
+    "disk-usage",
+    "env",
+    "export",
+    "generate-rule",
+    "rule",
+    "help",
+    "inspect",
+    "leader",
+    "login",
+    "logout",
+    "mcp",
+    "memory",
+    "models",
+    "persist",
+    "plugin",
+    "sessions",
+    "setup",
+    "team",
+    "trace",
+    "update",
+    "usage",
+    "version",
+    "v",
+    "whoami",
+    "worker",
+    "worktree",
+    "wrap",
+];
+
 pub fn agent_name(process: &PaneProcess) -> Option<&'static str> {
     let executable = process
         .command
@@ -223,6 +265,23 @@ pub fn agent_name(process: &PaneProcess) -> Option<&'static str> {
                 .any(|arg| matches!(arg.as_str(), "--prompt" | "-p")) =>
         {
             Some("gemini")
+        }
+        // Grok Build's TUI; its subcommands and headless runs aren't agents
+        // in the pane (chats run `grok agent stdio`).
+        "grok"
+            if !args
+                .first()
+                .is_some_and(|arg| GROK_COMMANDS.contains(&arg.as_str()))
+                && !args.iter().any(|arg| {
+                    matches!(
+                        arg.as_str(),
+                        "-p" | "--single" | "--prompt-file" | "--prompt-json"
+                    ) || arg.starts_with("--single=")
+                        || arg.starts_with("--prompt-file=")
+                        || arg.starts_with("--prompt-json=")
+                }) =>
+        {
+            Some("grok")
         }
         _ => None,
     }
@@ -1318,6 +1377,29 @@ mod tests {
         assert_eq!(agent_name(&processes[3]), None);
         let detected = detect_pane_agents(&processes, &[(pane, 10, Some(12))]);
         assert_eq!(detected[0].1.pid, 12);
+    }
+
+    #[test]
+    fn grok_tui_is_an_agent_but_not_its_commands() {
+        let grok = |command: &[&str]| {
+            agent_name(&PaneProcess {
+                pid: 2,
+                parent: Some(1),
+                start_time: 2,
+                name: "grok".into(),
+                command: command.iter().map(|s| s.to_string()).collect(),
+                process_group: None,
+            })
+        };
+        assert_eq!(grok(&["grok"]), Some("grok"));
+        assert_eq!(
+            grok(&["/u/.local/bin/grok", "-m", "x", "--", "fix it"]),
+            Some("grok")
+        );
+        assert_eq!(grok(&["grok", "agent", "stdio"]), None);
+        assert_eq!(grok(&["grok", "usage", "--json"]), None);
+        assert_eq!(grok(&["grok", "-p", "hi"]), None);
+        assert_eq!(grok(&["grok", "--single=hi"]), None);
     }
 
     fn screen(text: &str, title: &str, revision: u64) -> ScreenSnapshot {

@@ -375,8 +375,14 @@ pub enum SubCommand {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
         args: Vec<std::ffi::OsString>,
     },
-    /// Run Claude Code, Codex, or Antigravity CLI headless as a chat, shown in
-    /// the browser over this pane (or, with --split or --window, a new one).
+    /// Run Grok Build with telemetry collection in this pane. All arguments go to Grok.
+    #[command(disable_help_flag = true)]
+    Grok {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
+        args: Vec<std::ffi::OsString>,
+    },
+    /// Run Claude Code, Codex, Antigravity CLI, or Grok Build headless as a
+    /// chat, shown in the browser over this pane (or, with --split or --window, a new one).
     /// Its transcript shows in the pane too, where a number answers a request.
     Chat(crate::chat::cli::ChatArgs),
     /// Run an agent headless in this pane as a chat (`btmux chat` runs this).
@@ -452,7 +458,7 @@ pub enum SubCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Set up coding agents (Claude Code, Codex, Antigravity CLI) to use btmux: a skill that
+    /// Set up coding agents (Claude Code, Codex, Antigravity CLI, Grok Build) to use btmux: a skill that
     /// teaches them its CLI, and a hook that tells them which pane they run
     /// in. Both take their text from the installed btmux when they run.
     Skill {
@@ -517,6 +523,8 @@ pub enum SubCommand {
     GenerateGeminiCliHooks,
     /// Print an Antigravity CLI hooks.json for btmux pane notifications.
     GenerateAntigravityHooks,
+    /// Print a Grok Build hooks file (~/.grok/hooks/btmux.json) for btmux pane notifications.
+    GenerateGrokHooks,
     /// Print a fish theme that follows the btmux color scheme.
     GenerateFishTheme,
     /// Install the btmux fish theme and a conf.d snippet for btmux panes, which
@@ -914,6 +922,9 @@ pub struct TasksConfig {
     /// Arguments every task's Antigravity CLI gets.
     #[serde(deserialize_with = "agy_task_args")]
     pub agy_args: Vec<String>,
+    /// Arguments every task's Grok Build gets.
+    #[serde(deserialize_with = "grok_task_args")]
+    pub grok_args: Vec<String>,
     /// Trust a task's worktree for Antigravity CLI when it trusts the
     /// repository, as Claude Code and Codex do themselves.
     pub trust_worktrees: bool,
@@ -935,6 +946,7 @@ impl Default for TasksConfig {
             claude_args: Vec::new(),
             codex_args: Vec::new(),
             agy_args: Vec::new(),
+            grok_args: Vec::new(),
             trust_worktrees: true,
             fix_checks: 3,
             interface: crate::tasks::Interface::Tui,
@@ -958,6 +970,8 @@ pub struct ChatConfig {
     pub codex_args: Vec<String>,
     /// Arguments a chat's `agy acp` gets.
     pub agy_args: Vec<String>,
+    /// Arguments a chat's `grok agent stdio` gets.
+    pub grok_args: Vec<String>,
 }
 
 impl ChatConfig {
@@ -966,6 +980,7 @@ impl ChatConfig {
             crate::tasks::AgentCli::Claude => &self.claude_args,
             crate::tasks::AgentCli::Codex => &self.codex_args,
             crate::tasks::AgentCli::Agy => &self.agy_args,
+            crate::tasks::AgentCli::Grok => &self.grok_args,
         }
     }
 }
@@ -997,6 +1012,10 @@ fn codex_task_args<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Vec<String
 
 fn agy_task_args<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Vec<String>, D::Error> {
     task_args(de, crate::tasks::AgentCli::Agy)
+}
+
+fn grok_task_args<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Vec<String>, D::Error> {
+    task_args(de, crate::tasks::AgentCli::Grok)
 }
 
 fn codex_chat_args<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Vec<String>, D::Error> {
@@ -2522,18 +2541,20 @@ pub fn generate_config_toml() -> String {
 # claude-args = []
 # codex-args = []
 # agy-args = []
+# grok-args = []
 # trust-worktrees = true   # agy: trust a worktree of a repository it trusts, for the session
 # fix-checks = 3   # times the implementer may fix failed checks before asking you; 0 is off
 # interface = "tui"   # "tui" runs agents in terminals, "chat" as chats over their panes
 
-# Chats: Claude Code, Codex, or Antigravity CLI run headless in a pane and shown
+# Chats: Claude Code, Codex, Antigravity CLI, or Grok Build run headless in a pane and shown
 # as a chat over it (`btmux chat`, the chat button, or the new-chat key binding).
 # [chat]
-# default-agent = "claude"   # "claude", "codex", or "agy"; first in New chat menus
+# default-agent = "claude"   # "claude", "codex", "agy", or "grok"; first in New chat menus
 # permissions = "auto"   # "ask", "accept-edits" (edits without asking), "auto" (the agent decides), or "bypass" (never asks)
 # claude-args = []
 # codex-args = []   # only "-c", "KEY=VALUE" and "--enable", "FEATURE" pairs
 # agy-args = []
+# grok-args = []   # for `grok agent`, before `stdio`
 
 # Language servers for the native editor. Built in: rust-analyzer,
 # typescript-language-server, ty and ruff, gopls, clangd, roslyn (C#,

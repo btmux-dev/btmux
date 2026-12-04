@@ -22,12 +22,19 @@ pub fn antigravity() -> &'static str {
     include_str!("../extras/antigravity/hooks.json")
 }
 
+/// Claude Code's commands, so Grok Build, which also runs Claude Code's
+/// hooks, runs each once.
+pub fn grok() -> &'static str {
+    include_str!("../extras/grok/hooks.json")
+}
+
 #[derive(Clone, Copy)]
 pub enum Target {
     ClaudeCode,
     Codex,
     GeminiCli,
     Antigravity,
+    Grok,
 }
 
 impl Target {
@@ -37,6 +44,7 @@ impl Target {
             Self::Codex => codex(),
             Self::GeminiCli => gemini_cli(),
             Self::Antigravity => antigravity(),
+            Self::Grok => grok(),
         }
     }
 
@@ -52,6 +60,8 @@ impl Target {
             Self::Codex => codex_dir(&home).join("hooks.json"),
             Self::GeminiCli => home.join(".gemini").join("settings.json"),
             Self::Antigravity => antigravity_dir(&home).join("hooks.json"),
+            // Grok reads every file there; this one is btmux's.
+            Self::Grok => grok_dir(&home).join("hooks").join("btmux.json"),
         })
     }
 }
@@ -70,6 +80,12 @@ pub fn codex_dir(home: &Path) -> PathBuf {
         .filter(|path| !path.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".codex"))
+}
+
+/// Grok Build's directory. Its hooks are read from here even when
+/// `GROK_HOME` moves the rest.
+pub fn grok_dir(home: &Path) -> PathBuf {
+    home.join(".grok")
 }
 
 /// Antigravity's global customizations: hooks, skills, and rules.
@@ -450,7 +466,7 @@ mod tests {
 
     #[test]
     fn generated_hook_snippets_are_valid_json() {
-        for snippet in [claude_code(), codex(), gemini_cli()] {
+        for snippet in [claude_code(), codex(), gemini_cli(), grok()] {
             let parsed: serde_json::Value = serde_json::from_str(snippet).unwrap();
             let hooks = parsed["hooks"].as_object().unwrap();
             for event in ["SessionStart", "SessionEnd"] {
@@ -484,6 +500,14 @@ mod tests {
         for event in ["PostToolUse", "PostToolUseFailure", "PermissionDenied"] {
             assert!(claude["hooks"].get(event).is_some());
         }
+        // Grok runs a command once however many files name it.
+        let grok: serde_json::Value = serde_json::from_str(grok()).unwrap();
+        for (event, groups) in grok["hooks"].as_object().unwrap() {
+            if let Some(same) = claude["hooks"].get(event) {
+                assert_eq!(groups, same, "{event}");
+            }
+        }
+        assert!(grok["hooks"].get("StopCancelled").is_some());
         let own = serde_json::json!({ "command": "curl \"${BTMUX_API_URL}/api/panes/${BTMUX_PANE_ID}/notify\"" });
         assert!(!is_btmux_hook(&own));
     }

@@ -1,5 +1,5 @@
 // A fake headless agent for chat browser tests: `claude -p --input-format
-// stream-json`, `codex app-server`, and `agy acp`. Each prompt runs a script
+// stream-json`, `codex app-server`, `agy acp`, and `grok agent stdio`. Each prompt runs a script
 // picked by its words (see `script`); a task step's prompt runs the fake
 // agent's own turn (`claude` with FAKE_TURN_ONLY) and replies with its output.
 // "crash" exits, as an agent that died.
@@ -8,7 +8,7 @@ import { appendFileSync, mkdirSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { join } from 'node:path';
 
-type Agent = 'claude' | 'codex' | 'agy';
+type Agent = 'claude' | 'codex' | 'agy' | 'grok';
 const agent = process.argv[2] as Agent;
 const args = process.argv.slice(3);
 const dir = process.env.BTMUX_FAKE_AGENTS;
@@ -453,18 +453,44 @@ async function codex() {
   }
 }
 
-// ---- Antigravity CLI: ACP ----
-async function agy() {
-  let session = `fake-agy-${process.pid}`;
-  let model = 'fake-gemini';
+// ---- Antigravity CLI and Grok Build: ACP ----
+const ACP = {
+  agy: {
+    models: [
+      { modelId: 'fake-gemini', name: 'Fake Gemini' },
+      { modelId: 'fake-gemini-flash', name: 'Fake Gemini Flash' },
+    ],
+    modes: [
+      { id: 'default', name: 'Default' },
+      { id: 'accept-edits', name: 'Accept edits' },
+      { id: 'auto', name: 'Auto' },
+    ],
+  },
+  grok: {
+    models: [
+      { modelId: 'fake-grok', name: 'Fake Grok' },
+      { modelId: 'fake-grok-fast', name: 'Fake Grok Fast' },
+    ],
+    modes: [
+      { id: 'default', name: 'Agent' },
+      { id: 'plan', name: 'Plan' },
+      { id: 'ask', name: 'Ask' },
+    ],
+  },
+};
+
+async function acp(flavor: 'agy' | 'grok') {
+  const { models, modes } = ACP[flavor];
+  let session = `fake-${flavor}-${process.pid}`;
+  let model = models[0].modelId;
   let serverId = 0;
   let cancelled = false;
   const update = (body: Record<string, unknown>) =>
     send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: session, update: body } });
   const opened = () => ({
     sessionId: session,
-    models: { currentModelId: model, availableModels: [{ modelId: 'fake-gemini', name: 'Fake Gemini' }, { modelId: 'fake-gemini-flash', name: 'Fake Gemini Flash' }] },
-    modes: { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }, { id: 'accept-edits', name: 'Accept edits' }, { id: 'auto', name: 'Auto' }] },
+    models: { currentModelId: model, availableModels: models },
+    modes: { currentModeId: 'default', availableModes: modes },
   });
   async function run(promptId: unknown, text: string) {
     interrupted = false;
@@ -556,7 +582,7 @@ async function agy() {
         reply(opened());
         break;
       case 'session/set_model':
-        if (!['fake-gemini', 'fake-gemini-flash'].includes(params.modelId)) {
+        if (!models.some((m) => m.modelId === params.modelId)) {
           send({ jsonrpc: '2.0', id: message.id, error: { code: -32602, message: 'Unknown model ID' } });
         } else {
           model = params.modelId;
@@ -585,5 +611,5 @@ async function agy() {
 }
 
 process.on('SIGTERM', () => process.exit(0));
-const run: Record<Agent, () => Promise<void>> = { claude, codex, agy };
+const run: Record<Agent, () => Promise<void>> = { claude, codex, agy: () => acp('agy'), grok: () => acp('grok') };
 await run[agent]();

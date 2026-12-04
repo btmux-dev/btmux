@@ -506,8 +506,11 @@ pub(crate) async fn api_create_window(
 #[cfg_attr(test, derive(utoipa::ToSchema))]
 pub(crate) struct PaneNotifyRequest {
     /// Agent harness hook event name (e.g. "Stop", "AfterAgent").
-    #[serde(alias = "hookEventName")]
     hook_event_name: Option<String>,
+    /// Antigravity's event name. Grok Build sends both, this one in snake
+    /// case, so `hook_event_name` wins.
+    #[serde(rename = "hookEventName")]
+    hook_event_name_camel: Option<String>,
     /// Harness identity; shared by every event in one agent session.
     #[serde(alias = "conversationId")]
     session_id: Option<String>,
@@ -572,6 +575,7 @@ impl PaneNotifyRequest {
     fn reported_event(&self) -> &str {
         self.hook_event_name
             .as_deref()
+            .or(self.hook_event_name_camel.as_deref())
             .or(self.event.as_deref())
             .unwrap_or("unknown")
     }
@@ -586,6 +590,8 @@ impl PaneNotifyRequest {
             .map(str::to_ascii_uppercase);
         match (event, reason.as_deref()) {
             ("Stop", Some("USER_CANCELED" | "USER_CANCELLED")) => "Interrupt".into(),
+            // Grok Build's interrupted turn.
+            ("StopCancelled", _) => "Interrupt".into(),
             // Step, invocation, and token limits end the turn unfinished.
             ("Stop", Some(reason)) if reason == "ERROR" || reason.starts_with("MAX_") => {
                 "StopFailure".into()
@@ -705,7 +711,8 @@ impl PaneNotifyRequest {
                         event != "SessionStart"
                             || !matches!(
                                 source.as_str(),
-                                "startup" | "resume" | "clear" | "compact"
+                                // Grok Build's are `new` and `load`.
+                                "startup" | "resume" | "clear" | "compact" | "new" | "load"
                             )
                     })
                     .or_else(|| Some("hook".to_string())),
@@ -804,7 +811,7 @@ fn truncate_msg(s: &str, max: usize) -> String {
     tag = "Notifications",
     operation_id = "notify-pane",
     summary = "Report an agent event",
-    description = "Takes an agent hook's JSON payload as is (Claude Code, Codex, Gemini CLI, Antigravity CLI), or `event`, `title`, and `body` from other callers. Updates the pane's agent status and, for events worth attention, marks the pane and notifies every client.",
+    description = "Takes an agent hook's JSON payload as is (Claude Code, Codex, Gemini CLI, Antigravity CLI, Grok Build), or `event`, `title`, and `body` from other callers. Updates the pane's agent status and, for events worth attention, marks the pane and notifies every client.",
     params(
         ("pane_id", description = "Pane ID"),
     ),
@@ -834,7 +841,8 @@ pub(crate) async fn api_pane_notify(
         hook_lineage(&headers)
     };
     let report = body.agent_report(&event, notif_body.as_deref(), lineage);
-    let agent_alert = body.hook_event_name.is_some() || report.is_some();
+    let agent_alert =
+        body.hook_event_name.is_some() || body.hook_event_name_camel.is_some() || report.is_some();
     let mut mgr = state.write().await;
     if mgr.find_pane(pane_id).is_none() {
         return StatusCode::NOT_FOUND.into_response();
@@ -1000,20 +1008,33 @@ fn hook_lineage(headers: &HeaderMap) -> Vec<AgentProcess> {
     pid.map_or_else(Vec::new, process_lineage)
 }
 
+/// Hooks report their parent, which for Grok Build is a helper of the agent
+/// (`grok` runs a supervisor, then a node daemon, which runs hooks), so the
+/// lineage starts at the nearest agent this close.
+const HOOK_HELPER_DEPTH: usize = 4;
+
 fn process_lineage(pid: u32) -> Vec<AgentProcess> {
     let Ok(mut system) = System::new() else {
         return Vec::new();
     };
     let mut lineage = Vec::new();
+    let mut agent_at = None;
     let mut current = pid;
-    for _ in 0..64 {
+    for depth in 0..64 {
         let id = Pid::from_u32(current);
-        system.refresh_processes_specifics(
-            ProcessesToUpdate::Some(&[id]),
-            true,
-            ProcessRefreshKind::nothing(),
-        );
+        let refresh = if depth < HOOK_HELPER_DEPTH && agent_at.is_none() {
+            ProcessRefreshKind::nothing().with_cmd(sysinfo::UpdateKind::Always)
+        } else {
+            ProcessRefreshKind::nothing()
+        };
+        system.refresh_processes_specifics(ProcessesToUpdate::Some(&[id]), true, refresh);
         let process = system.process(id);
+        if depth < HOOK_HELPER_DEPTH
+            && agent_at.is_none()
+            && process.is_some_and(|process| is_agent(current, process))
+        {
+            agent_at = Some(depth);
+        }
         lineage.push(AgentProcess {
             pid: current,
             start_time: process.map_or(0, |process| process.start_time()),
@@ -1023,7 +1044,24 @@ fn process_lineage(pid: u32) -> Vec<AgentProcess> {
             _ => break,
         }
     }
+    lineage.drain(..agent_at.unwrap_or(0));
     lineage
+}
+
+fn is_agent(pid: u32, process: &sysinfo::Process) -> bool {
+    let process = crate::session::agent::PaneProcess {
+        pid,
+        parent: None,
+        start_time: process.start_time(),
+        name: process.name().to_string_lossy().into_owned(),
+        command: process
+            .cmd()
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect(),
+        process_group: None,
+    };
+    crate::session::agent::agent_name(&process).is_some()
 }
 
 #[derive(Deserialize)]
@@ -2689,6 +2727,29 @@ mod pane_notification_tests {
             infer_level("AfterAgent"),
             ws::control::NotificationLevel::Attention
         ));
+    }
+
+    #[test]
+    fn resolves_grok_payloads() {
+        // Grok Build sends each name twice; the camel-case one in snake case.
+        let start: PaneNotifyRequest = serde_json::from_value(serde_json::json!({
+            "hookEventName": "session_start", "hook_event_name": "SessionStart",
+            "sessionId": "g1", "session_id": "g1", "source": "new",
+            "permissionMode": "default", "cwd": "/tmp",
+        }))
+        .unwrap();
+        assert_eq!(start.resolve_event(), "SessionStart");
+        let report = start
+            .agent_report("SessionStart", None, Vec::new())
+            .unwrap();
+        assert_eq!(report.session_id.as_deref(), Some("g1"));
+        assert_eq!(report.source.as_deref(), Some("hook"));
+        let cancelled: PaneNotifyRequest = serde_json::from_value(serde_json::json!({
+            "hookEventName": "stop_cancelled", "hook_event_name": "StopCancelled",
+            "session_id": "g1", "reason": "user_interrupt",
+        }))
+        .unwrap();
+        assert_eq!(cancelled.resolve_event(), "Interrupt");
     }
 
     #[test]

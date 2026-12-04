@@ -1117,7 +1117,7 @@ export type ConfigPreview = { toml: string,
 nix: string, };
 
 // prettier-ignore
-export type AgentCli = "claude" | "codex" | "agy";
+export type AgentCli = "claude" | "codex" | "agy" | "grok";
 
 // prettier-ignore
 export type AgentSpec = { cli: AgentCli, model: string | null, effort: string | null, };

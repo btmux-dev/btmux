@@ -1,6 +1,7 @@
 //! `btmux skill`: sets agents up to use btmux. Each agent gets the status
-//! hooks that report its state, and Claude Code, Codex, and Antigravity also
-//! a skill teaching them the btmux CLI and a SessionStart hook telling them
+//! hooks that report its state, and Claude Code, Codex, Antigravity, and Grok
+//! Build also a skill teaching them the btmux CLI, and all but Grok Build (whose
+//! SessionStart hooks can't add context) a SessionStart hook telling them
 //! which pane they run in. The skill is a stub that runs `btmux skill show`, and
 //! the hook runs `btmux skill context`, so both take their text from the
 //! installed btmux when they run.
@@ -31,9 +32,9 @@ const STUB_VERSION: &str = "1";
 #[derive(clap::Subcommand, Clone)]
 pub enum SkillCommand {
     /// Set up the agents found here (Claude Code, Codex, Gemini CLI,
-    /// Antigravity CLI), or those given with --agent: hooks that report their
-    /// state to btmux, and for all but Gemini CLI the btmux skill and a hook
-    /// telling them their pane. With no agent found, the skill alone goes into ~/.agents/skills,
+    /// Antigravity CLI, Grok Build), or those given with --agent: hooks that
+    /// report their state to btmux, for all but Gemini CLI the btmux skill, and
+    /// for all but Gemini CLI and Grok Build a hook telling them their pane. With no agent found, the skill alone goes into ~/.agents/skills,
     /// which most agents read. Safe to run again; it updates what an older
     /// btmux installed.
     Setup {
@@ -86,9 +87,16 @@ pub enum Agent {
     Codex,
     Gemini,
     Agy,
+    Grok,
 }
 
-const AGENTS: [Agent; 4] = [Agent::Claude, Agent::Codex, Agent::Gemini, Agent::Agy];
+const AGENTS: [Agent; 5] = [
+    Agent::Claude,
+    Agent::Codex,
+    Agent::Gemini,
+    Agent::Agy,
+    Agent::Grok,
+];
 
 impl Agent {
     fn label(self) -> &'static str {
@@ -97,6 +105,7 @@ impl Agent {
             Agent::Codex => "Codex",
             Agent::Gemini => "Gemini CLI",
             Agent::Agy => "Antigravity CLI",
+            Agent::Grok => "Grok Build",
         }
     }
 
@@ -106,6 +115,7 @@ impl Agent {
             Agent::Codex => "codex",
             Agent::Gemini => "gemini",
             Agent::Agy => "agy",
+            Agent::Grok => "grok",
         }
     }
 
@@ -115,13 +125,14 @@ impl Agent {
             Agent::Codex => Target::Codex,
             Agent::Gemini => Target::GeminiCli,
             Agent::Agy => Target::Antigravity,
+            Agent::Grok => Target::Grok,
         }
     }
 
     /// How the user invokes the skill by name.
     fn invocation(self) -> &'static str {
         match self {
-            Agent::Claude | Agent::Agy => "/btmux",
+            Agent::Claude | Agent::Agy | Agent::Grok => "/btmux",
             _ => "$btmux",
         }
     }
@@ -130,8 +141,8 @@ impl Agent {
     fn skill_dir(self, home: &Path) -> Option<PathBuf> {
         match self {
             Agent::Claude => Some(agent_hooks::claude_dir(home).join("skills").join("btmux")),
-            // Codex reads the shared directory.
-            Agent::Codex => Some(shared_dir(home)),
+            // Codex and Grok Build read the shared directory.
+            Agent::Codex | Agent::Grok => Some(shared_dir(home)),
             Agent::Gemini => None,
             Agent::Agy => Some(
                 agent_hooks::antigravity_dir(home)
@@ -155,12 +166,17 @@ impl Agent {
             // `settings.json`, so only files Gemini CLI writes itself count.
             Agent::Gemini => GEMINI_FILES.iter().any(|file| gemini.join(file).is_file()),
             Agent::Agy => gemini.join("antigravity-cli").is_dir(),
+            Agent::Grok => agent_hooks::grok_dir(home).is_dir(),
         }
     }
 
-    /// The SessionStart hook naming the pane; `None` without a skill.
+    /// The SessionStart hook naming the pane; `None` without a skill, and for
+    /// Grok Build, whose SessionStart hooks can't add context.
     fn context_hook(self) -> Option<Hooks> {
         self.skill_dir(Path::new("")).as_ref()?;
+        if self == Agent::Grok {
+            return None;
+        }
         // Antigravity wants a JSON object even when there is nothing to say.
         let fallback = match self {
             Agent::Agy => "printf '{}'",

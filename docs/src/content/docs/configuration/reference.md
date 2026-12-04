@@ -279,18 +279,20 @@ Every option with its default, as `btmux generate-config` prints it. Uncomment a
 # claude-args = []
 # codex-args = []
 # agy-args = []
+# grok-args = []
 # trust-worktrees = true   # agy: trust a worktree of a repository it trusts, for the session
 # fix-checks = 3   # times the implementer may fix failed checks before asking you; 0 is off
 # interface = "tui"   # "tui" runs agents in terminals, "chat" as chats over their panes
 
-# Chats: Claude Code, Codex, or Antigravity CLI run headless in a pane and shown
+# Chats: Claude Code, Codex, Antigravity CLI, or Grok Build run headless in a pane and shown
 # as a chat over it (`btmux chat`, the chat button, or the new-chat key binding).
 # [chat]
-# default-agent = "claude"   # "claude", "codex", or "agy"; first in New chat menus
+# default-agent = "claude"   # "claude", "codex", "agy", or "grok"; first in New chat menus
 # permissions = "auto"   # "ask", "accept-edits" (edits without asking), "auto" (the agent decides), or "bypass" (never asks)
 # claude-args = []
 # codex-args = []   # only "-c", "KEY=VALUE" and "--enable", "FEATURE" pairs
 # agy-args = []
+# grok-args = []   # for `grok agent`, before `stdio`
 
 # Language servers for the native editor. Built in: rust-analyzer,
 # typescript-language-server, ty and ruff, gopls, clangd, roslyn (C#,
