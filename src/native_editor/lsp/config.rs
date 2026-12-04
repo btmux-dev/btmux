@@ -24,6 +24,12 @@ const CSHARP_ROOTS: &[&str] = &[
     "Directory.Build.props",
     "Directory.Packages.props",
 ];
+// Windows PATH lookup treats the last dot as an extension.
+const ROSLYN_COMMAND: &str = if cfg!(windows) {
+    "Microsoft.CodeAnalysis.LanguageServer.exe"
+} else {
+    "Microsoft.CodeAnalysis.LanguageServer"
+};
 
 const LANGUAGES: &[Builtin] = &[
     ("rust", "rust", &["rs"], &["Cargo.toml"], &["rust-analyzer"]),
@@ -177,7 +183,7 @@ const SERVERS: &[(&str, &str, &[&str])] = &[
     // btmux sends no `solution/open`, so it loads the projects itself.
     (
         "roslyn",
-        "Microsoft.CodeAnalysis.LanguageServer",
+        ROSLYN_COMMAND,
         &["--stdio", "--autoLoadProjects", "--telemetryLevel=off"],
     ),
     ("lua-language-server", "lua-language-server", &[]),
@@ -495,10 +501,24 @@ mod tests {
             let csharp = builtin.language(&Path::new("/x").join(name)).unwrap();
             assert_eq!(csharp.language_id.as_deref(), Some("csharp"));
             assert_eq!(csharp.language_servers, ["roslyn"]);
+            assert_eq!(
+                csharp.roots,
+                [
+                    "global.json",
+                    "Directory.Build.props",
+                    "Directory.Packages.props"
+                ]
+            );
         }
         let roslyn = &builtin.servers["roslyn"];
+        #[cfg(windows)]
+        assert_eq!(roslyn.command, "Microsoft.CodeAnalysis.LanguageServer.exe");
+        #[cfg(not(windows))]
         assert_eq!(roslyn.command, "Microsoft.CodeAnalysis.LanguageServer");
-        assert!(roslyn.args.iter().any(|a| a == "--autoLoadProjects"));
+        assert_eq!(
+            roslyn.args,
+            ["--stdio", "--autoLoadProjects", "--telemetryLevel=off"]
+        );
         assert_eq!(roslyn.fallbacks, ["roslyn-language-server"]);
         assert_eq!(roslyn.timeout, Some(120));
         assert!(builtin.servers["rust-analyzer"].fallbacks.is_empty());
