@@ -67,6 +67,8 @@ interface Props {
 /** A profile the form took its settings from, which the request names while they're unchanged. */
 interface ProfileLink {
   settings: string;
+  /** The approval mode shown when linked, which the request's own `permissions` keeps. */
+  permissions: Permissions | null;
   /** Keep the overrides while the displayed repository and base are unchanged. */
   request: Pick<ProfileTaskSpec, 'profile' | 'repo' | 'fallback_repo' | 'base' | 'permissions'>;
   repo: string;
@@ -123,7 +125,6 @@ function loadDefaults(): TaskSpec {
         implementer_questions: saved.implementer_questions === 'decide' ? 'decide' : 'ask',
         reviewer_questions: saved.reviewer_questions === 'ask' ? 'ask' : 'decide',
         interface: saved.interface === 'tui' || saved.interface === 'chat' ? saved.interface : null,
-        permissions: PERMISSION_OPTIONS.some((p) => p.value === saved.permissions) ? saved.permissions : null,
       };
     }
   } catch {
@@ -148,7 +149,6 @@ function saveDefaults(spec: TaskSpec) {
         implementer_questions,
         reviewer_questions,
         interface: spec.interface,
-        permissions: spec.permissions,
       }),
     );
   } catch {
@@ -529,6 +529,7 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete }: Pro
           linked
             ? {
                 settings: settingsKey(opened),
+                permissions: opened.permissions,
                 request: linked,
                 repo: opened.repo,
                 base: opened.base ?? '',
@@ -572,7 +573,8 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete }: Pro
       fallback_repo: sameRepo ? linked.request.fallback_repo : null,
       // Empty: the remote's default, not the profile's.
       base: sameBase ? linked.request.base : base,
-      permissions: linked.request.permissions,
+      // A mode changed here overrides the profile's, and keeps the link.
+      permissions: task.permissions === linked.permissions ? linked.request.permissions : task.permissions,
     };
   };
 
@@ -643,6 +645,7 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete }: Pro
     setProfileName(name);
     setLink({
       settings: settingsKey(applied),
+      permissions: applied.permissions,
       request: {
         profile: name,
         repo: null,

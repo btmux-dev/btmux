@@ -269,12 +269,12 @@ try {
   await page.getByRole('option', { name: 'Bypass', exact: true }).click();
   await unsandboxed.waitFor();
   await approval.click();
-  await page.getByRole('option', { name: 'Auto', exact: true }).click();
+  await page.getByRole('option', { name: 'Accept edits', exact: true }).click();
   await unsandboxed.waitFor({ state: 'hidden' });
   await form.getByRole('button', { name: 'Create task' }).click();
   await form.waitFor({ state: 'hidden' });
   await page.locator('[data-task-row="1"]').waitFor();
-  await page.locator('[data-task-detail="1"]').getByText('Approval mode').waitFor();
+  await page.locator('[data-task-detail="1"]').getByText('Accept edits', { exact: true }).waitFor();
 
   // The implementer is done once the first reviewer starts, which then waits.
   await waitForFile(path.join(agents, 'reviewer-pane'));
@@ -617,7 +617,7 @@ try {
   ]);
   assert.equal(readFileSync(path.join(task.worktree, 'hello.txt'), 'utf8'), 'Hello, world.\nReviewed.\nChecked.\n');
 
-  // Each CLI got the flags of the default approval mode, the chosen model and effort, and the prompt last.
+  // Each CLI got the flags of the task's approval mode, the chosen model and effort, and the prompt last.
   const calls = readdirSync(agents)
     .filter((file) => file.endsWith('.args'))
     .map((file) => readFileSync(path.join(agents, file), 'utf8').split('\n'));
@@ -627,7 +627,7 @@ try {
   assert.equal(codex.length, 2, 'a reviewer per stage, but for the implementer’s own');
   assert.deepEqual(claude[0].slice(1, 8), [
     '--permission-mode',
-    'auto',
+    'acceptEdits',
     '--model',
     'fake-opus',
     '--effort',
@@ -642,7 +642,8 @@ try {
   assert.equal(codex[0][1], '-c');
   assert.match(codex[0][2], /^otel\.exporter=.*\/telemetry\/v1\/logs/);
   // The second stage copied the first's agent.
-  for (const args of codex) assert.deepEqual(args.slice(3, 7), ['--approve-for-me', '--model', 'fake-gpt-mini', '--']);
+  for (const args of codex)
+    assert.deepEqual(args.slice(3, 10), ['-a', 'on-request', '-s', 'workspace-write', '--model', 'fake-gpt-mini', '--']);
 
   // Cleaning up removes the worktree and its window, keeping the branch.
   await detail.getByRole('button', { name: 'Clean up' }).click();
@@ -819,6 +820,8 @@ try {
   const savedProfile = cli(['profile', 'save', 'Quick', '--repo', repo, '--review=self', '--auto-merge']);
   assert.equal(savedProfile.status, 0, savedProfile.stderr);
   await page.getByRole('button', { name: 'New task' }).first().click();
+  // A task's own mode isn't the next one's: the form starts from [tasks] permissions.
+  await approval.getByText('Auto', { exact: true }).waitFor();
   await form.getByRole('textbox', { name: 'Repository' }).fill('');
   const base = form.getByRole('textbox', { name: 'Base branch' });
   await base.fill('old-branch');
@@ -892,11 +895,15 @@ try {
   await draftForm.getByRole('combobox', { name: 'Profile' }).getByText('Quick').waitFor();
   await draftForm.getByRole('combobox', { name: 'Merging' }).getByText('I merge the pull request').waitFor();
   await draftTitle.fill('Draft hello again');
+  await draftForm.getByRole('combobox', { name: 'Approval mode' }).click();
+  await page.getByRole('option', { name: 'Ask', exact: true }).click();
   await draftForm.getByRole('button', { name: 'Save draft' }).click();
   await draftForm.waitFor({ state: 'hidden' });
   assert.equal(draftOf().title, 'Draft hello again');
   assert.equal(draftOf().phase, 'draft');
   assert.equal(draftOf().request.profile, ' Quick ', 'unchanged settings stay the profile’s');
+  assert.equal(draftOf().request.permissions, 'ask', 'a mode of its own keeps the profile');
+  await page.locator(`[data-task-detail="${draftId}"]`).getByText('Ask', { exact: true }).waitFor();
   // The CLI replaces the request, keeping the repository it named.
   const edited = cli(['edit', draftId, 'Draft edited', 'Edited body.', '--profile', 'Quick']);
   assert.equal(edited.status, 0, edited.stderr);

@@ -262,14 +262,22 @@ show it. Each CLI gets its own flags for the mode:
 
 | Mode         | Claude Code                            | Codex                                         | Antigravity CLI                  |
 | ------------ | -------------------------------------- | --------------------------------------------- | -------------------------------- |
-| Ask          | `--permission-mode default`            | `-a on-request -s read-only`                  | none                             |
+| Ask          | `--permission-mode default`            | `-a on-request -s read-only`                  | `"agentMode": ""` in `--settings` |
 | Accept edits | `--permission-mode acceptEdits`        | `-a on-request -s workspace-write`            | `--mode accept-edits`            |
 | Auto         | `--permission-mode auto`               | `--approve-for-me`                            | `--mode auto`                    |
 | Bypass       | `--permission-mode bypassPermissions`  | `--dangerously-bypass-approvals-and-sandbox`  | `--dangerously-skip-permissions` |
 
 Codex's terminal interface no longer takes `untrusted` approvals, so its Ask
 is its read-only sandbox, which asks before edits and before commands that
-need more. Chats use the same modes as [chat permissions](chat.md#permissions).
+need more. Antigravity CLI starts in Auto where it can, and no `--mode`
+selects its default mode, so Ask sets `agentMode` in the session's
+`--settings`. Your own `--settings` in `agy-args` gets it too when it is a
+JSON object; a settings file can't, so an Ask task with one fails to start.
+Chats use the same modes as [chat permissions](chat.md#permissions).
+
+Approval flags in the agent arguments, such as `--approve-for-me` or
+`--dangerously-skip-permissions`, would clash with the mode's, so they are a
+configuration error that points to `permissions`.
 
 ## Agents as chats
 
@@ -502,7 +510,8 @@ interface = "tui"                             # "tui" (terminals) or "chat" for 
 
 The values shown are the defaults. `permissions` is the [approval
 mode](#approval-mode) of tasks that don't choose one. The agent arguments
-come before the approval mode's flags, the model, effort, and prompt; Claude Code
+come before the approval mode's flags, the model, effort, and prompt, and
+can't set the approval mode themselves. Claude Code
 and Codex start as `btmux claude` and `btmux codex` would start them, so their
 [usage](usage.md) is counted.
 

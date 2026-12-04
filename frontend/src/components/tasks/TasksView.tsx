@@ -128,7 +128,11 @@ export function TasksView({ request, onGoToPane, keys }: Props) {
   const stored = useStore((s) => s.tasks);
   const profiles = useStore((s) => s.taskProfiles);
   // Drafts with their profiles' settings, as they would start.
-  const tasks = useMemo(() => stored.map((task) => draftView(task, profiles)), [stored, profiles]);
+  const defaultPermissions = useStore((s) => s.config?.task_permissions ?? 'auto');
+  const tasks = useMemo(
+    () => stored.map((task) => draftView(task, profiles, defaultPermissions)),
+    [stored, profiles, defaultPermissions],
+  );
   const allSessions = useStore((s) => s.allSessions);
   const now = useNow(15_000);
   const groups = useMemo(() => groupTasks(tasks), [tasks]);

@@ -104,7 +104,9 @@ The mode menu in the chat's header changes the mode of a running chat.
 Claude Code and Antigravity CLI change it at once; Codex changes it from the
 next message you send, so the menu shows the new mode once that turn starts.
 Switching keeps the sandbox settings from your Codex config, such as extra
-writable directories and network access. A Claude Code chat offers **Bypass
+writable directories and network access, even in a chat that started in
+`bypass`. **Resume** continues a Claude Code or Codex chat in the mode it was
+last in. A Claude Code chat offers **Bypass
 permissions** only if it started with `bypass`; a Codex chat can switch to it
 at any time. Codex has no plan mode.
 

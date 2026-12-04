@@ -514,7 +514,10 @@ export function profileOf(name: string, spec: TaskSpec, withRepo: boolean): Task
   };
 }
 
-/** The settings a profile sets, as a key to tell whether the form changed them. */
+/**
+ * The settings a profile sets, as a key to tell whether the form changed them.
+ * Not the approval mode, which a profile's task may override.
+ */
 export function settingsKey(spec: TaskSpec): string {
   const { plan, implementer, stages, merge, planner_questions, implementer_questions, reviewer_questions } = spec;
   return JSON.stringify([
@@ -526,7 +529,6 @@ export function settingsKey(spec: TaskSpec): string {
     implementer_questions,
     reviewer_questions,
     spec.interface,
-    spec.permissions,
   ]);
 }
 
@@ -565,8 +567,11 @@ export function draftSpec(task: Task, profiles: TaskProfile[]): TaskSpec {
   };
 }
 
-/** A draft as it would start now: with its profile's current settings. */
-export function draftView(task: Task, profiles: TaskProfile[]): Task {
+/**
+ * A draft as it would start now: with its profile's current settings, and
+ * `[tasks] permissions` (`defaultPermissions`) if neither sets a mode.
+ */
+export function draftView(task: Task, profiles: TaskProfile[], defaultPermissions: Permissions): Task {
   if (task.phase !== 'draft') return task;
   const spec = draftSpec(task, profiles);
   const implementer = spec.implementer ?? spec.plan?.planner ?? task.implementer;
@@ -584,6 +589,6 @@ export function draftView(task: Task, profiles: TaskProfile[]): Task {
     planner_questions: spec.planner_questions,
     implementer_questions: spec.implementer_questions,
     reviewer_questions: spec.reviewer_questions,
-    permissions: spec.permissions ?? task.permissions,
+    permissions: spec.permissions ?? defaultPermissions,
   };
 }
