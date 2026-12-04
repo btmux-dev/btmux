@@ -146,6 +146,14 @@ pub(crate) fn kind_from(name: &str) -> ToolKind {
     }
 }
 
+/// A prompt refused because the agent's session never opened.
+pub fn refused(error: &str) -> String {
+    format!(
+        "{}. End the chat and start a new one.",
+        error.trim_end_matches('.')
+    )
+}
+
 #[cfg(test)]
 pub(crate) mod fixtures {
     use super::*;

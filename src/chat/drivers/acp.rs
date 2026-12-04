@@ -72,9 +72,25 @@ pub struct Acp {
     turns: u64,
     /// Updates a `session/load` replays, which the transcript already has.
     loading: bool,
+    /// Why no session opened: prompts are refused with it.
+    failed: Option<String>,
 }
 
 impl Acp {
+    /// Reports why no session opened, dropping prompts waiting for one.
+    fn fail(&mut self, message: String, out: &mut Out) {
+        let unsent = std::mem::take(&mut self.queue).len();
+        let message = match unsent {
+            0 => message,
+            1 => format!("{message}. A message wasn't sent."),
+            n => format!("{message}. {n} messages weren't sent."),
+        };
+        out.event(ChatEvent::Error {
+            message: message.clone(),
+        });
+        self.failed = Some(message);
+    }
+
     pub fn new(flavor: Flavor, options: Options) -> Self {
         let info = SessionInfo {
             session_id: options.resume.clone(),
@@ -100,6 +116,7 @@ impl Acp {
             texts: 0,
             turns: 0,
             loading: false,
+            failed: None,
         }
     }
 
@@ -230,9 +247,7 @@ impl Acp {
                 self.can_load = capabilities["loadSession"] == true;
                 self.can_resume = capabilities["sessionCapabilities"]["resume"].is_object();
                 if let Some(error) = error {
-                    out.event(ChatEvent::Error {
-                        message: format!("The agent refused to start: {error}"),
-                    });
+                    self.fail(format!("The agent refused to start: {error}"), out);
                     return;
                 }
                 self.phase = Phase::Opening;
@@ -259,9 +274,10 @@ impl Acp {
                 }
             }
             "session/new" | "session/load" | "session/resume" => match error {
-                Some(error) => out.event(ChatEvent::Error {
-                    message: format!("The agent couldn't open the session: {error}"),
-                }),
+                Some(error) => {
+                    self.loading = false;
+                    self.fail(format!("The agent couldn't open the session: {error}"), out);
+                }
                 None => self.opened(result, out),
             },
             "session/prompt" => {
@@ -555,6 +571,9 @@ impl Driver for Acp {
     fn command(&mut self, command: HostCommand, out: &mut Out) -> Result<(), String> {
         match command {
             HostCommand::Prompt { text, images } => {
+                if let Some(error) = &self.failed {
+                    return Err(super::refused(error));
+                }
                 let queued = self.prompt.is_some() || self.phase != Phase::Ready;
                 out.event(ChatEvent::UserMessage {
                     text: text.clone(),
@@ -672,6 +691,32 @@ mod tests {
             .map(|line| line["params"]["prompt"][0]["text"].as_str().unwrap())
             .collect();
         assert_eq!(prompts, ["first", "second", "third"]);
+    }
+
+    #[test]
+    fn prompts_are_refused_once_no_session_opens() {
+        let mut acp = Acp::new(Flavor::Agy, Options::default());
+        let mut out = Out::default();
+        acp.start(&mut out);
+        let prompt = || HostCommand::Prompt {
+            text: "hi".into(),
+            images: vec![],
+        };
+        acp.command(prompt(), &mut out).unwrap();
+        let initialize = out.writes[0]["id"].clone();
+        acp.receive(json!({ "id": initialize, "result": {} }), &mut out);
+        let open = out.writes.last().unwrap()["id"].clone();
+        acp.receive(
+            json!({ "id": open, "error": { "message": "no such session" } }),
+            &mut out,
+        );
+        assert!(out.events.iter().any(|event| matches!(
+            event,
+            ChatEvent::Error { message } if message.contains("A message wasn't sent")
+        )));
+        let error = acp.command(prompt(), &mut out).unwrap_err();
+        assert!(error.contains("no such session"), "{error}");
+        assert!(error.ends_with("start a new one."), "{error}");
     }
 
     /// Replays a recording, sending its prompts as commands.

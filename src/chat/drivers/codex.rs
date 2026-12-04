@@ -36,6 +36,10 @@ pub struct Codex {
     pending: HashMap<String, (Value, Pending)>,
     /// Prompts waiting for a thread or for the new turn's ID.
     waiting: VecDeque<Vec<Value>>,
+    /// Why no thread opened: prompts are refused with it.
+    failed: Option<String>,
+    /// Steers' input until Codex takes it: a turn may end first.
+    steering: HashMap<u64, Vec<Value>>,
     images: Option<crate::ws::nvim::PrivateDir>,
     usage: Option<TurnUsage>,
     failure: Option<String>,
@@ -58,6 +62,8 @@ impl Codex {
             requests: HashMap::new(),
             pending: HashMap::new(),
             waiting: VecDeque::new(),
+            steering: HashMap::new(),
+            failed: None,
             images: None,
             usage: None,
             failure: None,
@@ -109,6 +115,7 @@ impl Codex {
             (Some(turn), true) => {
                 let params = json!({ "threadId": thread, "expectedTurnId": turn, "input": input });
                 self.request("turn/steer", params, out);
+                self.steering.insert(self.next_id, input);
             }
             _ => {
                 let mut params = json!({ "threadId": thread, "input": input });
@@ -139,6 +146,15 @@ impl Codex {
         let Some(method) = self.requests.remove(&id) else {
             return;
         };
+        let steered = self.steering.remove(&id);
+        if let (Some(input), Some(_)) = (steered, message.get("error")) {
+            // Refused, as its turn ended: it starts the next one.
+            self.waiting.push_front(input);
+            if !self.running {
+                self.send_waiting(out);
+            }
+            return;
+        }
         if let Some(error) = message.get("error") {
             let text = error["message"]
                 .as_str()
@@ -146,9 +162,20 @@ impl Codex {
                 .to_string();
             match method {
                 "thread/start" | "thread/resume" => {
+                    let unsent = std::mem::take(&mut self.waiting).len();
+                    let message = match unsent {
+                        0 => format!("Codex couldn't start the thread: {text}"),
+                        1 => format!(
+                            "Codex couldn't start the thread: {text}. A message wasn't sent."
+                        ),
+                        n => format!(
+                            "Codex couldn't start the thread: {text}. {n} messages weren't sent."
+                        ),
+                    };
                     out.event(ChatEvent::Error {
-                        message: format!("Codex couldn't start the thread: {text}"),
+                        message: message.clone(),
                     });
+                    self.failed = Some(message);
                 }
                 "turn/start" if self.running => {
                     self.running = false;
@@ -832,6 +859,9 @@ impl Driver for Codex {
     fn command(&mut self, command: HostCommand, out: &mut Out) -> Result<(), String> {
         match command {
             HostCommand::Prompt { text, images } => {
+                if let Some(error) = &self.failed {
+                    return Err(super::refused(error));
+                }
                 let input = self.input(&text, &images)?;
                 out.event(ChatEvent::UserMessage {
                     text,
@@ -1136,6 +1166,52 @@ mod tests {
             out.events.last(),
             Some(ChatEvent::UserMessage { queued: true, .. })
         ));
+
+        // The turn ended before Codex took it: it starts the next turn.
+        codex.receive(
+            json!({"method": "turn/completed", "params": {"threadId": "t", "turn": {"id": "u", "status": "completed"}}}),
+            &mut out,
+        );
+        let steer = out.writes[1]["id"].clone();
+        codex.receive(
+            json!({"id": steer, "error": {"message": "no active turn to steer"}}),
+            &mut out,
+        );
+        let last = out.writes.last().unwrap();
+        assert_eq!(last["method"], "turn/start");
+        assert_eq!(last["params"]["input"][0]["text"], "b");
+        assert!(!out
+            .events
+            .iter()
+            .any(|event| matches!(event, ChatEvent::Error { .. })));
+    }
+
+    #[test]
+    fn prompts_are_refused_once_no_thread_opens() {
+        let mut codex = Codex::new(Options::default());
+        let mut out = Out::default();
+        codex.start(&mut out);
+        let prompt = || HostCommand::Prompt {
+            text: "hi".into(),
+            images: vec![],
+        };
+        codex.command(prompt(), &mut out).unwrap();
+        let thread = out
+            .writes
+            .iter()
+            .find(|line| line["method"] == "thread/start")
+            .unwrap()["id"]
+            .clone();
+        codex.receive(
+            json!({ "id": thread, "error": { "message": "no rollout" } }),
+            &mut out,
+        );
+        assert!(out.events.iter().any(|event| matches!(
+            event,
+            ChatEvent::Error { message } if message.contains("A message wasn't sent")
+        )));
+        let error = codex.command(prompt(), &mut out).unwrap_err();
+        assert!(error.contains("no rollout"), "{error}");
     }
 
     #[test]
