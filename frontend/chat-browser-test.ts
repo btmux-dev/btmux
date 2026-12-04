@@ -360,6 +360,9 @@ try {
   await surface(page, grok).getByRole('button', { name: 'Chat actions', exact: true }).click();
   await page.getByRole('menuitem', { name: 'End the chat', exact: true }).click();
   await surface(page, grok).waitFor({ state: 'detached', timeout: 20_000 });
+  // Closed, so later steps' splits leave the first pane room.
+  assert((await page.request.delete(`${url}/api/panes/${grok}`)).ok());
+  await page.locator(`[data-pane-id="${grok}"]`).first().waitFor({ state: 'detached' });
 
   // New chat (prefix + A) lists the installed agents, the default first; Enter starts one beside the active pane.
   const started = (agent: string) => chatLog(agent).filter((entry) => entry.args).length;

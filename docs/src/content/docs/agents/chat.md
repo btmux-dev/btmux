@@ -94,8 +94,9 @@ falls back to asking, and the chat's mode menu shows the mode in effect. An
 Antigravity CLI without an `auto` mode uses `accept-edits`.
 
 Grok Build sets its approval mode when the chat opens, so its mode menu
-switches only between Agent, Plan, and Ask (questions only). It has no mode
-that edits without asking, so `accept-edits` asks before edits too. Only
+switches only between Agent, Plan, and Ask (questions only). Its chats have
+no mode that edits without asking, so with `accept-edits` btmux approves its
+edits itself, and it asks before anything else. Only
 some Grok models have an effort setting, each with its own levels; a chat
 whose model doesn't take the effort asked for says so and uses the model's
 default.

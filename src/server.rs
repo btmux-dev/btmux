@@ -1010,7 +1010,8 @@ fn hook_lineage(headers: &HeaderMap) -> Vec<AgentProcess> {
 
 /// Hooks report their parent, which for Grok Build is a helper of the agent
 /// (`grok` runs a supervisor, then a node daemon, which runs hooks), so the
-/// lineage starts at the nearest agent this close.
+/// lineage starts at the nearest agent this close if it is Grok. Others
+/// report themselves, and an agent above a headless one is its parent.
 const HOOK_HELPER_DEPTH: usize = 4;
 
 fn process_lineage(pid: u32) -> Vec<AgentProcess> {
@@ -1029,11 +1030,10 @@ fn process_lineage(pid: u32) -> Vec<AgentProcess> {
         };
         system.refresh_processes_specifics(ProcessesToUpdate::Some(&[id]), true, refresh);
         let process = system.process(id);
-        if depth < HOOK_HELPER_DEPTH
-            && agent_at.is_none()
-            && process.is_some_and(|process| is_agent(current, process))
-        {
-            agent_at = Some(depth);
+        if depth < HOOK_HELPER_DEPTH && agent_at.is_none() {
+            agent_at = process
+                .and_then(|process| agent_of(current, process))
+                .map(|agent| (depth, agent));
         }
         lineage.push(AgentProcess {
             pid: current,
@@ -1044,11 +1044,13 @@ fn process_lineage(pid: u32) -> Vec<AgentProcess> {
             _ => break,
         }
     }
-    lineage.drain(..agent_at.unwrap_or(0));
+    if let Some((depth, "grok")) = agent_at {
+        lineage.drain(..depth);
+    }
     lineage
 }
 
-fn is_agent(pid: u32, process: &sysinfo::Process) -> bool {
+fn agent_of(pid: u32, process: &sysinfo::Process) -> Option<&'static str> {
     let process = crate::session::agent::PaneProcess {
         pid,
         parent: None,
@@ -1061,7 +1063,7 @@ fn is_agent(pid: u32, process: &sysinfo::Process) -> bool {
             .collect(),
         process_group: None,
     };
-    crate::session::agent::agent_name(&process).is_some()
+    crate::session::agent::agent_name(&process)
 }
 
 #[derive(Deserialize)]

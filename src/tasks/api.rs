@@ -504,6 +504,7 @@ pub fn launch_args(
             if let Some(model) = model {
                 args.extend(["--model".into(), model]);
             }
+            // A model without efforts ignores it.
             if let Some(effort) = effort {
                 args.extend(["--reasoning-effort".into(), effort]);
             }

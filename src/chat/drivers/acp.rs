@@ -62,14 +62,20 @@ impl Flavor {
         }
     }
 
-    /// `_meta` for opening a session. Grok has no accept-edits mode, so it
-    /// asks then.
+    /// `_meta` for opening a session. Grok has no accept-edits mode over ACP,
+    /// so the driver approves its edits (`approves_edits`).
     fn session_meta(self, permissions: Permissions) -> Option<Value> {
         match (self, permissions) {
             (Self::Grok, Permissions::Auto) => Some(json!({ "autoMode": true })),
             (Self::Grok, Permissions::Bypass) => Some(json!({ "yoloMode": true })),
             _ => None,
         }
+    }
+
+    /// Whether the driver answers edit permission requests itself, for an
+    /// accept-edits mode the agent lacks.
+    fn approves_edits(self, permissions: Permissions) -> bool {
+        self == Self::Grok && permissions == Permissions::AcceptEdits
     }
 
     /// The session config option that sets the effort.
@@ -148,6 +154,11 @@ pub struct Acp {
     failed: Option<String>,
     /// `session/set_mode` requests by id: the mode asked for, shown once accepted.
     mode_requests: HashMap<u64, String>,
+    /// Grok's switch to the model asked for, which lists that model's
+    /// efforts: the effort and prompts wait for it.
+    switching_model: Option<u64>,
+    /// Running tool calls' kinds, while the driver approves edits.
+    tool_kinds: HashMap<String, String>,
 }
 
 impl Acp {
@@ -192,6 +203,8 @@ impl Acp {
             loading: false,
             failed: None,
             mode_requests: HashMap::new(),
+            switching_model: None,
+            tool_kinds: HashMap::new(),
         }
     }
 
@@ -251,7 +264,6 @@ impl Acp {
         } else if self.session.is_none() {
             self.session = self.options.resume.clone();
         }
-        self.phase = Phase::Ready;
         self.loading = false;
         self.info.session_id = self.session.clone();
         if let Some(model) = result["models"]["currentModelId"].as_str() {
@@ -272,31 +284,31 @@ impl Acp {
             self.info.mode = Some(mode.into());
         }
         let session = self.session.clone().unwrap_or_default();
+        let mut switching = false;
         if let Some(model) = self.options.model.clone() {
             if self.info.model.as_deref() != Some(model.as_str()) {
-                self.request(
-                    "session/set_model",
-                    json!({ "sessionId": session, "modelId": model }),
-                    out,
-                );
-                self.info.model = Some(model);
-            }
-        }
-        if let Some(effort) = self.options.effort.clone() {
-            match self.flavor.effort_refused(result, &effort) {
-                Some(message) => out.event(ChatEvent::Error { message }),
-                None => {
-                    self.request(
+                if self.flavor == Flavor::Grok {
+                    // Its reply lists the new model's options, efforts among them.
+                    let id = self.request(
                         "session/set_config_option",
-                        json!({
-                            "sessionId": session,
-                            "configId": self.flavor.effort_option(),
-                            "value": effort,
-                        }),
+                        json!({ "sessionId": session, "configId": "model", "value": model }),
                         out,
                     );
+                    self.switching_model = Some(id);
+                    switching = true;
+                } else {
+                    self.request(
+                        "session/set_model",
+                        json!({ "sessionId": session, "modelId": model }),
+                        out,
+                    );
+                    self.info.model = Some(model);
                 }
             }
+        }
+        if !switching {
+            self.set_effort(result, out);
+            self.phase = Phase::Ready;
         }
         let wanted = self.flavor.modes(self.options.permissions);
         if let Some(mode) = wanted
@@ -307,8 +319,56 @@ impl Acp {
             self.set_mode(session, mode.to_string(), out);
         }
         self.info_changed(out);
-        if let Some((text, images)) = self.queue.pop_front() {
-            self.send_prompt(text, images, out);
+        if self.phase == Phase::Ready {
+            if let Some((text, images)) = self.queue.pop_front() {
+                self.send_prompt(text, images, out);
+            }
+        }
+    }
+
+    /// Sets the effort asked for, if the session `opened` describes takes it.
+    fn set_effort(&mut self, opened: &Value, out: &mut Out) {
+        let Some(effort) = self.options.effort.clone() else {
+            return;
+        };
+        if let Some(message) = self.flavor.effort_refused(opened, &effort) {
+            out.event(ChatEvent::Error { message });
+            return;
+        }
+        self.request(
+            "session/set_config_option",
+            json!({
+                "sessionId": self.session.clone().unwrap_or_default(),
+                "configId": self.flavor.effort_option(),
+                "value": effort,
+            }),
+            out,
+        );
+    }
+
+    /// Grok switched models (or refused): sets the effort against the
+    /// options its reply lists, then sends waiting prompts.
+    fn switched_model(&mut self, result: &Value, error: Option<String>, out: &mut Out) {
+        self.switching_model = None;
+        self.phase = Phase::Ready;
+        match error {
+            Some(error) => out.event(ChatEvent::Error {
+                message: format!("The model wasn't changed: {error}"),
+            }),
+            None => {
+                self.info.model = self.options.model.clone();
+                self.info_changed(out);
+                let session = json!({
+                    "configOptions": result["configOptions"],
+                    "models": { "currentModelId": self.info.model },
+                });
+                self.set_effort(&session, out);
+            }
+        }
+        if self.prompt.is_none() {
+            if let Some((text, images)) = self.queue.pop_front() {
+                self.send_prompt(text, images, out);
+            }
         }
     }
 
@@ -397,6 +457,7 @@ impl Acp {
                     self.send_prompt(text, images, out);
                 }
             }
+            _ if self.switching_model == Some(id) => self.switched_model(result, error, out),
             _ => {
                 let requested = self.mode_requests.remove(&id);
                 match error {
@@ -451,6 +512,14 @@ impl Acp {
             Some("in_progress") => ToolStatus::Running,
             _ => ToolStatus::Pending,
         };
+        if self.flavor.approves_edits(self.options.permissions) {
+            if let Some(kind) = update["kind"].as_str() {
+                self.tool_kinds.insert(id.clone(), kind.into());
+            }
+            if status.ended() {
+                self.tool_kinds.remove(&id);
+            }
+        }
         if start {
             out.event(ChatEvent::ToolCall {
                 id: id.clone(),
@@ -588,6 +657,13 @@ impl Acp {
             other => other.to_string(),
         };
         let tool = &params["toolCall"];
+        if let Some(option) = self.approved_edit(params) {
+            out.write(json!({
+                "jsonrpc": "2.0", "id": id,
+                "result": { "outcome": { "outcome": "selected", "optionId": option } },
+            }));
+            return;
+        }
         let options = params["options"]
             .as_array()
             .into_iter()
@@ -613,6 +689,30 @@ impl Acp {
             tool_call_id: tool["toolCallId"].as_str().map(str::to_owned),
             options,
         });
+    }
+}
+
+impl Acp {
+    /// The option approving `params`' tool call, if it edits files and the
+    /// driver approves edits.
+    fn approved_edit(&self, params: &Value) -> Option<String> {
+        if !self.flavor.approves_edits(self.options.permissions) {
+            return None;
+        }
+        let tool = &params["toolCall"];
+        let kind = tool["kind"].as_str().or_else(|| {
+            let id = tool["toolCallId"].as_str()?;
+            self.tool_kinds.get(id).map(String::as_str)
+        });
+        if kind != Some("edit") {
+            return None;
+        }
+        let options = params["options"].as_array()?;
+        ["allow_once", "allow_always"].iter().find_map(|wanted| {
+            options.iter().find(|option| option["kind"] == *wanted)?["optionId"]
+                .as_str()
+                .map(str::to_owned)
+        })
     }
 }
 
@@ -1091,6 +1191,152 @@ mod tests {
             assert!(events.iter().any(|e| matches!(e,
                 ChatEvent::Error { message } if message.contains(says))));
         }
+    }
+
+    fn prompt() -> HostCommand {
+        HostCommand::Prompt {
+            text: "hi".into(),
+            images: vec![],
+        }
+    }
+
+    /// A Grok chat whose session opened on `current`.
+    fn grok_session(options: Options, current: &str, out: &mut Out) -> Acp {
+        let mut acp = Acp::new(Flavor::Grok, options);
+        acp.start(out);
+        acp.receive(
+            json!({"jsonrpc": "2.0", "id": 1, "result": {"agentCapabilities": {}}}),
+            out,
+        );
+        acp.receive(
+            json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "s",
+                "models": {"currentModelId": current},
+                "modes": {"currentModeId": "default", "availableModes": [{"id": "default"}]},
+                "configOptions": [{"id": "model"}]}}),
+            out,
+        );
+        acp
+    }
+
+    #[test]
+    fn grok_sets_the_effort_its_new_model_lists_before_prompting() {
+        let mut out = Out::default();
+        let mut acp = Acp::new(
+            Flavor::Grok,
+            Options {
+                permissions: Permissions::Ask,
+                model: Some("grok-4.6".into()),
+                effort: Some("low".into()),
+                ..Options::default()
+            },
+        );
+        acp.start(&mut out);
+        acp.command(prompt(), &mut out).unwrap();
+        acp.receive(
+            json!({"jsonrpc": "2.0", "id": 1, "result": {"agentCapabilities": {}}}),
+            &mut out,
+        );
+        out = Out::default();
+        // The session opened on another model, without efforts.
+        acp.receive(
+            json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "s",
+                "models": {"currentModelId": "grok-4.7"},
+                "configOptions": [{"id": "model"}]}}),
+            &mut out,
+        );
+        let methods = |writes: &[Value]| -> Vec<String> {
+            writes
+                .iter()
+                .filter_map(|w| w["method"].as_str().map(str::to_owned))
+                .collect()
+        };
+        assert_eq!(methods(&out.writes), ["session/set_config_option"]);
+        let switch = out.writes[0].clone();
+        assert_eq!(switch["params"]["configId"], "model");
+        assert_eq!(switch["params"]["value"], "grok-4.6");
+        assert!(!out
+            .events
+            .iter()
+            .any(|e| matches!(e, ChatEvent::Error { .. })));
+        // Prompts wait for the switch, whose reply lists the new model's efforts.
+        acp.command(prompt(), &mut out).unwrap();
+        out = Out::default();
+        acp.receive(
+            json!({"jsonrpc": "2.0", "id": switch["id"], "result": {"configOptions": [
+                {"id": "model", "currentValue": "grok-4.6"},
+                {"id": "reasoning_effort", "options": [{"value": "low"}, {"value": "high"}]},
+            ]}}),
+            &mut out,
+        );
+        assert_eq!(
+            methods(&out.writes),
+            ["session/set_config_option", "session/prompt"]
+        );
+        assert_eq!(out.writes[0]["params"]["configId"], "reasoning_effort");
+        assert_eq!(out.writes[0]["params"]["value"], "low");
+        assert!(out.events.iter().any(|e| matches!(e,
+            ChatEvent::SessionInfo { info } if info.model.as_deref() == Some("grok-4.6"))));
+    }
+
+    #[test]
+    fn grok_accept_edits_approves_edits_only() {
+        let mut out = Out::default();
+        let options = Options {
+            permissions: Permissions::AcceptEdits,
+            ..Options::default()
+        };
+        let mut acp = grok_session(options.clone(), "grok-4.7", &mut out);
+        acp.receive(
+            json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s",
+                "update": {"sessionUpdate": "tool_call", "toolCallId": "t1",
+                    "kind": "edit", "title": "Edit a.rs", "status": "pending"}}}),
+            &mut out,
+        );
+        let options_of = json!([
+            {"optionId": "no", "name": "Reject", "kind": "reject_once"},
+            {"optionId": "always", "name": "Always", "kind": "allow_always"},
+            {"optionId": "yes", "name": "Allow", "kind": "allow_once"},
+        ]);
+        let ask = |id: u32, tool: Value| {
+            json!({"jsonrpc": "2.0", "id": id, "method": "session/request_permission",
+                "params": {"sessionId": "s", "toolCall": tool, "options": options_of}})
+        };
+        let asked = |out: &Out| {
+            out.events
+                .iter()
+                .any(|e| matches!(e, ChatEvent::Permission { .. }))
+        };
+        // The edit's kind may come with the request or with its tool call.
+        for (id, tool) in [
+            (7, json!({"toolCallId": "t1"})),
+            (8, json!({"toolCallId": "t2", "kind": "edit"})),
+        ] {
+            out = Out::default();
+            acp.receive(ask(id, tool), &mut out);
+            assert!(!asked(&out));
+            assert_eq!(out.writes[0]["id"], id);
+            assert_eq!(out.writes[0]["result"]["outcome"]["optionId"], "yes");
+        }
+        out = Out::default();
+        acp.receive(
+            ask(9, json!({"toolCallId": "t3", "kind": "execute"})),
+            &mut out,
+        );
+        assert!(asked(&out) && out.writes.is_empty());
+
+        // Other permissions ask for edits too.
+        let mut out = Out::default();
+        let ask_options = Options {
+            permissions: Permissions::Ask,
+            ..options
+        };
+        let mut acp = grok_session(ask_options, "grok-4.7", &mut out);
+        out = Out::default();
+        acp.receive(
+            ask(7, json!({"toolCallId": "t2", "kind": "edit"})),
+            &mut out,
+        );
+        assert!(asked(&out));
     }
 
     #[test]

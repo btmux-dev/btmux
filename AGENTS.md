@@ -376,7 +376,10 @@ agent-host`, which spawns the agent (`claude -p --input-format stream-json`,
 `drivers/acp.rs` with a `Flavor` each: Grok's approval mode is `_meta`
 `autoMode`/`yoloMode` when a session opens, its model `grok agent -m`, so
 the session lists that model's efforts, and its effort the
-`reasoning_effort` option, set only when listed, else reported) and drives it with a driver per protocol
+`reasoning_effort` option, set only when listed, else reported; a model
+other than the session's is set as the `model` option, whose reply lists
+its efforts; Grok has no accept-edits over ACP, so the driver approves `edit`
+permission requests itself) and drives it with a driver per protocol
 (`drivers/`: translates agent lines and server commands into `ChatEvent`s,
 tested on recorded sessions). The host owns the chat's events,
 numbering them (`SeqEvent`), prints them to the pane (`render.rs`), where
