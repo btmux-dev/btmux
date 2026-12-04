@@ -261,7 +261,6 @@ export function TasksView({ request, onGoToPane, keys }: Props) {
         onDelete={() => {
           if (!editing) return;
           setConfirm({ ...deleteDraft(editing), id: editing.id });
-          setEditingId(null);
         }}
         request={request}
       />

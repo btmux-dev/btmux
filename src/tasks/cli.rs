@@ -331,7 +331,7 @@ pub async fn run(profile: Option<&str>, command: &TaskCommand) -> i32 {
     let (id, action) = match command {
         TaskCommand::Create(args) => return create(profile, args).await,
         TaskCommand::Edit { id, request } => return edit(profile, *id, request).await,
-        TaskCommand::Start { id } => (id, TaskAction::Start),
+        TaskCommand::Start { id } => (id, TaskAction::Start { request: None }),
         TaskCommand::List => return print(profile, "/api/tasks").await,
         TaskCommand::Profile { command } => return profile_command(profile, command).await,
         TaskCommand::Show { id } => return print(profile, &format!("/api/tasks/{id}")).await,

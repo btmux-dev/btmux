@@ -82,7 +82,9 @@ until it starts. It is checked when saved, as a new task is, and again when
 it starts. A draft made from a [profile](#profiles) keeps the profile's
 name and takes the profile's settings when it starts, so changes to the
 profile meanwhile apply. In the form, the profile stays linked while you
-leave its settings as they are; once you change them, the draft keeps yours.
+leave its settings as they are. Once you change them, the draft keeps yours.
+If the profile is deleted, choose another profile or **Use current settings**
+to keep the settings from when the draft was last saved.
 
 ## Profiles
 
@@ -406,7 +408,9 @@ report), `fix-checks`, `resolve-conflicts`, `merge`, `clean-up`, `delete`
 (of a finished task or a draft), and, for drafts, `start` and `update_draft`.
 Over REST the body is `{"type": "cancel"}`, with underscores (`restart_step`);
 `mark_done` takes a `summary`, and `update_draft` a `request` with the fields
-`POST /api/tasks` takes, without `draft`. For `clean_up`, REST takes `keep_branch`. The CLI and MCP keep
+`POST /api/tasks` takes, without `draft`. REST and MCP also accept an optional
+`request` with `start` to apply edits and start the draft together. For
+`clean_up`, REST takes `keep_branch`. The CLI and MCP keep
 the branch by default. `--delete-branch` or `delete_branch` deletes the
 local branch and also deletes the remote branch after a merge.
 

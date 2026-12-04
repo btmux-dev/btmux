@@ -269,7 +269,7 @@ pub async fn act(
     id: TaskId,
     action: TaskAction,
 ) -> Result<(), String> {
-    if matches!(action, TaskAction::Start) {
+    if matches!(action, TaskAction::Start { .. }) {
         refuse_agents(state, caller).await?;
     }
     super::act(state, id, action).await
@@ -595,7 +595,17 @@ mod tests {
         let update = |request| TaskAction::UpdateDraft {
             request: Box::new(request),
         };
-        assert!(act(&state, caller, id, update(invalid)).await.is_err());
+        assert!(act(&state, caller, id, update(invalid.clone()))
+            .await
+            .is_err());
+        let start_with = |request| TaskAction::Start { request };
+        assert!(act(&state, caller, id, start_with(Some(Box::new(invalid))))
+            .await
+            .is_err());
+        assert_eq!(
+            state.read().await.tasks.get(id).unwrap().request,
+            Some(request())
+        );
 
         let mut amended = super::super::tests::spec();
         amended.title = "Fix it better".into();
@@ -622,14 +632,19 @@ mod tests {
         };
         assert!(act(&state, caller, id, stages).await.is_err());
 
-        act(&state, caller, id, TaskAction::Start).await.unwrap();
+        let mut starting = super::super::tests::spec();
+        starting.title = "Fix the draft at start".into();
+        let starting = TaskRequest::Explicit(starting);
+        act(&state, caller, id, start_with(Some(Box::new(starting))))
+            .await
+            .unwrap();
         let task = state.read().await.tasks.get(id).unwrap();
         assert_eq!(task.id, id);
         assert_eq!(task.phase, Phase::Setup);
-        assert_eq!(task.title, "Fix it better");
+        assert_eq!(task.title, "Fix the draft at start");
         assert_eq!(task.request, None);
         assert_eq!(TaskState::of(&task), TaskState::Running);
-        for action in [TaskAction::Start, update(amended), TaskAction::Delete] {
+        for action in [start_with(None), update(amended), TaskAction::Delete] {
             assert!(act(&state, caller, id, action).await.is_err());
         }
 
@@ -661,9 +676,16 @@ mod tests {
             request: Box::new(request()),
         };
         act(&state, caller, draft.id, update).await.unwrap();
-        let error = act(&state, caller, draft.id, TaskAction::Start)
-            .await
-            .unwrap_err();
+        let error = act(
+            &state,
+            caller,
+            draft.id,
+            TaskAction::Start {
+                request: Some(Box::new(request())),
+            },
+        )
+        .await
+        .unwrap_err();
         assert!(error.contains(&format!("task {id}")), "{error}");
         act(&state, caller, draft.id, TaskAction::Delete)
             .await
@@ -678,8 +700,13 @@ mod tests {
             .update(id, |t| t.phase = Phase::Canceled);
         assert!(refuse_agents(&state, caller).await.is_ok());
         let anyone = TaskCaller::from_request(&HeaderMap::new(), None);
-        act(&state, anyone, draft.id, TaskAction::Start)
-            .await
-            .unwrap();
+        act(
+            &state,
+            anyone,
+            draft.id,
+            TaskAction::Start { request: None },
+        )
+        .await
+        .unwrap();
     }
 }

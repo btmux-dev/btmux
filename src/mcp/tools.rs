@@ -159,7 +159,7 @@ struct TaskActionParams {
     stage_index: Option<usize>,
     /// For remove_stage: the stage list the caller selected from, if available.
     expected_stages: Option<Vec<tasks::ReviewStage>>,
-    /// For update_draft: the draft's new request, as in create_task without `draft`.
+    /// For update_draft or start: the draft's new request, as in create_task without `draft`.
     request: Option<tasks::TaskRequest>,
 }
 
@@ -819,7 +819,9 @@ impl BtmuxMcpServer {
                     ErrorData::invalid_params("update_draft needs request", None)
                 })?),
             },
-            TaskActionName::Start => TaskAction::Start,
+            TaskActionName::Start => TaskAction::Start {
+                request: draft.map(Box::new),
+            },
         };
         let peer = parts
             .extensions

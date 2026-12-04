@@ -423,7 +423,11 @@ mod tests {
 
     #[tokio::test]
     async fn drafts_take_their_profile_when_started() {
+        let dir = std::env::temp_dir().join(format!("btmux-draft-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("tasks.json");
         let mgr = manager();
+        mgr.tasks.load(path.clone());
         mgr.tasks.profiles.save(&profile()).unwrap();
         let request = TaskRequest::Profile(bare("Thorough"));
         assert!(super::super::create_draft(&mgr, TaskRequest::Profile(bare("Missing"))).is_err());
@@ -431,13 +435,11 @@ mod tests {
         let draft = mgr.tasks.get(id).unwrap();
         assert_eq!(draft.request, Some(request));
         assert_eq!(draft.merge, MergeMode::Auto);
-        // Saved as given, and loaded as the same kind of request.
-        let saved = serde_json::to_value(&draft).unwrap();
-        assert_eq!(saved["request"]["profile"], "Thorough");
-        assert_eq!(
-            serde_json::from_value::<super::super::Task>(saved).unwrap(),
-            draft
-        );
+        drop(mgr);
+
+        let mgr = manager();
+        mgr.tasks.load(path);
+        assert_eq!(mgr.tasks.get(id).unwrap(), draft);
 
         // Changed meanwhile.
         let manual = TaskProfile {
@@ -446,11 +448,12 @@ mod tests {
         };
         mgr.tasks.profiles.save(&manual).unwrap();
         let state = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
-        let start = super::super::TaskAction::Start;
+        let start = super::super::TaskAction::Start { request: None };
         super::super::act(&state, id, start).await.unwrap();
         let task = state.read().await.tasks.get(id).unwrap();
         assert_eq!(task.merge, MergeMode::Manual);
         assert_eq!(task.phase, super::super::Phase::Setup);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]
@@ -461,7 +464,7 @@ mod tests {
         let id = super::super::create_draft(&mgr, request).unwrap();
         mgr.tasks.profiles.delete("Thorough").unwrap();
         let state = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
-        let start = super::super::TaskAction::Start;
+        let start = super::super::TaskAction::Start { request: None };
         let error = super::super::act(&state, id, start).await.unwrap_err();
         assert!(error.contains("No task profile"), "{error}");
         let task = state.read().await.tasks.get(id).unwrap();

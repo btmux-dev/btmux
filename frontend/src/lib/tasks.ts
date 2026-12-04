@@ -516,8 +516,9 @@ export function draftSpec(task: Task, profiles: TaskProfile[]): TaskSpec {
     implementer_questions: task.implementer_questions,
     reviewer_questions: task.reviewer_questions,
   };
-  const profile = request && profiles.find((p) => p.name === request.profile);
-  if (!request || !profile) return resolved;
+  if (!request) return resolved;
+  const profile = profiles.find((p) => p.name === request.profile.trim());
+  if (!profile) return { ...resolved, title: request.title, body: request.body };
   return {
     ...applyProfile(resolved, profile),
     title: request.title,

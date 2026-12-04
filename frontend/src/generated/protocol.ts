@@ -1219,7 +1219,7 @@ export type TaskAction = { "type": "cancel" } | { "type": "retry" } | { "type": 
 /**
  * The stage list the caller selected from, if it has one.
  */
-expected_stages: Array<ReviewStage> | null, } | { "type": "clean_up", keep_branch: boolean, } | { "type": "delete" } | { "type": "update_draft", request: TaskRequest, } | { "type": "start" };
+expected_stages: Array<ReviewStage> | null, } | { "type": "clean_up", keep_branch: boolean, } | { "type": "delete" } | { "type": "update_draft", request: TaskRequest, } | { "type": "start", request?: TaskRequest, };
 
 // prettier-ignore
 export type ConfigUpdate = { prefix?: string, shell?: string, show_pane_titles?: boolean, keys?: { [key in string]: string }, session_sort?: SessionSort, window_sort?: WindowSort, editor?: Editor,

@@ -9029,11 +9029,21 @@
           },
           {
             "type": "object",
-            "description": "Start a draft, keeping its number.",
+            "description": "Start a draft, keeping its number. An optional request replaces its\nsettings as part of the same action.",
             "required": [
               "type"
             ],
             "properties": {
+              "request": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/TaskRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "type": {
                 "type": "string",
                 "enum": [

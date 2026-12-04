@@ -848,8 +848,13 @@ pub enum TaskAction {
     Delete,
     /// Replace a draft's request.
     UpdateDraft { request: Box<TaskRequest> },
-    /// Start a draft, keeping its number.
-    Start,
+    /// Start a draft, keeping its number. An optional request replaces its
+    /// settings as part of the same action.
+    Start {
+        #[serde(default)]
+        #[cfg_attr(test, ts(optional))]
+        request: Option<Box<TaskRequest>>,
+    },
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -1610,14 +1615,17 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
             updated.ok_or_else(|| format!("No task #{id}"))??;
             Ok(())
         }
-        TaskAction::Start => {
+        TaskAction::Start { request } => {
             let mgr = state.read().await;
             let profiles = &mgr.tasks.profiles;
             let started = mgr.tasks.update(id, |task| {
-                let Some(request) = task.request.clone().filter(|_| task.phase == Phase::Draft)
-                else {
+                if task.phase != Phase::Draft {
                     return Err(NOT_DRAFT.to_string());
-                };
+                }
+                let request = request
+                    .map(|request| *request)
+                    .or_else(|| task.request.clone())
+                    .ok_or_else(|| "The draft has no request".to_string())?;
                 // Profiles may have changed since it was saved.
                 let started = checked(request.resolve(profiles)?)?;
                 *task = Task { id, ..started };
