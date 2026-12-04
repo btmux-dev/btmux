@@ -51,7 +51,7 @@ import { APPEARANCES } from '../lib/appearance';
 import { worktreeLabel } from '../lib/gitIdentity';
 import { actionLabel, popupIndex } from '../lib/actionLabel';
 import { keyCaster } from '../lib/keyCast';
-import { chatAgents, NO_CHAT_AGENTS, newChat } from '../lib/chat/agents';
+import { chatAgents, newChat, noChatAgents } from '../lib/chat/agents';
 import { cliLabel } from '../lib/tasks';
 import { OPEN_SETTINGS, workbenchKey, type WorkbenchKey } from '../lib/workbenchKeys';
 
@@ -775,7 +775,7 @@ export function runAction(
     case 'new-chat': {
       const agents = chatAgents(store.config, session, store.sandboxHealth);
       if (!agents?.length) {
-        store.showToast(agents ? NO_CHAT_AGENTS : 'Chat agent availability is unknown', 'info');
+        store.showToast(noChatAgents(agents, session), 'info');
         break;
       }
       openOverlay({

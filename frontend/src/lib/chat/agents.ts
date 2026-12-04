@@ -3,7 +3,14 @@ import type { SessionState } from '../../state/types';
 import { useStore } from '../../state/store';
 import { startChat } from './start';
 
-export const NO_CHAT_AGENTS = 'No chat agent is installed: install Claude Code, Codex, or Antigravity CLI';
+/** Why New chat offers nothing: `agents` from `chatAgents`. */
+export function noChatAgents(agents: AgentCli[] | null, session: SessionState | null | undefined): string {
+  if (session?.runtime.type !== 'multipass')
+    return 'No chat agent is installed: install Claude Code, Codex, or Antigravity CLI';
+  return agents
+    ? 'No chat agent is installed in the sandbox for this shell'
+    : 'The sandbox hasn’t reported its chat agents yet: start it, or try again shortly';
+}
 
 /**
  * The agents New chat offers in a session, `[chat] default-agent` first. A
