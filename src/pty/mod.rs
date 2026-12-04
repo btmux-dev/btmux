@@ -27,6 +27,12 @@ use uuid::Uuid;
 #[cfg(windows)]
 use windows::{attached, foreground, reads_lines, resize_master, Master, Probe};
 
+/// Discard unread replies to the shell's prompt queries at agent startup.
+pub(crate) fn discard_typeahead() {
+    #[cfg(unix)]
+    unix::discard_typeahead();
+}
+
 /// Largest single write to a PTY's input queue.
 pub const MAX_INPUT: usize = 64 * 1024;
 

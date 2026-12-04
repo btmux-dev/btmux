@@ -833,6 +833,18 @@ pub(super) fn reads_lines(probe: &Probe) -> bool {
     })
 }
 
+pub(super) fn discard_typeahead() {
+    let stdin = std::io::stdin();
+    // tcflush can stop a background job with SIGTTOU.
+    if unsafe { libc::tcgetpgrp(stdin.as_raw_fd()) == libc::getpgrp() } {
+        discard_input(&stdin);
+    }
+}
+
+fn discard_input(terminal: impl std::os::fd::AsFd) {
+    let _ = nix::sys::termios::tcflush(terminal, nix::sys::termios::FlushArg::TCIFLUSH);
+}
+
 /// Canonical input without echo: a password prompt, not a raw-mode program.
 fn canonical_without_echo(flags: nix::sys::termios::LocalFlags) -> bool {
     use nix::sys::termios::LocalFlags;
@@ -897,7 +909,7 @@ fn set_size(fd: RawFd, cols: u16, rows: u16) {
 
 #[cfg(test)]
 mod tests {
-    use super::canonical_without_echo;
+    use super::*;
     use nix::sys::termios::{tcgetattr, tcsetattr, LocalFlags, SetArg};
 
     /// The master reports the terminal's modes, as a program sets them on its side.
@@ -922,5 +934,47 @@ mod tests {
             LocalFlags::empty(),
             LocalFlags::ICANON | LocalFlags::ECHO
         ));
+    }
+
+    #[test]
+    fn queued_replies_are_discarded_before_reading_lines() {
+        fn wait_for_input(file: &File) {
+            let mut fd = libc::pollfd {
+                fd: file.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            assert_eq!(unsafe { libc::poll(&mut fd, 1, 2000) }, 1);
+            assert_ne!(fd.revents & libc::POLLIN, 0);
+        }
+
+        let pair = nix::pty::openpty(None, None).unwrap();
+        let mut master = File::from(pair.master);
+        let mut slave = File::from(pair.slave);
+        let modes = LocalFlags::ICANON | LocalFlags::ECHO;
+        let mut attrs = tcgetattr(&slave).unwrap();
+        attrs.local_flags.remove(modes);
+        tcsetattr(&slave, SetArg::TCSANOW, &attrs).unwrap();
+        master.write_all(b"\x1b[5;1R").unwrap();
+        wait_for_input(&slave);
+
+        attrs.local_flags.insert(modes);
+        tcsetattr(&slave, SetArg::TCSANOW, &attrs).unwrap();
+        discard_input(&slave);
+        master.write_all(b"ok\n").unwrap();
+
+        wait_for_input(&slave);
+        let mut line = [0; 16];
+        let n = slave.read(&mut line).unwrap();
+        assert_eq!(&line[..n], b"ok\n");
+        let mut echo = [0; 4];
+        let mut read = 0;
+        while read < echo.len() {
+            wait_for_input(&master);
+            let n = master.read(&mut echo[read..]).unwrap();
+            assert_ne!(n, 0);
+            read += n;
+        }
+        assert_eq!(&echo, b"ok\r\n");
     }
 }
