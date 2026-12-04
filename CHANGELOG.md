@@ -8,6 +8,8 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+## [0.0.235] - 2026-12-04
+
 ### Added
 
 - Chats: Claude Code, Codex, or Antigravity CLI run headless and shown over
@@ -16,8 +18,10 @@ actions, saved state, and API types can change in any release.
   with `<prefix> + A`, the command palette, or `btmux chat`; switch to the
   agent's terminal interface at any time. `read_chat` and `create_chat` over
   REST and MCP, and `send_prompt` sends a chat a message.
+  ([PR 253](https://github.com/btmux-dev/btmux/pull/253))
 - Tasks can run their agents as chats (**Agents run as**, `--interface chat`,
   `[tasks] interface`), with their own `chat-permissions`.
+  ([PR 253](https://github.com/btmux-dev/btmux/pull/253))
 - Show or hide the active pane's chat and start new chats from the status
   bar, narrow-window Tools menu, and phone dock. `<prefix> + A` and the
   palette's **New chat** list installed agents with the default first when
