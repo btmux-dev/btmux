@@ -1,0 +1,102 @@
+---
+title: "Chat"
+sidebar:
+  order: 2
+---
+
+A chat runs Claude Code, Codex, or Antigravity CLI without its terminal
+interface and shows it over its pane as a conversation: formatted replies,
+the agent's thinking, its tool calls with their diffs, its plan, and cards
+for the permissions and questions it asks you. The agent still runs in the
+pane, on the server, with your environment, so it works like the agent's
+terminal interface and you can switch to that at any time.
+
+## Starting a chat
+
+| Key or command        | Does                                                         |
+| --------------------- | ------------------------------------------------------------ |
+| `<prefix> + A`        | New chat with the default agent, in a pane beside this one   |
+| `btmux chat`          | Runs a chat in this pane                                     |
+| `btmux chat codex --split -- 'Fix the build'` | In a new pane beside this one, with a first message |
+
+The command palette also has **New chat (Claude Code)**, **(Codex)**, and
+**(Antigravity CLI)**, and **Toggle chat**, which shows or hides the chat over
+the active pane. `btmux chat` takes the agent (`claude`, `codex`, or `agy`),
+`--model`, `--effort`, `--resume` with a session ID to continue, and
+`--window` for a new window. The agent's CLI must be installed on the server.
+
+## Using a chat
+
+Type in the message box and press Enter; Shift+Enter starts a new line. Paste
+or drop images to send them with the message. While the agent works:
+
+- A message sent to Claude Code or Antigravity CLI waits for the turn to
+  end. Codex takes it at once, to steer the turn.
+- Esc in the message box, or **Stop**, interrupts the turn.
+- A permission request shows the options the agent offers, and a question
+  its choices and a box for another answer. The first answer from any client
+  wins; the pane also takes a number.
+
+The status beside the agent's name says whether it is working, needs you,
+failed, or has ended. A file an edit changed opens in the editor over the
+pane when you click its path. **Show the terminal** hides the chat, which
+**Show chat** on the pane brings back; the pane shows the transcript as
+text. The chat's menu has:
+
+| Item                | Does                                                                    |
+| ------------------- | ----------------------------------------------------------------------- |
+| Continue in the TUI | Ends the chat and starts the agent's terminal interface on its session  |
+| End the chat        | Stops the agent; the transcript stays readable                          |
+
+A chat whose agent ended, crashed, or didn't survive a restart is read-only
+until you choose **Resume**, which continues its session. Chats are saved
+under btmux's state directory, so they outlast restarts and upgrades. In the
+[agent view](index.md), **Open chat** shows a chat agent's conversation.
+
+Replies are shown as Markdown but never as raw HTML, links open in a new tab
+without access to btmux, and remote images aren't loaded.
+
+On a phone, the message box stays above the dock and the keyboard.
+
+## Permissions
+
+`permissions` sets what the agent may do without asking:
+
+| Value          | Asks before                     |
+| -------------- | ------------------------------- |
+| `ask`          | Edits and commands. The default |
+| `accept-edits` | Commands                        |
+| `bypass`       | Nothing                         |
+
+The Settings dialog's General tab sets it and the default agent too.
+
+## Scripts and agents
+
+[`send_prompt`](orchestrating.md) and `btmux prompt` send a message to a chat
+and wait for the reply as for any agent. `GET /api/panes/<id>/chat` and the
+`read_chat` MCP tool return a chat's conversation, and `POST /api/chats` and
+`create_chat` start one. [Tasks](tasks.md#agents-as-chats) can run their
+agents as chats.
+
+## Configuration
+
+```toml
+[chat]
+default-agent = "claude"   # "claude", "codex", or "agy"
+permissions = "ask"        # "ask", "accept-edits", or "bypass"
+claude-args = []           # more arguments for each agent
+codex-args = []            # only "-c", "KEY=VALUE" and "--enable", "FEATURE" pairs
+agy-args = []
+```
+
+The values shown are the defaults.
+
+## Internals
+
+The pane runs the hidden `btmux agent-host`, which starts the agent headless:
+Claude Code with `-p --input-format stream-json`, Codex with `codex
+app-server`, and Antigravity CLI with `agy acp`. It turns the agent's output
+into chat events, prints them in the pane, and sends them to the server over
+`/ws/panes/<id>/agent-host`, reconnecting after drops and upgrades. Clients
+follow a chat over `/ws/chat/<pane>`. Its state counts as the agent's status,
+so notifications, the agent view, and waits work as for agents in terminals.

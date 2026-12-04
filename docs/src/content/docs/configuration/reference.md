@@ -156,6 +156,7 @@ Every option with its default, as `btmux generate-config` prints it. Uncomment a
 # navigate-left = "ArrowLeft"
 # navigate-right = "ArrowRight"
 # navigate-up = "ArrowUp"
+# new-chat = "A"
 # new-session = "C"
 # new-window = "c"
 # new-worktree = "W"
@@ -278,6 +279,17 @@ Every option with its default, as `btmux generate-config` prints it. Uncomment a
 # agy-args = ["--mode", "auto"]
 # trust-worktrees = true   # agy: trust a worktree of a repository it trusts, for the session
 # fix-checks = 3   # times the implementer may fix failed checks before asking you; 0 is off
+# interface = "tui"   # "tui" runs agents in terminals, "chat" as chats over their panes
+# chat-permissions = "accept-edits"   # a task's chats: "ask", "accept-edits", or "bypass"
+
+# Chats: Claude Code, Codex, or Antigravity CLI run headless in a pane and shown
+# as a chat over it (`btmux chat`, the new-chat key binding).
+# [chat]
+# default-agent = "claude"   # "claude", "codex", or "agy"
+# permissions = "ask"   # "ask", "accept-edits" (edits without asking), or "bypass" (never asks)
+# claude-args = []
+# codex-args = []   # only "-c", "KEY=VALUE" and "--enable", "FEATURE" pairs
+# agy-args = []
 
 # Language servers for the native editor. Built in: rust-analyzer,
 # typescript-language-server, ty and ruff, gopls, clangd, roslyn (C#,

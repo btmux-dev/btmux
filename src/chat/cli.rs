@@ -11,8 +11,10 @@ pub struct ChatArgs {
     /// claude, codex, or agy; default `[chat] default-agent`.
     #[arg(value_enum)]
     pub agent: Option<AgentCli>,
+    /// The model, as the agent names it; default the agent's.
     #[arg(long)]
     pub model: Option<String>,
+    /// The reasoning effort, as the agent names it; default the agent's.
     #[arg(long)]
     pub effort: Option<String>,
     /// Continue the agent's session with this ID.
