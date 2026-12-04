@@ -15,11 +15,13 @@ actions, saved state, and API types can change in any release.
   ([PR 257](https://github.com/btmux-dev/btmux/pull/257))
 - An `auto` chat permission mode: each agent's own auto mode (Claude Code's
   `auto`, Codex's `--approve-for-me` reviewer, Antigravity CLI's `auto`).
+  ([PR 259](https://github.com/btmux-dev/btmux/pull/259))
 
 ### Changed
 
 - Tasks' chats default to `auto` permissions (`[tasks] chat-permissions`), as
   their terminal agents do, rather than `accept-edits`.
+  ([PR 259](https://github.com/btmux-dev/btmux/pull/259))
 
 ## [0.0.235] - 2026-12-04
 

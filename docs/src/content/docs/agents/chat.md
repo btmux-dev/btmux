@@ -78,12 +78,12 @@ dictation. Each tab keeps its own text draft through reloads.
 
 `permissions` sets what the agent may do without asking:
 
-| Value          | Asks before                             |
-| -------------- | --------------------------------------- |
-| `ask`          | Edits and commands. The default         |
-| `accept-edits` | Commands                                |
-| `auto`         | What the agent's auto mode judges risky |
-| `bypass`       | Nothing                                 |
+| Value          | Asks before                                        |
+| -------------- | -------------------------------------------------- |
+| `ask`          | Edits and commands. The default                    |
+| `accept-edits` | Commands                                           |
+| `auto`         | As the agent's own automatic approval rules decide |
+| `bypass`       | Nothing                                            |
 
 `auto` is each agent's own auto mode, as its terminal interface runs it for
 [tasks](tasks.md): Claude Code's `auto` permission mode, Codex's
@@ -96,8 +96,8 @@ uses `accept-edits`.
 Codex has no mode that asks before every command but not before edits. With
 `accept-edits` it uses its `on-request` approvals in its `workspace-write`
 sandbox: commands run in the sandbox without asking, and it asks before
-leaving it. `auto` is the same, with its reviewer deciding what you'd be
-asked. `ask` is its `untrusted` approvals, and `bypass` is `never` with full
+leaving it. `auto` is the same, but its reviewer approves or denies what
+you'd be asked about. `ask` is its `untrusted` approvals, and `bypass` is `never` with full
 access.
 
 The Settings dialog's General tab sets it and the default agent too.
