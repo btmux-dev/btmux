@@ -50,7 +50,9 @@ setup again is safe and updates what an older btmux installed.
 
 `setup` and `remove` take `--agent claude`, `codex`, `gemini`, `agy`, or `grok`
 (repeatable), `--dry-run` to report what would change, and `--json`. With no
-agent found, setup puts the skill alone in `~/.agents/skills`. A `btmux` skill
+agent found, setup puts the skill alone in `~/.agents/skills`. Removing one
+agent keeps a skill in `~/.agents/skills` while another agent set up for
+btmux reads it. A `btmux` skill
 that btmux didn't install is left alone and reported as a conflict, and the
 context hook isn't added; `--force` moves the skill to the trash and replaces
 it.

@@ -95,7 +95,10 @@ Antigravity CLI without an `auto` mode uses `accept-edits`.
 
 Grok Build sets its approval mode when the chat opens, so its mode menu
 switches only between Agent, Plan, and Ask (questions only). It has no mode
-that edits without asking, so `accept-edits` asks before edits too.
+that edits without asking, so `accept-edits` asks before edits too. Only
+some Grok models have an effort setting, each with its own levels; a chat
+whose model doesn't take the effort asked for says so and uses the model's
+default.
 
 Codex has no mode that asks before every command but not before edits. With
 `accept-edits` it uses its `on-request` approvals in its `workspace-write`

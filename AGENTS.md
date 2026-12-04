@@ -208,7 +208,7 @@ SessionStart hooks can't add context), a context hook. The guide is `skills/btmu
 skills add` copies), which `show` prints without its frontmatter; the skill
 is a marked stub telling the agent to run `btmux skill show`, in
 `$CLAUDE_CONFIG_DIR/skills/btmux` (`~/.claude`), `~/.agents/skills/btmux`
-(Codex, Grok Build), and `~/.gemini/config/skills/btmux` (Antigravity). A foreign skill is a conflict without `--force` (which trashes it),
+(Codex, Grok Build), and `~/.gemini/config/skills/btmux` (Antigravity). Removing one agent keeps the shared skill while another agent reading it has btmux's status hooks (`other_readers`). A foreign skill is a conflict without `--force` (which trashes it),
 and its agent's context hook is skipped. The context hook runs the hidden
 `btmux skill context --agent NAME`, which prints
 `hookSpecificOutput.additionalContext` naming the pane. Hooks merge and remove
@@ -374,8 +374,9 @@ over the pane as a chat (`ChatSurface.tsx`). The pane runs the hidden `btmux
 agent-host`, which spawns the agent (`claude -p --input-format stream-json`,
 `codex app-server`, `agy acp`, `grok agent stdio`; the last two speak ACP,
 `drivers/acp.rs` with a `Flavor` each: Grok's approval mode is `_meta`
-`autoMode`/`yoloMode` when a session opens, its effort `grok agent
---reasoning-effort`) and drives it with a driver per protocol
+`autoMode`/`yoloMode` when a session opens, its model `grok agent -m`, so
+the session lists that model's efforts, and its effort the
+`reasoning_effort` option, set only when listed, else reported) and drives it with a driver per protocol
 (`drivers/`: translates agent lines and server commands into `ChatEvent`s,
 tested on recorded sessions). The host owns the chat's events,
 numbering them (`SeqEvent`), prints them to the pane (`render.rs`), where

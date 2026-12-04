@@ -358,6 +358,8 @@ enum Change {
     Absent,
     /// A skill or named hook btmux didn't install, left alone.
     Kept,
+    /// A shared skill another agent set up for btmux still reads.
+    InUse,
     Failed,
 }
 
@@ -585,9 +587,11 @@ fn remove(agents: &[Agent], dry_run: bool) -> Result<Vec<Step>, String> {
         dirs.push((shared, Vec::new()));
     }
     for (dir, readers) in dirs {
+        let in_use = !all && !other_readers(&dir, &agents, &home, has_btmux_hooks).is_empty();
         let result = match skill_state(&dir) {
             Installed::Missing => Ok(Change::Absent),
             Installed::Foreign => Ok(Change::Kept),
+            Installed::Current | Installed::Outdated if in_use => Ok(Change::InUse),
             Installed::Current | Installed::Outdated if dry_run => Ok(Change::Removed),
             Installed::Current | Installed::Outdated => {
                 remove_skill(&dir).map(|()| Change::Removed)
@@ -605,6 +609,32 @@ fn remove(agents: &[Agent], dry_run: bool) -> Result<Vec<Step>, String> {
         steps.push(step(vec![agent], Part::StatusHooks, path, result));
     }
     Ok(steps)
+}
+
+/// Agents besides `removing` that read the skill in `dir` and, by
+/// `set_up`, are set up for btmux.
+fn other_readers(
+    dir: &Path,
+    removing: &[Agent],
+    home: &Path,
+    set_up: impl Fn(Agent) -> bool,
+) -> Vec<Agent> {
+    AGENTS
+        .into_iter()
+        .filter(|agent| !removing.contains(agent))
+        .filter(|agent| agent.skill_dir(home).as_deref() == Some(dir))
+        .filter(|agent| set_up(*agent))
+        .collect()
+}
+
+/// Its status hooks are installed.
+fn has_btmux_hooks(agent: Agent) -> bool {
+    agent.target().config_path().is_ok_and(|path| {
+        matches!(
+            hooks_state(&path, &agent.status_hooks()),
+            Ok(Installed::Current | Installed::Outdated)
+        )
+    })
 }
 
 /// `path` with the home directory as `~`.
@@ -665,6 +695,12 @@ fn print_steps(action: &str, steps: &[Step], dry_run: bool, json: bool) -> i32 {
             "\nA skill named btmux that btmux didn't install was left alone, and the \
              context hook that points at it wasn't added. Run again with --force to \
              replace it."
+        );
+    }
+    if steps.iter().any(|s| s.change == Change::InUse) {
+        println!(
+            "\nThe shared skill stays, since another agent set up for btmux reads it. \
+             Remove that agent's setup too, or run remove without --agent, to remove it."
         );
     }
     if conflict(false) {
@@ -901,6 +937,27 @@ mod tests {
 
     fn temp() -> PathBuf {
         std::env::temp_dir().join(format!("btmux-skill-{}", uuid::Uuid::new_v4()))
+    }
+
+    #[test]
+    fn shared_skill_stays_while_another_reader_is_set_up() {
+        let home = Path::new("/home/u");
+        let shared = shared_dir(home);
+        let codex_set_up = |agent| agent == Agent::Codex;
+        assert_eq!(
+            other_readers(&shared, &[Agent::Grok], home, codex_set_up),
+            [Agent::Codex]
+        );
+        assert_eq!(
+            other_readers(&shared, &[Agent::Codex], home, |agent| agent == Agent::Grok),
+            [Agent::Grok]
+        );
+        // Removing both, or with the other not set up, removes it.
+        assert!(other_readers(&shared, &[Agent::Grok, Agent::Codex], home, |_| true).is_empty());
+        assert!(other_readers(&shared, &[Agent::Grok], home, |_| false).is_empty());
+        // Claude Code's skill is its own.
+        let claude = Agent::Claude.skill_dir(home).unwrap();
+        assert!(other_readers(&claude, &[Agent::Claude], home, |_| true).is_empty());
     }
 
     #[test]

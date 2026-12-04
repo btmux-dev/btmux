@@ -33,11 +33,13 @@ impl Flavor {
                 args
             }
             // `stdio` takes no options of its own; `agent` takes them all.
-            // The approval mode goes in `session_meta`.
+            // The approval mode goes in `session_meta`. The model opens the
+            // session, which then lists that model's efforts; its
+            // `--reasoning-effort` doesn't reach ACP sessions.
             Self::Grok => {
                 let mut args = vec!["agent".to_string()];
-                if let Some(effort) = &options.effort {
-                    args.extend(["--reasoning-effort".into(), effort.clone()]);
+                if let Some(model) = &options.model {
+                    args.extend(["-m".into(), model.clone()]);
                 }
                 args.extend(options.extra_args.iter().cloned());
                 args.push("stdio".into());
@@ -70,9 +72,44 @@ impl Flavor {
         }
     }
 
-    /// Effort is a session config option, not a flag.
-    fn effort_option(self) -> bool {
-        self == Self::Agy
+    /// The session config option that sets the effort.
+    fn effort_option(self) -> &'static str {
+        match self {
+            Self::Agy => "thought_level",
+            Self::Grok => "reasoning_effort",
+        }
+    }
+
+    /// Why `effort` can't be set on the session `opened` describes. Grok
+    /// lists the efforts of the session's model, and some models take none.
+    fn effort_refused(self, opened: &Value, effort: &str) -> Option<String> {
+        let options = opened["configOptions"].as_array()?;
+        if self == Self::Agy {
+            return None;
+        }
+        let model = opened["models"]["currentModelId"]
+            .as_str()
+            .unwrap_or("This model");
+        let Some(option) = options
+            .iter()
+            .find(|option| option["id"] == self.effort_option())
+        else {
+            return Some(format!(
+                "{model} has no reasoning effort setting, so effort {effort} wasn't applied."
+            ));
+        };
+        let efforts: Vec<&str> = option["options"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|choice| choice["value"].as_str())
+            .collect();
+        (!efforts.contains(&effort)).then(|| {
+            format!(
+                "{model} doesn't take effort {effort}, so it wasn't applied. It takes {}.",
+                efforts.join(", ")
+            )
+        })
     }
 }
 
@@ -245,17 +282,21 @@ impl Acp {
                 self.info.model = Some(model);
             }
         }
-        if let Some(effort) = self
-            .options
-            .effort
-            .clone()
-            .filter(|_| self.flavor.effort_option())
-        {
-            self.request(
-                "session/set_config_option",
-                json!({ "sessionId": session, "configId": "thought_level", "value": effort }),
-                out,
-            );
+        if let Some(effort) = self.options.effort.clone() {
+            match self.flavor.effort_refused(result, &effort) {
+                Some(message) => out.event(ChatEvent::Error { message }),
+                None => {
+                    self.request(
+                        "session/set_config_option",
+                        json!({
+                            "sessionId": session,
+                            "configId": self.flavor.effort_option(),
+                            "value": effort,
+                        }),
+                        out,
+                    );
+                }
+            }
         }
         let wanted = self.flavor.modes(self.options.permissions);
         if let Some(mode) = wanted
@@ -276,10 +317,12 @@ impl Acp {
             return;
         };
         let error = message.get("error").map(|error| {
-            error["message"]
-                .as_str()
-                .unwrap_or("request failed")
-                .to_string()
+            let text = error["message"].as_str().unwrap_or("request failed");
+            // Grok says what was invalid in `data`.
+            match error["data"].as_str() {
+                Some(data) if !data.is_empty() => format!("{text}: {data}"),
+                _ => text.to_string(),
+            }
         });
         let result = &message["result"];
         match method {
@@ -949,10 +992,10 @@ mod tests {
     }
 
     #[test]
-    fn grok_sets_approval_in_session_meta_and_effort_as_a_flag() {
+    fn grok_sets_approval_in_session_meta_and_opens_with_the_model() {
         let options = |permissions, resume: Option<&str>| Options {
             permissions,
-            effort: Some("high".into()),
+            model: Some("grok-4.6".into()),
             resume: resume.map(Into::into),
             extra_args: vec!["--no-memory".into()],
             ..Options::default()
@@ -970,13 +1013,7 @@ mod tests {
         let (acp, open) = opened(Permissions::Auto, None, json!({}));
         assert_eq!(
             acp.args(),
-            [
-                "agent",
-                "--reasoning-effort",
-                "high",
-                "--no-memory",
-                "stdio"
-            ]
+            ["agent", "-m", "grok-4.6", "--no-memory", "stdio"]
         );
         assert_eq!(open["method"], "session/new");
         assert_eq!(open["params"]["_meta"], json!({ "autoMode": true }));
@@ -987,8 +1024,78 @@ mod tests {
         assert_eq!(open["params"]["_meta"], json!({ "yoloMode": true }));
         let (_, open) = opened(Permissions::AcceptEdits, None, json!({}));
         assert!(open["params"].get("_meta").is_none());
-        // Effort isn't a session option, and Ask is no approval mode.
-        let mut acp = Acp::new(Flavor::Grok, options(Permissions::Ask, None));
+    }
+
+    /// The writes and events after a Grok session opens with `config`
+    /// options, asked for `effort`.
+    fn grok_opened(effort: &str, config: Value) -> (Vec<Value>, Vec<ChatEvent>) {
+        let mut acp = Acp::new(
+            Flavor::Grok,
+            Options {
+                permissions: Permissions::Ask,
+                effort: Some(effort.into()),
+                ..Options::default()
+            },
+        );
+        let mut out = Out::default();
+        acp.start(&mut out);
+        acp.receive(
+            json!({"jsonrpc": "2.0", "id": 1, "result": {"agentCapabilities": {}}}),
+            &mut out,
+        );
+        out = Out::default();
+        acp.receive(
+            json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "s",
+                "models": {"currentModelId": "grok-4.6"},
+                "modes": {"currentModeId": "plan",
+                    "availableModes": [{"id": "default"}, {"id": "plan"}, {"id": "ask"}]},
+                "configOptions": config}}),
+            &mut out,
+        );
+        (out.writes, out.events)
+    }
+
+    #[test]
+    fn grok_effort_is_the_session_option_its_model_lists() {
+        let efforts = json!([
+            {"id": "model", "options": [{"value": "grok-4.6"}]},
+            {"id": "reasoning_effort", "currentValue": "high",
+             "options": [{"value": "low"}, {"value": "medium"}, {"value": "high"}]},
+        ]);
+        let (writes, events) = grok_opened("low", efforts.clone());
+        let set = writes
+            .iter()
+            .find(|w| w["method"] == "session/set_config_option")
+            .unwrap();
+        assert_eq!(set["params"]["configId"], "reasoning_effort");
+        assert_eq!(set["params"]["value"], "low");
+        assert!(!events.iter().any(|e| matches!(e, ChatEvent::Error { .. })));
+        // Ask is no approval mode: Grok's Agent mode asks.
+        let mode = writes.iter().find(|w| w["method"] == "session/set_mode");
+        assert_eq!(mode.unwrap()["params"]["modeId"], "default");
+
+        // An effort the model doesn't list, or a model without efforts, is
+        // reported instead of sent.
+        for (effort, config, says) in [
+            ("minimal", efforts, "It takes low, medium, high."),
+            (
+                "low",
+                json!([{"id": "model"}]),
+                "has no reasoning effort setting",
+            ),
+        ] {
+            let (writes, events) = grok_opened(effort, config);
+            assert!(!writes
+                .iter()
+                .any(|w| w["method"] == "session/set_config_option"));
+            assert!(events.iter().any(|e| matches!(e,
+                ChatEvent::Error { message } if message.contains(says))));
+        }
+    }
+
+    #[test]
+    fn errors_name_what_was_invalid() {
+        let mut acp = Acp::new(Flavor::Grok, Options::default());
         let mut out = Out::default();
         acp.start(&mut out);
         acp.receive(
@@ -996,18 +1103,12 @@ mod tests {
             &mut out,
         );
         acp.receive(
-            json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "s", "modes": {
-                "currentModeId": "plan",
-                "availableModes": [{"id": "default"}, {"id": "plan"}, {"id": "ask"}]}}}),
+            json!({"jsonrpc": "2.0", "id": 2, "error": {"code": -32602,
+                "message": "Invalid params", "data": "Cannot use this model: x"}}),
             &mut out,
         );
-        let methods: Vec<_> = out.writes.iter().map(|w| w["method"].clone()).collect();
-        assert!(!methods.contains(&json!("session/set_config_option")));
-        let mode = out
-            .writes
-            .iter()
-            .find(|w| w["method"] == "session/set_mode");
-        assert_eq!(mode.unwrap()["params"]["modeId"], "default");
+        assert!(out.events.iter().any(|e| matches!(e,
+            ChatEvent::Error { message } if message.ends_with("Invalid params: Cannot use this model: x"))));
     }
 
     #[test]

@@ -194,6 +194,72 @@ const GROK_COMMANDS: &[&str] = &[
     "wrap",
 ];
 
+/// `grok` options before a subcommand that take a value, from `grok --help`.
+const GROK_VALUE_OPTIONS: &[&str] = &[
+    "--add-dir",
+    "--agent",
+    "--agents",
+    "--allow",
+    "--allowedTools",
+    "--allowed-tools",
+    "--cwd",
+    "--debug-file",
+    "--deny",
+    "--disallowedTools",
+    "--disallowed-tools",
+    "--effort",
+    "--json-schema",
+    "--leader-socket",
+    "-m",
+    "--model",
+    "--max-turns",
+    "--output-format",
+    "--permission-mode",
+    "--reasoning-effort",
+    "--ref",
+    "--rules",
+    "-s",
+    "--session-id",
+    "--sandbox",
+    "--system-prompt",
+    "--system-prompt-file",
+    "--system-prompt-override",
+    "--tools",
+    "--worktree-ref",
+];
+
+/// Options whose value is optional: they take the next argument unless it
+/// is an option.
+const GROK_OPTIONAL_VALUE_OPTIONS: &[&str] = &["-r", "--resume", "-w", "--worktree"];
+
+/// Whether `grok ARGS` runs the TUI: neither a subcommand, found after any
+/// options, nor a headless run. After `--`, a word is a prompt.
+fn grok_is_tui(args: &[String]) -> bool {
+    let mut args = args.iter().map(String::as_str).peekable();
+    while let Some(arg) = args.next() {
+        let name = arg.split_once('=').map_or(arg, |(name, _)| name);
+        if matches!(name, "-p" | "--single" | "--prompt-file" | "--prompt-json") {
+            return false;
+        }
+        if arg == "--" {
+            return true;
+        }
+        if !arg.starts_with('-') {
+            return !GROK_COMMANDS.contains(&arg);
+        }
+        if arg.contains('=') {
+            continue;
+        }
+        let takes_next = GROK_VALUE_OPTIONS.contains(&arg)
+            || (GROK_OPTIONAL_VALUE_OPTIONS.contains(&arg)
+                && args.peek().is_some_and(|next| !next.starts_with('-')));
+        if takes_next {
+            args.next();
+        }
+    }
+    true
+}
+
 pub fn agent_name(process: &PaneProcess) -> Option<&'static str> {
     let executable = process
         .command
@@ -268,21 +334,7 @@ pub fn agent_name(process: &PaneProcess) -> Option<&'static str> {
         }
         // Grok Build's TUI; its subcommands and headless runs aren't agents
         // in the pane (chats run `grok agent stdio`).
-        "grok"
-            if !args
-                .first()
-                .is_some_and(|arg| GROK_COMMANDS.contains(&arg.as_str()))
-                && !args.iter().any(|arg| {
-                    matches!(
-                        arg.as_str(),
-                        "-p" | "--single" | "--prompt-file" | "--prompt-json"
-                    ) || arg.starts_with("--single=")
-                        || arg.starts_with("--prompt-file=")
-                        || arg.starts_with("--prompt-json=")
-                }) =>
-        {
-            Some("grok")
-        }
+        "grok" if grok_is_tui(args) => Some("grok"),
         _ => None,
     }
 }
@@ -1400,6 +1452,18 @@ mod tests {
         assert_eq!(grok(&["grok", "usage", "--json"]), None);
         assert_eq!(grok(&["grok", "-p", "hi"]), None);
         assert_eq!(grok(&["grok", "--single=hi"]), None);
+        // Subcommands after global options and their values.
+        assert_eq!(grok(&["grok", "--debug", "usage", "--json"]), None);
+        assert_eq!(grok(&["grok", "--debug", "agent", "stdio"]), None);
+        assert_eq!(grok(&["grok", "-m", "grok-4.7", "models"]), None);
+        assert_eq!(grok(&["grok", "--model=grok-4.7", "agent", "stdio"]), None);
+        // An option's value or a prompt after `--` that names a subcommand.
+        assert_eq!(grok(&["grok", "-m", "usage"]), Some("grok"));
+        assert_eq!(grok(&["grok", "--resume", "usage"]), Some("grok"));
+        assert_eq!(grok(&["grok", "--debug", "--", "usage"]), Some("grok"));
+        assert_eq!(grok(&["grok", "fix", "the", "build"]), Some("grok"));
+        // A prompt after `--` isn't a headless flag either.
+        assert_eq!(grok(&["grok", "--", "-p"]), Some("grok"));
     }
 
     fn screen(text: &str, title: &str, revision: u64) -> ScreenSnapshot {
