@@ -1,0 +1,976 @@
+//! Claude Code's stream-json protocol (the Agent SDK's transport):
+//! `claude -p --input-format stream-json --output-format stream-json`, with
+//! permission prompts sent to this host as `can_use_tool` control requests.
+
+use std::collections::HashMap;
+
+use serde_json::{json, Value};
+
+use super::{headline, text_of, Driver, Options, Out, Permissions};
+use crate::chat::event::{
+    Answer, ChatEvent, FileEdit, HostCommand, Location, ModeInfo, OptionKind, PermissionOption,
+    PlanEntry, PlanStatus, Question, QuestionOption, SessionInfo, SlashCommand, ToolKind,
+    ToolStatus, TurnEnd, Usage,
+};
+
+const MAX_OUTPUT: usize = crate::chat::transcript::MAX_OUTPUT;
+
+struct Pending {
+    input: Value,
+    /// `permission_suggestions`, applied by "always allow".
+    suggestions: Value,
+    question: bool,
+}
+
+pub struct Claude {
+    options: Options,
+    /// Set by `--session-id` for a new session, or the resumed one.
+    session: String,
+    info: SessionInfo,
+    running: bool,
+    interrupting: bool,
+    pending: HashMap<String, Pending>,
+    /// Text and thinking blocks seen per API message, streamed and final.
+    streamed: HashMap<String, (u32, u32)>,
+    finals: HashMap<String, (u32, u32)>,
+    /// The API message streaming now.
+    streaming: Option<String>,
+    /// Block index → stream id of the current message's text or thinking.
+    blocks: HashMap<u64, (String, bool)>,
+    next_request: u64,
+}
+
+impl Claude {
+    pub fn new(options: Options) -> Self {
+        let session = options
+            .resume
+            .clone()
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let info = SessionInfo {
+            session_id: Some(session.clone()),
+            model: options.model.clone(),
+            mode: Some(mode_for(options.permissions).into()),
+            modes: modes(options.permissions),
+            commands: Vec::new(),
+        };
+        Self {
+            options,
+            session,
+            info,
+            running: false,
+            interrupting: false,
+            pending: HashMap::new(),
+            streamed: HashMap::new(),
+            finals: HashMap::new(),
+            streaming: None,
+            blocks: HashMap::new(),
+            next_request: 0,
+        }
+    }
+
+    fn control(&mut self, request: Value, out: &mut Out) {
+        self.next_request += 1;
+        out.write(json!({
+            "type": "control_request",
+            "request_id": format!("btmux-{}", self.next_request),
+            "request": request,
+        }));
+    }
+
+    fn start_turn(&mut self, out: &mut Out) {
+        if !self.running {
+            self.running = true;
+            self.interrupting = false;
+            out.event(ChatEvent::TurnStarted);
+        }
+    }
+
+    fn on_stream(&mut self, event: &Value, out: &mut Out) {
+        match event["type"].as_str() {
+            Some("message_start") => {
+                self.start_turn(out);
+                self.streaming = event["message"]["id"].as_str().map(str::to_owned);
+                self.blocks.clear();
+            }
+            Some("content_block_start") => {
+                let Some(message) = self.streaming.clone() else {
+                    return;
+                };
+                let thinking = match event["content_block"]["type"].as_str() {
+                    Some("text") => false,
+                    Some("thinking") => true,
+                    _ => return,
+                };
+                let counts = self.streamed.entry(message.clone()).or_default();
+                let id = block_id(&message, thinking, counts);
+                if let Some(index) = event["index"].as_u64() {
+                    self.blocks.insert(index, (id, thinking));
+                }
+            }
+            Some("content_block_delta") => {
+                let Some((id, thinking)) = event["index"]
+                    .as_u64()
+                    .and_then(|index| self.blocks.get(&index))
+                else {
+                    return;
+                };
+                let delta = &event["delta"];
+                let text = match delta["type"].as_str() {
+                    Some("text_delta") => delta["text"].as_str(),
+                    Some("thinking_delta") => delta["thinking"].as_str(),
+                    _ => None,
+                };
+                let Some(text) = text.filter(|text| !text.is_empty()) else {
+                    return;
+                };
+                let (id, text) = (id.clone(), text.to_string());
+                out.event(if *thinking {
+                    ChatEvent::ThinkingDelta { id, text }
+                } else {
+                    ChatEvent::AssistantDelta { id, text }
+                });
+            }
+            _ => {}
+        }
+    }
+
+    fn on_assistant(&mut self, message: &Value, out: &mut Out) {
+        self.start_turn(out);
+        let id = message["id"].as_str().unwrap_or("message").to_string();
+        let Some(blocks) = message["content"].as_array() else {
+            return;
+        };
+        for block in blocks {
+            match block["type"].as_str() {
+                Some(kind @ ("text" | "thinking")) => {
+                    let thinking = kind == "thinking";
+                    let counts = self.finals.entry(id.clone()).or_default();
+                    let block_id = block_id(&id, thinking, counts);
+                    let text = block[kind].as_str().unwrap_or_default().to_string();
+                    if thinking {
+                        if !text.is_empty() {
+                            out.event(ChatEvent::Thinking { id: block_id, text });
+                        }
+                    } else {
+                        out.event(ChatEvent::AssistantMessage { id: block_id, text });
+                    }
+                }
+                Some("tool_use") => tool_use(block, out),
+                _ => {}
+            }
+        }
+    }
+
+    fn on_user(&mut self, message: &Value, out: &mut Out) {
+        let Some(blocks) = message["content"].as_array() else {
+            return;
+        };
+        for block in blocks {
+            if block["type"] != "tool_result" {
+                continue;
+            }
+            let Some(id) = block["tool_use_id"].as_str() else {
+                continue;
+            };
+            let mut output = text_of(&block["content"]);
+            crate::chat::event::truncate(&mut output, MAX_OUTPUT);
+            out.event(ChatEvent::ToolUpdate {
+                id: id.into(),
+                status: if block["is_error"] == true {
+                    ToolStatus::Failed
+                } else {
+                    ToolStatus::Completed
+                },
+                title: None,
+                output: Some(output),
+                edits: Vec::new(),
+            });
+        }
+    }
+
+    fn on_result(&mut self, result: &Value, out: &mut Out) {
+        let subtype = result["subtype"].as_str().unwrap_or_default();
+        let message = result["result"]
+            .as_str()
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+            .or_else(|| {
+                result["errors"]
+                    .as_array()
+                    .map(|errors| text_of(&Value::Array(errors.clone())))
+            });
+        let reason = if self.interrupting {
+            TurnEnd::Interrupted
+        } else if subtype.starts_with("error_max") {
+            TurnEnd::Limit
+        } else if subtype != "success" || result["is_error"] == true {
+            TurnEnd::Error
+        } else {
+            TurnEnd::Done
+        };
+        let usage = &result["usage"];
+        let usage = Usage {
+            input_tokens: usage["input_tokens"].as_u64(),
+            output_tokens: usage["output_tokens"].as_u64(),
+            cached_tokens: usage["cache_read_input_tokens"].as_u64(),
+            cost_usd: result["total_cost_usd"].as_f64(),
+        };
+        for (request_id, _) in self.pending.drain() {
+            out.event(ChatEvent::RequestDone {
+                request_id,
+                outcome: Some("cancelled".into()),
+            });
+        }
+        self.running = false;
+        self.interrupting = false;
+        self.streaming = None;
+        out.event(ChatEvent::TurnEnded {
+            reason,
+            usage: Some(usage),
+            message: (reason != TurnEnd::Done).then_some(message).flatten(),
+        });
+    }
+
+    fn on_control_request(&mut self, id: &str, request: &Value, out: &mut Out) {
+        if request["subtype"] != "can_use_tool" {
+            out.write(json!({
+                "type": "control_response",
+                "response": { "subtype": "error", "request_id": id, "error": "not supported by btmux" },
+            }));
+            return;
+        }
+        let name = request["tool_name"].as_str().unwrap_or("tool");
+        let input = request["input"].clone();
+        if name == "AskUserQuestion" {
+            let questions = input["questions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|q| Question {
+                    id: q["question"].as_str().unwrap_or_default().into(),
+                    header: q["header"].as_str().map(str::to_owned),
+                    question: q["question"].as_str().unwrap_or_default().into(),
+                    options: q["options"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|o| QuestionOption {
+                            label: o["label"].as_str().unwrap_or_default().into(),
+                            description: o["description"].as_str().map(str::to_owned),
+                        })
+                        .collect(),
+                    multi_select: q["multiSelect"] == true,
+                })
+                .collect();
+            self.pending.insert(
+                id.into(),
+                Pending {
+                    input,
+                    suggestions: Value::Null,
+                    question: true,
+                },
+            );
+            out.event(ChatEvent::Question {
+                request_id: id.into(),
+                questions,
+            });
+            return;
+        }
+        let suggestions = request["permission_suggestions"].clone();
+        let mut options = vec![PermissionOption {
+            id: "allow".into(),
+            label: "Allow once".into(),
+            kind: OptionKind::AllowOnce,
+        }];
+        if suggestions.as_array().is_some_and(|s| !s.is_empty()) {
+            options.push(PermissionOption {
+                id: "allow_always".into(),
+                label: "Always allow".into(),
+                kind: OptionKind::AllowAlways,
+            });
+        }
+        options.push(PermissionOption {
+            id: "deny".into(),
+            label: "Deny".into(),
+            kind: OptionKind::RejectOnce,
+        });
+        let display = request["display_name"].as_str().unwrap_or(name);
+        let title = match tool_title(name, &input) {
+            title if title == name => display.to_string(),
+            title => format!("{display}: {title}"),
+        };
+        let detail = request["decision_reason"]
+            .as_str()
+            .or(request["blocked_path"].as_str())
+            .map(str::to_owned);
+        self.pending.insert(
+            id.into(),
+            Pending {
+                input,
+                suggestions,
+                question: false,
+            },
+        );
+        out.event(ChatEvent::Permission {
+            request_id: id.into(),
+            title,
+            detail,
+            tool_call_id: request["tool_use_id"].as_str().map(str::to_owned),
+            options,
+        });
+    }
+
+    fn answer(&mut self, request_id: &str, answer: Answer, out: &mut Out) -> Result<(), String> {
+        let pending = self
+            .pending
+            .remove(request_id)
+            .ok_or("that request was already answered")?;
+        let response = if pending.question {
+            let mut input = pending.input;
+            let mut answers = serde_json::Map::new();
+            let questions = input["questions"].as_array().cloned().unwrap_or_default();
+            for question in &questions {
+                let key = question["question"].as_str().unwrap_or_default();
+                let text = answer.answers.get(key).cloned().or_else(|| {
+                    (questions.len() == 1)
+                        .then(|| answer.text.clone())
+                        .flatten()
+                });
+                if let Some(text) = text {
+                    answers.insert(key.into(), text.into());
+                }
+            }
+            if answers.is_empty() {
+                json!({ "behavior": "deny", "message": "The user dismissed the question." })
+            } else {
+                input["answers"] = Value::Object(answers);
+                json!({ "behavior": "allow", "updatedInput": input })
+            }
+        } else {
+            match answer.option_id.as_deref() {
+                Some("allow") => json!({ "behavior": "allow", "updatedInput": pending.input }),
+                Some("allow_always") => json!({
+                    "behavior": "allow",
+                    "updatedInput": pending.input,
+                    "updatedPermissions": pending.suggestions,
+                }),
+                _ => json!({
+                    "behavior": "deny",
+                    "message": answer
+                        .text
+                        .filter(|text| !text.trim().is_empty())
+                        .unwrap_or_else(|| "The user denied this.".into()),
+                }),
+            }
+        };
+        out.write(json!({
+            "type": "control_response",
+            "response": { "subtype": "success", "request_id": request_id, "response": response },
+        }));
+        out.event(ChatEvent::RequestDone {
+            request_id: request_id.into(),
+            outcome: Some(if pending.question {
+                "answered".into()
+            } else {
+                answer_outcome(&response)
+            }),
+        });
+        Ok(())
+    }
+}
+
+fn answer_outcome(response: &Value) -> String {
+    if response["behavior"] == "allow" {
+        "allowed".into()
+    } else {
+        "denied".into()
+    }
+}
+
+fn block_id(message: &str, thinking: bool, counts: &mut (u32, u32)) -> String {
+    let count = if thinking {
+        &mut counts.1
+    } else {
+        &mut counts.0
+    };
+    *count += 1;
+    format!(
+        "{message}:{}{}",
+        if thinking { "r" } else { "t" },
+        *count - 1
+    )
+}
+
+fn mode_for(permissions: Permissions) -> &'static str {
+    match permissions {
+        Permissions::Ask => "default",
+        Permissions::AcceptEdits => "acceptEdits",
+        Permissions::Bypass => "bypassPermissions",
+    }
+}
+
+fn modes(permissions: Permissions) -> Vec<ModeInfo> {
+    let mut modes = vec![
+        ModeInfo {
+            id: "default".into(),
+            name: "Ask".into(),
+        },
+        ModeInfo {
+            id: "acceptEdits".into(),
+            name: "Accept edits".into(),
+        },
+        ModeInfo {
+            id: "plan".into(),
+            name: "Plan".into(),
+        },
+    ];
+    // Only a session started with it may switch to it.
+    if permissions == Permissions::Bypass {
+        modes.push(ModeInfo {
+            id: "bypassPermissions".into(),
+            name: "Bypass permissions".into(),
+        });
+    }
+    modes
+}
+
+pub fn tool_kind(name: &str) -> ToolKind {
+    match name {
+        "Read" | "NotebookRead" | "LS" => ToolKind::Read,
+        "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => ToolKind::Edit,
+        "Bash" | "PowerShell" | "BashOutput" | "KillShell" => ToolKind::Execute,
+        "Grep" | "Glob" | "ToolSearch" | "LSP" => ToolKind::Search,
+        "WebFetch" | "WebSearch" => ToolKind::Fetch,
+        _ => ToolKind::Other,
+    }
+}
+
+pub fn tool_title(name: &str, input: &Value) -> String {
+    let field = |key: &str| input[key].as_str().map(headline);
+    let title = match name {
+        "Bash" | "PowerShell" => field("command"),
+        "Read" | "Edit" | "MultiEdit" | "Write" => field("file_path"),
+        "NotebookEdit" | "NotebookRead" => field("notebook_path"),
+        "Grep" | "Glob" => field("pattern"),
+        "WebFetch" => field("url"),
+        "WebSearch" => field("query"),
+        "Task" | "Agent" => field("description"),
+        "Skill" => field("skill"),
+        _ => None,
+    };
+    title
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| name.to_string())
+}
+
+fn tool_use(block: &Value, out: &mut Out) {
+    let name = block["name"].as_str().unwrap_or("tool");
+    let input = &block["input"];
+    let id = block["id"].as_str().unwrap_or_default().to_string();
+    if name == "TodoWrite" {
+        let entries = input["todos"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|todo| PlanEntry {
+                content: todo["content"].as_str().unwrap_or_default().into(),
+                status: match todo["status"].as_str() {
+                    Some("in_progress") => PlanStatus::InProgress,
+                    Some("completed") => PlanStatus::Completed,
+                    _ => PlanStatus::Pending,
+                },
+            })
+            .collect();
+        out.event(ChatEvent::Plan { entries });
+    }
+    let path = ["file_path", "notebook_path", "path"]
+        .into_iter()
+        .find_map(|key| input[key].as_str());
+    let locations = path
+        .map(|path| Location {
+            path: path.into(),
+            line: input["offset"].as_u64().map(|line| line as u32),
+        })
+        .into_iter()
+        .collect();
+    let mut edits = Vec::new();
+    if let Some(path) = path {
+        match name {
+            "Edit" => edits.push(FileEdit {
+                path: path.into(),
+                old_text: input["old_string"].as_str().map(str::to_owned),
+                new_text: input["new_string"].as_str().map(str::to_owned),
+                diff: None,
+            }),
+            "MultiEdit" => {
+                for edit in input["edits"].as_array().into_iter().flatten() {
+                    edits.push(FileEdit {
+                        path: path.into(),
+                        old_text: edit["old_string"].as_str().map(str::to_owned),
+                        new_text: edit["new_string"].as_str().map(str::to_owned),
+                        diff: None,
+                    });
+                }
+            }
+            "Write" => edits.push(FileEdit {
+                path: path.into(),
+                old_text: None,
+                new_text: input["content"].as_str().map(str::to_owned),
+                diff: None,
+            }),
+            _ => {}
+        }
+    }
+    out.event(ChatEvent::ToolCall {
+        id,
+        kind: tool_kind(name),
+        title: tool_title(name, input),
+        input: input.clone(),
+        locations,
+        edits,
+    });
+}
+
+impl Driver for Claude {
+    fn args(&self) -> Vec<String> {
+        let mut args: Vec<String> = [
+            "-p",
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--permission-prompt-tool",
+            "stdio",
+            "--permission-mode",
+            mode_for(self.options.permissions),
+        ]
+        .map(String::from)
+        .into();
+        if self.options.permissions == Permissions::Bypass {
+            args.push("--dangerously-skip-permissions".into());
+        }
+        if let Some(model) = &self.options.model {
+            args.extend(["--model".into(), model.clone()]);
+        }
+        if let Some(effort) = &self.options.effort {
+            args.extend(["--effort".into(), effort.clone()]);
+        }
+        match &self.options.resume {
+            Some(session) => args.extend(["--resume".into(), session.clone()]),
+            None => args.extend(["--session-id".into(), self.session.clone()]),
+        }
+        args.extend(self.options.extra_args.iter().cloned());
+        args
+    }
+
+    fn start(&mut self, out: &mut Out) {
+        out.write(json!({
+            "type": "control_request",
+            "request_id": "btmux-init",
+            "request": { "subtype": "initialize" },
+        }));
+        out.event(ChatEvent::SessionInfo {
+            info: self.info.clone(),
+        });
+    }
+
+    fn receive(&mut self, message: Value, out: &mut Out) {
+        // A subagent's own messages stay inside its tool call.
+        if message["parent_tool_use_id"].is_string() {
+            return;
+        }
+        match message["type"].as_str() {
+            Some("stream_event") => self.on_stream(&message["event"], out),
+            Some("assistant") => self.on_assistant(&message["message"], out),
+            Some("user") => self.on_user(&message["message"], out),
+            Some("result") => self.on_result(&message, out),
+            Some("control_request") => {
+                if let Some(id) = message["request_id"].as_str() {
+                    self.on_control_request(id, &message["request"], out);
+                }
+            }
+            Some("control_cancel_request") => {
+                if let Some(id) = message["request_id"].as_str() {
+                    if self.pending.remove(id).is_some() {
+                        out.event(ChatEvent::RequestDone {
+                            request_id: id.into(),
+                            outcome: Some("cancelled".into()),
+                        });
+                    }
+                }
+            }
+            Some("control_response") => {
+                let response = &message["response"];
+                if response["subtype"] == "error" {
+                    let error = response["error"].as_str().unwrap_or("request failed");
+                    out.event(ChatEvent::Error {
+                        message: error.into(),
+                    });
+                } else if response["request_id"] == "btmux-init" {
+                    let reply = &response["response"];
+                    self.info.commands = reply["commands"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|c| {
+                            Some(SlashCommand {
+                                name: c["name"].as_str()?.into(),
+                                description: c["description"].as_str().map(str::to_owned),
+                            })
+                        })
+                        .collect();
+                    if let Some(mode) = reply["current_permission_mode"].as_str() {
+                        self.info.mode = Some(mode.into());
+                    }
+                    out.event(ChatEvent::SessionInfo {
+                        info: self.info.clone(),
+                    });
+                }
+            }
+            Some("system") if message["subtype"] == "init" => {
+                let mut info = self.info.clone();
+                if let Some(session) = message["session_id"].as_str() {
+                    self.session = session.into();
+                    info.session_id = Some(session.into());
+                }
+                if let Some(model) = message["model"].as_str() {
+                    info.model = Some(model.into());
+                }
+                if let Some(mode) = message["permissionMode"].as_str() {
+                    info.mode = Some(mode.into());
+                }
+                if info.commands.is_empty() {
+                    info.commands = message["slash_commands"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|name| {
+                            Some(SlashCommand {
+                                name: name.as_str()?.into(),
+                                description: None,
+                            })
+                        })
+                        .collect();
+                }
+                if info != self.info {
+                    self.info = info;
+                    out.event(ChatEvent::SessionInfo {
+                        info: self.info.clone(),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn command(&mut self, command: HostCommand, out: &mut Out) -> Result<(), String> {
+        match command {
+            HostCommand::Prompt { text, images } => {
+                let queued = self.running;
+                let mut content = vec![json!({ "type": "text", "text": text })];
+                for image in &images {
+                    content.push(json!({
+                        "type": "image",
+                        "source": { "type": "base64", "media_type": image.mime, "data": image.data },
+                    }));
+                }
+                out.write(json!({
+                    "type": "user",
+                    "message": { "role": "user", "content": content },
+                    "parent_tool_use_id": null,
+                    "session_id": self.session,
+                }));
+                out.event(ChatEvent::UserMessage {
+                    text,
+                    images: images.len() as u32,
+                    queued,
+                });
+                self.start_turn(out);
+            }
+            HostCommand::Interrupt => {
+                if !self.running {
+                    return Err("no turn is running".into());
+                }
+                self.interrupting = true;
+                self.control(json!({ "subtype": "interrupt" }), out);
+            }
+            HostCommand::Answer { request_id, answer } => {
+                self.answer(&request_id, answer, out)?;
+            }
+            HostCommand::SetModel { model } => {
+                self.control(json!({ "subtype": "set_model", "model": model }), out);
+                self.info.model = Some(model);
+                out.event(ChatEvent::SessionInfo {
+                    info: self.info.clone(),
+                });
+            }
+            HostCommand::SetMode { mode } => {
+                if !self.info.modes.iter().any(|m| m.id == mode) {
+                    return Err(format!("unknown mode {mode}"));
+                }
+                self.control(
+                    json!({ "subtype": "set_permission_mode", "mode": mode }),
+                    out,
+                );
+                self.info.mode = Some(mode);
+                out.event(ChatEvent::SessionInfo {
+                    info: self.info.clone(),
+                });
+            }
+            HostCommand::Stop | HostCommand::ContinueInTui => {}
+        }
+        Ok(())
+    }
+
+    fn running(&self) -> bool {
+        self.running
+    }
+
+    fn session_id(&self) -> Option<String> {
+        Some(self.session.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat::drivers::fixtures;
+
+    fn driver() -> Claude {
+        Claude::new(Options {
+            cwd: "/work".into(),
+            ..Options::default()
+        })
+    }
+
+    #[test]
+    fn args_name_the_session_and_permissions() {
+        let args = driver().args();
+        assert!(args
+            .windows(2)
+            .any(|w| w == ["--permission-prompt-tool", "stdio"]));
+        assert!(args
+            .windows(2)
+            .any(|w| w == ["--permission-mode", "default"]));
+        assert!(args.contains(&"--session-id".to_string()));
+        let resumed = Claude::new(Options {
+            resume: Some("abc".into()),
+            permissions: Permissions::Bypass,
+            ..Options::default()
+        })
+        .args();
+        assert!(resumed.windows(2).any(|w| w == ["--resume", "abc"]));
+        assert!(resumed.contains(&"--dangerously-skip-permissions".to_string()));
+    }
+
+    #[test]
+    fn streams_text_tools_edits_and_turn_ends() {
+        let mut claude = driver();
+        let mut out = Out::default();
+        claude
+            .command(
+                HostCommand::Prompt {
+                    text: "go".into(),
+                    images: vec![],
+                },
+                &mut out,
+            )
+            .unwrap();
+        assert!(matches!(out.events[1], ChatEvent::TurnStarted));
+        let events = fixtures::replay(&mut claude, "claude-edit.jsonl");
+        let deltas: String = events
+            .iter()
+            .filter_map(|e| match e {
+                ChatEvent::AssistantDelta { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        let finals: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                ChatEvent::AssistantMessage { id, text } => Some((id.clone(), text.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(finals.len(), 1);
+        assert_eq!(deltas, finals[0].1);
+        let write = events
+            .iter()
+            .find_map(|e| match e {
+                ChatEvent::ToolCall {
+                    kind: ToolKind::Edit,
+                    edits,
+                    title,
+                    ..
+                } => Some((title.clone(), edits.clone())),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(write.0, "/work/hello.txt");
+        assert_eq!(write.1[0].new_text.as_deref(), Some("hi"));
+        assert!(events.iter().any(|e| matches!(e,
+            ChatEvent::ToolUpdate { status: ToolStatus::Completed, output: Some(o), .. } if o == "hi")));
+        let Some(ChatEvent::TurnEnded { reason, usage, .. }) = events.last() else {
+            panic!("no turn end: {events:?}");
+        };
+        assert_eq!(*reason, TurnEnd::Done);
+        assert!(usage.as_ref().unwrap().cost_usd.unwrap() > 0.0);
+        assert!(!claude.running());
+    }
+
+    #[test]
+    fn permissions_round_trip() {
+        let mut claude = driver();
+        let events = fixtures::replay(&mut claude, "claude-edit.jsonl");
+        let (request_id, options) = events
+            .iter()
+            .find_map(|e| match e {
+                ChatEvent::Permission {
+                    request_id,
+                    options,
+                    title,
+                    ..
+                } => {
+                    assert_eq!(title, "Write: /work/hello.txt");
+                    Some((request_id.clone(), options.clone()))
+                }
+                _ => None,
+            })
+            .unwrap();
+        // The turn ended, which withdrew it; a new one asks again.
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, ChatEvent::RequestDone { .. })));
+        assert_eq!(options.len(), 3);
+        let mut out = Out::default();
+        claude.on_control_request(
+            &request_id,
+            &json!({
+                "subtype": "can_use_tool", "tool_name": "Write",
+                "input": {"file_path": "/work/a", "content": "x"},
+                "permission_suggestions": [{"type": "setMode", "mode": "acceptEdits", "destination": "session"}],
+            }),
+            &mut out,
+        );
+        claude
+            .command(
+                HostCommand::Answer {
+                    request_id: request_id.clone(),
+                    answer: Answer {
+                        option_id: Some("allow_always".into()),
+                        ..Answer::default()
+                    },
+                },
+                &mut out,
+            )
+            .unwrap();
+        let reply = &out.writes[0]["response"];
+        assert_eq!(reply["request_id"], request_id);
+        assert_eq!(reply["response"]["behavior"], "allow");
+        assert_eq!(
+            reply["response"]["updatedPermissions"][0]["mode"],
+            "acceptEdits"
+        );
+        assert!(claude
+            .command(
+                HostCommand::Answer {
+                    request_id,
+                    answer: Answer::default()
+                },
+                &mut out
+            )
+            .is_err());
+    }
+
+    #[test]
+    fn questions_are_answered_with_the_tools_input() {
+        let mut claude = driver();
+        let events = fixtures::replay(&mut claude, "claude-question.jsonl");
+        let (request_id, questions) = events
+            .iter()
+            .find_map(|e| match e {
+                ChatEvent::Question {
+                    request_id,
+                    questions,
+                } => Some((request_id.clone(), questions.clone())),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(questions[0].options.len(), 2);
+        let mut claude = driver();
+        let mut out = Out::default();
+        for (incoming, line) in fixtures::load("claude-question.jsonl") {
+            if incoming && line["type"] == "control_request" {
+                claude.receive(line, &mut out);
+                break;
+            }
+        }
+        claude
+            .command(
+                HostCommand::Answer {
+                    request_id,
+                    answer: Answer {
+                        text: Some("Tea".into()),
+                        ..Answer::default()
+                    },
+                },
+                &mut out,
+            )
+            .unwrap();
+        let response = &out.writes[0]["response"]["response"];
+        assert_eq!(response["behavior"], "allow");
+        assert_eq!(
+            response["updatedInput"]["answers"][&questions[0].question],
+            "Tea"
+        );
+    }
+
+    #[test]
+    fn interrupts_end_the_turn_as_interrupted() {
+        let mut claude = driver();
+        let mut out = Out::default();
+        claude
+            .command(
+                HostCommand::Prompt {
+                    text: "go".into(),
+                    images: vec![],
+                },
+                &mut out,
+            )
+            .unwrap();
+        claude.command(HostCommand::Interrupt, &mut out).unwrap();
+        assert_eq!(out.writes[1]["request"]["subtype"], "interrupt");
+        let events = fixtures::replay(&mut claude, "claude-interrupt.jsonl");
+        assert!(matches!(
+            events.last(),
+            Some(ChatEvent::TurnEnded {
+                reason: TurnEnd::Interrupted,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn errors_and_session_info() {
+        let mut claude = driver();
+        let events = fixtures::replay(&mut claude, "claude-error.jsonl");
+        assert!(events.iter().any(|e| matches!(e,
+            ChatEvent::SessionInfo { info } if info.model.as_deref() == Some("claude-nonexistent-9")
+                && info.session_id.as_deref() == Some("00000000-0000-4000-8000-000000000002"))));
+        let Some(ChatEvent::TurnEnded {
+            reason: TurnEnd::Error,
+            message: Some(message),
+            ..
+        }) = events.last()
+        else {
+            panic!("{events:?}");
+        };
+        assert!(message.contains("issue with the selected model"));
+        assert_eq!(
+            claude.session_id().as_deref(),
+            Some("00000000-0000-4000-8000-000000000002")
+        );
+    }
+}

@@ -9,6 +9,7 @@ mod auth;
 mod automation;
 mod browser;
 mod capture;
+mod chat;
 mod config;
 mod connect;
 // The desktop launcher also compiles this shared module.
@@ -175,6 +176,9 @@ async fn main() {
         }
         Some(config::SubCommand::Codex { args }) => {
             std::process::exit(agent_launch::run(agent_launch::Agent::Codex, args))
+        }
+        Some(config::SubCommand::AgentHost(host)) => {
+            std::process::exit(chat::host::run(args.profile.as_deref(), host.clone()).await)
         }
         Some(config::SubCommand::Pick(args)) => std::process::exit(widget::pick(args).await),
         Some(config::SubCommand::Popup(popup_args)) => {

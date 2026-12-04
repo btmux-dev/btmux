@@ -159,6 +159,31 @@ fn command(
     Ok(command)
 }
 
+impl From<crate::tasks::AgentCli> for Agent {
+    fn from(cli: crate::tasks::AgentCli) -> Self {
+        match cli {
+            crate::tasks::AgentCli::Claude => Self::Claude,
+            crate::tasks::AgentCli::Codex => Self::Codex,
+            crate::tasks::AgentCli::Agy => Self::Agy,
+        }
+    }
+}
+
+/// The agent with telemetry set up, on pipes, in its own process group (so a
+/// Ctrl-C in the pane reaches only the caller), killed when dropped.
+pub fn piped(agent: Agent, args: &[OsString]) -> Result<tokio::process::Command, String> {
+    let mut command = command(agent, args, |name| std::env::var_os(name))?;
+    command
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut command = tokio::process::Command::from(command);
+    command.kill_on_drop(true);
+    Ok(command)
+}
+
 /// Unix replaces the wrapper so PTY process detection and signals see the agent.
 pub fn run(agent: Agent, args: &[OsString]) -> i32 {
     let argv: Vec<_> = std::env::args_os().collect();

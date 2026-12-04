@@ -375,6 +375,9 @@ pub enum SubCommand {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
         args: Vec<std::ffi::OsString>,
     },
+    /// Run an agent headless in this pane as a chat (`btmux chat` runs this).
+    #[command(hide = true)]
+    AgentHost(crate::chat::host::Args),
     /// Open FILE (or just the editor), jumping to LINE. In a btmux pane, this
     /// opens the `editor` setting's editor over the pane; with `editor =
     /// "pane"`, or outside btmux, `$EDITOR` (falling back to `vi`).
