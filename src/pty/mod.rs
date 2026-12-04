@@ -188,6 +188,10 @@ fn is_terminal_report(mut data: &[u8]) -> bool {
 
 enum PtyInput {
     Raw(Vec<u8>),
+    TerminalReply {
+        data: Vec<u8>,
+        pgrp: Option<Pid>,
+    },
     ShellCommand {
         data: Vec<u8>,
         shell_pid: Pid,
@@ -317,7 +321,7 @@ pub struct PtyHandle {
     /// Foreground pgroup at the time each DSR 6 query was forwarded. When a
     /// CPR response arrives, pop the front: if tcgetpgrp(master) differs, the
     /// requester died and the response is stale.
-    pending_cpr_pgrps: Arc<Mutex<VecDeque<Pid>>>,
+    pending_cpr_pgrps: Arc<Mutex<VecDeque<Option<Pid>>>>,
     /// Finds the foreground process group; invalidated under this mutex on drop.
     probe: Arc<Mutex<Option<Probe>>>,
     /// Last OSC 0/2 title emitted by the shell.
@@ -901,14 +905,16 @@ impl PtyHandle {
         self.input_tx.send_shell_command(data, shell_pid).await
     }
 
+    fn reply_pgrp(probe: &Mutex<Option<Probe>>) -> Option<Pid> {
+        probe.lock().unwrap().as_ref().and_then(foreground)
+    }
+
     /// Record the current foreground process group for a forwarded DSR 6 query.
-    fn record_cpr_pgrp(probe: &Mutex<Option<Probe>>, pending_cpr_pgrps: &Mutex<VecDeque<Pid>>) {
-        let pgrp = probe
-            .lock()
-            .unwrap()
-            .as_ref()
-            .and_then(foreground)
-            .unwrap_or(-1);
+    fn record_cpr_pgrp(
+        probe: &Mutex<Option<Probe>>,
+        pending_cpr_pgrps: &Mutex<VecDeque<Option<Pid>>>,
+    ) {
+        let pgrp = Self::reply_pgrp(probe);
         let mut pending = pending_cpr_pgrps.lock().unwrap();
         if pending.len() == 256 {
             pending.pop_front();
@@ -916,48 +922,39 @@ impl PtyHandle {
         pending.push_back(pgrp);
     }
 
-    /// Filter CPR responses (`ESC[row;colR`) from emulator input. A response
-    /// is valid only if (a) a pending DSR 6 was recorded AND (b) the foreground
-    /// pgroup hasn't changed since the query was sent AND (c) the terminal
-    /// isn't in canonical mode. If the pgroup differs, the requester exited
-    /// (e.g. Ctrl-C killed the app) and writing the response would echo
-    /// garbage to the new foreground (the shell). In canonical mode nothing
-    /// reads a reply without a newline in time: a shell that queried at its
-    /// prompt has already switched back to it to run a typed-ahead command,
-    /// so the reply would be echoed and read by that command.
+    /// A shell can stop reading replies and restore line mode before giving
+    /// up the foreground group. Check both just before writing a reply.
+    fn accepts_terminal_reply(probe: &Mutex<Option<Probe>>, pgrp: Option<Pid>) -> bool {
+        let guard = probe.lock().unwrap();
+        let probe = guard.as_ref();
+        probe.and_then(foreground) == pgrp && !probe.is_some_and(reads_lines)
+    }
+
+    /// Keep solicited cursor reports for the foreground program.
     fn filter_stale_cpr(
         data: &[u8],
-        pending_cpr_pgrps: &Mutex<VecDeque<Pid>>,
+        pending_cpr_pgrps: &Mutex<VecDeque<Option<Pid>>>,
         probe: &Mutex<Option<Probe>>,
     ) -> Vec<u8> {
         let mut out = Vec::with_capacity(data.len());
         let mut i = 0;
         while i < data.len() {
             if data[i] == 0x1b && i + 2 < data.len() && data[i + 1] == b'[' {
-                let start = i + 2;
+                let start = i + 2 + usize::from(data[i + 2] == b'?');
                 let mut end = start;
                 while end < data.len() && (data[end].is_ascii_digit() || data[end] == b';') {
                     end += 1;
                 }
-                // CPR: ESC[row;colR (final byte 'R')
+                // CPR and DECXCPR end with R and have at least two parameters.
                 if end < data.len() && data[end] == b'R' {
                     let params = &data[start..end];
                     if params.contains(&b';') {
                         let recorded_pgrp = pending_cpr_pgrps.lock().unwrap().pop_front();
-                        if let Some(pgrp) = recorded_pgrp {
-                            let current_pgrp = probe
-                                .lock()
-                                .unwrap()
-                                .as_ref()
-                                .and_then(foreground)
-                                .unwrap_or(-1);
-                            if pgrp == current_pgrp && !reads_lines(probe) {
-                                out.extend_from_slice(&data[i..end + 1]);
-                            }
-                            // else: pgrp changed → requester dead, or line
-                            // mode → requester stopped reading → drop
+                        if recorded_pgrp
+                            .is_some_and(|pgrp| Self::accepts_terminal_reply(probe, pgrp))
+                        {
+                            out.extend_from_slice(&data[i..end + 1]);
                         }
-                        // else: no pending query → unsolicited → drop
                         i = end + 1;
                         continue;
                     }
@@ -1143,7 +1140,7 @@ struct OutputPipeline {
     interceptor: vt_query::VtQueryInterceptor,
     osc_parser: OscParser,
     response_tx: mpsc::Sender<PtyInput>,
-    pending_cpr_pgrps: Arc<Mutex<VecDeque<Pid>>>,
+    pending_cpr_pgrps: Arc<Mutex<VecDeque<Option<Pid>>>>,
     probe: Arc<Mutex<Option<Probe>>>,
     title: Arc<Mutex<Option<String>>>,
     cwd: Arc<Mutex<Option<String>>>,
@@ -1208,16 +1205,25 @@ impl OutputPipeline {
         let responses = result.responses.concat();
         let mut sent = Ok(());
         if !responses.is_empty() {
-            match self.response_tx.try_send(PtyInput::Raw(responses)) {
+            let pgrp = PtyHandle::reply_pgrp(&self.probe);
+            let reply = PtyInput::TerminalReply {
+                data: responses,
+                pgrp,
+            };
+            match self.response_tx.try_send(reply) {
                 Ok(()) => {}
                 Err(mpsc::error::TrySendError::Full(_)) => {
                     tracing::warn!(%pane_id, "PTY input queue full; dropped replies");
                 }
                 Err(mpsc::error::TrySendError::Closed(input)) => {
-                    let PtyInput::Raw(responses) = input else {
+                    let PtyInput::TerminalReply { data, pgrp } = input else {
                         unreachable!()
                     };
-                    sent = Err(responses);
+                    sent = Err(if PtyHandle::accepts_terminal_reply(&self.probe, pgrp) {
+                        data
+                    } else {
+                        Vec::new()
+                    });
                 }
             }
         }
@@ -1764,32 +1770,49 @@ mod lifecycle_tests {
         let mut pane = pane("/bin/sh");
         pane.ensure_spawned(80, 24).unwrap();
         let (mut rx, _) = pane.subscribe_replay();
-        // Answers the query the way an emulator does, then types `then`.
-        let answer = async |rx: &mut broadcast::Receiver<Output>, then: &[u8]| {
-            read_until(rx, "\x1b[6n").await;
-            pane.input_tx.send(b"\x1b[5;1R".to_vec()).unwrap();
-            pane.input_tx.send(then.to_vec()).unwrap();
-        };
-        // A raw-mode program gets its reply.
+        for (mode, report) in [("", "[5;1R"), ("?", "[?5;1;1R")] {
+            let response = format!("\x1b{report}").into_bytes();
+            let len = response.len();
+            pane.input_tx
+                .send(format!("stty -icanon -echo; printf '\\033[{mode}6n'; head -c {len} | tr '\\033' E; stty icanon echo; echo RAW_''DONE\n").into_bytes())
+                .unwrap();
+            read_until(&mut rx, &format!("\x1b[{mode}6n")).await;
+            pane.input_tx.send(response.clone()).unwrap();
+            let text = read_until(&mut rx, "RAW_DONE").await;
+            assert!(text.contains(&format!("E{report}")), "{text:?}");
+
+            // The shell returns to line mode while the emulator is answering.
+            pane.input_tx
+                .send(format!("stty -icanon -echo; printf '\\033[{mode}6n'; stty icanon echo; echo LINE_''MODE; read x; echo \"GOT:$x:END\"\n").into_bytes())
+                .unwrap();
+            read_until(&mut rx, "LINE_MODE").await;
+            pane.input_tx.send(response).unwrap();
+            pane.input_tx.send(b"ok\n".to_vec()).unwrap();
+            let text = read_until(&mut rx, ":END").await;
+            assert!(text.contains("GOT:ok:END"), "{text:?}");
+            assert!(!text.contains(report), "{text:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn device_attributes_reach_only_raw_mode_readers() {
+        let mut pane = pane("/bin/sh");
+        pane.ensure_spawned(80, 24).unwrap();
+        let (mut rx, _) = pane.subscribe_replay();
         pane.input_tx
-            .send(
-                b"sh -c 'stty -icanon -echo; printf \"\\033[6n\"; dd bs=6 count=1 2>/dev/null | tr \"\\033\" E; stty icanon echo'; echo RAW_''DONE\n"
-                    .to_vec(),
-            )
+            .send(b"stty -icanon -echo; printf '\\033[0c'; head -c 9 | tr '\\033' E; stty icanon echo; echo RAW_''DONE\n".to_vec())
             .unwrap();
-        answer(&mut rx, b"").await;
         let text = read_until(&mut rx, "RAW_DONE").await;
-        assert!(text.contains("E[5;1R"), "{text:?}");
-        // One in line mode isn't reading it: a shell that queried at its
-        // prompt and then ran a typed-ahead command. The reply would be
-        // echoed and read by the command.
+        assert!(text.contains("E[?62;22c"), "{text:?}");
+
         pane.input_tx
-            .send(b"sh -c 'printf \"\\033[6n\"; read x; echo \"GOT:$x:END\"'\n".to_vec())
+            .send(b"printf '\\033[0c'; echo LINE_''MODE; read x; echo \"GOT:$x:END\"\n".to_vec())
             .unwrap();
-        answer(&mut rx, b"ok\n").await;
+        read_until(&mut rx, "LINE_MODE").await;
+        pane.input_tx.send(b"ok\n".to_vec()).unwrap();
         let text = read_until(&mut rx, ":END").await;
         assert!(text.contains("GOT:ok:END"), "{text:?}");
-        assert!(!text.contains("5;1R"), "{text:?}");
+        assert!(!text.contains("[?62;22c"), "{text:?}");
     }
     #[tokio::test]
     async fn filtered_reads_add_no_events() {
@@ -1979,7 +2002,7 @@ mod lifecycle_tests {
         // The reader blocks answering the query while the writer stops.
         let lock = palette.lock();
         pane.input_tx
-            .send(b"printf '\\033]11;?\\007'\r".to_vec())
+            .send(b"stty -icanon -echo; printf '\\033]11;?\\007'\r".to_vec())
             .unwrap();
         std::thread::sleep(std::time::Duration::from_millis(300));
         pane.stop_io();

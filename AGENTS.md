@@ -418,13 +418,12 @@ links open with `noopener`, and remote images aren't loaded. The fake agents
   PTY writes use a dedicated blocking thread and a bounded queue. Pane disposal
   signals the foreground group and kills the shell; a waiter reaps the child.
 - **DA1/DA2 query interception** (`VtQueryInterceptor` in `pty/vt_query.rs`): the reader thread intercepts `ESC[c` / `ESC[>c`, injects canned responses back into the PTY input, **and strips the query bytes from the output stream**. The emulator _also_ answers DA (and DSR), but btmux is one PTY fanned out to many emulators — letting the emulator answer would hang detached panes (no emulator attached), duplicate the reply once per attached tab (the extra leaks to the shell and gets echoed, e.g. `^[[?62;22c`), and re-answer stale queries on scrollback replay. Stripping makes the backend the single responder, so its canned replies are what programs see, whatever the emulator would answer. Don't remove this without a replacement.
-  Cursor position queries (DSR 6) are left to the emulators, and a reply
-  reaches the PTY only if one is pending, the foreground group is the one
-  that asked, and the terminal isn't in line mode (`filter_stale_cpr`): fish
-  queries at each prompt, and a typed-ahead command can be running, or about
-  to, when the reply comes. Replies fish stopped reading while still in raw
-  mode stay queued (macOS echoes them once line mode is back), so `agent-host`
-  and `task run-agent` discard input queued before they start.
+  Emulators answer cursor position queries (DSR 6 and DECXCPR). The writer
+  checks for a pending cursor query and checks the foreground group and line
+  mode for emulator cursor replies and backend query replies. Fish can stop
+  reading replies in raw mode before running a typed-ahead command. macOS
+  echoes those queued replies once line mode returns, so `agent-host` and
+  `task run-agent` discard input queued before they start.
   Sequences over 1 MiB (`MAX_SEQUENCE_BYTES`, as in tmux) are dropped rather than
   streamed, in every parser state, since `vte`'s OSC buffer in the replay
   checkpoint is unbounded. A handoff carries a full buffer that refeeds into the

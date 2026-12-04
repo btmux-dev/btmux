@@ -705,6 +705,11 @@ impl PtyHandle {
                     None => return,
                     Some(PtyInput::Stop) => break,
                     Some(PtyInput::Raw(data)) => unwritten = filter(&data),
+                    Some(PtyInput::TerminalReply { data, pgrp }) => {
+                        if Self::accepts_terminal_reply(&probe_writer, pgrp) {
+                            unwritten = data;
+                        }
+                    }
                     Some(PtyInput::ShellCommand {
                         data,
                         shell_pid,
@@ -728,6 +733,11 @@ impl PtyHandle {
             while let Ok(input) = input_rx.try_recv() {
                 match input {
                     PtyInput::Raw(data) => unwritten.extend(filter(&data)),
+                    PtyInput::TerminalReply { data, pgrp } => {
+                        if Self::accepts_terminal_reply(&probe_writer, pgrp) {
+                            unwritten.extend(data);
+                        }
+                    }
                     // Its foreground check can't carry over.
                     PtyInput::ShellCommand { reply, .. } => {
                         let _ = reply.send(Err("The btmux server is upgrading".into()));
@@ -813,11 +823,7 @@ pub(super) fn hides_input(probe: &Mutex<Option<Probe>>) -> Option<bool> {
 
 /// Whether the terminal is in canonical (line) mode: what's written to it is
 /// echoed if echo is on, and read only with the rest of a line.
-pub fn reads_lines(probe: &Mutex<Option<Probe>>) -> bool {
-    let probe = probe.lock().unwrap();
-    let Some(probe) = probe.as_ref() else {
-        return false;
-    };
+pub(super) fn reads_lines(probe: &Probe) -> bool {
     // The fd stays open while the probe is held.
     let fd = unsafe { BorrowedFd::borrow_raw(probe.fd) };
     nix::sys::termios::tcgetattr(fd).is_ok_and(|attrs| {
