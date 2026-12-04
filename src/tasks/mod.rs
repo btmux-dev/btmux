@@ -952,12 +952,22 @@ impl Tasks {
         id
     }
 
-    fn remove(&self, id: TaskId) {
+    fn remove(&self, id: TaskId) -> Result<(), String> {
         let mut inner = self.inner.lock().unwrap();
-        inner.saved.tasks.retain(|t| t.id != id);
+        let tasks = &mut inner.saved.tasks;
+        let index = tasks
+            .iter()
+            .position(|task| task.id == id)
+            .ok_or_else(|| format!("No task #{id}"))?;
+        let phase = tasks[index].phase;
+        if !phase.finished() && phase != Phase::Draft {
+            return Err("Cancel the task first".into());
+        }
+        tasks.remove(index);
         Self::save(&inner);
         drop(inner);
         self.publish();
+        Ok(())
     }
 
     /// The task whose current step runs in `pane_id`, and that step.
@@ -1582,13 +1592,7 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
             });
             Ok(())
         }
-        TaskAction::Delete => {
-            if !task.phase.finished() && task.phase != Phase::Draft {
-                return Err("Cancel the task first".into());
-            }
-            state.read().await.tasks.remove(id);
-            Ok(())
-        }
+        TaskAction::Delete => state.read().await.tasks.remove(id),
         TaskAction::UpdateDraft { request } => {
             let mgr = state.read().await;
             let draft = draft_of(&mgr.tasks.profiles, *request)?;

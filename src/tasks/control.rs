@@ -491,11 +491,15 @@ mod tests {
 
         let waiting = tokio::spawn({
             let state = state.clone();
-            let finished = [TaskState::Finished];
-            async move { wait(&state, id, &finished, Duration::from_secs(30)).await }
+            let attention = [TaskState::Attention];
+            async move { wait(&state, id, &attention, Duration::from_secs(30)).await }
         });
         tokio::task::yield_now().await;
-        tasks().await.tasks.remove(id);
+        let mgr = tasks().await;
+        assert!(mgr.tasks.remove(id).is_err());
+        mgr.tasks.update(id, |t| t.phase = Phase::Done);
+        mgr.tasks.remove(id).unwrap();
+        drop(mgr);
         assert!(waiting.await.unwrap().is_none());
     }
 
