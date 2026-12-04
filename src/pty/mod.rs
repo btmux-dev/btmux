@@ -1771,6 +1771,7 @@ mod lifecycle_tests {
         .await
         .unwrap()
     }
+
     #[tokio::test]
     async fn cursor_reports_reach_only_raw_mode_readers() {
         let mut pane = pane("/bin/sh");
@@ -1779,8 +1780,9 @@ mod lifecycle_tests {
         for (mode, report) in [("", "[5;1R"), ("?", "[?5;1;1R")] {
             let response = format!("\x1b{report}").into_bytes();
             let len = response.len();
+            // Keep the query and the reader in the same foreground group.
             pane.input_tx
-                .send(format!("stty -icanon -echo; printf '\\033[{mode}6n'; head -c {len} | tr '\\033' E; stty icanon echo; echo RAW_''DONE\n").into_bytes())
+                .send(format!("set +m; stty -icanon -echo; printf '\\033[{mode}6n'; head -c {len} | tr '\\033' E; stty icanon echo; echo RAW_''DONE\n").into_bytes())
                 .unwrap();
             read_until(&mut rx, &format!("\x1b[{mode}6n")).await;
             pane.input_tx.send(response.clone()).unwrap();
@@ -1806,7 +1808,7 @@ mod lifecycle_tests {
         pane.ensure_spawned(80, 24).unwrap();
         let (mut rx, _) = pane.subscribe_replay();
         pane.input_tx
-            .send(b"stty -icanon -echo; printf '\\033[0c'; head -c 9 | tr '\\033' E; stty icanon echo; echo RAW_''DONE\n".to_vec())
+            .send(b"set +m; stty -icanon -echo; printf '\\033[0c'; head -c 9 | tr '\\033' E; stty icanon echo; echo RAW_''DONE\n".to_vec())
             .unwrap();
         let text = read_until(&mut rx, "RAW_DONE").await;
         assert!(text.contains("E[?62;22c"), "{text:?}");
