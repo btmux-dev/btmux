@@ -76,14 +76,15 @@ impl Codex {
         out.write(json!({ "id": self.next_id, "method": method, "params": params }));
     }
 
-    /// The approval policy, sandbox, and approvals reviewer.
-    fn policy(&self) -> (&'static str, &'static str, &'static str) {
+    /// The approval policy, sandbox, and approvals reviewer, which only
+    /// `Auto` sets, so other modes keep the user's `approvals_reviewer`.
+    fn policy(&self) -> (&'static str, &'static str, Option<&'static str>) {
         match self.options.permissions {
-            Permissions::Ask => ("untrusted", "workspace-write", "user"),
-            Permissions::AcceptEdits => ("on-request", "workspace-write", "user"),
+            Permissions::Ask => ("untrusted", "workspace-write", None),
+            Permissions::AcceptEdits => ("on-request", "workspace-write", None),
             // As the TUI's `--approve-for-me`.
-            Permissions::Auto => ("on-request", "workspace-write", "auto_review"),
-            Permissions::Bypass => ("never", "danger-full-access", "user"),
+            Permissions::Auto => ("on-request", "workspace-write", Some("auto_review")),
+            Permissions::Bypass => ("never", "danger-full-access", None),
         }
     }
 
@@ -832,8 +833,10 @@ impl Driver for Codex {
             "cwd": self.options.cwd,
             "approvalPolicy": policy,
             "sandbox": sandbox,
-            "approvalsReviewer": reviewer,
         });
+        if let Some(reviewer) = reviewer {
+            params["approvalsReviewer"] = json!(reviewer);
+        }
         if let Some(model) = &self.options.model {
             params["model"] = json!(model);
         }
@@ -1032,7 +1035,7 @@ mod tests {
         codex.start(&mut out);
         assert_eq!(out.writes[2]["method"], "thread/start");
         assert_eq!(out.writes[2]["params"]["approvalPolicy"], "untrusted");
-        assert_eq!(out.writes[2]["params"]["approvalsReviewer"], "user");
+        assert!(out.writes[2]["params"].get("approvalsReviewer").is_none());
         let mut events = Vec::new();
         // The recording numbers its requests as the driver does.
         for (incoming, line) in fixtures::load(name) {
