@@ -1529,6 +1529,8 @@ pub struct SandboxHealth {
 const HEALTH_TICK: Duration = Duration::from_secs(5);
 /// Between checks of an unchanged instance; each runs `multipass exec`.
 const HEARTBEAT: Duration = Duration::from_secs(20);
+/// Between probes of the guest's chat agents; each starts a login shell there.
+const AGENTS_RECHECK: Duration = Duration::from_secs(300);
 const EXEC_TIMEOUT: Duration = Duration::from_secs(10);
 const INFO_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a pane waits for a started instance to answer.
@@ -1547,10 +1549,15 @@ pub fn health() -> Option<SandboxHealth> {
 pub fn spawn_heartbeat(state: crate::AppState) {
     tokio::spawn(async move {
         let mut last = None;
+        let mut agents = GuestAgents::default();
         loop {
             tokio::select! {
                 _ = tokio::time::sleep(HEALTH_TICK) => {}
-                _ = RECHECK.notified() => last = None,
+                _ = RECHECK.notified() => {
+                    last = None;
+                    // A pane's setup may have installed agents.
+                    agents.probed_at = None;
+                }
             }
             let (instance, shells, clients) = {
                 let mgr = state.read().await;
@@ -1578,7 +1585,12 @@ pub fn spawn_heartbeat(state: crate::AppState) {
             }
             // Async, with its processes killed on drop, so a hung `multipass`
             // never holds up shutdown.
-            let health = check_health(&instance, &shells).await;
+            let mut health = check_health(&instance).await;
+            if health.level == HealthLevel::Ok {
+                health.chat_agents = agents.get(&instance, &shells).await;
+            } else {
+                agents = GuestAgents::default();
+            }
             last = Some((instance, shells, Instant::now()));
             publish_health(&state, Some(health)).await;
         }
@@ -1598,7 +1610,7 @@ async fn publish_health(state: &crate::AppState, health: Option<SandboxHealth>) 
     let _ = state.read().await.events().send(json);
 }
 
-async fn check_health(instance: &str, shells: &BTreeSet<GuestShell>) -> SandboxHealth {
+async fn check_health(instance: &str) -> SandboxHealth {
     let (level, summary) = match info_bounded(instance).await {
         Err(error) => (HealthLevel::Failing, error),
         Ok(None) => (HealthLevel::Down, "not created".into()),
@@ -1622,25 +1634,58 @@ async fn check_health(instance: &str, shells: &BTreeSet<GuestShell>) -> SandboxH
             other => (HealthLevel::Busy, other.to_lowercase()),
         },
     };
-    let mut chat_agents = BTreeMap::new();
-    if level == HealthLevel::Ok {
-        for (shell, agents) in futures_util::future::join_all(
-            shells
-                .iter()
-                .map(|&shell| async move { (shell, installed_chat_agents(instance, shell).await) }),
-        )
-        .await
-        {
-            if let Some(agents) = agents {
-                chat_agents.insert(shell, agents);
-            }
-        }
-    }
     SandboxHealth {
         instance: instance.to_string(),
         level,
         summary,
-        chat_agents,
+        chat_agents: BTreeMap::new(),
+    }
+}
+
+/// The running guest's chat agents per shell. Probed again only for shells
+/// not yet answered, or every `AGENTS_RECHECK`, as agents rarely change.
+#[derive(Default)]
+struct GuestAgents {
+    instance: String,
+    found: BTreeMap<GuestShell, Vec<AgentCli>>,
+    probed_at: Option<Instant>,
+}
+
+impl GuestAgents {
+    async fn get(
+        &mut self,
+        instance: &str,
+        shells: &BTreeSet<GuestShell>,
+    ) -> BTreeMap<GuestShell, Vec<AgentCli>> {
+        if self.instance != instance {
+            *self = Self {
+                instance: instance.to_string(),
+                ..Self::default()
+            };
+        }
+        self.found.retain(|shell, _| shells.contains(shell));
+        let stale = self
+            .probed_at
+            .is_none_or(|at| at.elapsed() >= AGENTS_RECHECK);
+        let due: Vec<GuestShell> = shells
+            .iter()
+            .copied()
+            .filter(|shell| stale || !self.found.contains_key(shell))
+            .collect();
+        if !due.is_empty() {
+            let probes = due
+                .into_iter()
+                .map(|shell| async move { (shell, installed_chat_agents(instance, shell).await) });
+            for (shell, agents) in futures_util::future::join_all(probes).await {
+                if let Some(agents) = agents {
+                    self.found.insert(shell, agents);
+                }
+            }
+            if stale {
+                self.probed_at = Some(Instant::now());
+            }
+        }
+        self.found.clone()
     }
 }
 
