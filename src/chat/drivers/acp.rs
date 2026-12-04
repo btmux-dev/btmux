@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use super::{kind_from, text_of, Driver, Options, Out, Permissions};
 use crate::chat::event::{
     Answer, ChatEvent, FileEdit, HostCommand, Location, ModeInfo, OptionKind, PermissionOption,
-    PlanEntry, PlanStatus, SessionInfo, SlashCommand, ToolStatus, TurnEnd, Usage,
+    PlanEntry, PlanStatus, SessionInfo, SlashCommand, ToolStatus, TurnEnd, TurnUsage,
 };
 
 const MAX_OUTPUT: usize = crate::chat::transcript::MAX_OUTPUT;
@@ -282,7 +282,7 @@ impl Acp {
                     _ => TurnEnd::Done,
                 };
                 let usage = &result["usage"];
-                let usage = usage.is_object().then(|| Usage {
+                let usage = usage.is_object().then(|| TurnUsage {
                     input_tokens: usage["inputTokens"].as_u64(),
                     output_tokens: usage["outputTokens"].as_u64(),
                     cached_tokens: usage["cachedReadTokens"].as_u64(),

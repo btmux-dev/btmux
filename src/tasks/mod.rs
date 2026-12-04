@@ -37,11 +37,21 @@ const MAX_STAGES: usize = 8;
 const MARKED_DONE: &str = "Marked done by the user.";
 
 #[derive(
-    Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, clap::ValueEnum, schemars::JsonSchema,
+    Serialize,
+    Deserialize,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Debug,
+    Default,
+    clap::ValueEnum,
+    schemars::JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 pub enum AgentCli {
+    #[default]
     Claude,
     Codex,
     Agy,
@@ -418,6 +428,9 @@ pub struct Step {
     /// the most used first.
     #[serde(default)]
     pub models: Vec<String>,
+    /// The chat the step's agent ran in, with `interface: chat`.
+    #[serde(default)]
+    pub chat: Option<crate::chat::store::PaneChat>,
     /// The time range for attributing requests in a reused pane.
     #[serde(default)]
     model_window: Option<ModelWindow>,
@@ -444,6 +457,7 @@ impl Step {
             restarted: false,
             reminded: false,
             models: Vec::new(),
+            chat: None,
             model_window: None,
             model_requests: HashMap::new(),
         }
@@ -914,6 +928,17 @@ impl Tasks {
         inner.path = Some(path);
         drop(inner);
         self.publish();
+    }
+
+    /// Whether a step ran in chat `id`, whose file is then kept.
+    pub fn references_chat(&self, id: uuid::Uuid) -> bool {
+        let inner = self.inner.lock().unwrap();
+        inner
+            .saved
+            .tasks
+            .iter()
+            .flat_map(|task| &task.steps)
+            .any(|step| step.chat.as_ref().is_some_and(|chat| chat.id == id))
     }
 
     pub fn list(&self) -> Vec<Task> {

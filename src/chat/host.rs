@@ -30,10 +30,11 @@ const BATCH_BYTES: usize = 4 * 1024 * 1024;
 const WELCOME_TIMEOUT: Duration = Duration::from_secs(5);
 const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
 
-#[derive(clap::Args, Clone, Debug)]
+#[derive(clap::Args, Clone, Debug, Default)]
 pub struct Args {
+    /// Without it, the server says how to start (a chat it started here).
     #[arg(long, value_enum)]
-    pub agent: AgentCli,
+    pub agent: Option<AgentCli>,
     #[arg(long)]
     pub model: Option<String>,
     #[arg(long)]
@@ -53,7 +54,7 @@ pub struct Args {
 }
 
 /// From the link to the host.
-enum LinkIn {
+pub(super) enum LinkIn {
     Welcome {
         last_seq: u64,
         settings: Option<HostSettings>,
@@ -64,7 +65,7 @@ enum LinkIn {
 }
 
 /// From the host to the link.
-enum LinkOut {
+pub(super) enum LinkOut {
     Events(Vec<SeqEvent>),
     /// Sends `Bye`, then says when it was sent.
     Bye(bool, oneshot::Sender<()>),
@@ -105,12 +106,18 @@ impl Host {
         let pane = std::env::var("BTMUX_PANE_ID")
             .ok()
             .and_then(|pane| uuid::Uuid::parse_str(&pane).ok());
+        let args = match (args.agent, pane) {
+            (Some(_), _) => args,
+            (None, Some(pane)) => launch(profile, pane).await?,
+            (None, None) => return Err("--agent is needed outside btmux".into()),
+        };
+        let agent = args.agent.unwrap_or_default();
         let chat_id = args.chat.unwrap_or_else(uuid::Uuid::new_v4);
         let (link_in_tx, mut link_in) = mpsc::unbounded_channel();
         let (link_out, link_out_rx) = mpsc::unbounded_channel();
         let (hello, hello_rx) = watch::channel(HostMessage::Hello {
             chat_id,
-            agent: args.agent,
+            agent,
             session_id: args.resume.clone(),
             last_seq: 0,
         });
@@ -141,12 +148,12 @@ impl Host {
             }
         }
         let settings = settings.unwrap_or_default();
-        check_version(args.agent).await?;
+        check_version(agent).await?;
         let cwd = std::env::current_dir()
             .map(|dir| dir.to_string_lossy().into_owned())
             .unwrap_or_else(|_| ".".into());
         let driver = drivers::driver(
-            args.agent,
+            agent,
             Options {
                 model: args.model.clone(),
                 effort: args.effort.clone(),
@@ -157,9 +164,9 @@ impl Host {
             },
         );
         let argv: Vec<OsString> = driver.args().into_iter().map(OsString::from).collect();
-        let mut child = crate::agent_launch::piped(args.agent.into(), &argv)?
+        let mut child = crate::agent_launch::piped(agent.into(), &argv)?
             .spawn()
-            .map_err(|e| format!("cannot run {}: {e}", args.agent.program()))?;
+            .map_err(|e| format!("cannot run {}: {e}", agent.program()))?;
         let stdin = child.stdin.take().ok_or("no agent stdin")?;
         let stdout = child.stdout.take().ok_or("no agent stdout")?;
         let stderr = child.stderr.take().ok_or("no agent stderr")?;
@@ -169,7 +176,7 @@ impl Host {
         // A new host of an existing chat goes on from the server's events.
         transcript.skip_to(server_seq);
         let mut host = Host {
-            agent: args.agent,
+            agent,
             driver,
             transcript,
             printer: Printer::default(),
@@ -463,6 +470,35 @@ impl Host {
     }
 }
 
+/// What the server started this host for.
+async fn launch(profile: Option<&str>, pane: uuid::Uuid) -> Result<Args, String> {
+    let (url, token) = crate::send_notification::server(profile)?;
+    let response = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|e| e.to_string())?
+        .get(format!("{url}/api/panes/{pane}/chat-launch"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(|e| format!("cannot reach btmux: {e}"))?;
+    if !response.status().is_success() {
+        let body = response.text().await.unwrap_or_default();
+        return Err(format!("no chat to start: {body}"));
+    }
+    let body = response.text().await.map_err(|e| e.to_string())?;
+    let launch: super::store::Launch = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+    Ok(Args {
+        agent: Some(launch.agent),
+        model: launch.model,
+        effort: launch.effort,
+        resume: launch.resume,
+        chat: launch.chat,
+        permissions: None,
+        prompt: launch.prompt.into_iter().collect(),
+    })
+}
+
 async fn write_lines(
     mut stdin: tokio::process::ChildStdin,
     mut lines: mpsc::UnboundedReceiver<String>,
@@ -609,7 +645,7 @@ impl Signals {
 /// The socket to the server: (re)connects with backoff, says hello, passes
 /// commands in and events out. Events sent while it is down are dropped;
 /// the host resends from where the server's copy ends.
-async fn link(
+pub(super) async fn link(
     url: String,
     token: String,
     pane: uuid::Uuid,

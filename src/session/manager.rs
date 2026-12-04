@@ -79,6 +79,7 @@ pub struct SessionManager {
     pub events_feed: std::sync::OnceLock<std::sync::Arc<crate::events::Feed>>,
     pub exits: crate::pane_exit::PaneExits,
     pub tasks: crate::tasks::Tasks,
+    pub chats: crate::chat::store::Chats,
     shell: String,
     cli_shell: Option<String>,
     /// The config as last read from disk. Kept so a session-only override can be
@@ -195,6 +196,7 @@ impl SessionManager {
             popups: Default::default(),
             exits: Default::default(),
             tasks,
+            chats: Default::default(),
             git: GitTracker::new(pty_env.meta_tx.clone()),
             pty_env,
         }
@@ -404,7 +406,10 @@ impl SessionManager {
         }
         let active: std::collections::HashSet<_> = detected.iter().map(|(id, _, _)| *id).collect();
         for (pane_id, agent) in &mut self.agents {
-            if agent.has_observed_process() && !active.contains(pane_id) {
+            if agent.has_observed_process()
+                && !active.contains(pane_id)
+                && agent.authority() != Authority::Host
+            {
                 agent.end(Instant::now());
                 changed = true;
             }
@@ -607,6 +612,9 @@ impl SessionManager {
         let revision = self.find_pane(pane_id)?.pty.screen_revision();
         if report.event == AgentEvent::SessionEnd {
             let current = self.agents.get_mut(&pane_id)?;
+            if current.authority() == Authority::Host && current.is_active() {
+                return Some(false);
+            }
             if !current.matches_session(report.session_id.as_deref()) {
                 return None;
             }
@@ -1186,6 +1194,33 @@ impl SessionManager {
         true
     }
 
+    /// Sets the state a chat's host reports.
+    pub fn set_host_status(
+        &mut self,
+        pane_id: Uuid,
+        status: AgentStatus,
+        failure: Option<String>,
+    ) -> bool {
+        if self.find_pane(pane_id).is_none() {
+            return false;
+        }
+        let agent =
+            AgentLifecycle::host(status, failure, self.agents.get(&pane_id), Instant::now());
+        self.insert_agent(pane_id, agent);
+        true
+    }
+
+    /// The chat's host is gone: its agent ended.
+    pub fn end_host(&mut self, pane_id: Uuid) -> bool {
+        match self.agents.get_mut(&pane_id) {
+            Some(agent) if agent.authority() == Authority::Host && agent.is_active() => {
+                agent.end(Instant::now());
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Mark a completed agent as seen by the shared btmux clients. Other
     /// lifecycle states remain untouched because focusing a pane does not mean
     /// that work has stopped or that a blocked prompt was answered.
@@ -1346,6 +1381,8 @@ impl SessionManager {
         self.exits.closed(pane.id, pane.pty.exit_status());
         self.agents.remove(&pane.id);
         self.telemetry.pane_closed(pane.id, pane.pty.is_guest());
+        self.chats
+            .pane_closed(pane.id, |chat| self.tasks.references_chat(chat));
         if self.popups.close_pane(pane.id) {
             crate::popup::broadcast(self);
         }
@@ -2096,6 +2133,7 @@ impl SessionManager {
                 .with_guest(self.guest(runtime));
                 let mut pane = Pane::new(p.id, pty);
                 pane.editor = p.editor;
+                pane.chat = p.chat;
                 pane
             })
             .collect();
@@ -2400,6 +2438,7 @@ impl SessionManager {
                             unread: p.unread.clone(),
                             git: p.pty.local_cwd().and_then(|cwd| self.git.lookup(&cwd)),
                             editor: p.editor.clone(),
+                            chat: p.chat.clone(),
                         })
                         .collect(),
                     active_pane: w.active_pane,

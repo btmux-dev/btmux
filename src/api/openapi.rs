@@ -91,6 +91,8 @@ use crate::{
         server::api_pane_agent_status_clear,
         telemetry::snapshot,
         agent_limits::limits,
+        crate::chat::api::api_create_chat,
+        crate::chat::api::api_read_chat,
         tasks::api::list_tasks,
         tasks::api::create_task,
         tasks::api::get_task,
@@ -270,6 +272,8 @@ const UNDOCUMENTED: &[&str] = &[
     "/api/vscode/license",
     "/api/wallpaper/check",
     "/api/widgets/{id}",
+    // `btmux agent-host`, in a chat's pane.
+    "/api/panes/{pane_id}/chat-launch",
     // `btmux task report` and `run-agent`, in a task's panes.
     "/api/panes/{pane_id}/task-agent",
     "/api/panes/{pane_id}/task-report",

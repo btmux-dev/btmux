@@ -126,6 +126,15 @@ pub fn create_app(state: AppState) -> Router {
         .route("/ws/files", get(ws::files::handle).with_state(files_state))
         .route("/ws/forward/{pane_id}", get(ws::forward::handle))
         .route(
+            "/ws/panes/{pane_id}/agent-host",
+            get(crate::chat::sockets::host),
+        )
+        .route("/ws/chat/{pane_id}", get(crate::chat::sockets::browser))
+        .route(
+            "/api/panes/{pane_id}/chat-launch",
+            get(crate::chat::sockets::api_launch),
+        )
+        .route(
             "/api/sessions",
             axum::routing::get(api_list_sessions)
                 .post(api_create_session)
@@ -227,6 +236,7 @@ pub fn create_app(state: AppState) -> Router {
         .merge(crate::agent_limits::routes())
         .merge(crate::agent_models::routes())
         .merge(crate::tasks::api::routes())
+        .merge(crate::chat::api::routes())
         .nest_service("/mcp", crate::mcp::mcp_service(state.clone()))
         .route(
             "/",

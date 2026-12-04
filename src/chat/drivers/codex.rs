@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use super::{headline, Driver, Options, Out, Permissions};
 use crate::chat::event::{
     Answer, ChatEvent, FileEdit, HostCommand, Location, OptionKind, PermissionOption, PlanEntry,
-    PlanStatus, Question, QuestionOption, SessionInfo, ToolKind, ToolStatus, TurnEnd, Usage,
+    PlanStatus, Question, QuestionOption, SessionInfo, ToolKind, ToolStatus, TurnEnd, TurnUsage,
 };
 
 const MAX_OUTPUT: usize = crate::chat::transcript::MAX_OUTPUT;
@@ -35,7 +35,7 @@ pub struct Codex {
     pending: HashMap<String, (Value, Pending)>,
     /// Prompts waiting for the thread.
     waiting: Vec<HostCommand>,
-    usage: Option<Usage>,
+    usage: Option<TurnUsage>,
     failure: Option<String>,
 }
 
@@ -545,7 +545,7 @@ impl Codex {
             }
             "thread/tokenUsage/updated" => {
                 let total = &params["tokenUsage"]["total"];
-                self.usage = Some(Usage {
+                self.usage = Some(TurnUsage {
                     input_tokens: total["inputTokens"].as_u64(),
                     output_tokens: total["outputTokens"].as_u64(),
                     cached_tokens: total["cachedInputTokens"].as_u64(),

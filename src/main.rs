@@ -177,6 +177,9 @@ async fn main() {
         Some(config::SubCommand::Codex { args }) => {
             std::process::exit(agent_launch::run(agent_launch::Agent::Codex, args))
         }
+        Some(config::SubCommand::Chat(chat)) => {
+            std::process::exit(chat::cli::run(args.profile.as_deref(), chat.clone()).await)
+        }
         Some(config::SubCommand::AgentHost(host)) => {
             std::process::exit(chat::host::run(args.profile.as_deref(), host.clone()).await)
         }
@@ -533,6 +536,8 @@ async fn main() {
     forge::status::spawn(state.clone());
     if let Some(dir) = state_file.as_ref().and_then(|p| p.parent()) {
         state.read().await.tasks.load(dir.join("tasks.json"));
+        state.read().await.chats.set_dir(dir.join("chats"));
+        chat::store::spawn_saver(state.clone());
     }
     tasks::spawn(state.clone());
     multipass::spawn_heartbeat(state.clone());

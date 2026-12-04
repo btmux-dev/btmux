@@ -46,6 +46,8 @@ impl ChatState {
                 reason, message, ..
             } => {
                 self.running = false;
+                // Nothing is left to answer.
+                self.pending.clear();
                 self.last_turn = Some(LastTurn {
                     reason: *reason,
                     message: message.clone(),

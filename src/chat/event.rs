@@ -131,7 +131,7 @@ pub enum TurnEnd {
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
-pub struct Usage {
+pub struct TurnUsage {
     #[serde(default)]
     #[cfg_attr(test, ts(type = "number | null"))]
     pub input_tokens: Option<u64>,
@@ -257,7 +257,7 @@ pub enum ChatEvent {
     TurnEnded {
         reason: TurnEnd,
         #[serde(default)]
-        usage: Option<Usage>,
+        usage: Option<TurnUsage>,
         #[serde(default)]
         message: Option<String>,
     },

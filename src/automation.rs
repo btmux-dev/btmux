@@ -366,6 +366,9 @@ async fn submit_prompt(
     timeout: Duration,
     refuse: Refuse<'_>,
 ) -> Result<Option<PromptOutcome>, Error> {
+    if state.read().await.chats.live(pane_id) {
+        return chat_prompt(state, pane_id, agent_id, prompt, wait, timeout).await;
+    }
     let replaced =
         |mgr: &SessionManager| agent_id.is_some_and(|id| mgr.agent_id(pane_id) != Some(id));
     let lock = state
@@ -507,6 +510,93 @@ async fn submit_prompt(
         started,
         timed_out: outcome.timed_out,
         screen,
+    }))
+}
+
+/// A chat's prompt goes to its host as a message: no paste, so no draft or
+/// dialog can take it. The outcome's screen is the agent's last reply.
+async fn chat_prompt(
+    state: &AppState,
+    pane_id: Uuid,
+    agent_id: Option<u64>,
+    prompt: &str,
+    wait: bool,
+    timeout: Duration,
+) -> Result<Option<PromptOutcome>, Error> {
+    let text = prompt.trim_end_matches(['\r', '\n']);
+    if text.len() > MAX_INPUT {
+        return Err(Error::Invalid("prompt exceeds 64 KiB".into()));
+    }
+    let (status, mut events, sent_after) = {
+        let mgr = state.read().await;
+        mgr.find_pane(pane_id).ok_or(Error::PaneNotFound(pane_id))?;
+        if agent_id.is_some_and(|id| mgr.agent_id(pane_id) != Some(id)) {
+            return Err(Error::Conflict(
+                "the agent has exited or was replaced".into(),
+            ));
+        }
+        let status = mgr.agent_status(pane_id);
+        if wait
+            && status
+                .as_ref()
+                .is_some_and(|s| s.state == AgentState::Working)
+        {
+            return Err(Error::Conflict(
+                "the agent is busy; wait for it first, or submit without waiting to queue the prompt"
+                    .into(),
+            ));
+        }
+        let command = crate::chat::event::HostCommand::Prompt {
+            text: text.into(),
+            images: Vec::new(),
+        };
+        crate::chat::sockets::check_command(&command).map_err(Error::Invalid)?;
+        let sent_after = mgr
+            .chats
+            .snapshot(pane_id, None)
+            .map_or(0, |chat| chat.last_seq);
+        mgr.chats
+            .send(pane_id, command, true)
+            .map_err(Error::Conflict)?;
+        (status, mgr.statuses().subscribe(), sent_after)
+    };
+    if !wait {
+        return Ok(None);
+    }
+    let deadline = Instant::now() + timeout;
+    let start = deadline.min(Instant::now() + START_TIMEOUT);
+    let mut outcome = wait_until(state, pane_id, status, &mut events, turn_started, start).await?;
+    let started = !outcome.timed_out && outcome.status.is_some();
+    if started {
+        outcome = wait_until(
+            state,
+            pane_id,
+            outcome.status,
+            &mut events,
+            |s| SETTLED.contains(s),
+            deadline,
+        )
+        .await?;
+    }
+    let reply = state
+        .read()
+        .await
+        .chats
+        .snapshot(pane_id, Some(sent_after))
+        .and_then(|chat| {
+            chat.events
+                .into_iter()
+                .rev()
+                .find_map(|event| match event.event {
+                    crate::chat::event::ChatEvent::AssistantMessage { text, .. } => Some(text),
+                    _ => None,
+                })
+        });
+    Ok(Some(PromptOutcome {
+        status: outcome.status,
+        started,
+        timed_out: outcome.timed_out,
+        screen: reply,
     }))
 }
 

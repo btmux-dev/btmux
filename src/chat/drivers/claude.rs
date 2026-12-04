@@ -10,7 +10,7 @@ use super::{headline, text_of, Driver, Options, Out, Permissions};
 use crate::chat::event::{
     Answer, ChatEvent, FileEdit, HostCommand, Location, ModeInfo, OptionKind, PermissionOption,
     PlanEntry, PlanStatus, Question, QuestionOption, SessionInfo, SlashCommand, ToolKind,
-    ToolStatus, TurnEnd, Usage,
+    ToolStatus, TurnEnd, TurnUsage,
 };
 
 const MAX_OUTPUT: usize = crate::chat::transcript::MAX_OUTPUT;
@@ -209,7 +209,7 @@ impl Claude {
             TurnEnd::Done
         };
         let usage = &result["usage"];
-        let usage = Usage {
+        let usage = TurnUsage {
             input_tokens: usage["input_tokens"].as_u64(),
             output_tokens: usage["output_tokens"].as_u64(),
             cached_tokens: usage["cache_read_input_tokens"].as_u64(),

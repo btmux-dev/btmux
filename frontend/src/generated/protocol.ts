@@ -157,6 +157,173 @@ files: Array<string>, active: string | null, };
 export type EditorViewOp = { "kind": "show" } | { "kind": "hide" } | { "kind": "toggle" } | { "kind": "open", path: string, line: number | null, } | { "kind": "close", path: string, } | { "kind": "activate", path: string, } | { "kind": "move", path: string, index: number, } | { "kind": "cycle", step: number, };
 
 // prettier-ignore
+export type ToolKind = "read" | "edit" | "execute" | "search" | "fetch" | "other";
+
+// prettier-ignore
+export type ToolStatus = "pending" | "running" | "completed" | "failed";
+
+// prettier-ignore
+export type Location = { path: string, line: number | null, };
+
+// prettier-ignore
+export type FileEdit = { path: string,
+/**
+ * None for a new file.
+ */
+old_text: string | null, new_text: string | null,
+/**
+ * When the agent reports a patch instead of texts.
+ */
+diff: string | null, };
+
+// prettier-ignore
+export type PlanStatus = "pending" | "in_progress" | "completed";
+
+// prettier-ignore
+export type PlanEntry = { content: string, status: PlanStatus, };
+
+// prettier-ignore
+export type OptionKind = "allow_once" | "allow_always" | "reject_once" | "reject_always";
+
+// prettier-ignore
+export type PermissionOption = { id: string, label: string, kind: OptionKind, };
+
+// prettier-ignore
+export type QuestionOption = { label: string, description: string | null, };
+
+// prettier-ignore
+export type Question = {
+/**
+ * What the answer is keyed by.
+ */
+id: string, header: string | null, question: string, options: Array<QuestionOption>, multi_select: boolean, };
+
+// prettier-ignore
+export type TurnEnd = "done" | "interrupted" | "error" | "limit";
+
+// prettier-ignore
+export type TurnUsage = { input_tokens: number | null, output_tokens: number | null, cached_tokens: number | null, cost_usd: number | null, };
+
+// prettier-ignore
+export type ModeInfo = { id: string, name: string, };
+
+// prettier-ignore
+export type SlashCommand = { name: string, description: string | null, };
+
+// prettier-ignore
+export type SessionInfo = { session_id: string | null, model: string | null, mode: string | null, modes: Array<ModeInfo>, commands: Array<SlashCommand>, };
+
+// prettier-ignore
+export type ChatEvent = { "type": "user_message", text: string,
+/**
+ * Images sent with it; their data stays with the agent.
+ */
+images: number,
+/**
+ * Sent while a turn ran: queued, or steering it (Codex).
+ */
+queued: boolean, } | { "type": "assistant_delta", id: string, text: string, } | { "type": "assistant_message", id: string, text: string, } | { "type": "thinking_delta", id: string, text: string, } | { "type": "thinking", id: string, text: string, } | { "type": "tool_call", id: string, kind: ToolKind, title: string, input: unknown, locations: Array<Location>, edits: Array<FileEdit>, } | { "type": "tool_update", id: string, status: ToolStatus, title: string | null, output: string | null, edits: Array<FileEdit>, } | { "type": "plan", entries: Array<PlanEntry>, } | { "type": "permission", request_id: string, title: string, detail: string | null, tool_call_id: string | null, options: Array<PermissionOption>, } | { "type": "question", request_id: string, questions: Array<Question>, } | { "type": "request_done", request_id: string, outcome: string | null, } | { "type": "turn_started" } | { "type": "turn_ended", reason: TurnEnd, usage: TurnUsage | null, message: string | null, } | { "type": "session_info", info: SessionInfo, } | { "type": "error", message: string, };
+
+// prettier-ignore
+export type SeqEvent = { seq: number,
+/**
+ * Unix milliseconds.
+ */
+at: number, } & ({ "type": "user_message", text: string,
+/**
+ * Images sent with it; their data stays with the agent.
+ */
+images: number,
+/**
+ * Sent while a turn ran: queued, or steering it (Codex).
+ */
+queued: boolean, } | { "type": "assistant_delta", id: string, text: string, } | { "type": "assistant_message", id: string, text: string, } | { "type": "thinking_delta", id: string, text: string, } | { "type": "thinking", id: string, text: string, } | { "type": "tool_call", id: string, kind: ToolKind, title: string, input: unknown, locations: Array<Location>, edits: Array<FileEdit>, } | { "type": "tool_update", id: string, status: ToolStatus, title: string | null, output: string | null, edits: Array<FileEdit>, } | { "type": "plan", entries: Array<PlanEntry>, } | { "type": "permission", request_id: string, title: string, detail: string | null, tool_call_id: string | null, options: Array<PermissionOption>, } | { "type": "question", request_id: string, questions: Array<Question>, } | { "type": "request_done", request_id: string, outcome: string | null, } | { "type": "turn_started" } | { "type": "turn_ended", reason: TurnEnd, usage: TurnUsage | null, message: string | null, } | { "type": "session_info", info: SessionInfo, } | { "type": "error", message: string, });
+
+// prettier-ignore
+export type ChatImage = { mime: string,
+/**
+ * Base64.
+ */
+data: string, };
+
+// prettier-ignore
+export type Answer = {
+/**
+ * The chosen permission option.
+ */
+option_id: string | null,
+/**
+ * A denial's message, or free text for a single question.
+ */
+text: string | null,
+/**
+ * Answers keyed by question id.
+ */
+answers: { [key in string]: string }, };
+
+// prettier-ignore
+export type HostCommand = { "type": "prompt", text: string, images: Array<ChatImage>, } | { "type": "interrupt" } | { "type": "answer", request_id: string,
+/**
+ * The chosen permission option.
+ */
+option_id: string | null,
+/**
+ * A denial's message, or free text for a single question.
+ */
+text: string | null,
+/**
+ * Answers keyed by question id.
+ */
+answers: { [key in string]: string }, } | { "type": "set_model", model: string, } | { "type": "set_mode", mode: string, } | { "type": "stop" } | { "type": "continue_in_tui" };
+
+// prettier-ignore
+export type Permissions = "ask" | "accept-edits" | "bypass";
+
+// prettier-ignore
+export type LastTurn = { reason: TurnEnd, message: string | null, seq: number, };
+
+// prettier-ignore
+export type ChatState = { running: boolean, info: SessionInfo,
+/**
+ * Unanswered permissions and questions, oldest first.
+ */
+pending: Array<SeqEvent>, last_turn: LastTurn | null,
+/**
+ * Prompts sent, including queued ones.
+ */
+prompts: number, };
+
+// prettier-ignore
+export type PaneChat = { id: string, agent: AgentCli,
+/**
+ * The agent's own session, which `--resume` continues.
+ */
+session_id: string | null, };
+
+// prettier-ignore
+export type ChatSnapshot = {
+/**
+ * A host runs the agent; otherwise the chat is read-only until resumed.
+ */
+live: boolean, last_seq: number, state: ChatState,
+/**
+ * Events after `since`, when the request named the chat and its events
+ * still reach back that far; otherwise all.
+ */
+events: Array<SeqEvent>,
+/**
+ * `events` continue from `since`.
+ */
+partial: boolean, id: string, agent: AgentCli,
+/**
+ * The agent's own session, which `--resume` continues.
+ */
+session_id: string | null, };
+
+// prettier-ignore
+export type ChatServerMessage = { "type": "snapshot", chat: ChatSnapshot | null, } | { "type": "events", events: Array<SeqEvent>, } | { "type": "live", live: boolean, } | { "type": "request_done", request_id: string, } | { "type": "error", message: string, } | { "type": "pong" };
+
+// prettier-ignore
 export type PaneSnapshot = { id: string, title: string | null, cwd: string | null,
 /**
  * `cwd` is on another host.
@@ -169,7 +336,11 @@ agent_id: number | null,
 /**
  * When the agent entered its current state, in Unix seconds.
  */
-agent_since: number | null, unread: PaneAlert | null, git: PaneGit | null, editor: PaneEditor, };
+agent_since: number | null, unread: PaneAlert | null, git: PaneGit | null, editor: PaneEditor,
+/**
+ * The chat shown over the pane.
+ */
+chat: PaneChat | null, };
 
 // prettier-ignore
 export type WindowSnapshot = { id: string, name: string, panes: Array<PaneSnapshot>, active_pane: number, layout: Layout, zoomed_pane: string | null, };
@@ -1067,6 +1238,10 @@ reminded: boolean,
  * the most used first.
  */
 models: Array<string>,
+/**
+ * The chat the step's agent ran in, with `interface: chat`.
+ */
+chat: PaneChat | null,
 /**
  * The time range for attributing requests in a reused pane.
  */

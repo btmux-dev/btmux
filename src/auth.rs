@@ -655,13 +655,18 @@ pub fn guest_route(method: &Method, path: &str) -> Option<Option<uuid::Uuid>> {
     if path == "/api/notify" && method == Method::POST {
         return Some(None);
     }
+    // A guest pane's `btmux agent-host`.
+    if let Some(rest) = path.strip_prefix("/ws/panes/") {
+        let pane = rest.strip_suffix("/agent-host")?.parse().ok()?;
+        return (method == Method::GET).then_some(Some(pane));
+    }
     let rest = path.strip_prefix("/api/panes/")?;
     let (pane, route) = rest.split_once('/')?;
     let pane = pane.parse().ok()?;
     let allowed = match route {
         "notify" => matches!(*method, Method::POST | Method::DELETE),
         "agent-status" => matches!(*method, Method::GET | Method::POST | Method::DELETE),
-        "task-agent" => method == Method::GET,
+        "task-agent" | "chat-launch" => method == Method::GET,
         "task-report" => method == Method::POST,
         "telemetry/v1/logs" | "telemetry/v1/metrics" | "widget" | "popup" => method == Method::POST,
         // Popups of guest panes run in the guest.
@@ -1062,6 +1067,23 @@ mod middleware_tests {
             route(Method::GET, format!("/api/panes/{pane}/notify")),
             None
         );
+        // A guest's chat host, and nothing else under /ws.
+        assert_eq!(
+            route(Method::GET, format!("/ws/panes/{pane}/agent-host")),
+            Some(Some(pane))
+        );
+        assert_eq!(
+            route(Method::GET, format!("/api/panes/{pane}/chat-launch")),
+            Some(Some(pane))
+        );
+        for path in [
+            format!("/ws/chat/{pane}"),
+            format!("/ws/pane/{pane}"),
+            format!("/ws/panes/{pane}/agent-host/x"),
+            format!("/api/panes/{pane}/chat"),
+        ] {
+            assert_eq!(route(Method::GET, path), None);
+        }
         let popup = uuid::Uuid::new_v4();
         assert_eq!(
             route(Method::GET, format!("/api/panes/{pane}/popup/{popup}")),

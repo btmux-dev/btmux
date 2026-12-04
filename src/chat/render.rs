@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::fmt::Write as _;
 
-use super::event::{ChatEvent, PlanStatus, ToolStatus, TurnEnd, Usage};
+use super::event::{ChatEvent, PlanStatus, ToolStatus, TurnEnd, TurnUsage};
 
 const DIM: &str = "\x1b[2m";
 const BOLD: &str = "\x1b[1m";
@@ -188,7 +188,7 @@ impl Printer {
     }
 }
 
-fn usage_text(usage: &Usage) -> String {
+fn usage_text(usage: &TurnUsage) -> String {
     let mut parts = Vec::new();
     if let (Some(input), Some(output)) = (usage.input_tokens, usage.output_tokens) {
         parts.push(format!("{} in, {} out", tokens(input), tokens(output)));
@@ -249,7 +249,7 @@ mod tests {
             },
             ChatEvent::TurnEnded {
                 reason: TurnEnd::Done,
-                usage: Some(Usage {
+                usage: Some(TurnUsage {
                     input_tokens: Some(12_345),
                     output_tokens: Some(6),
                     cached_tokens: None,

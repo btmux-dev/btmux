@@ -375,6 +375,10 @@ pub enum SubCommand {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
         args: Vec<std::ffi::OsString>,
     },
+    /// Run Claude Code, Codex, or Antigravity CLI headless as a chat, shown in
+    /// the browser over this pane (or, with --split or --window, a new one).
+    /// Its transcript shows in the pane too, where a number answers a request.
+    Chat(crate::chat::cli::ChatArgs),
     /// Run an agent headless in this pane as a chat (`btmux chat` runs this).
     #[command(hide = true)]
     AgentHost(crate::chat::host::Args),
@@ -928,6 +932,49 @@ impl Default for TasksConfig {
     }
 }
 
+/// `[chat]`: agents run headless and shown as a chat over their pane.
+#[derive(Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
+pub struct ChatConfig {
+    /// The agent `btmux chat` and `new-chat` start.
+    pub default_agent: crate::tasks::AgentCli,
+    /// When the agent asks before acting.
+    pub permissions: crate::chat::drivers::Permissions,
+    /// Arguments a chat's Claude Code gets.
+    pub claude_args: Vec<String>,
+    /// `-c KEY=VALUE` and `--enable FEATURE` pairs for a chat's Codex.
+    #[serde(deserialize_with = "codex_chat_args")]
+    pub codex_args: Vec<String>,
+    /// Arguments a chat's `agy acp` gets.
+    pub agy_args: Vec<String>,
+}
+
+impl ChatConfig {
+    pub fn args(&self, agent: crate::tasks::AgentCli) -> &[String] {
+        match agent {
+            crate::tasks::AgentCli::Claude => &self.claude_args,
+            crate::tasks::AgentCli::Codex => &self.codex_args,
+            crate::tasks::AgentCli::Agy => &self.agy_args,
+        }
+    }
+}
+
+/// `codex app-server` takes only config overrides and features.
+fn codex_chat_args<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Vec<String>, D::Error> {
+    let args = Vec::<String>::deserialize(de)?;
+    for pair in args.chunks(2) {
+        match pair {
+            [flag, value]
+                if matches!(flag.as_str(), "-c" | "--config" | "--enable" | "--disable")
+                    && !value.starts_with('-') => {}
+            _ => return Err(serde::de::Error::custom(
+                "codex-args takes only \"-c\", \"KEY=VALUE\" and \"--enable\", \"FEATURE\" pairs",
+            )),
+        }
+    }
+    Ok(args)
+}
+
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum MergeMethod {
@@ -1162,6 +1209,8 @@ pub struct FileConfig {
     pub gitea: ForgeConfig,
     /// Tasks in agent view.
     pub tasks: TasksConfig,
+    /// Agents as chats.
+    pub chat: ChatConfig,
     /// The native editor.
     #[serde(rename = "native-editor")]
     pub native_editor: NativeEditorConfig,
@@ -1255,6 +1304,7 @@ impl Default for FileConfig {
             gitlab: ForgeConfig::default(),
             gitea: ForgeConfig::default(),
             tasks: TasksConfig::default(),
+            chat: ChatConfig::default(),
             native_editor: NativeEditorConfig::default(),
             key_overlay: KeyOverlayConfig::default(),
             language_servers: BTreeMap::new(),
@@ -2421,6 +2471,15 @@ pub fn generate_config_toml() -> String {
 # trust-worktrees = true   # agy: trust a worktree of a repository it trusts, for the session
 # fix-checks = 3   # times the implementer may fix failed checks before asking you; 0 is off
 
+# Chats: Claude Code, Codex, or Antigravity CLI run headless in a pane and shown
+# as a chat over it (`btmux chat`, the new-chat key binding).
+# [chat]
+# default-agent = "claude"   # "claude", "codex", or "agy"
+# permissions = "ask"   # "ask", "accept-edits" (edits without asking), or "bypass" (never asks)
+# claude-args = []
+# codex-args = []   # only "-c", "KEY=VALUE" and "--enable", "FEATURE" pairs
+# agy-args = []
+
 # Language servers for the native editor. Built in: rust-analyzer,
 # typescript-language-server, ty and ruff, gopls, clangd, roslyn (C#,
 # Microsoft.CodeAnalysis.LanguageServer or roslyn-language-server),
@@ -3582,6 +3641,35 @@ palette:
             .join("\n");
         let file: FileConfig = toml::from_str(&table).unwrap();
         assert!(file.browser.search_url.is_some());
+    }
+
+    #[test]
+    fn chat_settings_parse_and_codex_args_are_checked() {
+        let example = generate_config_toml();
+        let table = example
+            .lines()
+            .skip_while(|line| *line != "# [chat]")
+            .take_while(|line| line.starts_with('#'))
+            .map(|line| line.trim_start_matches('#').trim_start())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let file: FileConfig = toml::from_str(&table).unwrap();
+        assert_eq!(file.chat, ChatConfig::default());
+        let file: FileConfig = toml::from_str(
+            "[chat]\ndefault-agent = \"codex\"\npermissions = \"accept-edits\"\ncodex-args = [\"-c\", \"model=x\"]\n",
+        )
+        .unwrap();
+        assert_eq!(file.chat.default_agent, crate::tasks::AgentCli::Codex);
+        assert_eq!(
+            file.chat.permissions,
+            crate::chat::drivers::Permissions::AcceptEdits
+        );
+        for bad in [r#"["--yolo"]"#, r#"["-c"]"#, r#"["-c", "--yolo"]"#] {
+            assert!(
+                toml::from_str::<FileConfig>(&format!("[chat]\ncodex-args = {bad}\n")).is_err(),
+                "{bad}"
+            );
+        }
     }
 
     #[test]
