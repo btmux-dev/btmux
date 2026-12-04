@@ -209,13 +209,18 @@ rumdl and harper-ls (Markdown: rumdl lints, formats, and follows links;
 harper-ls checks spelling and grammar). The About dialog's Health tab
 lists each configured server and whether btmux found it.
 
-Roslyn is `Microsoft.CodeAnalysis.LanguageServer`, as in nixpkgs' `roslyn-ls`,
-else `roslyn-language-server`, as `dotnet tool install --global
-roslyn-language-server --prerelease` installs it. It loads the projects under
-the folder holding the outermost `global.json`, `Directory.Build.props`, or
-`Directory.Packages.props`, else the Git worktree, and runs with telemetry
-off. Its first restore and build can take minutes, so it may stay silent for
-120 seconds before counting as failed.
+btmux looks for `Microsoft.CodeAnalysis.LanguageServer` (with `.exe` on
+Windows), then `roslyn-language-server`. nixpkgs packages Roslyn as
+`roslyn-ls`. You can also run
+`dotnet tool install --global roslyn-language-server --prerelease`.
+
+Roslyn loads projects under the workspace root and runs with telemetry off.
+btmux picks the outermost ancestor with `global.json`, `Directory.Build.props`,
+or `Directory.Packages.props`, stopping at the Git worktree boundary. Without
+a marker, it uses the worktree root or the file's directory. The first
+restore and build can take minutes. btmux waits 120 seconds of silence during
+startup before marking Roslyn as failed. After startup, a request with no
+activity for 120 seconds marks it as unresponsive.
 
 A file can have several servers, as Python has ty for types, completions,
 and navigation and ruff for linting and formatting. Each gives its own
