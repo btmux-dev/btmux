@@ -704,6 +704,14 @@ format_on_save: boolean,
  */
 vim_mode: boolean,
 /**
+ * `[chat] default-agent`.
+ */
+chat_default_agent: AgentCli,
+/**
+ * `[chat] permissions`.
+ */
+chat_permissions: Permissions,
+/**
  * `[native-editor] virtual-text`.
  */
 virtual_text: boolean,
@@ -1402,6 +1410,14 @@ export type ConfigUpdate = { prefix?: string, shell?: string, show_pane_titles?:
  * `[native-editor] vim`.
  */
 vim_mode?: boolean,
+/**
+ * `[chat] default-agent`.
+ */
+chat_default_agent?: AgentCli,
+/**
+ * `[chat] permissions`.
+ */
+chat_permissions?: Permissions,
 /**
  * `[native-editor] virtual-text`.
  */

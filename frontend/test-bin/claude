@@ -11,24 +11,28 @@
 # reports a plan, and a plan reviewer finds something when the planner revises.
 # Status comes from hooks, as for real agents, and each turn reports its model
 # in telemetry: the one asked for, or the default, with Claude's as resolved.
+# Headless, as chats run it, it is lib/fake-chat.ts.
 set -euo pipefail
 dir="${BTMUX_FAKE_AGENTS:-}"
 if [ "${1:-}" = --version ]; then
-  echo "0.0.0 (fake)"
+  echo "2.1.999 (fake)"
   exit 0
 fi
-# Model lists for the new task form; other requests (plan limits) get no answer.
-if [ "${1:-}" = app-server ]; then
-  while IFS= read -r line; do
-    case "$line" in
-      *'"model/list"'*)
-        echo '{"id":2,"result":{"data":[{"id":"fake-gpt","model":"fake-gpt","displayName":"Fake GPT","isDefault":true,"supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":"high"}]},{"id":"fake-gpt-mini","model":"fake-gpt-mini","displayName":"Fake GPT Mini","supportedReasoningEfforts":[{"reasoningEffort":"low"}]}]}}'
-        exit 0
-        ;;
-      *'"id":2'*) exit 2 ;;
-    esac
-  done
-  exit 2
+# Model lists for the new task form, plan limits (no answer), and chats.
+# Codex takes `-c` options (telemetry) before its subcommand.
+sub=("$@")
+while [ "${sub[0]:-}" = -c ]; do sub=("${sub[@]:2}"); done
+if [ "${sub[0]:-}" = app-server ]; then
+  exec bun "$(dirname "$0")/lib/fake-chat.ts" codex "${sub[@]:1}"
+fi
+# A chat: stream-json.
+if [ "${1:-}" = -p ] && [ "${2:-}" = --input-format ]; then
+  exec bun "$(dirname "$0")/lib/fake-chat.ts" claude "$@"
+fi
+# Continue in the TUI.
+if [ "${1:-}" = --resume ] || [ "${1:-}" = resume ]; then
+  echo "Resumed ${FAKE_AGENT_NAME:-claude} session ${2:-}"
+  exec cat >/dev/null
 fi
 if [ "${1:-}" = -p ] && [ "${2:-}" = --safe-mode ]; then
   IFS= read -r line || exit 2
@@ -204,6 +208,8 @@ JS
 }
 
 turn "$prompt"
+# A chat's task step runs only the turn (lib/fake-chat.ts).
+[ -z "${FAKE_TURN_ONLY:-}" ] || exit 0
 # Later prompts are pasted, then submitted with Enter.
 stty -icanon -echo
 printf '\e[?2004h'

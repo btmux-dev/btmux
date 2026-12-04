@@ -1820,6 +1820,10 @@ pub struct ClientConfig {
     pub format_on_save: bool,
     /// `[native-editor] vim`.
     pub vim_mode: bool,
+    /// `[chat] default-agent`.
+    pub chat_default_agent: crate::tasks::AgentCli,
+    /// `[chat] permissions`.
+    pub chat_permissions: crate::chat::drivers::Permissions,
     /// `[native-editor] virtual-text`.
     pub virtual_text: bool,
     /// `[native-editor] soft-wrap`.
@@ -1880,7 +1884,8 @@ pub struct ClientConfig {
 /// frontend handler. Note `0-9` window-select is special-cased in the frontend
 /// and intentionally absent here, as are `kill-session`, `last-window`,
 /// `editor-native`, `editor-neovim`, `editor-vscode`, `shut-down-neovim`,
-/// `shut-down-vscode`, and the native editor's `editor-*` commands (quick
+/// `shut-down-vscode`, `new-chat-claude`, `new-chat-codex`, `new-chat-agy`,
+/// `toggle-chat`, and the native editor's `editor-*` commands (quick
 /// open, language server, and Git commands; unbound by default).
 const DEFAULT_BINDS: &[(&str, &str)] = &[
     ("%", "split-vertical"),
@@ -1933,6 +1938,7 @@ const DEFAULT_BINDS: &[(&str, &str)] = &[
     ("t", "process-view"),
     ("e", "editor"),
     ("b", "browser"),
+    ("A", "new-chat"),
 ];
 
 /// Resolve the config file path: `$XDG_CONFIG_HOME/btmux/config.toml`, falling
@@ -2831,6 +2837,8 @@ pub fn resolve_binds(file: &FileConfig, system: ColorMode) -> ClientConfig {
         editor: file.editor.unwrap_or(Editor::Native),
         format_on_save: file.native_editor.format_on_save,
         vim_mode: file.native_editor.vim,
+        chat_default_agent: file.chat.default_agent,
+        chat_permissions: file.chat.permissions,
         virtual_text: file.native_editor.virtual_text,
         soft_wrap: file.native_editor.soft_wrap,
         vim_binds: file.native_editor.vim_binds.clone(),
@@ -2898,6 +2906,10 @@ pub struct ConfigUpdate {
     pub editor: Option<Editor>,
     /// `[native-editor] vim`.
     pub vim_mode: Option<bool>,
+    /// `[chat] default-agent`.
+    pub chat_default_agent: Option<crate::tasks::AgentCli>,
+    /// `[chat] permissions`.
+    pub chat_permissions: Option<crate::chat::drivers::Permissions>,
     /// `[native-editor] virtual-text`.
     pub virtual_text: Option<bool>,
     /// `[native-editor] soft-wrap`.
@@ -2981,6 +2993,12 @@ impl ConfigUpdate {
         }
         if other.vim_mode.is_some() {
             self.vim_mode = other.vim_mode;
+        }
+        if other.chat_default_agent.is_some() {
+            self.chat_default_agent = other.chat_default_agent;
+        }
+        if other.chat_permissions.is_some() {
+            self.chat_permissions = other.chat_permissions;
         }
         if other.virtual_text.is_some() {
             self.virtual_text = other.virtual_text;
@@ -3150,6 +3168,12 @@ pub fn resolve_with_overrides(
     }
     if let Some(vim) = overrides.vim_mode {
         file.native_editor.vim = vim;
+    }
+    if let Some(agent) = overrides.chat_default_agent {
+        file.chat.default_agent = agent;
+    }
+    if let Some(permissions) = overrides.chat_permissions {
+        file.chat.permissions = permissions;
     }
     if let Some(on) = overrides.virtual_text {
         file.native_editor.virtual_text = on;

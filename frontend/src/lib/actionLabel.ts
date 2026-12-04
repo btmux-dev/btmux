@@ -1,6 +1,13 @@
 import type { PopupBinding } from '../generated/protocol';
 
-const WORDS: Record<string, string> = { latex: 'LaTeX', neovim: 'Neovim', vscode: 'VS Code' };
+const WORDS: Record<string, string> = {
+  latex: 'LaTeX',
+  neovim: 'Neovim',
+  vscode: 'VS Code',
+  claude: '(Claude Code)',
+  codex: '(Codex)',
+  agy: '(Antigravity CLI)',
+};
 
 /** The `[[popup]]` binding a `popup-<index>` action runs. */
 export function popupIndex(action: string): number | null {

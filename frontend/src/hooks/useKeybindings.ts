@@ -1,5 +1,13 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { editorShown, findPaneState, nativeEditorInput, nativeEditorOver, useStore } from '../state/store';
+import {
+  chatInput,
+  chatOver,
+  editorShown,
+  findPaneState,
+  nativeEditorInput,
+  nativeEditorOver,
+  useStore,
+} from '../state/store';
 import { dispatchKey } from '../lib/paneTerminal';
 import {
   EDITOR_COMMANDS,
@@ -42,6 +50,7 @@ import { APPEARANCES } from '../lib/appearance';
 import { worktreeLabel } from '../lib/gitIdentity';
 import { actionLabel, popupIndex } from '../lib/actionLabel';
 import { keyCaster } from '../lib/keyCast';
+import { startChat } from '../lib/chat/start';
 import { OPEN_SETTINGS, workbenchKey, type WorkbenchKey } from '../lib/workbenchKeys';
 
 /** How long the display-panes (prefix + q) number overlay stays up, in ms. */
@@ -64,6 +73,12 @@ function sendPrefix(sessionId: string, p: ParsedKey, send: (msg: ClientMessage) 
   const paneId = getActivePaneId(sessionId);
   if (nativeEditorOver(state, paneId)) {
     const input = nativeEditorInput(paneId!);
+    if (input) dispatchKey(input, p.key, { ctrlKey: p.ctrl, altKey: p.alt });
+    return;
+  }
+  // The terminal under a chat is its host's.
+  if (chatOver(state, paneId)) {
+    const input = chatInput(paneId!);
     if (input) dispatchKey(input, p.key, { ctrlKey: p.ctrl, altKey: p.alt });
     return;
   }
@@ -704,9 +719,10 @@ export function runAction(
         if (nativeEditorOver(store, paneId)) {
           send({ type: 'editor_view', pane_id: paneId, op: { kind: 'hide' } });
         } else {
-          // Shown already but under this tab's Neovim, VS Code, or browser: uncover it.
+          // Shown already but under this tab's Neovim, VS Code, browser, or chat: uncover it.
           if (!editorShown(store, paneId)) send({ type: 'editor_view', pane_id: paneId, op: { kind: 'show' } });
           store.hideEditorSurfaces(paneId);
+          if (chatOver(store, paneId)) store.toggleChat(paneId, false);
         }
       } else if (editor === 'pane') {
         store.hideEditorSurfaces(paneId);
@@ -741,6 +757,29 @@ export function runAction(
     case 'shut-down-vscode':
       send({ type: 'shut_down_editor', editor: action === 'shut-down-neovim' ? 'neovim' : 'vscode' });
       break;
+    case 'toggle-chat': {
+      const win = session?.windows[session.active_window];
+      const paneId = win?.zoomed_pane ?? win?.panes[win.active_pane]?.id ?? null;
+      if (!paneId) break;
+      if (!findPaneState(store, paneId)?.chat) {
+        store.showToast('This pane has no chat; start one with New chat', 'info');
+        break;
+      }
+      const over = chatOver(store, paneId);
+      if (!over) store.hideEditorSurfaces(paneId);
+      store.toggleChat(paneId, !over);
+      break;
+    }
+    case 'new-chat':
+    case 'new-chat-claude':
+    case 'new-chat-codex':
+    case 'new-chat-agy': {
+      const win = session?.windows[session.active_window];
+      const paneId = win?.panes[win.active_pane]?.id ?? null;
+      const agent = action === 'new-chat' ? null : action.slice('new-chat-'.length);
+      void startChat({ agent, pane_id: paneId, session_id: paneId ? null : sessionId });
+      break;
+    }
     case 'browser': {
       // Toggle the browser over the active pane, or move it there.
       const win = session?.windows[session.active_window];

@@ -3,6 +3,8 @@ import type { PaneTerminal as Terminal } from '../lib/paneTerminal';
 import { Dialog } from '@astryxdesign/core/Dialog';
 import { TerminalPane } from './TerminalPane';
 import { NativeEditor } from './NativeEditor';
+import { ChatSurface } from './ChatSurface';
+import { workspaceFolder } from '../lib/vscodeFolder';
 import { FileBrowserOverlay } from './FileBrowserOverlay';
 import { PopupDialog } from './PopupDialog';
 import { PaneMinimap } from './PaneMinimap';
@@ -64,6 +66,7 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
   const nvimPaneId = useStore((s) => (s.nvimOpen ? s.nvimPaneId : null));
   const vscodePaneId = useStore((s) => (s.vscodeOpen ? s.vscodePaneId : null));
   const browserPaneId = useStore((s) => (s.browserOpen ? s.browserPaneId : null));
+  const chatHidden = useStore((s) => s.chatHidden);
   const fileBrowserPaneId = useStore((s) => s.fileBrowserPaneId);
   const fileBrowserCwd = useStore((s) => s.fileBrowserCwd);
   const fileBrowserMode = useStore((s) => s.fileBrowserInitialMode);
@@ -310,13 +313,30 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
             const isActive = visible && (zoomedPaneId ? isZoomed : pane.id === activePaneId);
             // This tab's Neovim, VS Code, or browser over the pane hides its editor here.
             const coveredLocally = pane.id === nvimPaneId || pane.id === vscodePaneId || pane.id === browserPaneId;
+            // A chat covers its pane unless this tab shows its terminal.
+            const chatShown = !!pane.chat && !chatHidden.has(pane.id) && !coveredLocally;
+            const chat = pane.chat && (
+              <ChatSurface
+                key={`chat-${pane.id}`}
+                paneId={pane.id}
+                chat={pane.chat}
+                root={workspaceFolder(pane)}
+                rect={paneRect}
+                visible={visible && chatShown}
+                focused={isActive}
+                zoomed={isZoomed}
+                config={config}
+                send={send}
+                onActivate={() => send({ type: 'select_pane', session_id: sessionId, pane_id: pane.id })}
+              />
+            );
             const editor = (pane.editor.shown || pane.editor.files.length > 0) && (
               <NativeEditor
                 key={`editor-${pane.id}`}
                 paneId={pane.id}
                 state={pane.editor}
                 rect={paneRect}
-                visible={visible && pane.editor.shown && !coveredLocally}
+                visible={visible && pane.editor.shown && !coveredLocally && !chatShown}
                 focused={isActive}
                 zoomed={isZoomed}
                 config={config}
@@ -335,6 +355,9 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
                 cwd={pane.cwd}
                 agentStatus={pane.agent_status}
                 forgeKey={pane.git?.branch ? forgeKey(pane.git.repo_id, pane.git.branch) : undefined}
+                onShowChat={
+                  pane.chat && chatHidden.has(pane.id) ? () => useStore.getState().toggleChat(pane.id, true) : undefined
+                }
                 paneIndex={paneNumberById.get(pane.id) ?? 0}
                 visible={visible}
                 isZoomed={isZoomed}
@@ -344,6 +367,7 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
                 send={send}
               />,
               editor,
+              chat,
             ];
           }),
         )}

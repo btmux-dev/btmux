@@ -125,6 +125,9 @@ interface AppStore {
   terminals: Map<string, Terminal>;
   // Panes whose LaTeX overlay is open. Local UI state, never sent to the server.
   latexPanes: Set<string>;
+  // Chat panes showing their terminal instead of the chat. Local UI state.
+  chatHidden: Set<string>;
+  toggleChat: (paneId: string, shown?: boolean) => void;
   // Pane whose scrollback search bar is open (prefix + /), if any.
   searchPaneId: string | null;
   setSearchPaneId: (paneId: string | null) => void;
@@ -234,8 +237,22 @@ export const editorShown = (s: { allSessions: SessionState[] }, paneId: string |
   !!findPaneState(s, paneId)?.editor.shown;
 
 /** The native editor is what this tab shows over the pane: no local surface covers it. */
+/** Whether this tab shows the pane's chat over it. */
+export const chatOver = (s: AppStore, paneId: string | null | undefined) =>
+  !!paneId &&
+  !!findPaneState(s, paneId)?.chat &&
+  !s.chatHidden.has(paneId) &&
+  !(s.nvimOpen && s.nvimPaneId === paneId) &&
+  !(s.vscodeOpen && s.vscodePaneId === paneId) &&
+  !(s.browserOpen && s.browserPaneId === paneId);
+
+/** The chat's message input over the pane. */
+export const chatInput = (paneId: string) =>
+  document.querySelector(`[data-chat-pane="${CSS.escape(paneId)}"] [contenteditable="true"]`);
+
 export const nativeEditorOver = (s: AppStore, paneId: string | null | undefined) =>
   !!paneId &&
+  !chatOver(s, paneId) &&
   editorShown(s, paneId) &&
   !(s.nvimOpen && s.nvimPaneId === paneId) &&
   !(s.vscodeOpen && s.vscodePaneId === paneId) &&
@@ -328,6 +345,15 @@ export const useStore = create<AppStore>((set, get) => ({
   controlOutage: null,
   terminals: new Map(),
   latexPanes: new Set(),
+  chatHidden: new Set(),
+  toggleChat: (paneId, shown) =>
+    set((s) => {
+      const next = new Set(s.chatHidden);
+      const show = shown ?? next.has(paneId);
+      if (show) next.delete(paneId);
+      else next.add(paneId);
+      return { chatHidden: next };
+    }),
   searchPaneId: null,
   setSearchPaneId: (paneId) => set({ searchPaneId: paneId }),
   navigateFn: null,

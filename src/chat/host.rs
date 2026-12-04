@@ -255,14 +255,14 @@ impl Host {
         let mut stdin = BufReader::new(tokio::io::stdin()).lines();
         let mut stdin_open = true;
         let mut stderr_open = true;
-        let mut line = Vec::new();
+        let mut line = LineBuf::default();
         let mut interrupts = Signals::new();
         let mut last_interrupt: Option<std::time::Instant> = None;
         loop {
             tokio::select! {
                 read = read_line(&mut stdout, &mut line, MAX_LINE) => match read {
                     Ok(true) => {
-                        let Ok(message) = serde_json::from_slice(&line) else {
+                        let Ok(message) = serde_json::from_slice(&line.line) else {
                             continue;
                         };
                         let mut out = Out::default();
@@ -511,15 +511,27 @@ async fn write_lines(
     }
 }
 
-/// Reads one line into `line` without its newline: `Ok(true)` for a line,
-/// `Ok(false)` for one longer than `max` (dropped), an error at EOF.
+/// A line read in pieces, kept across reads that `select!` cancels.
+#[derive(Default)]
+struct LineBuf {
+    line: Vec<u8>,
+    too_long: bool,
+    done: bool,
+}
+
+/// Reads one line into `buf.line` without its newline: `Ok(true)` for a line,
+/// `Ok(false)` for one longer than `max` (dropped), an error at EOF. Cancel
+/// safe: what was read stays in `buf`.
 async fn read_line(
     reader: &mut (impl AsyncBufRead + Unpin),
-    line: &mut Vec<u8>,
+    buf: &mut LineBuf,
     max: usize,
 ) -> std::io::Result<bool> {
-    line.clear();
-    let mut too_long = false;
+    if buf.done {
+        buf.line.clear();
+        buf.too_long = false;
+        buf.done = false;
+    }
     loop {
         let buffer = reader.fill_buf().await?;
         if buffer.is_empty() {
@@ -530,15 +542,16 @@ async fn read_line(
             None => (buffer.len(), false),
         };
         let content = &buffer[..if done { taken - 1 } else { taken }];
-        if !too_long && line.len() + content.len() <= max {
-            line.extend_from_slice(content);
+        if !buf.too_long && buf.line.len() + content.len() <= max {
+            buf.line.extend_from_slice(content);
         } else {
-            too_long = true;
-            line.clear();
+            buf.too_long = true;
+            buf.line.clear();
         }
         reader.consume(taken);
         if done {
-            return Ok(!too_long);
+            buf.done = true;
+            return Ok(!buf.too_long);
         }
     }
 }
@@ -791,10 +804,29 @@ mod tests {
     async fn long_lines_are_dropped_and_reading_goes_on() {
         let input = format!("{}\nshort\n", "x".repeat(100));
         let mut reader = BufReader::with_capacity(16, input.as_bytes());
-        let mut line = Vec::new();
+        let mut line = LineBuf::default();
         assert!(!read_line(&mut reader, &mut line, 50).await.unwrap());
         assert!(read_line(&mut reader, &mut line, 50).await.unwrap());
-        assert_eq!(line, b"short");
+        assert_eq!(line.line, b"short");
         assert!(read_line(&mut reader, &mut line, 50).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_canceled_read_keeps_its_part() {
+        let (mut tx, rx) = tokio::io::duplex(64);
+        let mut reader = BufReader::new(rx);
+        let mut line = LineBuf::default();
+        tokio::io::AsyncWriteExt::write_all(&mut tx, b"{\"a\":")
+            .await
+            .unwrap();
+        let read = read_line(&mut reader, &mut line, 50);
+        assert!(tokio::time::timeout(Duration::from_millis(50), read)
+            .await
+            .is_err());
+        tokio::io::AsyncWriteExt::write_all(&mut tx, b"1}\n")
+            .await
+            .unwrap();
+        assert!(read_line(&mut reader, &mut line, 50).await.unwrap());
+        assert_eq!(line.line, b"{\"a\":1}");
     }
 }

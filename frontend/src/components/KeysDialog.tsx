@@ -60,6 +60,11 @@ export const KEY_SECTIONS: { title: string; actions: string[] }[] = [
       'shut-down-neovim',
       'shut-down-vscode',
       'browser',
+      'new-chat',
+      'new-chat-claude',
+      'new-chat-codex',
+      'new-chat-agy',
+      'toggle-chat',
     ],
   },
   {

@@ -24,7 +24,7 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Selector, SelectorOption, type SelectorOptionData } from '@astryxdesign/core/Selector';
-import { Bot, Eye, EyeOff, RotateCcw, X } from 'lucide-react';
+import { Bot, Eye, EyeOff, MessagesSquare, RotateCcw, X } from 'lucide-react';
 import { forgeKey, useStore } from '../state/store';
 import { ClientMessage } from '../protocol/messages';
 import type { AgentStatus, PaneGit } from '../state/types';
@@ -71,6 +71,8 @@ interface AgentPaneEntry {
   /** Unix seconds. */
   since: number | null;
   git: PaneGit | null;
+  /** The pane runs its agent as a chat. */
+  chat: boolean;
 }
 
 function buildEntries(
@@ -94,6 +96,7 @@ function buildEntries(
           agentId: pane.agent_id,
           since: pane.agent_since,
           git: pane.git,
+          chat: !!pane.chat,
         });
       });
     });
@@ -863,6 +866,21 @@ export function AgentGrid({ send, request }: Props) {
                         <Text type="supporting" color="secondary" hasTabularNumbers>
                           {time}
                         </Text>
+                      )}
+                      {entry.chat && (
+                        <IconButton
+                          label="Open chat"
+                          tooltip="Open chat"
+                          icon={<MessagesSquare />}
+                          variant="ghost"
+                          size="sm"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            useStore.getState().toggleChat(entry.paneId, true);
+                            select(entry);
+                          }}
+                        />
                       )}
                       <IconButton
                         label="Reset agent state"
