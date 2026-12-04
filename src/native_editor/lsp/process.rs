@@ -125,25 +125,40 @@ async fn on_host(
     if config.command.is_empty() {
         return Err("no command".into());
     }
-    let program = OsString::from(&config.command);
-    let [shell_path] = crate::agent_limits::programs_paths(
-        shell,
-        [program.clone()],
-        crate::agent_limits::AskShell::Retry,
-    )
-    .await;
-    let search = shell_path
-        .clone()
-        .or_else(|| std::env::var_os("PATH"))
-        .ok_or("PATH is unset")?;
-    let path = crate::agent_limits::find_in(&program, &search)
-        .ok_or_else(|| format!("{} not found", config.command))?;
+    let (path, shell_path) = locate(config, shell)
+        .await
+        .ok_or_else(|| format!("{} not found", config.program_names()))?;
     let mut command = tokio::process::Command::new(path);
     command.args(&config.args).envs(&config.environment);
     if let Some(path) = shell_path {
         command.env("PATH", path);
     }
     Ok(command)
+}
+
+/// The first of the server's programs (its command, then its fallbacks)
+/// found on `PATH`, else the shell's, with the shell's `PATH` if it was there.
+pub async fn locate(
+    config: &LanguageServerConfig,
+    shell: &str,
+) -> Option<(PathBuf, Option<OsString>)> {
+    for program in config.programs() {
+        let program = OsString::from(program);
+        let [shell_path] = crate::agent_limits::programs_paths(
+            shell,
+            [program.clone()],
+            crate::agent_limits::AskShell::Retry,
+        )
+        .await;
+        let found = shell_path
+            .clone()
+            .or_else(|| std::env::var_os("PATH"))
+            .and_then(|search| crate::agent_limits::find_in(&program, &search));
+        if let Some(path) = found {
+            return Some((path, shell_path));
+        }
+    }
+    None
 }
 
 /// The server in a Multipass guest, where the mount has the same path, run
@@ -157,6 +172,22 @@ fn in_sandbox(
     command.args(sandbox_args(instance, root, config));
     Some(command)
 }
+
+/// Runs the first of `$0` and the programs before `--` that the shell finds,
+/// with the arguments after it.
+const FIRST_FOUND: &str = r#"
+program=$0
+for candidate in "$0" "$@"; do
+    [ "$candidate" = -- ] && break
+    if path=$(type -P -- "$candidate"); then
+        program=$path
+        break
+    fi
+done
+while [ "$1" != -- ]; do shift; done
+shift
+exec "$program" "$@"
+"#;
 
 fn sandbox_args(
     instance: &str,
@@ -173,8 +204,14 @@ fn sandbox_args(
             .iter()
             .map(|(k, v)| format!("{k}={v}").into()),
     );
-    args.extend(["bash".into(), "-lc".into(), r#"exec "$0" "$@""#.into()]);
-    args.push((&config.command).into());
+    if config.fallbacks.is_empty() {
+        args.extend(["bash".into(), "-lc".into(), r#"exec "$0" "$@""#.into()]);
+        args.push((&config.command).into());
+    } else {
+        args.extend(["bash".into(), "-lc".into(), FIRST_FOUND.into()]);
+        args.extend(config.programs().map(OsString::from));
+        args.push("--".into());
+    }
     args.extend(config.args.iter().map(OsString::from));
     args
 }
@@ -232,10 +269,19 @@ async fn run(
     // Its own group, so stopping it reaches helpers it starts (tsserver).
     #[cfg(unix)]
     command.process_group(0);
+    let program = if sandboxed {
+        config.command.clone()
+    } else {
+        command
+            .as_std()
+            .get_program()
+            .to_string_lossy()
+            .into_owned()
+    };
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(e) => {
-            let message = format!("Cannot start {}: {e}", config.command);
+            let message = format!("Cannot start {program}: {e}");
             tracing::info!(target: LOG_TARGET, "{name}: {message}");
             return failed(message);
         }
@@ -249,7 +295,7 @@ async fn run(
     tracing::info!(
         target: LOG_TARGET,
         "{label}: started {} in {}",
-        std::iter::once(&config.command)
+        std::iter::once(&program)
             .chain(&config.args)
             .map(String::as_str)
             .collect::<Vec<_>>()
@@ -316,7 +362,10 @@ async fn run(
     tracing::info!(target: LOG_TARGET, "{label}: exited ({status})");
     // The guest shell's status for a missing program; a host server's own 127 is a crash.
     if sandboxed && code == Some(NOT_FOUND) {
-        return failed(format!("{} not found in the sandbox", config.command));
+        return failed(format!(
+            "{} not found in the sandbox",
+            config.program_names()
+        ));
     }
     Exit {
         message: match tail.last() {
@@ -359,6 +408,52 @@ mod tests {
                 "--x",
             ]
         );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn sandboxed_servers_fall_back_to_the_first_program_found() {
+        // Prints each argument with the shell's printf, the same everywhere.
+        let (dir, tool) = crate::health::tests::test_script(r#"printf '%s|' "$@""#, 0o755);
+        let config = LanguageServerConfig {
+            command: "btmux_roslyn_test_function".into(),
+            fallbacks: vec![
+                "btmux-no-such-server".into(),
+                tool.to_str().unwrap().into(),
+                "false".into(),
+            ],
+            args: vec!["--".into(), "a b".into()],
+            ..Default::default()
+        };
+        let args = sandbox_args("btmux-sandbox", std::path::Path::new("/w"), &config);
+        let bash = args.iter().position(|a| a == "bash").unwrap();
+        let output = std::process::Command::new("bash")
+            .env_remove("BASH_ENV")
+            .arg("-c")
+            .arg(format!(
+                "btmux_roslyn_test_function() {{ :; }}\n{}",
+                args[bash + 2].to_str().unwrap()
+            ))
+            .args(&args[bash + 3..])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "--|a b|");
+        // None found: the command's own "not found".
+        let config = LanguageServerConfig {
+            fallbacks: vec!["btmux-no-such-either".into()],
+            ..config
+        };
+        let args = sandbox_args("btmux-sandbox", std::path::Path::new("/w"), &config);
+        let status = std::process::Command::new("bash")
+            .env_remove("BASH_ENV")
+            .args(["-c"])
+            .args(&args[bash + 2..])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(NOT_FOUND));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[cfg(unix)]

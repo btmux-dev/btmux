@@ -7,3 +7,16 @@ export const CONNECTION_STATE_LABEL: Record<Exclude<ConnectionState, 'connected'
   connecting: 'Connecting…',
   reconnecting: 'Reconnecting…',
 };
+
+/** The control socket's current outage. */
+export interface ControlOutage {
+  /** Lost while the page was hidden or shortly after it woke. */
+  resumed: boolean;
+  /** Failed attempts, counted once visible for a resume outage. */
+  failures: number;
+  /** The grace period elapsed or an attempt failed. */
+  blocking: boolean;
+}
+
+/** "Connection lost" rather than "Reconnecting…": lost while visible, or attempts keep failing. */
+export const outageLost = (outage: ControlOutage) => !outage.resumed || outage.failures > 1;

@@ -6,7 +6,7 @@ import { clipboardImage, pasteImage } from '../lib/pasteImage';
 import { paneMessageHandler } from '../lib/paneSocket';
 import { terminalInput, type InputSocket } from '../lib/terminalInput';
 import type { ConnectionState } from '../lib/connectionState';
-import { onWake, PING, watchSocket } from '../lib/liveness';
+import { onWake, PING, resuming, watchSocket } from '../lib/liveness';
 
 interface Options {
   /** The element wterm renders into. */
@@ -150,6 +150,7 @@ export function usePaneTerminal({ containerRef, paneId, termOptions, visibleRef,
       let revealRaf = 0;
       const connect = () => {
         if (disposed || ws) return;
+        reconnectTimer = 0;
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const size = term.proposeDimensions() ?? { cols: term.cols, rows: term.rows };
         reported = `${size.cols}x${size.rows}`;
@@ -161,7 +162,6 @@ export function usePaneTerminal({ containerRef, paneId, termOptions, visibleRef,
         socket.binaryType = 'arraybuffer';
         socket.onopen = () => {
           if (disposed || ws !== socket) return;
-          attempts = 0;
           setConnectionError(null);
         };
         const messages = paneMessageHandler({
@@ -178,6 +178,7 @@ export function usePaneTerminal({ containerRef, paneId, termOptions, visibleRef,
                 terminalInput.report(input, { hidden: msg.hidden, inputs: msg.inputs });
               if (msg.type === 'ready') {
                 ready = true;
+                attempts = 0;
                 detachInput();
                 input = terminalInput.attach(paneId, (on) => {
                   if (ws === socket && socket.readyState === WebSocket.OPEN)
@@ -217,11 +218,14 @@ export function usePaneTerminal({ containerRef, paneId, termOptions, visibleRef,
         const lost = () => {
           messages.dispose();
           if (disposed || ws !== socket) return;
+          // An attached pane may have been disconnected while the page was suspended.
+          const resumed = ready && resuming();
           ws = null;
           ready = false;
           detachInput();
           setConnection('reconnecting');
-          reconnectTimer = window.setTimeout(connect, Math.min(1000 * 2 ** attempts++, 10000));
+          const delay = resumed ? 0 : Math.min(1000 * 2 ** attempts++, 10000);
+          reconnectTimer = window.setTimeout(connect, delay);
         };
         socket.onclose = lost;
         socket.onerror = () => socket.close();

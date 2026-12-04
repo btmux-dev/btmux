@@ -13,6 +13,7 @@ import { TailscaleButton } from './TailscaleButton';
 import { MultipassButton } from './MultipassButton';
 import { MobileKeyBar, hideKeyboard, useModifiers } from './MobileKeyBar';
 import { PaneMinimap } from './PaneMinimap';
+import { ReconnectingIndicator } from './ConnectionBanner';
 import type { Theme } from '../generated/protocol';
 import type { ClientMessage } from '../protocol/messages';
 
@@ -206,6 +207,13 @@ export function PhoneDock({ sessionId, send }: { sessionId: string; send: (messa
     <MultipassButton key="Sandbox" size="lg" />,
     <TailscaleButton key="Tailnet" size="lg" />,
   ];
+  // Floats just above the dock, so the dock (and the panes) keep their size.
+  const reconnecting = (
+    <ReconnectingIndicator
+      className="btm-toolbar-glass pointer-events-none absolute left-1/2 -translate-x-1/2"
+      style={{ ...card(theme), bottom: '100%', padding: '4px 10px' }}
+    />
+  );
   const keyPanel = (
     <MobileKeyBar sessionId={sessionId} send={send} layout={compact ? 'row' : 'panel'} modifiers={modifiers} />
   );
@@ -213,7 +221,12 @@ export function PhoneDock({ sessionId, send }: { sessionId: string; send: (messa
   if (compact) {
     // Short screens (the keyboard is up): one scrolling row, Hide keyboard and the keys first.
     return (
-      <div ref={dockRef} style={{ padding: '4px 6px' }} onMouseDown={(event) => event.preventDefault()}>
+      <div
+        ref={dockRef}
+        style={{ position: 'relative', padding: '4px 6px' }}
+        onMouseDown={(event) => event.preventDefault()}
+      >
+        {reconnecting}
         <div
           role="toolbar"
           aria-label="Quick actions"
@@ -233,11 +246,12 @@ export function PhoneDock({ sessionId, send }: { sessionId: string; send: (messa
   return (
     <div
       ref={dockRef}
-      style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 10 }}
+      style={{ position: 'relative', display: 'flex', flexDirection: 'column', gap: 8, padding: 10 }}
       // Keep the keyboard open: a tap here mustn't take focus from the terminal.
       // Not on pointerdown, which cancels a tap's click in WebKit.
       onMouseDown={(event) => event.preventDefault()}
     >
+      {reconnecting}
       {keysOpen && (
         <div className="btm-toolbar-glass self-start" style={card(theme)}>
           {keyPanel}

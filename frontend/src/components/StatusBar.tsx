@@ -23,6 +23,7 @@ import { runAction } from '../hooks/useKeybindings';
 import { TailscaleButton } from './TailscaleButton';
 import { MultipassButton } from './MultipassButton';
 import { EditorMenu } from './EditorMenu';
+import { ReconnectingIndicator } from './ConnectionBanner';
 import type { AgentState } from '../state/types';
 
 /** A window shows its most urgent agent; a result to read outranks one that resumes by itself. */
@@ -157,6 +158,7 @@ export function StatusBar({ sessionId, send }: { sessionId: string; send: (messa
           );
         })}
       </TabList>
+      <ReconnectingIndicator />
       {prefixActive && <KeyCap keys={config?.prefix ?? 'C-a'} />}
       <HStack gap={1} className="hidden lg:flex">
         <SysStatBar c={chromePalette(config?.theme ?? null)} barH={28} font={12} animations={getAnimations(config)} />
