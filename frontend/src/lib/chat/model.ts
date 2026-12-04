@@ -137,15 +137,26 @@ function rowId(row: Row): string | null {
 /** A new view from a snapshot. */
 export function fromSnapshot(snapshot: ChatSnapshot): ChatView {
   const view = emptyView(snapshot);
-  view.info = snapshot.state.info;
+  applySnapshot(view, snapshot);
+  return view;
+}
+
+/** Reconciles state even when only the latest events were sent. */
+export function applySnapshot(view: ChatView, snapshot: ChatSnapshot) {
   apply(view, snapshot.events);
   // The server's state is the truth for what the events don't reach back to.
+  view.live = snapshot.live;
+  view.info = snapshot.state.info;
+  view.sessionId = snapshot.session_id;
   view.running = snapshot.state.running;
   view.lastTurn = snapshot.state.last_turn;
   const pending = new Set(snapshot.state.pending.map((event) => requestOf(event)));
   for (const row of view.rows) {
-    if ((row.kind === 'permission' || row.kind === 'question') && !row.done && !pending.has(row.requestId)) {
-      row.done = true;
+    if (row.kind !== 'permission' && row.kind !== 'question') continue;
+    const done = !pending.has(row.requestId);
+    if (row.done !== done) {
+      row.done = done;
+      if (!done) row.outcome = null;
       row.rev++;
     }
   }
@@ -156,7 +167,6 @@ export function fromSnapshot(snapshot: ChatSnapshot): ChatView {
   view.pending = view.rows.filter((row) => (row.kind === 'permission' || row.kind === 'question') && !row.done);
   view.lastSeq = snapshot.last_seq;
   view.version++;
-  return view;
 }
 
 function requestOf(event: SeqEvent): string | null {
@@ -187,15 +197,17 @@ function add(view: ChatView, row: Row) {
 }
 
 function trim(view: ChatView) {
-  const extra = view.rows.length - MAX_ROWS;
+  let extra = view.rows.length - MAX_ROWS;
   if (extra <= 0) return;
   const index = indexOf(view);
-  for (const row of view.rows.splice(0, extra)) {
+  view.rows = view.rows.filter((row) => {
+    if (!extra || ((row.kind === 'permission' || row.kind === 'question') && !row.done)) return true;
     const id = rowId(row);
-    // Unanswered requests stay reachable by their answers.
     if (id && index.get(id) === row) index.delete(id);
-  }
-  view.hidden += extra;
+    extra--;
+    view.hidden++;
+    return false;
+  });
 }
 
 function push(view: ChatView, event: SeqEvent) {
@@ -304,6 +316,7 @@ function push(view: ChatView, event: SeqEvent) {
       break;
     case 'turn_started':
       view.running = true;
+      view.plan = null;
       break;
     case 'turn_ended': {
       view.running = false;

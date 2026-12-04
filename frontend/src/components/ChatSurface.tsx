@@ -3,15 +3,19 @@ import {
   ChatComposer,
   ChatComposerDrawer,
   ChatComposerInput,
+  ChatDictationButton,
   ChatLayout,
   ChatMessage,
   ChatMessageBubble,
   ChatMessageList,
+  ChatSendButton,
   ChatSystemMessage,
   ChatToolCalls,
   type ChatComposerInputHandle,
   type ChatComposerTrigger,
+  type ChatComposerTriggerItem,
   type ChatToolCallItem,
+  useChatDictation,
 } from '@astryxdesign/core/Chat';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
@@ -22,10 +26,12 @@ import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
+import { useMediaQuery } from '@astryxdesign/core/hooks';
 import { Link } from '@astryxdesign/core/Link';
 import { Markdown } from '@astryxdesign/core/Markdown';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
+import { TextArea } from '@astryxdesign/core/TextArea';
 import { Thumbnail } from '@astryxdesign/core/Thumbnail';
 import { Token } from '@astryxdesign/core/Token';
 import { CheckCircle2, Circle, CircleDot, Ellipsis, ImageIcon, SquareTerminal } from 'lucide-react';
@@ -34,6 +40,7 @@ import { chatConnection, type ChatConnectionState } from '../lib/chat/connection
 import { editDiff, editStats, MAX_ROWS, toolTarget, type ChatView, type Row } from '../lib/chat/model';
 import { searchPaths } from '../lib/nativeEditor/quickOpen';
 import { usePaneMotion } from '../lib/paneMotion';
+import { PHONE_QUERY } from '../lib/touch';
 import { paneRectStyle } from '../state/layout';
 import { useStore } from '../state/store';
 import { STARTUP_THEME } from '../state/startupTheme';
@@ -42,6 +49,7 @@ import type { ClientMessage } from '../protocol/messages';
 import { AGENTS } from './AgentIcon';
 
 const MAX_IMAGES = 4;
+const MAX_PROMPT_BYTES = 256 * 1024;
 /** Base64 grows by a third; the server takes 10 MiB. */
 const MAX_IMAGE_BYTES = 7 * 1024 * 1024;
 const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
@@ -111,18 +119,21 @@ export function ChatSurface({
   const rootRef = useRef<HTMLDivElement>(null);
   usePaneMotion(rootRef, rect);
   const { view, connected, loaded } = useChat(paneId);
+  const canSend = connected && !!view?.live;
   const connection = chatConnection(paneId);
   const theme = config?.theme ?? STARTUP_THEME;
   const modalOpen = useStore(
     (s) => !!s.overlay || s.settingsOpen || s.fileBrowserOpen || s.switcherOpen || s.windowGridOpen || s.agentGridOpen,
   );
   const inputRef = useRef<ChatComposerInputHandle>(null);
+  const mobileInput = useRef<HTMLTextAreaElement>(null);
+  const phone = useMediaQuery(PHONE_QUERY);
 
   useEffect(() => {
     if (!visible || !focused || modalOpen) return;
-    const id = window.setTimeout(() => inputRef.current?.focus(), 0);
+    const id = window.setTimeout(() => (phone ? mobileInput.current : inputRef.current)?.focus(), 0);
     return () => window.clearTimeout(id);
-  }, [visible, focused, modalOpen, view?.live]);
+  }, [visible, focused, modalOpen, view?.live, phone]);
 
   const openPath = (path: string, line: number | null) => {
     const absolute = path.startsWith('/') || !root ? path : `${root.replace(/\/$/, '')}/${path}`;
@@ -148,7 +159,7 @@ export function ChatSurface({
         if (
           event.key !== 'Escape' ||
           !connection.state.view?.running ||
-          !target.isContentEditable ||
+          (!target.isContentEditable && target !== mobileInput.current) ||
           target.getAttribute('aria-expanded') === 'true'
         )
           return;
@@ -175,10 +186,12 @@ export function ChatSurface({
         <Text weight="semibold" maxLines={1} className="@max-sm:hidden">
           {agentName(agent)}
         </Text>
-        {view && <ModelMenu view={view} onPick={(model) => connection.send({ type: 'set_model', model })} />}
+        {view && (
+          <ModelMenu view={view} canSend={canSend} onPick={(model) => connection.send({ type: 'set_model', model })} />
+        )}
         {view && view.info.modes.length > 0 && (
           <DropdownMenu
-            button={{ label: modeLabel(view), size: 'sm', variant: 'ghost', isDisabled: !view.live }}
+            button={{ label: modeLabel(view), size: 'sm', variant: 'ghost', isDisabled: !canSend }}
             items={view.info.modes.map((mode) => ({
               label: mode.name,
               onClick: () => connection.send({ type: 'set_mode', mode: mode.id }),
@@ -217,12 +230,12 @@ export function ChatSurface({
             items={[
               {
                 label: 'Continue in the TUI',
-                isDisabled: !view?.live || !view.sessionId,
+                isDisabled: !canSend || !view?.sessionId,
                 onClick: () => connection.send({ type: 'continue_in_tui' }),
               },
               {
                 label: 'End the chat',
-                isDisabled: !view?.live,
+                isDisabled: !canSend,
                 onClick: () => connection.send({ type: 'stop' }),
               },
             ]}
@@ -238,7 +251,12 @@ export function ChatSurface({
           description={view.sessionId ? 'Resume continues its session.' : undefined}
           endContent={
             view.sessionId ? (
-              <Button label="Resume" size="sm" onClick={() => connection.send({ type: 'resume' })} />
+              <Button
+                label="Resume"
+                size="sm"
+                isDisabled={!connected}
+                onClick={() => connection.send({ type: 'resume' })}
+              />
             ) : undefined
           }
         />
@@ -247,11 +265,17 @@ export function ChatSurface({
         paneId={paneId}
         view={view}
         loaded={loaded}
+        canSend={canSend}
         openPath={openPath}
         composer={
           <Composer
+            key={chat.id}
             chatId={chat.id}
             view={view}
+            connected={connected}
+            visible={visible && focused && !modalOpen}
+            phone={phone}
+            mobileInput={mobileInput}
             root={root}
             inputRef={inputRef}
             onSend={(text, images) => connection.send({ type: 'prompt', text, images })}
@@ -268,11 +292,11 @@ function modeLabel(view: ChatView): string {
   return mode?.name ?? view.info.mode ?? 'Mode';
 }
 
-function ModelMenu({ view, onPick }: { view: ChatView; onPick: (model: string) => void }) {
+function ModelMenu({ view, canSend, onPick }: { view: ChatView; canSend: boolean; onPick: (model: string) => void }) {
   const [list, setList] = useState<AgentModels | null>(null);
   return (
     <DropdownMenu
-      button={{ label: view.info.model ?? 'Default model', size: 'sm', variant: 'ghost', isDisabled: !view.live }}
+      button={{ label: view.info.model ?? 'Default model', size: 'sm', variant: 'ghost', isDisabled: !canSend }}
       onOpenChange={(open) => {
         if (open) void agentModels(view.agent).then(setList);
       }}
@@ -348,12 +372,14 @@ function Transcript({
   paneId,
   view,
   loaded,
+  canSend,
   openPath,
   composer,
 }: {
   paneId: string;
   view: ChatView | null;
   loaded: boolean;
+  canSend: boolean;
   openPath: (path: string, line: number | null) => void;
   composer: ReactNode;
 }) {
@@ -383,7 +409,8 @@ function Transcript({
               key={block.key}
               row={block.rows[0]}
               rev={block.rows[0].rev}
-              live={!!view?.live}
+              live={canSend}
+              canExplainDenial={view?.agent === 'claude'}
               answer={(requestId, answer) => connection.send({ type: 'answer', request_id: requestId, ...answer })}
             />
           ),
@@ -398,11 +425,13 @@ type AnswerFields = { option_id: string | null; text: string | null; answers: Re
 const RowView = memo(function RowView({
   row,
   live,
+  canExplainDenial,
   answer,
 }: {
   row: Row;
   rev: number;
   live: boolean;
+  canExplainDenial: boolean;
   answer: (requestId: string, answer: AnswerFields) => void;
 }) {
   switch (row.kind) {
@@ -451,7 +480,7 @@ const RowView = memo(function RowView({
         </ChatMessage>
       );
     case 'permission':
-      return <PermissionCard row={row} live={live} answer={answer} />;
+      return <PermissionCard row={row} live={live} canExplainDenial={canExplainDenial} answer={answer} />;
     case 'question':
       return <QuestionCard row={row} live={live} answer={answer} />;
     case 'turn':
@@ -577,12 +606,15 @@ function ToolDetail({ row }: { row: Extract<Row, { kind: 'tool' }> }) {
 function PermissionCard({
   row,
   live,
+  canExplainDenial,
   answer,
 }: {
   row: Extract<Row, { kind: 'permission' }>;
   live: boolean;
+  canExplainDenial: boolean;
   answer: (requestId: string, answer: AnswerFields) => void;
 }) {
+  const [reason, setReason] = useState('');
   if (row.done)
     return (
       <ChatSystemMessage data-chat-row="permission-done">
@@ -600,15 +632,30 @@ function PermissionCard({
               {row.detail}
             </Text>
           )}
+          {canExplainDenial && row.options.some((option) => option.id === 'deny') && (
+            <TextInput
+              label="Reason for denying (optional)"
+              size="sm"
+              value={reason}
+              onChange={setReason}
+              isDisabled={!live}
+            />
+          )}
           <HStack gap={1} wrap="wrap">
             {row.options.map((option, i) => (
               <Button
                 key={option.id}
                 size="sm"
                 label={option.label}
-                variant={i === 0 ? 'primary' : option.kind.startsWith('reject') ? 'secondary' : 'secondary'}
+                variant={i === 0 ? 'primary' : 'secondary'}
                 isDisabled={!live}
-                onClick={() => answer(row.requestId, { option_id: option.id, text: null, answers: {} })}
+                onClick={() =>
+                  answer(row.requestId, {
+                    option_id: option.id,
+                    text: option.id === 'deny' ? reason.trim() || null : null,
+                    answers: {},
+                  })
+                }
               />
             ))}
           </HStack>
@@ -627,7 +674,8 @@ function QuestionCard({
   live: boolean;
   answer: (requestId: string, answer: AnswerFields) => void;
 }) {
-  const [picked, setPicked] = useState<Record<string, string>>({});
+  const [picked, setPicked] = useState<Record<string, string[]>>({});
+  const [custom, setCustom] = useState<Record<string, string>>({});
   if (row.done)
     return (
       <ChatSystemMessage data-chat-row="question-done">
@@ -636,6 +684,11 @@ function QuestionCard({
       </ChatSystemMessage>
     );
   const single = row.questions.length === 1 ? row.questions[0] : null;
+  const answerFor = (question: (typeof row.questions)[number]) => {
+    const other = custom[question.id]?.trim();
+    if (!question.multi_select && other) return other;
+    return [...(picked[question.id] ?? []), ...(other ? [other] : [])].join(', ');
+  };
   const submit = (answers: Record<string, string>) => answer(row.requestId, { option_id: null, text: null, answers });
   return (
     <ChatMessage sender="assistant" data-chat-row="question">
@@ -656,13 +709,20 @@ function QuestionCard({
                     size="sm"
                     label={option.label}
                     tooltip={option.description ?? undefined}
-                    variant={picked[question.id] === option.label ? 'primary' : 'secondary'}
+                    variant={picked[question.id]?.includes(option.label) ? 'primary' : 'secondary'}
                     isDisabled={!live}
                     onClick={() => {
-                      const next = { ...picked, [question.id]: option.label };
-                      // One question: a choice is the answer.
-                      if (single) submit(next);
-                      else setPicked(next);
+                      if (single && !question.multi_select) {
+                        submit({ [question.id]: option.label });
+                      } else {
+                        const prior = picked[question.id] ?? [];
+                        const next =
+                          question.multi_select && prior.includes(option.label)
+                            ? prior.filter((value) => value !== option.label)
+                            : [...(question.multi_select ? prior : []), option.label];
+                        setPicked({ ...picked, [question.id]: next });
+                        if (!question.multi_select) setCustom({ ...custom, [question.id]: '' });
+                      }
                     }}
                   />
                 ))}
@@ -673,21 +733,29 @@ function QuestionCard({
                 placeholder="Other…"
                 size="sm"
                 isDisabled={!live}
-                value={question.options.some((o) => o.label === picked[question.id]) ? '' : (picked[question.id] ?? '')}
-                onChange={(value) => setPicked({ ...picked, [question.id]: value })}
+                value={custom[question.id] ?? ''}
+                onChange={(value) => {
+                  setCustom({ ...custom, [question.id]: value });
+                  if (!question.multi_select && value) setPicked({ ...picked, [question.id]: [] });
+                }}
                 onKeyDown={(event) => {
-                  if (event.key === 'Enter' && single && picked[question.id]?.trim()) submit(picked);
+                  if (event.key === 'Enter' && !event.nativeEvent.isComposing && single && answerFor(question)) {
+                    event.preventDefault();
+                    submit({ [question.id]: answerFor(question) });
+                  }
                 }}
               />
             </VStack>
           ))}
-          {!single && (
+          {(!single || single.multi_select || !!custom[single.id]) && (
             <Button
               size="sm"
               label="Answer"
               variant="primary"
-              isDisabled={!live || row.questions.some((q) => !picked[q.id]?.trim())}
-              onClick={() => submit(picked)}
+              isDisabled={!live || row.questions.some((q) => !answerFor(q))}
+              onClick={() =>
+                submit(Object.fromEntries(row.questions.map((question) => [question.id, answerFor(question)])))
+              }
             />
           )}
         </VStack>
@@ -716,6 +784,10 @@ function readImage(file: File): Promise<Attached> {
 function Composer({
   chatId,
   view,
+  connected,
+  visible,
+  phone,
+  mobileInput,
   root,
   inputRef,
   onSend,
@@ -723,23 +795,39 @@ function Composer({
 }: {
   chatId: string;
   view: ChatView | null;
+  connected: boolean;
+  visible: boolean;
+  phone: boolean;
+  mobileInput: React.RefObject<HTMLTextAreaElement | null>;
   root: string | null;
   inputRef: React.RefObject<ChatComposerInputHandle | null>;
   onSend: (text: string, images: ChatImage[]) => boolean;
   onStop: () => void;
 }) {
-  const [draft, setDraft] = useState(() => localStorage.getItem(draftKey(chatId)) ?? '');
+  const [draft, setDraft] = useState(() => {
+    try {
+      return sessionStorage.getItem(draftKey(chatId)) ?? '';
+    } catch {
+      return '';
+    }
+  });
   const [images, setImages] = useState<Attached[]>([]);
-  useEffect(() => {
-    const id = window.setTimeout(() => {
-      if (draft) localStorage.setItem(draftKey(chatId), draft);
-      else localStorage.removeItem(draftKey(chatId));
-    }, 300);
-    return () => window.clearTimeout(id);
-  }, [chatId, draft]);
+  const updateDraft = (value: string) => {
+    setDraft(value);
+    try {
+      if (value) sessionStorage.setItem(draftKey(chatId), value);
+      else sessionStorage.removeItem(draftKey(chatId));
+    } catch {
+      // The draft stays in memory when storage is disabled or full.
+    }
+  };
 
-  const live = !!view?.live;
+  const live = connected && !!view?.live;
   const running = !!view?.running;
+  const dictation = useChatDictation({ inputRef });
+  useEffect(() => {
+    if ((!visible || !live || phone) && dictation.isListening) dictation.abort();
+  }, [visible, live, phone, dictation.isListening, dictation.abort]);
   const commands = view?.info.commands ?? [];
   const triggers = useMemo<ChatComposerTrigger[]>(
     () => [
@@ -790,13 +878,19 @@ function Composer({
       toast(`${file.name || 'The image'} is over 7 MiB`, 'error');
       return false;
     });
-    const read = await Promise.all(small.map(readImage));
-    setImages((prev) => [...prev, ...read].slice(0, MAX_IMAGES));
+    const read = await Promise.allSettled(small.map(readImage));
+    if (read.some((result) => result.status === 'rejected')) toast('An image could not be read', 'error');
+    const attached = read.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
+    setImages((prev) => [...prev, ...attached].slice(0, MAX_IMAGES));
   };
 
   const submit = (value: string) => {
     const text = value.trim();
-    if (!text && !images.length) return;
+    if (!live || (!text && !images.length)) return;
+    if (new TextEncoder().encode(text).length > MAX_PROMPT_BYTES) {
+      useStore.getState().showToast('The message exceeds 256 KiB', 'error');
+      return;
+    }
     if (
       !onSend(
         text,
@@ -806,26 +900,39 @@ function Composer({
       useStore.getState().showToast('The chat is reconnecting; try again', 'error');
       return;
     }
-    setDraft('');
+    updateDraft('');
     setImages([]);
   };
 
-  const placeholder = !live
-    ? 'The agent isn’t running'
-    : running
-      ? view?.agent === 'codex'
-        ? 'Steer the turn…'
-        : 'Queue a message…'
-      : `Message ${agentName(view?.agent ?? 'claude')}…`;
+  const placeholder = !connected
+    ? 'Reconnecting…'
+    : !live
+      ? 'The agent isn’t running'
+      : running
+        ? view?.agent === 'codex'
+          ? 'Steer the turn…'
+          : 'Queue a message…'
+        : `Message ${agentName(view?.agent ?? 'claude')}…`;
+  const hasMessage = !!draft.trim() || images.length > 0;
+  const showStop = live && running && !hasMessage;
   return (
     <ChatComposer
       density="compact"
       value={draft}
-      onChange={setDraft}
+      onChange={updateDraft}
       onSubmit={submit}
       onStop={onStop}
-      isStopShown={running && !draft.trim() && !images.length}
+      isStopShown={showStop}
       isDisabled={!live}
+      sendActions={
+        live && (
+          <>
+            {!phone && <ChatDictationButton dictation={dictation} size="sm" />}
+            {running && hasMessage && <ChatSendButton isStopShown onStop={onStop} />}
+          </>
+        )
+      }
+      sendButton={<ChatSendButton isDisabled={!live || !hasMessage} onSend={() => submit(draft)} />}
       drawer={
         images.length > 0 ? (
           <ChatComposerDrawer label="Images">
@@ -844,20 +951,144 @@ function Composer({
         ) : undefined
       }
       input={
-        <ChatComposerInput
-          handleRef={inputRef}
-          value={draft}
-          onChange={setDraft}
-          onSubmit={submit}
-          placeholder={placeholder}
-          label="Message"
-          maxRows={10}
-          triggers={triggers}
-          pasteAsToken={false}
-          isDisabled={!live}
-          onFiles={(files) => void addFiles(files)}
-        />
+        phone ? (
+          <MobileComposerInput
+            inputRef={mobileInput}
+            draft={draft}
+            onChange={updateDraft}
+            onSubmit={submit}
+            onFiles={(files) => void addFiles(files)}
+            triggers={triggers}
+            disabled={!live}
+            placeholder={placeholder}
+          />
+        ) : (
+          <ChatComposerInput
+            handleRef={inputRef}
+            value={draft}
+            onChange={updateDraft}
+            onSubmit={submit}
+            placeholder={placeholder}
+            label="Message"
+            maxRows={10}
+            triggers={triggers}
+            pasteAsToken={false}
+            isDisabled={!live}
+            onFiles={(files) => void addFiles(files)}
+          />
+        )
       }
     />
+  );
+}
+
+function MobileComposerInput({
+  inputRef,
+  draft,
+  onChange,
+  onSubmit,
+  onFiles,
+  triggers,
+  disabled,
+  placeholder,
+}: {
+  inputRef: React.RefObject<HTMLTextAreaElement | null>;
+  draft: string;
+  onChange: (value: string) => void;
+  onSubmit: (value: string) => void;
+  onFiles: (files: File[]) => void;
+  triggers: ChatComposerTrigger[];
+  disabled: boolean;
+  placeholder: string;
+}) {
+  const [caret, setCaret] = useState(draft.length);
+  const [results, setResults] = useState<{ text: string; items: ChatComposerTriggerItem[] }>({ text: '', items: [] });
+  const match = /(?:^|\s)([@/])([^\s]*)$/.exec(draft.slice(0, caret));
+  const trigger = !disabled && match ? triggers.find((trigger) => trigger.character === match[1]) : undefined;
+  const query = match?.[2] ?? '';
+  const token = trigger ? trigger.character + query : '';
+
+  useEffect(() => {
+    if (!trigger) return;
+    let current = true;
+    const timer = window.setTimeout(async () => {
+      const items = await (query ? trigger.searchSource.search(query) : trigger.searchSource.bootstrap());
+      if (current) setResults({ text: token, items: items.slice(0, 6) });
+    }, 150);
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
+  }, [trigger, query, token]);
+
+  return (
+    <VStack
+      gap={1}
+      onKeyDown={(event) => {
+        if (
+          event.target !== inputRef.current ||
+          event.key !== 'Enter' ||
+          event.shiftKey ||
+          event.nativeEvent.isComposing ||
+          event.keyCode === 229
+        )
+          return;
+        event.preventDefault();
+        onSubmit(draft);
+      }}
+      onDragOver={(event) => {
+        if (event.dataTransfer.types.includes('Files')) event.preventDefault();
+      }}
+      onDrop={(event) => {
+        if (disabled || !event.dataTransfer.files.length) return;
+        event.preventDefault();
+        onFiles([...event.dataTransfer.files]);
+      }}
+    >
+      {trigger && results.text === token && results.items.length > 0 && (
+        <HStack gap={1} wrap="wrap">
+          {results.items.map((item) => (
+            <Button
+              key={item.id}
+              size="sm"
+              label={item.label}
+              onClick={() => {
+                const value = trigger.onSelect(item);
+                if (typeof value !== 'string') return;
+                const start = caret - token.length;
+                onChange(draft.slice(0, start) + value + draft.slice(caret));
+                setCaret(start + value.length);
+                inputRef.current?.focus();
+                requestAnimationFrame(() =>
+                  inputRef.current?.setSelectionRange(start + value.length, start + value.length),
+                );
+              }}
+            />
+          ))}
+        </HStack>
+      )}
+      <TextArea
+        ref={inputRef}
+        label="Message"
+        isLabelHidden
+        size="sm"
+        width="100%"
+        rows={2}
+        value={draft}
+        placeholder={placeholder}
+        isDisabled={disabled}
+        enterKeyHint="send"
+        onChange={(value, event) => {
+          setCaret(event.target.selectionStart);
+          onChange(value);
+        }}
+        onPaste={(event) => {
+          const files = [...event.clipboardData.files];
+          if (!files.length) return;
+          event.preventDefault();
+          onFiles(files);
+        }}
+      />
+    </VStack>
   );
 }

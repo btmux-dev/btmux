@@ -2,7 +2,7 @@
 // then live events. Reconnects resume from the last event seen.
 import type { ChatServerMessage, HostCommand } from '../../generated/protocol';
 import { onWake, PING, watchSocket } from '../liveness';
-import { apply, fromSnapshot, settle, type ChatView } from './model';
+import { apply, applySnapshot, fromSnapshot, settle, type ChatView } from './model';
 
 const RECONNECT_MS = 1000;
 
@@ -24,6 +24,7 @@ export class ChatConnection {
   private listeners = new Set<Listener>();
   private closed = false;
   private stopWake: (() => void) | null = null;
+  private stopWatch: (() => void) | null = null;
   state: ChatConnectionState = { view: null, connected: false, loaded: false };
   /** Server errors, for a toast. */
   onError: ((message: string) => void) | null = null;
@@ -48,7 +49,7 @@ export class ChatConnection {
 
   /** Sends to the chat's host; false if not connected. */
   send(message: ChatClientMessage): boolean {
-    if (this.ws?.readyState !== WebSocket.OPEN) return false;
+    if (!this.state.connected || this.ws?.readyState !== WebSocket.OPEN) return false;
     this.ws.send(JSON.stringify(message));
     return true;
   }
@@ -70,18 +71,19 @@ export class ChatConnection {
     if (this.ws || this.closed) return;
     const ws = new WebSocket(this.url());
     this.ws = ws;
-    ws.onopen = () => this.emit({ connected: true });
     ws.onmessage = (event) => {
-      if (typeof event.data === 'string') this.receive(JSON.parse(event.data) as ChatServerMessage);
+      if (this.ws === ws && typeof event.data === 'string') this.receive(JSON.parse(event.data) as ChatServerMessage);
     };
     const lost = () => {
       if (this.ws !== ws) return;
+      this.stopWatch?.();
+      this.stopWatch = null;
       this.ws = null;
       this.emit({ connected: false });
       if (!this.closed) this.timer = setTimeout(() => this.connect(), RECONNECT_MS);
     };
     ws.onclose = lost;
-    watchSocket(ws, PING, () => {
+    this.stopWatch = watchSocket(ws, PING, () => {
       lost();
       ws.close();
       this.connect();
@@ -94,20 +96,15 @@ export class ChatConnection {
       case 'snapshot': {
         const chat = message.chat;
         if (!chat) {
-          this.emit({ view: null, loaded: true });
+          this.emit({ view: null, connected: true, loaded: true });
           return;
         }
         if (chat.partial && view?.id === chat.id) {
           // Continues what this tab has.
-          apply(view, chat.events);
-          view.live = chat.live;
-          view.running = chat.state.running;
-          view.info = chat.state.info;
-          view.sessionId = chat.session_id;
-          view.version++;
-          this.emit({ view, loaded: true });
+          applySnapshot(view, chat);
+          this.emit({ view, connected: true, loaded: true });
         } else {
-          this.emit({ view: fromSnapshot(chat), loaded: true });
+          this.emit({ view: fromSnapshot(chat), connected: true, loaded: true });
         }
         return;
       }
@@ -117,7 +114,6 @@ export class ChatConnection {
       case 'live':
         if (view) {
           view.live = message.live;
-          if (!message.live) view.running = false;
           view.version++;
           this.emit({ view });
         }
@@ -137,6 +133,8 @@ export class ChatConnection {
     this.closed = true;
     this.stopWake?.();
     this.stopWake = null;
+    this.stopWatch?.();
+    this.stopWatch = null;
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
     const ws = this.ws;

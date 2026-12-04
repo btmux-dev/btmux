@@ -126,8 +126,22 @@ try {
   const other = await context.newPage();
   await other.goto(page.url());
   await surface(other, claude).locator('[data-chat-row="permission"]').waitFor();
+  // Upgrade with a live permission request. The host and its protocol request survive.
+  const info = await (await page.request.get(`${url}/api/info`)).json();
+  const upgrade = await page.request.post(`${url}/api/server/upgrade`, { data: { executable: info.executable } });
+  assert(upgrade.ok(), await upgrade.text());
+  await until('the upgraded server', async () => {
+    try {
+      const current = await (await page.request.get(`${url}/api/info`)).json();
+      return current.pid === info.pid && current.instance !== info.instance;
+    } catch {
+      return false;
+    }
+  });
+  await waitState(page, claude, 'blocked');
   await surface(other, claude).getByRole('button', { name: 'Allow once', exact: true }).click();
   await shows(page, claude, 'There is hello.txt');
+  assert.equal(chatLog('claude').filter((entry) => entry.args).length, 1, 'the same agent survived the upgrade');
   await surface(other, claude).locator('[data-chat-row="permission"]').waitFor({ state: 'detached' });
   await card.waitFor({ state: 'detached' });
   await other.close();
@@ -197,25 +211,52 @@ try {
   await page.getByRole('button', { name: 'Show chat', exact: true }).first().click();
   await surface(page, claude).waitFor({ state: 'visible' });
 
-  // A draft survives a reload.
+  // A draft survives reload in its own tab.
   await composer(page, claude).click();
   await page.keyboard.type('unsent draft');
-  await page.waitForTimeout(500);
+  const secondTab = await context.newPage();
+  await secondTab.goto(page.url());
+  await composer(secondTab, claude).waitFor();
+  assert(!(await composer(secondTab, claude).innerText()).includes('unsent draft'));
+  await secondTab.close();
   await page.reload();
   await surface(page, claude).waitFor();
   await surface(page, claude).getByText('unsent draft').waitFor();
-  await composer(page, claude).click();
-  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+a' : 'Control+a');
-  await page.keyboard.press('Backspace');
+  await composer(page, claude).fill('');
 
-  // An agent that dies leaves the chat read-only, with Resume.
+  // A server restart restores the transcript read-only until Resume.
   const session = read as unknown as { session_id: string };
-  await say(page, claude, 'crash now');
+  const shutdown = await page.request.post(`${url}/api/server/shutdown`);
+  assert(shutdown.ok(), await shutdown.text());
+  await until(
+    'the restarted server',
+    async () => {
+      try {
+        const current = await (await page.request.get(`${url}/api/info`)).json();
+        return current.pid !== info.pid;
+      } catch {
+        return false;
+      }
+    },
+    30_000,
+  );
   await surface(page, claude).getByRole('button', { name: 'Resume', exact: true }).waitFor({ timeout: 20_000 });
-  await waitState(page, claude, 'idle');
+  try {
+    await shows(page, claude, 'You said: from automation');
+  } catch (error) {
+    const restored = await (await page.request.get(`${url}/api/panes/${claude}/chat`)).json();
+    assert.fail(
+      `Missing restored history (${restored.events?.length} saved events): ${await surface(page, claude).innerText()}\n${error}`,
+    );
+  }
   await surface(page, claude).getByRole('button', { name: 'Resume', exact: true }).click();
-  await surface(page, claude).getByRole('button', { name: 'Resume', exact: true }).waitFor({ state: 'detached', timeout: 20_000 });
-  const lastArgs = () => chatLog('claude').filter((entry) => entry.args).at(-1)!.args as string[];
+  await surface(page, claude)
+    .getByRole('button', { name: 'Resume', exact: true })
+    .waitFor({ state: 'detached', timeout: 20_000 });
+  const lastArgs = () =>
+    chatLog('claude')
+      .filter((entry) => entry.args)
+      .at(-1)!.args as string[];
   await until('the resumed agent', () => lastArgs().includes('--resume'));
   const resumed = lastArgs();
   assert(resumed.includes('--resume'), resumed.join(' '));
@@ -276,7 +317,8 @@ try {
   assert(response.ok(), await response.text());
   const { pane_id } = (await response.json()) as { pane_id: string };
   await surface(page, pane_id).waitFor({ state: 'visible', timeout: 20_000 });
-  const input = composer(page, pane_id);
+  const input = surface(page, pane_id).getByRole('textbox', { name: 'Message', exact: true });
+  assert.equal(await input.evaluate((node) => node.tagName.toLowerCase()), 'textarea');
   await input.tap();
   await page.keyboard.type('hi from a phone');
   await page.keyboard.press('Enter');
