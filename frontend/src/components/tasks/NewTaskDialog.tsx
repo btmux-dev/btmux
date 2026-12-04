@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Layout, LayoutContent, LayoutFooter, HStack, VStack } from '@astryxdesign/core/Layout';
 import { TextInput } from '@astryxdesign/core/TextInput';
@@ -509,7 +509,8 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete }: Pro
   ]);
 
   const wasOpen = useRef(false);
-  useEffect(() => {
+  // Before paint, so the dialog never shows the last form's values.
+  useLayoutEffect(() => {
     if (isOpen && !wasOpen.current) {
       setError(null);
       if (draft) {
