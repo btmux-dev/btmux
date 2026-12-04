@@ -34,9 +34,11 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { Thumbnail } from '@astryxdesign/core/Thumbnail';
 import { Token } from '@astryxdesign/core/Token';
-import { CheckCircle2, Circle, CircleDot, Ellipsis, ImageIcon, SquareTerminal } from 'lucide-react';
+import { ToggleButton } from '@astryxdesign/core/ToggleButton';
+import { CheckCircle2, Circle, CircleDot, Ellipsis, ImageIcon, Sigma, SquareTerminal } from 'lucide-react';
 import type { AgentCli, AgentModels, ChatImage, PaneChat } from '../generated/protocol';
 import { chatConnection, type ChatConnectionState } from '../lib/chat/connection';
+import { loadedRenderTex, loadRenderTex, type RenderTex } from '../lib/katexLoad';
 import { editDiff, editStats, MAX_ROWS, toolTarget, type ChatView, type Row } from '../lib/chat/model';
 import { searchPaths } from '../lib/nativeEditor/quickOpen';
 import { usePaneMotion } from '../lib/paneMotion';
@@ -130,6 +132,8 @@ export function ChatSurface({
   const inputRef = useRef<ChatComposerInputHandle>(null);
   const mobileInput = useRef<HTMLTextAreaElement>(null);
   const phone = useMediaQuery(PHONE_QUERY);
+  const math = useStore((s) => s.chatMath.has(paneId));
+  useMathLoad(paneId, math);
 
   useEffect(() => {
     if (!visible || !focused || modalOpen) return;
@@ -149,6 +153,8 @@ export function ChatSurface({
     <div
       ref={rootRef}
       data-chat-pane={paneId}
+      // The container the header's @max-* classes measure.
+      className="@container"
       inert={!visible}
       aria-hidden={!visible}
       onMouseDown={() => {
@@ -184,30 +190,47 @@ export function ChatSurface({
       }}
     >
       <HStack gap={2} vAlign="center" className="shrink-0 px-2 py-1" data-chat-header>
-        {meta && <Icon icon={meta.logo} size="sm" label={agentName(agent)} />}
-        <Text weight="semibold" maxLines={1} className="@max-sm:hidden">
-          {agentName(agent)}
-        </Text>
-        {view && (
-          <ModelMenu view={view} canSend={canSend} onPick={(model) => connection.send({ type: 'set_model', model })} />
-        )}
-        {view && view.info.modes.length > 0 && (
-          <DropdownMenu
-            button={{ label: modeLabel(view), size: 'sm', variant: 'ghost', isDisabled: !canSend }}
-            items={view.info.modes.map((mode) => ({
-              label: mode.name,
-              onClick: () => connection.send({ type: 'set_mode', mode: mode.id }),
-            }))}
-          />
-        )}
-        <StateToken view={view} connected={connected} />
-        <HStack gap={1} vAlign="center" className="ml-auto min-w-0">
+        {/* Clipped before the actions, which must stay reachable in narrow panes. */}
+        <HStack gap={2} vAlign="center" className="min-w-0 overflow-x-clip">
+          {meta && <Icon icon={meta.logo} size="sm" label={agentName(agent)} />}
+          <Text weight="semibold" maxLines={1} className="@max-sm:hidden">
+            {agentName(agent)}
+          </Text>
+          {view && (
+            <ModelMenu
+              view={view}
+              canSend={canSend}
+              onPick={(model) => connection.send({ type: 'set_model', model })}
+            />
+          )}
+          {view && view.info.modes.length > 0 && (
+            <DropdownMenu
+              button={{ label: modeLabel(view), size: 'sm', variant: 'ghost', isDisabled: !canSend }}
+              items={view.info.modes.map((mode) => ({
+                label: mode.name,
+                onClick: () => connection.send({ type: 'set_mode', mode: mode.id }),
+              }))}
+            />
+          )}
+          <StateToken view={view} connected={connected} />
+        </HStack>
+        <HStack gap={1} vAlign="center" className="ml-auto min-w-0 shrink-0">
           {view && view.totals.input + view.totals.output > 0 && (
             <Text size="sm" color="secondary" hasTabularNumbers maxLines={1} className="@max-md:hidden" data-chat-usage>
               {formatCount(view.totals.input + view.totals.output)} tokens
               {view.totals.cost > 0 && ` · $${view.totals.cost.toFixed(2)}`}
             </Text>
           )}
+          <ToggleButton
+            label="Render LaTeX"
+            tooltip="Render LaTeX"
+            size="sm"
+            icon={<Sigma />}
+            isIconOnly
+            isPressed={math}
+            onPressedChange={(on) => useStore.getState().setChatMath(paneId, on)}
+            className="@max-sm:hidden"
+          />
           <IconButton
             label="Show the terminal"
             tooltip="Show the terminal"
@@ -230,6 +253,11 @@ export function ChatSurface({
               />
             )}
             items={[
+              {
+                label: math ? 'Show LaTeX source' : 'Render LaTeX',
+                icon: Sigma,
+                onClick: () => useStore.getState().setChatMath(paneId, !math),
+              },
               {
                 label: taskAgent ? 'Continue in the TUI (after its task)' : 'Continue in the TUI',
                 isDisabled: !canSend || !view?.sessionId || taskAgent,
@@ -268,6 +296,7 @@ export function ChatSurface({
         view={view}
         loaded={loaded}
         canSend={canSend}
+        math={math}
         openPath={openPath}
         composer={
           <Composer
@@ -375,6 +404,7 @@ function Transcript({
   view,
   loaded,
   canSend,
+  math,
   openPath,
   composer,
 }: {
@@ -382,6 +412,7 @@ function Transcript({
   view: ChatView | null;
   loaded: boolean;
   canSend: boolean;
+  math: boolean;
   openPath: (path: string, line: number | null) => void;
   composer: ReactNode;
 }) {
@@ -417,6 +448,7 @@ function Transcript({
               row={block.rows[0]}
               rev={block.rows[0].rev}
               live={canSend}
+              math={math}
               canExplainDenial={view?.agent === 'claude'}
               answer={answer}
             />
@@ -432,12 +464,14 @@ type AnswerFields = { option_id: string | null; text: string | null; answers: Re
 const RowView = memo(function RowView({
   row,
   live,
+  math,
   canExplainDenial,
   answer,
 }: {
   row: Row;
   rev: number;
   live: boolean;
+  math: boolean;
   canExplainDenial: boolean;
   answer: (requestId: string, answer: AnswerFields) => void;
 }) {
@@ -464,7 +498,7 @@ const RowView = memo(function RowView({
       return (
         <ChatMessage sender="assistant" data-chat-row="assistant">
           <ChatMessageBubble variant="ghost">
-            <ChatMarkdown text={row.text} streaming={row.streaming} />
+            <ChatMarkdown text={row.text} streaming={row.streaming} math={math} />
           </ChatMessageBubble>
         </ChatMessage>
       );
@@ -528,15 +562,80 @@ const MARKDOWN_COMPONENTS: MarkdownComponents = {
   ),
 };
 
+/**
+ * Loads KaTeX while the pane's math is on. A failed load turns it off, so the
+ * toggle shows the source it leaves; turning it on again retries.
+ */
+function useMathLoad(paneId: string, on: boolean) {
+  useEffect(() => {
+    if (!on || loadedRenderTex()) return;
+    let live = true;
+    loadRenderTex().catch(() => {
+      if (!live) return;
+      const store = useStore.getState();
+      store.setChatMath(paneId, false);
+      store.showToast("Couldn't load the LaTeX renderer", 'error', {
+        id: 'chat-math-load',
+        body: 'Try again, or reload the page if it keeps failing.',
+        action: { label: 'Reload', run: () => window.location.reload() },
+      });
+    });
+    return () => {
+      live = false;
+    };
+  }, [paneId, on]);
+}
+
+/** KaTeX once loaded; the source until then, or if KaTeX rejects it. */
+function ChatMath({ value, display }: { value: string; display: 'inline' | 'block' }) {
+  const block = display === 'block';
+  const [render, setRender] = useState<RenderTex | null>(loadedRenderTex);
+  useEffect(() => {
+    if (render) return;
+    let live = true;
+    // A failure is reported by useMathLoad, which turns math off.
+    loadRenderTex().then(
+      (r) => live && setRender(() => r),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [render]);
+  const html = useMemo(() => render?.(value, block) ?? null, [render, value, block]);
+  if (html === null)
+    return block ? (
+      <Text type="inherit" display="block" className="whitespace-pre-wrap">{`$$\n${value}\n$$`}</Text>
+    ) : (
+      <Text type="inherit">{`$${value}$`}</Text>
+    );
+  // KaTeX's HTML, rendered with trust: false, needs raw elements.
+  return block ? (
+    <div className="overflow-x-auto overflow-y-hidden" dangerouslySetInnerHTML={{ __html: html }} />
+  ) : (
+    // A formula too wide for the message scrolls within it. inline-flex keeps
+    // the text baseline (a scrolling inline-block loses it); the padding,
+    // offset by margins, leaves room for ink outside KaTeX's boxes, like an
+    // italic f's overhang, which the scroll container would clip.
+    <span
+      className="-mx-1.5 -my-1 inline-flex max-w-full overflow-x-auto overflow-y-hidden px-1.5 py-1"
+      data-chat-math-inline
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+  );
+}
+
+const MATH_COMPONENTS: MarkdownComponents = { ...MARKDOWN_COMPONENTS, math: ChatMath };
+
 /** Markdown without raw HTML or remote images; links open in a new tab. */
-function ChatMarkdown({ text, streaming }: { text: string; streaming: boolean }) {
+function ChatMarkdown({ text, streaming, math }: { text: string; streaming: boolean; math: boolean }) {
   return (
     <Markdown
       density="compact"
       contentWidth="100%"
       isStreaming={streaming}
       autolink="gfm"
-      components={MARKDOWN_COMPONENTS}
+      components={math ? MATH_COMPONENTS : MARKDOWN_COMPONENTS}
     >
       {text}
     </Markdown>

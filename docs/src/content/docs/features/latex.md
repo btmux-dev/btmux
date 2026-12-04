@@ -18,6 +18,9 @@ from coding agents.
 ![A pane printing LaTeX source, with the overlay showing three rendered formulas](../../../assets/screenshots/latex-dark.png)
 ![A pane printing LaTeX source, with the overlay showing three rendered formulas](../../../assets/screenshots/latex-light.png)
 
+In a [chat](../agents/chat.md), the same key renders math in the replies
+themselves instead.
+
 Hovering a formula highlights its source in the terminal. Rebind the key with
 `toggle-latex` under `[keys]`.
 

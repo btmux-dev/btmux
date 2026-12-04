@@ -173,6 +173,55 @@ try {
   assert.equal(markdown.xss, null);
   assert(markdown.link?.includes('noopener'), JSON.stringify(markdown));
   await waitState(page, claude, 'done');
+  // Math renders only once toggled, from the header or the toggle-latex key.
+  const katex = () => surface(page, claude).evaluate((root) => root.querySelectorAll('.katex').length);
+  assert.equal(await katex(), 0);
+  await shows(page, claude, 'Euler: $e^{i\\pi} + 1 = 0$');
+  const mathToggle = surface(page, claude).getByRole('button', { name: 'Render LaTeX' });
+  await mathToggle.click();
+  await until('math rendered', async () => (await katex()) === 3);
+  assert.equal(await surface(page, claude).locator('.katex-display').count(), 1);
+  // A formula too wide for the pane scrolls within the message.
+  const wide = await surface(page, claude).evaluate((root) => {
+    const span = [...root.querySelectorAll<HTMLElement>('[data-chat-math-inline]')].find((s) => s.textContent?.includes('a30'))!;
+    return { right: span.getBoundingClientRect().right, edge: root.getBoundingClientRect().right, scrolls: span.scrollWidth > span.clientWidth };
+  });
+  assert(wide.right <= wide.edge && wide.scrolls, JSON.stringify(wide));
+  // In narrow panes the actions stay inside, and the menu holds the toggle.
+  const viewport = page.viewportSize()!;
+  for (const width of [320, 280]) {
+    await page.setViewportSize({ width, height: viewport.height });
+    await until(`the header at ${width}px`, async () => !(await mathToggle.isVisible()));
+    const actions = surface(page, claude).getByRole('button', { name: 'Chat actions' });
+    const fits = await actions.evaluate((button) => {
+      const pane = button.closest('[data-chat-pane]')!.getBoundingClientRect();
+      const rect = button.getBoundingClientRect();
+      return rect.left >= pane.left && rect.right <= pane.right;
+    });
+    assert(fits, `Chat actions inside the pane at ${width}px`);
+  }
+  await surface(page, claude).getByRole('button', { name: 'Chat actions' }).click();
+  await page.getByRole('menuitem', { name: 'Show LaTeX source' }).click();
+  await until('math source shown', async () => (await katex()) === 0);
+  await page.setViewportSize(viewport);
+  // A failed KaTeX load turns math back off, and turning it on retries.
+  const offline = await context.newPage();
+  await offline.route('**/katexRender*', (route) => route.abort());
+  await offline.goto(page.url());
+  await shows(offline, claude, 'Euler: $e^{i\\pi} + 1 = 0$');
+  const offlineToggle = surface(offline, claude).getByRole('button', { name: 'Render LaTeX' });
+  await offlineToggle.click();
+  await offline.getByText("Couldn't load the LaTeX renderer", { exact: true }).waitFor();
+  await until('the toggle off', async () => (await offlineToggle.getAttribute('aria-pressed')) === 'false');
+  await offline.unroute('**/katexRender*');
+  // The toast covers the header's corner.
+  await offline.getByRole('button', { name: 'Dismiss notification' }).click();
+  await offline.locator('.astryx-toast').waitFor({ state: 'detached' });
+  await offlineToggle.click();
+  await until('math rendered after a retry', async () =>
+    (await surface(offline, claude).evaluate((root) => root.querySelectorAll('.katex').length)) === 3,
+  );
+  await offline.close();
 
   // An edit's path opens in the native editor.
   await say(page, claude, 'edit it');
