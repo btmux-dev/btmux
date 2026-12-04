@@ -23,6 +23,7 @@ import type { ClientMessage } from '../../protocol/messages';
 import { useStore } from '../../state/store';
 import { formatSince } from '../../lib/agentGroups';
 import {
+  PERMISSIONS_TIP,
   STAGE_COLORS,
   STAGE_LABELS,
   TASK_GROUP_LABELS,
@@ -35,6 +36,7 @@ import {
   formatDuration,
   groupTasks,
   mergeSummary,
+  permissionsLabel,
   rowStage,
   rowTiming,
   stepAgent,
@@ -126,7 +128,11 @@ export function TasksView({ request, onGoToPane, keys }: Props) {
   const stored = useStore((s) => s.tasks);
   const profiles = useStore((s) => s.taskProfiles);
   // Drafts with their profiles' settings, as they would start.
-  const tasks = useMemo(() => stored.map((task) => draftView(task, profiles)), [stored, profiles]);
+  const defaultPermissions = useStore((s) => s.config?.task_permissions ?? 'auto');
+  const tasks = useMemo(
+    () => stored.map((task) => draftView(task, profiles, defaultPermissions)),
+    [stored, profiles, defaultPermissions],
+  );
   const allSessions = useStore((s) => s.allSessions);
   const now = useNow(15_000);
   const groups = useMemo(() => groupTasks(tasks), [tasks]);
@@ -714,6 +720,16 @@ function TaskFacts({ task }: { task: Task }) {
     ],
     ['Failed checks', !!task.pr?.failed.length && <FailedChecks checks={task.pr.failed} />],
     ['Merging', <Text key="merge">{task.merge === 'auto' ? 'Automatic, once checks pass' : 'By you'}</Text>],
+    [
+      'Approval mode',
+      <HStack key="permissions" gap={1} vAlign="center">
+        <Text>
+          {permissionsLabel(task.permissions)}
+          {task.permissions === 'bypass' && ' · no sandbox'}
+        </Text>
+        <InfoTip label="Approval modes" content={PERMISSIONS_TIP} />
+      </HStack>,
+    ],
   ];
   return (
     <VStack gap={1}>

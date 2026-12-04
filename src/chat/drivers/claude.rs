@@ -441,6 +441,8 @@ fn block_id(message: &str, thinking: bool, counts: &mut (u32, u32)) -> String {
     )
 }
 
+/// Claude's mode ids. The CLI lists `manual` for Ask but still takes
+/// `default`, which is what Claude reports either way.
 fn mode_for(permissions: Permissions) -> &'static str {
     match permissions {
         Permissions::Ask => "default",
@@ -448,6 +450,17 @@ fn mode_for(permissions: Permissions) -> &'static str {
         Permissions::Auto => "auto",
         Permissions::Bypass => "bypassPermissions",
     }
+}
+
+pub(super) fn permissions_of(mode: &str) -> Option<Permissions> {
+    [
+        Permissions::Ask,
+        Permissions::AcceptEdits,
+        Permissions::Auto,
+        Permissions::Bypass,
+    ]
+    .into_iter()
+    .find(|p| mode_for(*p) == mode)
 }
 
 fn modes(permissions: Permissions) -> Vec<ModeInfo> {
@@ -792,6 +805,7 @@ mod tests {
     fn driver() -> Claude {
         Claude::new(Options {
             cwd: "/work".into(),
+            permissions: Permissions::Ask,
             ..Options::default()
         })
     }

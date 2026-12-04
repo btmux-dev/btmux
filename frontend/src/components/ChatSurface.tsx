@@ -686,7 +686,8 @@ function ToolGroup({ rows, openPath }: { rows: Row[]; openPath: (path: string, l
   });
   return (
     <ChatMessage sender="assistant" data-chat-row="tools">
-      <ChatToolCalls calls={calls} />
+      {/* Each call's detail stays collapsed. */}
+      <ChatToolCalls calls={calls} defaultIsExpanded />
     </ChatMessage>
   );
 }
@@ -1034,7 +1035,7 @@ function Composer({
   const showStop = live && running && !hasMessage;
   return (
     <ChatComposer
-      density="compact"
+      density="balanced"
       value={draft}
       onChange={updateDraft}
       onSubmit={submit}

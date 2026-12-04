@@ -732,6 +732,10 @@ chat_permissions: Permissions,
  */
 task_interface: Interface,
 /**
+ * `[tasks] permissions`, which new tasks start with.
+ */
+task_permissions: Permissions,
+/**
  * `[native-editor] virtual-text`.
  */
 virtual_text: boolean,
@@ -1179,7 +1183,11 @@ reviewer_questions: Questions,
 /**
  * Terminals or chats; `[tasks] interface` when absent.
  */
-interface: Interface | null, };
+interface: Interface | null,
+/**
+ * When its agents ask before acting; `[tasks] permissions` when absent.
+ */
+permissions: Permissions | null, };
 
 // prettier-ignore
 export type ProfileTaskSpec = { title: string,
@@ -1202,7 +1210,11 @@ fallback_repo: string | null,
 /**
  * Overrides the profile's base branch. An empty string uses the remote's default.
  */
-base: string | null, };
+base: string | null,
+/**
+ * Overrides the profile's approval mode.
+ */
+permissions: Permissions | null, };
 
 // prettier-ignore
 export type TaskRequest = ProfileTaskSpec | TaskSpec;
@@ -1228,7 +1240,11 @@ implementer: AgentSpec | null, stages: Array<ReviewStage>, merge: MergeMode, pla
 /**
  * Terminals or chats; `[tasks] interface` when absent.
  */
-interface: Interface | null, };
+interface: Interface | null,
+/**
+ * When agents ask before acting; `[tasks] permissions` when absent.
+ */
+permissions: Permissions | null, };
 
 // prettier-ignore
 export type Phase = "draft" | "setup" | "running" | "ready" | "merged" | "done" | "canceled";
@@ -1378,7 +1394,11 @@ implementer: AgentSpec,
 /**
  * The planner implements its plan, in its session.
  */
-planner_implements: boolean, stages: Array<ReviewStage>, merge: MergeMode, planner_questions: Questions, implementer_questions: Questions, reviewer_questions: Questions, interface: Interface, created_at: number, finished_at: number | null, phase: Phase, steps: Array<Step>, session_id: string | null, window_id: string | null,
+planner_implements: boolean, stages: Array<ReviewStage>, merge: MergeMode, planner_questions: Questions, implementer_questions: Questions, reviewer_questions: Questions, interface: Interface,
+/**
+ * When its agents ask before acting.
+ */
+permissions: Permissions, created_at: number, finished_at: number | null, phase: Phase, steps: Array<Step>, session_id: string | null, window_id: string | null,
 /**
  * The window's first pane, a shell in the worktree.
  */

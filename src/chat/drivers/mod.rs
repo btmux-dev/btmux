@@ -28,11 +28,11 @@ use super::event::{AgentCli, ChatEvent, HostCommand, ToolKind};
 #[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 pub enum Permissions {
     /// Ask before edits and commands.
-    #[default]
     Ask,
     /// Edit files without asking; ask before commands.
     AcceptEdits,
     /// The agent decides what needs approval, as its auto mode does.
+    #[default]
     Auto,
     /// Never ask.
     Bypass,
@@ -84,6 +84,16 @@ pub fn driver(agent: AgentCli, options: Options) -> Box<dyn Driver> {
         AgentCli::Claude => Box::new(claude::Claude::new(options)),
         AgentCli::Codex => Box::new(codex::Codex::new(options)),
         AgentCli::Agy => Box::new(acp::Acp::new(acp::Flavor::Agy, options)),
+    }
+}
+
+/// The permissions a chat's mode stands for, to resume it in that mode.
+pub fn permissions_of(agent: AgentCli, mode: &str) -> Option<Permissions> {
+    match agent {
+        AgentCli::Claude => claude::permissions_of(mode),
+        AgentCli::Codex => codex::permissions_of(mode),
+        // agy shows `default` for Bypass too, which is a flag.
+        AgentCli::Agy => None,
     }
 }
 

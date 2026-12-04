@@ -8,8 +8,9 @@ use serde_json::{json, Value};
 
 use super::{headline, Driver, Options, Out, Permissions};
 use crate::chat::event::{
-    Answer, ChatEvent, FileEdit, HostCommand, Location, OptionKind, PermissionOption, PlanEntry,
-    PlanStatus, Question, QuestionOption, SessionInfo, ToolKind, ToolStatus, TurnEnd, TurnUsage,
+    Answer, ChatEvent, FileEdit, HostCommand, Location, ModeInfo, OptionKind, PermissionOption,
+    PlanEntry, PlanStatus, Question, QuestionOption, SessionInfo, ToolKind, ToolStatus, TurnEnd,
+    TurnUsage,
 };
 
 const MAX_OUTPUT: usize = crate::chat::transcript::MAX_OUTPUT;
@@ -43,6 +44,69 @@ pub struct Codex {
     images: Option<crate::ws::nvim::PrivateDir>,
     usage: Option<TurnUsage>,
     failure: Option<String>,
+    /// The thread's workspace-write sandbox, with the user's writable roots
+    /// and network access, for switching back to it.
+    workspace: Option<Value>,
+    /// The approvals reviewer of modes other than Auto: the thread's own,
+    /// unless that was Auto's.
+    reviewer: String,
+    /// A mode picked for the next turn: Codex changes modes only with one.
+    next_mode: Option<Permissions>,
+    /// `turn/start` requests carrying a mode, shown once accepted.
+    mode_requests: HashMap<u64, Permissions>,
+    /// `config/read` answered, or failed.
+    config_read: bool,
+}
+
+/// The mode menu's ids, as `[chat] permissions` names them.
+fn mode_id(permissions: Permissions) -> &'static str {
+    match permissions {
+        Permissions::Ask => "ask",
+        Permissions::AcceptEdits => "accept-edits",
+        Permissions::Auto => "auto",
+        Permissions::Bypass => "bypass",
+    }
+}
+
+pub(super) fn permissions_of(mode: &str) -> Option<Permissions> {
+    [
+        Permissions::Ask,
+        Permissions::AcceptEdits,
+        Permissions::Auto,
+        Permissions::Bypass,
+    ]
+    .into_iter()
+    .find(|p| mode_id(*p) == mode)
+}
+
+fn modes() -> Vec<ModeInfo> {
+    [
+        (Permissions::Ask, "Ask"),
+        (Permissions::AcceptEdits, "Accept edits"),
+        (Permissions::Auto, "Auto"),
+        (Permissions::Bypass, "Bypass permissions"),
+    ]
+    .into_iter()
+    .map(|(permissions, name)| ModeInfo {
+        id: mode_id(permissions).into(),
+        name: name.into(),
+    })
+    .collect()
+}
+
+fn auto_reviewer(reviewer: &Value) -> bool {
+    matches!(reviewer.as_str(), Some("auto_review" | "guardian_subagent"))
+}
+
+/// The mode a thread's settings amount to, if one of ours.
+fn mode_of(approval: &Value, reviewer: &Value, sandbox: &Value) -> Option<Permissions> {
+    match (approval.as_str()?, sandbox["type"].as_str()?) {
+        ("never", "dangerFullAccess") => Some(Permissions::Bypass),
+        ("untrusted", "workspaceWrite") => Some(Permissions::Ask),
+        ("on-request", "workspaceWrite") if auto_reviewer(reviewer) => Some(Permissions::Auto),
+        ("on-request", "workspaceWrite") => Some(Permissions::AcceptEdits),
+        _ => None,
+    }
 }
 
 impl Codex {
@@ -50,6 +114,8 @@ impl Codex {
         let info = SessionInfo {
             session_id: options.resume.clone(),
             model: options.model.clone(),
+            mode: Some(mode_id(options.permissions).into()),
+            modes: modes(),
             ..SessionInfo::default()
         };
         Self {
@@ -67,6 +133,58 @@ impl Codex {
             images: None,
             usage: None,
             failure: None,
+            workspace: None,
+            reviewer: "user".into(),
+            next_mode: None,
+            mode_requests: HashMap::new(),
+            config_read: false,
+        }
+    }
+
+    /// A `turn/start`'s overrides for `mode`, which last for later turns.
+    /// Workspace-write keeps the thread's own sandbox fields: omitted ones
+    /// would default to no extra roots and no network.
+    fn mode_params(&self, mode: Permissions, params: &mut Value) {
+        let workspace = || {
+            self.workspace
+                .clone()
+                .unwrap_or_else(|| json!({ "type": "workspaceWrite" }))
+        };
+        let (approval, reviewer, sandbox) = match mode {
+            Permissions::Ask => ("untrusted", self.reviewer.as_str(), workspace()),
+            Permissions::AcceptEdits => ("on-request", self.reviewer.as_str(), workspace()),
+            Permissions::Auto => ("on-request", "auto_review", workspace()),
+            Permissions::Bypass => (
+                "never",
+                self.reviewer.as_str(),
+                json!({ "type": "dangerFullAccess" }),
+            ),
+        };
+        params["approvalPolicy"] = json!(approval);
+        params["approvalsReviewer"] = json!(reviewer);
+        params["sandboxPolicy"] = sandbox;
+    }
+
+    /// Takes in the thread's settings, from a thread response or an update,
+    /// returning the mode they amount to.
+    fn settings(
+        &mut self,
+        approval: &Value,
+        reviewer: &Value,
+        sandbox: &Value,
+    ) -> Option<&'static str> {
+        if sandbox["type"] == "workspaceWrite" {
+            self.workspace = Some(sandbox.clone());
+        }
+        mode_of(approval, reviewer, sandbox).map(mode_id)
+    }
+
+    fn show_mode(&mut self, mode: Option<&str>, out: &mut Out) {
+        if self.info.mode.as_deref() != mode {
+            self.info.mode = mode.map(str::to_owned);
+            out.event(ChatEvent::SessionInfo {
+                info: self.info.clone(),
+            });
         }
     }
 
@@ -129,7 +247,14 @@ impl Codex {
                 if let Some(model) = &self.options.model {
                     params["model"] = json!(model);
                 }
+                let mode = self.next_mode.take();
+                if let Some(mode) = mode {
+                    self.mode_params(mode, &mut params);
+                }
                 self.request("turn/start", params, out);
+                if let Some(mode) = mode {
+                    self.mode_requests.insert(self.next_id, mode);
+                }
                 self.running = true;
                 self.failure = None;
                 out.event(ChatEvent::TurnStarted);
@@ -138,7 +263,17 @@ impl Codex {
     }
 
     fn send_waiting(&mut self, out: &mut Out) {
+        // A turn switching to workspace-write waits for the user's settings
+        // when the thread has none of its own (it started in Bypass).
+        let unsettled = !self.config_read
+            && self.workspace.is_none()
+            && self
+                .next_mode
+                .is_some_and(|mode| mode != Permissions::Bypass);
         while self.thread.is_some() && (!self.running || self.turn.is_some()) {
+            if !self.running && unsettled {
+                break;
+            }
             let Some(input) = self.waiting.pop_front() else {
                 break;
             };
@@ -151,6 +286,8 @@ impl Codex {
             return;
         };
         let steered = self.steering.remove(&id);
+        // A refused turn keeps the mode it would have changed.
+        let mode = self.mode_requests.remove(&id);
         if let (Some(input), Some(_)) = (steered, message.get("error")) {
             // Refused, as its turn ended: it starts the next one.
             self.waiting.push_front(input);
@@ -190,6 +327,11 @@ impl Codex {
                     });
                     self.send_waiting(out);
                 }
+                // Older Codex: switches use workspace-write's defaults.
+                "config/read" => {
+                    self.config_read = true;
+                    self.send_waiting(out);
+                }
                 _ => out.event(ChatEvent::Error { message: text }),
             }
             return;
@@ -203,12 +345,42 @@ impl Codex {
                 if let Some(model) = result["model"].as_str().or(thread["model"].as_str()) {
                     self.info.model = Some(model.into());
                 }
+                let reviewer = &result["approvalsReviewer"];
+                if let Some(reviewer) = reviewer.as_str().filter(|_| !auto_reviewer(reviewer)) {
+                    self.reviewer = reviewer.into();
+                }
+                let mode = self.settings(&result["approvalPolicy"], reviewer, &result["sandbox"]);
+                self.info.mode = mode.map(str::to_owned);
                 out.event(ChatEvent::SessionInfo {
                     info: self.info.clone(),
                 });
                 self.send_waiting(out);
             }
+            "config/read" if self.workspace.is_none() => {
+                let config = &result["config"]["sandbox_workspace_write"];
+                let mut workspace = json!({ "type": "workspaceWrite" });
+                for (from, to) in [
+                    ("writable_roots", "writableRoots"),
+                    ("network_access", "networkAccess"),
+                    ("exclude_tmpdir_env_var", "excludeTmpdirEnvVar"),
+                    ("exclude_slash_tmp", "excludeSlashTmp"),
+                ] {
+                    if let Some(value) = config.get(from).filter(|v| !v.is_null()) {
+                        workspace[to] = value.clone();
+                    }
+                }
+                self.workspace = Some(workspace);
+                self.config_read = true;
+                self.send_waiting(out);
+            }
+            "config/read" => {
+                self.config_read = true;
+                self.send_waiting(out);
+            }
             "turn/start" => {
+                if let Some(mode) = mode {
+                    self.show_mode(Some(mode_id(mode)), out);
+                }
                 if let Some(turn) = result["turn"]["id"].as_str() {
                     self.turn = Some(turn.into());
                     self.send_waiting(out);
@@ -655,6 +827,15 @@ impl Codex {
                     out.event(ChatEvent::Error { message });
                 }
             }
+            "thread/settings/updated" => {
+                let settings = &params["threadSettings"];
+                let mode = self.settings(
+                    &settings["approvalPolicy"],
+                    &settings["approvalsReviewer"],
+                    &settings["sandboxPolicy"],
+                );
+                self.show_mode(mode, out);
+            }
             "thread/started" if self.thread.is_none() => {
                 self.thread = params["thread"]["id"].as_str().map(str::to_owned);
             }
@@ -847,6 +1028,8 @@ impl Driver for Codex {
             }
             None => self.request("thread/start", params, out),
         }
+        // The user's workspace-write settings, for a thread that isn't in it.
+        self.request("config/read", json!({ "cwd": self.options.cwd }), out);
     }
 
     fn receive(&mut self, message: Value, out: &mut Out) {
@@ -898,7 +1081,11 @@ impl Driver for Codex {
                     info: self.info.clone(),
                 });
             }
-            HostCommand::SetMode { .. } => return Err("Codex has no modes".into()),
+            HostCommand::SetMode { mode } => {
+                let mode = permissions_of(&mode).ok_or_else(|| format!("unknown mode {mode}"))?;
+                // Sent with the next turn, as `turn/steer` takes none.
+                self.next_mode = Some(mode);
+            }
             HostCommand::Stop | HostCommand::ContinueInTui => {}
         }
         Ok(())
@@ -1026,9 +1213,318 @@ mod tests {
         }
     }
 
+    /// A prompt, then Codex's reply to it: the `turn/start` sent.
+    fn turn(codex: &mut Codex, reply: Value, out: &mut Out) -> Value {
+        codex
+            .command(
+                HostCommand::Prompt {
+                    text: "go".into(),
+                    images: vec![],
+                },
+                out,
+            )
+            .unwrap();
+        let start = out.writes.last().unwrap().clone();
+        assert_eq!(start["method"], "turn/start");
+        let mut reply = reply;
+        reply["id"] = start["id"].clone();
+        codex.receive(reply, out);
+        codex.receive(
+            json!({"method": "turn/completed", "params": {"threadId": "t", "turn": {"id": "u", "status": "completed"}}}),
+            out,
+        );
+        start["params"].clone()
+    }
+
+    #[test]
+    fn modes_switch_from_the_next_turn_keeping_the_users_sandbox() {
+        let mut codex = Codex::new(Options {
+            permissions: Permissions::Ask,
+            ..Options::default()
+        });
+        let ids: Vec<_> = codex.info.modes.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["ask", "accept-edits", "auto", "bypass"]);
+        let mut out = Out::default();
+        codex.start(&mut out);
+        // Codex merges the user's sandbox settings into the thread's.
+        let workspace = json!({"type": "workspaceWrite", "writableRoots": ["/extra"],
+            "networkAccess": true, "excludeTmpdirEnvVar": false, "excludeSlashTmp": false});
+        codex.receive(
+            json!({"id": 2, "result": {"thread": {"id": "t"}, "approvalPolicy": "untrusted",
+                "approvalsReviewer": "user", "sandbox": workspace}}),
+            &mut out,
+        );
+        assert_eq!(codex.info.mode.as_deref(), Some("ask"));
+        assert!(codex
+            .command(
+                HostCommand::SetMode {
+                    mode: "plan".into()
+                },
+                &mut out
+            )
+            .is_err());
+
+        codex
+            .command(
+                HostCommand::SetMode {
+                    mode: "bypass".into(),
+                },
+                &mut out,
+            )
+            .unwrap();
+        // Not until a turn takes it.
+        assert_eq!(codex.info.mode.as_deref(), Some("ask"));
+        let mut out = Out::default();
+        let params = turn(
+            &mut codex,
+            json!({"result": {"turn": {"id": "u"}}}),
+            &mut out,
+        );
+        assert_eq!(params["approvalPolicy"], "never");
+        assert_eq!(params["sandboxPolicy"], json!({"type": "dangerFullAccess"}));
+        assert_eq!(params["approvalsReviewer"], "user");
+        assert_eq!(codex.info.mode.as_deref(), Some("bypass"));
+        assert!(out.events.iter().any(|e| matches!(e,
+            ChatEvent::SessionInfo { info } if info.mode.as_deref() == Some("bypass"))));
+
+        // Later turns carry no mode; a switch back keeps the user's fields.
+        let params = turn(
+            &mut codex,
+            json!({"result": {"turn": {"id": "u"}}}),
+            &mut out,
+        );
+        assert!(params.get("approvalPolicy").is_none());
+        codex
+            .command(
+                HostCommand::SetMode {
+                    mode: "accept-edits".into(),
+                },
+                &mut out,
+            )
+            .unwrap();
+        let params = turn(
+            &mut codex,
+            json!({"result": {"turn": {"id": "u"}}}),
+            &mut out,
+        );
+        assert_eq!(params["approvalPolicy"], "on-request");
+        assert_eq!(params["sandboxPolicy"], workspace);
+        assert_eq!(codex.info.mode.as_deref(), Some("accept-edits"));
+
+        codex
+            .command(
+                HostCommand::SetMode {
+                    mode: "auto".into(),
+                },
+                &mut out,
+            )
+            .unwrap();
+        let params = turn(
+            &mut codex,
+            json!({"error": {"message": "refused"}}),
+            &mut out,
+        );
+        assert_eq!(params["approvalsReviewer"], "auto_review");
+        // A refused turn changes nothing, and the next sends no mode.
+        assert_eq!(codex.info.mode.as_deref(), Some("accept-edits"));
+        let params = turn(
+            &mut codex,
+            json!({"result": {"turn": {"id": "u"}}}),
+            &mut out,
+        );
+        assert!(params.get("approvalsReviewer").is_none());
+
+        // Changes made elsewhere show too.
+        codex.receive(
+            json!({"method": "thread/settings/updated", "params": {"threadId": "t", "threadSettings": {
+                "approvalPolicy": "on-request", "approvalsReviewer": "auto_review", "sandboxPolicy": workspace}}}),
+            &mut out,
+        );
+        assert_eq!(codex.info.mode.as_deref(), Some("auto"));
+    }
+
+    #[test]
+    fn leaving_bypass_uses_the_users_workspace_settings() {
+        let mut codex = Codex::new(Options {
+            permissions: Permissions::Bypass,
+            ..Options::default()
+        });
+        let mut out = Out::default();
+        codex.start(&mut out);
+        assert_eq!(out.writes[2]["params"]["sandbox"], "danger-full-access");
+        let config = out
+            .writes
+            .iter()
+            .find(|w| w["method"] == "config/read")
+            .unwrap()["id"]
+            .clone();
+        codex.receive(
+            json!({"id": 2, "result": {"thread": {"id": "t"}, "approvalPolicy": "never",
+                "approvalsReviewer": "user", "sandbox": {"type": "dangerFullAccess"}}}),
+            &mut out,
+        );
+        assert_eq!(codex.info.mode.as_deref(), Some("bypass"));
+        codex.receive(
+            json!({"id": config, "result": {"config": {"sandbox_mode": null, "sandbox_workspace_write": {
+                "writable_roots": ["/extra"], "network_access": true,
+                "exclude_tmpdir_env_var": false, "exclude_slash_tmp": true}}}}),
+            &mut out,
+        );
+        codex
+            .command(
+                HostCommand::SetMode {
+                    mode: "accept-edits".into(),
+                },
+                &mut out,
+            )
+            .unwrap();
+        let params = turn(
+            &mut codex,
+            json!({"result": {"turn": {"id": "u"}}}),
+            &mut out,
+        );
+        assert_eq!(
+            params["sandboxPolicy"],
+            json!({"type": "workspaceWrite", "writableRoots": ["/extra"], "networkAccess": true,
+                "excludeTmpdirEnvVar": false, "excludeSlashTmp": true})
+        );
+        // A Codex without `config/read` isn't an error.
+        let mut codex = Codex::new(Options::default());
+        let mut out = Out::default();
+        codex.start(&mut out);
+        let config = out
+            .writes
+            .iter()
+            .find(|w| w["method"] == "config/read")
+            .unwrap()["id"]
+            .clone();
+        codex.receive(
+            json!({"id": config, "error": {"message": "unknown method"}}),
+            &mut out,
+        );
+        assert!(out.events.is_empty(), "{:?}", out.events);
+    }
+
+    #[test]
+    fn a_switch_before_the_first_turn_waits_for_the_users_workspace_settings() {
+        let mut codex = Codex::new(Options {
+            permissions: Permissions::Bypass,
+            ..Options::default()
+        });
+        let mut out = Out::default();
+        codex.start(&mut out);
+        let config = out
+            .writes
+            .iter()
+            .find(|w| w["method"] == "config/read")
+            .unwrap()["id"]
+            .clone();
+        codex
+            .command(
+                HostCommand::SetMode {
+                    mode: "auto".into(),
+                },
+                &mut out,
+            )
+            .unwrap();
+        codex
+            .command(
+                HostCommand::Prompt {
+                    text: "go".into(),
+                    images: vec![],
+                },
+                &mut out,
+            )
+            .unwrap();
+        codex.receive(
+            json!({"id": 2, "result": {"thread": {"id": "t"}, "approvalPolicy": "never",
+                "approvalsReviewer": "user", "sandbox": {"type": "dangerFullAccess"}}}),
+            &mut out,
+        );
+        assert!(!out.writes.iter().any(|w| w["method"] == "turn/start"));
+        codex.receive(
+            json!({"id": config, "result": {"config": {"sandbox_workspace_write": {
+                "writable_roots": ["/extra"], "network_access": true}}}}),
+            &mut out,
+        );
+        let start = out
+            .writes
+            .iter()
+            .find(|w| w["method"] == "turn/start")
+            .unwrap();
+        assert_eq!(
+            start["params"]["sandboxPolicy"]["writableRoots"],
+            json!(["/extra"])
+        );
+    }
+
+    #[test]
+    fn resumed_threads_show_their_mode_and_leaving_auto_restores_the_reviewer() {
+        let mut codex = Codex::new(Options {
+            resume: Some("t".into()),
+            ..Options::default()
+        });
+        let mut out = Out::default();
+        codex.start(&mut out);
+        codex.receive(
+            json!({"id": 2, "result": {"thread": {"id": "t"}, "approvalPolicy": "on-request",
+                "approvalsReviewer": "auto_review", "sandbox": {"type": "workspaceWrite"}}}),
+            &mut out,
+        );
+        assert_eq!(codex.info.mode.as_deref(), Some("auto"));
+        codex
+            .command(HostCommand::SetMode { mode: "ask".into() }, &mut out)
+            .unwrap();
+        let params = turn(
+            &mut codex,
+            json!({"result": {"turn": {"id": "u"}}}),
+            &mut out,
+        );
+        assert_eq!(params["approvalPolicy"], "untrusted");
+        assert_eq!(params["approvalsReviewer"], "user");
+        assert_eq!(params["sandboxPolicy"], json!({"type": "workspaceWrite"}));
+
+        // A thread started outside Auto keeps the reviewer it started with.
+        let mut codex = Codex::new(Options {
+            permissions: Permissions::AcceptEdits,
+            ..Options::default()
+        });
+        codex.start(&mut out);
+        codex.receive(
+            json!({"id": 2, "result": {"thread": {"id": "t"}, "approvalPolicy": "on-request",
+                "approvalsReviewer": "custom", "sandbox": {"type": "workspaceWrite"}}}),
+            &mut out,
+        );
+        for mode in ["auto", "accept-edits"] {
+            codex
+                .command(HostCommand::SetMode { mode: mode.into() }, &mut out)
+                .unwrap();
+            turn(
+                &mut codex,
+                json!({"result": {"turn": {"id": "u"}}}),
+                &mut out,
+            );
+        }
+        codex
+            .command(
+                HostCommand::SetMode {
+                    mode: "bypass".into(),
+                },
+                &mut out,
+            )
+            .unwrap();
+        let params = turn(
+            &mut codex,
+            json!({"result": {"turn": {"id": "u"}}}),
+            &mut out,
+        );
+        assert_eq!(params["approvalsReviewer"], "custom");
+    }
+
     fn started(name: &str) -> (Codex, Vec<ChatEvent>) {
         let mut codex = Codex::new(Options {
             cwd: "/work".into(),
+            permissions: Permissions::Ask,
             ..Options::default()
         });
         let mut out = Out::default();

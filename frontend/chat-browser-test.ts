@@ -106,7 +106,7 @@ try {
   await waitState(page, claude, 'done');
   const args = chatLog('claude')[0].args as string[];
   assert(args.includes('--input-format') && args.includes('--session-id'), args.join(' '));
-  assert(args.includes('default'), 'permissions ask by default');
+  assert.equal(args[args.indexOf('--permission-mode') + 1], 'auto', 'auto mode by default');
 
   // REST and MCP read it without deltas.
   const read = (await (await page.request.get(`${url}/api/panes/${claude}/chat`)).json()) as {
@@ -333,6 +333,16 @@ try {
   await say(page, codex, 'ask permission');
   await surface(page, codex).getByRole('button', { name: 'Allow once', exact: true }).click();
   await shows(page, codex, 'There is **hello.txt**'.replace(/\*/g, ''));
+  // Its mode changes with the next turn, keeping the sandbox Codex merged from the user's config.
+  const codexMode = (name: string) => surface(page, codex).getByRole('button', { name, exact: true });
+  await codexMode('Auto').click();
+  await page.getByRole('menuitem', { name: 'Ask', exact: true }).click();
+  await say(page, codex, 'hello codex');
+  await codexMode('Ask').waitFor();
+  const switched = chatLog('codex').findLast((e) => e.mode)?.mode as Record<string, unknown>;
+  assert.equal(switched.approvalPolicy, 'untrusted');
+  assert.equal(switched.approvalsReviewer, 'user');
+  assert.deepEqual(switched.sandboxPolicy, { type: 'workspaceWrite', writableRoots: ['/fake-root'], networkAccess: true });
 
   // Antigravity CLI over ACP, ending the chat.
   const agy = await createChat(page, { pane_id: first, agent: 'agy', prompt: 'hello agy' });

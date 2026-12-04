@@ -45,6 +45,7 @@ steps use too:
 | Repository    | A directory in a Git repository, or a URL to clone; the menu lists repositories open in panes |
 | Base branch   | Where the work starts and the pull request goes; by default the remote's default branch       |
 | Agents run as | Terminals, or [chats](#agents-as-chats); by default `interface`                               |
+| Approval mode | When every agent of the task asks before acting; by default `permissions`. See [Approval mode](#approval-mode) |
 | Plan          | Optional. A planner, and optionally a plan reviewer and who revises the plan                  |
 | Implementer   | Claude Code, Codex, or Antigravity CLI, with a model and effort, or their defaults; or the planner |
 | Review stages | Up to 8 reviews, each by an agent or the implementer itself, and who fixes what it finds      |
@@ -237,6 +238,47 @@ without a reminder, if anyone typed in the agent's pane during the step, since
 the reminder would submit an unsent draft, or if btmux restarted or was
 upgraded during it. Permission prompts and other dialogs always come to you.
 
+## Approval mode
+
+A task's approval mode decides when its agents ask you before acting. It
+applies to every agent of the task, in terminals or chats:
+
+| Mode         | The agents ask before                              |
+| ------------ | -------------------------------------------------- |
+| Ask          | Edits and commands                                 |
+| Accept edits | Commands                                           |
+| Auto         | As the agent's own auto mode decides. The default  |
+| Bypass       | Nothing                                            |
+
+With **Ask**, every request is a [notice](#when-a-task-needs-you) that holds
+up the step until you answer, so a task needs you often. **Bypass** never
+asks: tasks don't run in [sandboxed sessions](../features/sandbox.md), so its
+agents run directly on this machine, with your access to every file and
+command. Use it only where that is acceptable.
+
+Set it with the **Approval mode** menu, `--permissions`, or
+`permissions` in `[tasks]` for tasks that don't choose. The task's details
+show it. Each CLI gets its own flags for the mode:
+
+| Mode         | Claude Code                            | Codex                                         | Antigravity CLI                  |
+| ------------ | -------------------------------------- | --------------------------------------------- | -------------------------------- |
+| Ask          | `--permission-mode default`            | `-a on-request -s read-only`                  | `"agentMode": ""` in `--settings` |
+| Accept edits | `--permission-mode acceptEdits`        | `-a on-request -s workspace-write`            | `--mode accept-edits`            |
+| Auto         | `--permission-mode auto`               | `--approve-for-me`                            | `--mode auto`                    |
+| Bypass       | `--permission-mode bypassPermissions`  | `--dangerously-bypass-approvals-and-sandbox`  | `--dangerously-skip-permissions` |
+
+Codex's terminal interface no longer takes `untrusted` approvals, so its Ask
+is its read-only sandbox, which asks before edits and before commands that
+need more. Antigravity CLI starts in Auto where it can, and no `--mode`
+selects its default mode, so Ask sets `agentMode` in the session's
+`--settings`. Your own `--settings` in `agy-args` gets it too when it is a
+JSON object; a settings file can't, so an Ask task with one fails to start.
+Chats use the same modes as [chat permissions](chat.md#permissions).
+
+Approval flags in the agent arguments, such as `--approve-for-me` or
+`--dangerously-skip-permissions`, would clash with the mode's, so they are a
+configuration error that points to `permissions`.
+
 ## Agents as chats
 
 With **Agents run as** set to **Chats** (`--interface chat`, or `interface =
@@ -247,10 +289,9 @@ sent to the chat as messages, and a permission request or question in the
 chat makes the task wait for you, as does a turn that fails or an agent that
 ends. Answer in the chat; **Go to pane** shows it.
 
-Chat agents take `chat-permissions` rather than the agent arguments in
-`[tasks]`: by default `auto`, each agent's own auto mode, as in their
-terminals (see [chat permissions](chat.md#permissions)).
-`[chat]`'s `*-args` apply to them. A step interrupted by a restart continues
+Chat agents take the task's [approval mode](#approval-mode), as chat
+permissions (see [chat permissions](chat.md#permissions)), and `[chat]`'s
+`*-args` rather than the agent arguments in `[tasks]`. A step interrupted by a restart continues
 its chat's session; **Restart step** starts a new chat. **Continue in the TUI**
 is off for a task's agents until the task ends, as btmux prompts them as chats.
 
@@ -364,7 +405,9 @@ btmux task show "$id"
 `btmux task create` prints the task's number. The description comes from
 stdin or a second argument. `--repo` is the current directory by default, and
 `--base`, `--auto-merge`, `--planner-questions`, `--implementer-questions`,
-`--reviewer-questions`, and `--interface` are the form's other fields.
+`--reviewer-questions`, `--interface`, and `--permissions` are the form's
+other fields. `--permissions` also works with `--profile`, overriding the
+profile's mode.
 
 | Flag                                            | Sets                                                                                                           |
 | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
@@ -456,17 +499,19 @@ while in a task's window, use the **Tasks** tab or another window.
 [tasks]
 clone-dir = "~/src"                           # where URLs are cloned
 merge-method = "squash"                       # "squash", "merge", or "rebase"
-claude-args = ["--permission-mode", "auto"]   # each agent's arguments
-codex-args = ["--approve-for-me"]
-agy-args = ["--mode", "auto"]
+permissions = "auto"                          # "ask", "accept-edits", "auto", or "bypass"
+claude-args = []                              # each agent's extra arguments
+codex-args = []
+agy-args = []
 trust-worktrees = true                        # see Trusting a repository
 fix-checks = 3                                # rounds of fixing failed checks; 0 is off
 interface = "tui"                             # "tui" (terminals) or "chat" for new tasks
-chat-permissions = "auto"                     # chats' permissions: "ask", "accept-edits", "auto", or "bypass"
 ```
 
-The values shown are the defaults. The agent arguments come before the model, effort, and
-prompt, so they set how much an agent may do without asking. Claude Code
+The values shown are the defaults. `permissions` is the [approval
+mode](#approval-mode) of tasks that don't choose one. The agent arguments
+come before the approval mode's flags, the model, effort, and prompt, and
+can't set the approval mode themselves. Claude Code
 and Codex start as `btmux claude` and `btmux codex` would start them, so their
 [usage](usage.md) is counted.
 

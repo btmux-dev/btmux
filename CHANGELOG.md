@@ -8,6 +8,28 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Added
+
+- Codex chats get the mode menu (Ask, Accept edits, Auto, Bypass
+  permissions); a change applies from the next message, keeping the sandbox
+  settings from your Codex config, and Resume keeps the chat's mode.
+  ([PR 260](https://github.com/btmux-dev/btmux/pull/260))
+- Tasks have an approval mode (**Approval mode** in the new task form,
+  `--permissions`, `[tasks] permissions`, profiles), for their agents in
+  terminals and chats, shown in the task's details.
+  ([PR 260](https://github.com/btmux-dev/btmux/pull/260))
+
+### Changed
+
+- Chats and tasks default to `auto` permissions. `[tasks] permissions`
+  replaces `chat-permissions`, and the approval flags are gone from the
+  `[tasks] *-args` defaults: btmux adds each CLI's flags for the task's
+  mode, and approval flags in them are a config error.
+  ([PR 260](https://github.com/btmux-dev/btmux/pull/260))
+- The chat message box is roomier, and groups of tool calls start expanded,
+  each call still collapsed.
+  ([PR 260](https://github.com/btmux-dev/btmux/pull/260))
+
 ## [0.0.236] - 2026-12-04
 
 ### Added

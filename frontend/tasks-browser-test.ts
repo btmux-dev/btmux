@@ -261,9 +261,20 @@ try {
   await page.keyboard.press('Escape');
   await tip.waitFor({ state: 'hidden' });
   assert(await form.isVisible(), 'Escape on a pinned tip closed the form');
+  // Agents use their auto modes by default; Bypass warns that they run unsandboxed.
+  const approval = form.getByRole('combobox', { name: 'Approval mode' });
+  await approval.getByText('Auto', { exact: true }).waitFor();
+  const unsandboxed = form.getByText('Agents run without a sandbox');
+  await approval.click();
+  await page.getByRole('option', { name: 'Bypass', exact: true }).click();
+  await unsandboxed.waitFor();
+  await approval.click();
+  await page.getByRole('option', { name: 'Accept edits', exact: true }).click();
+  await unsandboxed.waitFor({ state: 'hidden' });
   await form.getByRole('button', { name: 'Create task' }).click();
   await form.waitFor({ state: 'hidden' });
   await page.locator('[data-task-row="1"]').waitFor();
+  await page.locator('[data-task-detail="1"]').getByText('Accept edits', { exact: true }).waitFor();
 
   // The implementer is done once the first reviewer starts, which then waits.
   await waitForFile(path.join(agents, 'reviewer-pane'));
@@ -606,7 +617,7 @@ try {
   ]);
   assert.equal(readFileSync(path.join(task.worktree, 'hello.txt'), 'utf8'), 'Hello, world.\nReviewed.\nChecked.\n');
 
-  // Each CLI got its default permission flags, the chosen model and effort, and the prompt last.
+  // Each CLI got the flags of the task's approval mode, the chosen model and effort, and the prompt last.
   const calls = readdirSync(agents)
     .filter((file) => file.endsWith('.args'))
     .map((file) => readFileSync(path.join(agents, file), 'utf8').split('\n'));
@@ -616,7 +627,7 @@ try {
   assert.equal(codex.length, 2, 'a reviewer per stage, but for the implementer’s own');
   assert.deepEqual(claude[0].slice(1, 8), [
     '--permission-mode',
-    'auto',
+    'acceptEdits',
     '--model',
     'fake-opus',
     '--effort',
@@ -631,7 +642,8 @@ try {
   assert.equal(codex[0][1], '-c');
   assert.match(codex[0][2], /^otel\.exporter=.*\/telemetry\/v1\/logs/);
   // The second stage copied the first's agent.
-  for (const args of codex) assert.deepEqual(args.slice(3, 7), ['--approve-for-me', '--model', 'fake-gpt-mini', '--']);
+  for (const args of codex)
+    assert.deepEqual(args.slice(3, 10), ['-a', 'on-request', '-s', 'workspace-write', '--model', 'fake-gpt-mini', '--']);
 
   // Cleaning up removes the worktree and its window, keeping the branch.
   await detail.getByRole('button', { name: 'Clean up' }).click();
@@ -808,6 +820,8 @@ try {
   const savedProfile = cli(['profile', 'save', 'Quick', '--repo', repo, '--review=self', '--auto-merge']);
   assert.equal(savedProfile.status, 0, savedProfile.stderr);
   await page.getByRole('button', { name: 'New task' }).first().click();
+  // A task's own mode isn't the next one's: the form starts from [tasks] permissions.
+  await approval.getByText('Auto', { exact: true }).waitFor();
   await form.getByRole('textbox', { name: 'Repository' }).fill('');
   const base = form.getByRole('textbox', { name: 'Base branch' });
   await base.fill('old-branch');
@@ -881,11 +895,15 @@ try {
   await draftForm.getByRole('combobox', { name: 'Profile' }).getByText('Quick').waitFor();
   await draftForm.getByRole('combobox', { name: 'Merging' }).getByText('I merge the pull request').waitFor();
   await draftTitle.fill('Draft hello again');
+  await draftForm.getByRole('combobox', { name: 'Approval mode' }).click();
+  await page.getByRole('option', { name: 'Ask', exact: true }).click();
   await draftForm.getByRole('button', { name: 'Save draft' }).click();
   await draftForm.waitFor({ state: 'hidden' });
   assert.equal(draftOf().title, 'Draft hello again');
   assert.equal(draftOf().phase, 'draft');
   assert.equal(draftOf().request.profile, ' Quick ', 'unchanged settings stay the profile’s');
+  assert.equal(draftOf().request.permissions, 'ask', 'a mode of its own keeps the profile');
+  await page.locator(`[data-task-detail="${draftId}"]`).getByText('Ask', { exact: true }).waitFor();
   // The CLI replaces the request, keeping the repository it named.
   const edited = cli(['edit', draftId, 'Draft edited', 'Edited body.', '--profile', 'Quick']);
   assert.equal(edited.status, 0, edited.stderr);
@@ -965,13 +983,21 @@ try {
   await page.locator(`[data-task-detail="${draftId}"]`).getByRole('button', { name: 'Retry' }).waitFor();
   assert.equal(cli(['cancel', draftId]).status, 0);
 
-  // Agents as chats: the self review is a prompt to the implementer's chat, with the task's permissions.
-  const chatCreated = cli(['create', 'Chat task', '--repo', repo, '--interface', 'chat', '--review', 'self'], 'Hi.');
+  // Agents as chats: the self review is a prompt to the implementer's chat, with the task's approval mode.
+  const chatCreated = cli(
+    ['create', 'Chat task', '--repo', repo, '--interface', 'chat', '--review', 'self', '--permissions', 'accept-edits'],
+    'Hi.',
+  );
   assert.equal(chatCreated.status, 0, chatCreated.stderr);
   const chatTaskId = chatCreated.stdout.trim();
   type ChatStep = { kind: string; pane_id: string | null; chat: { id: string; agent: string } | null };
   const showChatTask = () =>
-    JSON.parse(cli(['show', chatTaskId]).stdout) as { phase: string; interface: string; steps: ChatStep[] };
+    JSON.parse(cli(['show', chatTaskId]).stdout) as {
+      phase: string;
+      interface: string;
+      permissions: string;
+      steps: ChatStep[];
+    };
   const chatDeadline = Date.now() + 60_000;
   while (showChatTask().phase !== 'ready') {
     assert(Date.now() < chatDeadline, `the chat task never got ready: ${JSON.stringify(showChatTask())}`);
@@ -979,6 +1005,7 @@ try {
   }
   const chatTask = showChatTask();
   assert.equal(chatTask.interface, 'chat');
+  assert.equal(chatTask.permissions, 'accept-edits');
   assert.deepEqual(
     chatTask.steps.map((step) => step.kind),
     ['implement', 'self_review'],
@@ -993,7 +1020,7 @@ try {
     .map((line) => JSON.parse(line) as { args?: string[]; prompt?: string });
   const chatStart = chatLog.findLastIndex((entry) => entry.args);
   const chatArgs = chatLog[chatStart].args!;
-  assert.equal(chatArgs[chatArgs.indexOf('--permission-mode') + 1], 'auto', chatArgs.join(' '));
+  assert.equal(chatArgs[chatArgs.indexOf('--permission-mode') + 1], 'acceptEdits', chatArgs.join(' '));
   const chatPrompts = chatLog.slice(chatStart).flatMap((entry) => (entry.prompt ? [entry.prompt] : []));
   assert(chatPrompts[0].includes('You are the implementer'), chatPrompts[0]);
   assert(chatPrompts.some((prompt) => prompt.includes('As its implementer, review the work')), chatPrompts.join('\n'));

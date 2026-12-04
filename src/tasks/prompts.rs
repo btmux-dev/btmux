@@ -575,6 +575,7 @@ mod tests {
             implementer_questions: Questions::Ask,
             reviewer_questions: Questions::Ask,
             interface: Interface::Tui,
+            permissions: Permissions::Auto,
             created_at: 0,
             finished_at: None,
             phase: Phase::Running,

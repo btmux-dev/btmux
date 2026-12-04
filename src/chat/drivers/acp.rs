@@ -35,9 +35,11 @@ impl Flavor {
     /// The session modes for `permissions`, the first the agent offers wins.
     fn modes(self, permissions: Permissions) -> &'static [&'static str] {
         match (self, permissions) {
+            // agy may open in auto, its default since 1.5.7, or a saved mode.
+            (Self::Agy, Permissions::Ask) => &["default"],
             (Self::Agy, Permissions::AcceptEdits) => &["accept-edits"],
             (Self::Agy, Permissions::Auto) => &["auto", "accept-edits"],
-            (Self::Agy, _) => &[],
+            (Self::Agy, Permissions::Bypass) => &[],
         }
     }
 }
@@ -222,6 +224,7 @@ impl Acp {
         if let Some(mode) = wanted
             .iter()
             .find(|mode| self.info.modes.iter().any(|m| m.id == **mode))
+            .filter(|mode| self.info.mode.as_deref() != Some(**mode))
         {
             self.set_mode(session, mode.to_string(), out);
         }
@@ -792,6 +795,7 @@ mod tests {
             "acp-edit.jsonl",
             Options {
                 cwd: "/work".into(),
+                permissions: Permissions::Ask,
                 ..Options::default()
             },
         );
@@ -851,7 +855,13 @@ mod tests {
 
     #[test]
     fn cancel_interrupts_the_turn() {
-        let (_, events, writes) = replay("acp-interrupt.jsonl", Options::default());
+        let (_, events, writes) = replay(
+            "acp-interrupt.jsonl",
+            Options {
+                permissions: Permissions::Ask,
+                ..Options::default()
+            },
+        );
         assert!(writes.iter().any(|w| w["method"] == "session/cancel"));
         assert!(matches!(
             events.last(),
@@ -871,6 +881,11 @@ mod tests {
 
     /// The modes `permissions` sets, given the agent's.
     fn opened_with(permissions: Permissions, modes: &[&str]) -> (Acp, Vec<String>) {
+        opened_in(permissions, "default", modes)
+    }
+
+    /// The modes `permissions` sets, given the agent's and the one it opens in.
+    fn opened_in(permissions: Permissions, current: &str, modes: &[&str]) -> (Acp, Vec<String>) {
         let mut acp = Acp::new(
             Flavor::Agy,
             Options {
@@ -889,7 +904,7 @@ mod tests {
             .map(|id| json!({"id": id, "name": id}))
             .collect();
         acp.receive(
-            json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "s", "modes": {"currentModeId": "default", "availableModes": available}}}),
+            json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "s", "modes": {"currentModeId": current, "availableModes": available}}}),
             &mut out,
         );
         let set = out
@@ -915,8 +930,11 @@ mod tests {
         assert_eq!(acp.info.mode.as_deref(), Some("auto"));
         let (_, set) = opened_with(Permissions::Auto, &["default", "accept-edits"]);
         assert_eq!(set, ["accept-edits"]);
+        // Ask leaves agy's default mode, and leaves auto, which agy may open in.
         let (_, set) = opened_with(Permissions::Ask, &all);
         assert!(set.is_empty());
+        let (_, set) = opened_in(Permissions::Ask, "auto", &all);
+        assert_eq!(set, ["default"]);
         // Overlapping refusals keep the mode the agent is in.
         let (mut acp, _) = opened_with(Permissions::Auto, &all);
         let mut out = Out::default();
