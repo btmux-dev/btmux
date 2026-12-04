@@ -20,7 +20,7 @@ enum Pending {
     /// Permission requests grant what they asked.
     Permissions(Value),
     UserInput,
-    Elicitation,
+    Elicitation(Option<serde_json::Map<String, Value>>),
 }
 
 pub struct Codex {
@@ -296,25 +296,53 @@ impl Codex {
             }
             "mcpServer/elicitation/request" => {
                 let server = params["serverName"].as_str().unwrap_or("An MCP server");
-                self.pending.insert(key.clone(), (id, Pending::Elicitation));
-                out.event(ChatEvent::Permission {
-                    request_id: key,
-                    title: format!("{server} asks to continue"),
-                    detail: params["message"].as_str().map(str::to_owned),
-                    tool_call_id: None,
-                    options: vec![
-                        PermissionOption {
-                            id: "accept".into(),
-                            label: "Accept".into(),
-                            kind: OptionKind::AllowOnce,
-                        },
-                        PermissionOption {
-                            id: "decline".into(),
-                            label: "Decline".into(),
-                            kind: OptionKind::RejectOnce,
-                        },
-                    ],
-                });
+                let message = params["message"].as_str();
+                let fields = params["requestedSchema"]["properties"].as_object().cloned();
+                let event = if let Some(fields) =
+                    fields.as_ref().filter(|fields| !fields.is_empty())
+                {
+                    let questions = fields
+                        .iter()
+                        .enumerate()
+                        .map(|(index, (id, field))| Question {
+                            id: id.clone(),
+                            question: field["title"].as_str().unwrap_or(id).into(),
+                            header: (index == 0).then_some(message).flatten().map(str::to_owned),
+                            options: elicitation_options(field),
+                            multi_select: field["type"] == "array",
+                        })
+                        .collect();
+                    ChatEvent::Question {
+                        request_id: key.clone(),
+                        questions,
+                    }
+                } else {
+                    let detail = [message, params["url"].as_str()]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    ChatEvent::Permission {
+                        request_id: key.clone(),
+                        title: format!("{server} asks to continue"),
+                        detail: Some(detail),
+                        tool_call_id: None,
+                        options: vec![
+                            PermissionOption {
+                                id: "accept".into(),
+                                label: "Accept".into(),
+                                kind: OptionKind::AllowOnce,
+                            },
+                            PermissionOption {
+                                id: "decline".into(),
+                                label: "Decline".into(),
+                                kind: OptionKind::RejectOnce,
+                            },
+                        ],
+                    }
+                };
+                self.pending.insert(key, (id, Pending::Elicitation(fields)));
+                out.event(event);
             }
             _ => out.write(json!({
                 "id": id,
@@ -631,14 +659,23 @@ impl Codex {
                     .collect();
                 (json!({ "answers": answers }), "answered".into())
             }
-            Pending::Elicitation => {
-                let action = if option == Some("accept") {
-                    "accept"
-                } else {
-                    "decline"
+            Pending::Elicitation(fields) => {
+                let accept = option == Some("accept") || !answer.answers.is_empty();
+                let action = if accept { "accept" } else { "decline" };
+                let content = match (accept, fields) {
+                    (true, Some(fields)) => Value::Object(
+                        answer
+                            .answers
+                            .iter()
+                            .filter_map(|(id, text)| {
+                                Some((id.clone(), elicitation_value(fields.get(id)?, text)))
+                            })
+                            .collect(),
+                    ),
+                    _ => Value::Null,
                 };
                 (
-                    json!({ "action": action, "content": if action == "accept" { json!({}) } else { Value::Null } }),
+                    json!({ "action": action, "content": content }),
                     action.into(),
                 )
             }
@@ -649,6 +686,61 @@ impl Codex {
             outcome: Some(outcome),
         });
         Ok(())
+    }
+}
+
+fn elicitation_options(field: &Value) -> Vec<QuestionOption> {
+    let field = if field["type"] == "array" {
+        &field["items"]
+    } else {
+        field
+    };
+    let options = |value: &Value, key| {
+        value
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(move |option| {
+                let label = if key {
+                    option["const"].as_str()?
+                } else {
+                    option.as_str()?
+                };
+                Some(QuestionOption {
+                    label: label.into(),
+                    description: option
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                })
+            })
+            .collect::<Vec<_>>()
+    };
+    if field["type"] == "boolean" {
+        return ["true", "false"]
+            .into_iter()
+            .map(|label| QuestionOption {
+                label: label.into(),
+                description: None,
+            })
+            .collect();
+    }
+    let mut choices = options(&field["enum"], false);
+    choices.extend(options(&field["oneOf"], true));
+    choices.extend(options(&field["anyOf"], true));
+    choices
+}
+
+fn elicitation_value(field: &Value, text: &str) -> Value {
+    match field["type"].as_str() {
+        Some("boolean") => text
+            .parse::<bool>()
+            .map_or_else(|_| json!(text), Value::Bool),
+        Some("integer" | "number") => text
+            .parse::<serde_json::Number>()
+            .map_or_else(|_| json!(text), Value::Number),
+        Some("array") => json!(text.split(',').map(str::trim).collect::<Vec<_>>()),
+        _ => json!(text),
     }
 }
 
@@ -788,6 +880,47 @@ impl Driver for Codex {
 mod tests {
     use super::*;
     use crate::chat::drivers::fixtures;
+
+    #[test]
+    fn elicitation_answers_have_the_requested_json_types() {
+        let mut codex = Codex::new(Options::default());
+        let mut out = Out::default();
+        codex.on_request(
+            json!(7),
+            "mcpServer/elicitation/request",
+            &json!({
+                "serverName": "Example", "message": "Choose values", "mode": "form",
+                "requestedSchema": { "type": "object", "properties": {
+                    "retries": { "type": "integer" },
+                    "enabled": { "type": "boolean" },
+                    "labels": { "type": "array", "items": { "enum": ["first", "second"] } },
+                } },
+            }),
+            &mut out,
+        );
+        let ChatEvent::Question { questions, .. } = &out.events[0] else {
+            panic!("expected a form")
+        };
+        assert!(questions
+            .iter()
+            .any(|q| q.id == "labels" && q.multi_select && q.options.len() == 2));
+        let answer = Answer {
+            answers: [
+                ("retries".into(), "2".into()),
+                ("enabled".into(), "true".into()),
+                ("labels".into(), "first, second".into()),
+            ]
+            .into(),
+            ..Answer::default()
+        };
+        codex.answer("7", answer, &mut out).unwrap();
+        assert_eq!(
+            out.writes[0]["result"],
+            json!({ "action": "accept", "content": {
+            "retries": 2, "enabled": true, "labels": ["first", "second"],
+        } })
+        );
+    }
 
     #[test]
     fn images_use_private_local_files() {
