@@ -175,7 +175,19 @@ fn in_sandbox(
 
 /// Runs the first of `$0` and the programs before `--` that the shell finds,
 /// with the arguments after it.
-const FIRST_FOUND: &str = r#"c=; for p in "$0" "$@"; do [ "$p" = -- ] && break; [ -z "$c" ] && command -v "$p" >/dev/null && c=$p; done; while [ "$1" != -- ]; do shift; done; shift; exec "${c:-$0}" "$@""#;
+const FIRST_FOUND: &str = r#"
+program=$0
+for candidate in "$0" "$@"; do
+    [ "$candidate" = -- ] && break
+    if path=$(type -P -- "$candidate"); then
+        program=$path
+        break
+    fi
+done
+while [ "$1" != -- ]; do shift; done
+shift
+exec "$program" "$@"
+"#;
 
 fn sandbox_args(
     instance: &str,
@@ -258,10 +270,19 @@ async fn run(
     // Its own group, so stopping it reaches helpers it starts (tsserver).
     #[cfg(unix)]
     command.process_group(0);
+    let program = if sandboxed {
+        config.command.clone()
+    } else {
+        command
+            .as_std()
+            .get_program()
+            .to_string_lossy()
+            .into_owned()
+    };
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(e) => {
-            let message = format!("Cannot start {}: {e}", config.command);
+            let message = format!("Cannot start {program}: {e}");
             tracing::info!(target: LOG_TARGET, "{name}: {message}");
             return failed(message);
         }
@@ -275,7 +296,7 @@ async fn run(
     tracing::info!(
         target: LOG_TARGET,
         "{label}: started {} in {}",
-        std::iter::once(&config.command)
+        std::iter::once(&program)
             .chain(&config.args)
             .map(String::as_str)
             .collect::<Vec<_>>()
@@ -391,18 +412,28 @@ mod tests {
     #[cfg(unix)]
     fn sandboxed_servers_fall_back_to_the_first_program_found() {
         let config = LanguageServerConfig {
-            command: "btmux-no-such-server".into(),
-            fallbacks: vec!["btmux-no-such-either".into(), "printf".into()],
+            command: "btmux_roslyn_test_function".into(),
+            fallbacks: vec![
+                "btmux-no-such-server".into(),
+                "printf".into(),
+                "false".into(),
+            ],
             args: vec!["%s|".into(), "--".into(), "a b".into()],
             ..Default::default()
         };
         let args = sandbox_args("btmux-sandbox", std::path::Path::new("/w"), &config);
         let bash = args.iter().position(|a| a == "bash").unwrap();
         let output = std::process::Command::new("bash")
-            .args(["-c"])
-            .args(&args[bash + 2..])
+            .env_remove("BASH_ENV")
+            .arg("-c")
+            .arg(format!(
+                "btmux_roslyn_test_function() {{ :; }}\n{}",
+                args[bash + 2].to_str().unwrap()
+            ))
+            .args(&args[bash + 3..])
             .output()
             .unwrap();
+        assert!(output.status.success());
         assert_eq!(String::from_utf8_lossy(&output.stdout), "--|a b|");
         // None found: the command's own "not found".
         let config = LanguageServerConfig {
@@ -411,6 +442,7 @@ mod tests {
         };
         let args = sandbox_args("btmux-sandbox", std::path::Path::new("/w"), &config);
         let status = std::process::Command::new("bash")
+            .env_remove("BASH_ENV")
             .args(["-c"])
             .args(&args[bash + 2..])
             .stderr(Stdio::null())
