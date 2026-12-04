@@ -8,6 +8,11 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Added
+
+- Chats render `$…$` and `$$…$$` math with KaTeX, toggled per pane with
+  `<prefix> + m` or the `∑` button in the chat's header.
+
 ## [0.0.235] - 2026-12-04
 
 ### Added

@@ -1641,7 +1641,9 @@ fn default_commands() -> Vec<Command> {
         Command {
             id: "toggle-latex".to_string(),
             label: "latex: toggle overlay".to_string(),
-            description: "Render LaTeX detected in the active pane in a side panel.".to_string(),
+            description:
+                "Render LaTeX in the active pane: a side panel for terminals, inline in chats."
+                    .to_string(),
             confirm: None,
         },
         Command {

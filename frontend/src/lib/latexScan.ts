@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PaneTerminal } from './paneTerminal';
 import { detectLatex, type LatexKind, type ScanLine } from './latexDetect';
+import { loadRenderTex } from './katexLoad';
 
 export interface PaneLatexMatch {
   kind: LatexKind;
@@ -17,10 +18,6 @@ const MAX_WAIT_MS = 1000;
 // Rows scanned beyond the viewport so a formula cut by its edge still matches.
 const MARGIN_ROWS = 30;
 const HTML_CACHE_MAX = 500;
-
-type Render = (tex: string, display: boolean) => string | null;
-let renderPromise: Promise<Render> | null = null;
-const loadRender = () => (renderPromise ??= import('./katexRender').then((m) => m.renderTex));
 
 const htmlCache = new Map<string, string | null>();
 
@@ -72,7 +69,7 @@ export function useLatexScan(term: PaneTerminal | null, enabled: boolean) {
       lastText = text;
       // Cheap pass first: KaTeX is only fetched once something looks like TeX.
       if (detectLatex(rows).length === 0) return publish([]);
-      const render = await loadRender();
+      const render = await loadRenderTex();
       if (disposed || text !== lastText) return;
       if (htmlCache.size > HTML_CACHE_MAX) htmlCache.clear();
       const html = (tex: string, display: boolean) => {

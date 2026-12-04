@@ -34,9 +34,11 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { Thumbnail } from '@astryxdesign/core/Thumbnail';
 import { Token } from '@astryxdesign/core/Token';
-import { CheckCircle2, Circle, CircleDot, Ellipsis, ImageIcon, SquareTerminal } from 'lucide-react';
+import { ToggleButton } from '@astryxdesign/core/ToggleButton';
+import { CheckCircle2, Circle, CircleDot, Ellipsis, ImageIcon, Sigma, SquareTerminal } from 'lucide-react';
 import type { AgentCli, AgentModels, ChatImage, PaneChat } from '../generated/protocol';
 import { chatConnection, type ChatConnectionState } from '../lib/chat/connection';
+import { loadedRenderTex, loadRenderTex, type RenderTex } from '../lib/katexLoad';
 import { editDiff, editStats, MAX_ROWS, toolTarget, type ChatView, type Row } from '../lib/chat/model';
 import { searchPaths } from '../lib/nativeEditor/quickOpen';
 import { usePaneMotion } from '../lib/paneMotion';
@@ -130,6 +132,7 @@ export function ChatSurface({
   const inputRef = useRef<ChatComposerInputHandle>(null);
   const mobileInput = useRef<HTMLTextAreaElement>(null);
   const phone = useMediaQuery(PHONE_QUERY);
+  const math = useStore((s) => s.chatMath.has(paneId));
 
   useEffect(() => {
     if (!visible || !focused || modalOpen) return;
@@ -208,6 +211,15 @@ export function ChatSurface({
               {view.totals.cost > 0 && ` · $${view.totals.cost.toFixed(2)}`}
             </Text>
           )}
+          <ToggleButton
+            label="Render LaTeX"
+            tooltip="Render LaTeX"
+            size="sm"
+            icon={<Sigma />}
+            isIconOnly
+            isPressed={math}
+            onPressedChange={() => useStore.getState().toggleLatex(paneId)}
+          />
           <IconButton
             label="Show the terminal"
             tooltip="Show the terminal"
@@ -268,6 +280,7 @@ export function ChatSurface({
         view={view}
         loaded={loaded}
         canSend={canSend}
+        math={math}
         openPath={openPath}
         composer={
           <Composer
@@ -375,6 +388,7 @@ function Transcript({
   view,
   loaded,
   canSend,
+  math,
   openPath,
   composer,
 }: {
@@ -382,6 +396,7 @@ function Transcript({
   view: ChatView | null;
   loaded: boolean;
   canSend: boolean;
+  math: boolean;
   openPath: (path: string, line: number | null) => void;
   composer: ReactNode;
 }) {
@@ -417,6 +432,7 @@ function Transcript({
               row={block.rows[0]}
               rev={block.rows[0].rev}
               live={canSend}
+              math={math}
               canExplainDenial={view?.agent === 'claude'}
               answer={answer}
             />
@@ -432,12 +448,14 @@ type AnswerFields = { option_id: string | null; text: string | null; answers: Re
 const RowView = memo(function RowView({
   row,
   live,
+  math,
   canExplainDenial,
   answer,
 }: {
   row: Row;
   rev: number;
   live: boolean;
+  math: boolean;
   canExplainDenial: boolean;
   answer: (requestId: string, answer: AnswerFields) => void;
 }) {
@@ -464,7 +482,7 @@ const RowView = memo(function RowView({
       return (
         <ChatMessage sender="assistant" data-chat-row="assistant">
           <ChatMessageBubble variant="ghost">
-            <ChatMarkdown text={row.text} streaming={row.streaming} />
+            <ChatMarkdown text={row.text} streaming={row.streaming} math={math} />
           </ChatMessageBubble>
         </ChatMessage>
       );
@@ -528,15 +546,40 @@ const MARKDOWN_COMPONENTS: MarkdownComponents = {
   ),
 };
 
+/** KaTeX once loaded; the source until then, or if KaTeX rejects it. */
+function ChatMath({ value, display }: { value: string; display: 'inline' | 'block' }) {
+  const block = display === 'block';
+  const [render, setRender] = useState<RenderTex | null>(loadedRenderTex);
+  useEffect(() => {
+    if (render) return;
+    let live = true;
+    void loadRenderTex().then((r) => live && setRender(() => r));
+    return () => {
+      live = false;
+    };
+  }, [render]);
+  const html = useMemo(() => render?.(value, block) ?? null, [render, value, block]);
+  if (html === null)
+    return block ? <div className="whitespace-pre-wrap">{`$$\n${value}\n$$`}</div> : <span>{`$${value}$`}</span>;
+  // KaTeX output, rendered with trust: false.
+  return block ? (
+    <div className="overflow-x-auto overflow-y-hidden" dangerouslySetInnerHTML={{ __html: html }} />
+  ) : (
+    <span dangerouslySetInnerHTML={{ __html: html }} />
+  );
+}
+
+const MATH_COMPONENTS: MarkdownComponents = { ...MARKDOWN_COMPONENTS, math: ChatMath };
+
 /** Markdown without raw HTML or remote images; links open in a new tab. */
-function ChatMarkdown({ text, streaming }: { text: string; streaming: boolean }) {
+function ChatMarkdown({ text, streaming, math }: { text: string; streaming: boolean; math: boolean }) {
   return (
     <Markdown
       density="compact"
       contentWidth="100%"
       isStreaming={streaming}
       autolink="gfm"
-      components={MARKDOWN_COMPONENTS}
+      components={math ? MATH_COMPONENTS : MARKDOWN_COMPONENTS}
     >
       {text}
     </Markdown>

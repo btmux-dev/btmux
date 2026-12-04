@@ -173,6 +173,16 @@ try {
   assert.equal(markdown.xss, null);
   assert(markdown.link?.includes('noopener'), JSON.stringify(markdown));
   await waitState(page, claude, 'done');
+  // Math renders only once toggled, from the header or the toggle-latex key.
+  const katex = () => surface(page, claude).evaluate((root) => root.querySelectorAll('.katex').length);
+  assert.equal(await katex(), 0);
+  await shows(page, claude, 'Euler: $e^{i\\pi} + 1 = 0$');
+  const mathToggle = surface(page, claude).getByRole('button', { name: 'Render LaTeX' });
+  await mathToggle.click();
+  await until('math rendered', async () => (await katex()) === 2);
+  assert.equal(await surface(page, claude).locator('.katex-display').count(), 1);
+  await mathToggle.click();
+  await until('math source shown', async () => (await katex()) === 0);
 
   // An edit's path opens in the native editor.
   await say(page, claude, 'edit it');
