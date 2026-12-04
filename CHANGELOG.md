@@ -8,6 +8,11 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Added
+
+- The native editor supports C# with Roslyn (`roslyn-ls`) when it is on
+  `PATH`.
+
 ### Changed
 
 - Task steps show their report's first line until expanded and display how

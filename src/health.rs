@@ -15,7 +15,7 @@ use futures_util::future::join_all;
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use serde::Serialize;
 
-use crate::config::{Editor, VscodeServer};
+use crate::config::{Editor, LanguageServerConfig, VscodeServer};
 use crate::forge::Forge;
 use crate::system_info::{shell_version, version};
 use crate::AppState;
@@ -607,25 +607,18 @@ async fn agent_check(
 /// One of the native editor's language servers, found as it finds them.
 async fn language_server(
     name: String,
-    command: String,
+    server: LanguageServerConfig,
     purpose: String,
     shell: String,
 ) -> HealthCheck {
-    let program = OsString::from(command);
-    let [shell_path] = crate::agent_limits::programs_paths(
-        &shell,
-        [program.clone()],
-        crate::agent_limits::AskShell::Retry,
-    )
-    .await;
-    let path = shell_path
-        .or_else(|| std::env::var_os("PATH"))
-        .and_then(|search| crate::agent_limits::find_in(&program, &search));
+    let path = crate::native_editor::lsp::process::locate(&server, &shell)
+        .await
+        .map(|(path, _)| path);
     present(&name, &purpose, path, None)
 }
 
-/// The language servers some language uses: name, command, and purpose.
-fn language_servers() -> Vec<(String, String, String)> {
+/// The language servers some language uses: name, config, and purpose.
+fn language_servers() -> Vec<(String, LanguageServerConfig, String)> {
     let config = crate::native_editor::lsp::config::current();
     config
         .servers
@@ -640,7 +633,7 @@ fn language_servers() -> Vec<(String, String, String)> {
             (!languages.is_empty() && !server.command.is_empty()).then(|| {
                 (
                     name.clone(),
-                    server.command.clone(),
+                    server.clone(),
                     format!("The native editor's {}.", languages.join(", ")),
                 )
             })
@@ -748,10 +741,10 @@ async fn plan(state: &AppState) -> Plan {
     // Not run: some start serving instead of printing a version.
     let servers = language_servers()
         .into_iter()
-        .map(|(name, command, purpose)| {
+        .map(|(name, server, purpose)| {
             let shell = shell.clone();
             planned(name, move |name| {
-                language_server(name, command, purpose, shell)
+                language_server(name, server, purpose, shell)
             })
         })
         .collect();

@@ -18,6 +18,12 @@ type Builtin = (
 
 const JS_ROOTS: &[&str] = &["package.json", "tsconfig.json", "jsconfig.json"];
 const C_ROOTS: &[&str] = &["compile_commands.json", ".clangd", "CMakeLists.txt"];
+// Literal names only, so no `*.sln`; Roslyn finds projects below the root.
+const CSHARP_ROOTS: &[&str] = &[
+    "global.json",
+    "Directory.Build.props",
+    "Directory.Packages.props",
+];
 
 const LANGUAGES: &[Builtin] = &[
     ("rust", "rust", &["rs"], &["Cargo.toml"], &["rust-analyzer"]),
@@ -72,6 +78,13 @@ const LANGUAGES: &[Builtin] = &[
         &["cc", "cpp", "cxx", "c++", "hh", "hpp", "hxx", "h++"],
         C_ROOTS,
         &["clangd"],
+    ),
+    (
+        "csharp",
+        "csharp",
+        &["cs", "csx"],
+        CSHARP_ROOTS,
+        &["roslyn"],
     ),
     (
         "lua",
@@ -161,6 +174,12 @@ const SERVERS: &[(&str, &str, &[&str])] = &[
     ("ruff", "ruff", &["server"]),
     ("gopls", "gopls", &[]),
     ("clangd", "clangd", &[]),
+    // btmux sends no `solution/open`, so it loads the projects itself.
+    (
+        "roslyn",
+        "Microsoft.CodeAnalysis.LanguageServer",
+        &["--stdio", "--autoLoadProjects", "--telemetryLevel=off"],
+    ),
     ("lua-language-server", "lua-language-server", &[]),
     ("nil", "nil", &[]),
     ("bash-language-server", "bash-language-server", &["start"]),
@@ -199,6 +218,15 @@ const SERVER_OPTIONS: &[(&str, &str, &str)] = &[
     ("harper-ls", "harper-ls = {}", ""),
 ];
 
+/// Built-in servers' other programs, tried in order when the command isn't
+/// found: Roslyn's `dotnet tool` has only its thin client, which takes the
+/// same arguments.
+const FALLBACKS: &[(&str, &[&str])] = &[("roslyn", &["roslyn-language-server"])];
+
+/// Built-in servers' `timeout`: Roslyn's first restore and design-time build
+/// can take minutes.
+const TIMEOUTS: &[(&str, u64)] = &[("roslyn", 120)];
+
 fn toml_table(source: &str) -> Option<toml::Value> {
     (!source.is_empty()).then(|| toml::from_str(source).expect("built-in server options"))
 }
@@ -228,6 +256,12 @@ impl LspConfig {
                         args: args.iter().map(|a| a.to_string()).collect(),
                         config: options(name).and_then(|(_, c, _)| toml_table(c)),
                         initialization_options: options(name).and_then(|(_, _, i)| toml_table(i)),
+                        fallbacks: FALLBACKS
+                            .iter()
+                            .filter(|(n, _)| n == name)
+                            .flat_map(|(_, programs)| programs.iter().map(|p| p.to_string()))
+                            .collect(),
+                        timeout: TIMEOUTS.iter().find(|(n, _)| n == name).map(|(_, t)| *t),
                         ..Default::default()
                     },
                 )
@@ -452,6 +486,35 @@ mod tests {
         );
         assert!(rumdl.config.is_none());
         assert!(builtin.servers["harper-ls"].config.as_ref().unwrap()["harper-ls"].is_table());
+    }
+
+    #[test]
+    fn csharp_runs_roslyn() {
+        let builtin = LspConfig::resolve(&FileConfig::default(), "/bin/sh");
+        for name in ["Program.cs", "build.csx"] {
+            let csharp = builtin.language(&Path::new("/x").join(name)).unwrap();
+            assert_eq!(csharp.language_id.as_deref(), Some("csharp"));
+            assert_eq!(csharp.language_servers, ["roslyn"]);
+        }
+        let roslyn = &builtin.servers["roslyn"];
+        assert_eq!(roslyn.command, "Microsoft.CodeAnalysis.LanguageServer");
+        assert!(roslyn.args.iter().any(|a| a == "--autoLoadProjects"));
+        assert_eq!(roslyn.fallbacks, ["roslyn-language-server"]);
+        assert_eq!(roslyn.timeout, Some(120));
+        assert!(builtin.servers["rust-analyzer"].fallbacks.is_empty());
+        assert_eq!(builtin.servers["rust-analyzer"].timeout, None);
+        // A table of the same name replaces it, fallbacks and all.
+        let file: FileConfig = toml::from_str(
+            r#"
+            [language-server.roslyn]
+            command = "roslyn-language-server"
+            args = ["--stdio"]
+            "#,
+        )
+        .unwrap();
+        let roslyn = &LspConfig::resolve(&file, "/bin/sh").servers["roslyn"];
+        assert!(roslyn.fallbacks.is_empty());
+        assert_eq!(roslyn.timeout, None);
     }
 
     #[test]

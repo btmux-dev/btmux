@@ -5,6 +5,7 @@ import { tags } from '@lezer/highlight';
 /** Extensions and whole file names language-data's languages lack. */
 const EXTRA: Record<string, { extensions?: string[]; filenames?: string[] }> = {
   Python: { extensions: ['pyi'] },
+  'C#': { extensions: ['csx'] },
   Shell: { extensions: ['zsh'], filenames: ['.bashrc', '.bash_profile', '.zshrc', '.zshenv', '.zprofile'] },
   TOML: { filenames: ['Cargo.lock'] },
   JSON: { filenames: ['flake.lock'] },

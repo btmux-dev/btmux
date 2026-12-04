@@ -202,12 +202,20 @@ A server that isn't responding goes back to green once it sends anything.
 
 btmux searches its own `PATH` and then your shell's `PATH`. Preconfigured
 servers include rust-analyzer, typescript-language-server, ty and ruff
-(Python), gopls, clangd, lua-language-server, nil (Nix), bash-language-server,
-taplo (TOML), just-lsp (justfiles), yaml-language-server, and
-vscode-langservers-extracted (JSON, CSS, HTML), and rumdl and harper-ls
-(Markdown: rumdl lints, formats, and follows links; harper-ls checks spelling
-and grammar). The About dialog's Health tab
+(Python), gopls, clangd, Roslyn (C#), lua-language-server, nil (Nix),
+bash-language-server, taplo (TOML), just-lsp (justfiles),
+yaml-language-server, and vscode-langservers-extracted (JSON, CSS, HTML), and
+rumdl and harper-ls (Markdown: rumdl lints, formats, and follows links;
+harper-ls checks spelling and grammar). The About dialog's Health tab
 lists each configured server and whether btmux found it.
+
+Roslyn is `Microsoft.CodeAnalysis.LanguageServer`, as in nixpkgs' `roslyn-ls`,
+else `roslyn-language-server`, as `dotnet tool install --global
+roslyn-language-server --prerelease` installs it. It loads the projects under
+the folder holding the outermost `global.json`, `Directory.Build.props`, or
+`Directory.Packages.props`, else the Git worktree, and runs with telemetry
+off. Its first restore and build can take minutes, so it may stay silent for
+120 seconds before counting as failed.
 
 A file can have several servers, as Python has ty for types, completions,
 and navigation and ruff for linting and formatting. Each gives its own
