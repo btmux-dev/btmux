@@ -10,9 +10,9 @@ actions, saved state, and API types can change in any release.
 
 ### Changed
 
-- Phones and narrow windows take over the size of the pane they show, when it
-  appears or the page gets focus again, rather than offering
-  **Fit to this screen**.
+- Phones and narrow windows automatically fit the pane they show when it
+  appears or the page becomes visible and focused again.
+  ([PR 249](https://github.com/btmux-dev/btmux/pull/249))
 - Task steps show their report's first line until expanded and display how
   long each step took.
   ([#247](https://github.com/btmux-dev/btmux/pull/247))

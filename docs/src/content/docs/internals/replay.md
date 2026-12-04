@@ -31,13 +31,14 @@ have been folded into a checkpoint.
 - The first client to attach sets the pane's size. Others show that size
   instead of fitting their own window.
 - Another client takes over the size by typing, pasting, or clicking in the
-  pane. When the owner disconnects, the longest-attached client takes over.
-- A client whose window is too small for that size shows the pane clipped,
-  with a **Fit to this screen** button that takes over the size.
-- Phones and narrow windows, which show one pane at a time, take over the
-  size of the pane they show instead, if they have focus: when it appears,
-  after switching panes, and when the page gets focus again. They don't take
-  it back from a client that takes it while they sit idle.
+  pane. When the owner disconnects, the previous owner takes the size back
+  if it is still attached.
+- In split layouts, a clipped pane shows a **Fit to this screen** button that
+  takes over the size.
+- Phones and narrow windows take over the size of the pane they show after
+  replay, after switching panes, and when the page becomes visible and focused
+  again. Automatic claims require both page visibility and focus. A client
+  that claims the size from an idle phone keeps it until the next claim.
 - Thumbnails in the window grid and agent view follow the pane's size and
   send no input.
 - The focused client's Tasks preview takes over the size while shown. When
