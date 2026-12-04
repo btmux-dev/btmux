@@ -181,6 +181,7 @@ async fn main() {
             std::process::exit(chat::cli::run(args.profile.as_deref(), chat.clone()).await)
         }
         Some(config::SubCommand::AgentHost(host)) => {
+            pty::discard_typeahead();
             std::process::exit(chat::host::run(args.profile.as_deref(), host.clone()).await)
         }
         Some(config::SubCommand::Pick(args)) => std::process::exit(widget::pick(args).await),

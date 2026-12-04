@@ -418,6 +418,14 @@ links open with `noopener`, and remote images aren't loaded. The fake agents
   PTY writes use a dedicated blocking thread and a bounded queue. Pane disposal
   signals the foreground group and kills the shell; a waiter reaps the child.
 - **DA1/DA2 query interception** (`VtQueryInterceptor` in `pty/vt_query.rs`): the reader thread intercepts `ESC[c` / `ESC[>c`, injects canned responses back into the PTY input, **and strips the query bytes from the output stream**. The emulator _also_ answers DA (and DSR), but btmux is one PTY fanned out to many emulators — letting the emulator answer would hang detached panes (no emulator attached), duplicate the reply once per attached tab (the extra leaks to the shell and gets echoed, e.g. `^[[?62;22c`), and re-answer stale queries on scrollback replay. Stripping makes the backend the single responder, so its canned replies are what programs see, whatever the emulator would answer. Don't remove this without a replacement.
+  Emulators answer cursor position queries (DSR 6 and DECXCPR). The writer
+  drops a cursor reply without a pending query, or when the foreground group
+  changed or is in line mode (a shell that ran a typed-ahead command); backend
+  replies, written at once, check only the group, as a querier may leave line
+  mode just after asking. Fish can stop reading replies in raw mode before
+  running a typed-ahead command. macOS echoes those queued replies once line
+  mode returns, so `agent-host` and `task run-agent` discard input queued
+  before they start.
   Sequences over 1 MiB (`MAX_SEQUENCE_BYTES`, as in tmux) are dropped rather than
   streamed, in every parser state, since `vte`'s OSC buffer in the replay
   checkpoint is unbounded. A handoff carries a full buffer that refeeds into the

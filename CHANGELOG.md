@@ -19,6 +19,12 @@ actions, saved state, and API types can change in any release.
 - Tasks can run their agents as chats (**Agents run as**, `--interface chat`,
   `[tasks] interface`), with their own `chat-permissions`.
 
+### Fixed
+
+- Starting a chat or a task's agent in fish no longer shows cursor position
+  replies like `^[[7;1R` in the pane or passes them to the agent.
+  ([PR 255](https://github.com/btmux-dev/btmux/pull/255))
+
 ## [0.0.234] - 2026-12-04
 
 ### Added

@@ -32,6 +32,11 @@ pub fn foreground(probe: &Probe) -> Option<Pid> {
     }
 }
 
+/// ConPTY keeps no line discipline btmux can ask about.
+pub(super) fn reads_lines(_probe: &Probe) -> bool {
+    false
+}
+
 /// The foreground program attached to the terminal; `None` while the shell
 /// itself is in the foreground.
 pub fn attached(probe: &Probe) -> Option<Pid> {
@@ -254,6 +259,13 @@ impl PtyHandle {
                 let result = match input {
                     PtyInput::Raw(data) => {
                         writer.write_all(&Self::filter_stale_cpr(&data, &pending_cpr_pgrps, &probe))
+                    }
+                    PtyInput::TerminalReply { data, pgrp } => {
+                        if Self::accepts_terminal_reply(&probe, pgrp) {
+                            writer.write_all(&data)
+                        } else {
+                            Ok(())
+                        }
                     }
                     PtyInput::ShellCommand {
                         data,
