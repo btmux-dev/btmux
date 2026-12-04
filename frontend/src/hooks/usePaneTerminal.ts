@@ -7,6 +7,7 @@ import { paneMessageHandler } from '../lib/paneSocket';
 import { terminalInput, type InputSocket } from '../lib/terminalInput';
 import type { ConnectionState } from '../lib/connectionState';
 import { onWake, PING, watchSocket } from '../lib/liveness';
+import { windowAttended } from '../lib/windowAttention';
 
 interface Options {
   /** The element wterm renders into. */
@@ -50,8 +51,7 @@ export function usePaneTerminal({
   const claimRef = useRef<(() => void) | null>(null);
   const autoClaimRef = useRef(autoClaim);
   autoClaimRef.current = autoClaim;
-  // Claims if `autoClaim` and the page is attended.
-  const shownRef = useRef<(() => void) | null>(null);
+  const claimShownRef = useRef<(() => void) | null>(null);
   // A follower whose server grid doesn't fit its container, so it's clipped.
   const [clipped, setClipped] = useState(false);
   // Live terminal dimensions, shown as "cols×rows" in the title bar. Updated from
@@ -114,7 +114,6 @@ export function usePaneTerminal({
       // a local resize reflows and clears the prompt, and the shell never
       // redraws because the PTY size did not change.
       let owner = true;
-      let claimed = false;
       let serverSize: { cols: number; rows: number } | null = null;
       let reported = '';
       const report = (cols: number, rows: number) => {
@@ -141,21 +140,15 @@ export function usePaneTerminal({
       };
       fitRef.current = fit;
       const claim = () => {
-        if (owner || claimed || ws?.readyState !== WebSocket.OPEN) return;
-        claimed = true;
+        if (owner || ws?.readyState !== WebSocket.OPEN) return;
+        // A competing claim can supersede ours before the server reports it.
         fit();
         ws.send(JSON.stringify({ type: 'claim' }));
       };
       claimRef.current = claim;
-      // Once per shown event, never on ownership changes: a viewer in use
-      // claiming back keeps the size until this page is shown again or used.
       const claimShown = () => {
-        if (!autoClaimRef.current || !ready || document.visibilityState !== 'visible' || !document.hasFocus()) return;
-        claim();
+        if (autoClaimRef.current && windowAttended()) claim();
       };
-      shownRef.current = claimShown;
-      window.addEventListener('focus', claimShown);
-      document.addEventListener('visibilitychange', claimShown);
       // pointerdown also covers touch, where a swipe sends no mousedown.
       container.addEventListener('keydown', claim, true);
       container.addEventListener('paste', claim, true);
@@ -179,7 +172,6 @@ export function usePaneTerminal({
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const size = term.proposeDimensions() ?? { cols: term.cols, rows: term.rows };
         reported = `${size.cols}x${size.rows}`;
-        claimed = false;
         const socket = new WebSocket(
           `${protocol}//${window.location.host}/ws/pane/${paneId}?cols=${size.cols}&rows=${size.rows}`,
         );
@@ -217,6 +209,7 @@ export function usePaneTerminal({
                     term.scrollToBottom();
                     setInitialReplayRendered(true);
                     setConnection('connected');
+                    claimShownRef.current = claimShown;
                     claimShown();
                   }),
                 );
@@ -231,7 +224,6 @@ export function usePaneTerminal({
               }
               if (msg.type === 'owner') {
                 owner = msg.owner;
-                claimed = false;
                 if (owner) fit();
                 else adoptServerSize();
               }
@@ -246,6 +238,7 @@ export function usePaneTerminal({
           if (disposed || ws !== socket) return;
           ws = null;
           ready = false;
+          claimShownRef.current = null;
           detachInput();
           setConnection('reconnecting');
           reconnectTimer = window.setTimeout(connect, Math.min(1000 * 2 ** attempts++, 10000));
@@ -324,8 +317,6 @@ export function usePaneTerminal({
         container.removeEventListener('paste', claim, true);
         container.removeEventListener('paste', onPaste, true);
         container.removeEventListener('pointerdown', claim, true);
-        window.removeEventListener('focus', claimShown);
-        document.removeEventListener('visibilitychange', claimShown);
         cancelAnimationFrame(connectRaf);
         cancelAnimationFrame(revealRaf);
         observer.disconnect();
@@ -338,7 +329,7 @@ export function usePaneTerminal({
         setTerm(null);
         fitRef.current = null;
         claimRef.current = null;
-        shownRef.current = null;
+        claimShownRef.current = null;
         setClipped(false);
       };
     };
@@ -354,7 +345,24 @@ export function usePaneTerminal({
   }, [paneId, termOptions, registry]);
 
   useEffect(() => {
-    if (autoClaim) shownRef.current?.();
+    if (!autoClaim) return;
+    // Focus and visibility can change together on tab activation. Claim once
+    // when the pane is shown or attention returns, regardless of ownership changes.
+    let attended = false;
+    const onAttentionChange = () => {
+      const wasAttended = attended;
+      attended = windowAttended();
+      if (attended && !wasAttended) claimShownRef.current?.();
+    };
+    onAttentionChange();
+    window.addEventListener('focus', onAttentionChange);
+    window.addEventListener('blur', onAttentionChange);
+    document.addEventListener('visibilitychange', onAttentionChange);
+    return () => {
+      window.removeEventListener('focus', onAttentionChange);
+      window.removeEventListener('blur', onAttentionChange);
+      document.removeEventListener('visibilitychange', onAttentionChange);
+    };
   }, [autoClaim]);
 
   return { term, termRef, fitRef, claimRef, clipped, dims, connection, connectionError, initialReplayRendered };

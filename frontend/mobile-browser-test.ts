@@ -170,6 +170,21 @@ try {
   const page = await context.newPage();
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.stack || error.message));
+  // Model the server coalescing ownership updates when two viewers claim in succession.
+  let coalesceOwnership = false;
+  let coalescedOwner: boolean | undefined;
+  await page.routeWebSocket(/\/ws\/pane\//, (socket) => {
+    socket.connectToServer().onMessage((message) => {
+      if (coalesceOwnership && typeof message === 'string') {
+        const frame = JSON.parse(message);
+        if (frame.type === 'owner') {
+          coalescedOwner = frame.owner;
+          return;
+        }
+      }
+      socket.send(message);
+    });
+  });
   // A wider viewer owns the pane's size; the phone takes it once shown, without input.
   const owner = await browser.newPage({ viewport: { width: 1200, height: 800 } });
   await connect(owner);
@@ -190,9 +205,24 @@ try {
   await page.waitForTimeout(500);
   assert.deepEqual(await termSize(page), ownerSize, 'the idle phone took the size back');
   assert.equal(await fitHere.count(), 0);
-  // Regaining focus is a shown event.
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const focusPhone = () =>
+    page.evaluate(() => {
+      Object.defineProperty(document, 'hasFocus', { value: () => false, configurable: true });
+      window.dispatchEvent(new Event('blur'));
+      delete (document as { hasFocus?: unknown }).hasFocus;
+      window.dispatchEvent(new Event('focus'));
+    });
+  // Regaining focus is a shown event, even if the phone never learned about a brief claim.
+  coalesceOwnership = true;
+  await focusPhone();
   await waitForOwner(page, owner, ownerSize, 'the phone took the size on focus');
+  await until(() => coalescedOwner === true, 'the server did not report the phone claiming');
+  await owner.locator('textarea[aria-label="Terminal"]').first().press('Shift');
+  await waitForSize(page, ownerSize, 'the owner claimed back before the phone received its ownership update');
+  await until(() => coalescedOwner === false, 'the server did not report the desktop claiming back');
+  coalesceOwnership = false;
+  await focusPhone();
+  await waitForOwner(page, owner, ownerSize, 'the phone claimed on the next focus after coalesced ownership updates');
   // A page that has lost focus doesn't claim.
   await owner.locator('textarea[aria-label="Terminal"]').first().press('Shift');
   await waitForSize(page, ownerSize, 'the owner claimed back');
@@ -203,7 +233,23 @@ try {
   });
   await page.waitForTimeout(500);
   assert.deepEqual(await termSize(page), ownerSize, 'an unfocused phone took the size');
-  await page.evaluate(() => delete (document as { hasFocus?: unknown }).hasFocus);
+  // The visibility guard also applies when the document reports focus.
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    delete (document as { hasFocus?: unknown }).hasFocus;
+    window.dispatchEvent(new Event('focus'));
+  });
+  await page.waitForTimeout(500);
+  assert.deepEqual(await termSize(page), ownerSize, 'a hidden phone took the size');
+  await page.evaluate(() => {
+    delete (document as { hidden?: unknown }).hidden;
+    delete (document as { visibilityState?: unknown }).visibilityState;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await waitForOwner(page, owner, ownerSize, 'the phone took the size when it became visible');
+  await owner.locator('textarea[aria-label="Terminal"]').first().press('Shift');
+  await waitForSize(page, ownerSize, 'the owner claimed back');
   const keys = (name: string) => page.getByRole('button', { name, exact: true });
   // Phones have no key bar or status bar: the Keys button opens the keys, which stay open.
   await keys('Keys').tap();
@@ -502,7 +548,7 @@ try {
     viewer.onopen = resolve;
     viewer.onerror = reject;
   });
-  viewer.send(JSON.stringify({ type: "claim" }));
+  viewer.send(JSON.stringify({ type: 'claim' }));
   await until(() => owners.at(-1) === true, 'the other viewer never owned the hidden pane');
   await minimap.locator('button:not([aria-current])').tap();
   await waitForAsync(
