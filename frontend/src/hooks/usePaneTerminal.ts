@@ -150,6 +150,7 @@ export function usePaneTerminal({ containerRef, paneId, termOptions, visibleRef,
       let revealRaf = 0;
       const connect = () => {
         if (disposed || ws) return;
+        reconnectTimer = 0;
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const size = term.proposeDimensions() ?? { cols: term.cols, rows: term.rows };
         reported = `${size.cols}x${size.rows}`;
@@ -159,11 +160,8 @@ export function usePaneTerminal({ containerRef, paneId, termOptions, visibleRef,
         );
         ws = socket;
         socket.binaryType = 'arraybuffer';
-        let opened = false;
         socket.onopen = () => {
           if (disposed || ws !== socket) return;
-          opened = true;
-          attempts = 0;
           setConnectionError(null);
         };
         const messages = paneMessageHandler({
@@ -180,6 +178,7 @@ export function usePaneTerminal({ containerRef, paneId, termOptions, visibleRef,
                 terminalInput.report(input, { hidden: msg.hidden, inputs: msg.inputs });
               if (msg.type === 'ready') {
                 ready = true;
+                attempts = 0;
                 detachInput();
                 input = terminalInput.attach(paneId, (on) => {
                   if (ws === socket && socket.readyState === WebSocket.OPEN)
@@ -219,13 +218,12 @@ export function usePaneTerminal({ containerRef, paneId, termOptions, visibleRef,
         const lost = () => {
           messages.dispose();
           if (disposed || ws !== socket) return;
+          // An attached pane may have been disconnected while the page was suspended.
+          const resumed = ready && resuming();
           ws = null;
           ready = false;
           detachInput();
           setConnection('reconnecting');
-          // Closed by the page's suspension (a locked phone): reconnect at once.
-          const resumed = opened && resuming();
-          if (resumed) attempts = 0;
           const delay = resumed ? 0 : Math.min(1000 * 2 ** attempts++, 10000);
           reconnectTimer = window.setTimeout(connect, delay);
         };

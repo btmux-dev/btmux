@@ -992,6 +992,29 @@ try {
         socket.send(JSON.stringify({ type: 'command_result', request_id: null, error: null }));
     });
   });
+  let panePath: string | undefined;
+  let attachedPane: WebSocketRoute | undefined;
+  const paneAttempts: number[] = [];
+  let rejectedPaneAttempts = 0;
+  await resumeContext.routeWebSocket(/\/ws\/pane\//, async (socket) => {
+    const url = new URL(socket.url());
+    if (!url.searchParams.has('mirror')) panePath ??= url.pathname;
+    if (url.pathname !== panePath || url.searchParams.has('mirror')) {
+      socket.connectToServer();
+      return;
+    }
+    paneAttempts.push(Date.now());
+    if (rejectedPaneAttempts > 0) {
+      rejectedPaneAttempts--;
+      socket.send(JSON.stringify({ type: 'error', message: 'Pane no longer exists' }));
+      await socket.close();
+      return;
+    }
+    socket.connectToServer().onMessage((message) => {
+      socket.send(message);
+      if (typeof message === 'string' && JSON.parse(message).type === 'ready') attachedPane = socket;
+    });
+  });
   const resumed = await resumeContext.newPage();
   resumed.on('pageerror', (error) => errors.push(error.stack || error.message));
   await connect(resumed);
@@ -1010,7 +1033,28 @@ try {
   const dialogs = () => resumed.evaluate(() => (window as unknown as { dialogs: string[] }).dialogs.splice(0));
   const connectionDialog = resumed.locator('dialog[open]', { hasText: /Connection lost|Reconnecting/ });
   const indicator = resumed.getByRole('status', { name: 'Reconnecting…' });
+  const waitForPane = async () => {
+    for (let i = 0; i < 200 && !attachedPane; i++) await resumed.waitForTimeout(50);
+    assert(attachedPane, 'the pane should finish attaching');
+    return attachedPane;
+  };
   await controlConnected();
+
+  // A pane that was ready gets an immediate retry after wake, even if its
+  // replacement fails to attach after the WebSocket upgrade.
+  const firstPane = await waitForPane();
+  attachedPane = undefined;
+  paneAttempts.length = 0;
+  await setHidden(true);
+  await setHidden(false);
+  rejectedPaneAttempts = 2;
+  const paneLostAt = Date.now();
+  await firstPane.close();
+  await waitForPane();
+  assert.equal(paneAttempts.length, 3);
+  assert(paneAttempts[0] - paneLostAt < 850, 'the attached pane should retry immediately after wake');
+  assert(paneAttempts[1] - paneAttempts[0] >= 900, 'a rejected attachment should back off');
+  assert(paneAttempts[2] - paneAttempts[1] >= 1900, 'consecutive attachment failures should increase the backoff');
 
   // Closed while hidden: back before the page is shown.
   let sockets = controlSockets.length;
