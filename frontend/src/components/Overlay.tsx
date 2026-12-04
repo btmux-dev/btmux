@@ -181,7 +181,8 @@ export function Overlay({ sessionId, send, config }: Props) {
   }, [overlay?.mode, overlay?.title]);
   useEffect(() => {
     if (overlay?.mode === 'picker') {
-      pickerRef.current?.querySelector<HTMLElement>('[aria-selected="true"] button')?.focus();
+      const selected = overlay.pickLabel ? 'button[aria-current="true"]' : '[aria-selected="true"] button';
+      pickerRef.current?.querySelector<HTMLElement>(selected)?.focus();
     }
   }, [pickerIndex, overlay?.mode, config]);
   if (!overlay) return null;
@@ -452,7 +453,7 @@ export function Overlay({ sessionId, send, config }: Props) {
             event.preventDefault();
             select(pickerIndex);
           }
-          if (event.key === 'Enter') {
+          if (event.key === 'Enter' && (!overlay.pickLabel || !(event.target instanceof HTMLButtonElement))) {
             event.preventDefault();
             select(pickerIndex, true);
           }
@@ -468,6 +469,7 @@ export function Overlay({ sessionId, send, config }: Props) {
                     key={item.id}
                     label={item.label}
                     isSelected={index === pickerIndex}
+                    onFocus={overlay.pickLabel ? () => setPickerIndex(index) : undefined}
                     endContent={
                       (applied === null ? item.active : applied === item.id) ? (
                         <Text color="secondary">Applied</Text>
@@ -489,7 +491,7 @@ export function Overlay({ sessionId, send, config }: Props) {
               <HStack gap={4} vAlign="center">
                 <KeyHint keys={['up', 'down']} label="navigate" onPress={pressHint} />
                 {overlay.pickLabel ? (
-                  <KeyHint keys={['enter']} label={overlay.pickLabel} onPress={pressHint} />
+                  <KeyHint keys={['enter']} label={overlay.pickLabel} onPress={() => select(pickerIndex, true)} />
                 ) : (
                   <>
                     <KeyHint keys={['space']} label="apply" onPress={pressHint} />
