@@ -765,15 +765,28 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete }: Pro
                   />
                 )}
               </HStack>
-              <TextInput
-                label="Base branch"
-                isOptional
-                labelTooltip="Where the work starts and its pull request goes. Empty: the remote's default branch."
-                value={spec.base ?? ''}
-                onChange={(base) => update({ base })}
-                placeholder="The remote's default branch"
-                width={320}
-              />
+              <HStack gap={2} vAlign="end" wrap="wrap">
+                <TextInput
+                  label="Base branch"
+                  isOptional
+                  labelTooltip="Where the work starts and its pull request goes. Empty: the remote's default branch."
+                  value={spec.base ?? ''}
+                  onChange={(base) => update({ base })}
+                  placeholder="The remote's default branch"
+                  width={320}
+                />
+                <Selector
+                  label="Agents run as"
+                  labelTooltip="For every agent of the task. Chats run agents headless, shown as a chat over their pane; their permissions follow [tasks] chat-permissions. Unset, [tasks] interface decides."
+                  width={190}
+                  options={[
+                    { value: 'tui', label: 'Terminals' },
+                    { value: 'chat', label: 'Chats' },
+                  ]}
+                  value={spec.interface ?? defaultInterface}
+                  onChange={(value) => update({ interface: value as Interface })}
+                />
+              </HStack>
               <StageSection
                 stage="plan"
                 title="Plan"
@@ -857,17 +870,6 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete }: Pro
                     options={QUESTION_OPTIONS}
                     value={spec.implementer_questions}
                     onChange={(value) => update({ implementer_questions: value as Questions })}
-                  />
-                  <Selector
-                    label="Agents run as"
-                    labelTooltip="For every agent of the task. Chats run agents headless, shown as a chat over their pane; their permissions follow [tasks] chat-permissions. Unset, [tasks] interface decides."
-                    width={190}
-                    options={[
-                      { value: 'tui', label: 'Terminals' },
-                      { value: 'chat', label: 'Chats' },
-                    ]}
-                    value={spec.interface ?? defaultInterface}
-                    onChange={(value) => update({ interface: value as Interface })}
                   />
                 </HStack>
               </StageSection>
