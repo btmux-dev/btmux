@@ -18,6 +18,23 @@ const api = async (path: string, method = 'GET', body?: unknown) => {
   const text = await response.text();
   return text ? JSON.parse(text) : null;
 };
+/** Send an `editor_view` control command. */
+const editorView = async (paneId: string, op: unknown) => {
+  const control = new WebSocket(`${url.replace('http', 'ws')}/ws/control`, { headers } as unknown as string[]);
+  try {
+    const result = new Promise<{ error?: string | null }>((resolve) =>
+      control.addEventListener('message', (event) => {
+        const msg = JSON.parse(String(event.data));
+        if (msg.type === 'command_result' && msg.request_id === 'editor-view') resolve(msg);
+      }),
+    );
+    await new Promise((resolve) => control.addEventListener('open', resolve));
+    control.send(JSON.stringify({ type: 'editor_view', pane_id: paneId, op, request_id: 'editor-view' }));
+    assert.equal((await result).error ?? null, null);
+  } finally {
+    control.close();
+  }
+};
 
 const dir = realpathSync(mkdtempSync(join(tmpdir(), 'btmux-lsp-')));
 const main = join(dir, 'main.fake');
@@ -1038,7 +1055,11 @@ try {
   await openFile(tardy, 'xxx bad yyyy\n');
   await typeAndDelete();
   await until('the edit', async () => (await lines(page, paneId)) === ' bad yyyy bad\n');
-  await pane.locator('[title="Close x.tardy (Delete)"]').dispatchEvent('click');
+  await until('the edit on the server', () => log().includes('" bad yyyy bad\\n"'));
+  // Closed as the tab's X does when nothing is lost: once the server reports
+  // the edit unsaved, the X asks to save instead.
+  await editorView(paneId, { kind: 'close', path: tardy });
+  await pane.locator('[role="tab"]', { hasText: 'x.tardy' }).waitFor({ state: 'detached' });
   await api(`/api/panes/${paneId}/open-editor`, 'POST', { path: tardy, line: 1, editor: 'native' });
   await until('the reopened file', async () => (await lines(page, paneId)) === ' bad yyyy bad\n');
   for (let i = 0; i < 20 && (await errorTexts()).length < 2; i++) {
