@@ -250,7 +250,8 @@ chat makes the task wait for you, as does a turn that fails or an agent that
 ends. Answer in the chat; **Go to pane** shows it.
 
 Chat agents take `chat-permissions` rather than the agent arguments in
-`[tasks]`: by default they edit files without asking and ask before commands.
+`[tasks]`: by default `auto`, each agent's own auto mode, as in their
+terminals (see [chat permissions](chat.md#permissions)).
 `[chat]`'s `*-args` apply to them. A step interrupted by a restart continues
 its chat's session; **Restart step** starts a new chat. **Continue in the TUI**
 is off for a task's agents until the task ends, as btmux prompts them as chats.
@@ -463,7 +464,7 @@ agy-args = ["--mode", "auto"]
 trust-worktrees = true                        # see Trusting a repository
 fix-checks = 3                                # rounds of fixing failed checks; 0 is off
 interface = "tui"                             # "tui" (terminals) or "chat" for new tasks
-chat-permissions = "accept-edits"             # chats' permissions: "ask", "accept-edits", or "bypass"
+chat-permissions = "auto"                     # chats' permissions: "ask", "accept-edits", "auto", or "bypass"
 ```
 
 The values shown are the defaults. The agent arguments come before the model, effort, and

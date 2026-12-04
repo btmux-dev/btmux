@@ -32,6 +32,8 @@ pub enum Permissions {
     Ask,
     /// Edit files without asking; ask before commands.
     AcceptEdits,
+    /// The agent decides what needs approval, as its auto mode does.
+    Auto,
     /// Never ask.
     Bypass,
 }

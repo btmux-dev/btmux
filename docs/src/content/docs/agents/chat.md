@@ -78,17 +78,27 @@ dictation. Each tab keeps its own text draft through reloads.
 
 `permissions` sets what the agent may do without asking:
 
-| Value          | Asks before                     |
-| -------------- | ------------------------------- |
-| `ask`          | Edits and commands. The default |
-| `accept-edits` | Commands                        |
-| `bypass`       | Nothing                         |
+| Value          | Asks before                             |
+| -------------- | --------------------------------------- |
+| `ask`          | Edits and commands. The default         |
+| `accept-edits` | Commands                                |
+| `auto`         | What the agent's auto mode judges risky |
+| `bypass`       | Nothing                                 |
+
+`auto` is each agent's own auto mode, as its terminal interface runs it for
+[tasks](tasks.md): Claude Code's `auto` permission mode, Codex's
+`--approve-for-me` (approval requests go to its automatic reviewer instead of
+you), and Antigravity CLI's `auto` mode. Where Claude Code's auto mode isn't
+available to the account or model, it falls back to asking, and the chat's
+mode menu shows the mode in effect. An Antigravity CLI without an `auto` mode
+uses `accept-edits`.
 
 Codex has no mode that asks before every command but not before edits. With
 `accept-edits` it uses its `on-request` approvals in its `workspace-write`
 sandbox: commands run in the sandbox without asking, and it asks before
-leaving it. `ask` is its `untrusted` approvals, and `bypass` is `never` with
-full access.
+leaving it. `auto` is the same, with its reviewer deciding what you'd be
+asked. `ask` is its `untrusted` approvals, and `bypass` is `never` with full
+access.
 
 The Settings dialog's General tab sets it and the default agent too.
 
@@ -105,7 +115,7 @@ agents as chats.
 ```toml
 [chat]
 default-agent = "claude"   # "claude", "codex", or "agy"; first in New chat menus
-permissions = "ask"        # "ask", "accept-edits", or "bypass"
+permissions = "ask"        # "ask", "accept-edits", "auto", or "bypass"
 claude-args = []           # more arguments for each agent
 codex-args = []            # only "-c", "KEY=VALUE" and "--enable", "FEATURE" pairs
 agy-args = []

@@ -993,7 +993,7 @@ try {
     .map((line) => JSON.parse(line) as { args?: string[]; prompt?: string });
   const chatStart = chatLog.findLastIndex((entry) => entry.args);
   const chatArgs = chatLog[chatStart].args!;
-  assert.equal(chatArgs[chatArgs.indexOf('--permission-mode') + 1], 'acceptEdits', chatArgs.join(' '));
+  assert.equal(chatArgs[chatArgs.indexOf('--permission-mode') + 1], 'auto', chatArgs.join(' '));
   const chatPrompts = chatLog.slice(chatStart).flatMap((entry) => (entry.prompt ? [entry.prompt] : []));
   assert(chatPrompts[0].includes('You are the implementer'), chatPrompts[0]);
   assert(chatPrompts.some((prompt) => prompt.includes('As its implementer, review the work')), chatPrompts.join('\n'));

@@ -39,6 +39,8 @@ pub struct Claude {
     /// Block index → stream id of the current message's text or thinking.
     blocks: HashMap<u64, (String, bool)>,
     next_request: u64,
+    /// `set_permission_mode` requests by id: the mode before, shown again if refused.
+    mode_before: HashMap<String, Option<String>>,
 }
 
 impl Claude {
@@ -67,16 +69,30 @@ impl Claude {
             streaming: None,
             blocks: HashMap::new(),
             next_request: 0,
+            mode_before: HashMap::new(),
         }
     }
 
-    fn control(&mut self, request: Value, out: &mut Out) {
+    fn control(&mut self, request: Value, out: &mut Out) -> String {
         self.next_request += 1;
+        let id = format!("btmux-{}", self.next_request);
         out.write(json!({
             "type": "control_request",
-            "request_id": format!("btmux-{}", self.next_request),
+            "request_id": id,
             "request": request,
         }));
+        id
+    }
+
+    /// The mode Claude reports, which may not be the one asked for (auto
+    /// mode falls back to default where the account or model lacks it).
+    fn set_mode(&mut self, mode: &str, out: &mut Out) {
+        if self.info.mode.as_deref() != Some(mode) {
+            self.info.mode = Some(mode.into());
+            out.event(ChatEvent::SessionInfo {
+                info: self.info.clone(),
+            });
+        }
     }
 
     fn start_turn(&mut self, out: &mut Out) {
@@ -429,6 +445,7 @@ fn mode_for(permissions: Permissions) -> &'static str {
     match permissions {
         Permissions::Ask => "default",
         Permissions::AcceptEdits => "acceptEdits",
+        Permissions::Auto => "auto",
         Permissions::Bypass => "bypassPermissions",
     }
 }
@@ -442,6 +459,10 @@ fn modes(permissions: Permissions) -> Vec<ModeInfo> {
         ModeInfo {
             id: "acceptEdits".into(),
             name: "Accept edits".into(),
+        },
+        ModeInfo {
+            id: "auto".into(),
+            name: "Auto".into(),
         },
         ModeInfo {
             id: "plan".into(),
@@ -629,7 +650,16 @@ impl Driver for Claude {
             }
             Some("control_response") => {
                 let response = &message["response"];
+                let before = response["request_id"]
+                    .as_str()
+                    .and_then(|id| self.mode_before.remove(id));
                 if response["subtype"] == "error" {
+                    if let Some(before) = before {
+                        self.info.mode = before;
+                        out.event(ChatEvent::SessionInfo {
+                            info: self.info.clone(),
+                        });
+                    }
                     let error = response["error"].as_str().unwrap_or("request failed");
                     out.event(ChatEvent::Error {
                         message: error.into(),
@@ -653,6 +683,11 @@ impl Driver for Claude {
                     out.event(ChatEvent::SessionInfo {
                         info: self.info.clone(),
                     });
+                }
+            }
+            Some("system") if message["subtype"] == "status" => {
+                if let Some(mode) = message["permissionMode"].as_str() {
+                    self.set_mode(mode, out);
                 }
             }
             Some("system") if message["subtype"] == "init" => {
@@ -728,11 +763,11 @@ impl Driver for Claude {
                 if !self.info.modes.iter().any(|m| m.id == mode) {
                     return Err(format!("unknown mode {mode}"));
                 }
-                self.control(
+                let id = self.control(
                     json!({ "subtype": "set_permission_mode", "mode": mode }),
                     out,
                 );
-                self.info.mode = Some(mode);
+                self.mode_before.insert(id, self.info.mode.replace(mode));
                 out.event(ChatEvent::SessionInfo {
                     info: self.info.clone(),
                 });
@@ -781,6 +816,70 @@ mod tests {
         .args();
         assert!(resumed.windows(2).any(|w| w == ["--resume", "abc"]));
         assert!(resumed.contains(&"--dangerously-skip-permissions".to_string()));
+    }
+
+    #[test]
+    fn auto_mode_shows_the_mode_claude_reports() {
+        let mut claude = Claude::new(Options {
+            permissions: Permissions::Auto,
+            ..Options::default()
+        });
+        let args = claude.args();
+        assert!(args.windows(2).any(|w| w == ["--permission-mode", "auto"]));
+        assert!(!args.contains(&"--dangerously-skip-permissions".to_string()));
+        assert!(claude.info.modes.iter().any(|m| m.id == "auto"));
+        assert_eq!(claude.info.mode.as_deref(), Some("auto"));
+        // Without auto mode for the account or model, Claude falls back and says so.
+        let mut out = Out::default();
+        claude.receive(
+            json!({"type": "control_response", "response": {"subtype": "success", "request_id": "btmux-init", "response": {"current_permission_mode": "auto"}}}),
+            &mut out,
+        );
+        claude.receive(
+            json!({"type": "system", "subtype": "status", "status": null, "permissionMode": "default"}),
+            &mut out,
+        );
+        assert_eq!(claude.info.mode.as_deref(), Some("default"));
+        assert!(matches!(out.events.last(),
+            Some(ChatEvent::SessionInfo { info }) if info.mode.as_deref() == Some("default")));
+        // A refused switch shows the mode before it again.
+        let mut out = Out::default();
+        claude
+            .command(
+                HostCommand::SetMode {
+                    mode: "auto".into(),
+                },
+                &mut out,
+            )
+            .unwrap();
+        assert_eq!(out.writes[0]["request"]["subtype"], "set_permission_mode");
+        assert_eq!(claude.info.mode.as_deref(), Some("auto"));
+        let request_id = out.writes[0]["request_id"].clone();
+        claude.receive(
+            json!({"type": "control_response", "response": {"subtype": "error", "request_id": request_id,
+                "error": "Cannot set permission mode to auto: auto mode unavailable for this model"}}),
+            &mut out,
+        );
+        assert_eq!(claude.info.mode.as_deref(), Some("default"));
+        assert!(out.events.iter().any(|e| matches!(e,
+            ChatEvent::Error { message } if message.contains("auto mode unavailable"))));
+        // An accepted one stays.
+        let mut out = Out::default();
+        claude
+            .command(
+                HostCommand::SetMode {
+                    mode: "acceptEdits".into(),
+                },
+                &mut out,
+            )
+            .unwrap();
+        let request_id = out.writes[0]["request_id"].clone();
+        claude.receive(
+            json!({"type": "control_response", "response": {"subtype": "success", "request_id": request_id, "response": {"mode": "acceptEdits"}}}),
+            &mut out,
+        );
+        assert_eq!(claude.info.mode.as_deref(), Some("acceptEdits"));
+        assert!(claude.mode_before.is_empty());
     }
 
     #[test]

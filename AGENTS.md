@@ -349,7 +349,7 @@ steps for `tasks-browser-test.ts` and lists fake models.
 A task's `interface` (`[tasks] interface`, default `tui`) set to `chat` runs
 its agents as chats: `task-agent` returns a `chat` launch and `run-agent`
 runs `agent-host` in place of the CLI, with `[tasks] chat-permissions`
-(default accept-edits) and `[chat]`'s args. The host records its chat on the
+(default auto) and `[chat]`'s args. The host records its chat on the
 step (`Tasks::record_chat`, also for follow-ups), so a step interrupted by a
 restart resumes the agent's session while `restart-step` starts afresh.
 Follow-ups and reminders are prompt commands; a chat message counts as typing
@@ -386,7 +386,8 @@ The server forwards the first browser answer to a request (`Chats::answer`).
 sends a prompt command and returns the last reply as `screen`; `POST
 /api/chats`, `GET /api/panes/{id}/chat`, and MCP's `create_chat`/`read_chat`
 are in `api.rs`. `[chat]` holds `default-agent`, `permissions` (`ask`,
-`accept-edits`, `bypass`), and `*-args`. `ClientConfig.chat_agents` lists the
+`accept-edits`, `auto`, `bypass`; `auto` is each agent's auto mode, Codex's
+the `auto_review` approvals reviewer), and `*-args`. `ClientConfig.chat_agents` lists the
 agents whose CLI `agents.rs` finds (as plan limits do, the shell's `PATH` asked
 once at startup), for the `new-chat` picker and the status bar's `ChatMenu`;
 sandboxed sessions use the guest shell's list from `SandboxHealth.chat_agents`,
