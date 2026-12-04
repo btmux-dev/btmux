@@ -32,6 +32,11 @@ pub fn foreground(probe: &Probe) -> Option<Pid> {
     }
 }
 
+/// ConPTY keeps no line discipline btmux can ask about.
+pub fn reads_lines(_probe: &Mutex<Option<Probe>>) -> bool {
+    false
+}
+
 /// The foreground program attached to the terminal; `None` while the shell
 /// itself is in the foreground.
 pub fn attached(probe: &Probe) -> Option<Pid> {

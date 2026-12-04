@@ -683,6 +683,7 @@ async fn report(profile: Option<&str>, report: &ReportCommand) -> i32 {
 }
 
 async fn run_agent(profile: Option<&str>) -> i32 {
+    crate::chat::host::discard_typeahead();
     let pane = match pane() {
         Ok(pane) => pane,
         Err(error) => return fail(&error),

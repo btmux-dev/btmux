@@ -75,6 +75,7 @@ pub(super) enum LinkOut {
 }
 
 pub async fn run(profile: Option<&str>, args: Args) -> i32 {
+    discard_typeahead();
     match Host::start(profile, args).await {
         Ok(code) => code,
         Err(error) => {
@@ -82,6 +83,25 @@ pub async fn run(profile: Option<&str>, args: Args) -> i32 {
             1
         }
     }
+}
+
+/// Drops input the terminal queued before this program started: replies to
+/// the shell's prompt queries (cursor position) that came after it stopped
+/// reading, which macOS echoes once the shell restores line mode.
+pub fn discard_typeahead() {
+    #[cfg(unix)]
+    {
+        use std::io::IsTerminal;
+        let stdin = std::io::stdin();
+        if stdin.is_terminal() {
+            discard_input(&stdin);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn discard_input(terminal: impl std::os::fd::AsFd) {
+    let _ = nix::sys::termios::tcflush(terminal, nix::sys::termios::FlushArg::TCIFLUSH);
 }
 
 struct Host {
@@ -878,6 +898,35 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A reply queued while the shell read raw input isn't echoed or read
+    /// once line mode is back (macOS retypes such input at the next read).
+    #[cfg(unix)]
+    #[test]
+    fn typeahead_is_discarded() {
+        use nix::sys::termios::{tcgetattr, tcsetattr, LocalFlags, SetArg};
+        use std::io::{Read, Write};
+        let pty = nix::pty::openpty(None, None).unwrap();
+        let mut master = std::fs::File::from(pty.master);
+        let mut slave = std::fs::File::from(pty.slave);
+        let mut attrs = tcgetattr(&slave).unwrap();
+        let line_mode = attrs.local_flags & (LocalFlags::ICANON | LocalFlags::ECHO);
+        attrs.local_flags.remove(line_mode);
+        tcsetattr(&slave, SetArg::TCSANOW, &attrs).unwrap();
+        master.write_all(b"\x1b[5;1R").unwrap();
+        // Until the slave sees it.
+        std::thread::sleep(Duration::from_millis(50));
+        attrs.local_flags.insert(line_mode);
+        tcsetattr(&slave, SetArg::TCSANOW, &attrs).unwrap();
+        discard_input(&slave);
+        master.write_all(b"ok\n").unwrap();
+        let mut line = [0; 16];
+        let n = slave.read(&mut line).unwrap();
+        assert_eq!(&line[..n], b"ok\n");
+        let mut echo = [0; 64];
+        let n = master.read(&mut echo).unwrap();
+        assert_eq!(String::from_utf8_lossy(&echo[..n]), "ok\r\n");
+    }
 
     #[test]
     fn events_numbered_before_a_late_welcome_go_after_the_server_copy() {

@@ -20,12 +20,12 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering}
 use std::sync::{Arc, LazyLock, Mutex};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 #[cfg(unix)]
-use unix::{attached, foreground, resize_master, Master, Probe, Stopping};
+use unix::{attached, foreground, reads_lines, resize_master, Master, Probe, Stopping};
 #[cfg(unix)]
 pub use unix::{hang_up, set_cloexec, Handoff};
 use uuid::Uuid;
 #[cfg(windows)]
-use windows::{attached, foreground, resize_master, Master, Probe};
+use windows::{attached, foreground, reads_lines, resize_master, Master, Probe};
 
 /// Largest single write to a PTY's input queue.
 pub const MAX_INPUT: usize = 64 * 1024;
@@ -918,9 +918,13 @@ impl PtyHandle {
 
     /// Filter CPR responses (`ESC[row;colR`) from emulator input. A response
     /// is valid only if (a) a pending DSR 6 was recorded AND (b) the foreground
-    /// pgroup hasn't changed since the query was sent. If the pgroup differs,
-    /// the requester exited (e.g. Ctrl-C killed the app) and writing the
-    /// response would echo garbage to the new foreground (the shell).
+    /// pgroup hasn't changed since the query was sent AND (c) the terminal
+    /// isn't in canonical mode. If the pgroup differs, the requester exited
+    /// (e.g. Ctrl-C killed the app) and writing the response would echo
+    /// garbage to the new foreground (the shell). In canonical mode nothing
+    /// reads a reply without a newline in time: a shell that queried at its
+    /// prompt has already switched back to it to run a typed-ahead command,
+    /// so the reply would be echoed and read by that command.
     fn filter_stale_cpr(
         data: &[u8],
         pending_cpr_pgrps: &Mutex<VecDeque<Pid>>,
@@ -947,10 +951,11 @@ impl PtyHandle {
                                 .as_ref()
                                 .and_then(foreground)
                                 .unwrap_or(-1);
-                            if pgrp == current_pgrp {
+                            if pgrp == current_pgrp && !reads_lines(probe) {
                                 out.extend_from_slice(&data[i..end + 1]);
                             }
-                            // else: pgrp changed → requester dead → drop
+                            // else: pgrp changed → requester dead, or line
+                            // mode → requester stopped reading → drop
                         }
                         // else: no pending query → unsolicited → drop
                         i = end + 1;
@@ -1753,6 +1758,38 @@ mod lifecycle_tests {
         })
         .await
         .unwrap()
+    }
+    #[tokio::test]
+    async fn cursor_reports_reach_only_raw_mode_readers() {
+        let mut pane = pane("/bin/sh");
+        pane.ensure_spawned(80, 24).unwrap();
+        let (mut rx, _) = pane.subscribe_replay();
+        // Answers the query the way an emulator does, then types `then`.
+        let answer = async |rx: &mut broadcast::Receiver<Output>, then: &[u8]| {
+            read_until(rx, "\x1b[6n").await;
+            pane.input_tx.send(b"\x1b[5;1R".to_vec()).unwrap();
+            pane.input_tx.send(then.to_vec()).unwrap();
+        };
+        // A raw-mode program gets its reply.
+        pane.input_tx
+            .send(
+                b"sh -c 'stty -icanon -echo; printf \"\\033[6n\"; dd bs=6 count=1 2>/dev/null | tr \"\\033\" E; stty icanon echo'; echo RAW_''DONE\n"
+                    .to_vec(),
+            )
+            .unwrap();
+        answer(&mut rx, b"").await;
+        let text = read_until(&mut rx, "RAW_DONE").await;
+        assert!(text.contains("E[5;1R"), "{text:?}");
+        // One in line mode isn't reading it: a shell that queried at its
+        // prompt and then ran a typed-ahead command. The reply would be
+        // echoed and read by the command.
+        pane.input_tx
+            .send(b"sh -c 'printf \"\\033[6n\"; read x; echo \"GOT:$x:END\"'\n".to_vec())
+            .unwrap();
+        answer(&mut rx, b"ok\n").await;
+        let text = read_until(&mut rx, ":END").await;
+        assert!(text.contains("GOT:ok:END"), "{text:?}");
+        assert!(!text.contains("5;1R"), "{text:?}");
     }
     #[tokio::test]
     async fn filtered_reads_add_no_events() {

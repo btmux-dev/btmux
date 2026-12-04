@@ -811,6 +811,22 @@ pub(super) fn hides_input(probe: &Mutex<Option<Probe>>) -> Option<bool> {
     Some(canonical_without_echo(attrs.local_flags))
 }
 
+/// Whether the terminal is in canonical (line) mode: what's written to it is
+/// echoed if echo is on, and read only with the rest of a line.
+pub fn reads_lines(probe: &Mutex<Option<Probe>>) -> bool {
+    let probe = probe.lock().unwrap();
+    let Some(probe) = probe.as_ref() else {
+        return false;
+    };
+    // The fd stays open while the probe is held.
+    let fd = unsafe { BorrowedFd::borrow_raw(probe.fd) };
+    nix::sys::termios::tcgetattr(fd).is_ok_and(|attrs| {
+        attrs
+            .local_flags
+            .contains(nix::sys::termios::LocalFlags::ICANON)
+    })
+}
+
 /// Canonical input without echo: a password prompt, not a raw-mode program.
 fn canonical_without_echo(flags: nix::sys::termios::LocalFlags) -> bool {
     use nix::sys::termios::LocalFlags;
