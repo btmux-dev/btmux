@@ -115,6 +115,16 @@ test('a probe behind input still going out waits for it', () => {
   expect(dropped()).toBe(true);
 });
 
+test('waking replaces a stale connection attempt before it times out', () => {
+  const socket = new FakeSocket();
+  socket.readyState = FakeSocket.CONNECTING;
+  let reason: string | undefined;
+  liveness.watchSocket(socket as unknown as WebSocket, liveness.PING, (value) => (reason = value));
+  advance(1100);
+  window.dispatchEvent(new Event('online'));
+  expect(reason).toBe('wake');
+});
+
 test('a socket lost while hidden or just after showing counts as a resume', () => {
   const doc = document as unknown as { visibilityState: string };
   const show = (state: string) => {

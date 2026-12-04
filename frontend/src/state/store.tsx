@@ -116,7 +116,7 @@ interface AppStore {
   // State of the /ws/control socket. The frontend holds no canonical state, so
   // while this isn't 'connected' the UI is showing stale data.
   controlConnectionState: ConnectionState;
-  // Since when the control socket has been reconnecting, and why; null while connected.
+  // The control socket's current outage, if any.
   controlOutage: ControlOutage | null;
   // Live emulator per mounted pane, registered by TerminalPane.
   // Non-reactive (mutated in place, nothing subscribes): it exists so actions

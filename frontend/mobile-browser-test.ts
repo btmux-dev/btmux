@@ -968,7 +968,7 @@ try {
       hidden = value;
       document.dispatchEvent(new Event('visibilitychange'));
     };
-    // Every connection dialog shown, by its text.
+    // Record even a dialog that opens and closes between assertions.
     page.dialogs = [];
     new MutationObserver(() => {
       for (const dialog of document.querySelectorAll('dialog[open]')) {
@@ -1019,17 +1019,25 @@ try {
   resumed.on('pageerror', (error) => errors.push(error.stack || error.message));
   await connect(resumed);
   const dropControl = async () => {
+    const next = controlSockets.length;
     const socket = controlSockets.at(-1)!;
     await socket.server?.close();
     await socket.page.close();
+    return next;
   };
   const setHidden = (hidden: boolean) =>
     resumed.evaluate((hidden) => (window as unknown as { setHidden(value: boolean): void }).setHidden(hidden), hidden);
-  const controlConnected = () =>
-    waitForAsync(resumed, async () => {
+  const waitForControlAttempt = async (index: number) => {
+    for (let i = 0; i < 200 && !controlSockets[index]; i++) await resumed.waitForTimeout(50);
+    assert(controlSockets[index], 'the control socket should make another attempt');
+  };
+  const controlConnected = async (index = 0) => {
+    await waitForControlAttempt(index);
+    await waitForAsync(resumed, async () => {
       const { useStore } = await import('/src/state/store.tsx' as string);
       return useStore.getState().controlConnectionState === 'connected';
     });
+  };
   const dialogs = () => resumed.evaluate(() => (window as unknown as { dialogs: string[] }).dialogs.splice(0));
   const connectionDialog = resumed.locator('dialog[open]', { hasText: /Connection lost|Reconnecting/ });
   const indicator = resumed.getByRole('status', { name: 'Reconnecting…' });
@@ -1057,53 +1065,68 @@ try {
   assert(paneAttempts[2] - paneAttempts[1] >= 1900, 'consecutive attachment failures should increase the backoff');
 
   // Closed while hidden: back before the page is shown.
-  let sockets = controlSockets.length;
   await setHidden(true);
-  await dropControl();
-  await controlConnected();
-  assert.equal(controlSockets.length, sockets + 1);
+  await controlConnected(await dropControl());
   await setHidden(false);
   // Closed just after being shown (the wake came first): no 2 s wait.
-  sockets = controlSockets.length;
   await setHidden(true);
   await setHidden(false);
   let lostAt = Date.now();
-  await dropControl();
-  await controlConnected();
+  await controlConnected(await dropControl());
   assert(Date.now() - lostAt < 1500, `reconnected in ${Date.now() - lostAt} ms`);
-  assert.equal(controlSockets.length, sockets + 1);
   assert.deepEqual(await dialogs(), [], 'a quick reconnect shows no dialog');
 
-  // A slow reconnect after a resume shows a small indicator, then the dialog, which doesn't call it lost.
+  // A slow reconnect after a resume gets a full grace period from when the page is shown.
   holdControl = true;
   await setHidden(true);
-  lostAt = Date.now();
+  await waitForControlAttempt(await dropControl());
+  // A retry can fail before the network returns while the phone is still locked.
   await dropControl();
+  await resumed.waitForTimeout(3200);
+  lostAt = Date.now();
   await setHidden(false);
+  assert.deepEqual(await dialogs(), [], 'time spent hidden must not show the reconnect dialog');
   await indicator.waitFor();
   assert.equal(await connectionDialog.count(), 0, 'no dialog during the grace period');
-  await connectionDialog.waitFor();
+  await connectionDialog.waitFor({ timeout: 4500 });
   assert(Date.now() - lostAt > 2500, `dialog after ${Date.now() - lostAt} ms`);
   await indicator.waitFor({ state: 'detached' });
   assert.match((await connectionDialog.textContent()) ?? '', /Reconnecting…/);
   assert.doesNotMatch((await connectionDialog.textContent()) ?? '', /Connection lost/);
   holdControl = false;
-  await dropControl();
-  await controlConnected();
+  await controlConnected(await dropControl());
+  await connectionDialog.waitFor({ state: 'detached' });
+
+  // Once visible, one failed attempt is enough to block. Repeated failures change the title.
+  holdControl = true;
+  await setHidden(true);
+  await setHidden(false);
+  await waitForControlAttempt(await dropControl());
+  await indicator.waitFor();
+  const secondAttempt = await dropControl();
+  await connectionDialog.waitFor({ timeout: 1500 });
+  assert.equal(await connectionDialog.getByText('Connection lost', { exact: true }).count(), 0);
+  await waitForControlAttempt(secondAttempt);
+  holdControl = false;
+  const recovery = await dropControl();
+  await connectionDialog.getByText('Connection lost', { exact: true }).waitFor();
+  await controlConnected(recovery);
   await connectionDialog.waitFor({ state: 'detached' });
 
   // A socket that dies while the page is shown is lost, once reconnecting takes long.
-  await dialogs();
+  await waitForAsync(resumed, async () => {
+    const { resuming } = await import('/src/lib/liveness.ts' as string);
+    return !resuming();
+  });
   holdControl = true;
   lostAt = Date.now();
   await dropControl();
   await indicator.waitFor();
-  await connectionDialog.waitFor();
+  await connectionDialog.waitFor({ timeout: 4500 });
   assert(Date.now() - lostAt > 2500, `dialog after ${Date.now() - lostAt} ms`);
   assert.match((await connectionDialog.textContent()) ?? '', /Connection lost/);
   holdControl = false;
-  await dropControl();
-  await controlConnected();
+  await controlConnected(await dropControl());
   await connectionDialog.waitFor({ state: 'detached' });
   await resumeContext.close();
 

@@ -81,18 +81,22 @@ export function onWake(fn: () => void): () => void {
  * closed at once, since a dead connection fires `close` only once the closing
  * handshake times out, and reconnect without waiting. Stops watching on close.
  */
-export function watchSocket(socket: WebSocket, ping: string | null, drop: () => void): () => void {
+export function watchSocket(
+  socket: WebSocket,
+  ping: string | null,
+  drop: (reason: 'timeout' | 'wake') => void,
+): () => void {
   start();
   const opened = Date.now();
   let lastReceived = opened;
   let received = 0;
   let probe = 0;
-  const giveUp = () => {
+  const giveUp = (reason: 'timeout' | 'wake') => {
     stop();
-    drop();
+    drop(reason);
   };
   const connectTimer = window.setTimeout(() => {
-    if (socket.readyState === WebSocket.CONNECTING) giveUp();
+    if (socket.readyState === WebSocket.CONNECTING) giveUp('timeout');
   }, CONNECT_TIMEOUT_MS);
   const onMessage = () => {
     received++;
@@ -112,14 +116,14 @@ export function watchSocket(socket: WebSocket, ping: string | null, drop: () => 
         probe = window.setTimeout(expire, PROBE_MS);
         return;
       }
-      giveUp();
+      giveUp('timeout');
     };
     probe = window.setTimeout(expire, PROBE_MS);
   };
   const onWakeUp = () => {
     if (socket.readyState === WebSocket.CONNECTING) {
       // Started before the network was back; a new attempt goes out at once.
-      if (Date.now() - opened > 1000) giveUp();
+      if (Date.now() - opened > 1000) giveUp('wake');
       return;
     }
     check();

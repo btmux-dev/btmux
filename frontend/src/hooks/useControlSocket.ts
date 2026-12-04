@@ -15,6 +15,7 @@ let nextRequestId = 0;
 // Callers awaiting a command's result, by request id.
 const pendingRequests = new Map<string, (error: string | null) => void>();
 const LOST = 'Connection lost. The command was not sent.';
+const RECONNECT_GRACE_MS = 3000;
 let osNotificationsOffered = false;
 
 // Browsers ignore permission requests outside a user gesture, so ask from a toast button.
@@ -47,11 +48,29 @@ export function useControlSocket() {
   useEffect(() => {
     let ws: WebSocket | null = null;
     let reconnectTimer: number | null = null;
+    let graceTimer: number | undefined;
     let disposed = false;
     // This connection's id; the server names the client that shows OS notifications.
     let clientId: number | null = null;
     // Set while reconnecting; attempts that fail add to it.
     let outage: ControlOutage | null = null;
+    const clearGrace = () => {
+      clearTimeout(graceTimer);
+      graceTimer = undefined;
+    };
+    const updateGrace = () => {
+      // Give a resumed page the grace period once it is visible.
+      if (!outage || outage.blocking || (outage.resumed && document.visibilityState === 'hidden')) {
+        clearGrace();
+        return;
+      }
+      graceTimer ??= window.setTimeout(() => {
+        graceTimer = undefined;
+        if (!outage || (outage.resumed && document.visibilityState === 'hidden')) return;
+        outage = { ...outage, blocking: true };
+        setControlConnectionState('reconnecting', outage);
+      }, RECONNECT_GRACE_MS);
+    };
     // The server shows the dark or light scheme the system of the browser that
     // last reported (or was focused) prefers, while `appearance` is `auto`.
     const reportColorMode = () => {
@@ -67,6 +86,7 @@ export function useControlSocket() {
     };
     window.addEventListener('focus', reportFocus);
     document.addEventListener('visibilitychange', reportFocus);
+    document.addEventListener('visibilitychange', updateGrace);
     const systemLight = window.matchMedia?.(SYSTEM_LIGHT_QUERY);
     systemLight?.addEventListener('change', reportColorMode);
 
@@ -129,6 +149,7 @@ export function useControlSocket() {
           setAgentPanes(msg.agent_panes);
           established = true;
           outage = null;
+          clearGrace();
           setControlConnectionState('connected');
         } else if (msg.type === 'agent_telemetry') {
           useStore.getState().updateAgentTelemetry(msg.panes, msg.replace, msg.removed_panes);
@@ -227,7 +248,7 @@ export function useControlSocket() {
         console.error('[btmux] control socket error:', ev);
       };
 
-      const lost = () => {
+      const lost = (retryingOnWake: boolean) => {
         if (ws !== socket) return;
         ws = null;
         if (!disposed)
@@ -244,20 +265,24 @@ export function useControlSocket() {
         // A socket the suspension closed (iOS closes them while the page is
         // hidden) reconnects at once; its `close` can come after the wake.
         const resumed = established && resuming();
-        outage =
-          established || !outage
-            ? { since: Date.now(), resumed, failures: established ? 0 : 1 }
-            : { ...outage, failures: outage.failures + 1 };
-        setControlConnectionState('reconnecting', outage);
         if (!disposed) {
+          if (established) {
+            outage = { resumed, failures: 0, blocking: false };
+          } else if (!outage) {
+            outage = { resumed: false, failures: 1, blocking: true };
+          } else if (!retryingOnWake && (!outage.resumed || document.visibilityState === 'visible')) {
+            outage = { ...outage, failures: outage.failures + 1, blocking: true };
+          }
+          setControlConnectionState('reconnecting', outage);
+          updateGrace();
           const delay = resumed ? 0 : 2000;
           console.log(`[btmux] control socket closed, reconnecting in ${delay / 1000}s...`);
           reconnectTimer = window.setTimeout(connect, delay);
         }
       };
-      socket.onclose = lost;
-      watchSocket(socket, PING, () => {
-        lost();
+      socket.onclose = () => lost(false);
+      watchSocket(socket, PING, (reason) => {
+        lost(reason === 'wake');
         socket.close();
         if (reconnectTimer !== null) clearTimeout(reconnectTimer);
         connect();
@@ -277,7 +302,9 @@ export function useControlSocket() {
       offWake();
       window.removeEventListener('focus', reportFocus);
       document.removeEventListener('visibilitychange', reportFocus);
+      document.removeEventListener('visibilitychange', updateGrace);
       systemLight?.removeEventListener('change', reportColorMode);
+      clearGrace();
       if (reconnectTimer) clearTimeout(reconnectTimer);
       ws?.close();
     };

@@ -8,12 +8,12 @@ export const CONNECTION_STATE_LABEL: Record<Exclude<ConnectionState, 'connected'
   reconnecting: 'Reconnecting…',
 };
 
-/** The control socket's time reconnecting. */
+/** The control socket's current outage. */
 export interface ControlOutage {
-  /** When the connection was lost (`Date.now()`). */
-  since: number;
-  /** Lost while the page was suspended or just after (a locked phone), which is expected. */
+  /** Lost while the page was hidden or shortly after it woke. */
   resumed: boolean;
-  /** Attempts that ended without connecting. */
+  /** Failed attempts, counted once visible for a resume outage. */
   failures: number;
+  /** The grace period elapsed or an attempt failed. */
+  blocking: boolean;
 }

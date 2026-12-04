@@ -17,10 +17,7 @@ export function ConnectionBanner() {
       ) : lost ? (
         <DialogHeader title="Connection lost" subtitle={CONNECTION_STATE_LABEL.reconnecting} />
       ) : (
-        <DialogHeader
-          title={CONNECTION_STATE_LABEL.reconnecting}
-          subtitle="The connection closed while btmux was in the background."
-        />
+        <DialogHeader title={CONNECTION_STATE_LABEL.reconnecting} />
       )}
     </Dialog>
   );
