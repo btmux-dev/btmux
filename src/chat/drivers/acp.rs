@@ -2,7 +2,7 @@
 //! client advertises no capabilities, so agents keep files and terminals to
 //! themselves; `Flavor` holds what is particular to an agent.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use serde_json::{json, Value};
 
@@ -62,7 +62,7 @@ pub struct Acp {
     prompt: Option<u64>,
     cancelling: bool,
     /// Prompts sent while one runs, sent when it ends.
-    queue: Vec<(String, Vec<crate::chat::event::ChatImage>)>,
+    queue: VecDeque<(String, Vec<crate::chat::event::ChatImage>)>,
     /// Permission requests by our string form of their id.
     pending: HashMap<String, Value>,
     /// The streamed message and thought, and how many came before.
@@ -93,7 +93,7 @@ impl Acp {
             requests: HashMap::new(),
             prompt: None,
             cancelling: false,
-            queue: Vec::new(),
+            queue: VecDeque::new(),
             pending: HashMap::new(),
             message: None,
             thought: None,
@@ -135,7 +135,7 @@ impl Acp {
         out: &mut Out,
     ) {
         let Some(session) = self.session.clone() else {
-            self.queue.push((text, images));
+            self.queue.push_front((text, images));
             return;
         };
         let mut prompt = vec![json!({ "type": "text", "text": text })];
@@ -208,7 +208,7 @@ impl Acp {
             }
         }
         self.info_changed(out);
-        for (text, images) in std::mem::take(&mut self.queue).into_iter().take(1) {
+        if let Some((text, images)) = self.queue.pop_front() {
             self.send_prompt(text, images, out);
         }
     }
@@ -296,8 +296,7 @@ impl Acp {
                         (reason == TurnEnd::Error).then(|| "The agent refused.".to_string())
                     }),
                 });
-                if !self.queue.is_empty() {
-                    let (text, images) = self.queue.remove(0);
+                if let Some((text, images)) = self.queue.pop_front() {
                     self.send_prompt(text, images, out);
                 }
             }
@@ -564,7 +563,7 @@ impl Driver for Acp {
                     automated: false,
                 });
                 if queued {
-                    self.queue.push((text, images));
+                    self.queue.push_back((text, images));
                 } else {
                     self.send_prompt(text, images, out);
                 }
@@ -575,7 +574,6 @@ impl Driver for Acp {
                     return Err("no turn is running".into());
                 }
                 self.cancelling = true;
-                self.queue.clear();
                 out.write(json!({
                     "jsonrpc": "2.0", "method": "session/cancel",
                     "params": { "sessionId": session },
@@ -645,6 +643,38 @@ impl Driver for Acp {
 mod tests {
     use super::*;
     use crate::chat::drivers::fixtures;
+
+    #[test]
+    fn prompts_queued_while_opening_are_delivered_in_order() {
+        let mut acp = Acp::new(Flavor::Agy, Options::default());
+        let mut out = Out::default();
+        for text in ["first", "second", "third"] {
+            acp.command(
+                HostCommand::Prompt {
+                    text: text.into(),
+                    images: vec![],
+                },
+                &mut out,
+            )
+            .unwrap();
+        }
+        acp.opened(&json!({ "sessionId": "s" }), &mut out);
+        for id in 1..=3 {
+            acp.receive(
+                json!({ "id": id, "result": { "stopReason": "end_turn" } }),
+                &mut out,
+            );
+        }
+        let prompts: Vec<_> = out
+            .writes
+            .iter()
+            .filter_map(|line| {
+                (line["method"] == "session/prompt")
+                    .then(|| line["params"]["prompt"][0]["text"].as_str().unwrap())
+            })
+            .collect();
+        assert_eq!(prompts, ["first", "second", "third"]);
+    }
 
     /// Replays a recording, sending its prompts as commands.
     fn replay(name: &str, options: Options) -> (Acp, Vec<ChatEvent>, Vec<Value>) {

@@ -1,7 +1,7 @@
 //! Codex's app-server (JSON-RPC over stdio): a thread per chat, a turn per
 //! prompt, and approvals as server requests.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use serde_json::{json, Value};
 
@@ -33,8 +33,8 @@ pub struct Codex {
     requests: HashMap<u64, &'static str>,
     /// Server requests awaiting an answer, by our string form of their id.
     pending: HashMap<String, (Value, Pending)>,
-    /// Prompts waiting for the thread.
-    waiting: Vec<HostCommand>,
+    /// Prompts waiting for a thread or for the new turn's ID.
+    waiting: VecDeque<HostCommand>,
     usage: Option<TurnUsage>,
     failure: Option<String>,
 }
@@ -55,7 +55,7 @@ impl Codex {
             next_id: 0,
             requests: HashMap::new(),
             pending: HashMap::new(),
-            waiting: Vec::new(),
+            waiting: VecDeque::new(),
             usage: None,
             failure: None,
         }
@@ -87,10 +87,7 @@ impl Codex {
     }
 
     fn prompt(&mut self, text: String, images: Vec<crate::chat::event::ChatImage>, out: &mut Out) {
-        let Some(thread) = self.thread.clone() else {
-            self.waiting.push(HostCommand::Prompt { text, images });
-            return;
-        };
+        let thread = self.thread.clone().expect("thread is ready");
         let input = Self::input(&text, &images);
         out.event(ChatEvent::UserMessage {
             text,
@@ -108,11 +105,23 @@ impl Codex {
                 if let Some(effort) = &self.options.effort {
                     params["effort"] = json!(effort);
                 }
+                if let Some(model) = &self.options.model {
+                    params["model"] = json!(model);
+                }
                 self.request("turn/start", params, out);
                 self.running = true;
                 self.failure = None;
                 out.event(ChatEvent::TurnStarted);
             }
+        }
+    }
+
+    fn send_waiting(&mut self, out: &mut Out) {
+        while self.thread.is_some() && (!self.running || self.turn.is_some()) {
+            let Some(HostCommand::Prompt { text, images }) = self.waiting.pop_front() else {
+                break;
+            };
+            self.prompt(text, images, out);
         }
     }
 
@@ -138,6 +147,7 @@ impl Codex {
                         usage: None,
                         message: Some(text),
                     });
+                    self.send_waiting(out);
                 }
                 _ => out.event(ChatEvent::Error { message: text }),
             }
@@ -155,15 +165,12 @@ impl Codex {
                 out.event(ChatEvent::SessionInfo {
                     info: self.info.clone(),
                 });
-                for command in std::mem::take(&mut self.waiting) {
-                    if let HostCommand::Prompt { text, images } = command {
-                        self.prompt(text, images, out);
-                    }
-                }
+                self.send_waiting(out);
             }
             "turn/start" => {
                 if let Some(turn) = result["turn"]["id"].as_str() {
                     self.turn = Some(turn.into());
+                    self.send_waiting(out);
                 }
             }
             _ => {}
@@ -474,6 +481,7 @@ impl Codex {
                     self.running = true;
                     out.event(ChatEvent::TurnStarted);
                 }
+                self.send_waiting(out);
             }
             "turn/completed" => {
                 let turn = &params["turn"];
@@ -505,6 +513,7 @@ impl Codex {
                     usage: self.usage.take(),
                     message: error.or_else(|| self.failure.take()),
                 });
+                self.send_waiting(out);
             }
             "item/started" => self.on_item(&params["item"], false, out),
             "item/completed" => self.on_item(&params["item"], true, out),
@@ -545,13 +554,16 @@ impl Codex {
                 out.event(ChatEvent::Plan { entries });
             }
             "thread/tokenUsage/updated" => {
-                let total = &params["tokenUsage"]["total"];
-                self.usage = Some(TurnUsage {
-                    input_tokens: total["inputTokens"].as_u64(),
-                    output_tokens: total["outputTokens"].as_u64(),
-                    cached_tokens: total["cachedInputTokens"].as_u64(),
-                    cost_usd: None,
-                });
+                let last = &params["tokenUsage"]["last"];
+                let usage = self.usage.get_or_insert_with(TurnUsage::default);
+                let add = |total: &mut Option<u64>, key: &str| {
+                    if let Some(count) = last[key].as_u64() {
+                        *total = Some(total.unwrap_or_default().saturating_add(count));
+                    }
+                };
+                add(&mut usage.input_tokens, "inputTokens");
+                add(&mut usage.output_tokens, "outputTokens");
+                add(&mut usage.cached_tokens, "cachedInputTokens");
             }
             "serverRequest/resolved" => {
                 let key = params["requestId"].to_string();
@@ -717,7 +729,10 @@ impl Driver for Codex {
 
     fn command(&mut self, command: HostCommand, out: &mut Out) -> Result<(), String> {
         match command {
-            HostCommand::Prompt { text, images } => self.prompt(text, images, out),
+            prompt @ HostCommand::Prompt { .. } => {
+                self.waiting.push_back(prompt);
+                self.send_waiting(out);
+            }
             HostCommand::Interrupt => {
                 let (Some(thread), Some(turn)) = (self.thread.clone(), self.turn.clone()) else {
                     return Err("no turn is running".into());
@@ -756,6 +771,41 @@ impl Driver for Codex {
 mod tests {
     use super::*;
     use crate::chat::drivers::fixtures;
+
+    #[test]
+    fn prompts_wait_for_a_turn_id_and_picked_model_applies() {
+        let mut codex = Codex::new(Options::default());
+        codex.thread = Some("thread".into());
+        let mut out = Out::default();
+        codex
+            .command(
+                HostCommand::SetModel {
+                    model: "picked".into(),
+                },
+                &mut out,
+            )
+            .unwrap();
+        for text in ["first", "second"] {
+            codex
+                .command(
+                    HostCommand::Prompt {
+                        text: text.into(),
+                        images: vec![],
+                    },
+                    &mut out,
+                )
+                .unwrap();
+        }
+        assert_eq!(out.writes.len(), 1);
+        assert_eq!(out.writes[0]["params"]["model"], "picked");
+        codex.receive(
+            json!({ "id": 1, "result": { "turn": { "id": "turn" } } }),
+            &mut out,
+        );
+        assert_eq!(out.writes[1]["method"], "turn/steer");
+        assert_eq!(out.writes[1]["params"]["expectedTurnId"], "turn");
+        assert_eq!(out.writes[1]["params"]["input"][0]["text"], "second");
+    }
 
     fn started(name: &str) -> (Codex, Vec<ChatEvent>) {
         let mut codex = Codex::new(Options {
