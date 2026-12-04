@@ -363,12 +363,14 @@ closing panes (`close_agent_pane`).
 over the pane as a chat (`ChatSurface.tsx`). The pane runs the hidden `btmux
 agent-host`, which spawns the agent (`claude -p --input-format stream-json`,
 `codex app-server`, `agy acp`) and drives it with a driver per protocol
-(`drivers/`: pure state machines from agent lines and server commands to
-`ChatEvent`s, tested on recorded sessions). The host owns the chat's events,
+(`drivers/`: translates agent lines and server commands into `ChatEvent`s,
+tested on recorded sessions). The host owns the chat's events,
 numbering them (`SeqEvent`), prints them to the pane (`render.rs`), where
 typing a number answers the oldest request, and keeps the server's copy
 current over `/ws/panes/{id}/agent-host`, a guest route, which it reopens
-after drops and upgrades and resends from the server's `last_seq`.
+after drops and upgrades, replaying from the server's `last_seq` before
+forwarding live events. Saved chat IDs are scoped to their pane or interrupted
+task step.
 Reading agent lines is cancel safe (`LineBuf`). Host and server bound events
 the same way (`Transcript`, 32 MiB). The server (`Chats` on
 `SessionManager`, `store.rs`) keeps a copy per pane for browsers
@@ -378,8 +380,8 @@ days unchanged. A chat without a host (it ended, crashed, or btmux
 restarted) is read-only until `resume` starts a host with `--resume` on the
 agent's session id (`PaneChat`, saved with the pane). The host's state is
 the pane's agent status, as `Authority::Host`, above hooks and screens.
-Requests (permissions, questions) are answered by the first browser to claim
-them (`claim_answer`). "Continue in the TUI" ends the host with `Bye { tui
+The server forwards the first browser answer to a request (`Chats::answer`).
+"Continue in the TUI" ends the host with `Bye { tui
 }` and starts the agent's TUI on the session. `send_prompt` on a chat pane
 sends a prompt command and returns the last reply as `screen`; `POST
 /api/chats`, `GET /api/panes/{id}/chat`, and MCP's `create_chat`/`read_chat`

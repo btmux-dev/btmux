@@ -32,7 +32,8 @@ Type in the message box and press Enter; Shift+Enter starts a new line. Paste
 or drop images to send them with the message. While the agent works:
 
 - A message sent to Claude Code or Antigravity CLI waits for the turn to
-  end. Codex takes it at once, to steer the turn.
+  end. Codex takes it at once to steer the turn. A Codex model change
+  takes effect on the next turn.
 - Esc in the message box, or **Stop**, interrupts the turn.
 - A permission request shows the options the agent offers, and a question
   its choices and a box for another answer. The first answer from any client
@@ -49,15 +50,16 @@ text. The chat's menu has:
 | Continue in the TUI | Ends the chat and starts the agent's terminal interface on its session  |
 | End the chat        | Stops the agent; the transcript stays readable                          |
 
-A chat whose agent ended, crashed, or didn't survive a restart is read-only
-until you choose **Resume**, which continues its session. Chats are saved
+A chat restored after an agent crash or server restart is read-only until
+you choose **Resume**, which continues its session. Chats are saved
 under btmux's state directory, so they outlast restarts and upgrades. In the
 [agent view](index.md), **Open chat** shows a chat agent's conversation.
 
 Replies are shown as Markdown but never as raw HTML, links open in a new tab
 without access to btmux, and remote images aren't loaded.
 
-On a phone, the message box stays above the dock and the keyboard.
+On a phone, the message box stays above the dock and works with keyboard
+dictation. Each tab keeps its own text draft through reloads.
 
 ## Permissions
 

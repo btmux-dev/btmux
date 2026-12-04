@@ -263,6 +263,7 @@ try {
   assert(session.session_id && resumed.includes(session.session_id), resumed.join(' '));
   await say(page, claude, 'back again');
   await shows(page, claude, 'You said: back again');
+  await shows(page, claude, 'You said: hello there');
 
   // Continue in the TUI: the chat goes, the agent's TUI runs in the pane.
   await surface(page, claude).getByRole('button', { name: 'Chat actions', exact: true }).click();

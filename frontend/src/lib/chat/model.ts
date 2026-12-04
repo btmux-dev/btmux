@@ -317,6 +317,13 @@ function push(view: ChatView, event: SeqEvent) {
     case 'turn_started':
       view.running = true;
       view.plan = null;
+      // A restarted CLI can reuse its message and tool IDs.
+      index.clear();
+      for (const row of view.rows) {
+        if ((row.kind === 'permission' || row.kind === 'question') && !row.done) {
+          index.set(`r:${row.requestId}`, row);
+        }
+      }
       break;
     case 'turn_ended': {
       view.running = false;
