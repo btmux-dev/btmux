@@ -65,11 +65,11 @@ impl Printer {
                 );
             }
             ChatEvent::Thinking { text, .. } => {
-                let first = super::drivers::headline(text);
+                let first = line(&super::drivers::headline(text));
                 let _ = write!(out, "{DIM}∴ {first}{RESET}\r\n");
             }
             ChatEvent::ToolCall { title, .. } => {
-                let _ = write!(out, "{GREEN}●{RESET} {title}\r\n");
+                let _ = write!(out, "{GREEN}●{RESET} {}\r\n", line(title));
             }
             ChatEvent::ToolUpdate { status, output, .. } if status.ended() => {
                 let mark = if *status == ToolStatus::Failed {
@@ -82,10 +82,10 @@ impl Printer {
                 if lines.is_empty() {
                     let _ = write!(out, "  {mark} {DIM}done{RESET}\r\n");
                 }
-                for (i, line) in lines.iter().take(OUTPUT_LINES).enumerate() {
+                for (i, text) in lines.iter().take(OUTPUT_LINES).enumerate() {
                     let lead = if i == 0 { mark.as_str() } else { " " };
-                    let line: String = line.chars().take(200).collect();
-                    let _ = write!(out, "  {lead} {DIM}{line}{RESET}\r\n");
+                    let text: String = line(text).chars().take(200).collect();
+                    let _ = write!(out, "  {lead} {DIM}{text}{RESET}\r\n");
                 }
                 if lines.len() > OUTPUT_LINES {
                     let _ = write!(
@@ -103,7 +103,7 @@ impl Printer {
                         PlanStatus::InProgress => "▶",
                         PlanStatus::Pending => "☐",
                     };
-                    let _ = write!(out, "  {mark} {}\r\n", entry.content);
+                    let _ = write!(out, "  {mark} {}\r\n", line(&entry.content));
                 }
             }
             ChatEvent::Permission {
@@ -112,12 +112,12 @@ impl Printer {
                 options,
                 ..
             } => {
-                let _ = write!(out, "{YELLOW}?{RESET} {BOLD}{title}{RESET}\r\n");
+                let _ = write!(out, "{YELLOW}?{RESET} {BOLD}{}{RESET}\r\n", line(title));
                 if let Some(detail) = detail {
                     let _ = write!(out, "  {DIM}{}{RESET}\r\n", crlf(detail));
                 }
                 for (i, option) in options.iter().enumerate() {
-                    let _ = write!(out, "  {}) {}\r\n", i + 1, option.label);
+                    let _ = write!(out, "  {}) {}\r\n", i + 1, line(&option.label));
                 }
                 let _ = write!(
                     out,
@@ -129,14 +129,14 @@ impl Printer {
                     let _ = write!(
                         out,
                         "{YELLOW}?{RESET} {BOLD}{}{RESET}\r\n",
-                        question.question
+                        line(&question.question)
                     );
                     for (i, option) in question.options.iter().enumerate() {
-                        let _ = write!(out, "  {}) {}", i + 1, option.label);
+                        let _ = write!(out, "  {}) {}", i + 1, line(&option.label));
                         if let Some(description) =
                             option.description.as_deref().filter(|d| !d.is_empty())
                         {
-                            let _ = write!(out, " {DIM}– {description}{RESET}");
+                            let _ = write!(out, " {DIM}– {}{RESET}", line(description));
                         }
                         out.push_str("\r\n");
                     }
@@ -148,7 +148,7 @@ impl Printer {
             }
             ChatEvent::RequestDone { outcome, .. } => {
                 if let Some(outcome) = outcome {
-                    let _ = write!(out, "  {DIM}→ {outcome}{RESET}\r\n");
+                    let _ = write!(out, "  {DIM}→ {}{RESET}\r\n", line(outcome));
                 }
             }
             ChatEvent::TurnEnded {
@@ -226,6 +226,17 @@ fn crlf(text: &str) -> String {
     out
 }
 
+/// Text for one line: line breaks become spaces, other control characters go.
+fn line(text: &str) -> String {
+    text.chars()
+        .filter_map(|c| match c {
+            '\n' | '\r' | '\t' => Some(' '),
+            c if c.is_control() => None,
+            c => Some(c),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -264,5 +275,53 @@ mod tests {
         assert!(!all.contains("\x1b]"));
         assert!(all.contains("lo]52;c;x\r\nworld\r\n"));
         assert!(all.contains("12k in, 6 out · $0.50"));
+    }
+
+    #[test]
+    fn every_field_drops_controls() {
+        let evil = "a\x1b[1A\x1b[2K\x1b]7;file://x/tmp\x07\u{9b}2Jb\nc";
+        let option = |label: &str| crate::chat::event::PermissionOption {
+            id: "x".into(),
+            label: label.into(),
+            kind: crate::chat::event::OptionKind::AllowOnce,
+        };
+        let mut printer = Printer::default();
+        let mut all = String::new();
+        for event in [
+            ChatEvent::Thinking {
+                id: "t".into(),
+                text: evil.into(),
+            },
+            ChatEvent::ToolCall {
+                id: "c".into(),
+                kind: crate::chat::event::ToolKind::Execute,
+                title: evil.into(),
+                input: serde_json::Value::Null,
+                locations: vec![],
+                edits: vec![],
+            },
+            ChatEvent::ToolUpdate {
+                id: "c".into(),
+                status: ToolStatus::Completed,
+                title: None,
+                output: Some(evil.into()),
+                edits: vec![],
+            },
+            ChatEvent::Permission {
+                request_id: "r".into(),
+                title: evil.into(),
+                detail: Some(evil.into()),
+                tool_call_id: None,
+                options: vec![option(evil)],
+            },
+            ChatEvent::RequestDone {
+                request_id: "r".into(),
+                outcome: Some(evil.into()),
+            },
+        ] {
+            all.push_str(&printer.render(&event));
+        }
+        assert!(!all.contains("\x1b[1A") && !all.contains("\x1b]") && !all.contains('\u{9b}'));
+        assert!(!all.contains('\x07'));
     }
 }

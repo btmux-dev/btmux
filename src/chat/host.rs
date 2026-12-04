@@ -95,6 +95,9 @@ struct Host {
     /// Answers typed for the oldest question, by question id.
     typed: BTreeMap<String, String>,
     session: Option<String>,
+    /// Numbering began without the server's `last_seq`, which its first
+    /// welcome gives.
+    alone: bool,
 }
 
 enum Exit {
@@ -138,6 +141,7 @@ impl Host {
         let mut settings = None;
         let mut server_seq = 0;
         let mut previous_interrupted = false;
+        let mut alone = false;
         if linked {
             match tokio::time::timeout(WELCOME_TIMEOUT, link_in.recv()).await {
                 Ok(Some(LinkIn::Welcome {
@@ -152,7 +156,10 @@ impl Host {
                     let _ = replay.send(Vec::new());
                 }
                 Ok(Some(LinkIn::Gone)) => return Err("this pane is gone".into()),
-                _ => eprintln!("btmux: the server didn't answer; continuing"),
+                _ => {
+                    alone = true;
+                    eprintln!("btmux: the server didn't answer; continuing");
+                }
             }
         }
         let settings = settings.unwrap_or_default();
@@ -197,6 +204,7 @@ impl Host {
             writes,
             typed: BTreeMap::new(),
             session: args.resume.clone(),
+            alone,
         };
         let mut out = Out::default();
         if previous_interrupted {
@@ -498,6 +506,17 @@ impl Host {
 
     /// Sends what the server lacks after a (re)connect.
     fn replay(&mut self, server_seq: u64) -> Vec<SeqEvent> {
+        if std::mem::take(&mut self.alone) && server_seq > 0 {
+            // Ours go after the server's copy of a resumed chat.
+            let ours: Vec<_> = self.transcript.since(0).cloned().collect();
+            self.transcript = Transcript::new(BUDGET);
+            self.transcript.skip_to(server_seq);
+            for mut event in ours {
+                event.seq += server_seq;
+                self.transcript.push(event);
+            }
+            return self.transcript.since(server_seq).cloned().collect();
+        }
         if server_seq > self.transcript.last_seq() {
             // The server's copy runs ahead (this host started without it).
             self.transcript.skip_to(server_seq);
@@ -859,6 +878,36 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn events_numbered_before_a_late_welcome_go_after_the_server_copy() {
+        let (writes, _rx) = mpsc::unbounded_channel();
+        let mut host = Host {
+            agent: AgentCli::Claude,
+            driver: drivers::driver(AgentCli::Claude, Options::default()),
+            transcript: Transcript::new(BUDGET),
+            printer: Printer::default(),
+            link: None,
+            hello: None,
+            writes,
+            typed: BTreeMap::new(),
+            session: None,
+            alone: true,
+        };
+        for seq in 1..=2 {
+            host.transcript.push(SeqEvent {
+                seq,
+                at: 0,
+                event: ChatEvent::TurnStarted,
+            });
+        }
+        let sent: Vec<_> = host.replay(5).iter().map(|event| event.seq).collect();
+        assert_eq!(sent, [6, 7]);
+        assert_eq!(host.transcript.last_seq(), 7);
+        // Later welcomes resend as usual.
+        let sent: Vec<_> = host.replay(6).iter().map(|event| event.seq).collect();
+        assert_eq!(sent, [7]);
+    }
 
     #[tokio::test]
     async fn long_lines_are_dropped_and_reading_goes_on() {

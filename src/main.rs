@@ -536,7 +536,23 @@ async fn main() {
     forge::status::spawn(state.clone());
     if let Some(dir) = state_file.as_ref().and_then(|p| p.parent()) {
         state.read().await.tasks.load(dir.join("tasks.json"));
-        state.read().await.chats.set_dir(dir.join("chats"));
+        {
+            let mgr = state.read().await;
+            let panes = mgr
+                .sessions
+                .iter()
+                .flat_map(|session| &session.windows)
+                .flat_map(|window| &window.panes)
+                .filter_map(|pane| pane.chat.as_ref().map(|chat| chat.id));
+            let steps = mgr
+                .tasks
+                .list()
+                .into_iter()
+                .flat_map(|task| task.steps)
+                .filter_map(|step| step.chat.map(|chat| chat.id));
+            mgr.chats
+                .set_dir(dir.join("chats"), panes.chain(steps).collect());
+        }
         chat::store::spawn_saver(state.clone());
     }
     tasks::spawn(state.clone());

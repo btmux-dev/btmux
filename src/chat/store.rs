@@ -307,10 +307,11 @@ impl Chat {
 }
 
 impl Chats {
-    /// Chats are saved in `dir`; files nothing changed for 30 days go.
-    pub fn set_dir(&self, dir: PathBuf) {
+    /// Chats are saved in `dir`; files nothing changed for 30 days go,
+    /// unless a pane or task still has the chat (`keep`).
+    pub fn set_dir(&self, dir: PathBuf, keep: HashSet<Uuid>) {
         *self.dir.lock().unwrap() = Some(dir.clone());
-        std::thread::spawn(move || prune(&dir, PRUNE_AFTER));
+        std::thread::spawn(move || prune(&dir, PRUNE_AFTER, &keep));
     }
 
     pub fn dir(&self) -> Option<PathBuf> {
@@ -688,6 +689,8 @@ impl Save {
             let tmp = self.path.with_extension("tmp");
             let mut file = private_file(&tmp, true)?;
             file.write_all(self.text.as_bytes())?;
+            // On disk before it replaces the file, which a crash would empty.
+            file.sync_all()?;
             drop(file);
             return std::fs::rename(&tmp, &self.path);
         }
@@ -739,7 +742,9 @@ pub fn spawn_saver(state: crate::AppState) {
 
 /// Reads a saved chat: its header and events, bounded as a transcript.
 pub fn load(dir: &Path, expected: &PaneChat) -> Option<(PaneChat, Vec<SeqEvent>)> {
-    let text = std::fs::read_to_string(chat_file(dir, expected.id)).ok()?;
+    // Lossy, so a line cut short in a character loses only itself.
+    let bytes = std::fs::read(chat_file(dir, expected.id)).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
     let mut lines = text.lines().peekable();
     let chat = match serde_json::from_str::<Header>(lines.peek()?) {
         Ok(header) if header.chat.id == expected.id && header.chat.agent == expected.agent => {
@@ -759,7 +764,7 @@ pub fn load(dir: &Path, expected: &PaneChat) -> Option<(PaneChat, Vec<SeqEvent>)
     Some((chat, events))
 }
 
-fn prune(dir: &Path, age: Duration) {
+fn prune(dir: &Path, age: Duration, keep: &HashSet<Uuid>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -770,10 +775,13 @@ fn prune(dir: &Path, age: Duration) {
             .ok()
             .and_then(|modified| modified.elapsed().ok())
             .is_some_and(|elapsed| elapsed > age);
-        let ours = entry
-            .file_name()
-            .to_str()
-            .is_some_and(|name| name.ends_with(".jsonl") || name.ends_with(".tmp"));
+        let name = entry.file_name();
+        let name = name.to_str().unwrap_or_default();
+        let kept = name
+            .strip_suffix(".jsonl")
+            .and_then(|id| Uuid::parse_str(id).ok())
+            .is_some_and(|id| keep.contains(&id));
+        let ours = !kept && (name.ends_with(".jsonl") || name.ends_with(".tmp"));
         if old && ours {
             let _ = std::fs::remove_file(entry.path());
         }
@@ -924,6 +932,18 @@ mod tests {
     }
 
     #[test]
+    fn pruning_keeps_chats_panes_and_tasks_have() {
+        let dir = TempDir::new();
+        let (kept, old) = (Uuid::new_v4(), Uuid::new_v4());
+        for id in [kept, old] {
+            std::fs::write(chat_file(dir.0.as_path(), id), "{}\n").unwrap();
+        }
+        prune(&dir.0, Duration::ZERO, &HashSet::from([kept]));
+        assert!(chat_file(dir.0.as_path(), kept).exists());
+        assert!(!chat_file(dir.0.as_path(), old).exists());
+    }
+
+    #[test]
     fn saves_append_finals_and_load_back() {
         let dir = TempDir::new();
         let chats = Chats::default();
@@ -957,7 +977,15 @@ mod tests {
         let (loaded, events) = load(dir.0.as_path(), &chat).unwrap();
         assert_eq!(loaded, chat);
         let kinds: Vec<_> = events.iter().map(|e| (e.seq, e.event.clone())).collect();
-        assert_eq!(kinds, [(1, ChatEvent::TurnStarted), (3, message)]);
+        assert_eq!(kinds, [(1, ChatEvent::TurnStarted), (3, message.clone())]);
+        // An append cut short in a character costs only its own line.
+        let path = chat_file(dir.0.as_path(), chat.id);
+        let whole = std::fs::read(&path).unwrap();
+        let mut torn = whole.clone();
+        torn.extend_from_slice(b"{\"seq\":4,\"text\":\"\xe2\x80");
+        std::fs::write(&path, &torn).unwrap();
+        assert_eq!(load(dir.0.as_path(), &chat).unwrap().1.len(), 2);
+        std::fs::write(&path, &whole).unwrap();
         // Closing the pane removes it unless kept.
         chats.host_events(
             pane,
