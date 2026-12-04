@@ -415,6 +415,9 @@ async function codex() {
         log({ thread: params });
         reply({ thread: { id: thread }, model: params.model ?? 'fake-gpt', ...opened(params) });
         break;
+      case 'config/read':
+        reply({ config: { sandbox_workspace_write: { writable_roots: ['/fake-root'], network_access: true } } });
+        break;
       case 'thread/resume':
         log({ resume: params });
         thread = params.threadId;

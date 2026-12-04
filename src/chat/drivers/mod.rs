@@ -87,6 +87,16 @@ pub fn driver(agent: AgentCli, options: Options) -> Box<dyn Driver> {
     }
 }
 
+/// The permissions a chat's mode stands for, to resume it in that mode.
+pub fn permissions_of(agent: AgentCli, mode: &str) -> Option<Permissions> {
+    match agent {
+        AgentCli::Claude => claude::permissions_of(mode),
+        AgentCli::Codex => codex::permissions_of(mode),
+        // agy shows `default` for Bypass too, which is a flag.
+        AgentCli::Agy => None,
+    }
+}
+
 /// The agent's TUI command line resuming `session`.
 pub fn tui_resume_args(agent: AgentCli, session: &str) -> Vec<String> {
     match agent {

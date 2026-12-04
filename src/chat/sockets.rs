@@ -117,6 +117,13 @@ async fn host_socket(state: AppState, pane_id: Uuid, socket: WebSocket) {
             Some((task, _)) => task.permissions,
             None => config.permissions,
         };
+        // A resumed chat goes on in the mode it was last in.
+        let permissions = mgr
+            .chats
+            .state(pane_id)
+            .and_then(|chat| chat.info.mode)
+            .and_then(|mode| crate::chat::drivers::permissions_of(agent, &mode))
+            .unwrap_or(permissions);
         let settings = HostSettings {
             permissions,
             extra_args: config.args(agent).to_vec(),
@@ -809,8 +816,17 @@ mod link_tests {
         };
         to_link
             .send(LinkOut::Events(vec![
-                at(1, ChatEvent::TurnStarted),
-                at(2, permission),
+                at(
+                    1,
+                    ChatEvent::SessionInfo {
+                        info: crate::chat::event::SessionInfo {
+                            mode: Some("ask".into()),
+                            ..Default::default()
+                        },
+                    },
+                ),
+                at(2, ChatEvent::TurnStarted),
+                at(3, permission),
             ]))
             .unwrap();
         until(&state, |mgr| {
@@ -847,21 +863,29 @@ mod link_tests {
             other,
         );
         let LinkIn::Welcome {
-            last_seq, replay, ..
+            last_seq,
+            replay,
+            settings,
+            ..
         } = next(&mut from_link).await
         else {
             panic!("no second welcome")
         };
-        assert_eq!(last_seq, 2);
+        assert_eq!(last_seq, 3);
+        // A host taking over goes on in the mode the chat was last in.
+        assert_eq!(
+            settings.unwrap().permissions,
+            crate::chat::drivers::Permissions::Ask
+        );
         let done = ChatEvent::TurnEnded {
             reason: crate::chat::event::TurnEnd::Done,
             usage: None,
             message: None,
         };
-        to_link.send(LinkOut::Events(vec![at(4, done)])).unwrap();
+        to_link.send(LinkOut::Events(vec![at(5, done)])).unwrap();
         replay
             .send(vec![at(
-                3,
+                4,
                 ChatEvent::AssistantMessage {
                     id: "reply".into(),
                     text: "Buffered while disconnected".into(),
@@ -874,13 +898,13 @@ mod link_tests {
         })
         .await;
         let read = crate::chat::api::read(&state, pane, Some(1)).await.unwrap();
-        assert_eq!(read.last_seq, 4);
+        assert_eq!(read.last_seq, 5);
         assert_eq!(
             read.events
                 .iter()
                 .map(|event| event.seq)
                 .collect::<Vec<_>>(),
-            [2, 3, 4]
+            [2, 3, 4, 5]
         );
 
         // Bye ends the chat in the pane.

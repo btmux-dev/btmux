@@ -66,6 +66,17 @@ fn mode_id(permissions: Permissions) -> &'static str {
     }
 }
 
+pub(super) fn permissions_of(mode: &str) -> Option<Permissions> {
+    [
+        Permissions::Ask,
+        Permissions::AcceptEdits,
+        Permissions::Auto,
+        Permissions::Bypass,
+    ]
+    .into_iter()
+    .find(|p| mode_id(*p) == mode)
+}
+
 fn modes() -> Vec<ModeInfo> {
     [
         (Permissions::Ask, "Ask"),
@@ -303,6 +314,8 @@ impl Codex {
                     });
                     self.send_waiting(out);
                 }
+                // Older Codex: switches use workspace-write's defaults.
+                "config/read" => {}
                 _ => out.event(ChatEvent::Error { message: text }),
             }
             return;
@@ -326,6 +339,21 @@ impl Codex {
                     info: self.info.clone(),
                 });
                 self.send_waiting(out);
+            }
+            "config/read" if self.workspace.is_none() => {
+                let config = &result["config"]["sandbox_workspace_write"];
+                let mut workspace = json!({ "type": "workspaceWrite" });
+                for (from, to) in [
+                    ("writable_roots", "writableRoots"),
+                    ("network_access", "networkAccess"),
+                    ("exclude_tmpdir_env_var", "excludeTmpdirEnvVar"),
+                    ("exclude_slash_tmp", "excludeSlashTmp"),
+                ] {
+                    if let Some(value) = config.get(from).filter(|v| !v.is_null()) {
+                        workspace[to] = value.clone();
+                    }
+                }
+                self.workspace = Some(workspace);
             }
             "turn/start" => {
                 if let Some(mode) = mode {
@@ -978,6 +1006,8 @@ impl Driver for Codex {
             }
             None => self.request("thread/start", params, out),
         }
+        // The user's workspace-write settings, for a thread that isn't in it.
+        self.request("config/read", json!({ "cwd": self.options.cwd }), out);
     }
 
     fn receive(&mut self, message: Value, out: &mut Out) {
@@ -1030,15 +1060,7 @@ impl Driver for Codex {
                 });
             }
             HostCommand::SetMode { mode } => {
-                let mode = [
-                    Permissions::Ask,
-                    Permissions::AcceptEdits,
-                    Permissions::Auto,
-                    Permissions::Bypass,
-                ]
-                .into_iter()
-                .find(|p| mode_id(*p) == mode)
-                .ok_or_else(|| format!("unknown mode {mode}"))?;
+                let mode = permissions_of(&mode).ok_or_else(|| format!("unknown mode {mode}"))?;
                 // Sent with the next turn, as `turn/steer` takes none.
                 self.next_mode = Some(mode);
             }
@@ -1297,6 +1319,68 @@ mod tests {
             &mut out,
         );
         assert_eq!(codex.info.mode.as_deref(), Some("auto"));
+    }
+
+    #[test]
+    fn leaving_bypass_uses_the_users_workspace_settings() {
+        let mut codex = Codex::new(Options {
+            permissions: Permissions::Bypass,
+            ..Options::default()
+        });
+        let mut out = Out::default();
+        codex.start(&mut out);
+        assert_eq!(out.writes[2]["params"]["sandbox"], "danger-full-access");
+        let config = out
+            .writes
+            .iter()
+            .find(|w| w["method"] == "config/read")
+            .unwrap()["id"]
+            .clone();
+        codex.receive(
+            json!({"id": 2, "result": {"thread": {"id": "t"}, "approvalPolicy": "never",
+                "approvalsReviewer": "user", "sandbox": {"type": "dangerFullAccess"}}}),
+            &mut out,
+        );
+        assert_eq!(codex.info.mode.as_deref(), Some("bypass"));
+        codex.receive(
+            json!({"id": config, "result": {"config": {"sandbox_mode": null, "sandbox_workspace_write": {
+                "writable_roots": ["/extra"], "network_access": true,
+                "exclude_tmpdir_env_var": false, "exclude_slash_tmp": true}}}}),
+            &mut out,
+        );
+        codex
+            .command(
+                HostCommand::SetMode {
+                    mode: "accept-edits".into(),
+                },
+                &mut out,
+            )
+            .unwrap();
+        let params = turn(
+            &mut codex,
+            json!({"result": {"turn": {"id": "u"}}}),
+            &mut out,
+        );
+        assert_eq!(
+            params["sandboxPolicy"],
+            json!({"type": "workspaceWrite", "writableRoots": ["/extra"], "networkAccess": true,
+                "excludeTmpdirEnvVar": false, "excludeSlashTmp": true})
+        );
+        // A Codex without `config/read` isn't an error.
+        let mut codex = Codex::new(Options::default());
+        let mut out = Out::default();
+        codex.start(&mut out);
+        let config = out
+            .writes
+            .iter()
+            .find(|w| w["method"] == "config/read")
+            .unwrap()["id"]
+            .clone();
+        codex.receive(
+            json!({"id": config, "error": {"message": "unknown method"}}),
+            &mut out,
+        );
+        assert!(out.events.is_empty(), "{:?}", out.events);
     }
 
     #[test]

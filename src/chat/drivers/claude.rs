@@ -452,6 +452,17 @@ fn mode_for(permissions: Permissions) -> &'static str {
     }
 }
 
+pub(super) fn permissions_of(mode: &str) -> Option<Permissions> {
+    [
+        Permissions::Ask,
+        Permissions::AcceptEdits,
+        Permissions::Auto,
+        Permissions::Bypass,
+    ]
+    .into_iter()
+    .find(|p| mode_for(*p) == mode)
+}
+
 fn modes(permissions: Permissions) -> Vec<ModeInfo> {
     let mut modes = vec![
         ModeInfo {
