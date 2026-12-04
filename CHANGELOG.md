@@ -8,6 +8,8 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+## [0.0.236] - 2026-12-04
+
 ### Added
 
 - Chats render `$…$` and `$$…$$` math with KaTeX, toggled per pane with
@@ -22,9 +24,6 @@ actions, saved state, and API types can change in any release.
 - Tasks' chats default to `auto` permissions (`[tasks] chat-permissions`), as
   their terminal agents do, rather than `accept-edits`.
   ([PR 259](https://github.com/btmux-dev/btmux/pull/259))
-
-### Changed
-
 - The experimental `btmux-orchestrate` skill is removed; tasks replace it.
   ([PR 258](https://github.com/btmux-dev/btmux/pull/258))
 
