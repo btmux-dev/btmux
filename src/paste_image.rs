@@ -23,7 +23,7 @@ pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 /// Removed on shutdown.
 static DIR: Mutex<Option<PrivateDir>> = Mutex::new(None);
 
-fn extension(content_type: &str) -> Option<&'static str> {
+pub(crate) fn extension(content_type: &str) -> Option<&'static str> {
     let mime = content_type.split(';').next()?.trim();
     Some(match mime.to_ascii_lowercase().as_str() {
         "image/png" => "png",
@@ -39,8 +39,16 @@ fn save(ext: &str, bytes: &[u8]) -> Result<std::path::PathBuf, String> {
     if dir.as_ref().is_none_or(|d| !d.path().is_dir()) {
         *dir = Some(PrivateDir::new()?);
     }
+    save_in(dir.as_ref().unwrap(), ext, bytes)
+}
+
+pub(crate) fn save_in(
+    dir: &PrivateDir,
+    ext: &str,
+    bytes: &[u8],
+) -> Result<std::path::PathBuf, String> {
     let name = format!("paste-{}.{ext}", Uuid::new_v4().simple());
-    let path = dir.as_ref().unwrap().path().join(name);
+    let path = dir.path().join(name);
     crate::discovery::create_private_file(&path)
         .and_then(|mut file| file.write_all(bytes))
         .map_err(|e| format!("write {}: {e}", path.display()))?;

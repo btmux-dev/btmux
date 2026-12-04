@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, VecDeque};
 
+use base64::Engine as _;
 use serde_json::{json, Value};
 
 use super::{headline, Driver, Options, Out, Permissions};
@@ -34,7 +35,8 @@ pub struct Codex {
     /// Server requests awaiting an answer, by our string form of their id.
     pending: HashMap<String, (Value, Pending)>,
     /// Prompts waiting for a thread or for the new turn's ID.
-    waiting: VecDeque<HostCommand>,
+    waiting: VecDeque<Vec<Value>>,
+    images: Option<crate::ws::nvim::PrivateDir>,
     usage: Option<TurnUsage>,
     failure: Option<String>,
 }
@@ -56,6 +58,7 @@ impl Codex {
             requests: HashMap::new(),
             pending: HashMap::new(),
             waiting: VecDeque::new(),
+            images: None,
             usage: None,
             failure: None,
         }
@@ -75,26 +78,33 @@ impl Codex {
         }
     }
 
-    fn input(text: &str, images: &[crate::chat::event::ChatImage]) -> Vec<Value> {
+    fn input(
+        &mut self,
+        text: &str,
+        images: &[crate::chat::event::ChatImage],
+    ) -> Result<Vec<Value>, String> {
         let mut input = vec![json!({ "type": "text", "text": text })];
         for image in images {
+            let extension =
+                crate::paste_image::extension(&image.mime).ok_or("unsupported image type")?;
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(&image.data)
+                .map_err(|_| "invalid image data")?;
+            if self.images.is_none() {
+                self.images = Some(crate::ws::nvim::PrivateDir::new()?);
+            }
+            let path =
+                crate::paste_image::save_in(self.images.as_ref().unwrap(), extension, &bytes)?;
             input.push(json!({
-                "type": "image",
-                "url": format!("data:{};base64,{}", image.mime, image.data),
+                "type": "localImage",
+                "path": path,
             }));
         }
-        input
+        Ok(input)
     }
 
-    fn prompt(&mut self, text: String, images: Vec<crate::chat::event::ChatImage>, out: &mut Out) {
+    fn prompt(&mut self, input: Vec<Value>, out: &mut Out) {
         let thread = self.thread.clone().expect("thread is ready");
-        let input = Self::input(&text, &images);
-        out.event(ChatEvent::UserMessage {
-            text,
-            images: images.len() as u32,
-            queued: self.running,
-            automated: false,
-        });
         match (&self.turn, self.running) {
             (Some(turn), true) => {
                 let params = json!({ "threadId": thread, "expectedTurnId": turn, "input": input });
@@ -118,10 +128,10 @@ impl Codex {
 
     fn send_waiting(&mut self, out: &mut Out) {
         while self.thread.is_some() && (!self.running || self.turn.is_some()) {
-            let Some(HostCommand::Prompt { text, images }) = self.waiting.pop_front() else {
+            let Some(input) = self.waiting.pop_front() else {
                 break;
             };
-            self.prompt(text, images, out);
+            self.prompt(input, out);
         }
     }
 
@@ -729,8 +739,15 @@ impl Driver for Codex {
 
     fn command(&mut self, command: HostCommand, out: &mut Out) -> Result<(), String> {
         match command {
-            prompt @ HostCommand::Prompt { .. } => {
-                self.waiting.push_back(prompt);
+            HostCommand::Prompt { text, images } => {
+                let input = self.input(&text, &images)?;
+                out.event(ChatEvent::UserMessage {
+                    text,
+                    images: images.len() as u32,
+                    queued: self.running,
+                    automated: false,
+                });
+                self.waiting.push_back(input);
                 self.send_waiting(out);
             }
             HostCommand::Interrupt => {
@@ -771,6 +788,21 @@ impl Driver for Codex {
 mod tests {
     use super::*;
     use crate::chat::drivers::fixtures;
+
+    #[test]
+    fn images_use_private_local_files() {
+        let mut codex = Codex::new(Options::default());
+        let image = crate::chat::event::ChatImage {
+            mime: "image/png".into(),
+            data: "AQID".into(),
+        };
+        let input = codex.input("", &[image]).unwrap();
+        assert_eq!(input[1]["type"], "localImage");
+        let path = std::path::PathBuf::from(input[1]["path"].as_str().unwrap());
+        assert_eq!(std::fs::read(&path).unwrap(), [1, 2, 3]);
+        drop(codex);
+        assert!(!path.exists());
+    }
 
     #[test]
     fn prompts_wait_for_a_turn_id_and_picked_model_applies() {

@@ -15,7 +15,11 @@
 set -euo pipefail
 dir="${BTMUX_FAKE_AGENTS:-}"
 if [ "${1:-}" = --version ]; then
-  echo "2.1.999 (fake)"
+  if [ "${FAKE_AGENT_NAME:-claude}" = codex ]; then
+    echo "codex-cli 0.173.0"
+  else
+    echo "2.1.336 (Claude Code)"
+  fi
   exit 0
 fi
 # Model lists for the new task form, plan limits (no answer), and chats.

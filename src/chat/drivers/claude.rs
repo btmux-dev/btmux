@@ -2,7 +2,7 @@
 //! `claude -p --input-format stream-json --output-format stream-json`, with
 //! permission prompts sent to this host as `can_use_tool` control requests.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use serde_json::{json, Value};
 
@@ -29,6 +29,7 @@ pub struct Claude {
     info: SessionInfo,
     running: bool,
     interrupting: bool,
+    queue: VecDeque<(String, Vec<crate::chat::event::ChatImage>)>,
     pending: HashMap<String, Pending>,
     /// Text and thinking blocks seen per API message, streamed and final.
     streamed: HashMap<String, (u32, u32)>,
@@ -59,6 +60,7 @@ impl Claude {
             info,
             running: false,
             interrupting: false,
+            queue: VecDeque::new(),
             pending: HashMap::new(),
             streamed: HashMap::new(),
             finals: HashMap::new(),
@@ -83,6 +85,23 @@ impl Claude {
             self.interrupting = false;
             out.event(ChatEvent::TurnStarted);
         }
+    }
+
+    fn prompt(&mut self, text: String, images: Vec<crate::chat::event::ChatImage>, out: &mut Out) {
+        let mut content = vec![json!({ "type": "text", "text": text })];
+        for image in images {
+            content.push(json!({
+                "type": "image",
+                "source": { "type": "base64", "media_type": image.mime, "data": image.data },
+            }));
+        }
+        out.write(json!({
+            "type": "user",
+            "message": { "role": "user", "content": content },
+            "parent_tool_use_id": null,
+            "session_id": self.session,
+        }));
+        self.start_turn(out);
     }
 
     fn on_stream(&mut self, event: &Value, out: &mut Out) {
@@ -224,11 +243,16 @@ impl Claude {
         self.running = false;
         self.interrupting = false;
         self.streaming = None;
+        self.streamed.clear();
+        self.finals.clear();
         out.event(ChatEvent::TurnEnded {
             reason,
             usage: Some(usage),
             message: (reason != TurnEnd::Done).then_some(message).flatten(),
         });
+        if let Some((text, images)) = self.queue.pop_front() {
+            self.prompt(text, images, out);
+        }
     }
 
     fn on_control_request(&mut self, id: &str, request: &Value, out: &mut Out) {
@@ -541,6 +565,8 @@ impl Driver for Claude {
             "stream-json",
             "--verbose",
             "--include-partial-messages",
+            "--permission-prompts",
+            "host",
             "--permission-prompt-tool",
             "stdio",
             "--permission-mode",
@@ -669,26 +695,17 @@ impl Driver for Claude {
         match command {
             HostCommand::Prompt { text, images } => {
                 let queued = self.running;
-                let mut content = vec![json!({ "type": "text", "text": text })];
-                for image in &images {
-                    content.push(json!({
-                        "type": "image",
-                        "source": { "type": "base64", "media_type": image.mime, "data": image.data },
-                    }));
-                }
-                out.write(json!({
-                    "type": "user",
-                    "message": { "role": "user", "content": content },
-                    "parent_tool_use_id": null,
-                    "session_id": self.session,
-                }));
                 out.event(ChatEvent::UserMessage {
-                    text,
+                    text: text.clone(),
                     images: images.len() as u32,
                     queued,
                     automated: false,
                 });
-                self.start_turn(out);
+                if queued {
+                    self.queue.push_back((text, images));
+                } else {
+                    self.prompt(text, images, out);
+                }
             }
             HostCommand::Interrupt => {
                 if !self.running {

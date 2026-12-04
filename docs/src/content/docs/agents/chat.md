@@ -23,7 +23,8 @@ The command palette also has **New chat (Claude Code)**, **(Codex)**, and
 **(Antigravity CLI)**, and **Toggle chat**, which shows or hides the chat over
 the active pane. `btmux chat` takes the agent (`claude`, `codex`, or `agy`),
 `--model`, `--effort`, `--resume` with a session ID to continue, and
-`--window` for a new window. The agent's CLI must be installed on the server.
+`--window` for a new window. Chats require Claude Code 2.1.336, Codex 0.173.0,
+or Antigravity CLI 1.5.24 or newer, installed where the pane runs.
 
 ## Using a chat
 

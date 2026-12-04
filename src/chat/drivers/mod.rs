@@ -1,6 +1,6 @@
 //! One driver per agent protocol, each a state machine from the agent's
 //! output lines (and the server's commands) to `ChatEvent`s and the lines to
-//! write back. They do no I/O, so recorded sessions test them.
+//! write back. Recorded sessions test their protocol handling.
 
 pub mod acp;
 pub mod claude;
@@ -97,9 +97,9 @@ pub fn tui_resume_args(agent: AgentCli, session: &str) -> Vec<String> {
 /// The oldest version whose protocol btmux was checked against.
 pub fn min_version(agent: AgentCli) -> [u64; 3] {
     match agent {
-        AgentCli::Claude => [2, 1, 0],
-        AgentCli::Codex => [0, 170, 0],
-        AgentCli::Agy => [1, 5, 0],
+        AgentCli::Claude => [2, 1, 336],
+        AgentCli::Codex => [0, 173, 0],
+        AgentCli::Agy => [1, 5, 24],
     }
 }
 

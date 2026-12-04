@@ -668,10 +668,8 @@ mod tests {
         let prompts: Vec<_> = out
             .writes
             .iter()
-            .filter_map(|line| {
-                (line["method"] == "session/prompt")
-                    .then(|| line["params"]["prompt"][0]["text"].as_str().unwrap())
-            })
+            .filter(|line| line["method"] == "session/prompt")
+            .map(|line| line["params"]["prompt"][0]["text"].as_str().unwrap())
             .collect();
         assert_eq!(prompts, ["first", "second", "third"]);
     }
