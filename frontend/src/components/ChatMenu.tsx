@@ -2,7 +2,10 @@ import { DropdownMenu, type DropdownMenuOption } from '@astryxdesign/core/Dropdo
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { MessagesSquare } from 'lucide-react';
 import type { AgentCli } from '../generated/protocol';
+import { chatAgents } from '../lib/chat/agents';
 import { cliLabel } from '../lib/tasks';
+import { chatOver, useStore } from '../state/store';
+import type { SessionState } from '../state/types';
 import { AGENTS } from './AgentIcon';
 
 interface ChatMenuProps {
@@ -14,6 +17,17 @@ interface ChatMenuProps {
   agents: AgentCli[];
   onToggle: () => void;
   onNew: (agent: AgentCli) => void;
+}
+
+export function useChatMenuState(session: SessionState | undefined) {
+  const config = useStore((state) => state.config);
+  const sandboxHealth = useStore((state) => state.sandboxHealth);
+  const window = session?.windows[session.active_window];
+  const pane = window?.zoomed_pane
+    ? window.panes.find((item) => item.id === window.zoomed_pane)
+    : window?.panes[window.active_pane];
+  const shown = useStore((state) => chatOver(state, pane?.id));
+  return { hasChat: !!pane?.chat, shown, agents: chatAgents(config, session, sandboxHealth) ?? [] };
 }
 
 /**
@@ -49,8 +63,8 @@ export function chatMenuItems(
   return items;
 }
 
-/** The status bar's chat button. */
-export function ChatMenu(props: ChatMenuProps) {
+/** The status bar or phone dock's chat button. */
+export function ChatMenu({ size = 'sm', ...props }: ChatMenuProps & { size?: 'sm' | 'lg' }) {
   return (
     <DropdownMenu
       placement="above"
@@ -58,9 +72,9 @@ export function ChatMenu(props: ChatMenuProps) {
       presentation="adaptive"
       hasChevron={false}
       renderTrigger={(trigger) => (
-        <IconButton label="Chat" tooltip="Chat" variant="ghost" size="sm" icon={<MessagesSquare />} {...trigger} />
+        <IconButton label="Chat" tooltip="Chat" variant="ghost" size={size} icon={<MessagesSquare />} {...trigger} />
       )}
-      items={chatMenuItems(props)}
+      items={chatMenuItems(props, size === 'lg')}
     />
   );
 }

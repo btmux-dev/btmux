@@ -19,13 +19,13 @@ terminal interface and you can switch to that at any time.
 | `btmux chat`          | Runs a chat in this pane                                     |
 | `btmux chat codex --split -- 'Fix the build'` | In a new pane beside this one, with a first message |
 
-`<prefix> + A` and the command palette's **New chat** list the agents
-installed on the server, the default agent first: pick one with the arrow
+`<prefix> + A` and the command palette's **New chat** list the installed
+agents with your default first when available. Pick one with the arrow
 keys and Enter. The status bar's chat button lists them too, and shows or
 hides the chat over the active pane when it has one, as **Toggle chat** in
-the palette does. On a narrow screen, they are in the Tools menu. In a
-[sandboxed session](../features/sandbox.md), chats run in the VM, so the
-menus offer the agents btmux installs there, Claude Code and Codex.
+the palette does. On narrow windows, use the Tools menu. On a phone, use
+the chat button in the dock. In a [sandboxed session](../features/sandbox.md),
+the menus list the agents installed in the VM for the session's shell.
 
 `btmux chat` takes the agent (`claude`, `codex`, or `agy`; the default agent
 without one), `--model`, `--effort`, `--resume` with a session ID to

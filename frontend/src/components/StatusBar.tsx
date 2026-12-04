@@ -11,7 +11,7 @@ import { Activity, Box, Cast, Ellipsis, FolderOpen, GitBranch, Globe, Menu } fro
 import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
 import { NARROW_QUERY } from '../lib/touch';
-import { chatOver, useStore, type FileBrowserMode } from '../state/store';
+import { useStore, type FileBrowserMode } from '../state/store';
 import { chromePalette } from '../lib/chrome-colors';
 import { sortWindows, WINDOW_MRU_EVENT } from '../state/windowMru';
 import { getAnimations, getWindowSort } from '../state/configDefaults';
@@ -23,8 +23,8 @@ import { runAction } from '../hooks/useKeybindings';
 import { TailscaleButton } from './TailscaleButton';
 import { MultipassButton } from './MultipassButton';
 import { EditorMenu } from './EditorMenu';
-import { ChatMenu, chatMenuItems } from './ChatMenu';
-import { chatAgents, newChat } from '../lib/chat/agents';
+import { ChatMenu, chatMenuItems, useChatMenuState } from './ChatMenu';
+import { newChat } from '../lib/chat/agents';
 import type { AgentCli } from '../generated/protocol';
 import { ReconnectingIndicator } from './ConnectionBanner';
 import type { AgentState } from '../state/types';
@@ -38,7 +38,6 @@ window.addEventListener(WINDOW_MRU_EVENT, () => mruVersion++);
 export function StatusBar({ sessionId, send }: { sessionId: string; send: (message: ClientMessage) => void }) {
   const sessions = useStore((state) => state.allSessions);
   const config = useStore((state) => state.config);
-  const sandboxHealth = useStore((state) => state.sandboxHealth);
   const prefixActive = useStore((state) => state.prefixActive);
   const keyOverlay = useStore((state) => state.keyOverlay);
   const navigate = useNavigate();
@@ -53,9 +52,7 @@ export function StatusBar({ sessionId, send }: { sessionId: string; send: (messa
   const session = sessions.find((session) => session.id === sessionId);
   const activeWindow = session?.windows[session.active_window];
   const pane = activeWindow?.panes[activeWindow.active_pane];
-  // The pane `toggle-chat` acts on.
-  const chatPane = activeWindow?.panes.find((item) => item.id === (activeWindow.zoomed_pane ?? pane?.id));
-  const chatShown = useStore((state) => chatOver(state, chatPane?.id));
+  const chatMenu = useChatMenuState(session);
   if (!session) return null;
   const state = useStore.getState;
   const closeModals = () => {
@@ -84,9 +81,7 @@ export function StatusBar({ sessionId, send }: { sessionId: string; send: (messa
     runAction('browser', session.id, send, (name) => navigate(`/s/${encodeURIComponent(name)}`));
   };
   const chat = {
-    hasChat: !!chatPane?.chat,
-    shown: chatShown,
-    agents: chatAgents(config, session, sandboxHealth) ?? [],
+    ...chatMenu,
     onToggle: () => {
       closeModals();
       state().setFileBrowserOpen(false);
