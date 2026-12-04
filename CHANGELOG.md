@@ -22,6 +22,7 @@ actions, saved state, and API types can change in any release.
   the skill through `btmux skill setup`, usage through `btmux grok`, its plan
   limit in agent view, its models in the new task form, and Grok Build as a
   task agent (`grok`) and in chats (`grok agent stdio`).
+  ([PR 261](https://github.com/btmux-dev/btmux/pull/261))
 
 ### Changed
 
