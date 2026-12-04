@@ -906,10 +906,13 @@ pub struct TasksConfig {
     pub merge_method: MergeMethod,
     /// Arguments every task's Claude Code gets, before its approval mode,
     /// model, and effort.
+    #[serde(deserialize_with = "claude_task_args")]
     pub claude_args: Vec<String>,
     /// Arguments every task's Codex gets.
+    #[serde(deserialize_with = "codex_task_args")]
     pub codex_args: Vec<String>,
     /// Arguments every task's Antigravity CLI gets.
+    #[serde(deserialize_with = "agy_task_args")]
     pub agy_args: Vec<String>,
     /// Trust a task's worktree for Antigravity CLI when it trusts the
     /// repository, as Claude Code and Codex do themselves.
@@ -968,6 +971,34 @@ impl ChatConfig {
 }
 
 /// `codex app-server` takes only config overrides and features.
+/// `[tasks] *-args` without approval flags, which `permissions` sets.
+fn task_args<'de, D: serde::Deserializer<'de>>(
+    de: D,
+    cli: crate::tasks::AgentCli,
+) -> Result<Vec<String>, D::Error> {
+    let args = Vec::<String>::deserialize(de)?;
+    if let Some(flag) = crate::tasks::api::approval_flag(cli, &args) {
+        return Err(serde::de::Error::custom(format!(
+            "{flag:?} sets the approval mode, which `permissions` in [tasks] (or a task's own) \
+             sets now; remove it from {}-args",
+            cli.program()
+        )));
+    }
+    Ok(args)
+}
+
+fn claude_task_args<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Vec<String>, D::Error> {
+    task_args(de, crate::tasks::AgentCli::Claude)
+}
+
+fn codex_task_args<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Vec<String>, D::Error> {
+    task_args(de, crate::tasks::AgentCli::Codex)
+}
+
+fn agy_task_args<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Vec<String>, D::Error> {
+    task_args(de, crate::tasks::AgentCli::Agy)
+}
+
 fn codex_chat_args<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Vec<String>, D::Error> {
     let args = Vec::<String>::deserialize(de)?;
     for pair in args.chunks(2) {
@@ -2483,7 +2514,7 @@ pub fn generate_config_toml() -> String {
 # Tasks in the agent view: an implementer agent carries out a task in its own Git
 # worktree, review stages check the work, and it ends in a pull request (through
 # `gh`, `glab`, or `gt`). Agent arguments come before the approval mode, model,
-# effort, and prompt.
+# effort, and prompt, and can't set the approval mode themselves.
 # [tasks]
 # clone-dir = "~/src"   # where repositories given by URL are cloned
 # merge-method = "squash"   # "squash", "merge", or "rebase"
@@ -3733,6 +3764,23 @@ palette:
             crate::chat::drivers::Permissions::AcceptEdits
         );
         assert!(toml::from_str::<FileConfig>("[tasks]\nchat-permissions = \"ask\"\n").is_err());
+        // Approval flags in the arguments would clash with `permissions`'s:
+        // Codex refuses a second `--approve-for-me`, and a Bypass flag would
+        // outlive an Ask task.
+        for (key, value) in [
+            ("codex-args", r#"["--approve-for-me"]"#),
+            ("claude-args", r#"["--dangerously-skip-permissions"]"#),
+            ("agy-args", r#"["--mode", "auto"]"#),
+        ] {
+            let Err(error) = toml::from_str::<FileConfig>(&format!("[tasks]\n{key} = {value}\n"))
+            else {
+                panic!("{key} took {value}");
+            };
+            let error = error.to_string();
+            assert!(error.contains("permissions"), "{error}");
+        }
+        let file: FileConfig = toml::from_str("[tasks]\ncodex-args = [\"--search\"]\n").unwrap();
+        assert_eq!(file.tasks.codex_args, ["--search"]);
         for bad in [r#"["--yolo"]"#, r#"["-c"]"#, r#"["-c", "--yolo"]"#] {
             assert!(
                 toml::from_str::<FileConfig>(&format!("[chat]\ncodex-args = {bad}\n")).is_err(),
