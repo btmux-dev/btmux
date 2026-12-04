@@ -386,7 +386,7 @@ The server forwards the first browser answer to a request (`Chats::answer`).
 sends a prompt command and returns the last reply as `screen`; `POST
 /api/chats`, `GET /api/panes/{id}/chat`, and MCP's `create_chat`/`read_chat`
 are in `api.rs`. `[chat]` holds `default-agent`, `permissions` (`ask`,
-`accept-edits`, `auto`, `bypass`; `auto` is each agent's auto mode, Codex's
+`accept-edits`, `auto`, `bypass`; `auto` is each agent's auto mode, for Codex
 the `auto_review` approvals reviewer), and `*-args`. `ClientConfig.chat_agents` lists the
 agents whose CLI `agents.rs` finds (as plan limits do, the shell's `PATH` asked
 once at startup), for the `new-chat` picker and the status bar's `ChatMenu`;
