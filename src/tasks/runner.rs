@@ -178,6 +178,9 @@ impl Runner {
         self.polled
             .retain(|id, _| tasks.iter().any(|t| t.id == *id && t.phase == Phase::Ready));
         for task in tasks {
+            if task.phase == Phase::Draft {
+                continue;
+            }
             if task.phase.finished() || task.attention.as_ref().is_some_and(|a| a.reason.holds()) {
                 if let Some(poll) = self.polled.get_mut(&task.id) {
                     poll.held = true;
@@ -228,7 +231,7 @@ resolved, or choose Clean up to discard the worktree's changes."
                 });
                 Ok(())
             }
-            Phase::Done | Phase::Canceled => Ok(()),
+            Phase::Draft | Phase::Done | Phase::Canceled => Ok(()),
         }
     }
 
@@ -1862,6 +1865,7 @@ mod tests {
             attention: None,
             cleaned_up: false,
             check_rounds: Vec::new(),
+            request: None,
         }
     }
 
@@ -2537,6 +2541,29 @@ mod tests {
 
     async fn get(state: &AppState, id: TaskId) -> Task {
         state.read().await.tasks.get(id).unwrap()
+    }
+
+    #[tokio::test]
+    async fn skips_drafts() {
+        let mgr = crate::tasks::tests::manager();
+        let mut spec = crate::tasks::tests::spec();
+        // Setup would fail here, asking for attention.
+        spec.repo = std::env::temp_dir()
+            .join(format!("btmux-missing-{}", Uuid::new_v4()))
+            .to_string_lossy()
+            .into_owned();
+        let request = crate::tasks::TaskRequest::Explicit(spec.clone());
+        let draft = crate::tasks::create_draft(&mgr, request).unwrap();
+        let task = crate::tasks::create(&mgr, spec).unwrap();
+        let sessions = mgr.sessions.len();
+        let state = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
+        Runner::default().pass(&state).await;
+        let draft = get(&state, draft).await;
+        assert_eq!(draft.phase, Phase::Draft);
+        assert!(draft.attention.is_none());
+        assert!(draft.worktree.is_none() && draft.branch.is_none());
+        assert!(get(&state, task).await.attention.is_some());
+        assert_eq!(state.read().await.sessions.len(), sessions);
     }
 
     #[tokio::test]

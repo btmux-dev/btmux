@@ -16,6 +16,7 @@ The list groups tasks by what they wait for:
 | Group             | Tasks                                                                            |
 | ----------------- | -------------------------------------------------------------------------------- |
 | Needs you         | Waiting for [your answer or decision](#when-a-task-needs-you)                    |
+| Drafts            | [Saved, not started](#drafts)                                                    |
 | Running           | Setting up or working on a step                                                  |
 | Running checks    | Waiting for the pull request's checks                                            |
 | Merging           | Ready to merge automatically, awaiting the forge, or cleaning up after the merge |
@@ -56,8 +57,34 @@ the efforts the chosen model takes. A repository given as a URL is cloned
 into `clone-dir` (`~/src` by default), or reused if it is already there.
 Tasks are numbered 1, 2, 3, and so on.
 
-To start from saved settings, pick a [profile](#profiles). You can also
-create one from a shell or an agent; see [Automation](#automation).
+To start from saved settings, pick a [profile](#profiles). To look it over
+before it starts, choose **Save as draft**. You can also create one from a
+shell or an agent; see [Automation](#automation).
+
+## Drafts
+
+A draft is a task that is saved and listed but doesn't run until you start
+it, and you can change it until then. It's for work you want to look over
+first: ask an agent to "create a draft task for this", then read it, amend
+it, and start it.
+
+Drafts are listed under **Drafts** with a **Draft** badge. Choose one to
+open it in the new task form, with these buttons:
+
+| Button     | Does                                                       |
+| ---------- | ---------------------------------------------------------- |
+| Start      | Saves the form and starts the task, which keeps its number |
+| Save draft | Saves the form, still as a draft                           |
+| Delete     | Removes the draft                                          |
+
+A draft runs nothing: it has no worktree, branch, window, or pull request
+until it starts. It is checked when saved, as a new task is, and again when
+it starts. A draft made from a [profile](#profiles) keeps the profile's
+name and takes the profile's settings when it starts, so changes to the
+profile meanwhile apply. In the form, the profile stays linked while you
+leave its settings as they are. Once you change them, the draft keeps yours.
+If the profile is deleted, choose another profile or **Use current settings**
+to keep the settings from when the draft was last saved.
 
 ## Profiles
 
@@ -331,9 +358,26 @@ and `--reviewer-questions` are the form's other fields.
 | `--review AGENT[,model=M][,effort=E][,fixer=F]` | A review stage; repeat it for more. `fixer` is `reviewer` (the default) or `implementer`. No stages by default |
 | `--review self`                                 | A stage where the implementer reviews its own work                                                             |
 
+`--draft` saves a [draft](#drafts) instead, which `btmux task start` starts:
+
+```sh
+id=$(btmux task create 'Fix the login timeout' --profile thorough --draft <<'EOF'
+Sessions expire after 5 minutes instead of 30.
+EOF
+)
+btmux task edit "$id" 'Fix the session timeout' 'Sessions expire too soon.' --profile thorough
+btmux task start "$id"
+```
+
+`btmux task edit` replaces a draft's title, description, and settings with
+the same arguments `create` takes; without `--repo`, the draft keeps its
+repository.
+
 | Shell                                    | MCP tool        | REST                          | Does                                          |
 | ---------------------------------------- | --------------- | ----------------------------- | --------------------------------------------- |
-| `btmux task create`                      | `create_task`   | `POST /api/tasks`             | Creates a task                                |
+| `btmux task create`                      | `create_task`   | `POST /api/tasks`             | Creates a task, or a draft with `draft`       |
+| `btmux task edit`                        | `task_action`   | `POST /api/tasks/<id>/action` | Replaces a draft's request (`update_draft`)   |
+| `btmux task start`                       | `task_action`   | `POST /api/tasks/<id>/action` | Starts a draft (`start`)                      |
 | `btmux task list`                        | `list_tasks`    | `GET /api/tasks`              | Lists tasks, without descriptions and reports |
 | `btmux task show`                        | `get_task`      | `GET /api/tasks/<id>`         | Returns one with everything                   |
 | `btmux task wait`                        | `wait_for_task` | `GET /api/tasks/<id>/wait`    | Waits until the task is in one of some states |
@@ -348,6 +392,7 @@ A listed task has a `state`:
 
 | State       | The task                                                                          |
 | ----------- | --------------------------------------------------------------------------------- |
+| `draft`     | Is a draft, waiting for someone to start it                                       |
 | `running`   | Is setting up, being worked on, or merging                                        |
 | `attention` | Waits for you. Its `attention` says [why](#when-a-task-needs-you) and names the pane |
 | `ready`     | Agent steps are done and the task waits for a manual merge or cleanup             |
@@ -355,13 +400,18 @@ A listed task has a `state`:
 
 Waiting ends on `attention`, `ready`, or `finished` unless you name others
 (`--state`, `states`), and after 10 minutes by default, an hour at most. The
-command exits 2 on a timeout. A nudged task keeps its `attention` until the
+command exits 2 on a timeout. Waiting on a draft returns at once, in state
+`draft`. A nudged task keeps its `attention` until the
 agent works again.
 
 Actions are `cancel`, `retry`, `restart-step`, `mark-done`, `nudge` (remind to
-report), `fix-checks`, `resolve-conflicts`, `merge`, `clean-up`, and `delete`. Over REST the body is
-`{"type": "cancel"}`, with underscores (`restart_step`); `mark_done` takes a
-`summary`. For `clean_up`, REST takes `keep_branch`. The CLI and MCP keep
+report), `fix-checks`, `resolve-conflicts`, `merge`, `clean-up`, `delete`
+(of a finished task or a draft), and, for drafts, `start` and `update_draft`.
+Over REST the body is `{"type": "cancel"}`, with underscores (`restart_step`);
+`mark_done` takes a `summary`, and `update_draft` a `request` with the fields
+`POST /api/tasks` takes, without `draft`. REST and MCP also accept an optional
+`request` with `start` to apply edits and start the draft together. For
+`clean_up`, REST takes `keep_branch`. The CLI and MCP keep
 the branch by default. `--delete-branch` or `delete_branch` deletes the
 local branch and also deletes the remote branch after a merge.
 
@@ -375,8 +425,9 @@ from 1. Over REST and MCP, `add_stages` takes `stages` as in a new task, and
 ### Tasks can't create tasks
 
 A task's agents can't create more tasks, so one can't multiply. btmux refuses
-to create a task from a pane of an unfinished task: those its agents run in,
-any other in its window, and any in its worktree. The CLI names its pane, and
+to create or start a task from a pane of an unfinished task: those its agents
+run in, any other in its window, and any in its worktree. They can create,
+amend, and delete drafts, which run nothing until you start them. The CLI names its pane, and
 for other local connections, such as from an MCP client or `curl`, btmux
 looks up the connecting process when the operating system can identify it.
 Agents in panes share your access token, so a request forwarded through

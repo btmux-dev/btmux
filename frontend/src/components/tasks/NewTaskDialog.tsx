@@ -21,13 +21,16 @@ import type {
   AgentModels,
   AgentSpec,
   Fixer,
+  ProfileTaskSpec,
   MergeMode,
   PlanReview,
   PlanStage,
   Questions,
   ReviewStage,
   Reviser,
+  Task,
   TaskProfile,
+  TaskRequest,
   TaskSpec,
 } from '../../generated/protocol';
 import type { ClientMessage } from '../../protocol/messages';
@@ -39,8 +42,11 @@ import {
   applyProfile,
   cliLabel,
   defaultAgent,
+  draftSpec,
   emptySpec,
+  isProfileRequest,
   profileOf,
+  settingsKey,
   type TaskStage,
 } from '../../lib/tasks';
 
@@ -48,6 +54,19 @@ interface Props {
   isOpen: boolean;
   onClose: () => void;
   request: (msg: ClientMessage) => Promise<string | null>;
+  /** A draft to amend and start, instead of a new task. */
+  draft?: Task | null;
+  /** Asks to delete the draft. */
+  onDelete?: () => void;
+}
+
+/** A profile the form took its settings from, which the request names while they're unchanged. */
+interface ProfileLink {
+  settings: string;
+  /** Keep the overrides while the displayed repository and base are unchanged. */
+  request: Pick<ProfileTaskSpec, 'profile' | 'repo' | 'fallback_repo' | 'base'>;
+  repo: string;
+  base: string;
 }
 
 // The last submitted agents, stages, questions, merge mode, and repository, per browser.
@@ -453,13 +472,16 @@ const QUESTION_OPTIONS = [
 ];
 
 /** A task to queue: what to do, where, and which agents plan, implement, and review it. */
-export function NewTaskDialog({ isOpen, onClose, request }: Props) {
+export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete }: Props) {
   const [spec, setSpec] = useState<TaskSpec>(loadDefaults);
   // The profile last applied or saved.
   const [profileName, setProfileName] = useState('');
   const profiles = useStore((s) => s.taskProfiles);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [link, setLink] = useState<ProfileLink | null>(null);
+  // What the form was last opened for: a draft's number, or null for a new task.
+  const shown = useRef<number | null>(null);
+  const [submitting, setSubmitting] = useState<'start' | 'draft' | null>(null);
+  const [error, setError] = useState<{ title: string; description: string } | null>(null);
   const titleRef = useRef<HTMLDivElement>(null);
   const allSessions = useStore((s) => s.allSessions);
 
@@ -486,29 +508,96 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
   useEffect(() => {
     if (isOpen && !wasOpen.current) {
       setError(null);
+      if (draft) {
+        // Opened when the draft was, not as it changes.
+        const opened = draftSpec(draft, profiles);
+        const linked = draft.request && isProfileRequest(draft.request) ? draft.request : null;
+        setSpec(opened);
+        setProfileName(linked?.profile.trim() ?? '');
+        setLink(
+          linked
+            ? {
+                settings: settingsKey(opened),
+                request: linked,
+                repo: opened.repo,
+                base: opened.base ?? '',
+              }
+            : null,
+        );
+      } else if (shown.current !== null) {
+        // A new task after a draft starts from the defaults.
+        setSpec({ ...loadDefaults(), title: '', body: '' });
+        setProfileName('');
+        setLink(null);
+      }
+      shown.current = draft?.id ?? null;
       requestAnimationFrame(() => titleRef.current?.querySelector('input')?.focus());
     }
     wasOpen.current = isOpen;
-  }, [isOpen]);
+  }, [isOpen, draft, profiles]);
 
   const update = (change: Partial<TaskSpec>) => setSpec((prev) => ({ ...prev, ...change }));
   const canSubmit = !submitting && spec.title.trim() !== '' && spec.repo.trim() !== '';
+  // The profile's settings, unchanged: the request names it, so a draft takes its settings when started.
+  const linked =
+    link && link.request.profile.trim() === profileName && link.settings === settingsKey(spec) ? link : null;
+  const missingProfile = linked && !profiles.some((p) => p.name === profileName);
 
-  const submit = async () => {
+  const close = () => {
+    if (!submitting) onClose();
+  };
+
+  /** The form as a request: the profile's name while its settings are unchanged, else the settings. */
+  const requestOf = (task: TaskSpec): TaskRequest => {
+    if (!linked) return task;
+    const base = task.base ?? '';
+    const sameRepo = task.repo.trim() === linked.repo.trim();
+    const sameBase = base.trim() === linked.base.trim();
+    return {
+      title: task.title,
+      body: task.body,
+      profile: linked.request.profile,
+      repo: sameRepo ? linked.request.repo : task.repo,
+      fallback_repo: sameRepo ? linked.request.fallback_repo : null,
+      // Empty: the remote's default, not the profile's.
+      base: sameBase ? linked.request.base : base,
+    };
+  };
+
+  const submit = async (mode: 'start' | 'draft') => {
     if (!canSubmit) return;
-    setSubmitting(true);
+    setSubmitting(mode);
     setError(null);
     const task = { ...spec, base: spec.base?.trim() || null };
-    const failure = await request({ type: 'create_task', task });
-    setSubmitting(false);
+    const asked = requestOf(draft || mode === 'draft' ? spec : task);
+    let failure: string | null;
+    if (draft) {
+      failure = await request({
+        type: 'task_action',
+        id: draft.id,
+        action: { type: mode === 'start' ? 'start' : 'update_draft', request: asked },
+      });
+    } else {
+      failure = await request({ type: 'create_task', task: mode === 'draft' ? asked : task, draft: mode === 'draft' });
+    }
+    setSubmitting(null);
     if (failure) {
-      setError(failure);
+      const title =
+        draft && mode === 'start'
+          ? "Can't start the draft"
+          : mode === 'draft'
+            ? "Can't save the draft"
+            : "Can't create the task";
+      setError({ title, description: failure });
       return;
     }
-    saveDefaults(task);
-    useStore.getState().showToast(`Task queued: ${task.title.trim()}`, 'success');
+    if (!draft) saveDefaults(task);
+    const title = task.title.trim();
+    useStore.getState().showToast(mode === 'draft' ? `Draft saved: ${title}` : `Task queued: ${title}`, 'success');
     setProfileName('');
+    setLink(null);
     setSpec({ ...loadDefaults(), title: '', body: '' });
+    shown.current = null;
     onClose();
   };
 
@@ -537,8 +626,20 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
   const pickProfile = (name: string) => {
     const profile = profiles.find((p) => p.name === name);
     if (!profile) return;
-    setSpec((prev) => applyProfile(prev, profile));
+    const applied = applyProfile(spec, profile);
+    setSpec(applied);
     setProfileName(name);
+    setLink({
+      settings: settingsKey(applied),
+      request: {
+        profile: name,
+        repo: null,
+        fallback_repo: spec.repo.trim() || null,
+        base: applied.base === profile.base ? null : applied.base,
+      },
+      repo: applied.repo,
+      base: applied.base ?? '',
+    });
   };
   const deleteProfile = async (name: string) => {
     const failure = await request({ type: 'delete_task_profile', name });
@@ -546,7 +647,6 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
       useStore.getState().showToast(`Can't delete the profile: ${failure}`, 'error');
       return;
     }
-    setProfileName((current) => (current === name ? '' : current));
     useStore.getState().showToast(`Task profile deleted: ${name}`, 'info');
   };
   const pickedProfile = profiles.some((p) => p.name === profileName) ? profileName : undefined;
@@ -555,7 +655,7 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
     <Dialog
       isOpen={isOpen}
       onOpenChange={(value) => {
-        if (!value) onClose();
+        if (!value) close();
       }}
       purpose="form"
       width={860}
@@ -566,12 +666,14 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
         e.stopPropagation();
         if (e.key === 'Escape') {
           e.preventDefault();
-          onClose();
+          close();
         }
       }}
     >
       <Layout
-        header={<DialogHeader title="New task" onOpenChange={(value) => !value && onClose()} />}
+        header={
+          <DialogHeader title={draft ? `Draft #${draft.id}` : 'New task'} onOpenChange={(value) => !value && close()} />
+        }
         content={
           <LayoutContent padding={4}>
             <VStack gap={4}>
@@ -579,7 +681,11 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
                 <HStack gap={2} vAlign="end">
                   <Selector
                     label="Profile"
-                    labelTooltip="Fills in the saved agents, review stages, questions, and merging. A saved repository uses its saved base branch or the remote's default. You can edit the form after applying a profile."
+                    labelTooltip={
+                      linked
+                        ? 'Fills in the saved agents, review stages, questions, and merging. While you leave them as they are, a draft takes them from the profile when it starts, so changes to the profile meanwhile apply; once you change them, the draft keeps yours.'
+                        : "Fills in the saved agents, review stages, questions, and merging. A saved repository uses its saved base branch or the remote's default. You can edit the form after applying a profile."
+                    }
                     width={360}
                     placeholder="Pick a saved profile"
                     hasSearch={profiles.length >= SEARCH_FROM}
@@ -595,6 +701,19 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
                       onClick={() => void deleteProfile(pickedProfile)}
                     />
                   )}
+                </HStack>
+              )}
+              {missingProfile && (
+                <HStack gap={2} vAlign="center" wrap="wrap">
+                  <Text color="secondary">Profile {profileName} was deleted.</Text>
+                  <Button
+                    label="Use current settings"
+                    variant="secondary"
+                    onClick={() => {
+                      setLink(null);
+                      setProfileName('');
+                    }}
+                  />
                 </HStack>
               )}
               <VStack ref={titleRef}>
@@ -805,22 +924,33 @@ export function NewTaskDialog({ isOpen, onClose, request }: Props) {
                   onChange={(merge) => update({ merge: merge as MergeMode })}
                 />
               </StageSection>
-              {error && <Banner status="error" title="Can't create the task" description={error} />}
+              {error && <Banner status="error" {...error} />}
             </VStack>
           </LayoutContent>
         }
         footer={
           <LayoutFooter hasDivider>
-            <HStack gap={2} hAlign="between">
+            <HStack gap={2} hAlign="between" wrap="wrap">
               <SaveProfileButton spec={spec} initialName={profileName} request={request} onSaved={setProfileName} />
-              <HStack gap={2}>
-                <Button label="Cancel" variant="secondary" onClick={onClose} />
+              <HStack gap={2} wrap="wrap">
+                {draft && onDelete && (
+                  <Button label="Delete" variant="ghost" isDisabled={!!submitting} onClick={onDelete} />
+                )}
+                <Button label="Cancel" variant="secondary" isDisabled={!!submitting} onClick={close} />
                 <Button
-                  label="Create task"
+                  label={draft ? 'Save draft' : 'Save as draft'}
+                  tooltip={draft ? undefined : 'Saves the task without starting it, for you to review and start later.'}
+                  variant="secondary"
+                  isDisabled={!canSubmit}
+                  isLoading={submitting === 'draft'}
+                  onClick={() => void submit('draft')}
+                />
+                <Button
+                  label={draft ? 'Start' : 'Create task'}
                   variant="primary"
                   isDisabled={!canSubmit}
-                  isLoading={submitting}
-                  onClick={() => void submit()}
+                  isLoading={submitting === 'start'}
+                  onClick={() => void submit('start')}
                 />
               </HStack>
             </HStack>

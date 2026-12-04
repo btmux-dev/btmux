@@ -10,15 +10,24 @@ use super::api::AgentLaunch;
 use super::control::TaskState;
 use super::{
     AgentCli, AgentSpec, Fixer, MergeMode, PlanReview, PlanStage, Questions, ReviewStage, Reviser,
-    TaskAction, TaskId,
+    Task, TaskAction, TaskId, TaskRequest,
 };
 use crate::api_client::request;
 
 #[derive(clap::Subcommand, Clone)]
 pub enum TaskCommand {
     /// Create a task and print its number. Refused in the panes of an
-    /// unfinished task.
+    /// unfinished task, except with `--draft`.
     Create(Box<CreateArgs>),
+    /// Replace a draft's title, description, and settings with these, as
+    /// `create` takes them. Without `--repo`, the draft keeps its repository.
+    Edit {
+        id: TaskId,
+        #[command(flatten)]
+        request: Box<RequestArgs>,
+    },
+    /// Start a draft. Refused in the panes of an unfinished task.
+    Start { id: TaskId },
     /// Print every task as JSON, without descriptions and reports.
     List,
     /// Manage task profiles: saved settings that `create --profile` takes.
@@ -29,7 +38,8 @@ pub enum TaskCommand {
     /// Print a task as JSON, with its description, steps, and reports.
     Show { id: TaskId },
     /// Wait until a task needs the user, is ready, or is finished (or a
-    /// `--state`), then print it as JSON. Exits 2 on timeout.
+    /// `--state`), then print it as JSON. Exits 2 on timeout. A draft returns
+    /// at once, in state `draft`.
     Wait {
         id: TaskId,
         /// Repeatable.
@@ -83,7 +93,7 @@ pub enum TaskCommand {
         #[arg(long)]
         delete_branch: bool,
     },
-    /// Remove a finished task from the list.
+    /// Remove a finished task or a draft from the list.
     Delete { id: TaskId },
     /// End this pane's task step: `done` with a summary, or (for a reviewer
     /// whose findings the implementer fixes) `findings`. Text is read from
@@ -99,6 +109,18 @@ pub enum TaskCommand {
 
 #[derive(clap::Args, Clone)]
 pub struct CreateArgs {
+    #[command(flatten)]
+    request: RequestArgs,
+    /// Save it without starting it, for the user to review and start (`btmux
+    /// task start`) or amend (`btmux task edit`). A draft with `--profile`
+    /// takes the profile's settings when it starts.
+    #[arg(long)]
+    draft: bool,
+}
+
+/// A task's title, description, repository, and settings.
+#[derive(clap::Args, Clone)]
+pub struct RequestArgs {
     /// A short name.
     title: String,
     /// What should be accomplished; agents read it as written. Read from
@@ -308,6 +330,8 @@ pub enum ReportCommand {
 pub async fn run(profile: Option<&str>, command: &TaskCommand) -> i32 {
     let (id, action) = match command {
         TaskCommand::Create(args) => return create(profile, args).await,
+        TaskCommand::Edit { id, request } => return edit(profile, *id, request).await,
+        TaskCommand::Start { id } => (id, TaskAction::Start { request: None }),
         TaskCommand::List => return print(profile, "/api/tasks").await,
         TaskCommand::Profile { command } => return profile_command(profile, command).await,
         TaskCommand::Show { id } => return print(profile, &format!("/api/tasks/{id}")).await,
@@ -433,31 +457,33 @@ async fn profile_command(profile: Option<&str>, command: &ProfileCommand) -> i32
     }
 }
 
-async fn create(profile: Option<&str>, args: &CreateArgs) -> i32 {
+/// The repository a draft names, and its fallback, as `request` holds them.
+type DraftRepo = (Option<String>, Option<String>);
+
+/// The request `args` describe. Without `--repo`, `kept` is used if given,
+/// else the current directory.
+fn request_json(
+    args: &RequestArgs,
+    kept: Option<DraftRepo>,
+) -> Result<serde_json::Map<String, serde_json::Value>, String> {
     let body = match &args.body {
-        None if std::io::stdin().is_terminal() => Ok(String::new()),
-        body => text_or_stdin(body),
+        None if std::io::stdin().is_terminal() => String::new(),
+        body => text_or_stdin(body)?,
     };
-    let body = match body {
-        Ok(body) => body,
-        Err(error) => return fail(&error),
-    };
+    let repo = args.repo.as_deref().map(absolute_repo).transpose()?;
+    let (kept_repo, kept_fallback) = kept.unwrap_or_else(|| (None, absolute_repo(".").ok()));
     let mut spec = if let Some(name) = &args.profile {
         let mut spec = serde_json::Map::new();
         spec.insert("profile".into(), name.clone().into());
-        if let Some(repo) = &args.repo {
-            match absolute_repo(repo) {
-                Ok(repo) => spec.insert("repo".into(), repo.into()),
-                Err(error) => return fail(&error),
-            };
-        } else if let Ok(cwd) = absolute_repo(".") {
-            spec.insert("fallback_repo".into(), cwd.into());
-        }
+        match repo.or(kept_repo) {
+            Some(repo) => spec.insert("repo".into(), repo.into()),
+            None => spec.insert("fallback_repo".into(), kept_fallback.into()),
+        };
         spec
     } else {
-        let repo = match absolute_repo(args.repo.as_deref().unwrap_or(".")) {
-            Ok(repo) => repo,
-            Err(error) => return fail(&error),
+        let repo = match repo.or(kept_repo).or(kept_fallback) {
+            Some(repo) => repo,
+            None => absolute_repo(".")?,
         };
         let mut spec = args.settings.json();
         spec.insert("repo".into(), repo.into());
@@ -466,6 +492,17 @@ async fn create(profile: Option<&str>, args: &CreateArgs) -> i32 {
     spec.insert("title".into(), args.title.clone().into());
     spec.insert("body".into(), body.into());
     spec.insert("base".into(), args.base.clone().into());
+    Ok(spec)
+}
+
+async fn create(profile: Option<&str>, args: &CreateArgs) -> i32 {
+    let mut spec = match request_json(&args.request, None) {
+        Ok(spec) => spec,
+        Err(error) => return fail(&error),
+    };
+    if args.draft {
+        spec.insert("draft".into(), true.into());
+    }
     match request(
         profile,
         Method::POST,
@@ -485,6 +522,52 @@ async fn create(profile: Option<&str>, args: &CreateArgs) -> i32 {
             }
             None => fail("the server did not return a task number"),
         },
+        Err(error) => fail(&error),
+    }
+}
+
+async fn edit(profile: Option<&str>, id: TaskId, args: &RequestArgs) -> i32 {
+    let timeout = Duration::from_secs(10);
+    let kept = if args.repo.is_none() {
+        let draft = match request(
+            profile,
+            Method::GET,
+            &format!("/api/tasks/{id}"),
+            None,
+            timeout,
+        )
+        .await
+        {
+            Ok(body) => match serde_json::from_str::<Task>(&body) {
+                Ok(draft) => draft,
+                Err(error) => return fail(&error.to_string()),
+            },
+            Err(error) => return fail(&error),
+        };
+        let Some(request) = draft.request else {
+            return fail("The task isn't a draft");
+        };
+        Some(match request {
+            TaskRequest::Profile(spec) if args.profile.is_some() => (spec.repo, spec.fallback_repo),
+            _ => (Some(draft.repo), None),
+        })
+    } else {
+        None
+    };
+    let request_body = match request_json(args, kept) {
+        Ok(spec) => serde_json::Value::Object(spec),
+        Err(error) => return fail(&error),
+    };
+    let action = TaskAction::UpdateDraft {
+        request: match serde_json::from_value(request_body) {
+            Ok(request) => Box::new(request),
+            Err(error) => return fail(&error.to_string()),
+        },
+    };
+    let path = format!("/api/tasks/{id}/action");
+    let body = serde_json::to_value(action).unwrap();
+    match request(profile, Method::POST, &path, Some(body), timeout).await {
+        Ok(_) => 0,
         Err(error) => fail(&error),
     }
 }
@@ -672,7 +755,15 @@ mod tests {
         let Ok(TaskCommand::Create(args)) = parse(&["create", "t", "--profile", "p"]) else {
             panic!("no create");
         };
-        assert_eq!(args.profile.as_deref(), Some("p"));
+        assert_eq!(args.request.profile.as_deref(), Some("p"));
+        assert!(!args.draft);
+        let Ok(TaskCommand::Create(args)) = parse(&["create", "t", "--draft"]) else {
+            panic!("no draft");
+        };
+        assert!(args.draft);
+        assert!(parse(&["edit", "1", "t", "--profile", "p"]).is_ok());
+        assert!(parse(&["edit", "1", "t", "--profile", "p", "--auto-merge"]).is_err());
+        assert!(parse(&["edit", "1", "t", "--draft"]).is_err());
         assert!(parse(&["create", "t", "--profile", "p", "--base", "dev"]).is_ok());
         for flag in ["--review=codex", "--auto-merge", "--implementer=codex"] {
             assert!(

@@ -136,8 +136,12 @@ enum TaskActionName {
     RemoveStage,
     /// Remove the worktree, discarding changes in it, and its window.
     CleanUp,
-    /// Remove a finished task from the list.
+    /// Remove a finished task or a draft from the list.
     Delete,
+    /// Replace a draft's request with `request`, which takes create_task's fields.
+    UpdateDraft,
+    /// Start a draft. Start one only when the user asked for it.
+    Start,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -155,6 +159,8 @@ struct TaskActionParams {
     stage_index: Option<usize>,
     /// For remove_stage: the stage list the caller selected from, if available.
     expected_stages: Option<Vec<tasks::ReviewStage>>,
+    /// For update_draft or start: the draft's new request, as in create_task without `draft`.
+    request: Option<tasks::TaskRequest>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -671,19 +677,19 @@ impl BtmuxMcpServer {
     }
 
     #[tool(
-        description = "Queue a task for agents to carry out: an optional planner plans it, an implementer agent works on it in a new worktree and window, review stages check it in order, and it ends in a pull request. With `profile`, the task takes a saved profile's settings (see list_task_profiles). You can supply repo and base to override the profile, or fallback_repo for profiles without a repository. Returns the task, whose id the other task tools take. Follow it with wait_for_task. Refused from the panes of an unfinished task: a task's agents can't create tasks."
+        description = "Queue a task for agents to carry out: an optional planner plans it, an implementer agent works on it in a new worktree and window, review stages check it in order, and it ends in a pull request. With `profile`, the task takes a saved profile's settings (see list_task_profiles). You can supply repo and base to override the profile, or fallback_repo for profiles without a repository. With `draft: true`, it's saved without starting, for the user to review, amend, and start (task_action update_draft and start); prefer a draft unless the user clearly asked for the task to start. Returns the task, whose id the other task tools take. Follow a started task with wait_for_task. Refused from the panes of an unfinished task, except for drafts: a task's agents can't start tasks."
     )]
     async fn create_task(
         &self,
         Extension(request): Extension<axum::http::request::Parts>,
-        Parameters(spec): Parameters<tasks::TaskRequest>,
+        Parameters(task): Parameters<control::NewTask>,
     ) -> Result<CallToolResult, ErrorData> {
         let peer = request
             .extensions
             .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
             .map(|peer| peer.0);
         let caller = control::TaskCaller::from_request(&request.headers, peer);
-        match control::create(&self.state, caller, spec).await {
+        match control::create(&self.state, caller, task.request, task.draft).await {
             Ok(task) => ok_json(task),
             Err(error) => tool_error(error.message()),
         }
@@ -721,7 +727,7 @@ impl BtmuxMcpServer {
     }
 
     #[tool(
-        description = "List tasks, without descriptions and step reports. state is running, attention (waiting for the user; attention says why), ready (waiting for a merge or cleanup), or finished (done or canceled)."
+        description = "List tasks, without descriptions and step reports. state is draft (saved, not started), running, attention (waiting for the user; attention says why), ready (waiting for a merge or cleanup), or finished (done or canceled)."
     )]
     async fn list_tasks(&self) -> Result<CallToolResult, ErrorData> {
         let tasks = self.state.read().await.tasks.list();
@@ -747,7 +753,7 @@ impl BtmuxMcpServer {
     }
 
     #[tool(
-        description = "Wait until a task is in one of `states` and return it, at once if it already is. timed_out=true means it wasn't yet."
+        description = "Wait until a task is in one of `states` and return it, at once if it already is or is a draft, which waits for the user to start it. timed_out=true means it wasn't yet."
     )]
     async fn wait_for_task(
         &self,
@@ -769,10 +775,11 @@ impl BtmuxMcpServer {
     }
 
     #[tool(
-        description = "Cancel, retry, merge, or clean up a task, add or remove review stages, or act on its current step. merge only asks the forge, which may queue it; wait_for_task tells when the task is finished. Merge, clean up, or delete only when the user asked for it."
+        description = "Cancel, retry, merge, or clean up a task, add or remove review stages, act on its current step, or amend or start a draft. merge only asks the forge, which may queue it; wait_for_task tells when the task is finished. Merge, clean up, delete, or start only when the user asked for it."
     )]
     async fn task_action(
         &self,
+        Extension(parts): Extension<axum::http::request::Parts>,
         Parameters(TaskActionParams {
             task_id,
             action,
@@ -781,6 +788,7 @@ impl BtmuxMcpServer {
             stages,
             stage_index,
             expected_stages,
+            request: draft,
         }): Parameters<TaskActionParams>,
     ) -> Result<CallToolResult, ErrorData> {
         let action = match action {
@@ -806,8 +814,21 @@ impl BtmuxMcpServer {
                 keep_branch: !delete_branch.unwrap_or(false),
             },
             TaskActionName::Delete => TaskAction::Delete,
+            TaskActionName::UpdateDraft => TaskAction::UpdateDraft {
+                request: Box::new(draft.ok_or_else(|| {
+                    ErrorData::invalid_params("update_draft needs request", None)
+                })?),
+            },
+            TaskActionName::Start => TaskAction::Start {
+                request: draft.map(Box::new),
+            },
         };
-        match tasks::act(&self.state, task_id, action).await {
+        let peer = parts
+            .extensions
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+            .map(|peer| peer.0);
+        let caller = control::TaskCaller::from_request(&parts.headers, peer);
+        match control::act(&self.state, caller, task_id, action).await {
             Ok(()) => ok_text("ok"),
             Err(error) => tool_error(error),
         }

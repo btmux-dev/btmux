@@ -4,20 +4,23 @@ import type {
   AttentionReason,
   ChecksRound,
   Forge,
+  ProfileTaskSpec,
   ReviewStage,
   Step,
   StepKind,
   Task,
   TaskProfile,
+  TaskRequest,
   TaskSpec,
 } from '../generated/protocol';
 
 const FORGE_NAMES: Record<Forge, string> = { github: 'GitHub', gitlab: 'GitLab', gitea: 'Gitea' };
 
-export type TaskGroup = 'attention' | 'running' | 'checks' | 'merging' | 'ready' | 'cleanup' | 'finished';
+export type TaskGroup = 'attention' | 'draft' | 'running' | 'checks' | 'merging' | 'ready' | 'cleanup' | 'finished';
 
 export const TASK_GROUP_LABELS: Record<TaskGroup, string> = {
   attention: 'Needs you',
+  draft: 'Drafts',
   running: 'Running',
   checks: 'Running checks',
   merging: 'Merging',
@@ -26,7 +29,7 @@ export const TASK_GROUP_LABELS: Record<TaskGroup, string> = {
   finished: 'Finished',
 };
 
-const GROUP_ORDER: TaskGroup[] = ['attention', 'running', 'checks', 'merging', 'ready', 'cleanup', 'finished'];
+const GROUP_ORDER: TaskGroup[] = ['attention', 'draft', 'running', 'checks', 'merging', 'ready', 'cleanup', 'finished'];
 
 /** The round of checks since the last step, as the server judges it. */
 export function currentRound(task: Pick<Task, 'check_rounds' | 'steps'>): ChecksRound | null {
@@ -47,6 +50,8 @@ function mergeRequested(task: Task): boolean {
 export function taskGroup(task: Task): TaskGroup {
   if (task.attention && task.phase !== 'done' && task.phase !== 'canceled') return 'attention';
   switch (task.phase) {
+    case 'draft':
+      return 'draft';
     case 'setup':
     case 'running':
       return 'running';
@@ -226,7 +231,11 @@ export const stagesStarted = (task: Pick<Task, 'steps'>) =>
 
 /** Whether review stages may be added to the task, or removed from it, now. */
 export const canChangeStages = (task: Task) =>
-  task.phase !== 'merged' && task.phase !== 'done' && task.phase !== 'canceled' && task.pr?.status !== 'merged';
+  task.phase !== 'draft' &&
+  task.phase !== 'merged' &&
+  task.phase !== 'done' &&
+  task.phase !== 'canceled' &&
+  task.pr?.status !== 'merged';
 
 /** Whether the step goes to an agent already running from an earlier one, as the server decides. */
 export function followsUp(task: Pick<Task, 'planner_implements'>, kind: StepKind): boolean {
@@ -383,6 +392,8 @@ export function mergeSummary(task: Task): string {
 export function taskStatus(task: Task): string {
   if (task.attention) return ATTENTION_LABELS[task.attention.reason];
   switch (task.phase) {
+    case 'draft':
+      return 'Not started';
     case 'setup':
       return 'Setting up';
     case 'running': {
@@ -463,6 +474,74 @@ export function profileOf(name: string, spec: TaskSpec, withRepo: boolean): Task
     base: withRepo && spec.base?.trim() ? spec.base.trim() : null,
     plan: spec.plan,
     implementer: spec.implementer,
+    stages: spec.stages,
+    merge: spec.merge,
+    planner_questions: spec.planner_questions,
+    implementer_questions: spec.implementer_questions,
+    reviewer_questions: spec.reviewer_questions,
+  };
+}
+
+/** The settings a profile sets, as a key to tell whether the form changed them. */
+export function settingsKey(spec: TaskSpec): string {
+  const { plan, implementer, stages, merge, planner_questions, implementer_questions, reviewer_questions } = spec;
+  return JSON.stringify([
+    plan,
+    implementer,
+    stages,
+    merge,
+    planner_questions,
+    implementer_questions,
+    reviewer_questions,
+  ]);
+}
+
+export const isProfileRequest = (request: TaskRequest): request is ProfileTaskSpec => 'profile' in request;
+
+/** A draft's request as the new task form shows it, with its profile's current settings. */
+export function draftSpec(task: Task, profiles: TaskProfile[]): TaskSpec {
+  const request = task.request;
+  if (request && !isProfileRequest(request)) return { ...request, base: request.base ?? null };
+  // As resolved when saved, if its profile is gone.
+  const resolved: TaskSpec = {
+    title: task.title,
+    body: task.body,
+    repo: task.repo,
+    base: task.base,
+    plan: task.plan,
+    implementer: task.planner_implements ? null : task.implementer,
+    stages: task.stages,
+    merge: task.merge,
+    planner_questions: task.planner_questions,
+    implementer_questions: task.implementer_questions,
+    reviewer_questions: task.reviewer_questions,
+  };
+  if (!request) return resolved;
+  const profile = profiles.find((p) => p.name === request.profile.trim());
+  if (!profile) return { ...resolved, title: request.title, body: request.body };
+  return {
+    ...applyProfile(resolved, profile),
+    title: request.title,
+    body: request.body,
+    repo: request.repo?.trim() || profile.repo || request.fallback_repo || '',
+    base: request.base ?? profile.base,
+  };
+}
+
+/** A draft as it would start now: with its profile's current settings. */
+export function draftView(task: Task, profiles: TaskProfile[]): Task {
+  if (task.phase !== 'draft') return task;
+  const spec = draftSpec(task, profiles);
+  const implementer = spec.implementer ?? spec.plan?.planner ?? task.implementer;
+  return {
+    ...task,
+    title: spec.title.trim(),
+    body: spec.body.trim(),
+    repo: spec.repo,
+    base: spec.base?.trim() || null,
+    plan: spec.plan,
+    implementer,
+    planner_implements: spec.implementer === null,
     stages: spec.stages,
     merge: spec.merge,
     planner_questions: spec.planner_questions,

@@ -676,11 +676,13 @@ Create and manage tasks, which agents carry out from a description to a pull req
 Usage: btmux task <COMMAND>
 
 Commands:
-  create             Create a task and print its number. Refused in the panes of an unfinished task
+  create             Create a task and print its number. Refused in the panes of an unfinished task, except with `--draft`
+  edit               Replace a draft's title, description, and settings with these, as `create` takes them. Without `--repo`, the draft keeps its repository
+  start              Start a draft. Refused in the panes of an unfinished task
   list               Print every task as JSON, without descriptions and reports
   profile            Manage task profiles: saved settings that `create --profile` takes
   show               Print a task as JSON, with its description, steps, and reports
-  wait               Wait until a task needs the user, is ready, or is finished (or a `--state`), then print it as JSON. Exits 2 on timeout
+  wait               Wait until a task needs the user, is ready, or is finished (or a `--state`), then print it as JSON. Exits 2 on timeout. A draft returns at once, in state `draft`
   cancel             Stop a task's agents, keeping its worktree, branch, and pull request
   retry              Try again after an error
   restart-step       Start the current step again with a new agent
@@ -692,14 +694,14 @@ Commands:
   add-review         Add review stages after the others. A task ready to merge goes back to review
   remove-review      Remove a review stage that hasn't started
   clean-up           Remove the worktree, discarding changes in it, and its window
-  delete             Remove a finished task from the list
+  delete             Remove a finished task or a draft from the list
   report             End this pane's task step: `done` with a summary, or (for a reviewer whose findings the implementer fixes) `findings`. Text is read from stdin when not given
   help               Print this message or the help of the given subcommand(s)
 ```
 
 #### `btmux task create`
 
-Create a task and print its number. Refused in the panes of an unfinished task
+Create a task and print its number. Refused in the panes of an unfinished task, except with `--draft`
 
 ```text
 Usage: btmux task create [OPTIONS] <TITLE> [BODY]
@@ -765,8 +767,97 @@ Options:
 
           [default: decide]
 
+      --draft
+          Save it without starting it, for the user to review and start (`btmux task start`) or amend (`btmux task edit`). A draft with `--profile` takes the profile's settings when it starts
+
   -h, --help
           Print help (see a summary with '-h')
+```
+
+#### `btmux task edit`
+
+Replace a draft's title, description, and settings with these, as `create` takes them. Without `--repo`, the draft keeps its repository
+
+```text
+Usage: btmux task edit [OPTIONS] <ID> <TITLE> [BODY]
+
+Arguments:
+  <ID>
+
+
+  <TITLE>
+          A short name
+
+  [BODY]
+          What should be accomplished; agents read it as written. Read from stdin if `-`, or if omitted and stdin isn't a terminal
+
+Options:
+      --repo <REPO>
+          A directory in a Git repository, or a URL to clone. By default the profile's, else the current directory
+
+      --base <BASE>
+          The branch to start from and merge into; by default the profile's, else the remote's default branch
+
+      --profile <PROFILE>
+          Take the agents, stages, questions, and merging from a saved task profile (see `btmux task profile`)
+
+      --plan <AGENT>
+          Plan first: AGENT[,model=MODEL][,effort=EFFORT], where AGENT is claude, codex, or agy
+
+      --plan-review <AGENT>
+          A review of the plan: AGENT[,model=MODEL][,effort=EFFORT][,reviser=REVISER], where REVISER is reviewer (default) or planner
+
+      --implementer <AGENT>
+          AGENT[,model=MODEL][,effort=EFFORT], where AGENT is claude, codex, or agy; or `planner`, for the planner to implement its plan
+
+          [default: claude]
+
+      --review <AGENT>
+          A review stage: AGENT[,model=MODEL][,effort=EFFORT][,fixer=FIXER], where FIXER is reviewer (default) or implementer; or `self`, for the implementer to review its own work. Repeatable
+
+      --auto-merge
+          Merge once checks pass, rather than when the user says so
+
+      --planner-questions <PLANNER_QUESTIONS>
+          Whether the planner asks the user questions or decides itself
+
+          Possible values:
+          - ask:    Ask the user
+          - decide: Decide and say so in the report; a reviewer whose findings the implementer fixes passes them on as findings
+
+          [default: ask]
+
+      --implementer-questions <IMPLEMENTER_QUESTIONS>
+          Whether the implementer asks the user questions or decides itself
+
+          Possible values:
+          - ask:    Ask the user
+          - decide: Decide and say so in the report; a reviewer whose findings the implementer fixes passes them on as findings
+
+          [default: ask]
+
+      --reviewer-questions <REVIEWER_QUESTIONS>
+          Whether reviewers ask the user questions or decide themselves
+
+          Possible values:
+          - ask:    Ask the user
+          - decide: Decide and say so in the report; a reviewer whose findings the implementer fixes passes them on as findings
+
+          [default: decide]
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+#### `btmux task start`
+
+Start a draft. Refused in the panes of an unfinished task
+
+```text
+Usage: btmux task start <ID>
+
+Arguments:
+  <ID>
 ```
 
 #### `btmux task list`
@@ -901,7 +992,7 @@ Arguments:
 
 #### `btmux task wait`
 
-Wait until a task needs the user, is ready, or is finished (or a `--state`), then print it as JSON. Exits 2 on timeout
+Wait until a task needs the user, is ready, or is finished (or a `--state`), then print it as JSON. Exits 2 on timeout. A draft returns at once, in state `draft`
 
 ```text
 Usage: btmux task wait [OPTIONS] <ID>
@@ -915,6 +1006,7 @@ Options:
           Repeatable
 
           Possible values:
+          - draft:     A draft: nothing runs until someone starts it
           - running:   Setting up, working, or merging; nothing to do but wait
           - attention: Waiting for the user; its `attention` says why
           - ready:     Every step is done; waiting for someone to merge it or clean it up
@@ -1060,7 +1152,7 @@ Options:
 
 #### `btmux task delete`
 
-Remove a finished task from the list
+Remove a finished task or a draft from the list
 
 ```text
 Usage: btmux task delete <ID>
