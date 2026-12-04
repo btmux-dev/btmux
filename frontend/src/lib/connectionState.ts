@@ -17,3 +17,6 @@ export interface ControlOutage {
   /** The grace period elapsed or an attempt failed. */
   blocking: boolean;
 }
+
+/** "Connection lost" rather than "Reconnecting…": lost while visible, or attempts keep failing. */
+export const outageLost = (outage: ControlOutage) => !outage.resumed || outage.failures > 1;

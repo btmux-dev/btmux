@@ -1,4 +1,5 @@
 import { useStore } from '../state/store';
+import { outageLost } from '../lib/connectionState';
 
 export interface ControlReconnect {
   /** The control socket isn't connected, so the UI shows stale state. */
@@ -18,6 +19,6 @@ export function useControlReconnect(): ControlReconnect {
   return {
     reconnecting: true,
     blocking: outage.blocking,
-    lost: !outage.resumed || outage.failures > 1,
+    lost: outageLost(outage),
   };
 }

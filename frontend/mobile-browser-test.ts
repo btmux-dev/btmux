@@ -1040,7 +1040,15 @@ try {
   };
   const dialogs = () => resumed.evaluate(() => (window as unknown as { dialogs: string[] }).dialogs.splice(0));
   const connectionDialog = resumed.locator('dialog[open]', { hasText: /Connection lost|Reconnecting/ });
-  const indicator = resumed.getByRole('status', { name: 'Reconnecting…' });
+  const indicator = resumed.getByRole('status', { name: 'Reconnecting…', exact: true });
+  // A command sent while no socket is open isn't, and the toast saying so is worded like the dialog.
+  const notSent = async (wording: string) => {
+    await resumed.evaluate(async () => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      useStore.getState().controlSendFn({ type: 'focus_client' });
+    });
+    await resumed.getByText(`${wording} The command was not sent.`, { exact: true }).first().waitFor();
+  };
   const waitForPane = async () => {
     for (let i = 0; i < 200 && !attachedPane; i++) await resumed.waitForTimeout(50);
     assert(attachedPane, 'the pane should finish attaching');
@@ -1105,6 +1113,7 @@ try {
   await indicator.waitFor();
   const secondAttempt = await dropControl();
   await connectionDialog.waitFor({ timeout: 1500 });
+  await notSent('Reconnecting…');
   assert.equal(await connectionDialog.getByText('Connection lost', { exact: true }).count(), 0);
   await waitForControlAttempt(secondAttempt);
   holdControl = false;
@@ -1122,6 +1131,7 @@ try {
   lostAt = Date.now();
   await dropControl();
   await indicator.waitFor();
+  await notSent('Connection lost.');
   await connectionDialog.waitFor({ timeout: 4500 });
   assert(Date.now() - lostAt > 2500, `dialog after ${Date.now() - lostAt} ms`);
   assert.match((await connectionDialog.textContent()) ?? '', /Connection lost/);

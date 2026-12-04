@@ -9,12 +9,16 @@ import { vscodeRequestEditor } from '../lib/vscodeFallback';
 import { atLeast } from '../lib/notifications';
 import { SYSTEM_LIGHT_QUERY, systemColorMode } from '../state/startupTheme';
 import { onWake, PING, resuming, watchSocket } from '../lib/liveness';
-import type { ControlOutage } from '../lib/connectionState';
+import { outageLost, type ControlOutage } from '../lib/connectionState';
 
 let nextRequestId = 0;
 // Callers awaiting a command's result, by request id.
 const pendingRequests = new Map<string, (error: string | null) => void>();
-const LOST = 'Connection lost. The command was not sent.';
+// Worded like the connection dialog, which a resume's quick reconnect doesn't show.
+const notSent = () => {
+  const outage = useStore.getState().controlOutage;
+  return `${outage && !outageLost(outage) ? 'Reconnecting…' : 'Connection lost.'} The command was not sent.`;
+};
 const RECONNECT_GRACE_MS = 3000;
 let osNotificationsOffered = false;
 
@@ -260,11 +264,11 @@ export function useControlSocket() {
             .catch(() => {});
         wsRef.current = null;
         clientId = null;
-        for (const resolve of pendingRequests.values()) resolve('Connection lost');
-        pendingRequests.clear();
         // A socket the suspension closed (iOS closes them while the page is
         // hidden) reconnects at once; its `close` can come after the wake.
         const resumed = established && resuming();
+        for (const resolve of pendingRequests.values()) resolve(resumed ? 'Reconnecting…' : 'Connection lost');
+        pendingRequests.clear();
         if (!disposed) {
           if (established) {
             outage = { resumed, failures: 0, blocking: false };
@@ -314,7 +318,7 @@ export function useControlSocket() {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ ...msg, request_id: String(++nextRequestId) }));
     } else {
-      useStore.getState().showToast(LOST, 'error');
+      useStore.getState().showToast(notSent(), 'error');
     }
   }, []);
 
@@ -323,8 +327,9 @@ export function useControlSocket() {
     (msg: ClientMessage) =>
       new Promise<string | null>((resolve) => {
         if (wsRef.current?.readyState !== WebSocket.OPEN) {
-          useStore.getState().showToast(LOST, 'error');
-          return resolve(LOST);
+          const message = notSent();
+          useStore.getState().showToast(message, 'error');
+          return resolve(message);
         }
         const id = String(++nextRequestId);
         pendingRequests.set(id, resolve);
