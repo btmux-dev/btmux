@@ -183,7 +183,7 @@ try {
   assert.equal(await surface(page, claude).locator('.katex-display').count(), 1);
   // A formula too wide for the pane scrolls within the message.
   const wide = await surface(page, claude).evaluate((root) => {
-    const span = [...root.querySelectorAll<HTMLElement>('.chat-math-inline')].find((s) => s.textContent?.includes('a30'))!;
+    const span = [...root.querySelectorAll<HTMLElement>('[data-chat-math-inline]')].find((s) => s.textContent?.includes('a30'))!;
     return { right: span.getBoundingClientRect().right, edge: root.getBoundingClientRect().right, scrolls: span.scrollWidth > span.clientWidth };
   });
   assert(wide.right <= wide.edge && wide.scrolls, JSON.stringify(wide));

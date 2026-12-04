@@ -191,7 +191,7 @@ export function ChatSurface({
     >
       <HStack gap={2} vAlign="center" className="shrink-0 px-2 py-1" data-chat-header>
         {/* Clipped before the actions, which must stay reachable in narrow panes. */}
-        <HStack gap={2} vAlign="center" className="min-w-0 overflow-hidden">
+        <HStack gap={2} vAlign="center" className="min-w-0 overflow-x-clip">
           {meta && <Icon icon={meta.logo} size="sm" label={agentName(agent)} />}
           <Text weight="semibold" maxLines={1} className="@max-sm:hidden">
             {agentName(agent)}
@@ -221,17 +221,16 @@ export function ChatSurface({
               {view.totals.cost > 0 && ` · $${view.totals.cost.toFixed(2)}`}
             </Text>
           )}
-          <span className="@max-sm:hidden">
-            <ToggleButton
-              label="Render LaTeX"
-              tooltip="Render LaTeX"
-              size="sm"
-              icon={<Sigma />}
-              isIconOnly
-              isPressed={math}
-              onPressedChange={(on) => useStore.getState().setChatMath(paneId, on)}
-            />
-          </span>
+          <ToggleButton
+            label="Render LaTeX"
+            tooltip="Render LaTeX"
+            size="sm"
+            icon={<Sigma />}
+            isIconOnly
+            isPressed={math}
+            onPressedChange={(on) => useStore.getState().setChatMath(paneId, on)}
+            className="@max-sm:hidden"
+          />
           <IconButton
             label="Show the terminal"
             tooltip="Show the terminal"
@@ -605,13 +604,24 @@ function ChatMath({ value, display }: { value: string; display: 'inline' | 'bloc
   }, [render]);
   const html = useMemo(() => render?.(value, block) ?? null, [render, value, block]);
   if (html === null)
-    return block ? <div className="whitespace-pre-wrap">{`$$\n${value}\n$$`}</div> : <span>{`$${value}$`}</span>;
-  // KaTeX output, rendered with trust: false.
+    return block ? (
+      <Text type="inherit" display="block" className="whitespace-pre-wrap">{`$$\n${value}\n$$`}</Text>
+    ) : (
+      <Text type="inherit">{`$${value}$`}</Text>
+    );
+  // KaTeX's HTML, rendered with trust: false, needs raw elements.
   return block ? (
     <div className="overflow-x-auto overflow-y-hidden" dangerouslySetInnerHTML={{ __html: html }} />
   ) : (
-    // An unbreakable formula scrolls rather than leaving the message.
-    <span className="chat-math-inline" dangerouslySetInnerHTML={{ __html: html }} />
+    // A formula too wide for the message scrolls within it. inline-flex keeps
+    // the text baseline (a scrolling inline-block loses it); the padding,
+    // offset by margins, leaves room for ink outside KaTeX's boxes, like an
+    // italic f's overhang, which the scroll container would clip.
+    <span
+      className="-mx-1.5 -my-1 inline-flex max-w-full overflow-x-auto overflow-y-hidden px-1.5 py-1"
+      data-chat-math-inline
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
   );
 }
 

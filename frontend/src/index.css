@@ -596,12 +596,3 @@ dialog.btm-side-nav > .astryx-mobile-nav-drawer {
     opacity: 0;
   }
 }
-
-/* Inline chat math that's too wide scrolls within the message. inline-flex
-   keeps the text baseline, which a scrolling inline-block would lose. */
-.chat-math-inline {
-  display: inline-flex;
-  max-width: 100%;
-  overflow-x: auto;
-  overflow-y: hidden;
-}

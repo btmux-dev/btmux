@@ -21,6 +21,11 @@ const HTML_CACHE_MAX = 500;
 
 const htmlCache = new Map<string, string | null>();
 
+// After KaTeX fails to load, scans skip it this long, so streaming output
+// doesn't request it every second while offline.
+const LOAD_RETRY_MS = 30_000;
+let loadRetryAt = 0;
+
 interface Row extends ScanLine {
   /** String index → cell column. */
   cols: number[];
@@ -69,11 +74,16 @@ export function useLatexScan(term: PaneTerminal | null, enabled: boolean) {
       lastText = text;
       // Cheap pass first: KaTeX is only fetched once something looks like TeX.
       if (detectLatex(rows).length === 0) return publish([]);
+      // Retried on a change after the backoff.
+      if (Date.now() < loadRetryAt) {
+        lastText = null;
+        return;
+      }
       let render;
       try {
         render = await loadRenderTex();
       } catch {
-        // Retried on the next change.
+        loadRetryAt = Date.now() + LOAD_RETRY_MS;
         lastText = null;
         return;
       }
