@@ -46,11 +46,11 @@ steps use too:
 | Description   | Optional. What should be accomplished; agents read it as written, or else only the title      |
 | Repository    | A directory in a Git repository, or a URL to clone; the menu lists repositories open in panes |
 | Base branch   | Where the work starts and the pull request goes; by default the remote's default branch       |
+| Agents run as | Terminals, or [chats](#agents-as-chats); by default `interface`                               |
 | Plan          | Optional. A planner, and optionally a plan reviewer and who revises the plan                  |
 | Implementer   | Claude Code, Codex, or Antigravity CLI, with a model and effort, or their defaults; or the planner |
 | Review stages | Up to 8 reviews, each by an agent or the implementer itself, and who fixes what it finds      |
 | Questions     | Whether the planner, the implementer, and the reviewers ask you or decide themselves          |
-| Agents run as | Terminals, or [chats](#agents-as-chats); by default `interface`                               |
 | Merging       | By you, or automatically once checks pass                                                     |
 
 The model menu lists the models the agent's CLI offers, and the effort menu
