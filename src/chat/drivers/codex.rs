@@ -54,6 +54,8 @@ pub struct Codex {
     next_mode: Option<Permissions>,
     /// `turn/start` requests carrying a mode, shown once accepted.
     mode_requests: HashMap<u64, Permissions>,
+    /// `config/read` answered, or failed.
+    config_read: bool,
 }
 
 /// The mode menu's ids, as `[chat] permissions` names them.
@@ -135,6 +137,7 @@ impl Codex {
             reviewer: "user".into(),
             next_mode: None,
             mode_requests: HashMap::new(),
+            config_read: false,
         }
     }
 
@@ -260,7 +263,17 @@ impl Codex {
     }
 
     fn send_waiting(&mut self, out: &mut Out) {
+        // A turn switching to workspace-write waits for the user's settings
+        // when the thread has none of its own (it started in Bypass).
+        let unsettled = !self.config_read
+            && self.workspace.is_none()
+            && self
+                .next_mode
+                .is_some_and(|mode| mode != Permissions::Bypass);
         while self.thread.is_some() && (!self.running || self.turn.is_some()) {
+            if !self.running && unsettled {
+                break;
+            }
             let Some(input) = self.waiting.pop_front() else {
                 break;
             };
@@ -315,7 +328,10 @@ impl Codex {
                     self.send_waiting(out);
                 }
                 // Older Codex: switches use workspace-write's defaults.
-                "config/read" => {}
+                "config/read" => {
+                    self.config_read = true;
+                    self.send_waiting(out);
+                }
                 _ => out.event(ChatEvent::Error { message: text }),
             }
             return;
@@ -354,6 +370,12 @@ impl Codex {
                     }
                 }
                 self.workspace = Some(workspace);
+                self.config_read = true;
+                self.send_waiting(out);
+            }
+            "config/read" => {
+                self.config_read = true;
+                self.send_waiting(out);
             }
             "turn/start" => {
                 if let Some(mode) = mode {
@@ -1381,6 +1403,59 @@ mod tests {
             &mut out,
         );
         assert!(out.events.is_empty(), "{:?}", out.events);
+    }
+
+    #[test]
+    fn a_switch_before_the_first_turn_waits_for_the_users_workspace_settings() {
+        let mut codex = Codex::new(Options {
+            permissions: Permissions::Bypass,
+            ..Options::default()
+        });
+        let mut out = Out::default();
+        codex.start(&mut out);
+        let config = out
+            .writes
+            .iter()
+            .find(|w| w["method"] == "config/read")
+            .unwrap()["id"]
+            .clone();
+        codex
+            .command(
+                HostCommand::SetMode {
+                    mode: "auto".into(),
+                },
+                &mut out,
+            )
+            .unwrap();
+        codex
+            .command(
+                HostCommand::Prompt {
+                    text: "go".into(),
+                    images: vec![],
+                },
+                &mut out,
+            )
+            .unwrap();
+        codex.receive(
+            json!({"id": 2, "result": {"thread": {"id": "t"}, "approvalPolicy": "never",
+                "approvalsReviewer": "user", "sandbox": {"type": "dangerFullAccess"}}}),
+            &mut out,
+        );
+        assert!(!out.writes.iter().any(|w| w["method"] == "turn/start"));
+        codex.receive(
+            json!({"id": config, "result": {"config": {"sandbox_workspace_write": {
+                "writable_roots": ["/extra"], "network_access": true}}}}),
+            &mut out,
+        );
+        let start = out
+            .writes
+            .iter()
+            .find(|w| w["method"] == "turn/start")
+            .unwrap();
+        assert_eq!(
+            start["params"]["sandboxPolicy"]["writableRoots"],
+            json!(["/extra"])
+        );
     }
 
     #[test]
