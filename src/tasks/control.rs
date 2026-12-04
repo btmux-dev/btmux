@@ -9,7 +9,9 @@ use axum::http::HeaderMap;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{Attention, MergeMode, Phase, StepKind, Task, TaskId, TaskPr, TaskRequest, Tasks};
+use super::{
+    Attention, MergeMode, Phase, StepKind, Task, TaskAction, TaskId, TaskPr, TaskRequest, Tasks,
+};
 use crate::session::manager::SessionManager;
 use crate::AppState;
 
@@ -20,6 +22,8 @@ use crate::AppState;
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(test, derive(utoipa::ToSchema))]
 pub enum TaskState {
+    /// A draft: nothing runs until someone starts it.
+    Draft,
     /// Setting up, working, or merging; nothing to do but wait.
     Running,
     /// Waiting for the user; its `attention` says why.
@@ -38,6 +42,7 @@ impl TaskState {
         let merging = task.pr.is_some()
             && (task.merge == MergeMode::Auto || task.merge_requested_at.is_some());
         match task.phase {
+            Phase::Draft => Self::Draft,
             phase if phase.finished() => Self::Finished,
             _ if task.attention.is_some() => Self::Attention,
             Phase::Ready if !merging => Self::Ready,
@@ -135,6 +140,86 @@ pub struct TaskWait {
     pub timed_out: bool,
 }
 
+/// A task to create: its settings or a profile, and whether it's a draft.
+#[derive(Deserialize, Debug)]
+pub struct NewTask {
+    #[serde(flatten)]
+    pub request: TaskRequest,
+    #[serde(default)]
+    pub draft: bool,
+}
+
+const NEW_TASK: &str = "A task to create: its settings or a profile, and whether it's a draft.";
+const DRAFT: &str = "Save it without starting it, to amend and start later. Allowed from tasks' \
+panes, as a draft runs nothing.";
+
+// Each kind of request with `draft` among its properties, as both deny
+// unknown fields.
+impl schemars::JsonSchema for NewTask {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "NewTask".into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let with_draft = |mut schema: schemars::Schema| {
+            if let Some(properties) = schema
+                .get_mut("properties")
+                .and_then(serde_json::Value::as_object_mut)
+            {
+                properties.insert(
+                    "draft".into(),
+                    serde_json::json!({"type": "boolean", "default": false, "description": DRAFT}),
+                );
+            }
+            schema
+        };
+        let profile = with_draft(super::ProfileTaskSpec::json_schema(generator));
+        let explicit = with_draft(super::TaskSpec::json_schema(generator));
+        schemars::json_schema!({
+            "description": NEW_TASK,
+            "type": "object",
+            "anyOf": [profile, explicit],
+        })
+    }
+}
+
+#[cfg(test)]
+impl utoipa::PartialSchema for NewTask {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        use utoipa::openapi::schema::{ObjectBuilder, OneOfBuilder, Schema, Type};
+        use utoipa::openapi::RefOr;
+        let with_draft = |schema| match schema {
+            RefOr::T(Schema::Object(mut object)) => {
+                let draft = ObjectBuilder::new()
+                    .schema_type(Type::Boolean)
+                    .default(Some(false.into()))
+                    .description(Some(DRAFT));
+                object.properties.insert("draft".into(), draft.into());
+                RefOr::T(Schema::Object(object))
+            }
+            other => other,
+        };
+        OneOfBuilder::new()
+            .item(with_draft(super::ProfileTaskSpec::schema()))
+            .item(with_draft(super::TaskSpec::schema()))
+            .description(Some(NEW_TASK))
+            .into()
+    }
+}
+
+#[cfg(test)]
+impl utoipa::ToSchema for NewTask {
+    fn schemas(
+        schemas: &mut Vec<(
+            String,
+            utoipa::openapi::RefOr<utoipa::openapi::schema::Schema>,
+        )>,
+    ) {
+        <super::ProfileTaskSpec as utoipa::ToSchema>::schemas(schemas);
+        <super::TaskSpec as utoipa::ToSchema>::schemas(schemas);
+    }
+}
+
 pub enum CreateError {
     TaskPane(String),
     Invalid(String),
@@ -148,19 +233,27 @@ impl CreateError {
     }
 }
 
+/// Creates a task, or a draft, which a task's agents may create too.
 pub async fn create(
     state: &AppState,
     caller: TaskCaller,
     request: TaskRequest,
+    draft: bool,
 ) -> Result<TaskSummary, CreateError> {
-    refuse_agents(state, caller)
-        .await
-        .map_err(CreateError::TaskPane)?;
+    if !draft {
+        refuse_agents(state, caller)
+            .await
+            .map_err(CreateError::TaskPane)?;
+    }
     let mgr = state.write().await;
-    let spec = request
-        .resolve(&mgr.tasks.profiles)
-        .map_err(CreateError::Invalid)?;
-    let id = super::create(&mgr, spec).map_err(CreateError::Invalid)?;
+    let id = if draft {
+        super::create_draft(&mgr, request)
+    } else {
+        request
+            .resolve(&mgr.tasks.profiles)
+            .and_then(|spec| super::create(&mgr, spec))
+    }
+    .map_err(CreateError::Invalid)?;
     let task = mgr
         .tasks
         .get(id)
@@ -168,7 +261,22 @@ pub async fn create(
     Ok((&task).into())
 }
 
-/// Waits until a task is in one of `states`; `None` if there is no such task.
+/// Runs a user action on a task. A task's agents may amend and delete
+/// drafts, but not start them.
+pub async fn act(
+    state: &AppState,
+    caller: TaskCaller,
+    id: TaskId,
+    action: TaskAction,
+) -> Result<(), String> {
+    if matches!(action, TaskAction::Start) {
+        refuse_agents(state, caller).await?;
+    }
+    super::act(state, id, action).await
+}
+
+/// Waits until a task is in one of `states`, or is a draft, which nothing
+/// would change; `None` if there is no such task.
 pub async fn wait(
     state: &AppState,
     id: TaskId,
@@ -181,11 +289,12 @@ pub async fn wait(
         // Before reading, so a change after it isn't missed.
         changed.borrow_and_update();
         let task = state.read().await.tasks.get(id)?;
+        let draft = task.phase == Phase::Draft;
         let reached = states.contains(&TaskState::of(&task));
-        if reached || tokio::time::Instant::now() >= deadline {
+        if reached || draft || tokio::time::Instant::now() >= deadline {
             return Some(TaskWait {
                 task: (&task).into(),
-                timed_out: !reached,
+                timed_out: !reached && !draft,
             });
         }
         let _ = tokio::time::timeout_at(deadline, changed.changed()).await;
@@ -221,7 +330,7 @@ fn task_of_pane(mgr: &SessionManager, pane: Uuid) -> Option<TaskId> {
         .map(|w| w.id);
     let cwd = mgr.find_pane(pane).and_then(|p| p.pty.local_cwd());
     mgr.tasks.list().into_iter().find_map(|task| {
-        let within = !task.phase.finished()
+        let within = active(&task)
             && (task.agent_panes().contains(&pane)
                 || (window.is_some() && task.window_id == window)
                 || task
@@ -235,18 +344,24 @@ fn task_of_pane(mgr: &SessionManager, pane: Uuid) -> Option<TaskId> {
     })
 }
 
-fn unfinished(tasks: &Tasks) -> bool {
-    tasks.list().iter().any(|task| !task.phase.finished())
+/// Started and not finished.
+fn active(task: &Task) -> bool {
+    !task.phase.finished() && task.phase != Phase::Draft
 }
 
-/// Refuses a caller in a task's pane, so tasks' agents don't create tasks.
+fn unfinished(tasks: &Tasks) -> bool {
+    tasks.list().iter().any(active)
+}
+
+/// Refuses a caller in a task's pane, so tasks' agents don't start tasks.
 /// The pane is the one the CLI names, or the one the process at the other
 /// end of a local connection runs in, for MCP clients and `curl`.
 async fn refuse_agents(state: &AppState, caller: TaskCaller) -> Result<(), String> {
     let refuse = |id: TaskId| {
         Err(format!(
-            "This pane belongs to task {id}, and a task's agents can't create tasks. Do the \
-work as part of the task, or suggest a new task in your report."
+            "This pane belongs to task {id}, and a task's agents can't create or start tasks. Do \
+the work as part of the task, create a draft task (`--draft`) for the user to start, or suggest \
+a new task in your report."
         ))
     };
     let (shells, port) = {
@@ -435,5 +550,132 @@ mod tests {
 
         set(Box::new(|t| t.phase = Phase::Canceled)).await;
         assert!(refuse_agents(&state, caller).await.is_ok());
+    }
+
+    #[test]
+    fn new_tasks_take_draft_beside_the_request() {
+        let new: NewTask = serde_json::from_value(serde_json::json!({
+            "title": "t", "profile": "p", "draft": true,
+        }))
+        .unwrap();
+        assert!(new.draft);
+        assert!(matches!(new.request, TaskRequest::Profile(_)));
+        let new: NewTask =
+            serde_json::from_value(serde_json::json!({"title": "t", "repo": "/r"})).unwrap();
+        assert!(!new.draft);
+        let unknown = serde_json::json!({"title": "t", "repo": "/r", "drafts": true});
+        assert!(serde_json::from_value::<NewTask>(unknown).is_err());
+    }
+
+    fn request() -> TaskRequest {
+        TaskRequest::Explicit(super::super::tests::spec())
+    }
+
+    #[tokio::test]
+    async fn drafts_are_saved_amended_started_and_deleted() {
+        let (state, _, _) = app().await;
+        let caller = TaskCaller::from_request(&HeaderMap::new(), None);
+        let draft = create(&state, caller, request(), true).await.ok().unwrap();
+        assert_eq!(draft.state, TaskState::Draft);
+        let id = draft.id;
+        let task = state.read().await.tasks.get(id).unwrap();
+        assert_eq!(task.phase, Phase::Draft);
+        assert_eq!(task.title, "Fix it");
+        assert_eq!(task.request, Some(request()));
+
+        // Checked as a create is.
+        let mut invalid = super::super::tests::spec();
+        invalid.title = " ".into();
+        let invalid = TaskRequest::Explicit(invalid);
+        assert!(create(&state, caller, invalid.clone(), true).await.is_err());
+        let update = |request| TaskAction::UpdateDraft {
+            request: Box::new(request),
+        };
+        assert!(act(&state, caller, id, update(invalid)).await.is_err());
+
+        let mut amended = super::super::tests::spec();
+        amended.title = "Fix it better".into();
+        amended.stages.clear();
+        let amended = TaskRequest::Explicit(amended);
+        act(&state, caller, id, update(amended.clone()))
+            .await
+            .unwrap();
+        let task = state.read().await.tasks.get(id).unwrap();
+        assert_eq!(task.title, "Fix it better");
+        assert!(task.stages.is_empty());
+        assert_eq!(task.request, Some(amended.clone()));
+
+        // A draft waits for nothing.
+        let outcome = wait(&state, id, &SETTLED, Duration::from_secs(30))
+            .await
+            .unwrap();
+        assert_eq!(outcome.task.state, TaskState::Draft);
+        assert!(!outcome.timed_out);
+        // Nor can it be canceled or have its stages changed.
+        assert!(act(&state, caller, id, TaskAction::Cancel).await.is_err());
+        let stages = TaskAction::AddStages {
+            stages: super::super::tests::spec().stages,
+        };
+        assert!(act(&state, caller, id, stages).await.is_err());
+
+        act(&state, caller, id, TaskAction::Start).await.unwrap();
+        let task = state.read().await.tasks.get(id).unwrap();
+        assert_eq!(task.id, id);
+        assert_eq!(task.phase, Phase::Setup);
+        assert_eq!(task.title, "Fix it better");
+        assert_eq!(task.request, None);
+        assert_eq!(TaskState::of(&task), TaskState::Running);
+        for action in [TaskAction::Start, update(amended), TaskAction::Delete] {
+            assert!(act(&state, caller, id, action).await.is_err());
+        }
+
+        let other = create(&state, caller, request(), true).await.ok().unwrap();
+        act(&state, caller, other.id, TaskAction::Delete)
+            .await
+            .unwrap();
+        assert!(state.read().await.tasks.get(other.id).is_none());
+    }
+
+    #[tokio::test]
+    async fn tasks_panes_may_draft_but_not_start_tasks() {
+        let (state, id, pane) = app().await;
+        state
+            .read()
+            .await
+            .tasks
+            .update(id, |t| t.implementer_pane = Some(pane));
+        let mut headers = HeaderMap::new();
+        headers.insert(PANE_HEADER, pane.to_string().parse().unwrap());
+        let caller = TaskCaller::from_request(&headers, None);
+
+        assert!(matches!(
+            create(&state, caller, request(), false).await,
+            Err(CreateError::TaskPane(_))
+        ));
+        let draft = create(&state, caller, request(), true).await.ok().unwrap();
+        let update = TaskAction::UpdateDraft {
+            request: Box::new(request()),
+        };
+        act(&state, caller, draft.id, update).await.unwrap();
+        let error = act(&state, caller, draft.id, TaskAction::Start)
+            .await
+            .unwrap_err();
+        assert!(error.contains(&format!("task {id}")), "{error}");
+        act(&state, caller, draft.id, TaskAction::Delete)
+            .await
+            .unwrap();
+
+        // Drafts don't make their creators' panes a task's.
+        let draft = create(&state, caller, request(), true).await.ok().unwrap();
+        state
+            .read()
+            .await
+            .tasks
+            .update(id, |t| t.phase = Phase::Canceled);
+        assert!(refuse_agents(&state, caller).await.is_ok());
+        let anyone = TaskCaller::from_request(&HeaderMap::new(), None);
+        act(&state, anyone, draft.id, TaskAction::Start)
+            .await
+            .unwrap();
     }
 }

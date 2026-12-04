@@ -3249,13 +3249,13 @@
           "Tasks"
         ],
         "summary": "Create a task",
-        "description": "Queues a task for agents to carry out. Supply the settings or the name of a saved task profile. Refused from the panes of an unfinished task, so a task's agents can't create more.",
+        "description": "Queues a task for agents to carry out. Supply the settings or the name of a saved task profile. With `draft`, saves it without starting it: a draft keeps the request as given and resolves its profile when started, with the `start` action. Refused from the panes of an unfinished task, except for drafts, so a task's agents can't start more.",
         "operationId": "create-a-task",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TaskRequest"
+                "$ref": "#/components/schemas/NewTask"
               }
             }
           },
@@ -3412,7 +3412,7 @@
           "Tasks"
         ],
         "summary": "Wait for a task",
-        "description": "Waits until the task needs the user, is ready, or is finished.",
+        "description": "Waits until the task needs the user, is ready, or is finished. A draft returns at once, as nothing changes it until someone starts it.",
         "operationId": "wait-for-a-task",
         "parameters": [
           {
@@ -3500,7 +3500,7 @@
           "Tasks"
         ],
         "summary": "Act on a task",
-        "description": "Cancels, retries, or merges a task, adds or removes review stages, or does anything else its buttons in the app do.",
+        "description": "Cancels, retries, or merges a task, adds or removes review stages, amends or starts a draft, or does anything else its buttons in the app do. Starting a draft is refused from the panes of an unfinished task.",
         "operationId": "act-on-a-task",
         "parameters": [
           {
@@ -6742,6 +6742,134 @@
           }
         }
       },
+      "NewTask": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "A task that takes its agents, stages, questions, and merging from a profile.",
+            "required": [
+              "title",
+              "profile"
+            ],
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "body": {
+                "type": "string",
+                "description": "What should be accomplished; agents read it as written."
+              },
+              "profile": {
+                "type": "string",
+                "description": "The name of a saved task profile."
+              },
+              "repo": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Overrides the profile's repository when given."
+              },
+              "fallback_repo": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Used when neither the task nor its profile names a repository."
+              },
+              "base": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Overrides the profile's base branch. An empty string uses the remote's default."
+              },
+              "draft": {
+                "type": "boolean",
+                "description": "Save it without starting it, to amend and start later. Allowed from tasks' panes, as a draft runs nothing.",
+                "default": false
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "description": "A task as submitted.",
+            "required": [
+              "title",
+              "repo"
+            ],
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "body": {
+                "type": "string",
+                "description": "What should be accomplished; agents read it as written."
+              },
+              "repo": {
+                "type": "string",
+                "description": "A directory in a Git repository (absolute, or `~/…`), or a URL to clone."
+              },
+              "base": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The branch to start from and merge into; the remote's default when absent."
+              },
+              "plan": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/PlanStage",
+                    "description": "Plans first when given."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "implementer": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/AgentSpec",
+                    "description": "`None` has the planner implement its plan, in its session."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "stages": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ReviewStage"
+                }
+              },
+              "merge": {
+                "$ref": "#/components/schemas/MergeMode"
+              },
+              "planner_questions": {
+                "$ref": "#/components/schemas/Questions"
+              },
+              "implementer_questions": {
+                "$ref": "#/components/schemas/Questions"
+              },
+              "reviewer_questions": {
+                "$ref": "#/components/schemas/Questions",
+                "description": "Unlike the planner and implementer, reviewers decide unless told to ask."
+              },
+              "draft": {
+                "type": "boolean",
+                "description": "Save it without starting it, to amend and start later. Allowed from tasks' panes, as a draft runs nothing.",
+                "default": false
+              }
+            },
+            "additionalProperties": false
+          }
+        ],
+        "description": "A task to create: its settings or a profile, and whether it's a draft."
+      },
       "NotificationLevel": {
         "type": "string",
         "enum": [
@@ -7410,6 +7538,7 @@
       "Phase": {
         "type": "string",
         "enum": [
+          "draft",
           "setup",
           "running",
           "ready",
@@ -8651,6 +8780,17 @@
               "$ref": "#/components/schemas/ChecksRound"
             },
             "description": "The pull request's checks each time the task was ready, oldest first."
+          },
+          "request": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TaskRequest",
+                "description": "A draft's request as given, resolved again when it starts; `None`\nonce started. Its other fields are as resolved when it was saved."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -8855,7 +8995,7 @@
           },
           {
             "type": "object",
-            "description": "Forget a finished task.",
+            "description": "Forget a finished task or a draft.",
             "required": [
               "type"
             ],
@@ -8864,6 +9004,40 @@
                 "type": "string",
                 "enum": [
                   "delete"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Replace a draft's request.",
+            "required": [
+              "request",
+              "type"
+            ],
+            "properties": {
+              "request": {
+                "$ref": "#/components/schemas/TaskRequest"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "update_draft"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Start a draft, keeping its number.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "start"
                 ]
               }
             }
@@ -9097,6 +9271,7 @@
         "type": "string",
         "description": "Where a task stands for someone waiting on it.",
         "enum": [
+          "draft",
           "running",
           "attention",
           "ready",

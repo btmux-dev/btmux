@@ -187,7 +187,7 @@ pub struct PlanStage {
 }
 
 /// A task as submitted.
-#[derive(Deserialize, Clone, Debug, schemars::JsonSchema)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, schemars::JsonSchema)]
 #[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct TaskSpec {
@@ -220,7 +220,7 @@ pub struct TaskSpec {
 }
 
 /// A task that takes its agents, stages, questions, and merging from a profile.
-#[derive(Deserialize, Clone, Debug, schemars::JsonSchema)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, schemars::JsonSchema)]
 #[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ProfileTaskSpec {
@@ -241,7 +241,7 @@ pub struct ProfileTaskSpec {
 /// Queue a task with explicit settings or with a saved profile.
 // Deserialized by its `profile` key, not by trying each variant, so errors
 // name the field at fault.
-#[derive(Clone, Debug, schemars::JsonSchema)]
+#[derive(Serialize, Clone, PartialEq, Eq, Debug, schemars::JsonSchema)]
 #[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 #[schemars(extend("type" = "object"))]
 #[serde(untagged)]
@@ -299,6 +299,8 @@ impl TaskRequest {
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 pub enum Phase {
+    /// Saved, not started: nothing runs until the user starts it.
+    Draft,
     /// Creating the worktree and window.
     Setup,
     /// Agents are working through the steps.
@@ -679,6 +681,10 @@ pub struct Task {
     /// The pull request's checks each time the task was ready, oldest first.
     #[serde(default)]
     pub check_rounds: Vec<ChecksRound>,
+    /// A draft's request as given, resolved again when it starts; `None`
+    /// once started. Its other fields are as resolved when it was saved.
+    #[serde(default)]
+    pub request: Option<TaskRequest>,
 }
 
 impl Task {
@@ -838,8 +844,12 @@ pub enum TaskAction {
     },
     /// Remove the worktree and window, and the branch unless `keep_branch`.
     CleanUp { keep_branch: bool },
-    /// Forget a finished task.
+    /// Forget a finished task or a draft.
     Delete,
+    /// Replace a draft's request.
+    UpdateDraft { request: Box<TaskRequest> },
+    /// Start a draft, keeping its number.
+    Start,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -1167,11 +1177,8 @@ fn check_agents(
     Ok((plan, implementer, stages))
 }
 
-/// Checks a submitted task and queues it.
-pub fn create(
-    state: &crate::session::manager::SessionManager,
-    spec: TaskSpec,
-) -> Result<TaskId, String> {
+/// Checks a submitted task, returning it unsaved and numbered 0.
+fn checked(spec: TaskSpec) -> Result<Task, String> {
     let title = spec.title.trim().to_string();
     if title.is_empty() {
         return Err("The task needs a title".into());
@@ -1194,8 +1201,8 @@ pub fn create(
     let Some(implementer) = implementer.or_else(|| plan.as_ref().map(|p| p.planner.clone())) else {
         return Err("The task needs an implementer".into());
     };
-    Ok(state.tasks.insert(|id| Task {
-        id,
+    Ok(Task {
+        id: 0,
         title,
         body,
         repo,
@@ -1231,7 +1238,36 @@ pub fn create(
         attention: None,
         cleaned_up: false,
         check_rounds: Vec::new(),
-    }))
+        request: None,
+    })
+}
+
+/// A draft of `request`, checked as a task would be.
+fn draft_of(profiles: &profiles::Profiles, request: TaskRequest) -> Result<Task, String> {
+    let task = checked(request.clone().resolve(profiles)?)?;
+    Ok(Task {
+        phase: Phase::Draft,
+        request: Some(request),
+        ..task
+    })
+}
+
+/// Checks a submitted task and queues it.
+pub fn create(
+    state: &crate::session::manager::SessionManager,
+    spec: TaskSpec,
+) -> Result<TaskId, String> {
+    let task = checked(spec)?;
+    Ok(state.tasks.insert(|id| Task { id, ..task }))
+}
+
+/// Checks a request and saves it as a draft.
+pub fn create_draft(
+    state: &crate::session::manager::SessionManager,
+    request: TaskRequest,
+) -> Result<TaskId, String> {
+    let task = draft_of(&state.tasks.profiles, request)?;
+    Ok(state.tasks.insert(|id| Task { id, ..task }))
 }
 
 /// How long an action waits for a prompt being submitted.
@@ -1281,6 +1317,9 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
                 let canceled = mgr.tasks.update(id, |task| {
                     if task.phase.finished() {
                         return Err("The task already ended".to_string());
+                    }
+                    if task.phase == Phase::Draft {
+                        return Err("A draft hasn't started: delete it instead".to_string());
                     }
                     if task.merge_in_flight {
                         return Err(MERGING.into());
@@ -1544,17 +1583,56 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
             Ok(())
         }
         TaskAction::Delete => {
-            if !task.phase.finished() {
+            if !task.phase.finished() && task.phase != Phase::Draft {
                 return Err("Cancel the task first".into());
             }
             state.read().await.tasks.remove(id);
             Ok(())
         }
+        TaskAction::UpdateDraft { request } => {
+            let mgr = state.read().await;
+            let draft = draft_of(&mgr.tasks.profiles, *request)?;
+            let updated = mgr.tasks.update(id, |task| {
+                if task.phase != Phase::Draft {
+                    return Err(NOT_DRAFT);
+                }
+                *task = Task {
+                    id,
+                    created_at: task.created_at,
+                    ..draft
+                };
+                Ok(())
+            });
+            updated.ok_or_else(|| format!("No task #{id}"))??;
+            Ok(())
+        }
+        TaskAction::Start => {
+            let mgr = state.read().await;
+            let profiles = &mgr.tasks.profiles;
+            let started = mgr.tasks.update(id, |task| {
+                let Some(request) = task.request.clone().filter(|_| task.phase == Phase::Draft)
+                else {
+                    return Err(NOT_DRAFT.to_string());
+                };
+                // Profiles may have changed since it was saved.
+                let started = checked(request.resolve(profiles)?)?;
+                *task = Task { id, ..started };
+                Ok(())
+            });
+            started.ok_or_else(|| format!("No task #{id}"))??;
+            mgr.tasks.wake();
+            Ok(())
+        }
     }
 }
 
+const NOT_DRAFT: &str = "The task isn't a draft";
+
 /// Whether a task's review stages may change now.
 fn changing_stages(task: &Task) -> Result<(), String> {
+    if task.phase == Phase::Draft {
+        return Err("Edit the draft instead".into());
+    }
     if task.phase.finished() || task.phase == Phase::Merged {
         return Err("The task has finished".into());
     }

@@ -12,9 +12,9 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::control::{self, CreateError, TaskCaller, TaskState, TaskSummary};
+use super::control::{self, CreateError, NewTask, TaskCaller, TaskState, TaskSummary};
 use super::profiles::{ProfileError, TaskProfile};
-use super::{prompts, AgentCli, AgentSpec, ReportKind, TaskAction, TaskId, TaskRequest};
+use super::{prompts, AgentCli, AgentSpec, ReportKind, TaskAction, TaskId};
 use crate::config::TasksConfig;
 use crate::AppState;
 
@@ -63,7 +63,8 @@ pub(crate) async fn list_tasks(State(state): State<AppState>) -> Response {
     tag = "Tasks",
     operation_id = "create-a-task",
     summary = "Create a task",
-    description = "Queues a task for agents to carry out. Supply the settings or the name of a saved task profile. Refused from the panes of an unfinished task, so a task's agents can't create more.",
+    description = "Queues a task for agents to carry out. Supply the settings or the name of a saved task profile. With `draft`, saves it without starting it: a draft keeps the request as given and resolves its profile when started, with the `start` action. Refused from the panes of an unfinished task, except for drafts, so a task's agents can't start more.",
+    request_body = NewTask,
     responses(
         (status = 200, description = "The new task", body = TaskSummary),
         (status = 400, description = "An invalid task", body = String, content_type = "text/plain"),
@@ -74,13 +75,13 @@ pub(crate) async fn create_task(
     State(state): State<AppState>,
     peer: Option<axum::Extension<ConnectInfo<std::net::SocketAddr>>>,
     headers: HeaderMap,
-    Json(request): Json<TaskRequest>,
+    Json(task): Json<NewTask>,
 ) -> Response {
     let caller = TaskCaller::from_request(
         &headers,
         peer.map(|axum::Extension(ConnectInfo(addr))| addr),
     );
-    match control::create(&state, caller, request).await {
+    match control::create(&state, caller, task.request, task.draft).await {
         Ok(task) => Json(task).into_response(),
         Err(CreateError::TaskPane(error)) => (StatusCode::CONFLICT, error).into_response(),
         Err(CreateError::Invalid(error)) => (StatusCode::BAD_REQUEST, error).into_response(),
@@ -123,7 +124,7 @@ pub(crate) struct TaskWaitQuery {
     tag = "Tasks",
     operation_id = "wait-for-a-task",
     summary = "Wait for a task",
-    description = "Waits until the task needs the user, is ready, or is finished.",
+    description = "Waits until the task needs the user, is ready, or is finished. A draft returns at once, as nothing changes it until someone starts it.",
     params(
         ("task_id" = u64, Path, description = "Task number"),
         TaskWaitQuery,
@@ -157,7 +158,7 @@ pub(crate) async fn wait_for_task(
     tag = "Tasks",
     operation_id = "act-on-a-task",
     summary = "Act on a task",
-    description = "Cancels, retries, or merges a task, adds or removes review stages, or does anything else its buttons in the app do.",
+    description = "Cancels, retries, or merges a task, adds or removes review stages, amends or starts a draft, or does anything else its buttons in the app do. Starting a draft is refused from the panes of an unfinished task.",
     params(
         ("task_id" = u64, Path, description = "Task number"),
     ),
@@ -170,12 +171,18 @@ pub(crate) async fn wait_for_task(
 pub(crate) async fn task_action(
     State(state): State<AppState>,
     Path(id): Path<TaskId>,
+    peer: Option<axum::Extension<ConnectInfo<std::net::SocketAddr>>>,
+    headers: HeaderMap,
     Json(action): Json<TaskAction>,
 ) -> Response {
     if state.read().await.tasks.get(id).is_none() {
         return no_task(id);
     }
-    match super::act(&state, id, action).await {
+    let caller = TaskCaller::from_request(
+        &headers,
+        peer.map(|axum::Extension(ConnectInfo(addr))| addr),
+    );
+    match control::act(&state, caller, id, action).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(error) => (StatusCode::CONFLICT, error).into_response(),
     }

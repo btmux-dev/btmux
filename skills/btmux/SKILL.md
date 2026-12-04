@@ -187,7 +187,9 @@ A task hands a whole change to other agents. btmux runs it: an implementer
 works in a new worktree and window, review stages check it one at a time, and
 it ends in a pull request. Create one when the user asks for a task, or wants
 work done on its own while you do something else; otherwise do the work
-yourself.
+yourself. Unless the user clearly asked for the task to start, create a draft
+(`--draft`): it's saved and listed but runs nothing until the user reviews and
+starts it.
 
 ```sh
 id=$(btmux task create 'Fix the login timeout' --repo "$PWD" --review codex <<'EOF'
@@ -212,6 +214,21 @@ findings back to the planner), and `--implementer planner` has the planner
 implement its plan in its own session. Use `--auto-merge` only if the user
 asked for it.
 
+```sh
+id=$(btmux task create 'Fix the login timeout' --profile thorough --draft <<'EOF'
+Sessions expire after 5 minutes instead of 30.
+EOF
+)
+btmux task edit "$id" 'Fix the session timeout' 'New description.' --profile thorough
+btmux task start "$id"              # only when the user asked for it
+btmux task delete "$id"             # drops a draft
+```
+
+`edit` replaces a draft's title, description, and settings, so pass all of
+them as for `create`; without `--repo` it keeps the draft's repository. A draft
+with `--profile` takes the profile's settings when it starts. `wait` on a draft
+returns at once with state `draft`.
+
 Profiles are saved task settings. When the user names one, or `btmux task
 profile list` has one that fits, create with `--profile NAME` instead of the
 flags that set agents, stages, questions, and merging (they're refused with
@@ -225,7 +242,7 @@ btmux task show "$id"               # one, with its steps and their reports
 btmux task wait "$id" --timeout 3600
 ```
 
-`state` is `running`, `attention` (it waits for the user; `attention` says why
+`state` is `draft`, `running`, `attention` (it waits for the user; `attention` says why
 and in which pane), `ready` (done; waiting for a merge or cleanup), or
 `finished` (merged and cleaned up, or canceled). `wait` returns on the last
 three (or a `--state`) and exits 2 on timeout. Tasks take a while: wait in the
@@ -249,10 +266,11 @@ btmux task clean-up "$id"           # removes the worktree and its changes
 btmux task delete "$id"             # drops a finished task from the list
 ```
 
-Cancel, merge, clean up, delete, and mark done only when the user asked.
+Cancel, merge, clean up, delete, start, and mark done only when the user asked.
 
 If you work on a task yourself (your first prompt says so), you can't create
-tasks: do the work in yours, or suggest others in your report. Don't get around
+or start tasks: do the work in yours, create a draft for the user to start, or
+suggest others in your report. Don't get around
 that through another pane.
 
 ## Notifying the user

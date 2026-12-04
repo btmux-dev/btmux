@@ -8,6 +8,13 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Added
+
+- Draft tasks: saved and listed, but not run until you start them, and
+  editable until then. Create one with **Save as draft**, `btmux task create
+  --draft`, or `draft` over REST and MCP; agents in a task's panes may create
+  drafts.
+
 ### Changed
 
 - Task steps show their report's first line until expanded and display how

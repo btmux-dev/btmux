@@ -12,6 +12,7 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Stepper, Step as StepperStep } from '@astryxdesign/core/Stepper';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
+import { Badge } from '@astryxdesign/core/Badge';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
 import { ArrowLeft, ChevronDown, ChevronUp, ListTodo, Plus, X } from 'lucide-react';
 import clsx from 'clsx';
@@ -28,6 +29,7 @@ import {
   agentLabel,
   canChangeStages,
   checksSummary,
+  draftView,
   focusPane,
   followsUp,
   formatDuration,
@@ -74,6 +76,7 @@ const OWN_KEYS =
 
 const GROUP_DOT: Record<TaskGroup, 'warning' | 'accent' | 'success' | 'neutral'> = {
   attention: 'warning',
+  draft: 'neutral',
   running: 'accent',
   checks: 'accent',
   merging: 'accent',
@@ -120,13 +123,22 @@ function useNow(intervalMs: number | null) {
 
 /** Tasks in agent view: what each is doing, what it waits on, and its steps. */
 export function TasksView({ request, onGoToPane, keys }: Props) {
-  const tasks = useStore((s) => s.tasks);
+  const stored = useStore((s) => s.tasks);
+  const profiles = useStore((s) => s.taskProfiles);
+  // Drafts with their profiles' settings, as they would start.
+  const tasks = useMemo(() => stored.map((task) => draftView(task, profiles)), [stored, profiles]);
   const allSessions = useStore((s) => s.allSessions);
   const now = useNow(15_000);
   const groups = useMemo(() => groupTasks(tasks), [tasks]);
   const ordered = useMemo(() => groups.flatMap(([, members]) => members), [groups]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [creating, setCreating] = useState(false);
+  // The draft being amended, while it's still one.
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const editing = tasks.find((task) => task.id === editingId && task.phase === 'draft') ?? null;
+  useEffect(() => {
+    if (editingId !== null && !editing) setEditingId(null);
+  }, [editingId, editing]);
   // The task a review stage is being added to.
   const [addingTo, setAddingTo] = useState<number | null>(null);
   const [confirm, setConfirm] = useState<(Confirm & { id: number }) | null>(null);
@@ -212,7 +224,10 @@ export function TasksView({ request, onGoToPane, keys }: Props) {
               task={task}
               now={now}
               isSelected={task === selected}
-              onSelect={() => setSelectedId(task.id)}
+              onSelect={() => {
+                setSelectedId(task.id);
+                if (task.phase === 'draft') setEditingId(task.id);
+              }}
             />
           ))}
         </List>
@@ -236,7 +251,20 @@ export function TasksView({ request, onGoToPane, keys }: Props) {
         }}
         onKeyDown={(e) => e.stopPropagation()}
       />
-      <NewTaskDialog isOpen={creating} onClose={() => setCreating(false)} request={request} />
+      <NewTaskDialog
+        isOpen={creating || !!editing}
+        draft={creating ? null : editing}
+        onClose={() => {
+          setCreating(false);
+          setEditingId(null);
+        }}
+        onDelete={() => {
+          if (!editing) return;
+          setConfirm({ ...deleteDraft(editing), id: editing.id });
+          setEditingId(null);
+        }}
+        request={request}
+      />
       <AddReviewDialog
         task={tasks.find((task) => task.id === addingTo && canChangeStages(task)) ?? null}
         onClose={() => setAddingTo(null)}
@@ -272,6 +300,7 @@ export function TasksView({ request, onGoToPane, keys }: Props) {
               isBusy={(type) => busy.has(`${selected.id}:${type}`)}
               confirm={(c) => setConfirm({ ...c, id: selected.id })}
               onAddReview={() => setAddingTo(selected.id)}
+              onEdit={() => setEditingId(selected.id)}
               onGoToPane={onGoToPane}
               paneExists={paneExists}
             />
@@ -289,6 +318,15 @@ export function TasksView({ request, onGoToPane, keys }: Props) {
       )}
     </HStack>
   );
+}
+
+function deleteDraft(task: Task): Confirm {
+  return {
+    title: `Delete draft #${task.id}?`,
+    description: 'Removes it from the list. It never started, so nothing else changes.',
+    actionLabel: 'Delete',
+    action: { type: 'delete' },
+  };
 }
 
 /** The stage of what the task is doing, while it's doing something. */
@@ -329,6 +367,7 @@ function TaskRow({
       description={
         <VStack gap={0.5}>
           <HStack gap={1.5} vAlign="center">
+            {task.phase === 'draft' && <Badge label="Draft" variant="purple" />}
             {stage && !task.attention && (
               <Icon
                 icon={STAGE_ICONS[stage]}
@@ -364,19 +403,39 @@ interface DetailProps {
   isBusy: (type: TaskAction['type']) => boolean;
   confirm: (confirm: Confirm) => void;
   onAddReview: () => void;
+  onEdit: () => void;
   onGoToPane: (paneId: string) => void;
   paneExists: (paneId: string | null) => boolean;
 }
 
-function TaskDetail({ task, now, act, isBusy, confirm, onAddReview, onGoToPane, paneExists }: DetailProps) {
+function TaskDetail({ task, now, act, isBusy, confirm, onAddReview, onEdit, onGoToPane, paneExists }: DetailProps) {
   const animate = useAnimate(task);
+  const isDraft = task.phase === 'draft';
   const finished = task.phase === 'done' || task.phase === 'canceled';
   const current = task.phase === 'running' ? task.steps[task.steps.length - 1] : undefined;
   const pane = focusPane(task);
   const attention = task.attention;
   const prOpen = task.pr?.status === 'draft' || task.pr?.status === 'open';
 
-  const actions = (
+  const actions = isDraft ? (
+    <HStack gap={2} wrap="wrap">
+      <Button
+        label="Start"
+        size="sm"
+        variant="primary"
+        isDisabled={isBusy('start')}
+        onClick={() => void act({ type: 'start' })}
+      />
+      <Button label="Edit draft" size="sm" variant="secondary" onClick={onEdit} />
+      <Button
+        label="Delete"
+        size="sm"
+        variant="ghost"
+        isDisabled={isBusy('delete')}
+        onClick={() => confirm(deleteDraft(task))}
+      />
+    </HStack>
+  ) : (
     <HStack gap={2} wrap="wrap">
       {paneExists(pane) && (
         <Button
@@ -530,9 +589,12 @@ function TaskDetail({ task, now, act, isBusy, confirm, onAddReview, onGoToPane, 
     <div data-task-detail={task.id} className="flex flex-col gap-6 xl:flex-row xl:items-start">
       <VStack gap={4} className="min-w-0 xl:flex-1">
         <VStack gap={1}>
-          <Text type="large" hasTabularNumbers>
-            #{task.id} {task.title}
-          </Text>
+          <HStack gap={2} vAlign="center">
+            <Text type="large" hasTabularNumbers>
+              #{task.id} {task.title}
+            </Text>
+            {isDraft && <Badge label="Draft" variant="purple" />}
+          </HStack>
           <Text type="supporting" color="secondary">
             <Text type="inherit" className={clsx(animate && 'btm-task-shimmer')}>
               {taskStatus(task)}
@@ -629,8 +691,11 @@ function attentionTitle(task: Task): string {
 }
 
 function TaskFacts({ task }: { task: Task }) {
+  const profile = task.request && 'profile' in task.request ? task.request.profile : null;
   const facts: [string, React.ReactNode][] = [
+    ['Profile', profile],
     ['Repository', task.repo_root ?? task.repo],
+    ['Base branch', task.phase === 'draft' && (task.base ?? 'The remote’s default')],
     ['Branch', task.branch && `${task.branch}${task.base ? ` from ${task.base}` : ''}`],
     ['Worktree', !task.cleaned_up && task.worktree],
     [

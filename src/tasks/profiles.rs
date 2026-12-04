@@ -421,6 +421,53 @@ mod tests {
         assert_eq!(mgr.tasks.get(task.id).unwrap().merge, MergeMode::Auto);
     }
 
+    #[tokio::test]
+    async fn drafts_take_their_profile_when_started() {
+        let mgr = manager();
+        mgr.tasks.profiles.save(&profile()).unwrap();
+        let request = TaskRequest::Profile(bare("Thorough"));
+        assert!(super::super::create_draft(&mgr, TaskRequest::Profile(bare("Missing"))).is_err());
+        let id = super::super::create_draft(&mgr, request.clone()).unwrap();
+        let draft = mgr.tasks.get(id).unwrap();
+        assert_eq!(draft.request, Some(request));
+        assert_eq!(draft.merge, MergeMode::Auto);
+        // Saved as given, and loaded as the same kind of request.
+        let saved = serde_json::to_value(&draft).unwrap();
+        assert_eq!(saved["request"]["profile"], "Thorough");
+        assert_eq!(
+            serde_json::from_value::<super::super::Task>(saved).unwrap(),
+            draft
+        );
+
+        // Changed meanwhile.
+        let manual = TaskProfile {
+            merge: MergeMode::Manual,
+            ..profile()
+        };
+        mgr.tasks.profiles.save(&manual).unwrap();
+        let state = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
+        let start = super::super::TaskAction::Start;
+        super::super::act(&state, id, start).await.unwrap();
+        let task = state.read().await.tasks.get(id).unwrap();
+        assert_eq!(task.merge, MergeMode::Manual);
+        assert_eq!(task.phase, super::super::Phase::Setup);
+    }
+
+    #[tokio::test]
+    async fn drafts_of_deleted_profiles_dont_start() {
+        let mgr = manager();
+        mgr.tasks.profiles.save(&profile()).unwrap();
+        let request = TaskRequest::Profile(bare("Thorough"));
+        let id = super::super::create_draft(&mgr, request).unwrap();
+        mgr.tasks.profiles.delete("Thorough").unwrap();
+        let state = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
+        let start = super::super::TaskAction::Start;
+        let error = super::super::act(&state, id, start).await.unwrap_err();
+        assert!(error.contains("No task profile"), "{error}");
+        let task = state.read().await.tasks.get(id).unwrap();
+        assert_eq!(task.phase, super::super::Phase::Draft);
+    }
+
     #[test]
     fn profiled_requests_refuse_explicit_settings_including_defaults() {
         use serde_json::json;

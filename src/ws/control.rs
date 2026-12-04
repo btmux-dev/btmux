@@ -295,14 +295,14 @@ async fn handle_command(
         return run_palette_command(command, *session_id, state).await;
     }
 
-    if let ClientMessage::CreateTask { task } = cmd {
-        return crate::tasks::control::create(state, caller, *task)
+    if let ClientMessage::CreateTask { task, draft } = cmd {
+        return crate::tasks::control::create(state, caller, *task, draft)
             .await
             .map(|_| ())
             .map_err(|error| error.message());
     }
     if let ClientMessage::TaskAction { id, action } = cmd {
-        return crate::tasks::act(state, id, action).await;
+        return crate::tasks::control::act(state, caller, id, action).await;
     }
     if let ClientMessage::SaveTaskProfile { profile } = &cmd {
         let mgr = state.read().await;
@@ -1229,9 +1229,11 @@ pub(crate) enum ClientMessage {
     RemoveWorktree {
         pane_id: Uuid,
     },
-    /// Queue a task for agents to carry out.
+    /// Queue a task for agents to carry out, or save it as a draft.
     CreateTask {
         task: Box<crate::tasks::TaskRequest>,
+        #[serde(default)]
+        draft: bool,
     },
     TaskAction {
         #[cfg_attr(test, ts(type = "number"))]

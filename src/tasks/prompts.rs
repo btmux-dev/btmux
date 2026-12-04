@@ -595,6 +595,7 @@ mod tests {
             attention: None,
             cleaned_up: false,
             check_rounds: Vec::new(),
+            request: None,
         }
     }
 
