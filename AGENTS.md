@@ -358,8 +358,14 @@ steps for `tasks-browser-test.ts` and lists fake models.
   resize reflows and clears the prompt, which the shell never redraws. The
   Tasks preview attaches as a viewer only when it claims, since the first viewer
   owns the size at once; its detach returns the size to the previous owner. A
-  follower too small for the server's grid is clipped, so `TerminalPane` offers
-  "Fit to this screen", which claims.
+  follower too small for the server's grid is clipped. In split layouts,
+  `TerminalPane` offers "Fit to this screen", which claims. In one-pane mode
+  (`SessionPane`'s `onePane`), the shown terminal claims (`autoClaim` in
+  `usePaneTerminal`) after its first replay, when shown, or when the document
+  becomes both visible and focused again (`useWindowAttended`), each once.
+  A reconnect or rebuild claims again only if it owned the size when its socket
+  closed, so an idle phone doesn't take it back. Popup sizing still follows
+  manual interaction.
   `portable-pty` only opens the PTY and spawns the shell: btmux keeps its own
   close-on-exec master fd, sizes it with `TIOCSWINSZ`, and reaps the shell with
   `waitpid`. Readers poll the master and a per-pane stop pipe.

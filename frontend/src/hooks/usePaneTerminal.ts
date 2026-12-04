@@ -7,6 +7,7 @@ import { paneMessageHandler } from '../lib/paneSocket';
 import { terminalInput, type InputSocket } from '../lib/terminalInput';
 import type { ConnectionState } from '../lib/connectionState';
 import { onWake, PING, resuming, watchSocket } from '../lib/liveness';
+import { windowAttended } from '../lib/windowAttention';
 
 interface Options {
   /** The element wterm renders into. */
@@ -25,16 +26,36 @@ interface Options {
   registry?: Map<string, PaneTerminal>;
   /** Called after each write of output. */
   onWriteRef?: RefObject<(() => void) | null>;
+  /**
+   * Claim the PTY size each time this turns true (the pane is shown, or the
+   * page is attended again), once replayed. Callers include attention.
+   */
+  autoClaim?: boolean;
 }
 
 /** A pane's emulator and its `/ws/pane` socket, with size ownership and replay. */
-export function usePaneTerminal({ containerRef, paneId, termOptions, visibleRef, registry, onWriteRef }: Options) {
+export function usePaneTerminal({
+  containerRef,
+  paneId,
+  termOptions,
+  visibleRef,
+  registry,
+  onWriteRef,
+  autoClaim = false,
+}: Options) {
   const termRef = useRef<PaneTerminal | null>(null);
   // Mirrors termRef for render-time consumers (search, LaTeX scan).
   const [term, setTerm] = useState<PaneTerminal | null>(null);
   const fitRef = useRef<(() => void) | null>(null);
   // Takes size ownership of the PTY from another viewer.
   const claimRef = useRef<(() => void) | null>(null);
+  const autoClaimRef = useRef(autoClaim);
+  autoClaimRef.current = autoClaim;
+  // An automatic claim not yet made: the first replay, a shown event before a
+  // replay, or a socket that owned the size dropping. Outlives rebuilds.
+  const claimPendingRef = useRef(true);
+  // Makes the pending claim, once the current socket has replayed.
+  const claimShownRef = useRef<(() => void) | null>(null);
   // A follower whose server grid doesn't fit its container, so it's clipped.
   const [clipped, setClipped] = useState(false);
   // Live terminal dimensions, shown as "cols×rows" in the title bar. Updated from
@@ -97,7 +118,6 @@ export function usePaneTerminal({ containerRef, paneId, termOptions, visibleRef,
       // a local resize reflows and clears the prompt, and the shell never
       // redraws because the PTY size did not change.
       let owner = true;
-      let claimed = false;
       let serverSize: { cols: number; rows: number } | null = null;
       let reported = '';
       const report = (cols: number, rows: number) => {
@@ -124,12 +144,17 @@ export function usePaneTerminal({ containerRef, paneId, termOptions, visibleRef,
       };
       fitRef.current = fit;
       const claim = () => {
-        if (owner || claimed || ws?.readyState !== WebSocket.OPEN) return;
-        claimed = true;
+        if (owner || ws?.readyState !== WebSocket.OPEN) return;
+        // A competing claim can supersede ours before the server reports it.
         fit();
         ws.send(JSON.stringify({ type: 'claim' }));
       };
       claimRef.current = claim;
+      const claimShown = () => {
+        if (!claimPendingRef.current || !autoClaimRef.current || !windowAttended()) return;
+        claimPendingRef.current = false;
+        claim();
+      };
       // pointerdown also covers touch, where a swipe sends no mousedown.
       container.addEventListener('keydown', claim, true);
       container.addEventListener('paste', claim, true);
@@ -154,7 +179,6 @@ export function usePaneTerminal({ containerRef, paneId, termOptions, visibleRef,
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const size = term.proposeDimensions() ?? { cols: term.cols, rows: term.rows };
         reported = `${size.cols}x${size.rows}`;
-        claimed = false;
         const socket = new WebSocket(
           `${protocol}//${window.location.host}/ws/pane/${paneId}?cols=${size.cols}&rows=${size.rows}`,
         );
@@ -192,6 +216,8 @@ export function usePaneTerminal({ containerRef, paneId, termOptions, visibleRef,
                     term.scrollToBottom();
                     setInitialReplayRendered(true);
                     setConnection('connected');
+                    claimShownRef.current = claimShown;
+                    claimShown();
                   }),
                 );
               }
@@ -205,7 +231,6 @@ export function usePaneTerminal({ containerRef, paneId, termOptions, visibleRef,
               }
               if (msg.type === 'owner') {
                 owner = msg.owner;
-                claimed = false;
                 if (owner) fit();
                 else adoptServerSize();
               }
@@ -218,10 +243,13 @@ export function usePaneTerminal({ containerRef, paneId, termOptions, visibleRef,
         const lost = () => {
           messages.dispose();
           if (disposed || ws !== socket) return;
+          // The server hands the size back; take it again after the replay.
+          if (ready && owner) claimPendingRef.current = true;
           // An attached pane may have been disconnected while the page was suspended.
           const resumed = ready && resuming();
           ws = null;
           ready = false;
+          claimShownRef.current = null;
           detachInput();
           setConnection('reconnecting');
           const delay = resumed ? 0 : Math.min(1000 * 2 ** attempts++, 10000);
@@ -313,6 +341,9 @@ export function usePaneTerminal({ containerRef, paneId, termOptions, visibleRef,
         setTerm(null);
         fitRef.current = null;
         claimRef.current = null;
+        claimShownRef.current = null;
+        // A rebuild's new socket attaches behind the other viewers.
+        if (ready && owner) claimPendingRef.current = true;
         setClipped(false);
       };
     };
@@ -326,6 +357,12 @@ export function usePaneTerminal({ containerRef, paneId, termOptions, visibleRef,
     // Rebuilding on termOptions re-themes existing panes after a live config
     // reload; the pane socket replays scrollback on reconnect so content is kept.
   }, [paneId, termOptions, registry]);
+
+  useEffect(() => {
+    if (!autoClaim) return;
+    claimPendingRef.current = true;
+    claimShownRef.current?.();
+  }, [autoClaim]);
 
   return { term, termRef, fitRef, claimRef, clipped, dims, connection, connectionError, initialReplayRendered };
 }

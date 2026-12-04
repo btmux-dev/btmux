@@ -18,6 +18,48 @@ async function sessionWindows(): Promise<{ zoomed_pane: string | null }[]> {
   return (await (await api(`/api/sessions/${session.id}`)).json()).windows;
 }
 
+async function until(check: () => boolean, message: string) {
+  const deadline = Date.now() + 10_000;
+  while (!check()) {
+    if (Date.now() > deadline) assert.fail(message);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
+// The first terminal's grid, the active pane's at startup.
+async function termSize(page: Page): Promise<number[]> {
+  return page.evaluate(async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    const state = useStore.getState();
+    const term = state.terminals.get(state.getActivePaneId(state.allSessions[0].id));
+    return [term.cols, term.rows];
+  });
+}
+
+async function waitForSize(page: Page, size: number[], message: string) {
+  await waitForAsync(
+    page,
+    async (size) => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      const state = useStore.getState();
+      const term = state.terminals.get(state.getActivePaneId(state.allSessions[0].id));
+      return term?.cols === size[0] && term?.rows === size[1];
+    },
+    size,
+  ).catch(async () => assert.fail(`${message}: ${await termSize(page)}, not ${size}`));
+}
+
+// The phone owns the size: the other viewer follows its grid, not its own.
+async function waitForOwner(phone: Page, other: Page, otherSize: number[], message: string) {
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    const [mine, theirs] = [await termSize(phone), await termSize(other)];
+    if (mine.join() === theirs.join() && mine.join() !== otherSize.join()) return;
+    if (Date.now() > deadline) assert.fail(`${message}: the phone is ${mine}, the other viewer ${theirs}`);
+    await phone.waitForTimeout(50);
+  }
+}
+
 async function connect(page: Page) {
   await page.goto(url);
   await page.getByLabel('Access token').fill(token!);
@@ -128,16 +170,120 @@ try {
   const page = await context.newPage();
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.stack || error.message));
-  // A wider viewer owns the pane's size; the phone offers to fit it.
+  // Model the server coalescing ownership updates when two viewers claim in succession.
+  let coalesceOwnership = false;
+  let coalescedOwner: boolean | undefined;
+  // Open pane sockets, to drop them, and replays finished.
+  const paneSockets: { close(): Promise<void> }[] = [];
+  let replays = 0;
+  await page.routeWebSocket(/\/ws\/pane\//, (socket) => {
+    const server = socket.connectToServer();
+    paneSockets.push(socket, server);
+    server.onMessage((message) => {
+      if (typeof message === 'string' && JSON.parse(message).type === 'ready') replays++;
+      if (coalesceOwnership && typeof message === 'string') {
+        const frame = JSON.parse(message);
+        if (frame.type === 'owner') {
+          coalescedOwner = frame.owner;
+          return;
+        }
+      }
+      socket.send(message);
+    });
+  });
+  // A wider viewer owns the pane's size; the phone takes it once shown, without input.
   const owner = await browser.newPage({ viewport: { width: 1200, height: 800 } });
   await connect(owner);
+  await waitForAsync(owner, async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    const state = useStore.getState();
+    return state.terminals.get(state.getActivePaneId(state.allSessions[0].id))?.cols > 100;
+  });
+  const ownerSize = await termSize(owner);
   await connect(page);
+  await waitForOwner(page, owner, ownerSize, 'the phone took the size after its replay');
+  const fitHere = page.getByRole('button', { name: 'Fit to this screen' });
+  // One-pane mode claims instead of offering to fit.
+  assert.equal(await fitHere.count(), 0);
+  // The viewer in use claims back; the idle phone leaves it, with no button.
+  await owner.locator('textarea[aria-label="Terminal"]').first().press('Shift');
+  await waitForSize(page, ownerSize, 'the owner claimed back');
+  await page.waitForTimeout(500);
+  assert.deepEqual(await termSize(page), ownerSize, 'the idle phone took the size back');
+  assert.equal(await fitHere.count(), 0);
+  // Blur, then focus after a frame, so the page renders in between as it would.
+  const focusPhone = async () => {
+    await page.evaluate(async () => {
+      Object.defineProperty(document, 'hasFocus', { value: () => false, configurable: true });
+      window.dispatchEvent(new Event('blur'));
+      await new Promise(requestAnimationFrame);
+    });
+    await page.evaluate(() => {
+      delete (document as { hasFocus?: unknown }).hasFocus;
+      window.dispatchEvent(new Event('focus'));
+    });
+  };
+  // Regaining focus is a shown event, even if the phone never learned about a brief claim.
+  coalesceOwnership = true;
+  await focusPhone();
+  await waitForOwner(page, owner, ownerSize, 'the phone took the size on focus');
+  await until(() => coalescedOwner === true, 'the server did not report the phone claiming');
+  await owner.locator('textarea[aria-label="Terminal"]').first().press('Shift');
+  await waitForSize(page, ownerSize, 'the owner claimed back before the phone received its ownership update');
+  await until(() => coalescedOwner === false, 'the server did not report the desktop claiming back');
+  coalesceOwnership = false;
+  await focusPhone();
+  await waitForOwner(page, owner, ownerSize, 'the phone claimed on the next focus after coalesced ownership updates');
+  // A page that has lost focus doesn't claim.
+  await owner.locator('textarea[aria-label="Terminal"]').first().press('Shift');
+  await waitForSize(page, ownerSize, 'the owner claimed back');
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hasFocus', { value: () => false, configurable: true });
+    window.dispatchEvent(new Event('focus'));
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.waitForTimeout(500);
+  assert.deepEqual(await termSize(page), ownerSize, 'an unfocused phone took the size');
+  // The visibility guard also applies when the document reports focus.
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    delete (document as { hasFocus?: unknown }).hasFocus;
+    window.dispatchEvent(new Event('focus'));
+  });
+  await page.waitForTimeout(500);
+  assert.deepEqual(await termSize(page), ownerSize, 'a hidden phone took the size');
+  await page.evaluate(() => {
+    delete (document as { hidden?: unknown }).hidden;
+    delete (document as { visibilityState?: unknown }).visibilityState;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await waitForOwner(page, owner, ownerSize, 'the phone took the size when it became visible');
+  await owner.locator('textarea[aria-label="Terminal"]').first().press('Shift');
+  await waitForSize(page, ownerSize, 'the owner claimed back');
+  // A reconnect isn't a shown event: an idle follower stays one, an owner takes the size back.
+  const reconnect = async () => {
+    const before = replays;
+    await Promise.all(paneSockets.splice(0).map((socket) => socket.close()));
+    await until(() => replays > before, 'the phone did not reconnect');
+  };
+  await reconnect();
+  await page.waitForTimeout(500);
+  assert.deepEqual(await termSize(page), ownerSize, 'the idle phone took the size on reconnect');
+  await focusPhone();
+  await waitForOwner(page, owner, ownerSize, 'the phone took the size on focus');
+  await reconnect();
+  await waitForOwner(page, owner, ownerSize, 'the phone took the size back after a reconnect');
+  await owner.locator('textarea[aria-label="Terminal"]').first().press('Shift');
+  await waitForSize(page, ownerSize, 'the owner claimed back');
   const keys = (name: string) => page.getByRole('button', { name, exact: true });
   // Phones have no key bar or status bar: the Keys button opens the keys, which stay open.
   await keys('Keys').tap();
   await keys('Esc').waitFor();
   assert.equal(await page.getByRole('toolbar', { name: 'Terminal controls' }).count(), 0);
-  const fitHere = page.getByRole('button', { name: 'Fit to this screen' });
+  // Split layouts on touchscreens (tablets) still offer to fit.
+  const portrait = page.viewportSize()!;
+  await page.setViewportSize({ width: 1000, height: 800 });
   // Glass, so the terminal's text doesn't show through it.
   const fitStyle = await fitHere.evaluate((button) => {
     const style = getComputedStyle(button);
@@ -150,7 +296,12 @@ try {
   assert.match(fitStyle.blur, /^blur\(/);
   await fitHere.tap();
   await fitHere.waitFor({ state: 'detached' });
+  await waitForOwner(page, owner, ownerSize, 'the tablet took the size on request');
+  await page.setViewportSize(portrait);
   await owner.close();
+  await keys('Keys').waitFor();
+  if (!(await keys('Esc').isVisible())) await keys('Keys').tap();
+  await keys('Esc').waitFor();
 
   // The app fits the visual viewport.
   const fit = await page.evaluate(() => ({
@@ -404,6 +555,27 @@ try {
       return state.getActivePaneId(state.allSessions[0].id);
     });
   const first = await activePane();
+  // Another viewer owns the hidden pane's size; showing it claims.
+  const hidden = await page.evaluate(async (first) => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    const session = useStore.getState().allSessions[0];
+    return session.windows[session.active_window].panes.find((pane: { id: string }) => pane.id !== first).id;
+  }, first);
+  const owners: boolean[] = [];
+  const viewer = new WebSocket(`${url.replace(/^http/, 'ws')}/ws/pane/${hidden}?cols=200&rows=60`, {
+    headers: { Authorization: `Bearer ${token}` },
+  } as any);
+  viewer.onmessage = (event) => {
+    if (typeof event.data !== 'string') return;
+    const msg = JSON.parse(event.data);
+    if (msg.type === 'owner') owners.push(msg.owner);
+  };
+  await new Promise((resolve, reject) => {
+    viewer.onopen = resolve;
+    viewer.onerror = reject;
+  });
+  viewer.send(JSON.stringify({ type: 'claim' }));
+  await until(() => owners.at(-1) === true, 'the other viewer never owned the hidden pane');
   await minimap.locator('button:not([aria-current])').tap();
   await waitForAsync(
     page,
@@ -415,10 +587,11 @@ try {
     first,
   );
   assert.equal(await shown(), 1);
+  await until(() => owners.at(-1) === false, 'the pane shown by the minimap kept the other size');
+  viewer.close();
   const zoomed = (await sessionWindows()).some((window) => window.zoomed_pane);
   assert(!zoomed, 'the narrow layout must not zoom on the server');
   // Landscape phones also show one pane, with the minimap.
-  const portrait = page.viewportSize()!;
   // As wide as an iPhone 15 in landscape, past the side nav's breakpoint.
   await page.setViewportSize({ width: 852, height: portrait.width });
   await minimap.waitFor();
