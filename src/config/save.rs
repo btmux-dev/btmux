@@ -514,6 +514,14 @@ mod tests {
             text.contains("[chat]\ndefault-agent = \"codex\"\npermissions = \"accept-edits\"\n"),
             "{text}"
         );
+        let text = saved(
+            "[chat]\npermissions = \"ask\"\n",
+            ConfigUpdate {
+                chat_permissions: Some(crate::chat::drivers::Permissions::Auto),
+                ..ConfigUpdate::default()
+            },
+        );
+        assert!(text.contains("[chat]\npermissions = \"auto\"\n"), "{text}");
     }
 
     #[test]

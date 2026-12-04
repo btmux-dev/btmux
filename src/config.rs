@@ -933,7 +933,7 @@ impl Default for TasksConfig {
             trust_worktrees: true,
             fix_checks: 3,
             interface: crate::tasks::Interface::Tui,
-            chat_permissions: crate::chat::drivers::Permissions::AcceptEdits,
+            chat_permissions: crate::chat::drivers::Permissions::Auto,
         }
     }
 }
@@ -2488,13 +2488,13 @@ pub fn generate_config_toml() -> String {
 # trust-worktrees = true   # agy: trust a worktree of a repository it trusts, for the session
 # fix-checks = 3   # times the implementer may fix failed checks before asking you; 0 is off
 # interface = "tui"   # "tui" runs agents in terminals, "chat" as chats over their panes
-# chat-permissions = "accept-edits"   # a task's chats: "ask", "accept-edits", or "bypass"
+# chat-permissions = "auto"   # a task's chats: "ask", "accept-edits", "auto", or "bypass"
 
 # Chats: Claude Code, Codex, or Antigravity CLI run headless in a pane and shown
 # as a chat over it (`btmux chat`, the chat button, or the new-chat key binding).
 # [chat]
 # default-agent = "claude"   # "claude", "codex", or "agy"; first in New chat menus
-# permissions = "ask"   # "ask", "accept-edits" (edits without asking), or "bypass" (never asks)
+# permissions = "ask"   # "ask", "accept-edits" (edits without asking), "auto" (the agent decides), or "bypass" (never asks)
 # claude-args = []
 # codex-args = []   # only "-c", "KEY=VALUE" and "--enable", "FEATURE" pairs
 # agy-args = []
@@ -3694,6 +3694,10 @@ palette:
             .join("\n");
         let file: FileConfig = toml::from_str(&table).unwrap();
         assert_eq!(file.chat, ChatConfig::default());
+        assert_eq!(
+            file.chat.permissions,
+            crate::chat::drivers::Permissions::Ask
+        );
         let file: FileConfig = toml::from_str(
             "[chat]\ndefault-agent = \"codex\"\npermissions = \"accept-edits\"\ncodex-args = [\"-c\", \"model=x\"]\n",
         )
@@ -3701,6 +3705,31 @@ palette:
         assert_eq!(file.chat.default_agent, crate::tasks::AgentCli::Codex);
         assert_eq!(
             file.chat.permissions,
+            crate::chat::drivers::Permissions::AcceptEdits
+        );
+        let file: FileConfig = toml::from_str("[chat]\npermissions = \"auto\"\n").unwrap();
+        assert_eq!(
+            file.chat.permissions,
+            crate::chat::drivers::Permissions::Auto
+        );
+        // Tasks' chats default to the agents' auto modes, as their TUIs do.
+        let tasks = example
+            .lines()
+            .skip_while(|line| *line != "# [tasks]")
+            .take_while(|line| line.starts_with('#'))
+            .map(|line| line.trim_start_matches('#').trim_start())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let file: FileConfig = toml::from_str(&tasks).unwrap();
+        assert_eq!(file.tasks, TasksConfig::default());
+        assert_eq!(
+            file.tasks.chat_permissions,
+            crate::chat::drivers::Permissions::Auto
+        );
+        let file: FileConfig =
+            toml::from_str("[tasks]\nchat-permissions = \"accept-edits\"\n").unwrap();
+        assert_eq!(
+            file.tasks.chat_permissions,
             crate::chat::drivers::Permissions::AcceptEdits
         );
         for bad in [r#"["--yolo"]"#, r#"["-c"]"#, r#"["-c", "--yolo"]"#] {

@@ -32,11 +32,12 @@ impl Flavor {
         }
     }
 
-    /// The session mode for `permissions`, if the agent has one.
-    fn mode(self, permissions: Permissions) -> Option<&'static str> {
+    /// The session modes for `permissions`, the first the agent offers wins.
+    fn modes(self, permissions: Permissions) -> &'static [&'static str] {
         match (self, permissions) {
-            (Self::Agy, Permissions::AcceptEdits) => Some("accept-edits"),
-            (Self::Agy, _) => None,
+            (Self::Agy, Permissions::AcceptEdits) => &["accept-edits"],
+            (Self::Agy, Permissions::Auto) => &["auto", "accept-edits"],
+            (Self::Agy, _) => &[],
         }
     }
 }
@@ -74,6 +75,8 @@ pub struct Acp {
     loading: bool,
     /// Why no session opened: prompts are refused with it.
     failed: Option<String>,
+    /// `session/set_mode` requests by id: the mode asked for, shown once accepted.
+    mode_requests: HashMap<u64, String>,
 }
 
 impl Acp {
@@ -117,6 +120,7 @@ impl Acp {
             turns: 0,
             loading: false,
             failed: None,
+            mode_requests: HashMap::new(),
         }
     }
 
@@ -214,15 +218,12 @@ impl Acp {
                 out,
             );
         }
-        if let Some(mode) = self.flavor.mode(self.options.permissions) {
-            if self.info.modes.iter().any(|m| m.id == mode) {
-                self.request(
-                    "session/set_mode",
-                    json!({ "sessionId": session, "modeId": mode }),
-                    out,
-                );
-                self.info.mode = Some(mode.into());
-            }
+        let wanted = self.flavor.modes(self.options.permissions);
+        if let Some(mode) = wanted
+            .iter()
+            .find(|mode| self.info.modes.iter().any(|m| m.id == **mode))
+        {
+            self.set_mode(session, mode.to_string(), out);
         }
         self.info_changed(out);
         if let Some((text, images)) = self.queue.pop_front() {
@@ -317,11 +318,30 @@ impl Acp {
                 }
             }
             _ => {
-                if let Some(error) = error {
-                    out.event(ChatEvent::Error { message: error });
+                let requested = self.mode_requests.remove(&id);
+                match error {
+                    Some(error) => out.event(ChatEvent::Error { message: error }),
+                    None => {
+                        if let Some(mode) = requested {
+                            if self.info.mode.as_deref() != Some(mode.as_str()) {
+                                self.info.mode = Some(mode);
+                                self.info_changed(out);
+                            }
+                        }
+                    }
                 }
             }
         }
+    }
+
+    /// Asks for `mode`, shown once the agent accepts it.
+    fn set_mode(&mut self, session: String, mode: String, out: &mut Out) {
+        let id = self.request(
+            "session/set_mode",
+            json!({ "sessionId": session, "modeId": mode }),
+            out,
+        );
+        self.mode_requests.insert(id, mode);
     }
 
     fn tool_event(&mut self, update: &Value, start: bool, out: &mut Out) {
@@ -636,13 +656,7 @@ impl Driver for Acp {
             }
             HostCommand::SetMode { mode } => {
                 let session = self.session.clone().ok_or("no session yet")?;
-                self.request(
-                    "session/set_mode",
-                    json!({ "sessionId": session, "modeId": mode }),
-                    out,
-                );
-                self.info.mode = Some(mode);
-                self.info_changed(out);
+                self.set_mode(session, mode, out);
             }
             HostCommand::Stop | HostCommand::ContinueInTui => {}
         }
@@ -853,6 +867,98 @@ mod tests {
         let (_, events, _) = replay("acp-error.jsonl", Options::default());
         assert!(events.iter().any(|e| matches!(e,
             ChatEvent::Error { message } if message.contains("Unknown model ID"))));
+    }
+
+    /// The modes `permissions` sets, given the agent's.
+    fn opened_with(permissions: Permissions, modes: &[&str]) -> (Acp, Vec<String>) {
+        let mut acp = Acp::new(
+            Flavor::Agy,
+            Options {
+                permissions,
+                ..Options::default()
+            },
+        );
+        let mut out = Out::default();
+        acp.start(&mut out);
+        acp.receive(
+            json!({"jsonrpc": "2.0", "id": 1, "result": {"agentCapabilities": {}}}),
+            &mut out,
+        );
+        let available: Vec<_> = modes
+            .iter()
+            .map(|id| json!({"id": id, "name": id}))
+            .collect();
+        acp.receive(
+            json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "s", "modes": {"currentModeId": "default", "availableModes": available}}}),
+            &mut out,
+        );
+        let set = out
+            .writes
+            .iter()
+            .filter(|w| w["method"] == "session/set_mode")
+            .map(|w| w["params"]["modeId"].as_str().unwrap().to_string())
+            .collect();
+        (acp, set)
+    }
+
+    #[test]
+    fn auto_uses_the_agents_auto_mode_else_accept_edits() {
+        let all = ["default", "accept-edits", "auto", "plan"];
+        let (mut acp, set) = opened_with(Permissions::Auto, &all);
+        assert_eq!(set, ["auto"]);
+        // Shown once the agent accepts it.
+        assert_eq!(acp.info.mode.as_deref(), Some("default"));
+        acp.receive(
+            json!({"jsonrpc": "2.0", "id": 3, "result": {}}),
+            &mut Out::default(),
+        );
+        assert_eq!(acp.info.mode.as_deref(), Some("auto"));
+        let (_, set) = opened_with(Permissions::Auto, &["default", "accept-edits"]);
+        assert_eq!(set, ["accept-edits"]);
+        let (_, set) = opened_with(Permissions::Ask, &all);
+        assert!(set.is_empty());
+        // Overlapping refusals keep the mode the agent is in.
+        let (mut acp, _) = opened_with(Permissions::Auto, &all);
+        let mut out = Out::default();
+        for _ in 0..2 {
+            acp.command(
+                HostCommand::SetMode {
+                    mode: "auto".into(),
+                },
+                &mut out,
+            )
+            .unwrap();
+        }
+        let refused = |id: u64| json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32602, "message": "auto mode unavailable"}});
+        for id in [3, 4, 5] {
+            acp.receive(refused(id), &mut out);
+        }
+        assert_eq!(acp.info.mode.as_deref(), Some("default"));
+        assert_eq!(
+            out.events
+                .iter()
+                .filter(|e| matches!(e, ChatEvent::Error { .. }))
+                .count(),
+            3
+        );
+        // A notification while a switch is pending shows at once; the
+        // switch's acceptance follows it.
+        acp.command(
+            HostCommand::SetMode {
+                mode: "accept-edits".into(),
+            },
+            &mut out,
+        )
+        .unwrap();
+        acp.receive(
+            json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s",
+                "update": {"sessionUpdate": "current_mode_update", "currentModeId": "plan"}}}),
+            &mut out,
+        );
+        assert_eq!(acp.info.mode.as_deref(), Some("plan"));
+        acp.receive(json!({"jsonrpc": "2.0", "id": 6, "result": {}}), &mut out);
+        assert_eq!(acp.info.mode.as_deref(), Some("accept-edits"));
+        assert!(acp.mode_requests.is_empty());
     }
 
     #[test]

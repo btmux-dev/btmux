@@ -13,6 +13,15 @@ actions, saved state, and API types can change in any release.
 - Chats render `$…$` and `$$…$$` math with KaTeX, toggled per pane with
   `<prefix> + m` or the `∑` button in the chat's header.
   ([PR 257](https://github.com/btmux-dev/btmux/pull/257))
+- An `auto` chat permission mode: each agent's own auto mode (Claude Code's
+  `auto`, Codex's `--approve-for-me` reviewer, Antigravity CLI's `auto`).
+  ([PR 259](https://github.com/btmux-dev/btmux/pull/259))
+
+### Changed
+
+- Tasks' chats default to `auto` permissions (`[tasks] chat-permissions`), as
+  their terminal agents do, rather than `accept-edits`.
+  ([PR 259](https://github.com/btmux-dev/btmux/pull/259))
 
 ### Changed
 

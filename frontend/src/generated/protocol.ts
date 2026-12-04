@@ -285,7 +285,7 @@ text: string | null,
 answers: { [key in string]: string }, } | { "type": "set_model", model: string, } | { "type": "set_mode", mode: string, } | { "type": "stop" } | { "type": "continue_in_tui" };
 
 // prettier-ignore
-export type Permissions = "ask" | "accept-edits" | "bypass";
+export type Permissions = "ask" | "accept-edits" | "auto" | "bypass";
 
 // prettier-ignore
 export type LastTurn = { reason: TurnEnd, message: string | null, seq: number, };

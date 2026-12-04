@@ -948,6 +948,11 @@ export function ConfigPage({ config, send, request }: Props) {
             label: 'Accept edits',
             description: 'Edit files without asking; ask before commands.',
           },
+          {
+            value: 'auto',
+            label: 'Auto',
+            description: 'The agent decides what needs approval, as its auto mode does.',
+          },
           { value: 'bypass', label: 'Bypass', description: 'Never ask. Agents run commands and edit files freely.' },
         ],
         'When chats ask before acting. Applies to chats started afterward.',

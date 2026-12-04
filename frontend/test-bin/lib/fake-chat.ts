@@ -442,7 +442,7 @@ async function agy() {
   const opened = () => ({
     sessionId: session,
     models: { currentModelId: model, availableModels: [{ modelId: 'fake-gemini', name: 'Fake Gemini' }, { modelId: 'fake-gemini-flash', name: 'Fake Gemini Flash' }] },
-    modes: { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }, { id: 'accept-edits', name: 'Accept edits' }] },
+    modes: { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }, { id: 'accept-edits', name: 'Accept edits' }, { id: 'auto', name: 'Auto' }] },
   });
   async function run(promptId: unknown, text: string) {
     interrupted = false;

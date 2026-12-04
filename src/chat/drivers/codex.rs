@@ -76,11 +76,15 @@ impl Codex {
         out.write(json!({ "id": self.next_id, "method": method, "params": params }));
     }
 
-    fn policy(&self) -> (&'static str, &'static str) {
+    /// The approval policy, sandbox, and approvals reviewer, which only
+    /// `Auto` sets, so other modes keep the user's `approvals_reviewer`.
+    fn policy(&self) -> (&'static str, &'static str, Option<&'static str>) {
         match self.options.permissions {
-            Permissions::Ask => ("untrusted", "workspace-write"),
-            Permissions::AcceptEdits => ("on-request", "workspace-write"),
-            Permissions::Bypass => ("never", "danger-full-access"),
+            Permissions::Ask => ("untrusted", "workspace-write", None),
+            Permissions::AcceptEdits => ("on-request", "workspace-write", None),
+            // As the TUI's `--approve-for-me`.
+            Permissions::Auto => ("on-request", "workspace-write", Some("auto_review")),
+            Permissions::Bypass => ("never", "danger-full-access", None),
         }
     }
 
@@ -824,12 +828,15 @@ impl Driver for Codex {
             out,
         );
         out.write(json!({ "method": "initialized" }));
-        let (policy, sandbox) = self.policy();
+        let (policy, sandbox, reviewer) = self.policy();
         let mut params = json!({
             "cwd": self.options.cwd,
             "approvalPolicy": policy,
             "sandbox": sandbox,
         });
+        if let Some(reviewer) = reviewer {
+            params["approvalsReviewer"] = json!(reviewer);
+        }
         if let Some(model) = &self.options.model {
             params["model"] = json!(model);
         }
@@ -1002,6 +1009,23 @@ mod tests {
         assert_eq!(out.writes[1]["params"]["input"][0]["text"], "second");
     }
 
+    #[test]
+    fn auto_routes_approvals_to_codexs_reviewer() {
+        for resume in [None, Some("thread".to_string())] {
+            let mut codex = Codex::new(Options {
+                permissions: Permissions::Auto,
+                resume: resume.clone(),
+                ..Options::default()
+            });
+            let mut out = Out::default();
+            codex.start(&mut out);
+            let params = &out.writes[2]["params"];
+            assert_eq!(params["approvalPolicy"], "on-request");
+            assert_eq!(params["sandbox"], "workspace-write");
+            assert_eq!(params["approvalsReviewer"], "auto_review");
+        }
+    }
+
     fn started(name: &str) -> (Codex, Vec<ChatEvent>) {
         let mut codex = Codex::new(Options {
             cwd: "/work".into(),
@@ -1011,6 +1035,7 @@ mod tests {
         codex.start(&mut out);
         assert_eq!(out.writes[2]["method"], "thread/start");
         assert_eq!(out.writes[2]["params"]["approvalPolicy"], "untrusted");
+        assert!(out.writes[2]["params"].get("approvalsReviewer").is_none());
         let mut events = Vec::new();
         // The recording numbers its requests as the driver does.
         for (incoming, line) in fixtures::load(name) {

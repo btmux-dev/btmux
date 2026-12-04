@@ -280,13 +280,13 @@ Every option with its default, as `btmux generate-config` prints it. Uncomment a
 # trust-worktrees = true   # agy: trust a worktree of a repository it trusts, for the session
 # fix-checks = 3   # times the implementer may fix failed checks before asking you; 0 is off
 # interface = "tui"   # "tui" runs agents in terminals, "chat" as chats over their panes
-# chat-permissions = "accept-edits"   # a task's chats: "ask", "accept-edits", or "bypass"
+# chat-permissions = "auto"   # a task's chats: "ask", "accept-edits", "auto", or "bypass"
 
 # Chats: Claude Code, Codex, or Antigravity CLI run headless in a pane and shown
 # as a chat over it (`btmux chat`, the chat button, or the new-chat key binding).
 # [chat]
 # default-agent = "claude"   # "claude", "codex", or "agy"; first in New chat menus
-# permissions = "ask"   # "ask", "accept-edits" (edits without asking), or "bypass" (never asks)
+# permissions = "ask"   # "ask", "accept-edits" (edits without asking), "auto" (the agent decides), or "bypass" (never asks)
 # claude-args = []
 # codex-args = []   # only "-c", "KEY=VALUE" and "--enable", "FEATURE" pairs
 # agy-args = []
