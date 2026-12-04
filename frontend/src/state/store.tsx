@@ -246,9 +246,11 @@ export const chatOver = (s: AppStore, paneId: string | null | undefined) =>
   !(s.vscodeOpen && s.vscodePaneId === paneId) &&
   !(s.browserOpen && s.browserPaneId === paneId);
 
-/** The chat's message input over the pane. */
-export const chatInput = (paneId: string) =>
-  document.querySelector(`[data-chat-pane="${CSS.escape(paneId)}"] [contenteditable="true"]`);
+/** The chat's message input over the pane: an editable field, or a phone's textarea. */
+export const chatInput = (paneId: string) => {
+  const pane = `[data-chat-pane="${CSS.escape(paneId)}"]`;
+  return document.querySelector(`${pane} [contenteditable="true"], ${pane} textarea`);
+};
 
 export const nativeEditorOver = (s: AppStore, paneId: string | null | undefined) =>
   !!paneId &&

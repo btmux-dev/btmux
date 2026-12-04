@@ -877,6 +877,7 @@ export function AgentGrid({ send, request }: Props) {
                           onClick={(e) => {
                             e.preventDefault();
                             e.stopPropagation();
+                            useStore.getState().hideEditorSurfaces(entry.paneId);
                             useStore.getState().toggleChat(entry.paneId, true);
                             select(entry);
                           }}

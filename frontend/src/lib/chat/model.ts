@@ -49,8 +49,17 @@ export type Row = Base &
         /** Set once answered or withdrawn. */
         outcome: string | null;
         done: boolean;
+        /** Done before its outcome was known, which may still come. */
+        provisional?: boolean;
       }
-    | { kind: 'question'; requestId: string; questions: Question[]; outcome: string | null; done: boolean }
+    | {
+        kind: 'question';
+        requestId: string;
+        questions: Question[];
+        outcome: string | null;
+        done: boolean;
+        provisional?: boolean;
+      }
     | { kind: 'turn'; reason: TurnEnd; usage: TurnUsage | null; message: string | null }
     | { kind: 'error'; message: string }
   );
@@ -360,12 +369,17 @@ function push(view: ChatView, event: SeqEvent) {
   }
 }
 
-/** Marks a request answered (by anyone) or withdrawn. */
-export function settle(view: ChatView, requestId: string, outcome: string | null): boolean {
+/**
+ * Marks a request answered (by anyone) or withdrawn. A `provisional` outcome
+ * stands until the request's own event gives the real one.
+ */
+export function settle(view: ChatView, requestId: string, outcome: string | null, provisional = false): boolean {
   const row = indexOf(view).get(`r:${requestId}`);
-  if (!row || (row.kind !== 'permission' && row.kind !== 'question') || row.done) return false;
+  if (!row || (row.kind !== 'permission' && row.kind !== 'question')) return false;
+  if (row.done && (provisional || !row.provisional)) return false;
   row.done = true;
   row.outcome = outcome;
+  row.provisional = provisional;
   row.rev++;
   view.pending = view.pending.filter((pending) => pending !== row);
   view.version++;

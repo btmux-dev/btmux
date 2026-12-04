@@ -119,7 +119,7 @@ export class ChatConnection {
         }
         return;
       case 'request_done':
-        if (view && settle(view, message.request_id, 'answered elsewhere')) this.emit({ view });
+        if (view && settle(view, message.request_id, 'answered elsewhere', true)) this.emit({ view });
         return;
       case 'error':
         this.onError?.(message.message);

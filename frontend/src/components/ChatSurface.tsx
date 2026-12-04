@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ChatComposer,
   ChatComposerDrawer,
@@ -28,7 +28,7 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
 import { Link } from '@astryxdesign/core/Link';
-import { Markdown } from '@astryxdesign/core/Markdown';
+import { Markdown, type MarkdownComponents } from '@astryxdesign/core/Markdown';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { TextArea } from '@astryxdesign/core/TextArea';
@@ -385,6 +385,11 @@ function Transcript({
 }) {
   const connection = chatConnection(paneId);
   const grouped = useMemo(() => (view ? blocks(view.rows) : []), [view, view?.version]);
+  // Stable, so rows that didn't change aren't rendered again.
+  const answer = useCallback(
+    (requestId: string, fields: AnswerFields) => connection.send({ type: 'answer', request_id: requestId, ...fields }),
+    [connection],
+  );
   return (
     <ChatLayout density="compact" composer={composer}>
       <ChatMessageList
@@ -411,7 +416,7 @@ function Transcript({
               rev={block.rows[0].rev}
               live={canSend}
               canExplainDenial={view?.agent === 'claude'}
-              answer={(requestId, answer) => connection.send({ type: 'answer', request_id: requestId, ...answer })}
+              answer={answer}
             />
           ),
         )}
@@ -501,6 +506,26 @@ const RowView = memo(function RowView({
   }
 });
 
+/**
+ * Every link opens in a new tab without access to btmux, whatever its form
+ * (Astryx does so only for lowercase `http(s)://`); images aren't loaded.
+ */
+const MARKDOWN_COMPONENTS: MarkdownComponents = {
+  link: ({ href, children }) => (
+    <Link href={href} target="_blank" rel="noopener noreferrer">
+      {children}
+    </Link>
+  ),
+  image: ({ src, alt }) => (
+    <Link href={src} target="_blank" rel="noopener noreferrer">
+      <HStack gap={0.5} vAlign="center" className="inline-flex">
+        <Icon icon={ImageIcon} size="xsm" />
+        {alt || 'Image'}
+      </HStack>
+    </Link>
+  ),
+};
+
 /** Markdown without raw HTML or remote images; links open in a new tab. */
 function ChatMarkdown({ text, streaming }: { text: string; streaming: boolean }) {
   return (
@@ -509,16 +534,7 @@ function ChatMarkdown({ text, streaming }: { text: string; streaming: boolean })
       contentWidth="100%"
       isStreaming={streaming}
       autolink="gfm"
-      components={{
-        image: ({ src, alt }) => (
-          <Link href={src} target="_blank" rel="noopener noreferrer">
-            <HStack gap={0.5} vAlign="center" className="inline-flex">
-              <Icon icon={ImageIcon} size="xsm" />
-              {alt || 'Image'}
-            </HStack>
-          </Link>
-        ),
-      }}
+      components={MARKDOWN_COMPONENTS}
     >
       {text}
     </Markdown>
