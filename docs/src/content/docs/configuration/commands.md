@@ -764,13 +764,16 @@ Options:
           Possible values:
           - ask:    Ask the user
           - decide: Decide and say so in the report; a reviewer whose findings the implementer fixes passes them on as findings
-      --draft
-          Save it without starting it, for the user to review and start (`btmux task start`) or amend (`btmux task edit`). A draft with `--profile` takes the profile's settings when it starts
-
 
           [default: decide]
 
+      --draft
+          Save it without starting it, for the user to review and start (`btmux task start`) or amend (`btmux task edit`). A draft with `--profile` takes the profile's settings when it starts
+
   -h, --help
+          Print help (see a summary with '-h')
+```
+
 #### `btmux task edit`
 
 Replace a draft's title, description, and settings with these, as `create` takes them. Without `--repo`, the draft keeps its repository
@@ -855,9 +858,6 @@ Usage: btmux task start <ID>
 
 Arguments:
   <ID>
-```
-
-          Print help (see a summary with '-h')
 ```
 
 #### `btmux task list`
@@ -1003,10 +1003,10 @@ Arguments:
 
 Options:
       --state <STATES>
-          - draft:     A draft: nothing runs until someone starts it
           Repeatable
 
           Possible values:
+          - draft:     A draft: nothing runs until someone starts it
           - running:   Setting up, working, or merging; nothing to do but wait
           - attention: Waiting for the user; its `attention` says why
           - ready:     Every step is done; waiting for someone to merge it or clean it up
