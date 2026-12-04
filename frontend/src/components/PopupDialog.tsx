@@ -19,6 +19,7 @@ import { useTerminalOptions } from './TerminalPane';
 import { MobileKeyBar } from './MobileKeyBar';
 import { PaneSearch } from './PaneSearch';
 import { PaneWidget } from './PaneWidget';
+import { useControlReconnect } from '../hooks/useControlReconnect';
 
 interface Props {
   popup: PopupSummary;
@@ -87,7 +88,7 @@ function OpenPopupDialog({ popup, sessionId, send }: Props) {
   // Focus the program once shown, and again when a dialog over it closes.
   const otherModalOpen = useOtherModalOpen();
   // The connection banner, during an upgrade.
-  const disconnected = useStore((s) => s.controlConnectionState !== 'connected');
+  const disconnected = useControlReconnect().blocking;
   const coveredByAnother = otherModalOpen || disconnected;
   // `btmux pick`, `confirm`, and `input` run in the popup, and search, show over it.
   const searchOpen = useStore((s) => s.searchPaneId === popup.id);

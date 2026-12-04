@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { devices, webkit, type Page } from 'playwright';
+import { devices, webkit, type Page, type WebSocketRoute } from 'playwright';
 import { waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
@@ -1128,9 +1128,194 @@ try {
   );
   assert.equal(manifest.display, 'standalone');
 
+  // A locked phone: iOS closes sockets while the page is suspended, and the
+  // close can come after the page is shown again. That reconnects at once,
+  // without the blocking dialog unless reconnecting takes long.
+  const resumeContext = await browser.newContext({ ...devices['iPhone 15'] });
+  await resumeContext.addInitScript(() => {
+    let hidden = false;
+    Object.defineProperty(document, 'visibilityState', { get: () => (hidden ? 'hidden' : 'visible') });
+    Object.defineProperty(document, 'hidden', { get: () => hidden });
+    const page = window as unknown as { setHidden(value: boolean): void; dialogs: string[] };
+    page.setHidden = (value) => {
+      hidden = value;
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
+    // Record even a dialog that opens and closes between assertions.
+    page.dialogs = [];
+    new MutationObserver(() => {
+      for (const dialog of document.querySelectorAll('dialog[open]')) {
+        const text = dialog.textContent ?? '';
+        if (/Connection lost|Reconnecting/.test(text) && !page.dialogs.includes(text)) page.dialogs.push(text);
+      }
+    }).observe(document, { subtree: true, childList: true, attributes: true });
+  });
+  // While held, control sockets open but get no state, as when the network is slow to return.
+  let holdControl = false;
+  const controlSockets: { page: WebSocketRoute; server: WebSocketRoute | null }[] = [];
+  await resumeContext.routeWebSocket(/\/ws\/control/, (socket) => {
+    if (!holdControl) {
+      controlSockets.push({ page: socket, server: socket.connectToServer() });
+      return;
+    }
+    controlSockets.push({ page: socket, server: null });
+    // Answer liveness probes, so only the missing state holds the reconnect up.
+    socket.onMessage((message) => {
+      if (typeof message === 'string' && JSON.parse(message).type === 'ping')
+        socket.send(JSON.stringify({ type: 'command_result', request_id: null, error: null }));
+    });
+  });
+  let panePath: string | undefined;
+  let attachedPane: WebSocketRoute | undefined;
+  const paneAttempts: number[] = [];
+  let rejectedPaneAttempts = 0;
+  await resumeContext.routeWebSocket(/\/ws\/pane\//, async (socket) => {
+    const url = new URL(socket.url());
+    if (!url.searchParams.has('mirror')) panePath ??= url.pathname;
+    if (url.pathname !== panePath || url.searchParams.has('mirror')) {
+      socket.connectToServer();
+      return;
+    }
+    paneAttempts.push(Date.now());
+    if (rejectedPaneAttempts > 0) {
+      rejectedPaneAttempts--;
+      socket.send(JSON.stringify({ type: 'error', message: 'Pane no longer exists' }));
+      await socket.close();
+      return;
+    }
+    socket.connectToServer().onMessage((message) => {
+      socket.send(message);
+      if (typeof message === 'string' && JSON.parse(message).type === 'ready') attachedPane = socket;
+    });
+  });
+  const resumed = await resumeContext.newPage();
+  resumed.on('pageerror', (error) => errors.push(error.stack || error.message));
+  await connect(resumed);
+  const dropControl = async () => {
+    const next = controlSockets.length;
+    const socket = controlSockets.at(-1)!;
+    await socket.server?.close();
+    await socket.page.close();
+    return next;
+  };
+  const setHidden = (hidden: boolean) =>
+    resumed.evaluate((hidden) => (window as unknown as { setHidden(value: boolean): void }).setHidden(hidden), hidden);
+  const waitForControlAttempt = async (index: number) => {
+    for (let i = 0; i < 200 && !controlSockets[index]; i++) await resumed.waitForTimeout(50);
+    assert(controlSockets[index], 'the control socket should make another attempt');
+  };
+  const controlConnected = async (index = 0) => {
+    await waitForControlAttempt(index);
+    await waitForAsync(resumed, async () => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      return useStore.getState().controlConnectionState === 'connected';
+    });
+  };
+  const dialogs = () => resumed.evaluate(() => (window as unknown as { dialogs: string[] }).dialogs.splice(0));
+  const connectionDialog = resumed.locator('dialog[open]', { hasText: /Connection lost|Reconnecting/ });
+  const indicator = resumed.getByRole('status', { name: 'Reconnecting…', exact: true });
+  // A command sent while no socket is open isn't, and the toast saying so is worded like the dialog.
+  const notSent = async (wording: string) => {
+    await resumed.evaluate(async () => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      useStore.getState().controlSendFn({ type: 'focus_client' });
+    });
+    await resumed.getByText(`${wording} The command was not sent.`, { exact: true }).first().waitFor();
+  };
+  const waitForPane = async () => {
+    for (let i = 0; i < 200 && !attachedPane; i++) await resumed.waitForTimeout(50);
+    assert(attachedPane, 'the pane should finish attaching');
+    return attachedPane;
+  };
+  await controlConnected();
+
+  // A pane that was ready gets an immediate retry after wake, even if its
+  // replacement fails to attach after the WebSocket upgrade.
+  const firstPane = await waitForPane();
+  attachedPane = undefined;
+  paneAttempts.length = 0;
+  await setHidden(true);
+  await setHidden(false);
+  rejectedPaneAttempts = 2;
+  const paneLostAt = Date.now();
+  await firstPane.close();
+  await waitForPane();
+  assert.equal(paneAttempts.length, 3);
+  assert(paneAttempts[0] - paneLostAt < 850, 'the attached pane should retry immediately after wake');
+  assert(paneAttempts[1] - paneAttempts[0] >= 900, 'a rejected attachment should back off');
+  assert(paneAttempts[2] - paneAttempts[1] >= 1900, 'consecutive attachment failures should increase the backoff');
+
+  // Closed while hidden: back before the page is shown.
+  await setHidden(true);
+  await controlConnected(await dropControl());
+  await setHidden(false);
+  // Closed just after being shown (the wake came first): no 2 s wait.
+  await setHidden(true);
+  await setHidden(false);
+  let lostAt = Date.now();
+  await controlConnected(await dropControl());
+  assert(Date.now() - lostAt < 1500, `reconnected in ${Date.now() - lostAt} ms`);
+  assert.deepEqual(await dialogs(), [], 'a quick reconnect shows no dialog');
+
+  // A slow reconnect after a resume gets a full grace period from when the page is shown.
+  holdControl = true;
+  await setHidden(true);
+  await waitForControlAttempt(await dropControl());
+  // A retry can fail before the network returns while the phone is still locked.
+  await dropControl();
+  await resumed.waitForTimeout(3200);
+  lostAt = Date.now();
+  await setHidden(false);
+  assert.deepEqual(await dialogs(), [], 'time spent hidden must not show the reconnect dialog');
+  await indicator.waitFor();
+  assert.equal(await connectionDialog.count(), 0, 'no dialog during the grace period');
+  await connectionDialog.waitFor({ timeout: 4500 });
+  assert(Date.now() - lostAt > 2500, `dialog after ${Date.now() - lostAt} ms`);
+  await indicator.waitFor({ state: 'detached' });
+  assert.match((await connectionDialog.textContent()) ?? '', /Reconnecting…/);
+  assert.doesNotMatch((await connectionDialog.textContent()) ?? '', /Connection lost/);
+  holdControl = false;
+  await controlConnected(await dropControl());
+  await connectionDialog.waitFor({ state: 'detached' });
+
+  // Once visible, one failed attempt is enough to block. Repeated failures change the title.
+  holdControl = true;
+  await setHidden(true);
+  await setHidden(false);
+  await waitForControlAttempt(await dropControl());
+  await indicator.waitFor();
+  const secondAttempt = await dropControl();
+  await connectionDialog.waitFor({ timeout: 1500 });
+  await notSent('Reconnecting…');
+  assert.equal(await connectionDialog.getByText('Connection lost', { exact: true }).count(), 0);
+  await waitForControlAttempt(secondAttempt);
+  holdControl = false;
+  const recovery = await dropControl();
+  await connectionDialog.getByText('Connection lost', { exact: true }).waitFor();
+  await controlConnected(recovery);
+  await connectionDialog.waitFor({ state: 'detached' });
+
+  // A socket that dies while the page is shown is lost, once reconnecting takes long.
+  await waitForAsync(resumed, async () => {
+    const { resuming } = await import('/src/lib/liveness.ts' as string);
+    return !resuming();
+  });
+  holdControl = true;
+  lostAt = Date.now();
+  await dropControl();
+  await indicator.waitFor();
+  await notSent('Connection lost.');
+  await connectionDialog.waitFor({ timeout: 4500 });
+  assert(Date.now() - lostAt > 2500, `dialog after ${Date.now() - lostAt} ms`);
+  assert.match((await connectionDialog.textContent()) ?? '', /Connection lost/);
+  holdControl = false;
+  await controlConnected(await dropControl());
+  await connectionDialog.waitFor({ state: 'detached' });
+  await resumeContext.close();
+
   assert.deepEqual(errors, []);
   console.log(
-    'PASS mobile key bar, sticky modifiers, kitty encoding, swipes, prefix, narrow layout, viewport, process viewer, switcher, pane search, settings, nav drawer, pane widgets, popups, pairing, and manifest',
+    'PASS mobile key bar, sticky modifiers, kitty encoding, swipes, prefix, narrow layout, viewport, process viewer, switcher, pane search, settings, nav drawer, pane widgets, popups, pairing, manifest, and quiet reconnects after a resume',
   );
 } finally {
   await browser.close();

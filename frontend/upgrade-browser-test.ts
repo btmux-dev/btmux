@@ -201,6 +201,11 @@ try {
   await api('/api/server/upgrade', { executable: popupInfo.executable });
   await until(async () => (await api('/api/info')).instance !== popupInfo.instance, 'server did not come back');
   await until(async () => (await popup.getByText(popupText).count()) === 1, 'the popup must come back');
+  // Keys reach the program once its socket is back; no dialog holds them meanwhile.
+  await until(
+    async () => (await popup.getByRole('status').filter({ hasText: /Connecting|Reconnecting/ }).count()) === 0,
+    'the popup must reconnect',
+  );
   await page.waitForFunction(() => document.activeElement?.closest('[data-popup] [data-pane-terminal]') != null);
   await page.keyboard.press('Enter');
   await popup.waitFor({ state: 'detached' });
