@@ -76,6 +76,7 @@ try {
   const closed = () => page.waitForSelector(PICKER, { state: 'detached' });
 
   await until((text) => text.trim().length > 0, 'the shell should start');
+  await page.waitForFunction(() => document.activeElement?.closest('[data-pane-terminal]') != null);
   await enter(`cd '${dir}'`);
   await enter('clear; "$BTMUX_BIN" install-fish-integration; echo "installed=$?"');
   await until((text) => text.includes('installed=0'), 'the installer should succeed');
