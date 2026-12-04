@@ -3,12 +3,14 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { Activity, Bot, Command, FolderOpen, GitBranch, Keyboard, KeyboardOff, Menu, Search } from 'lucide-react';
 import { useStore, type FileBrowserMode } from '../state/store';
 import { agentGroup } from '../lib/agentGroups';
+import { newChat } from '../lib/chat/agents';
 import { openFileBrowserFiles } from '../lib/openFileBrowserFiles';
 import { computeRectsAndDividers, paneIdsInOrder } from '../state/layout';
 import { STARTUP_THEME } from '../state/startupTheme';
 import { useNavigate } from 'react-router-dom';
 import { runAction } from '../hooks/useKeybindings';
 import { editorButton } from './EditorIcon';
+import { ChatMenu, useChatMenuState } from './ChatMenu';
 import { TailscaleButton } from './TailscaleButton';
 import { MultipassButton } from './MultipassButton';
 import { MobileKeyBar, hideKeyboard, useModifiers } from './MobileKeyBar';
@@ -41,6 +43,7 @@ export function PhoneDock({ sessionId, send }: { sessionId: string; send: (messa
   const editor = editorButton(useStore((state) => state.config?.editor) ?? 'native');
   const theme = useStore((state) => state.config?.theme) ?? STARTUP_THEME;
   const session = useStore((state) => state.allSessions.find((item) => item.id === sessionId));
+  const chatMenu = useChatMenuState(session);
   const win = session?.windows[session.active_window];
   const [keysOpen, setKeysOpen] = useState(() => {
     try {
@@ -202,6 +205,17 @@ export function PhoneDock({ sessionId, send }: { sessionId: string; send: (messa
     action('File browser', <FolderOpen />, () => openFiles('files')),
     action(editor.label, editor.icon, () =>
       open(() => runAction('editor', sessionId, send, (name) => navigate(`/s/${encodeURIComponent(name)}`))),
+    ),
+    (chatMenu.hasChat || chatMenu.agents.length > 0) && (
+      <ChatMenu
+        key="Chat"
+        size="lg"
+        {...chatMenu}
+        onToggle={() =>
+          open(() => runAction('toggle-chat', sessionId, send, (name) => navigate(`/s/${encodeURIComponent(name)}`)))
+        }
+        onNew={(agent) => open(() => newChat(sessionId, agent))}
+      />
     ),
     action('Process viewer', <Activity />, () => openFiles('process')),
     <MultipassButton key="Sandbox" size="lg" />,

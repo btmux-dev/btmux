@@ -15,16 +15,24 @@ terminal interface and you can switch to that at any time.
 
 | Key or command        | Does                                                         |
 | --------------------- | ------------------------------------------------------------ |
-| `<prefix> + A`        | New chat with the default agent, in a pane beside this one   |
+| `<prefix> + A`        | Picks an agent for a new chat in a pane beside this one      |
 | `btmux chat`          | Runs a chat in this pane                                     |
 | `btmux chat codex --split -- 'Fix the build'` | In a new pane beside this one, with a first message |
 
-The command palette also has **New chat (Claude Code)**, **(Codex)**, and
-**(Antigravity CLI)**, and **Toggle chat**, which shows or hides the chat over
-the active pane. `btmux chat` takes the agent (`claude`, `codex`, or `agy`),
-`--model`, `--effort`, `--resume` with a session ID to continue, and
-`--window` for a new window. Chats require Claude Code 2.1.336, Codex 0.173.0,
-or Antigravity CLI 1.5.24 or newer, installed where the pane runs.
+`<prefix> + A` and the command palette's **New chat** list the installed
+agents with your default first when available. Pick one with the arrow
+keys and Enter. The status bar's chat button lists them too, and shows or
+hides the chat over the active pane when it has one, as **Toggle chat** in
+the palette does. On narrow windows, use the Tools menu. On a phone, use
+the chat button in the dock. In a [sandboxed session](../features/sandbox.md),
+the menus list the agents installed in the VM for the session's shell.
+
+`btmux chat` takes the agent (`claude`, `codex`, or `agy`; the default agent
+without one), `--model`, `--effort`, `--resume` with a session ID to
+continue, and `--window` for a new window. Chats require Claude Code
+2.1.336, Codex 0.173.0, or Antigravity CLI 1.5.24 or newer, installed where
+the pane runs. btmux finds an agent on its own `PATH` or the one your shell
+sets up, as panes get it.
 
 ## Using a chat
 
@@ -91,7 +99,7 @@ agents as chats.
 
 ```toml
 [chat]
-default-agent = "claude"   # "claude", "codex", or "agy"
+default-agent = "claude"   # "claude", "codex", or "agy"; first in New chat menus
 permissions = "ask"        # "ask", "accept-edits", or "bypass"
 claude-args = []           # more arguments for each agent
 codex-args = []            # only "-c", "KEY=VALUE" and "--enable", "FEATURE" pairs

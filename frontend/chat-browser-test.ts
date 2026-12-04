@@ -292,12 +292,97 @@ try {
   await page.getByRole('menuitem', { name: 'End the chat', exact: true }).click();
   await surface(page, agy).waitFor({ state: 'detached', timeout: 20_000 });
 
-  // New chat (prefix + A) starts the default agent beside the active pane.
-  await page.locator(`[data-pane-terminal]`).first().click();
-  const before = chatLog('claude').filter((entry) => entry.args).length;
-  await page.keyboard.press('Control+a');
-  await page.keyboard.press('Shift+A');
-  await until('new-chat', () => chatLog('claude').filter((entry) => entry.args).length > before);
+  // New chat (prefix + A) lists the installed agents, the default first; Enter starts one beside the active pane.
+  const started = (agent: string) => chatLog(agent).filter((entry) => entry.args).length;
+  const picker = page.getByRole('dialog', { name: 'New chat', exact: true });
+  const openNewChat = async (keys: () => Promise<void>) => {
+    await page.locator(`[data-pane-terminal]`).first().click();
+    await keys();
+    await page.getByRole('heading', { name: 'New chat', exact: true }).waitFor();
+  };
+  const prefixA = async () => {
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Shift+A');
+  };
+  await openNewChat(prefixA);
+  const choices = picker.getByRole('list').getByRole('button');
+  assert.deepEqual(
+    await choices.evaluateAll((buttons) =>
+      buttons.map((button) => button.getAttribute('aria-label') ?? button.textContent?.trim()),
+    ),
+    ['Codex', 'Claude Code', 'Antigravity CLI'],
+  );
+  await picker.getByRole('button', { name: 'Codex', exact: true }).and(picker.locator(':focus')).waitFor();
+  let before = started('codex');
+  await page.keyboard.press('Enter');
+  await picker.waitFor({ state: 'hidden' });
+  await until('new-chat', () => started('codex') > before);
+
+  // The palette's New chat opens the same menu; arrow keys pick another agent.
+  await openNewChat(async () => {
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press(':');
+    await page.keyboard.type('New chat');
+    await page.keyboard.press('Enter');
+  });
+  before = started('claude');
+  await page.keyboard.press('ArrowDown');
+  await picker.getByRole('button', { name: 'Claude Code', exact: true }).and(picker.locator(':focus')).waitFor();
+  await page.keyboard.press('Enter');
+  await until('new-chat claude', () => started('claude') > before);
+
+  // The status bar's chat button hides and shows the active pane's chat, or starts one.
+  const activeChat = () =>
+    page.evaluate(async () => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      const session = useStore.getState().allSessions[0];
+      const win = session.windows[session.active_window];
+      const pane = win.panes[win.active_pane];
+      return pane.chat ? (pane.id as string) : null;
+    });
+  await until('the new chat is active', async () => (await activeChat()) !== null);
+  const activeChatPane = (await activeChat())!;
+  await surface(page, activeChatPane).waitFor();
+  const chatButton = page
+    .getByRole('toolbar', { name: 'Terminal controls' })
+    .getByRole('button', { name: 'Chat', exact: true });
+  const chatMenu = async (item: string) => {
+    await chatButton.click();
+    await page.getByRole('menuitem', { name: item, exact: true }).click();
+  };
+  await chatMenu('Hide chat');
+  await until(
+    'the chat hidden',
+    async () => (await surface(page, activeChatPane).getAttribute('aria-hidden')) === 'true',
+  );
+  await chatMenu('Show chat');
+  await until(
+    'the chat shown',
+    async () => (await surface(page, activeChatPane).getAttribute('aria-hidden')) !== 'true',
+  );
+  before = started('agy');
+  await chatMenu('Antigravity CLI');
+  await until('a chat from the button', () => started('agy') > before);
+
+  await page.setViewportSize({ width: 700, height: 900 });
+  const narrowTools = page.getByRole('toolbar', { name: 'Terminal controls' }).getByRole('button', { name: 'Tools' });
+  await narrowTools.click();
+  await page.getByRole('menuitem', { name: 'Hide chat', exact: true }).waitFor();
+  await page.getByRole('menuitem', { name: 'Codex', exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 1300, height: 900 });
+
+  // The no-agent config still offers the toggle over existing chats.
+  await page.evaluate(async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    useStore.setState((state: { config: object }) => ({ config: { ...state.config, chat_agents: [] } }));
+  });
+  await chatMenu('Hide chat');
+  await page.locator(`[data-pane-id="${first}"] [data-pane-terminal]`).click();
+  await chatButton.waitFor({ state: 'hidden' });
+  await prefixA();
+  await page.getByRole('region', { name: 'Notifications' }).getByText(/No chat agent is installed/).waitFor();
+  assert.equal(await picker.count(), 0);
 
   assert.deepEqual(errors, []);
   await context.close();
@@ -327,6 +412,24 @@ try {
   const inputBox = await input.boundingBox();
   const dock = await page.locator('[data-phone-dock]').boundingBox();
   assert(inputBox && dock && inputBox.y + inputBox.height <= dock.y + 1, JSON.stringify({ inputBox, dock }));
+  const chatButton = page.getByRole('toolbar', { name: 'Quick actions' }).getByRole('button', { name: 'Chat' });
+  const chatMenu = page.getByRole('dialog', { name: 'Chat', exact: true });
+  await chatButton.tap();
+  await chatMenu.getByRole('button', { name: 'Hide chat', exact: true }).tap();
+  await until(
+    'the phone dock hid the chat',
+    async () => (await surface(page, pane_id).getAttribute('aria-hidden')) === 'true',
+  );
+  await chatButton.tap();
+  await chatMenu.getByRole('button', { name: 'Show chat', exact: true }).tap();
+  await until(
+    'the phone dock showed the chat',
+    async () => (await surface(page, pane_id).getAttribute('aria-hidden')) !== 'true',
+  );
+  await chatButton.tap();
+  const before = chatLog('codex').filter((entry) => entry.args).length;
+  await chatMenu.getByRole('button', { name: 'Codex', exact: true }).tap();
+  await until('a chat from the phone dock', () => chatLog('codex').filter((entry) => entry.args).length > before);
   await context.close();
 } finally {
   await phone.close();

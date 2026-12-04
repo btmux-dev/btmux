@@ -18,6 +18,11 @@ actions, saved state, and API types can change in any release.
   REST and MCP, and `send_prompt` sends a chat a message.
 - Tasks can run their agents as chats (**Agents run as**, `--interface chat`,
   `[tasks] interface`), with their own `chat-permissions`.
+- Show or hide the active pane's chat and start new chats from the status
+  bar, narrow-window Tools menu, and phone dock. `<prefix> + A` and the
+  palette's **New chat** list installed agents with the default first when
+  available. `new-chat` replaces the per-agent actions.
+  ([PR 256](https://github.com/btmux-dev/btmux/pull/256))
 
 ### Fixed
 

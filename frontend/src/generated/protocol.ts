@@ -378,7 +378,11 @@ export type SandboxHealth = { instance: string, level: HealthLevel,
 /**
  * What the status bar says, such as "running" or "not answering: …".
  */
-summary: string, };
+summary: string,
+/**
+ * Installed chat agents for each guest shell that answered.
+ */
+chat_agents: { [key in GuestShell]?: Array<AgentCli> }, };
 
 // prettier-ignore
 export type SessionSnapshot = { id: string, name: string, runtime: Runtime, windows: Array<WindowSnapshot>, active_window: number, };
@@ -715,6 +719,10 @@ vim_mode: boolean,
  * `[chat] default-agent`.
  */
 chat_default_agent: AgentCli,
+/**
+ * The chat agents whose CLI the server found, for the chat menus.
+ */
+chat_agents: Array<AgentCli>,
 /**
  * `[chat] permissions`.
  */

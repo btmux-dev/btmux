@@ -360,6 +360,8 @@ async fn shell_path(shell: &str, timeout: Duration) -> Result<OsString, String> 
             "-c",
             &format!("echo {SHELL_PATH_MARKER}; exec printenv PATH"),
         ])
+        .env("TERM", "xterm-256color")
+        .env("TERM_PROGRAM", "btmux")
         .current_dir(std::env::temp_dir())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

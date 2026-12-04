@@ -15,7 +15,16 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:net';
 import { availableParallelism, tmpdir } from 'node:os';
 import path from 'node:path';
@@ -116,7 +125,7 @@ function baseEnv() {
 async function withStack(
   dir: string,
   run: (url: string, backendUrl: string, token: string, configHome: string) => Promise<number>,
-  restartBackendOnce: boolean,
+  chatTest: boolean,
 ) {
   const [backendPort, vitePort] = [await freePort(), await freePort()];
   const token = randomBytes(18).toString('base64url');
@@ -128,6 +137,28 @@ async function withStack(
       return [`XDG_${name}_HOME`, home];
     }),
   );
+  const testBin = path.join(frontend, 'test-bin');
+  const backendEnv = baseEnv();
+  let serverPath = `${testBin}${path.delimiter}${process.env.PATH}`;
+  const shrc = path.join(xdg.XDG_CONFIG_HOME, 'shrc');
+  if (chatTest) {
+    // Find agy only through the interactive pane shell's PATH.
+    delete backendEnv.TERM_PROGRAM;
+    const serverBin = path.join(dir, 'server-bin');
+    const shellBin = path.join(dir, 'shell-bin');
+    mkdirSync(serverBin);
+    mkdirSync(shellBin);
+    for (const name of readdirSync(testBin)) {
+      symlinkSync(path.join(testBin, name), path.join(name === 'agy' ? shellBin : serverBin, name));
+    }
+    symlinkSync(path.join(testBin, 'lib'), path.join(shellBin, 'lib'));
+    symlinkSync(process.execPath, path.join(serverBin, 'bun'));
+    serverPath = [serverBin, '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(path.delimiter);
+    writeFileSync(shrc, `if [ "$TERM_PROGRAM" = btmux ]; then export PATH="${shellBin}:$PATH"; fi\n`);
+    const configDir = path.join(xdg.XDG_CONFIG_HOME, 'btmux');
+    mkdirSync(configDir);
+    writeFileSync(path.join(configDir, 'config.toml'), '[chat]\ndefault-agent = "codex"\n');
+  }
   const launchBackend = () =>
     start(
       binary,
@@ -147,9 +178,9 @@ async function withStack(
       {
         cwd: dir,
         env: {
-          ...baseEnv(),
+          ...backendEnv,
           ...xdg,
-          PATH: `${path.join(frontend, 'test-bin')}${path.delimiter}${process.env.PATH}`,
+          PATH: serverPath,
           BTMUX_FAKE_MULTIPASS: path.join(dir, 'multipass'),
           BTMUX_FAKE_GH: path.join(dir, 'gh'),
           BTMUX_FAKE_GLAB: path.join(dir, 'glab'),
@@ -160,7 +191,7 @@ async function withStack(
           BTMUX_AUTH_TOKEN: token,
           // Never ask GitHub for releases; tests fake update status.
           BTMUX_NO_UPDATE_CHECK: '1',
-          ENV: path.join(xdg.XDG_CONFIG_HOME, 'shrc'),
+          ENV: shrc,
           GIT_CONFIG_GLOBAL: '/dev/null',
           GIT_CONFIG_NOSYSTEM: '1',
         },
@@ -169,7 +200,7 @@ async function withStack(
     );
   let backend = launchBackend();
   let stopping = false;
-  if (restartBackendOnce) {
+  if (chatTest) {
     const initial = backend;
     void exited(initial).then((code) => {
       if (!stopping && !interrupted && code === 0) {

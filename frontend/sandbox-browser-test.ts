@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { waitForAsync } from './browser-test-utils';
@@ -44,7 +44,8 @@ const calls = () =>
         .filter(Boolean)
         .map((line) => line.split('\t'))
     : [];
-const shellExecs = () => calls().filter((args) => args[0] === 'exec' && args.includes('env'));
+const shellExecs = () =>
+  calls().filter((args) => args[0] === 'exec' && args.some((arg) => arg.startsWith('BTMUX_PANE_ID=')));
 async function until<T>(what: string, check: () => Promise<T | undefined | false>, timeout = 15_000): Promise<T> {
   const deadline = Date.now() + timeout;
   for (;;) {
@@ -87,6 +88,10 @@ try {
   await dialog.getByText('The sandbox can change files in this directory on the host.', { exact: true }).waitFor();
   await dialog.getByRole('combobox', { name: 'Shell' }).click();
   await page.getByRole('option', { name: 'bash', exact: true }).click();
+  const guestBin = path.join(fake, 'home', '.local', 'bin');
+  mkdirSync(guestBin, { recursive: true });
+  writeFileSync(path.join(guestBin, 'agy'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  writeFileSync(path.join(guestBin, 'codex'), '#!/bin/sh\nexit 0\n');
   await dialog.getByRole('button', { name: 'Create' }).click();
   const sandboxed = await until('the sandboxed session', async () =>
     (await sessions()).find((s) => s.name === 'sandboxed'),
@@ -129,6 +134,17 @@ try {
     'reads the cloud-init log while launch waits',
   );
   console.log('PASS the pane creates the instance, mounts, and enters it with the guest token');
+
+  const chatButton = page
+    .getByRole('toolbar', { name: 'Terminal controls' })
+    .getByRole('button', { name: 'Chat', exact: true });
+  await chatButton.click({ timeout: 30_000 });
+  const chatMenu = page.getByRole('menu');
+  await chatMenu.getByRole('menuitem', { name: 'Antigravity CLI', exact: true }).waitFor();
+  assert.equal(await chatMenu.getByRole('menuitem').count(), 1);
+  await page.keyboard.press('Escape');
+  await chatMenu.waitFor({ state: 'hidden' });
+  console.log("PASS the chat menu uses the guest's executable agents");
 
   const pane = async () => (await snapshot(sandboxed.id)).windows[0].panes[0];
   const input = (text: string) =>

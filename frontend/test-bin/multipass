@@ -116,6 +116,11 @@ case "$command" in
       cloud-init) echo "status: done" ;;
       true | sudo) ;;
       env)
+        # Probe the fake guest's PATH, isolated from host tools.
+        if [[ "${@: -1}" == *btmux-chat-agents* ]]; then
+          export PATH="$state/home/.local/bin:/usr/bin:/bin"
+          exec /bin/bash --noprofile --norc -i -c "${@: -1}"
+        fi
         # The guest's shell: bash reporting the instance as its host.
         [ -n "$dir" ] && cd "$dir"
         args=()

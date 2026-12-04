@@ -43,10 +43,11 @@ modifiers. Setting a key replaces the action's default binding.
 | `W` `X`                 | `new-worktree`, `remove-worktree`      |
 | `f` `g` `t`             | `file-browser`, `git-view`, `process-view` |
 | `e` `b` `a`             | `editor`, `browser`, `agent-grid`      |
+| `A`                     | `new-chat`                             |
 | `m`                     | `toggle-latex`                         |
 | `?` `:`                 | `list-keys`, `command-palette`         |
 
-`editor-native`, `editor-neovim`, `editor-vscode`, and `toggle-key-overlay`
+`editor-native`, `editor-neovim`, `editor-vscode`, `toggle-chat`, and `toggle-key-overlay`
 (the [key overlay](../features/key-overlay.md)) are unbound, as are the
 [native editor](../features/native-editor.md#actions)'s `editor-*` actions.
 Every action is also in the command palette.

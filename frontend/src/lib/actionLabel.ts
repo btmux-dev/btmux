@@ -4,9 +4,6 @@ const WORDS: Record<string, string> = {
   latex: 'LaTeX',
   neovim: 'Neovim',
   vscode: 'VS Code',
-  claude: '(Claude Code)',
-  codex: '(Codex)',
-  agy: '(Antigravity CLI)',
 };
 
 /** The `[[popup]]` binding a `popup-<index>` action runs. */
