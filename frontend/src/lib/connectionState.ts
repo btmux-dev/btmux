@@ -7,3 +7,13 @@ export const CONNECTION_STATE_LABEL: Record<Exclude<ConnectionState, 'connected'
   connecting: 'Connecting…',
   reconnecting: 'Reconnecting…',
 };
+
+/** The control socket's time reconnecting. */
+export interface ControlOutage {
+  /** When the connection was lost (`Date.now()`). */
+  since: number;
+  /** Lost while the page was suspended or just after (a locked phone), which is expected. */
+  resumed: boolean;
+  /** Attempts that ended without connecting. */
+  failures: number;
+}

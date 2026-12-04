@@ -10,6 +10,8 @@ const PROBE_MS = 3000;
 const IDLE_MS = 10000;
 /** A 1 s timer firing this late means the machine slept. */
 const SLEEP_GAP_MS = 5000;
+/** How long after the page is shown (or the machine wakes) a socket closing counts as the suspension's. */
+const RESUME_MS = 5000;
 
 /** The probe every btmux socket that only answers requests understands. */
 export const PING = JSON.stringify({ type: 'ping' });
@@ -17,6 +19,18 @@ export const PING = JSON.stringify({ type: 'ping' });
 const wakeListeners = new Set<() => void>();
 const tickListeners = new Set<() => void>();
 let started = false;
+// When the page was last shown after being hidden, or the machine woke.
+let resumedAt = -Infinity;
+
+/**
+ * Whether the page is hidden or was resumed moments ago, as when a phone was
+ * locked: browsers (iOS) close sockets while a page is suspended, and their
+ * `close` can arrive after the wake. Such a loss is expected; reconnect at once.
+ */
+export function resuming(): boolean {
+  start();
+  return document.visibilityState === 'hidden' || Date.now() - resumedAt < RESUME_MS;
+}
 
 function wake() {
   for (const fn of [...wakeListeners]) fn();
@@ -26,15 +40,28 @@ function start() {
   if (started) return;
   started = true;
   window.addEventListener('online', wake);
-  window.addEventListener('pageshow', wake);
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) resumedAt = Date.now();
+    wake();
+  });
+  let hidden = document.visibilityState === 'hidden';
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') wake();
+    if (document.visibilityState !== 'visible') {
+      hidden = true;
+      return;
+    }
+    if (hidden) resumedAt = Date.now();
+    hidden = false;
+    wake();
   });
   let last = Date.now();
   window.setInterval(() => {
     const now = Date.now();
     // Hidden tabs' timers are throttled, which isn't sleep.
-    if (now - last > SLEEP_GAP_MS && document.visibilityState === 'visible') wake();
+    if (now - last > SLEEP_GAP_MS && document.visibilityState === 'visible') {
+      resumedAt = now;
+      wake();
+    }
     last = now;
     for (const fn of [...tickListeners]) fn();
   }, 1000);

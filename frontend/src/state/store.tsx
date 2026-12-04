@@ -3,7 +3,7 @@ import { type NotificationAction, showNotification } from '../lib/notifications'
 import type { PaneTerminal as Terminal } from '../lib/paneTerminal';
 import { SessionState, SessionSummary, ClientConfig, LayoutRect, Overlay } from './types';
 import type { ClientMessage, NotificationLevel } from '../protocol/messages';
-import type { ConnectionState } from '../lib/connectionState';
+import type { ConnectionState, ControlOutage } from '../lib/connectionState';
 import type {
   AgentTelemetry,
   ConnectStatus,
@@ -116,6 +116,8 @@ interface AppStore {
   // State of the /ws/control socket. The frontend holds no canonical state, so
   // while this isn't 'connected' the UI is showing stale data.
   controlConnectionState: ConnectionState;
+  // Since when the control socket has been reconnecting, and why; null while connected.
+  controlOutage: ControlOutage | null;
   // Live emulator per mounted pane, registered by TerminalPane.
   // Non-reactive (mutated in place, nothing subscribes): it exists so actions
   // that run outside the pane tree — e.g. capture-pane in useKeybindings — can
@@ -138,7 +140,7 @@ interface AppStore {
   setConfig: (config: ClientConfig) => void;
   setConfigPreview: (config: ClientConfig | null) => void;
   setSettingsOpen: (open: boolean) => void;
-  setControlConnectionState: (state: ConnectionState) => void;
+  setControlConnectionState: (state: ConnectionState, outage?: ControlOutage | null) => void;
   registerTerminal: (paneId: string, term: Terminal) => void;
   unregisterTerminal: (paneId: string, term: Terminal) => void;
   setPrefixActive: (active: boolean) => void;
@@ -323,6 +325,7 @@ export const useStore = create<AppStore>((set, get) => ({
   fileBrowserFocusFile: null,
   fileBrowserPaneId: null,
   controlConnectionState: 'connecting',
+  controlOutage: null,
   terminals: new Map(),
   latexPanes: new Set(),
   searchPaneId: null,
@@ -337,7 +340,8 @@ export const useStore = create<AppStore>((set, get) => ({
   },
   setConfigPreview: (configPreview) => set({ configPreview }),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen, prefixActive: false }),
-  setControlConnectionState: (controlConnectionState) => set({ controlConnectionState }),
+  setControlConnectionState: (controlConnectionState, controlOutage = null) =>
+    set({ controlConnectionState, controlOutage }),
   registerTerminal: (paneId, term) => get().terminals.set(paneId, term),
   // Guard against a stale unmount clobbering a remounted pane's entry: only
   // delete if the registered Terminal is still the one being torn down.

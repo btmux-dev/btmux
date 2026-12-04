@@ -114,3 +114,25 @@ test('a probe behind input still going out waits for it', () => {
   advance(3000);
   expect(dropped()).toBe(true);
 });
+
+test('a socket lost while hidden or just after showing counts as a resume', () => {
+  const doc = document as unknown as { visibilityState: string };
+  const show = (state: string) => {
+    doc.visibilityState = state;
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+  advance(10_000);
+  expect(liveness.resuming()).toBe(false);
+  show('hidden');
+  expect(liveness.resuming()).toBe(true);
+  advance(30_000);
+  expect(liveness.resuming()).toBe(true);
+  show('visible');
+  advance(4000);
+  expect(liveness.resuming()).toBe(true);
+  advance(1500);
+  expect(liveness.resuming()).toBe(false);
+  // Showing a page that wasn't hidden is no resume.
+  show('visible');
+  expect(liveness.resuming()).toBe(false);
+});

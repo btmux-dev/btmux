@@ -6,7 +6,7 @@ import { clipboardImage, pasteImage } from '../lib/pasteImage';
 import { paneMessageHandler } from '../lib/paneSocket';
 import { terminalInput, type InputSocket } from '../lib/terminalInput';
 import type { ConnectionState } from '../lib/connectionState';
-import { onWake, PING, watchSocket } from '../lib/liveness';
+import { onWake, PING, resuming, watchSocket } from '../lib/liveness';
 
 interface Options {
   /** The element wterm renders into. */
@@ -159,8 +159,10 @@ export function usePaneTerminal({ containerRef, paneId, termOptions, visibleRef,
         );
         ws = socket;
         socket.binaryType = 'arraybuffer';
+        let opened = false;
         socket.onopen = () => {
           if (disposed || ws !== socket) return;
+          opened = true;
           attempts = 0;
           setConnectionError(null);
         };
@@ -221,7 +223,11 @@ export function usePaneTerminal({ containerRef, paneId, termOptions, visibleRef,
           ready = false;
           detachInput();
           setConnection('reconnecting');
-          reconnectTimer = window.setTimeout(connect, Math.min(1000 * 2 ** attempts++, 10000));
+          // Closed by the page's suspension (a locked phone): reconnect at once.
+          const resumed = opened && resuming();
+          if (resumed) attempts = 0;
+          const delay = resumed ? 0 : Math.min(1000 * 2 ** attempts++, 10000);
+          reconnectTimer = window.setTimeout(connect, delay);
         };
         socket.onclose = lost;
         socket.onerror = () => socket.close();

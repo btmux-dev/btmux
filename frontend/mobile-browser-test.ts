@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { devices, webkit, type Page } from 'playwright';
+import { devices, webkit, type Page, type WebSocketRoute } from 'playwright';
 import { waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
@@ -955,9 +955,117 @@ try {
   );
   assert.equal(manifest.display, 'standalone');
 
+  // A locked phone: iOS closes sockets while the page is suspended, and the
+  // close can come after the page is shown again. That reconnects at once,
+  // without the blocking dialog unless reconnecting takes long.
+  const resumeContext = await browser.newContext({ ...devices['iPhone 15'] });
+  await resumeContext.addInitScript(() => {
+    let hidden = false;
+    Object.defineProperty(document, 'visibilityState', { get: () => (hidden ? 'hidden' : 'visible') });
+    Object.defineProperty(document, 'hidden', { get: () => hidden });
+    const page = window as unknown as { setHidden(value: boolean): void; dialogs: string[] };
+    page.setHidden = (value) => {
+      hidden = value;
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
+    // Every connection dialog shown, by its text.
+    page.dialogs = [];
+    new MutationObserver(() => {
+      for (const dialog of document.querySelectorAll('dialog[open]')) {
+        const text = dialog.textContent ?? '';
+        if (/Connection lost|Reconnecting/.test(text) && !page.dialogs.includes(text)) page.dialogs.push(text);
+      }
+    }).observe(document, { subtree: true, childList: true, attributes: true });
+  });
+  // While held, control sockets open but get no state, as when the network is slow to return.
+  let holdControl = false;
+  const controlSockets: { page: WebSocketRoute; server: WebSocketRoute | null }[] = [];
+  await resumeContext.routeWebSocket(/\/ws\/control/, (socket) => {
+    if (!holdControl) {
+      controlSockets.push({ page: socket, server: socket.connectToServer() });
+      return;
+    }
+    controlSockets.push({ page: socket, server: null });
+    // Answer liveness probes, so only the missing state holds the reconnect up.
+    socket.onMessage((message) => {
+      if (typeof message === 'string' && JSON.parse(message).type === 'ping')
+        socket.send(JSON.stringify({ type: 'command_result', request_id: null, error: null }));
+    });
+  });
+  const resumed = await resumeContext.newPage();
+  resumed.on('pageerror', (error) => errors.push(error.stack || error.message));
+  await connect(resumed);
+  const dropControl = async () => {
+    const socket = controlSockets.at(-1)!;
+    await socket.server?.close();
+    await socket.page.close();
+  };
+  const setHidden = (hidden: boolean) =>
+    resumed.evaluate((hidden) => (window as unknown as { setHidden(value: boolean): void }).setHidden(hidden), hidden);
+  const controlConnected = () =>
+    waitForAsync(resumed, async () => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      return useStore.getState().controlConnectionState === 'connected';
+    });
+  const dialogs = () => resumed.evaluate(() => (window as unknown as { dialogs: string[] }).dialogs.splice(0));
+  const connectionDialog = resumed.locator('dialog[open]', { hasText: /Connection lost|Reconnecting/ });
+  const indicator = resumed.getByRole('status', { name: 'Reconnecting…' });
+  await controlConnected();
+
+  // Closed while hidden: back before the page is shown.
+  let sockets = controlSockets.length;
+  await setHidden(true);
+  await dropControl();
+  await controlConnected();
+  assert.equal(controlSockets.length, sockets + 1);
+  await setHidden(false);
+  // Closed just after being shown (the wake came first): no 2 s wait.
+  sockets = controlSockets.length;
+  await setHidden(true);
+  await setHidden(false);
+  let lostAt = Date.now();
+  await dropControl();
+  await controlConnected();
+  assert(Date.now() - lostAt < 1500, `reconnected in ${Date.now() - lostAt} ms`);
+  assert.equal(controlSockets.length, sockets + 1);
+  assert.deepEqual(await dialogs(), [], 'a quick reconnect shows no dialog');
+
+  // A slow reconnect after a resume shows a small indicator, then the dialog, which doesn't call it lost.
+  holdControl = true;
+  await setHidden(true);
+  lostAt = Date.now();
+  await dropControl();
+  await setHidden(false);
+  await indicator.waitFor();
+  assert.equal(await connectionDialog.count(), 0, 'no dialog during the grace period');
+  await connectionDialog.waitFor();
+  assert(Date.now() - lostAt > 2500, `dialog after ${Date.now() - lostAt} ms`);
+  await indicator.waitFor({ state: 'detached' });
+  assert.match((await connectionDialog.textContent()) ?? '', /Reconnecting…/);
+  assert.doesNotMatch((await connectionDialog.textContent()) ?? '', /Connection lost/);
+  holdControl = false;
+  await dropControl();
+  await controlConnected();
+  await connectionDialog.waitFor({ state: 'detached' });
+
+  // A socket that dies while the page is shown is lost, once reconnecting takes long.
+  await dialogs();
+  holdControl = true;
+  lostAt = Date.now();
+  await dropControl();
+  await indicator.waitFor();
+  await connectionDialog.waitFor();
+  assert(Date.now() - lostAt > 2500, `dialog after ${Date.now() - lostAt} ms`);
+  assert.match((await connectionDialog.textContent()) ?? '', /Connection lost/);
+  holdControl = false;
+  await dropControl();
+  await controlConnected();
+  await connectionDialog.waitFor({ state: 'detached' });
+  await resumeContext.close();
+
   assert.deepEqual(errors, []);
   console.log(
-    'PASS mobile key bar, sticky modifiers, kitty encoding, swipes, prefix, narrow layout, viewport, process viewer, switcher, pane search, settings, nav drawer, pane widgets, popups, pairing, and manifest',
+    'PASS mobile key bar, sticky modifiers, kitty encoding, swipes, prefix, narrow layout, viewport, process viewer, switcher, pane search, settings, nav drawer, pane widgets, popups, pairing, manifest, and quiet reconnects after a resume',
   );
 } finally {
   await browser.close();

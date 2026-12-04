@@ -8,7 +8,8 @@ import { revealInEditor } from '../lib/nativeEditor/reveal';
 import { vscodeRequestEditor } from '../lib/vscodeFallback';
 import { atLeast } from '../lib/notifications';
 import { SYSTEM_LIGHT_QUERY, systemColorMode } from '../state/startupTheme';
-import { onWake, PING, watchSocket } from '../lib/liveness';
+import { onWake, PING, resuming, watchSocket } from '../lib/liveness';
+import type { ControlOutage } from '../lib/connectionState';
 
 let nextRequestId = 0;
 // Callers awaiting a command's result, by request id.
@@ -49,6 +50,8 @@ export function useControlSocket() {
     let disposed = false;
     // This connection's id; the server names the client that shows OS notifications.
     let clientId: number | null = null;
+    // Set while reconnecting; attempts that fail add to it.
+    let outage: ControlOutage | null = null;
     // The server shows the dark or light scheme the system of the browser that
     // last reported (or was focused) prefers, while `appearance` is `auto`.
     const reportColorMode = () => {
@@ -75,6 +78,8 @@ export function useControlSocket() {
       const socket = new WebSocket(`${protocol}//${window.location.host}/ws/control?color_mode=${systemColorMode()}`);
       ws = socket;
       wsRef.current = socket;
+      // Got the state, so its loss is a new outage rather than a failed attempt.
+      let established = false;
 
       socket.onopen = () => {
         console.log('[btmux] control socket connected');
@@ -122,6 +127,8 @@ export function useControlSocket() {
           setSessions(msg.sessions);
           setAllSessions(msg.all_sessions);
           setAgentPanes(msg.agent_panes);
+          established = true;
+          outage = null;
           setControlConnectionState('connected');
         } else if (msg.type === 'agent_telemetry') {
           useStore.getState().updateAgentTelemetry(msg.panes, msg.replace, msg.removed_panes);
@@ -234,10 +241,18 @@ export function useControlSocket() {
         clientId = null;
         for (const resolve of pendingRequests.values()) resolve('Connection lost');
         pendingRequests.clear();
-        setControlConnectionState('reconnecting');
+        // A socket the suspension closed (iOS closes them while the page is
+        // hidden) reconnects at once; its `close` can come after the wake.
+        const resumed = established && resuming();
+        outage =
+          established || !outage
+            ? { since: Date.now(), resumed, failures: established ? 0 : 1 }
+            : { ...outage, failures: outage.failures + 1 };
+        setControlConnectionState('reconnecting', outage);
         if (!disposed) {
-          console.log('[btmux] control socket closed, reconnecting in 2s...');
-          reconnectTimer = window.setTimeout(connect, 2000);
+          const delay = resumed ? 0 : 2000;
+          console.log(`[btmux] control socket closed, reconnecting in ${delay / 1000}s...`);
+          reconnectTimer = window.setTimeout(connect, delay);
         }
       };
       socket.onclose = lost;

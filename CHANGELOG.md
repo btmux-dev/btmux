@@ -16,6 +16,10 @@ actions, saved state, and API types can change in any release.
 
 ### Fixed
 
+- Coming back to a phone after locking it no longer shows the blocking
+  "Connection lost" dialog: btmux reconnects at once, with a small
+  "Reconnecting…" note, and shows the dialog only if reconnecting takes
+  more than a few seconds or fails.
 - The Nix flake's `source` package builds with recent nixpkgs, which made it
   look for system zstd and AWS-LC libraries.
   ([#246](https://github.com/btmux-dev/btmux/pull/246))
