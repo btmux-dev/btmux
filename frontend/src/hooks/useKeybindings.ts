@@ -773,9 +773,9 @@ export function runAction(
       break;
     }
     case 'new-chat': {
-      const agents = chatAgents(store.config, session);
-      if (!agents.length) {
-        store.showToast(NO_CHAT_AGENTS, 'info');
+      const agents = chatAgents(store.config, session, store.sandboxHealth);
+      if (!agents?.length) {
+        store.showToast(agents ? NO_CHAT_AGENTS : 'Chat agent availability is unknown', 'info');
         break;
       }
       openOverlay({

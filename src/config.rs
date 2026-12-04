@@ -1830,8 +1830,6 @@ pub struct ClientConfig {
     pub chat_default_agent: crate::tasks::AgentCli,
     /// The chat agents whose CLI the server found, for the chat menus.
     pub chat_agents: Vec<crate::tasks::AgentCli>,
-    /// The chat agents a sandboxed session's guest has.
-    pub guest_chat_agents: Vec<crate::tasks::AgentCli>,
     /// `[chat] permissions`.
     pub chat_permissions: crate::chat::drivers::Permissions,
     /// `[tasks] interface`, which new tasks start with.
@@ -2852,7 +2850,6 @@ pub fn resolve_binds(file: &FileConfig, system: ColorMode) -> ClientConfig {
         vim_mode: file.native_editor.vim,
         chat_default_agent: file.chat.default_agent,
         chat_agents: crate::chat::agents::installed(),
-        guest_chat_agents: crate::chat::agents::GUEST.to_vec(),
         task_interface: file.tasks.interface,
         chat_permissions: file.chat.permissions,
         virtual_text: file.native_editor.virtual_text,

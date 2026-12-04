@@ -6,7 +6,7 @@
 //! token scoped to guest panes (`auth::guest_route`).
 
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, BTreeSet, HashSet},
     net::IpAddr,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -21,12 +21,24 @@ use axum::{http::StatusCode, response::IntoResponse, Json};
 use serde::{Deserialize, Serialize};
 
 use crate::config::MultipassConfig;
+use crate::tasks::AgentCli;
 
 /// Where the guest's btmux lives, for hooks and `btmux` commands.
 pub const GUEST_BIN: &str = "/usr/local/bin/btmux";
 
 #[derive(
-    Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash, clap::ValueEnum,
+    Serialize,
+    Deserialize,
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    clap::ValueEnum,
 )]
 #[serde(rename_all = "lowercase")]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -1510,6 +1522,8 @@ pub struct SandboxHealth {
     pub level: HealthLevel,
     /// What the status bar says, such as "running" or "not answering: …".
     pub summary: String,
+    /// Installed chat agents for each guest shell that answered.
+    pub chat_agents: BTreeMap<GuestShell, Vec<AgentCli>>,
 }
 
 const HEALTH_TICK: Duration = Duration::from_secs(5);
@@ -1532,15 +1546,19 @@ pub fn health() -> Option<SandboxHealth> {
 /// broadcasts `ServerMessage::Sandbox` when its health changes.
 pub fn spawn_heartbeat(state: crate::AppState) {
     tokio::spawn(async move {
-        let mut last: Option<(String, Instant)> = None;
+        let mut last = None;
         loop {
             tokio::select! {
                 _ = tokio::time::sleep(HEALTH_TICK) => {}
                 _ = RECHECK.notified() => last = None,
             }
-            let (instance, clients) = {
+            let (instance, shells, clients) = {
                 let mgr = state.read().await;
-                (mgr.guest_instance(), mgr.client_count())
+                (
+                    mgr.guest_instance(),
+                    mgr.guest_shell_kinds(),
+                    mgr.client_count(),
+                )
             };
             let Some(instance) = instance else {
                 last = None;
@@ -1548,7 +1566,11 @@ pub fn spawn_heartbeat(state: crate::AppState) {
                 continue;
             };
             let due = match &last {
-                Some((checked, at)) => *checked != instance || at.elapsed() >= HEARTBEAT,
+                Some((checked, checked_shells, at)) => {
+                    *checked != instance
+                        || *checked_shells != shells
+                        || Instant::now() - *at >= HEARTBEAT
+                }
                 None => true,
             };
             if clients == 0 || !due {
@@ -1556,8 +1578,8 @@ pub fn spawn_heartbeat(state: crate::AppState) {
             }
             // Async, with its processes killed on drop, so a hung `multipass`
             // never holds up shutdown.
-            let health = check_health(&instance).await;
-            last = Some((instance, Instant::now()));
+            let health = check_health(&instance, &shells).await;
+            last = Some((instance, shells, Instant::now()));
             publish_health(&state, Some(health)).await;
         }
     });
@@ -1576,7 +1598,7 @@ async fn publish_health(state: &crate::AppState, health: Option<SandboxHealth>) 
     let _ = state.read().await.events().send(json);
 }
 
-async fn check_health(instance: &str) -> SandboxHealth {
+async fn check_health(instance: &str, shells: &BTreeSet<GuestShell>) -> SandboxHealth {
     let (level, summary) = match info_bounded(instance).await {
         Err(error) => (HealthLevel::Failing, error),
         Ok(None) => (HealthLevel::Down, "not created".into()),
@@ -1600,11 +1622,70 @@ async fn check_health(instance: &str) -> SandboxHealth {
             other => (HealthLevel::Busy, other.to_lowercase()),
         },
     };
+    let mut chat_agents = BTreeMap::new();
+    if level == HealthLevel::Ok {
+        for (shell, agents) in futures_util::future::join_all(
+            shells
+                .iter()
+                .map(|&shell| async move { (shell, installed_chat_agents(instance, shell).await) }),
+        )
+        .await
+        {
+            if let Some(agents) = agents {
+                chat_agents.insert(shell, agents);
+            }
+        }
+    }
     SandboxHealth {
         instance: instance.to_string(),
         level,
         summary,
+        chat_agents,
     }
+}
+
+/// Read the interactive login shell's PATH without running any agent.
+async fn installed_chat_agents(instance: &str, shell: GuestShell) -> Option<Vec<AgentCli>> {
+    const READY: &str = "btmux-chat-agents";
+    const MARKER: &str = "btmux-chat-agent:";
+    let programs = crate::chat::agents::ALL.map(AgentCli::program).join(" ");
+    let script = format!(
+        r#"exec /bin/sh -c 'echo {READY}; for agent in {programs}; do
+            path=$(command -v "$agent") && [ -f "$path" ] && [ -x "$path" ] && echo "{MARKER}$agent"
+        done; exit 0'"#
+    );
+    let output = bounded(
+        &[
+            "exec",
+            instance,
+            "-n",
+            "--",
+            "env",
+            "TERM=xterm-256color",
+            "TERM_PROGRAM=btmux",
+            shell.name(),
+            "-l",
+            "-i",
+            "-c",
+            &script,
+        ],
+        EXEC_TIMEOUT,
+    )
+    .await
+    .ok()?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut lines = stdout.lines();
+    (output.status.success() && lines.any(|line| line == READY)).then(|| {
+        crate::chat::agents::ALL
+            .into_iter()
+            .filter(|agent| {
+                lines
+                    .clone()
+                    .filter_map(|line| line.strip_prefix(MARKER))
+                    .any(|name| name == agent.program())
+            })
+            .collect()
+    })
 }
 
 /// `multipass exec … true`, killed after `EXEC_TIMEOUT`.
@@ -1793,11 +1874,14 @@ pub async fn api_bridge(Json(request): Json<BridgeRequest>) -> axum::response::R
         return (StatusCode::SERVICE_UNAVAILABLE, "no guest token").into_response();
     };
     match listen(request.address).await {
-        Ok(url) => Json(BridgeResponse {
-            url,
-            token: token.to_string(),
-        })
-        .into_response(),
+        Ok(url) => {
+            RECHECK.notify_one();
+            Json(BridgeResponse {
+                url,
+                token: token.to_string(),
+            })
+            .into_response()
+        }
         Err(error) => (StatusCode::BAD_REQUEST, error).into_response(),
     }
 }

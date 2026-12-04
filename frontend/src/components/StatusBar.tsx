@@ -38,6 +38,7 @@ window.addEventListener(WINDOW_MRU_EVENT, () => mruVersion++);
 export function StatusBar({ sessionId, send }: { sessionId: string; send: (message: ClientMessage) => void }) {
   const sessions = useStore((state) => state.allSessions);
   const config = useStore((state) => state.config);
+  const sandboxHealth = useStore((state) => state.sandboxHealth);
   const prefixActive = useStore((state) => state.prefixActive);
   const keyOverlay = useStore((state) => state.keyOverlay);
   const navigate = useNavigate();
@@ -85,7 +86,7 @@ export function StatusBar({ sessionId, send }: { sessionId: string; send: (messa
   const chat = {
     hasChat: !!chatPane?.chat,
     shown: chatShown,
-    agents: chatAgents(config, session),
+    agents: chatAgents(config, session, sandboxHealth) ?? [],
     onToggle: () => {
       closeModals();
       state().setFileBrowserOpen(false);

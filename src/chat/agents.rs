@@ -7,11 +7,7 @@ use crate::agent_limits::{find_in, programs_paths, AskShell};
 use crate::tasks::AgentCli;
 use crate::AppState;
 
-const ALL: [AgentCli; 3] = [AgentCli::Claude, AgentCli::Codex, AgentCli::Agy];
-
-/// The agents a sandbox's guest has: its cloud-init installs them
-/// (`multipass::CLOUD_INIT`), and chats there run in the guest.
-pub const GUEST: [AgentCli; 2] = [AgentCli::Claude, AgentCli::Codex];
+pub(crate) const ALL: [AgentCli; 3] = [AgentCli::Claude, AgentCli::Codex, AgentCli::Agy];
 
 /// The pane shell's `PATH`, once asked at startup.
 static SHELL_PATH: std::sync::RwLock<Option<OsString>> = std::sync::RwLock::new(None);

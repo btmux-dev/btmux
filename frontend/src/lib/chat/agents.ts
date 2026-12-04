@@ -1,4 +1,4 @@
-import type { AgentCli, ClientConfig } from '../../generated/protocol';
+import type { AgentCli, ClientConfig, SandboxHealth } from '../../generated/protocol';
 import type { SessionState } from '../../state/types';
 import { useStore } from '../../state/store';
 import { startChat } from './start';
@@ -9,8 +9,14 @@ export const NO_CHAT_AGENTS = 'No chat agent is installed: install Claude Code, 
  * The agents New chat offers in a session, `[chat] default-agent` first. A
  * sandboxed session's chats run in its guest, which has its own.
  */
-export function chatAgents(config: ClientConfig | null, session: SessionState | null | undefined): AgentCli[] {
-  const agents = (session?.runtime.type === 'multipass' ? config?.guest_chat_agents : config?.chat_agents) ?? [];
+export function chatAgents(
+  config: ClientConfig | null,
+  session: SessionState | null | undefined,
+  sandboxHealth: SandboxHealth | null,
+): AgentCli[] | null {
+  const agents =
+    session?.runtime.type === 'multipass' ? sandboxHealth?.chat_agents[session.runtime.shell] : config?.chat_agents;
+  if (!agents) return null;
   const first = config?.chat_default_agent;
   return [...agents].sort((a, b) => Number(b === first) - Number(a === first));
 }

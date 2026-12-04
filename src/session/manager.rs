@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, mpsc};
 use uuid::Uuid;
@@ -1026,6 +1026,17 @@ impl SessionManager {
             .iter()
             .any(|s| matches!(s.runtime, Runtime::Multipass { .. }))
             .then(|| crate::multipass::instance_name(&self.config.multipass_config))
+    }
+
+    /// Shells used by sandboxed sessions, for checking their agent PATHs.
+    pub fn guest_shell_kinds(&self) -> BTreeSet<crate::multipass::GuestShell> {
+        self.sessions
+            .iter()
+            .filter_map(|session| match session.runtime {
+                Runtime::Multipass { shell, .. } => Some(shell),
+                Runtime::Local => None,
+            })
+            .collect()
     }
 
     /// Panes whose shell runs, or is starting, in the guest.
