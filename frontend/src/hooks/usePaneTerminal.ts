@@ -27,8 +27,8 @@ interface Options {
   /** Called after each write of output. */
   onWriteRef?: RefObject<(() => void) | null>;
   /**
-   * Claim the PTY size whenever the pane is shown (this turning true, the
-   * replay, the page regaining focus or visibility), if the page has focus.
+   * Claim the PTY size each time this turns true (the pane is shown, or the
+   * page is attended again), once replayed. Callers include attention.
    */
   autoClaim?: boolean;
 }
@@ -51,6 +51,10 @@ export function usePaneTerminal({
   const claimRef = useRef<(() => void) | null>(null);
   const autoClaimRef = useRef(autoClaim);
   autoClaimRef.current = autoClaim;
+  // An automatic claim not yet made: the first replay, a shown event before a
+  // replay, or a socket that owned the size dropping. Outlives rebuilds.
+  const claimPendingRef = useRef(true);
+  // Makes the pending claim, once the current socket has replayed.
   const claimShownRef = useRef<(() => void) | null>(null);
   // A follower whose server grid doesn't fit its container, so it's clipped.
   const [clipped, setClipped] = useState(false);
@@ -147,7 +151,9 @@ export function usePaneTerminal({
       };
       claimRef.current = claim;
       const claimShown = () => {
-        if (autoClaimRef.current && windowAttended()) claim();
+        if (!claimPendingRef.current || !autoClaimRef.current || !windowAttended()) return;
+        claimPendingRef.current = false;
+        claim();
       };
       // pointerdown also covers touch, where a swipe sends no mousedown.
       container.addEventListener('keydown', claim, true);
@@ -236,6 +242,8 @@ export function usePaneTerminal({
         const lost = () => {
           messages.dispose();
           if (disposed || ws !== socket) return;
+          // The server hands the size back; take it again after the replay.
+          if (ready && owner) claimPendingRef.current = true;
           ws = null;
           ready = false;
           claimShownRef.current = null;
@@ -330,6 +338,8 @@ export function usePaneTerminal({
         fitRef.current = null;
         claimRef.current = null;
         claimShownRef.current = null;
+        // A rebuild's new socket attaches behind the other viewers.
+        if (ready && owner) claimPendingRef.current = true;
         setClipped(false);
       };
     };
@@ -346,23 +356,8 @@ export function usePaneTerminal({
 
   useEffect(() => {
     if (!autoClaim) return;
-    // Focus and visibility can change together on tab activation. Claim once
-    // when the pane is shown or attention returns, regardless of ownership changes.
-    let attended = false;
-    const onAttentionChange = () => {
-      const wasAttended = attended;
-      attended = windowAttended();
-      if (attended && !wasAttended) claimShownRef.current?.();
-    };
-    onAttentionChange();
-    window.addEventListener('focus', onAttentionChange);
-    window.addEventListener('blur', onAttentionChange);
-    document.addEventListener('visibilitychange', onAttentionChange);
-    return () => {
-      window.removeEventListener('focus', onAttentionChange);
-      window.removeEventListener('blur', onAttentionChange);
-      document.removeEventListener('visibilitychange', onAttentionChange);
-    };
+    claimPendingRef.current = true;
+    claimShownRef.current?.();
   }, [autoClaim]);
 
   return { term, termRef, fitRef, claimRef, clipped, dims, connection, connectionError, initialReplayRendered };

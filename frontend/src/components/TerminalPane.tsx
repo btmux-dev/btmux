@@ -19,6 +19,7 @@ import { CONNECTION_STATE_LABEL } from '../lib/connectionState';
 import { clsx } from 'clsx';
 import { Button } from '@astryxdesign/core/Button';
 import { POPUP_GLASS } from '../lib/popupGlass';
+import { useWindowAttended } from '../lib/windowAttention';
 import { desktopTransparency } from '../lib/desktopTransparency';
 import { hasShaderWallpaper } from '../lib/wallpaperCatalog';
 import {
@@ -156,6 +157,8 @@ export function TerminalPane({
   const termOptions = useTerminalOptions(config);
   // A pane under the built-in Neovim keeps its geometry but needn't render.
   const rendering = visible && !nvimOpen;
+  // Only a page in use takes the size from other viewers.
+  const attended = useWindowAttended();
   // Set below; the socket handler calls it after each write to rescan for LaTeX.
   const latexPokeRef = useRef<() => void>(() => {});
   const { term, termRef, fitRef, claimRef, clipped, dims, connection, connectionError, initialReplayRendered } =
@@ -166,7 +169,7 @@ export function TerminalPane({
       visibleRef,
       registry,
       onWriteRef: latexPokeRef,
-      autoClaim: onePane && rendering,
+      autoClaim: onePane && rendering && attended,
     });
 
   // LaTeX detection (lib/latexDetect.ts).

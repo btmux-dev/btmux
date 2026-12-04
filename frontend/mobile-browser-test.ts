@@ -173,8 +173,14 @@ try {
   // Model the server coalescing ownership updates when two viewers claim in succession.
   let coalesceOwnership = false;
   let coalescedOwner: boolean | undefined;
+  // Open pane sockets, to drop them, and replays finished.
+  const paneSockets: { close(): Promise<void> }[] = [];
+  let replays = 0;
   await page.routeWebSocket(/\/ws\/pane\//, (socket) => {
-    socket.connectToServer().onMessage((message) => {
+    const server = socket.connectToServer();
+    paneSockets.push(socket, server);
+    server.onMessage((message) => {
+      if (typeof message === 'string' && JSON.parse(message).type === 'ready') replays++;
       if (coalesceOwnership && typeof message === 'string') {
         const frame = JSON.parse(message);
         if (frame.type === 'owner') {
@@ -205,13 +211,18 @@ try {
   await page.waitForTimeout(500);
   assert.deepEqual(await termSize(page), ownerSize, 'the idle phone took the size back');
   assert.equal(await fitHere.count(), 0);
-  const focusPhone = () =>
-    page.evaluate(() => {
+  // Blur, then focus after a frame, so the page renders in between as it would.
+  const focusPhone = async () => {
+    await page.evaluate(async () => {
       Object.defineProperty(document, 'hasFocus', { value: () => false, configurable: true });
       window.dispatchEvent(new Event('blur'));
+      await new Promise(requestAnimationFrame);
+    });
+    await page.evaluate(() => {
       delete (document as { hasFocus?: unknown }).hasFocus;
       window.dispatchEvent(new Event('focus'));
     });
+  };
   // Regaining focus is a shown event, even if the phone never learned about a brief claim.
   coalesceOwnership = true;
   await focusPhone();
@@ -248,6 +259,21 @@ try {
     document.dispatchEvent(new Event('visibilitychange'));
   });
   await waitForOwner(page, owner, ownerSize, 'the phone took the size when it became visible');
+  await owner.locator('textarea[aria-label="Terminal"]').first().press('Shift');
+  await waitForSize(page, ownerSize, 'the owner claimed back');
+  // A reconnect isn't a shown event: an idle follower stays one, an owner takes the size back.
+  const reconnect = async () => {
+    const before = replays;
+    await Promise.all(paneSockets.splice(0).map((socket) => socket.close()));
+    await until(() => replays > before, 'the phone did not reconnect');
+  };
+  await reconnect();
+  await page.waitForTimeout(500);
+  assert.deepEqual(await termSize(page), ownerSize, 'the idle phone took the size on reconnect');
+  await focusPhone();
+  await waitForOwner(page, owner, ownerSize, 'the phone took the size on focus');
+  await reconnect();
+  await waitForOwner(page, owner, ownerSize, 'the phone took the size back after a reconnect');
   await owner.locator('textarea[aria-label="Terminal"]').first().press('Shift');
   await waitForSize(page, ownerSize, 'the owner claimed back');
   const keys = (name: string) => page.getByRole('button', { name, exact: true });
