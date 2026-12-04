@@ -126,6 +126,15 @@ pub fn create_app(state: AppState) -> Router {
         .route("/ws/files", get(ws::files::handle).with_state(files_state))
         .route("/ws/forward/{pane_id}", get(ws::forward::handle))
         .route(
+            "/ws/panes/{pane_id}/agent-host",
+            get(crate::chat::sockets::host),
+        )
+        .route("/ws/chat/{pane_id}", get(crate::chat::sockets::browser))
+        .route(
+            "/api/panes/{pane_id}/chat-launch",
+            get(crate::chat::sockets::api_launch),
+        )
+        .route(
             "/api/sessions",
             axum::routing::get(api_list_sessions)
                 .post(api_create_session)
@@ -227,6 +236,7 @@ pub fn create_app(state: AppState) -> Router {
         .merge(crate::agent_limits::routes())
         .merge(crate::agent_models::routes())
         .merge(crate::tasks::api::routes())
+        .merge(crate::chat::api::routes())
         .nest_service("/mcp", crate::mcp::mcp_service(state.clone()))
         .route(
             "/",
@@ -2143,6 +2153,66 @@ mod pane_notification_tests {
             }
             assert_eq!(titles, expected.into_iter().collect::<Vec<_>>(), "{hook}");
         }
+    }
+
+    #[tokio::test]
+    async fn chat_steps_launch_chats_and_resume_interrupted_ones() {
+        use axum::http::Request;
+        use tower::ServiceExt;
+        let mut manager = crate::tasks::tests::manager();
+        let session = manager.create_session(None).await;
+        let pane = manager.snapshot_by_id(session).unwrap().windows[0].panes[0].id;
+        let id = crate::tasks::create(&manager, crate::tasks::tests::spec()).unwrap();
+        manager.tasks.update(id, |task| {
+            task.phase = crate::tasks::Phase::Running;
+            task.interface = crate::tasks::Interface::Chat;
+            let mut step = crate::tasks::Step::new(
+                crate::tasks::StepKind::Implement,
+                None,
+                task.implementer.clone(),
+            );
+            step.pane_id = Some(pane);
+            task.steps.push(step);
+        });
+        let state = Arc::new(tokio::sync::RwLock::new(manager));
+        let app = create_app(state.clone());
+        let launch = async || {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::get(format!("/api/panes/{pane}/task-agent"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            serde_json::from_slice::<crate::tasks::api::AgentLaunch>(&body)
+                .unwrap()
+                .chat
+                .unwrap()
+        };
+        let first = launch().await;
+        assert!(first.resume.is_none());
+        assert!(first.prompt.unwrap().contains("btmux task report"));
+
+        // Its chat, as the host reported it, resumes after an interruption.
+        let chat = crate::chat::store::PaneChat {
+            id: first.chat.unwrap(),
+            agent: crate::tasks::AgentCli::Claude,
+            session_id: Some("session-1".into()),
+        };
+        state.read().await.tasks.record_chat(pane, &chat);
+        assert!(launch().await.resume.is_none(), "not interrupted");
+        state.read().await.tasks.update(id, |task| {
+            task.steps[0].restarted = true;
+        });
+        let resumed = launch().await;
+        assert_eq!(resumed.resume.as_deref(), Some("session-1"));
+        assert_eq!(resumed.chat, Some(chat.id));
     }
 
     #[tokio::test]

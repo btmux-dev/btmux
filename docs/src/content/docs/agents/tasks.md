@@ -1,7 +1,7 @@
 ---
 title: "Tasks"
 sidebar:
-  order: 2
+  order: 3
 ---
 
 A task hands a change to agents from start to finish. A planner can plan it
@@ -50,6 +50,7 @@ steps use too:
 | Implementer   | Claude Code, Codex, or Antigravity CLI, with a model and effort, or their defaults; or the planner |
 | Review stages | Up to 8 reviews, each by an agent or the implementer itself, and who fixes what it finds      |
 | Questions     | Whether the planner, the implementer, and the reviewers ask you or decide themselves          |
+| Agents run as | Terminals, or [chats](#agents-as-chats); by default `interface`                               |
 | Merging       | By you, or automatically once checks pass                                                     |
 
 The model menu lists the models the agent's CLI offers, and the effort menu
@@ -238,6 +239,22 @@ without a reminder, if anyone typed in the agent's pane during the step, since
 the reminder would submit an unsent draft, or if btmux restarted or was
 upgraded during it. Permission prompts and other dialogs always come to you.
 
+## Agents as chats
+
+With **Agents run as** set to **Chats** (`--interface chat`, or `interface =
+"chat"` for every new task), each agent runs as a [chat](chat.md) over its
+pane instead of in its terminal interface. The task runs as it would
+otherwise: follow-ups, such as a fix or the implementer's own review, are
+sent to the chat as messages, and a permission request or question in the
+chat makes the task wait for you, as does a turn that fails or an agent that
+ends. Answer in the chat; **Go to pane** shows it.
+
+Chat agents take `chat-permissions` rather than the agent arguments in
+`[tasks]`: by default they edit files without asking and ask before commands.
+`[chat]`'s `*-args` apply to them. A step interrupted by a restart continues
+its chat's session; **Restart step** starts a new chat. **Continue in the TUI**
+is off for a task's agents until the task ends, as btmux prompts them as chats.
+
 ## Reporting
 
 Each agent ends its step by running `btmux task report`, which is how btmux
@@ -348,7 +365,7 @@ btmux task show "$id"
 `btmux task create` prints the task's number. The description comes from
 stdin or a second argument. `--repo` is the current directory by default, and
 `--base`, `--auto-merge`, `--planner-questions`, `--implementer-questions`,
-and `--reviewer-questions` are the form's other fields.
+`--reviewer-questions`, and `--interface` are the form's other fields.
 
 | Flag                                            | Sets                                                                                                           |
 | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
@@ -445,9 +462,11 @@ codex-args = ["--approve-for-me"]
 agy-args = ["--mode", "auto"]
 trust-worktrees = true                        # see Trusting a repository
 fix-checks = 3                                # rounds of fixing failed checks; 0 is off
+interface = "tui"                             # "tui" (terminals) or "chat" for new tasks
+chat-permissions = "accept-edits"             # chats' permissions: "ask", "accept-edits", or "bypass"
 ```
 
-The values shown are the defaults. They come before the model, effort, and
+The values shown are the defaults. The agent arguments come before the model, effort, and
 prompt, so they set how much an agent may do without asking. Claude Code
 and Codex start as `btmux claude` and `btmux codex` would start them, so their
 [usage](usage.md) is counted.

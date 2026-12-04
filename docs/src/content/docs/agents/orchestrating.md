@@ -1,7 +1,7 @@
 ---
 title: "Orchestrating agents"
 sidebar:
-  order: 4
+  order: 5
 ---
 
 Scripts and agents can submit prompts and wait for an agent to reach a
@@ -66,6 +66,9 @@ once output has paused, or null if the pane closed. A turn that ends with
 background work still running counts as finished (`waiting`), since that work
 may never end. With `--no-wait`
 (`wait: false`) it returns `{submitted: true}` once Enter is sent.
+
+A [chat](chat.md) takes the prompt as a message instead, and `screen` is the
+agent's last reply.
 
 ### When it refuses
 

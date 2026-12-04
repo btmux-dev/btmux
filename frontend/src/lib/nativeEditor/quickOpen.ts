@@ -205,3 +205,15 @@ export function quickOpen(view: EditorView, pane: QuickOpenPane, open: (path: st
     },
   });
 }
+
+/** Paths under `root` matching `query`, best first, relative to `root` (a chat's `@` mentions). */
+export async function searchPaths(root: string, query: string): Promise<{ path: string; relative: string }[]> {
+  const search = (payload: Record<string, unknown>) =>
+    files.request<FileSearchResponse>('search_files', payload, payload.fresh ? FRESH_TIMEOUT_MS : SEARCH_TIMEOUT_MS);
+  const response = await searchFiles(search, { root, path: '.', query }, () => {});
+  const prefix = prefixOf(response.root);
+  return response.results.map((result) => ({
+    path: result.path,
+    relative: result.path.startsWith(prefix) ? result.path.slice(prefix.length) : result.path,
+  }));
+}

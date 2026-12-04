@@ -37,11 +37,21 @@ const MAX_STAGES: usize = 8;
 const MARKED_DONE: &str = "Marked done by the user.";
 
 #[derive(
-    Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, clap::ValueEnum, schemars::JsonSchema,
+    Serialize,
+    Deserialize,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Debug,
+    Default,
+    clap::ValueEnum,
+    schemars::JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 pub enum AgentCli {
+    #[default]
     Claude,
     Codex,
     Agy,
@@ -145,6 +155,29 @@ impl Questions {
     }
 }
 
+/// How a task's agents run.
+#[derive(
+    Serialize,
+    Deserialize,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Debug,
+    Default,
+    clap::ValueEnum,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
+pub enum Interface {
+    /// The agent's own TUI, in a terminal.
+    #[default]
+    Tui,
+    /// Headless, shown as a chat over its pane.
+    Chat,
+}
+
 /// Who revises a plan with what its review finds.
 #[derive(
     Serialize,
@@ -217,6 +250,9 @@ pub struct TaskSpec {
     /// Unlike the planner and implementer, reviewers decide unless told to ask.
     #[serde(default = "Questions::decide")]
     pub reviewer_questions: Questions,
+    /// Terminals or chats; `[tasks] interface` when absent.
+    #[serde(default)]
+    pub interface: Option<Interface>,
 }
 
 /// A task that takes its agents, stages, questions, and merging from a profile.
@@ -418,6 +454,9 @@ pub struct Step {
     /// the most used first.
     #[serde(default)]
     pub models: Vec<String>,
+    /// The chat the step's agent ran in, with `interface: chat`.
+    #[serde(default)]
+    pub chat: Option<crate::chat::store::PaneChat>,
     /// The time range for attributing requests in a reused pane.
     #[serde(default)]
     model_window: Option<ModelWindow>,
@@ -444,6 +483,7 @@ impl Step {
             restarted: false,
             reminded: false,
             models: Vec::new(),
+            chat: None,
             model_window: None,
             model_requests: HashMap::new(),
         }
@@ -634,6 +674,8 @@ pub struct Task {
     pub implementer_questions: Questions,
     #[serde(default)]
     pub reviewer_questions: Questions,
+    #[serde(default)]
+    pub interface: Interface,
     #[cfg_attr(test, ts(type = "number"))]
     pub created_at: u64,
     #[cfg_attr(test, ts(type = "number | null"))]
@@ -916,8 +958,33 @@ impl Tasks {
         self.publish();
     }
 
+    /// Whether a step ran in chat `id`, whose file is then kept.
+    pub fn references_chat(&self, id: uuid::Uuid) -> bool {
+        let inner = self.inner.lock().unwrap();
+        inner
+            .saved
+            .tasks
+            .iter()
+            .flat_map(|task| &task.steps)
+            .any(|step| step.chat.as_ref().is_some_and(|chat| chat.id == id))
+    }
+
     pub fn list(&self) -> Vec<Task> {
         self.inner.lock().unwrap().saved.tasks.clone()
+    }
+
+    /// Records the chat a step's agent runs in, as its pane's host says.
+    pub fn record_chat(&self, pane_id: Uuid, chat: &crate::chat::store::PaneChat) {
+        let Some((task, index)) = self.step_of_pane(pane_id) else {
+            return;
+        };
+        self.update(task.id, |task| {
+            if let Some(step) = task.steps.get_mut(index) {
+                if step.pane_id == Some(pane_id) {
+                    step.chat = Some(chat.clone());
+                }
+            }
+        });
     }
 
     pub fn get(&self, id: TaskId) -> Option<Task> {
@@ -981,6 +1048,15 @@ impl Tasks {
         inner.saved.tasks.iter().find_map(|task| {
             let step = task.current_step()?;
             (step.pane_id == Some(pane_id)).then(|| (task.clone(), task.steps.len() - 1))
+        })
+    }
+
+    /// Whether an unfinished task's agent runs in this pane, as a chat or not.
+    pub fn agent_pane(&self, pane_id: Uuid) -> bool {
+        let inner = self.inner.lock().unwrap();
+        inner.saved.tasks.iter().any(|task| {
+            matches!(task.phase, Phase::Setup | Phase::Running | Phase::Ready)
+                && task.agent_panes().contains(&pane_id)
         })
     }
 
@@ -1193,7 +1269,8 @@ fn check_agents(
 }
 
 /// Checks a submitted task, returning it unsaved and numbered 0.
-fn checked(spec: TaskSpec) -> Result<Task, String> {
+/// `interface` is the default for a spec without one.
+fn checked(spec: TaskSpec, interface: Interface) -> Result<Task, String> {
     let title = spec.title.trim().to_string();
     if title.is_empty() {
         return Err("The task needs a title".into());
@@ -1232,6 +1309,7 @@ fn checked(spec: TaskSpec) -> Result<Task, String> {
         planner_questions: spec.planner_questions,
         implementer_questions: spec.implementer_questions,
         reviewer_questions: spec.reviewer_questions,
+        interface: spec.interface.unwrap_or(interface),
         created_at: now(),
         finished_at: None,
         phase: Phase::Setup,
@@ -1258,8 +1336,12 @@ fn checked(spec: TaskSpec) -> Result<Task, String> {
 }
 
 /// A draft of `request`, checked as a task would be.
-fn draft_of(profiles: &profiles::Profiles, request: TaskRequest) -> Result<Task, String> {
-    let task = checked(request.clone().resolve(profiles)?)?;
+fn draft_of(
+    profiles: &profiles::Profiles,
+    request: TaskRequest,
+    interface: Interface,
+) -> Result<Task, String> {
+    let task = checked(request.clone().resolve(profiles)?, interface)?;
     Ok(Task {
         phase: Phase::Draft,
         request: Some(request),
@@ -1267,12 +1349,56 @@ fn draft_of(profiles: &profiles::Profiles, request: TaskRequest) -> Result<Task,
     })
 }
 
+/// How long a chat's host gets to stop before its pane closes.
+const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+pub(super) fn stop_chat(mgr: &crate::session::manager::SessionManager, pane: Uuid) -> bool {
+    mgr.chats
+        .send(pane, crate::chat::event::HostCommand::Stop, true)
+        .is_ok()
+}
+
+pub(super) async fn wait_for_chats_to_stop(state: &AppState, panes: &[Uuid]) {
+    let deadline = tokio::time::Instant::now() + STOP_WAIT;
+    while !panes.is_empty() && tokio::time::Instant::now() < deadline {
+        let gone = {
+            let mgr = state.read().await;
+            panes.iter().all(|pane| !mgr.chats.live(*pane))
+        };
+        if gone {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
+/// Closes an agent's pane. A chat's host is told to stop first, so its chat
+/// ends rather than waiting to be resumed; its pane closes once it has.
+pub(crate) fn close_agent_pane(
+    state: &AppState,
+    mgr: &mut crate::session::manager::SessionManager,
+    pane: Uuid,
+) {
+    if !stop_chat(mgr, pane) {
+        let _ = mgr.kill_pane_by_id(pane);
+        return;
+    }
+    let state = state.clone();
+    tokio::spawn(async move {
+        wait_for_chats_to_stop(&state, &[pane]).await;
+        let mut mgr = state.write().await;
+        if mgr.kill_pane_by_id(pane).is_ok() {
+            crate::ws::control::broadcast_state(&mgr);
+        }
+    });
+}
+
 /// Checks a submitted task and queues it.
 pub fn create(
     state: &crate::session::manager::SessionManager,
     spec: TaskSpec,
 ) -> Result<TaskId, String> {
-    let task = checked(spec)?;
+    let task = checked(spec, state.tasks_config().interface)?;
     Ok(state.tasks.insert(|id| Task { id, ..task }))
 }
 
@@ -1281,7 +1407,11 @@ pub fn create_draft(
     state: &crate::session::manager::SessionManager,
     request: TaskRequest,
 ) -> Result<TaskId, String> {
-    let task = draft_of(&state.tasks.profiles, request)?;
+    let task = draft_of(
+        &state.tasks.profiles,
+        request,
+        state.tasks_config().interface,
+    )?;
     Ok(state.tasks.insert(|id| Task { id, ..task }))
 }
 
@@ -1352,7 +1482,7 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
                 let task = canceled.ok_or_else(|| format!("No task #{id}"))??;
                 for pane in task.agent_panes() {
                     if Some(pane) != task.shell_pane && mgr.find_pane(pane).is_some() {
-                        let _ = mgr.kill_pane_by_id(pane);
+                        close_agent_pane(state, &mut mgr, pane);
                     }
                 }
                 crate::ws::control::broadcast_state(&mgr);
@@ -1382,6 +1512,7 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
         TaskAction::RestartStep => {
             let step = task.current_step().ok_or("No step is running")?.clone();
             let follows_up = task.follows_up(&step);
+            let reuse_pane = follows_up && task.interface == Interface::Tui;
             let prompting = match step.pane_id.filter(|_| follows_up) {
                 Some(pane) => prompt_lock(state, pane).await,
                 None => None,
@@ -1392,19 +1523,28 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
             if current.is_none_or(|current| current.steps.len() != task.steps.len()) {
                 return Err(STEP_ENDED.into());
             }
-            // A follow-up reuses the implementer's pane; anything else gets a new one.
-            if let Some(pane) = step.pane_id {
-                if mgr.find_pane(pane).is_some() && !follows_up {
-                    let _ = mgr.kill_pane_by_id(pane);
+            // A TUI follow-up can reuse the implementer's pane. A chat's
+            // goes, even if the follow-up never reached it.
+            let old = match step.pane_id {
+                None if follows_up && !reuse_pane => task.follow_up_pane(&step),
+                pane => pane,
+            };
+            if let Some(pane) = old {
+                if mgr.find_pane(pane).is_some() && !reuse_pane {
+                    close_agent_pane(state, &mut mgr, pane);
                     crate::ws::control::broadcast_state(&mgr);
                 }
             }
             mgr.tasks.update(id, |task| {
+                if let Some(step) = task.current_step_mut() {
+                    // A fresh chat, not the old one resumed.
+                    step.chat = None;
+                }
                 // Its new agent takes over the role.
-                if !follows_up && task.by_implementer(&step) {
+                if !reuse_pane && task.by_implementer(&step) {
                     task.implementer_pane = None;
                 }
-                if !follows_up && step.kind.by_planner() {
+                if !reuse_pane && step.kind.by_planner() {
                     task.planner_pane = None;
                 }
                 if let Some(step) = task.current_step_mut() {
@@ -1600,7 +1740,7 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
         TaskAction::Delete => state.read().await.tasks.remove(id),
         TaskAction::UpdateDraft { request } => {
             let mgr = state.read().await;
-            let draft = draft_of(&mgr.tasks.profiles, *request)?;
+            let draft = draft_of(&mgr.tasks.profiles, *request, mgr.tasks_config().interface)?;
             let updated = mgr.tasks.update(id, |task| {
                 if task.phase != Phase::Draft {
                     return Err(NOT_DRAFT);
@@ -1618,6 +1758,7 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
         TaskAction::Start { request } => {
             let mgr = state.read().await;
             let profiles = &mgr.tasks.profiles;
+            let interface = mgr.tasks_config().interface;
             let started = mgr.tasks.update(id, |task| {
                 if task.phase != Phase::Draft {
                     return Err(NOT_DRAFT.to_string());
@@ -1627,7 +1768,7 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
                     .or_else(|| task.request.clone())
                     .ok_or_else(|| "The draft has no request".to_string())?;
                 // Profiles may have changed since it was saved.
-                let started = checked(request.resolve(profiles)?)?;
+                let started = checked(request.resolve(profiles)?, interface)?;
                 *task = Task { id, ..started };
                 Ok(())
             });
@@ -1792,7 +1933,23 @@ pub(crate) mod tests {
             planner_questions: Questions::Ask,
             implementer_questions: Questions::Ask,
             reviewer_questions: Questions::Ask,
+            interface: None,
         }
+    }
+
+    #[test]
+    fn agent_panes_are_the_unfinished_tasks_agents() {
+        let mgr = manager();
+        let id = create(&mgr, spec()).unwrap();
+        let (implementer, other) = (Uuid::new_v4(), Uuid::new_v4());
+        mgr.tasks.update(id, |task| {
+            task.phase = Phase::Running;
+            task.implementer_pane = Some(implementer);
+        });
+        assert!(mgr.tasks.agent_pane(implementer));
+        assert!(!mgr.tasks.agent_pane(other));
+        mgr.tasks.update(id, |task| task.phase = Phase::Done);
+        assert!(!mgr.tasks.agent_pane(implementer));
     }
 
     #[test]

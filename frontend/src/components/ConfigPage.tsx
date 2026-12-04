@@ -105,6 +105,8 @@ type Draft = {
   windowSort: ClientConfig['window_sort'];
   editor: ClientConfig['editor'];
   vimMode: boolean;
+  chatAgent: ClientConfig['chat_default_agent'];
+  chatPermissions: ClientConfig['chat_permissions'];
   virtualText: boolean;
   softWrap: boolean;
   windowGridCount: number;
@@ -171,6 +173,8 @@ function initialDraft(config: ClientConfig): Draft {
     windowSort: config.window_sort,
     editor: config.editor,
     vimMode: config.vim_mode,
+    chatAgent: config.chat_default_agent,
+    chatPermissions: config.chat_permissions,
     virtualText: config.virtual_text,
     softWrap: config.soft_wrap,
     windowGridCount: config.window_grid_count,
@@ -228,6 +232,8 @@ function toConfigUpdate(draft: Draft, dirty: Set<DraftKey>): ConfigUpdate {
   if (dirty.has('windowSort')) update.window_sort = draft.windowSort;
   if (dirty.has('editor')) update.editor = draft.editor;
   if (dirty.has('vimMode')) update.vim_mode = draft.vimMode;
+  if (dirty.has('chatAgent')) update.chat_default_agent = draft.chatAgent;
+  if (dirty.has('chatPermissions')) update.chat_permissions = draft.chatPermissions;
   if (dirty.has('virtualText')) update.virtual_text = draft.virtualText;
   if (dirty.has('softWrap')) update.soft_wrap = draft.softWrap;
   if (dirty.has('windowGridCount')) update.window_grid_count = draft.windowGridCount;
@@ -348,6 +354,8 @@ const OPTION_NAMES: Record<DraftKey, string> = {
   windowSort: 'window-sort',
   editor: 'editor',
   vimMode: 'vim native-editor',
+  chatAgent: 'default-agent chat',
+  chatPermissions: 'permissions chat',
   virtualText: 'virtual-text native-editor diagnostics',
   softWrap: 'soft-wrap native-editor wrap lines',
   windowGridCount: 'window-grid-count',
@@ -920,6 +928,30 @@ export function ConfigPage({ config, send, request }: Props) {
         "Show errors, warnings, and infos from language servers at the end of their lines in btmux's editor.",
       ),
       toggle('softWrap', 'Soft wrap', "Wrap long lines at the width of btmux's editor."),
+      choose(
+        'chatAgent',
+        'Chat agent',
+        [
+          { value: 'claude', label: 'Claude Code' },
+          { value: 'codex', label: 'Codex' },
+          { value: 'agy', label: 'Antigravity CLI' },
+        ],
+        'The agent New chat (prefix + A) and btmux chat start.',
+      ),
+      choose(
+        'chatPermissions',
+        'Chat permissions',
+        [
+          { value: 'ask', label: 'Ask', description: 'Ask before edits and commands.' },
+          {
+            value: 'accept-edits',
+            label: 'Accept edits',
+            description: 'Edit files without asking; ask before commands.',
+          },
+          { value: 'bypass', label: 'Bypass', description: 'Never ask. Agents run commands and edit files freely.' },
+        ],
+        'When chats ask before acting. Applies to chats started afterward.',
+      ),
       formEntry(
         'windowGridCount',
         `Window grid count ${WINDOW_GRID_TIP}`,

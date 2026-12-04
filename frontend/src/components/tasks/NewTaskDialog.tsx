@@ -17,6 +17,7 @@ import { layerTakesEscape } from '../../lib/layerEscape';
 import { Plus, Trash2, X } from 'lucide-react';
 import { STAGE_ICONS } from './stageIcons';
 import type {
+  Interface,
   AgentCli,
   AgentModels,
   AgentSpec,
@@ -118,6 +119,7 @@ function loadDefaults(): TaskSpec {
         planner_questions: saved.planner_questions === 'decide' ? 'decide' : 'ask',
         implementer_questions: saved.implementer_questions === 'decide' ? 'decide' : 'ask',
         reviewer_questions: saved.reviewer_questions === 'ask' ? 'ask' : 'decide',
+        interface: saved.interface === 'tui' || saved.interface === 'chat' ? saved.interface : null,
       };
     }
   } catch {
@@ -141,6 +143,7 @@ function saveDefaults(spec: TaskSpec) {
         planner_questions,
         implementer_questions,
         reviewer_questions,
+        interface: spec.interface,
       }),
     );
   } catch {
@@ -484,6 +487,7 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete }: Pro
   const [error, setError] = useState<{ title: string; description: string } | null>(null);
   const titleRef = useRef<HTMLDivElement>(null);
   const allSessions = useStore((s) => s.allSessions);
+  const defaultInterface = useStore((s) => s.config?.task_interface ?? 'tui');
 
   // Main worktrees of panes' repos, for picking one quickly.
   const knownRepos = useMemo(() => {
@@ -853,6 +857,17 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete }: Pro
                     options={QUESTION_OPTIONS}
                     value={spec.implementer_questions}
                     onChange={(value) => update({ implementer_questions: value as Questions })}
+                  />
+                  <Selector
+                    label="Agents run as"
+                    labelTooltip="For every agent of the task. Chats run agents headless, shown as a chat over their pane; their permissions follow [tasks] chat-permissions. Unset, [tasks] interface decides."
+                    width={190}
+                    options={[
+                      { value: 'tui', label: 'Terminals' },
+                      { value: 'chat', label: 'Chats' },
+                    ]}
+                    value={spec.interface ?? defaultInterface}
+                    onChange={(value) => update({ interface: value as Interface })}
                   />
                 </HStack>
               </StageSection>

@@ -119,8 +119,7 @@ Arguments:
   prompt                                Your prompt
 
 Options:
-  --add-dir <directories...>            Additional directories to allow tool
-                                        access to
+  --add-dir <directories...>            More directories Claude can access
   --agent <agent>                       Agent for the current session. Overrides
                                         the 'agent' setting.
   --agents <json-or-file>               JSON object defining custom agents, or
@@ -135,10 +134,10 @@ Options:
   --allowedTools, --allowed-tools <tools...>
       Comma or space-separated list of tool names to allow (e.g. "Bash(git *)
       Edit")
-  --append-system-prompt <prompt>       Append a system prompt to the default
+  --append-system-prompt <prompt>       Add text to the end of the default
                                         system prompt
-  --autocompact <auto|tokens>           Auto-compact window size (auto, or
-                                        100k–1M tokens)
+  --autocompact <auto|tokens>           Auto-compact window size (auto, or at
+                                        least 100k tokens)
   --ax-screen-reader                    Render screen-reader friendly output
                                         (flat text, no decorative borders or
                                         animations).
@@ -152,27 +151,29 @@ Options:
                                         the session is already running
   --bare                                Minimal mode: skip hooks (those defined
                                         in settings and by installed plugins;
-                                        features built into Claude Code are
-                                        unaffected), LSP, plugin sync,
-                                        attribution, auto-memory, background
-                                        prefetches, keychain reads, and
-                                        CLAUDE.md auto-discovery. Sets
+                                        features built into Claude Code and the
+                                        hooks of your organization's managed
+                                        plugins are unaffected), LSP, plugin
+                                        sync, attribution, auto-memory,
+                                        background prefetches, keychain reads,
+                                        and CLAUDE.md auto-discovery. Sets
                                         CLAUDE_CODE_SIMPLE=1. Anthropic auth is
                                         strictly ANTHROPIC_API_KEY or
                                         apiKeyHelper via --settings (OAuth and
-                                        keychain are never read). 3P providers
-                                        (Bedrock/Vertex/Foundry) use their own
-                                        credentials. Skills still resolve via
-                                        /skill-name. Explicitly provide context
-                                        via: --system-prompt[-file],
+                                        keychain are never read). Third-party
+                                        providers (Bedrock/Vertex/Foundry) use
+                                        their own credentials. Skills still
+                                        resolve via /skill-name. Explicitly
+                                        provide context via:
+                                        --system-prompt[-file],
                                         --append-system-prompt[-file], --add-dir
                                         (CLAUDE.md dirs), --mcp-config,
                                         --settings, --agents, --plugin-dir.
   --betas <betas...>                    Beta headers to include in API requests
                                         (API key users only)
-  --brief                               Enable SendUserMessage tool for
-                                        agent-to-user communication
-  --chrome                              Enable Claude in Chrome integration
+  --brief                               Turn on the SendUserMessage tool, which
+                                        Claude uses to message you
+  --chrome                              Turn on Claude in Chrome
   --cloud [description|session_id|url]  Create a cloud session with the given
                                         description, or attach to an existing
                                         one by session ID or claude.ai/code URL
@@ -203,16 +204,14 @@ Options:
       the system prompt into the first user message. Improves cross-user
       prompt-cache reuse. Only applies with the default system prompt (ignored
       with --system-prompt). (default: false)
-  --fallback-model <model>              Enable automatic fallback to specified
-                                        model(s) when the default model is
-                                        overloaded or not available. Accepts a
-                                        comma-separated list to try each in
-                                        order. Re-tries the primary at the start
-                                        of each user turn.
-  --file <specs...>                     File resources to download at startup.
-                                        Format: file_id:relative_path (e.g.,
-                                        --file file_abc:doc.txt
-                                        file_def:img.png)
+  --fallback-model <model>              Models to fall back to when the main
+                                        model is busy or unavailable
+                                        (comma-separated, in order). The main
+                                        model is tried again at the start of
+                                        each turn.
+  --file <specs...>                     Files to download at startup. Format:
+                                        file_id:relative_path (e.g., --file
+                                        file_abc:doc.txt file_def:img.png)
   --fork-session                        When resuming, create a new session ID
                                         instead of reusing the original (use
                                         with --resume or --continue)
@@ -220,9 +219,9 @@ Options:
                                         blocks as assistant/user messages with
                                         parent_tool_use_id set (only works with
                                         --print and --output-format=stream-json)
-  --from-pr [value]                     Resume a session linked to a PR by PR
-                                        number/URL, or open interactive picker
-                                        with optional search term
+  --from-pr [value]                     Resume a session linked to a PR by
+                                        number or URL, or pick from a list
+                                        (optionally with a search term)
   -h, --help                            Display help for command
   --ide                                 Automatically connect to IDE on startup
                                         if exactly one valid IDE is available
@@ -244,17 +243,17 @@ Options:
                                         calls (only works with --print)
   --mcp-config <configs...>             Load MCP servers from JSON files or
                                         strings (space-separated)
-  --model <model>                       Model for the current session. Provide
-                                        an alias for the latest model (e.g.
+  --model <model>                       Model for the current session. Use an
+                                        alias for the latest model (e.g.
                                         'fable', 'opus', or 'sonnet') or a
                                         model's full name.
   -n, --name <name>                     Set a display name for this session
                                         (shown in the prompt box, /resume
-                                        picker, and terminal title)
-  --no-chrome                           Disable Claude in Chrome integration
-  --no-session-persistence              Disable session persistence - sessions
-                                        will not be saved to disk and cannot be
-                                        resumed (only works with --print)
+                                        picker, and terminal title). Also names
+                                        a new cloud session.
+  --no-chrome                           Turn off Claude in Chrome
+  --no-session-persistence              Don't save sessions to disk; they can't
+                                        be resumed (only works with --print)
   --output-format <format>              Output format (only works with --print):
                                         "text" (default), "json" (single
                                         result), or "stream-json" (realtime
@@ -290,8 +289,8 @@ Options:
                                         that fail validation are silently
                                         ignored in this mode (no error dialog is
                                         shown).
-  --prompt-suggestions [value]          Enable prompt suggestions. In print/SDK
-                                        mode, emits a prompt_suggestion message
+  --prompt-suggestions [value]          Turn on prompt suggestions. In print/SDK
+                                        mode, sends a prompt_suggestion message
                                         after each turn with a predicted next
                                         user prompt (choices: "true", "false",
                                         "1", "0", "yes", "no", "on", "off",
@@ -312,16 +311,17 @@ Options:
                                         local settings files (managed settings
                                         and --settings still apply; add
                                         --strict-mcp-config to skip MCP servers
-                                        too). Also confines the file tools to
-                                        the working directories (--add-dir
+                                        too). Also starts no plugin language
+                                        servers, confines the file tools to the
+                                        working directories (--add-dir
                                         included), refuses bypassPermissions,
                                         and lets only a person or the configured
                                         permission handler approve writes to
                                         settings, git and tool-configuration
                                         files.
   -r, --resume [value]                  Resume a conversation by session ID or
-                                        name, or open interactive picker with
-                                        optional search term
+                                        name, or pick from a list (optionally
+                                        with a search term)
   --safe-mode                           Start with all customizations
                                         (CLAUDE.md, skills, installed plugins,
                                         hooks, MCP servers, custom commands and
@@ -329,7 +329,8 @@ Options:
                                         themes, keybindings, and more) disabled
                                         — useful for troubleshooting a broken
                                         configuration. Admin-managed (policy)
-                                        settings still apply. Auth, model
+                                        settings and the hooks of managed
+                                        plugins still apply. Auth, model
                                         selection, built-in tools and plugins,
                                         and permissions work normally. Sets
                                         CLAUDE_CODE_SAFE_MODE=1.
@@ -337,8 +338,8 @@ Options:
                                         conversation (must be a valid UUID)
   --setting-sources <sources>           Comma-separated list of setting sources
                                         to load (user, project, local).
-  --settings <file-or-json>             Path to a settings JSON file or a JSON
-                                        string to load additional settings from
+  --settings <file-or-json>             Settings file or JSON string to load
+                                        more settings from
   --strict-mcp-config                   Only use MCP servers from --mcp-config,
                                         ignoring all other MCP configurations
   --system-prompt <prompt>              System prompt to use for the session
@@ -364,16 +365,13 @@ Options:
                                         (requires --worktree). Uses iTerm2
                                         native panes when available; use
                                         --tmux=classic for traditional tmux.
-  --tools <tools...>                    Specify the list of available tools from
-                                        the built-in set. Use "" to disable all
-                                        tools, "default" to use the default set,
-                                        or specify tool names (e.g.
-                                        "Bash,Edit,Read").
-  --verbose                             Override verbose mode setting from
-                                        config
+  --tools <tools...>                    Built-in tools to make available: "" for
+                                        none, "default" for the default set, or
+                                        tool names (e.g. "Bash,Edit,Read")
+  --verbose                             Override the verbose setting
   -v, --version                         Output the version number
-  -w, --worktree [name]                 Create a new git worktree for this
-                                        session (optionally specify a name)
+  -w, --worktree [name]                 Create a git worktree for this session
+                                        (optionally named)
 
 Commands:
   agents [options]                      Manage background agents
@@ -387,15 +385,14 @@ Commands:
   doctor                                Check the health of your Claude Code
                                         installation. Reads settings files in
                                         the current directory without a trust
-                                        prompt. For a full checkup that can also
-                                        fix issues, run /doctor in a session.
+                                        prompt.
   gateway [options]                     Run the enterprise auth/telemetry
                                         gateway
   import [options] [source]             Import config from another AI coding
                                         agent into Claude Code
-  install [options] [target]            Install Claude Code native build. Use
-                                        [target] to specify version (stable,
-                                        latest, or specific version)
+  install [options] [target]            Install the Claude Code native build.
+                                        Use [target] to pick a version (stable,
+                                        latest, or a version number)
   logs <id|name>                        Print a background session's recent
                                         terminal output
   mcp                                   Configure and manage MCP servers
@@ -477,7 +474,7 @@ Options:
           Override a configuration value that would otherwise be loaded from `~/.codex/config.toml`.
           Use a dotted path (`foo.bar.baz`) to override nested values. The `value` portion is parsed
           as TOML. If it fails to parse as TOML, the raw string is used as a literal.
-          
+
           Examples: - `-c model="o3"` - `-c 'sandbox_permissions=["disk-full-read-access"]'` - `-c
           shell_environment_policy.inherit=all`
 
@@ -489,7 +486,7 @@ Options:
 
       --remote <ADDR>
           Connect the TUI to a remote app server endpoint.
-          
+
           Accepted forms: `ws://host:port`, `wss://host:port`, `unix://`, or `unix://PATH`.
 
       --remote-auth-token-env <ENV_VAR>
@@ -518,7 +515,7 @@ Options:
 
   -s, --sandbox <SANDBOX_MODE>
           Select the sandbox policy to use when executing model-generated shell commands
-          
+
           [possible values: read-only, workspace-write, danger-full-access]
 
       --approve-for-me
@@ -555,7 +552,7 @@ Options:
 
       --no-alt-screen
           Disable alternate screen mode
-          
+
           Runs the TUI in inline mode, preserving terminal scrollback history.
 
       --no-daemon
@@ -566,6 +563,25 @@ Options:
 
   -V, --version
           Print version
+```
+
+### `btmux chat`
+
+Run Claude Code, Codex, or Antigravity CLI headless as a chat, shown in the browser over this pane (or, with --split or --window, a new one). Its transcript shows in the pane too, where a number answers a request
+
+```text
+Usage: btmux chat [OPTIONS] [AGENT] [-- <PROMPT>...]
+
+Arguments:
+  [AGENT]      claude, codex, or agy; default `[chat] default-agent` [possible values: claude, codex, agy]
+  [PROMPT]...  The first message
+
+Options:
+      --model <MODEL>    The model, as the agent names it; default the agent's
+      --effort <EFFORT>  The reasoning effort, as the agent names it; default the agent's
+      --resume <RESUME>  Continue the agent's session with this ID
+      --split            Open the chat in a new pane beside this one
+      --window           Open the chat in a new window
 ```
 
 ### `btmux skill`
@@ -767,6 +783,13 @@ Options:
 
           [default: decide]
 
+      --interface <INTERFACE>
+          Run agents in terminals (tui) or as chats; by default `[tasks] interface`
+
+          Possible values:
+          - tui:  The agent's own TUI, in a terminal
+          - chat: Headless, shown as a chat over its pane
+
       --draft
           Save it without starting it, for the user to review and start (`btmux task start`) or amend (`btmux task edit`). A draft with `--profile` takes the profile's settings when it starts
 
@@ -844,6 +867,13 @@ Options:
           - decide: Decide and say so in the report; a reviewer whose findings the implementer fixes passes them on as findings
 
           [default: decide]
+
+      --interface <INTERFACE>
+          Run agents in terminals (tui) or as chats; by default `[tasks] interface`
+
+          Possible values:
+          - tui:  The agent's own TUI, in a terminal
+          - chat: Headless, shown as a chat over its pane
 
   -h, --help
           Print help (see a summary with '-h')
@@ -963,6 +993,13 @@ Options:
           - decide: Decide and say so in the report; a reviewer whose findings the implementer fixes passes them on as findings
 
           [default: decide]
+
+      --interface <INTERFACE>
+          Run agents in terminals (tui) or as chats; by default `[tasks] interface`
+
+          Possible values:
+          - tui:  The agent's own TUI, in a terminal
+          - chat: Headless, shown as a chat over its pane
 
   -h, --help
           Print help (see a summary with '-h')
@@ -1226,10 +1263,10 @@ Usage: btmux open-editor [OPTIONS] [FILE] [LINE]
 
 Arguments:
   [FILE]
-          
+
 
   [LINE]
-          
+
 
 Options:
       --kind <KIND>
@@ -1564,7 +1601,7 @@ List the target session's windows (-a: all) as JSON, or with -F
 Usage: btmux list-windows [OPTIONS]
 
 Options:
-  -a           
+  -a
   -t <TARGET>  A pane, window, or session ID, or SESSION[:WINDOW[.PANE]] by name or index; an empty part is the current one (:1, :.2). Default: this pane
   -F <FORMAT>
 ```
@@ -1577,8 +1614,8 @@ List the target window's panes (-s: session, -a: all) as JSON, or with -F
 Usage: btmux list-panes [OPTIONS]
 
 Options:
-  -a           
-  -s           
+  -a
+  -s
   -t <TARGET>  A pane, window, or session ID, or SESSION[:WINDOW[.PANE]] by name or index; an empty part is the current one (:1, :.2). Default: this pane
   -F <FORMAT>
 ```
@@ -1591,7 +1628,7 @@ Create a session and print its pane's ID
 Usage: btmux new-session [OPTIONS]
 
 Options:
-  -s <NAME>         
+  -s <NAME>
   -n <WINDOW_NAME>  Window name
   -c <CWD>          Working directory
   -F <FORMAT>       Print with this format instead of the pane ID
@@ -1609,7 +1646,7 @@ Arguments:
 
 Options:
   -t <TARGET>      A pane, window, or session ID, or SESSION[:WINDOW[.PANE]] by name or index; an empty part is the current one (:1, :.2). Default: this pane
-  -n <NAME>        
+  -n <NAME>
   -c <CWD>         Working directory; with COMMAND, the current one by default
   -d               Don't make it the active window
   -F <FORMAT>      Print with this format instead of the pane ID
@@ -1636,7 +1673,7 @@ Options:
   -d               Don't make the new pane active
   -c <CWD>         Working directory; default the target pane's, or with COMMAND the current one
   -F <FORMAT>      Print with this format instead of the pane ID
-      --help       
+      --help
   -e <NAME=VALUE>  Set an environment variable for COMMAND, as NAME=VALUE. Repeatable
       --keep-open  Keep the pane, with its output, after its program exits
       --wait       After printing, wait for the program to exit and exit with its status, as `wait-exit` does. Needs COMMAND: a shell starts only once a client shows its pane
@@ -1705,7 +1742,7 @@ Rename the target window
 Usage: btmux rename-window [OPTIONS] <NAME>
 
 Arguments:
-  <NAME>  
+  <NAME>
 
 Options:
   -t <TARGET>  A pane, window, or session ID, or SESSION[:WINDOW[.PANE]] by name or index; an empty part is the current one (:1, :.2). Default: this pane
@@ -1719,7 +1756,7 @@ Rename the target session
 Usage: btmux rename-session [OPTIONS] <NAME>
 
 Arguments:
-  <NAME>  
+  <NAME>
 
 Options:
   -t <TARGET>  A pane, window, or session ID, or SESSION[:WINDOW[.PANE]] by name or index; an empty part is the current one (:1, :.2). Default: this pane
@@ -1733,7 +1770,7 @@ Type into the target pane. Each argument is a key name (Enter, C-c, M-x, Up, F5,
 Usage: btmux send-keys [OPTIONS] [KEYS]...
 
 Arguments:
-  [KEYS]...  
+  [KEYS]...
 
 Options:
   -t <TARGET>  A pane, window, or session ID, or SESSION[:WINDOW[.PANE]] by name or index; an empty part is the current one (:1, :.2). Default: this pane
@@ -1772,7 +1809,7 @@ Create a git worktree for BRANCH beside the target pane's repo (the `worktree-pa
 Usage: btmux new-worktree [OPTIONS] <BRANCH>
 
 Arguments:
-  <BRANCH>  
+  <BRANCH>
 
 Options:
   -t <TARGET>  A pane, window, or session ID, or SESSION[:WINDOW[.PANE]] by name or index; an empty part is the current one (:1, :.2). Default: this pane

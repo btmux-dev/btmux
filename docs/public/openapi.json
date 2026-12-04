@@ -3208,6 +3208,188 @@
         }
       }
     },
+    "/api/chats": {
+      "post": {
+        "tags": [
+          "Agents"
+        ],
+        "summary": "Start a chat",
+        "description": "Opens a pane, splitting `pane_id` or as a window in `session_id` (or, with `window`, in `pane_id`'s session), and runs an agent there headless, shown as a chat. Follow it with `GET /api/panes/{pane_id}/chat`; send it messages with the prompt route.",
+        "operationId": "create-chat",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewChat"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The chat's pane",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedChat"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid fields, or neither pane_id nor session_id; or a malformed JSON body",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong access token",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+          },
+          "404": {
+            "description": "No such pane"
+          },
+          "409": {
+            "description": "The new pane runs another program",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "A body over the size limit",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "No `Content-Type: application/json`",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The pane couldn't start; or a body that doesn't match its schema",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/panes/{pane_id}/chat": {
+      "get": {
+        "tags": [
+          "Agents"
+        ],
+        "summary": "Read a chat",
+        "description": "The pane's chat: whether its agent runs (`live`), its state (running, pending permissions and questions, how the last turn ended), and its events after `since`, at most the newest 500, without streaming deltas.",
+        "operationId": "read-chat",
+        "parameters": [
+          {
+            "name": "pane_id",
+            "in": "path",
+            "description": "Pane ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "description": "Only events after this seq.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The chat",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatSnapshot"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A malformed ID or query parameter",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong access token",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+          },
+          "404": {
+            "description": "No such pane"
+          },
+          "409": {
+            "description": "The pane has no chat",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/tasks": {
       "get": {
         "tags": [
@@ -5229,6 +5411,494 @@
           "pr_closed"
         ]
       },
+      "ChatEvent": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "text",
+              "type"
+            ],
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "images": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Images sent with it; their data stays with the agent.",
+                "minimum": 0
+              },
+              "queued": {
+                "type": "boolean",
+                "description": "Sent while a turn ran: queued, or steering it (Codex)."
+              },
+              "automated": {
+                "type": "boolean",
+                "description": "Not typed: the prompt the chat was started with."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "user_message"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Assistant text as it streams; `AssistantMessage` with the same id ends it.",
+            "required": [
+              "id",
+              "text",
+              "type"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "assistant_delta"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "text",
+              "type"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "assistant_message"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "text",
+              "type"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "thinking_delta"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "text",
+              "type"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "thinking"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "kind",
+              "title",
+              "type"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "$ref": "#/components/schemas/ToolKind"
+              },
+              "title": {
+                "type": "string"
+              },
+              "input": {
+                "type": "object"
+              },
+              "locations": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Location"
+                }
+              },
+              "edits": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/FileEdit"
+                }
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "tool_call"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Changes to a tool call; `status` completed or failed ends it.",
+            "required": [
+              "id",
+              "status",
+              "type"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "status": {
+                "$ref": "#/components/schemas/ToolStatus"
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "output": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "edits": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/FileEdit"
+                }
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "tool_update"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "entries",
+              "type"
+            ],
+            "properties": {
+              "entries": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PlanEntry"
+                }
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "plan"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "request_id",
+              "title",
+              "options",
+              "type"
+            ],
+            "properties": {
+              "request_id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "detail": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "tool_call_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "options": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PermissionOption"
+                }
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "permission"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "request_id",
+              "questions",
+              "type"
+            ],
+            "properties": {
+              "request_id": {
+                "type": "string"
+              },
+              "questions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Question"
+                }
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "question"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A permission or question was answered, here or elsewhere, or withdrawn.",
+            "required": [
+              "request_id",
+              "type"
+            ],
+            "properties": {
+              "request_id": {
+                "type": "string"
+              },
+              "outcome": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "request_done"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "turn_started"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "reason",
+              "type"
+            ],
+            "properties": {
+              "reason": {
+                "$ref": "#/components/schemas/TurnEnd"
+              },
+              "usage": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/TurnUsage"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "message": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "turn_ended"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "info",
+              "type"
+            ],
+            "properties": {
+              "info": {
+                "$ref": "#/components/schemas/SessionInfo"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "session_info"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "message",
+              "type"
+            ],
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "error"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "One thing that happened in a chat."
+      },
+      "ChatSnapshot": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PaneChat"
+          },
+          {
+            "type": "object",
+            "required": [
+              "live",
+              "last_seq",
+              "state",
+              "events",
+              "partial"
+            ],
+            "properties": {
+              "live": {
+                "type": "boolean",
+                "description": "A host runs the agent; otherwise the chat is read-only until resumed."
+              },
+              "last_seq": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "state": {
+                "$ref": "#/components/schemas/ChatState"
+              },
+              "events": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SeqEvent"
+                },
+                "description": "Events after `since`, when the request named the chat and its events\nstill reach back that far; otherwise all."
+              },
+              "partial": {
+                "type": "boolean",
+                "description": "`events` continue from `since`."
+              }
+            }
+          }
+        ],
+        "description": "A chat as a browser first sees it."
+      },
+      "ChatState": {
+        "type": "object",
+        "description": "What the events say now.",
+        "required": [
+          "running",
+          "info",
+          "pending",
+          "prompts"
+        ],
+        "properties": {
+          "running": {
+            "type": "boolean"
+          },
+          "info": {
+            "$ref": "#/components/schemas/SessionInfo"
+          },
+          "pending": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SeqEvent"
+            },
+            "description": "Unanswered permissions and questions, oldest first."
+          },
+          "last_turn": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LastTurn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prompts": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Prompts sent, including queued ones.",
+            "minimum": 0
+          }
+        }
+      },
       "ChecksRound": {
         "type": "object",
         "description": "The pull request's checks after a run of steps, while the task is ready.",
@@ -5530,6 +6200,23 @@
           },
           "branch": {
             "type": "string"
+          }
+        }
+      },
+      "CreatedChat": {
+        "type": "object",
+        "required": [
+          "pane_id",
+          "chat_id"
+        ],
+        "properties": {
+          "pane_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "chat_id": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },
@@ -6403,6 +7090,38 @@
           "process"
         ]
       },
+      "FileEdit": {
+        "type": "object",
+        "description": "One file's change: its text before and after, or a unified diff.",
+        "required": [
+          "path"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "old_text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "None for a new file."
+          },
+          "new_text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "diff": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the agent reports a patch instead of texts."
+          }
+        }
+      },
       "Fixer": {
         "type": "string",
         "description": "Who fixes what a review stage finds.",
@@ -6544,6 +7263,38 @@
         ],
         "description": "`GET /api/info`: the fixed `ServerInfo` and what changes while it runs."
       },
+      "Interface": {
+        "type": "string",
+        "description": "How a task's agents run.",
+        "enum": [
+          "tui",
+          "chat"
+        ]
+      },
+      "LastTurn": {
+        "type": "object",
+        "description": "How the last turn ended.",
+        "required": [
+          "reason",
+          "seq"
+        ],
+        "properties": {
+          "reason": {
+            "$ref": "#/components/schemas/TurnEnd"
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "Layout": {
         "oneOf": [
           {
@@ -6672,12 +7423,47 @@
           }
         }
       },
+      "Location": {
+        "type": "object",
+        "description": "A file a tool call touches, with the line it is about.",
+        "required": [
+          "path"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "line": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
       "MergeMode": {
         "type": "string",
         "enum": [
           "manual",
           "auto"
         ]
+      },
+      "ModeInfo": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
       },
       "ModelTelemetry": {
         "type": "object",
@@ -6739,6 +7525,82 @@
         "properties": {
           "direction": {
             "type": "string"
+          }
+        }
+      },
+      "NewChat": {
+        "type": "object",
+        "properties": {
+          "agent": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentCli",
+                "description": "claude, codex, or agy; default `[chat] default-agent`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "effort": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resume": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The agent's session to continue."
+          },
+          "prompt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The first message."
+          },
+          "pane_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Split this pane, or with `window`, open a window in its session."
+          },
+          "session_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Open a window in this session."
+          },
+          "window": {
+            "type": "boolean",
+            "description": "A new window rather than a split."
+          },
+          "direction": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The split's side: right (default) or down."
+          },
+          "cwd": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The working directory; default the pane's."
           }
         }
       },
@@ -6859,6 +7721,17 @@
                 "$ref": "#/components/schemas/Questions",
                 "description": "Unlike the planner and implementer, reviewers decide unless told to ask."
               },
+              "interface": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Interface",
+                    "description": "Terminals or chats; `[tasks] interface` when absent."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "draft": {
                 "type": "boolean",
                 "description": "Save it without starting it, to amend and start later. Allowed from tasks' panes, as a draft runs nothing.",
@@ -6977,6 +7850,16 @@
           }
         }
       },
+      "OptionKind": {
+        "type": "string",
+        "description": "What a choice on a permission card does, as ACP names it.",
+        "enum": [
+          "allow_once",
+          "allow_always",
+          "reject_once",
+          "reject_always"
+        ]
+      },
       "PaneAgentStatusRequest": {
         "type": "object",
         "required": [
@@ -7027,6 +7910,30 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "PaneChat": {
+        "type": "object",
+        "description": "The chat a pane shows, saved with the pane.",
+        "required": [
+          "id",
+          "agent"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "agent": {
+            "$ref": "#/components/schemas/AgentCli"
+          },
+          "session_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The agent's own session, which `--resume` continues."
           }
         }
       },
@@ -7532,6 +8439,36 @@
           },
           "editor": {
             "$ref": "#/components/schemas/PaneEditor"
+          },
+          "chat": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PaneChat",
+                "description": "The chat shown over the pane."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "PermissionOption": {
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/OptionKind"
           }
         }
       },
@@ -7546,6 +8483,21 @@
           "done",
           "canceled"
         ]
+      },
+      "PlanEntry": {
+        "type": "object",
+        "required": [
+          "content",
+          "status"
+        ],
+        "properties": {
+          "content": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PlanStatus"
+          }
+        }
       },
       "PlanReview": {
         "type": "object",
@@ -7582,6 +8534,14 @@
             ]
           }
         }
+      },
+      "PlanStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "in_progress",
+          "completed"
+        ]
       },
       "PopupCommand": {
         "oneOf": [
@@ -7807,6 +8767,54 @@
         ],
         "description": "With `wait`, the turn's outcome; without, `{\"submitted\": true}`."
       },
+      "Question": {
+        "type": "object",
+        "required": [
+          "id",
+          "question"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "What the answer is keyed by."
+          },
+          "header": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "question": {
+            "type": "string"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QuestionOption"
+            }
+          },
+          "multi_select": {
+            "type": "boolean"
+          }
+        }
+      },
+      "QuestionOption": {
+        "type": "object",
+        "required": [
+          "label"
+        ],
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "Questions": {
         "type": "string",
         "description": "What agents do with questions.",
@@ -8012,6 +9020,34 @@
           }
         }
       },
+      "SeqEvent": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ChatEvent"
+          },
+          {
+            "type": "object",
+            "required": [
+              "seq",
+              "at"
+            ],
+            "properties": {
+              "seq": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "at": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Unix milliseconds.",
+                "minimum": 0
+              }
+            }
+          }
+        ],
+        "description": "An event with its place in the chat."
+      },
       "ServerInfo": {
         "type": "object",
         "required": [
@@ -8077,6 +9113,42 @@
             "format": "int32",
             "description": "Kept by an in-place upgrade.",
             "minimum": 0
+          }
+        }
+      },
+      "SessionInfo": {
+        "type": "object",
+        "description": "What the agent says about its session, whole each time.",
+        "properties": {
+          "session_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "modes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModeInfo"
+            }
+          },
+          "commands": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SlashCommand"
+            }
           }
         }
       },
@@ -8146,6 +9218,23 @@
           },
           "runtime": {
             "$ref": "#/components/schemas/Runtime"
+          }
+        }
+      },
+      "SlashCommand": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -8349,6 +9438,17 @@
               "type": "string"
             },
             "description": "The models observed in the agent's request telemetry for this step,\nthe most used first."
+          },
+          "chat": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PaneChat",
+                "description": "The chat the step's agent ran in, with `interface: chat`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "model_window": {
             "oneOf": [
@@ -8644,6 +9744,9 @@
           },
           "reviewer_questions": {
             "$ref": "#/components/schemas/Questions"
+          },
+          "interface": {
+            "$ref": "#/components/schemas/Interface"
           },
           "created_at": {
             "type": "integer",
@@ -9193,6 +10296,17 @@
           },
           "reviewer_questions": {
             "$ref": "#/components/schemas/Questions"
+          },
+          "interface": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Interface",
+                "description": "Terminals or chats; `[tasks] interface` when absent."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -9273,6 +10387,17 @@
           "reviewer_questions": {
             "$ref": "#/components/schemas/Questions",
             "description": "Unlike the planner and implementer, reviewers decide unless told to ask."
+          },
+          "interface": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Interface",
+                "description": "Terminals or chats; `[tasks] interface` when absent."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -9412,6 +10537,72 @@
           },
           "timed_out": {
             "type": "boolean"
+          }
+        }
+      },
+      "ToolKind": {
+        "type": "string",
+        "description": "What a tool call does, as ACP names it.",
+        "enum": [
+          "read",
+          "edit",
+          "execute",
+          "search",
+          "fetch",
+          "other"
+        ]
+      },
+      "ToolStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "running",
+          "completed",
+          "failed"
+        ]
+      },
+      "TurnEnd": {
+        "type": "string",
+        "enum": [
+          "done",
+          "interrupted",
+          "error",
+          "limit"
+        ]
+      },
+      "TurnUsage": {
+        "type": "object",
+        "properties": {
+          "input_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "output_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "cached_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "cost_usd": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
           }
         }
       },

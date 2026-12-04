@@ -9,6 +9,7 @@ mod auth;
 mod automation;
 mod browser;
 mod capture;
+mod chat;
 mod config;
 mod connect;
 // The desktop launcher also compiles this shared module.
@@ -175,6 +176,12 @@ async fn main() {
         }
         Some(config::SubCommand::Codex { args }) => {
             std::process::exit(agent_launch::run(agent_launch::Agent::Codex, args))
+        }
+        Some(config::SubCommand::Chat(chat)) => {
+            std::process::exit(chat::cli::run(args.profile.as_deref(), chat.clone()).await)
+        }
+        Some(config::SubCommand::AgentHost(host)) => {
+            std::process::exit(chat::host::run(args.profile.as_deref(), host.clone()).await)
         }
         Some(config::SubCommand::Pick(args)) => std::process::exit(widget::pick(args).await),
         Some(config::SubCommand::Popup(popup_args)) => {
@@ -529,6 +536,24 @@ async fn main() {
     forge::status::spawn(state.clone());
     if let Some(dir) = state_file.as_ref().and_then(|p| p.parent()) {
         state.read().await.tasks.load(dir.join("tasks.json"));
+        {
+            let mgr = state.read().await;
+            let panes = mgr
+                .sessions
+                .iter()
+                .flat_map(|session| &session.windows)
+                .flat_map(|window| &window.panes)
+                .filter_map(|pane| pane.chat.as_ref().map(|chat| chat.id));
+            let steps = mgr
+                .tasks
+                .list()
+                .into_iter()
+                .flat_map(|task| task.steps)
+                .filter_map(|step| step.chat.map(|chat| chat.id));
+            mgr.chats
+                .set_dir(dir.join("chats"), panes.chain(steps).collect());
+        }
+        chat::store::spawn_saver(state.clone());
     }
     tasks::spawn(state.clone());
     multipass::spawn_heartbeat(state.clone());
@@ -703,7 +728,8 @@ async fn main() {
     capture::shutdown();
     if let Some(path) = state_file {
         let (snapshots, commands) = {
-            let mgr = state.read().await;
+            let mgr = state.write().await;
+            mgr.chats.save_all();
             (mgr.all_snapshots(), mgr.command_panes())
         };
         if let Err(error) = persistence::save(&path, &snapshots, &commands) {

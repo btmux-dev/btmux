@@ -16,6 +16,9 @@ For [tasks](../agents/tasks.md#automation): `create_task`, `list_tasks`,
 [profiles](../agents/tasks.md#profiles): `list_task_profiles`,
 `save_task_profile`, and `delete_task_profile`.
 
+For [chats](../agents/chat.md): `create_chat` starts one in a new pane, and
+`read_chat` returns its conversation; `send_prompt` sends it a message.
+
 For the [native editor](../features/native-editor.md): `open_in_editor` opens
 a file over a pane, optionally at a line, and starts its language servers;
 `editor_buffers` lists the open files and their unsaved changes; and

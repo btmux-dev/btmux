@@ -299,6 +299,9 @@ pub(crate) async fn delete_profile(
 pub struct AgentLaunch {
     pub cli: AgentCli,
     pub args: Vec<String>,
+    /// A chat to host instead, with `interface: chat`.
+    #[serde(default)]
+    pub chat: Option<crate::chat::store::Launch>,
 }
 
 /// The configured arguments, the model and effort, then the prompt.
@@ -382,9 +385,31 @@ async fn agent(State(state): State<AppState>, Path(pane_id): Path<Uuid>) -> Resp
         _ => None,
     };
     let prompt = prompts::start(&task, step);
+    if task.interface == super::Interface::Chat {
+        // An interrupted step resumes its chat; a restarted one has none.
+        let resumed = step
+            .chat
+            .as_ref()
+            .filter(|chat| step.restarted && chat.agent == step.agent.cli)
+            .and_then(|chat| Some((chat.id, chat.session_id.clone()?)));
+        return Json(AgentLaunch {
+            cli: step.agent.cli,
+            args: Vec::new(),
+            chat: Some(crate::chat::store::Launch {
+                agent: step.agent.cli,
+                model: step.agent.model.clone(),
+                effort: step.agent.effort.clone(),
+                resume: resumed.as_ref().map(|(_, session)| session.clone()),
+                chat: Some(resumed.map_or_else(Uuid::new_v4, |(id, _)| id)),
+                prompt: Some(prompt),
+            }),
+        })
+        .into_response();
+    }
     Json(AgentLaunch {
         cli: step.agent.cli,
         args: launch_args(&config, &step.agent, prompt, agy_settings),
+        chat: None,
     })
     .into_response()
 }

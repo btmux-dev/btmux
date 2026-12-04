@@ -45,6 +45,8 @@ interface Props {
   agentStatus?: AgentStatus;
   /** `forgeKey` of the pane's repo and branch, if on one. */
   forgeKey?: string;
+  /** The pane's chat is hidden in this tab: shows it again. */
+  onShowChat?: () => void;
   /** 0-based pane index within its window (layout order), shown as the badge. */
   paneIndex?: number;
   /**
@@ -121,6 +123,7 @@ export function TerminalPane({
   cwd,
   agentStatus,
   forgeKey,
+  onShowChat,
   paneIndex,
   visible,
   isZoomed = false,
@@ -399,6 +402,7 @@ export function TerminalPane({
           latexCount={latexMatches.length}
           latexOpen={latexOpen}
           onToggleLatex={toggleLatex}
+          onShowChat={onShowChat}
         />
       )}
       {!showTitle && (
@@ -409,6 +413,7 @@ export function TerminalPane({
           isActive={isActive}
           latexCount={latexOpen ? 0 : latexMatches.length}
           onToggleLatex={toggleLatex}
+          onShowChat={onShowChat}
         />
       )}
       {/* Focus ring — only rendered on the active/zoomed pane so mounting it

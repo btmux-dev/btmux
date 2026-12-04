@@ -82,6 +82,8 @@ pub struct Pane {
     pub unread: Option<PaneAlert>,
     pub prompt: Arc<PromptLock>,
     pub editor: PaneEditor,
+    /// The chat its `btmux agent-host` runs, kept after the host exits.
+    pub chat: Option<crate::chat::store::PaneChat>,
 }
 
 /// The native editor over a pane, the same in every tab.
@@ -248,6 +250,7 @@ impl Pane {
             unread: None,
             prompt: Arc::default(),
             editor: PaneEditor::default(),
+            chat: None,
         }
     }
 
@@ -364,6 +367,9 @@ pub struct PaneSnapshot {
     pub git: Option<crate::pane_git::PaneGit>,
     #[serde(default)]
     pub editor: PaneEditor,
+    /// The chat shown over the pane.
+    #[serde(default)]
+    pub chat: Option<crate::chat::store::PaneChat>,
 }
 
 /// A pane running an agent, as listed to automation.

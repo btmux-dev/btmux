@@ -375,6 +375,13 @@ pub enum SubCommand {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
         args: Vec<std::ffi::OsString>,
     },
+    /// Run Claude Code, Codex, or Antigravity CLI headless as a chat, shown in
+    /// the browser over this pane (or, with --split or --window, a new one).
+    /// Its transcript shows in the pane too, where a number answers a request.
+    Chat(crate::chat::cli::ChatArgs),
+    /// Run an agent headless in this pane as a chat (`btmux chat` runs this).
+    #[command(hide = true)]
+    AgentHost(crate::chat::host::Args),
     /// Open FILE (or just the editor), jumping to LINE. In a btmux pane, this
     /// opens the `editor` setting's editor over the pane; with `editor =
     /// "pane"`, or outside btmux, `$EDITOR` (falling back to `vi`).
@@ -909,6 +916,10 @@ pub struct TasksConfig {
     /// How many times the implementer may fix the pull request's failed
     /// checks before the task waits for the user; 0 turns it off.
     pub fix_checks: u32,
+    /// Where new tasks run their agents: terminals, or chats.
+    pub interface: crate::tasks::Interface,
+    /// When a task's chats ask before acting. They take `[chat]`'s arguments.
+    pub chat_permissions: crate::chat::drivers::Permissions,
 }
 
 impl Default for TasksConfig {
@@ -921,8 +932,53 @@ impl Default for TasksConfig {
             agy_args: vec!["--mode".into(), "auto".into()],
             trust_worktrees: true,
             fix_checks: 3,
+            interface: crate::tasks::Interface::Tui,
+            chat_permissions: crate::chat::drivers::Permissions::AcceptEdits,
         }
     }
+}
+
+/// `[chat]`: agents run headless and shown as a chat over their pane.
+#[derive(Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
+pub struct ChatConfig {
+    /// The agent `btmux chat` and `new-chat` start.
+    pub default_agent: crate::tasks::AgentCli,
+    /// When the agent asks before acting.
+    pub permissions: crate::chat::drivers::Permissions,
+    /// Arguments a chat's Claude Code gets.
+    pub claude_args: Vec<String>,
+    /// `-c KEY=VALUE` and `--enable FEATURE` pairs for a chat's Codex.
+    #[serde(deserialize_with = "codex_chat_args")]
+    pub codex_args: Vec<String>,
+    /// Arguments a chat's `agy acp` gets.
+    pub agy_args: Vec<String>,
+}
+
+impl ChatConfig {
+    pub fn args(&self, agent: crate::tasks::AgentCli) -> &[String] {
+        match agent {
+            crate::tasks::AgentCli::Claude => &self.claude_args,
+            crate::tasks::AgentCli::Codex => &self.codex_args,
+            crate::tasks::AgentCli::Agy => &self.agy_args,
+        }
+    }
+}
+
+/// `codex app-server` takes only config overrides and features.
+fn codex_chat_args<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Vec<String>, D::Error> {
+    let args = Vec::<String>::deserialize(de)?;
+    for pair in args.chunks(2) {
+        match pair {
+            [flag, value]
+                if matches!(flag.as_str(), "-c" | "--config" | "--enable" | "--disable")
+                    && !value.starts_with('-') => {}
+            _ => return Err(serde::de::Error::custom(
+                "codex-args takes only \"-c\", \"KEY=VALUE\" and \"--enable\", \"FEATURE\" pairs",
+            )),
+        }
+    }
+    Ok(args)
 }
 
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -1159,6 +1215,8 @@ pub struct FileConfig {
     pub gitea: ForgeConfig,
     /// Tasks in agent view.
     pub tasks: TasksConfig,
+    /// Agents as chats.
+    pub chat: ChatConfig,
     /// The native editor.
     #[serde(rename = "native-editor")]
     pub native_editor: NativeEditorConfig,
@@ -1252,6 +1310,7 @@ impl Default for FileConfig {
             gitlab: ForgeConfig::default(),
             gitea: ForgeConfig::default(),
             tasks: TasksConfig::default(),
+            chat: ChatConfig::default(),
             native_editor: NativeEditorConfig::default(),
             key_overlay: KeyOverlayConfig::default(),
             language_servers: BTreeMap::new(),
@@ -1767,6 +1826,12 @@ pub struct ClientConfig {
     pub format_on_save: bool,
     /// `[native-editor] vim`.
     pub vim_mode: bool,
+    /// `[chat] default-agent`.
+    pub chat_default_agent: crate::tasks::AgentCli,
+    /// `[chat] permissions`.
+    pub chat_permissions: crate::chat::drivers::Permissions,
+    /// `[tasks] interface`, which new tasks start with.
+    pub task_interface: crate::tasks::Interface,
     /// `[native-editor] virtual-text`.
     pub virtual_text: bool,
     /// `[native-editor] soft-wrap`.
@@ -1827,7 +1892,8 @@ pub struct ClientConfig {
 /// frontend handler. Note `0-9` window-select is special-cased in the frontend
 /// and intentionally absent here, as are `kill-session`, `last-window`,
 /// `editor-native`, `editor-neovim`, `editor-vscode`, `shut-down-neovim`,
-/// `shut-down-vscode`, and the native editor's `editor-*` commands (quick
+/// `shut-down-vscode`, `new-chat-claude`, `new-chat-codex`, `new-chat-agy`,
+/// `toggle-chat`, and the native editor's `editor-*` commands (quick
 /// open, language server, and Git commands; unbound by default).
 const DEFAULT_BINDS: &[(&str, &str)] = &[
     ("%", "split-vertical"),
@@ -1880,6 +1946,7 @@ const DEFAULT_BINDS: &[(&str, &str)] = &[
     ("t", "process-view"),
     ("e", "editor"),
     ("b", "browser"),
+    ("A", "new-chat"),
 ];
 
 /// Resolve the config file path: `$XDG_CONFIG_HOME/btmux/config.toml`, falling
@@ -2417,6 +2484,17 @@ pub fn generate_config_toml() -> String {
 # agy-args = ["--mode", "auto"]
 # trust-worktrees = true   # agy: trust a worktree of a repository it trusts, for the session
 # fix-checks = 3   # times the implementer may fix failed checks before asking you; 0 is off
+# interface = "tui"   # "tui" runs agents in terminals, "chat" as chats over their panes
+# chat-permissions = "accept-edits"   # a task's chats: "ask", "accept-edits", or "bypass"
+
+# Chats: Claude Code, Codex, or Antigravity CLI run headless in a pane and shown
+# as a chat over it (`btmux chat`, the new-chat key binding).
+# [chat]
+# default-agent = "claude"   # "claude", "codex", or "agy"
+# permissions = "ask"   # "ask", "accept-edits" (edits without asking), or "bypass" (never asks)
+# claude-args = []
+# codex-args = []   # only "-c", "KEY=VALUE" and "--enable", "FEATURE" pairs
+# agy-args = []
 
 # Language servers for the native editor. Built in: rust-analyzer,
 # typescript-language-server, ty and ruff, gopls, clangd, roslyn (C#,
@@ -2769,6 +2847,9 @@ pub fn resolve_binds(file: &FileConfig, system: ColorMode) -> ClientConfig {
         editor: file.editor.unwrap_or(Editor::Native),
         format_on_save: file.native_editor.format_on_save,
         vim_mode: file.native_editor.vim,
+        chat_default_agent: file.chat.default_agent,
+        task_interface: file.tasks.interface,
+        chat_permissions: file.chat.permissions,
         virtual_text: file.native_editor.virtual_text,
         soft_wrap: file.native_editor.soft_wrap,
         vim_binds: file.native_editor.vim_binds.clone(),
@@ -2836,6 +2917,10 @@ pub struct ConfigUpdate {
     pub editor: Option<Editor>,
     /// `[native-editor] vim`.
     pub vim_mode: Option<bool>,
+    /// `[chat] default-agent`.
+    pub chat_default_agent: Option<crate::tasks::AgentCli>,
+    /// `[chat] permissions`.
+    pub chat_permissions: Option<crate::chat::drivers::Permissions>,
     /// `[native-editor] virtual-text`.
     pub virtual_text: Option<bool>,
     /// `[native-editor] soft-wrap`.
@@ -2919,6 +3004,12 @@ impl ConfigUpdate {
         }
         if other.vim_mode.is_some() {
             self.vim_mode = other.vim_mode;
+        }
+        if other.chat_default_agent.is_some() {
+            self.chat_default_agent = other.chat_default_agent;
+        }
+        if other.chat_permissions.is_some() {
+            self.chat_permissions = other.chat_permissions;
         }
         if other.virtual_text.is_some() {
             self.virtual_text = other.virtual_text;
@@ -3088,6 +3179,12 @@ pub fn resolve_with_overrides(
     }
     if let Some(vim) = overrides.vim_mode {
         file.native_editor.vim = vim;
+    }
+    if let Some(agent) = overrides.chat_default_agent {
+        file.chat.default_agent = agent;
+    }
+    if let Some(permissions) = overrides.chat_permissions {
+        file.chat.permissions = permissions;
     }
     if let Some(on) = overrides.virtual_text {
         file.native_editor.virtual_text = on;
@@ -3579,6 +3676,35 @@ palette:
             .join("\n");
         let file: FileConfig = toml::from_str(&table).unwrap();
         assert!(file.browser.search_url.is_some());
+    }
+
+    #[test]
+    fn chat_settings_parse_and_codex_args_are_checked() {
+        let example = generate_config_toml();
+        let table = example
+            .lines()
+            .skip_while(|line| *line != "# [chat]")
+            .take_while(|line| line.starts_with('#'))
+            .map(|line| line.trim_start_matches('#').trim_start())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let file: FileConfig = toml::from_str(&table).unwrap();
+        assert_eq!(file.chat, ChatConfig::default());
+        let file: FileConfig = toml::from_str(
+            "[chat]\ndefault-agent = \"codex\"\npermissions = \"accept-edits\"\ncodex-args = [\"-c\", \"model=x\"]\n",
+        )
+        .unwrap();
+        assert_eq!(file.chat.default_agent, crate::tasks::AgentCli::Codex);
+        assert_eq!(
+            file.chat.permissions,
+            crate::chat::drivers::Permissions::AcceptEdits
+        );
+        for bad in [r#"["--yolo"]"#, r#"["-c"]"#, r#"["-c", "--yolo"]"#] {
+            assert!(
+                toml::from_str::<FileConfig>(&format!("[chat]\ncodex-args = {bad}\n")).is_err(),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

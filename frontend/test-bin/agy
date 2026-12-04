@@ -1,13 +1,21 @@
 #!/usr/bin/env bash
 # A fake `agy` for browser tests, so none runs the real one. While
 # $BTMUX_FAKE_AGY/hold exists, --version waits. `-p /usage` prints
-# $BTMUX_FAKE_AGY/usage.json, else exits 2 (no account quota).
+# $BTMUX_FAKE_AGY/usage.json, else exits 2 (no account quota). `acp` is
+# lib/fake-chat.ts.
 set -euo pipefail
 state="${BTMUX_FAKE_AGY:-}"
 if [ "${1:-}" = --version ]; then
   while [ -n "$state" ] && [ -e "$state/hold" ]; do sleep 0.05; done
-  echo "1.5.14"
+  echo "1.5.24"
   exit 0
+fi
+if [ "${1:-}" = acp ]; then
+  exec bun "$(dirname "$0")/lib/fake-chat.ts" agy "${@:2}"
+fi
+if [ "${1:-}" = --conversation ]; then
+  echo "Resumed agy session ${2:-}"
+  exec cat >/dev/null
 fi
 if [ "$*" = "-p /usage --output-format json" ] && [ -n "$state" ] && [ -f "$state/usage.json" ]; then
   cat "$state/usage.json"

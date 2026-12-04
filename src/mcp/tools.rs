@@ -242,6 +242,13 @@ struct SendPromptParams {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct ReadChatParams {
+    pane_id: String,
+    /// Only events after this seq (a previous read's last_seq).
+    since: Option<u64>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct RunCommandParams {
     pane_id: String,
     command: String,
@@ -672,6 +679,33 @@ impl BtmuxMcpServer {
         {
             Ok(Some(outcome)) => ok_json(outcome),
             Ok(None) => ok_json(serde_json::json!({"submitted": true})),
+            Err(error) => automation_error(error),
+        }
+    }
+
+    #[tool(
+        description = "Start a chat: Claude Code, Codex, or Antigravity CLI (agent claude, codex, or agy) run headless in a new pane, splitting pane_id or as a window in session_id (or, with window, in pane_id's session), shown in the browser as a chat. Returns its pane_id and chat_id. Send it messages with send_prompt, which waits for the reply as for any agent, and read it with read_chat."
+    )]
+    async fn create_chat(
+        &self,
+        Parameters(chat): Parameters<crate::chat::api::NewChat>,
+    ) -> Result<CallToolResult, ErrorData> {
+        match crate::chat::api::create(&self.state, chat).await {
+            Ok(created) => ok_json(created),
+            Err(error) => automation_error(error),
+        }
+    }
+
+    #[tool(
+        description = "Read a pane's chat (a pane running an agent as a chat): whether its agent runs (live), its state (running, pending permission requests and questions, how the last turn ended), and its events after `since` (messages, thinking, tool calls with their output, plans, requests, turn ends), at most the newest 500. Pass the returned last_seq as `since` to read only what came after."
+    )]
+    async fn read_chat(
+        &self,
+        Parameters(ReadChatParams { pane_id, since }): Parameters<ReadChatParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let pane_id = parse_uuid(&pane_id, "pane_id")?;
+        match crate::chat::api::read(&self.state, pane_id, since).await {
+            Ok(chat) => ok_json(chat),
             Err(error) => automation_error(error),
         }
     }

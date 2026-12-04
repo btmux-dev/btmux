@@ -1,0 +1,334 @@
+/** Chats (`btmux agent-host` and the chat surface) against the fake agents on an isolated stack. */
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { chromium, devices, webkit, type Page } from 'playwright';
+import { waitForAsync } from './browser-test-utils';
+
+const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
+const token = process.env.BTMUX_AUTH_TOKEN;
+assert(token, 'BTMUX_AUTH_TOKEN is required');
+const agents = process.env.BTMUX_TEST_AGENTS;
+assert(agents, 'BTMUX_TEST_AGENTS is required');
+
+const chatLog = (agent: string): Record<string, unknown>[] => {
+  try {
+    return readFileSync(join(agents, `chat-${agent}.log`), 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+  } catch {
+    return [];
+  }
+};
+
+async function signIn(page: Page) {
+  await page.goto(url);
+  await page.getByLabel('Access token').fill(token!);
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await waitForAsync(page, async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    return useStore.getState().terminals.size > 0;
+  });
+}
+
+const firstPane = (page: Page) =>
+  page.evaluate(async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    return [...useStore.getState().terminals.keys()][0] as string;
+  });
+
+const surface = (page: Page, pane: string) => page.locator(`[data-chat-pane="${pane}"]`);
+const composer = (page: Page, pane: string) =>
+  surface(page, pane).getByRole('combobox', { name: 'Message', exact: true });
+
+async function say(page: Page, pane: string, text: string) {
+  const input = composer(page, pane);
+  await input.click();
+  await page.keyboard.type(text);
+  await page.keyboard.press('Enter');
+}
+
+async function shows(page: Page, pane: string, text: string, timeout = 20_000) {
+  await surface(page, pane).getByText(text, { exact: false }).first().waitFor({ timeout });
+}
+
+async function agentState(page: Page, pane: string): Promise<string | null> {
+  const agents = (await (await page.request.get(`${url}/api/agents`)).json()) as {
+    pane_id: string;
+    status: { state: string };
+  }[];
+  return agents.find((a) => a.pane_id === pane)?.status.state ?? null;
+}
+
+/** `state`; `done` takes `idle` too, as the shown pane's turn end is seen at once. */
+async function waitState(page: Page, pane: string, state: string) {
+  const deadline = Date.now() + 20_000;
+  let last: string | null = null;
+  while (Date.now() < deadline) {
+    last = await agentState(page, pane);
+    if (last === state || (state === 'done' && last === 'idle')) return;
+    await page.waitForTimeout(100);
+  }
+  const screen = await (await page.request.get(`${url}/api/panes/${pane}/capture`)).text();
+  assert.fail(`agent state stayed ${last}, not ${state}:\n${screen}`);
+}
+
+async function until(what: string, check: () => boolean | Promise<boolean>, timeout = 20_000) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    if (await check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.fail(`timed out waiting for ${what}`);
+}
+
+async function createChat(page: Page, body: Record<string, unknown>): Promise<string> {
+  const response = await page.request.post(`${url}/api/chats`, { data: body });
+  assert(response.ok(), await response.text());
+  const { pane_id } = (await response.json()) as { pane_id: string };
+  await surface(page, pane_id).waitFor({ timeout: 20_000 });
+  return pane_id;
+}
+
+const browser = await chromium.launch({ headless: true, channel: process.env.BTMUX_TEST_BROWSER });
+try {
+  const context = await browser.newContext({ viewport: { width: 1300, height: 900 } });
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await signIn(page);
+  const first = await firstPane(page);
+
+  // Claude Code: a chat beside the first pane, with a first message.
+  const claude = await createChat(page, { pane_id: first, agent: 'claude', prompt: 'hello there' });
+  await shows(page, claude, 'You said: hello there');
+  await waitState(page, claude, 'done');
+  const args = chatLog('claude')[0].args as string[];
+  assert(args.includes('--input-format') && args.includes('--session-id'), args.join(' '));
+  assert(args.includes('default'), 'permissions ask by default');
+
+  // REST and MCP read it without deltas.
+  const read = (await (await page.request.get(`${url}/api/panes/${claude}/chat`)).json()) as {
+    live: boolean;
+    events: { type: string; text?: string }[];
+  };
+  assert(read.live);
+  assert(read.events.some((e) => e.type === 'assistant_message' && e.text === 'You said: hello there'));
+  assert(!read.events.some((e) => e.type === 'assistant_delta'));
+
+  // A permission: the pane shows blocked until it's answered.
+  await say(page, claude, 'ask permission');
+  const card = surface(page, claude).locator('[data-chat-row="permission"]');
+  await card.waitFor();
+  await waitState(page, claude, 'blocked');
+  // Another tab sees it too; the first answer wins.
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await surface(other, claude).locator('[data-chat-row="permission"]').waitFor();
+  // Upgrade with a live permission request. The host and its protocol request survive.
+  const info = await (await page.request.get(`${url}/api/info`)).json();
+  const upgrade = await page.request.post(`${url}/api/server/upgrade`, { data: { executable: info.executable } });
+  assert(upgrade.ok(), await upgrade.text());
+  await until('the upgraded server', async () => {
+    try {
+      const current = await (await page.request.get(`${url}/api/info`)).json();
+      return current.pid === info.pid && current.instance !== info.instance;
+    } catch {
+      return false;
+    }
+  });
+  await waitState(page, claude, 'blocked');
+  await surface(other, claude).getByRole('button', { name: 'Allow once', exact: true }).click();
+  await shows(page, claude, 'There is hello.txt');
+  assert.equal(chatLog('claude').filter((entry) => entry.args).length, 1, 'the same agent survived the upgrade');
+  await surface(other, claude).locator('[data-chat-row="permission"]').waitFor({ state: 'detached' });
+  await card.waitFor({ state: 'detached' });
+  await other.close();
+  // The tool call's row.
+  const tools = surface(page, claude).locator('[data-chat-row="tools"]').first();
+  await tools.waitFor();
+  assert((await tools.innerText()).includes('ls'), await tools.innerText());
+
+  // A question.
+  await say(page, claude, 'a question');
+  await surface(page, claude).getByRole('button', { name: 'Blue', exact: true }).click();
+  await shows(page, claude, 'You picked Blue.');
+
+  // A plan is pinned.
+  await say(page, claude, 'make a plan');
+  await surface(page, claude).locator('[data-chat-plan]').getByText('Plan · 1/3').waitFor();
+
+  // Markdown renders without raw HTML or remote images; links open apart.
+  await say(page, claude, 'markdown please');
+  await surface(page, claude).getByRole('link', { name: 'link', exact: true }).waitFor();
+  const markdown = await surface(page, claude).evaluate((root) => ({
+    images: [...root.querySelectorAll('img')].map((img) => img.getAttribute('src')),
+    bold: [...root.querySelectorAll('b')].length,
+    link: root.querySelector<HTMLAnchorElement>('a[href^="https://example.com"]:not([href$=".png"])')?.rel ?? null,
+    xss: (window as { __chatXss?: number }).__chatXss ?? null,
+  }));
+  assert(!markdown.images.some((src) => src?.startsWith('https://example.com')), JSON.stringify(markdown));
+  assert.equal(markdown.bold, 0);
+  assert.equal(markdown.xss, null);
+  assert(markdown.link?.includes('noopener'), JSON.stringify(markdown));
+  await waitState(page, claude, 'done');
+
+  // An edit's path opens in the native editor.
+  await say(page, claude, 'edit it');
+  await shows(page, claude, 'Edited hello.txt.');
+  await surface(page, claude).locator('[data-chat-path$="hello.txt"]').first().click();
+  const editor = page.locator(`[data-editor-pane="${claude}"]`);
+  await editor.waitFor({ state: 'visible' });
+  await editor.locator('.cm-content').waitFor();
+  await editor.locator('.cm-content').click();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await editor.waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: 'Show chat', exact: true }).first().click();
+  await surface(page, claude).waitFor({ state: 'visible' });
+
+  // Esc interrupts a turn.
+  await say(page, claude, 'something slow');
+  await surface(page, claude).getByRole('button', { name: 'Stop', exact: true }).waitFor();
+  await composer(page, claude).press('Escape');
+  await shows(page, claude, 'Interrupted');
+
+  // send_prompt goes to the chat, and waits for its reply.
+  const prompt = await page.request.post(`${url}/api/panes/${claude}/prompt`, {
+    data: { prompt: 'from automation', timeout_ms: 20_000 },
+  });
+  assert(prompt.ok(), await prompt.text());
+  const outcome = (await prompt.json()) as { started: boolean; screen: string | null };
+  assert(outcome.started, JSON.stringify(outcome));
+  assert.equal(outcome.screen, 'You said: from automation');
+
+  // The terminal under the chat shows the transcript too.
+  await surface(page, claude).getByRole('button', { name: 'Show the terminal', exact: true }).click();
+  await surface(page, claude).waitFor({ state: 'hidden' });
+  const screen = await (await page.request.get(`${url}/api/panes/${claude}/capture`)).text();
+  assert(screen.includes('from automation'), screen);
+  await page.getByRole('button', { name: 'Show chat', exact: true }).first().click();
+  await surface(page, claude).waitFor({ state: 'visible' });
+
+  // A draft survives reload in its own tab.
+  await composer(page, claude).click();
+  await page.keyboard.type('unsent draft');
+  const secondTab = await context.newPage();
+  await secondTab.goto(page.url());
+  await composer(secondTab, claude).waitFor();
+  assert(!(await composer(secondTab, claude).innerText()).includes('unsent draft'));
+  await secondTab.close();
+  await page.reload();
+  await surface(page, claude).waitFor();
+  await surface(page, claude).getByText('unsent draft').waitFor();
+  await composer(page, claude).fill('');
+
+  // A server restart restores the transcript read-only until Resume.
+  const session = read as unknown as { session_id: string };
+  const shutdown = await page.request.post(`${url}/api/server/shutdown`);
+  assert(shutdown.ok(), await shutdown.text());
+  await until(
+    'the restarted server',
+    async () => {
+      try {
+        const current = await (await page.request.get(`${url}/api/info`)).json();
+        return current.pid !== info.pid;
+      } catch {
+        return false;
+      }
+    },
+    30_000,
+  );
+  await surface(page, claude).getByRole('button', { name: 'Resume', exact: true }).waitFor({ timeout: 20_000 });
+  try {
+    await shows(page, claude, 'You said: from automation');
+  } catch (error) {
+    const restored = await (await page.request.get(`${url}/api/panes/${claude}/chat`)).json();
+    assert.fail(
+      `Missing restored history (${restored.events?.length} saved events): ${await surface(page, claude).innerText()}\n${error}`,
+    );
+  }
+  await surface(page, claude).getByRole('button', { name: 'Resume', exact: true }).click();
+  await surface(page, claude)
+    .getByRole('button', { name: 'Resume', exact: true })
+    .waitFor({ state: 'detached', timeout: 20_000 });
+  const lastArgs = () =>
+    chatLog('claude')
+      .filter((entry) => entry.args)
+      .at(-1)!.args as string[];
+  await until('the resumed agent', () => lastArgs().includes('--resume'));
+  const resumed = lastArgs();
+  assert(resumed.includes('--resume'), resumed.join(' '));
+  assert(session.session_id && resumed.includes(session.session_id), resumed.join(' '));
+  await say(page, claude, 'back again');
+  await shows(page, claude, 'You said: back again');
+  await shows(page, claude, 'You said: hello there');
+
+  // Continue in the TUI: the chat goes, the agent's TUI runs in the pane.
+  await surface(page, claude).getByRole('button', { name: 'Chat actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Continue in the TUI', exact: true }).click();
+  await surface(page, claude).waitFor({ state: 'detached', timeout: 20_000 });
+  const tui = async () => (await page.request.get(`${url}/api/panes/${claude}/capture`)).text();
+  await until('the TUI', async () => (await tui()).includes(`Resumed claude session ${session.session_id}`));
+
+  // Codex: a prompt during a turn steers it.
+  const codex = await createChat(page, { pane_id: first, agent: 'codex' });
+  await say(page, codex, 'something slow');
+  await surface(page, codex).getByRole('button', { name: 'Stop', exact: true }).waitFor();
+  await say(page, codex, 'and also this');
+  await shows(page, codex, 'Sent during a turn');
+  await until('the steer', () => chatLog('codex').some((e) => e.steer === 'and also this'));
+  await surface(page, codex).getByRole('button', { name: 'Stop', exact: true }).first().click();
+  await shows(page, codex, 'Interrupted');
+  await say(page, codex, 'ask permission');
+  await surface(page, codex).getByRole('button', { name: 'Allow once', exact: true }).click();
+  await shows(page, codex, 'There is **hello.txt**'.replace(/\*/g, ''));
+
+  // Antigravity CLI over ACP, ending the chat.
+  const agy = await createChat(page, { pane_id: first, agent: 'agy', prompt: 'hello agy' });
+  await shows(page, agy, 'You said: hello agy');
+  await surface(page, agy).getByRole('button', { name: 'Chat actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'End the chat', exact: true }).click();
+  await surface(page, agy).waitFor({ state: 'detached', timeout: 20_000 });
+
+  // New chat (prefix + A) starts the default agent beside the active pane.
+  await page.locator(`[data-pane-terminal]`).first().click();
+  const before = chatLog('claude').filter((entry) => entry.args).length;
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('Shift+A');
+  await until('new-chat', () => chatLog('claude').filter((entry) => entry.args).length > before);
+
+  assert.deepEqual(errors, []);
+  await context.close();
+} finally {
+  await browser.close();
+}
+
+// On a phone, the composer sits above the dock.
+const phone = await webkit.launch({ headless: true });
+try {
+  const context = await phone.newContext({ ...devices['iPhone 15'] });
+  const page = await context.newPage();
+  await signIn(page);
+  const pane = await firstPane(page);
+  const response = await page.request.post(`${url}/api/chats`, {
+    data: { session_id: null, pane_id: pane, window: true, agent: 'claude' },
+  });
+  assert(response.ok(), await response.text());
+  const { pane_id } = (await response.json()) as { pane_id: string };
+  await surface(page, pane_id).waitFor({ state: 'visible', timeout: 20_000 });
+  const input = surface(page, pane_id).getByRole('textbox', { name: 'Message', exact: true });
+  assert.equal(await input.evaluate((node) => node.tagName.toLowerCase()), 'textarea');
+  await input.tap();
+  await page.keyboard.type('hi from a phone');
+  await page.keyboard.press('Enter');
+  await shows(page, pane_id, 'You said: hi from a phone');
+  const inputBox = await input.boundingBox();
+  const dock = await page.locator('[data-phone-dock]').boundingBox();
+  assert(inputBox && dock && inputBox.y + inputBox.height <= dock.y + 1, JSON.stringify({ inputBox, dock }));
+  await context.close();
+} finally {
+  await phone.close();
+}
+console.log('chat browser test passed');

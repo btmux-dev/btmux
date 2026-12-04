@@ -425,6 +425,17 @@ export function taskStatus(task: Task): string {
   }
 }
 
+/** Whether an unfinished task's agent runs in the pane, which stays a chat until the task ends. */
+export function taskAgentPane(tasks: Task[], paneId: string): boolean {
+  return tasks.some(
+    (task) =>
+      (task.phase === 'setup' || task.phase === 'running' || task.phase === 'ready') &&
+      (task.steps.some((step) => step.pane_id === paneId) ||
+        task.planner_pane === paneId ||
+        task.implementer_pane === paneId),
+  );
+}
+
 /** The pane the task most wants the user to see. */
 export function focusPane(task: Task): string | null {
   if (task.attention?.pane_id) return task.attention.pane_id;
@@ -447,6 +458,7 @@ export function emptySpec(): TaskSpec {
     planner_questions: 'ask',
     implementer_questions: 'ask',
     reviewer_questions: 'decide',
+    interface: null,
   };
 }
 
@@ -463,6 +475,7 @@ export function applyProfile(spec: TaskSpec, profile: TaskProfile): TaskSpec {
     planner_questions: profile.planner_questions,
     implementer_questions: profile.implementer_questions,
     reviewer_questions: profile.reviewer_questions,
+    interface: profile.interface,
   };
 }
 
@@ -479,6 +492,7 @@ export function profileOf(name: string, spec: TaskSpec, withRepo: boolean): Task
     planner_questions: spec.planner_questions,
     implementer_questions: spec.implementer_questions,
     reviewer_questions: spec.reviewer_questions,
+    interface: spec.interface,
   };
 }
 
@@ -493,6 +507,7 @@ export function settingsKey(spec: TaskSpec): string {
     planner_questions,
     implementer_questions,
     reviewer_questions,
+    spec.interface,
   ]);
 }
 
@@ -515,6 +530,7 @@ export function draftSpec(task: Task, profiles: TaskProfile[]): TaskSpec {
     planner_questions: task.planner_questions,
     implementer_questions: task.implementer_questions,
     reviewer_questions: task.reviewer_questions,
+    interface: task.interface,
   };
   if (!request) return resolved;
   const profile = profiles.find((p) => p.name === request.profile.trim());

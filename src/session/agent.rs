@@ -270,6 +270,9 @@ pub enum Authority {
     Program,
     /// `POST /agent-status`; screen detection never overrides it.
     Explicit,
+    /// The pane's `btmux agent-host`, which runs the agent and sees every
+    /// turn and request; nothing else changes its state.
+    Host,
 }
 
 /// Screen-only flicker guard for working/blocked -> idle/unknown.
@@ -286,6 +289,7 @@ pub struct AgentLifecycle {
     blocked_tool: Option<ToolCall>,
     hook_failure: Option<String>,
     program_failure: Option<String>,
+    host_failure: Option<String>,
     /// Changes whenever another agent instance takes over this lifecycle.
     incarnation: u64,
     /// When this instance entered its state, in Unix seconds.
@@ -377,6 +381,28 @@ impl AgentLifecycle {
         lifecycle
     }
 
+    /// A chat's state, from its host. `previous` keeps its age when the state
+    /// didn't change.
+    pub fn host(
+        status: AgentStatus,
+        failure: Option<String>,
+        previous: Option<&Self>,
+        now: Instant,
+    ) -> Self {
+        let mut lifecycle = Self::explicit(status, previous, now);
+        if let Some(previous) = previous.filter(|p| p.authority == Authority::Host && !p.ended) {
+            lifecycle.incarnation = previous.incarnation;
+        }
+        lifecycle.authority = Authority::Host;
+        lifecycle.host_failure = failure;
+        lifecycle
+    }
+
+    /// Explicit reports and hosts own the state outright.
+    fn asserted(&self) -> bool {
+        matches!(self.authority, Authority::Explicit | Authority::Host)
+    }
+
     /// A program known only by its OSC 7501 records.
     pub fn program(summary: &Summary, now: Instant) -> Self {
         let (state, message) = program_state(summary);
@@ -418,6 +444,7 @@ impl AgentLifecycle {
             blocked_tool: None,
             hook_failure: None,
             program_failure: None,
+            host_failure: None,
             incarnation: next_incarnation(),
             since: unix_now(),
             handed: None,
@@ -455,6 +482,12 @@ impl AgentLifecycle {
     ) -> bool {
         // Hooks may report a wrapper's child; only the scan's own choice
         // identifies a replacement.
+        // The host's agent is its child; it stays the same chat.
+        if self.authority == Authority::Host && !self.ended {
+            self.observed = Some(process);
+            self.observed_name = Some(name.to_string());
+            return false;
+        }
         let replaced = self.ended || self.observed.is_some_and(|current| current != process);
         if replaced {
             let mut previous = std::mem::replace(self, Self::detected(process, name.into(), now));
@@ -633,8 +666,9 @@ impl AgentLifecycle {
     /// What the agent's last turn failed with, while it is done or idle.
     pub fn failure(&self) -> Option<&str> {
         if matches!(self.status.state, AgentState::Done | AgentState::Idle) {
-            self.program_failure
+            self.host_failure
                 .as_deref()
+                .or(self.program_failure.as_deref())
                 .or(self.hook_failure.as_deref())
         } else {
             None
@@ -657,7 +691,7 @@ impl AgentLifecycle {
     }
 
     fn reads_screen(&self) -> bool {
-        self.scans_screen() && self.authority != Authority::Explicit
+        self.scans_screen() && !self.asserted()
     }
 
     /// Whether a screen at `revision` could change this lifecycle.
@@ -691,7 +725,7 @@ impl AgentLifecycle {
             self.since = unix_now();
         }
         self.program_suspended |= self.authority == Authority::Program;
-        if self.authority != Authority::Explicit {
+        if !self.asserted() {
             self.set_state(AgentState::Unknown);
             self.status.source = Some("process".into());
             self.status.message = None;
@@ -803,7 +837,7 @@ impl AgentLifecycle {
         }
         let positive = detection.rule.is_some() && detection.state != AgentState::Unknown;
         match self.authority {
-            Authority::Explicit | Authority::Program => None,
+            Authority::Explicit | Authority::Host | Authority::Program => None,
             Authority::Hook => {
                 positive.then(|| (detection.state.clone(), Some(HOOK_OVERRIDE_SETTLE)))
             }
@@ -820,7 +854,7 @@ impl AgentLifecycle {
     /// Takes the state the pane's OSC 7501 records now report. Without
     /// records, other evidence decides again.
     pub fn observe_program(&mut self, summary: Option<&Summary>, now: Instant) -> bool {
-        if self.authority == Authority::Explicit || self.program_suspended {
+        if self.asserted() || self.program_suspended {
             return false;
         }
         let previous = self.shown();
@@ -898,7 +932,7 @@ impl AgentLifecycle {
     pub fn is_unobserved_for(&self, now: Instant, grace: Duration) -> bool {
         self.is_active()
             && self.observed.is_none()
-            && self.authority != Authority::Explicit
+            && !self.asserted()
             && !(self.authority == Authority::Program && self.status.state != AgentState::Idle)
             && now.duration_since(self.last_seen) >= grace
     }
@@ -906,6 +940,10 @@ impl AgentLifecycle {
     pub fn is_stale(&self, now: Instant, process_alive: impl Fn(AgentProcess) -> bool) -> bool {
         if self.ended {
             return now.duration_since(self.last_seen) >= UNVERIFIED_AGENT_TTL;
+        }
+        // Its host ends it.
+        if self.authority == Authority::Host {
+            return false;
         }
         match self.observed.or(self.process) {
             Some(process) => !process_alive(process),
@@ -917,6 +955,10 @@ impl AgentLifecycle {
     /// Otherwise returns whether the visible status changed.
     /// Accepted reports that assert a state ignore screens before `revision`.
     pub fn apply(&mut self, report: AgentReport, revision: u64, now: Instant) -> Option<bool> {
+        // A chat's agent still runs its hooks; its host knows better.
+        if self.authority == Authority::Host && !self.ended {
+            return Some(false);
+        }
         if report
             .session_id
             .as_ref()
@@ -1162,6 +1204,7 @@ impl AgentLifecycle {
         self.blocked_tool = None;
         self.hook_failure = None;
         self.program_failure = None;
+        self.host_failure = None;
         self.incarnation = next_incarnation();
         self.process = None;
         self.observed = None;
@@ -1847,6 +1890,41 @@ mod tests {
         assert_eq!(agent.status.agent.as_deref(), Some("claude-code"));
         assert!(agent.observe_program(None, now));
         assert!(!agent.is_active());
+    }
+
+    #[test]
+    fn hosts_outrank_everything_and_keep_their_incarnation() {
+        use program_status::State;
+        let now = Instant::now();
+        let status = |state| AgentStatus {
+            state,
+            agent: Some("claude".into()),
+            source: Some("chat".into()),
+            ..AgentStatus::default()
+        };
+        let mut agent = AgentLifecycle::host(status(AgentState::Working), None, None, now);
+        assert_eq!(agent.authority(), Authority::Host);
+        // The agent's own hooks, screens, and records don't move it.
+        assert_eq!(
+            agent.apply(report(AgentEvent::TurnFinished, "s", Some("t")), 0, now),
+            Some(false)
+        );
+        assert!(!agent.observe_program(Some(&summary(State::Blocked)), now));
+        let detector = Detector::new(None);
+        let prompt = screen("Do you want to proceed?\n❯ 1. Yes", "", 1);
+        assert!(!agent.scan_screen(&detector, &prompt, now + Duration::from_secs(5)));
+        assert_eq!(agent.status.state, AgentState::Working);
+        assert!(!agent.is_stale(now + Duration::from_secs(3600), |_| false));
+
+        let incarnation = agent.incarnation;
+        let done = AgentLifecycle::host(
+            status(AgentState::Done),
+            Some("rate limited".into()),
+            Some(&agent),
+            now,
+        );
+        assert_eq!(done.incarnation, incarnation);
+        assert_eq!(done.failure(), Some("rate limited"));
     }
 
     #[test]

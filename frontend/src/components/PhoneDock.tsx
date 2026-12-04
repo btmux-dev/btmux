@@ -223,6 +223,7 @@ export function PhoneDock({ sessionId, send }: { sessionId: string; send: (messa
     return (
       <div
         ref={dockRef}
+        data-phone-dock
         style={{ position: 'relative', padding: '4px 6px' }}
         onMouseDown={(event) => event.preventDefault()}
       >
@@ -246,6 +247,7 @@ export function PhoneDock({ sessionId, send }: { sessionId: string; send: (messa
   return (
     <div
       ref={dockRef}
+      data-phone-dock
       style={{ position: 'relative', display: 'flex', flexDirection: 'column', gap: 8, padding: 10 }}
       // Keep the keyboard open: a tap here mustn't take focus from the terminal.
       // Not on pointerdown, which cancels a tap's click in WebKit.

@@ -116,6 +116,7 @@ function baseEnv() {
 async function withStack(
   dir: string,
   run: (url: string, backendUrl: string, token: string, configHome: string) => Promise<number>,
+  restartBackendOnce: boolean,
 ) {
   const [backendPort, vitePort] = [await freePort(), await freePort()];
   const token = randomBytes(18).toString('base64url');
@@ -127,45 +128,57 @@ async function withStack(
       return [`XDG_${name}_HOME`, home];
     }),
   );
-  const backend = start(
-    binary,
-    [
-      '--no-browser',
-      '--host',
-      '127.0.0.1',
-      '--port',
-      String(backendPort),
-      '--shell',
-      '/bin/sh',
-      '--public-url',
-      url,
-      '--public-url',
-      `http://127.0.0.1:${vitePort}`,
-    ],
-    {
-      cwd: dir,
-      env: {
-        ...baseEnv(),
-        ...xdg,
-        PATH: `${path.join(frontend, 'test-bin')}${path.delimiter}${process.env.PATH}`,
-        BTMUX_FAKE_MULTIPASS: path.join(dir, 'multipass'),
-        BTMUX_FAKE_GH: path.join(dir, 'gh'),
-        BTMUX_FAKE_GLAB: path.join(dir, 'glab'),
-        BTMUX_FAKE_GT: path.join(dir, 'gt'),
-        BTMUX_FAKE_AGY: path.join(dir, 'agy'),
-        BTMUX_FAKE_AGENTS: path.join(dir, 'agents'),
-        BTMUX_FAKE_LSP: path.join(dir, 'lsp'),
-        BTMUX_AUTH_TOKEN: token,
-        // Never ask GitHub for releases; tests fake update status.
-        BTMUX_NO_UPDATE_CHECK: '1',
-        ENV: path.join(xdg.XDG_CONFIG_HOME, 'shrc'),
-        GIT_CONFIG_GLOBAL: '/dev/null',
-        GIT_CONFIG_NOSYSTEM: '1',
+  const launchBackend = () =>
+    start(
+      binary,
+      [
+        '--no-browser',
+        '--host',
+        '127.0.0.1',
+        '--port',
+        String(backendPort),
+        '--shell',
+        '/bin/sh',
+        '--public-url',
+        url,
+        '--public-url',
+        `http://127.0.0.1:${vitePort}`,
+      ],
+      {
+        cwd: dir,
+        env: {
+          ...baseEnv(),
+          ...xdg,
+          PATH: `${path.join(frontend, 'test-bin')}${path.delimiter}${process.env.PATH}`,
+          BTMUX_FAKE_MULTIPASS: path.join(dir, 'multipass'),
+          BTMUX_FAKE_GH: path.join(dir, 'gh'),
+          BTMUX_FAKE_GLAB: path.join(dir, 'glab'),
+          BTMUX_FAKE_GT: path.join(dir, 'gt'),
+          BTMUX_FAKE_AGY: path.join(dir, 'agy'),
+          BTMUX_FAKE_AGENTS: path.join(dir, 'agents'),
+          BTMUX_FAKE_LSP: path.join(dir, 'lsp'),
+          BTMUX_AUTH_TOKEN: token,
+          // Never ask GitHub for releases; tests fake update status.
+          BTMUX_NO_UPDATE_CHECK: '1',
+          ENV: path.join(xdg.XDG_CONFIG_HOME, 'shrc'),
+          GIT_CONFIG_GLOBAL: '/dev/null',
+          GIT_CONFIG_NOSYSTEM: '1',
+        },
+        log: path.join(dir, 'backend.log'),
       },
-      log: path.join(dir, 'backend.log'),
-    },
-  );
-  const vite = start('bunx', ['vite', '--port', String(vitePort), '--strictPort'], {
+    );
+  let backend = launchBackend();
+  let stopping = false;
+  if (restartBackendOnce) {
+    const initial = backend;
+    void exited(initial).then((code) => {
+      if (!stopping && !interrupted && code === 0) {
+        live.delete(initial);
+        backend = launchBackend();
+      }
+    });
+  }
+  const vite = start('bunx', ['vite', '--port', String(vitePort), '--strictPort', '--bypass-lock'], {
     cwd: frontend,
     env: { ...baseEnv(), BTMUX_BACKEND_PORT: String(backendPort) },
     log: path.join(dir, 'vite.log'),
@@ -184,6 +197,7 @@ async function withStack(
     }
     return await run(url, `http://127.0.0.1:${backendPort}`, token, xdg.XDG_CONFIG_HOME);
   } finally {
+    stopping = true;
     await Promise.all([stop(vite), stop(backend)]);
   }
 }
@@ -215,29 +229,33 @@ async function runFile(index: number, test: string) {
   let code: number;
   let error = '';
   try {
-    code = await withStack(dir, async (url, backendUrl, token, configHome) => {
-      const child = start('bun', [test], {
-        cwd: frontend,
-        env: {
-          ...process.env,
-          BTMUX_TEST_URL: url,
-          BTMUX_TEST_BACKEND_URL: backendUrl,
-          BTMUX_AUTH_TOKEN: token,
-          BTMUX_TEST_CONFIG_HOME: configHome,
-          BTMUX_TEST_MULTIPASS: path.join(dir, 'multipass'),
-          BTMUX_TEST_GH: path.join(dir, 'gh'),
-          BTMUX_TEST_GLAB: path.join(dir, 'glab'),
-          BTMUX_TEST_GT: path.join(dir, 'gt'),
-          BTMUX_TEST_AGY: path.join(dir, 'agy'),
-          BTMUX_TEST_AGENTS: path.join(dir, 'agents'),
-          BTMUX_TEST_LSP: path.join(dir, 'lsp'),
-        },
-        log,
-      });
-      const code = await exited(child);
-      live.delete(child);
-      return code;
-    });
+    code = await withStack(
+      dir,
+      async (url, backendUrl, token, configHome) => {
+        const child = start('bun', [test], {
+          cwd: frontend,
+          env: {
+            ...process.env,
+            BTMUX_TEST_URL: url,
+            BTMUX_TEST_BACKEND_URL: backendUrl,
+            BTMUX_AUTH_TOKEN: token,
+            BTMUX_TEST_CONFIG_HOME: configHome,
+            BTMUX_TEST_MULTIPASS: path.join(dir, 'multipass'),
+            BTMUX_TEST_GH: path.join(dir, 'gh'),
+            BTMUX_TEST_GLAB: path.join(dir, 'glab'),
+            BTMUX_TEST_GT: path.join(dir, 'gt'),
+            BTMUX_TEST_AGY: path.join(dir, 'agy'),
+            BTMUX_TEST_AGENTS: path.join(dir, 'agents'),
+            BTMUX_TEST_LSP: path.join(dir, 'lsp'),
+          },
+          log,
+        });
+        const code = await exited(child);
+        live.delete(child);
+        return code;
+      },
+      path.basename(test) === 'chat-browser-test.ts',
+    );
   } catch (caught) {
     error = String(caught);
     code = 1;

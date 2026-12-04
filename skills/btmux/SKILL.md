@@ -181,6 +181,11 @@ It refuses while the agent is `blocked` (read the pane and answer with
 To start an agent, launch it in a new pane with `send-keys`, then `btmux wait`
 for it before prompting. To stop one, kill its pane.
 
+A chat is an agent run headless and shown to the user as a chat over its
+pane. `btmux prompt` sends it a message, and `screen` is its last reply;
+`btmux chat --split claude -- 'First message'` starts one beside your pane.
+Its permission requests are answered in the chat, not with `send-keys`.
+
 ## Tasks
 
 A task hands a whole change to other agents. btmux runs it: an implementer

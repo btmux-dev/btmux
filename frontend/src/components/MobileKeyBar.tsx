@@ -4,7 +4,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CornerDownLeft, KeyboardOff, PanelBottomClose } from 'lucide-react';
-import { nativeEditorInput, nativeEditorOver, useStore } from '../state/store';
+import { chatInput, chatOver, nativeEditorInput, nativeEditorOver, useStore } from '../state/store';
 import { CONFIG_DEFAULTS, getPrefix } from '../state/configDefaults';
 import { parsePrefix } from '../lib/prefixKey';
 import { dispatchKey, type KeyModifiers } from '../lib/paneTerminal';
@@ -65,6 +65,7 @@ export function MobileKeyBar({
     if (state.vscodeOpen && state.vscodePaneId === paneId) return 'VS Code';
     if (state.nvimOpen && state.nvimPaneId === paneId) return 'Neovim';
     if (nativeEditorOver(state, paneId)) return 'Editor';
+    if (chatOver(state, paneId)) return 'Chat';
     return null;
   });
   const own = useModifiers();
@@ -93,6 +94,11 @@ export function MobileKeyBar({
     if (!paneId) return;
     if (nativeEditorOver(state, paneId)) {
       const input = nativeEditorInput(paneId);
+      if (input) dispatchKey(input, key, modifiers);
+      return;
+    }
+    if (chatOver(state, paneId)) {
+      const input = chatInput(paneId);
       if (input) dispatchKey(input, key, modifiers);
       return;
     }
@@ -203,6 +209,7 @@ export function MobileKeyBar({
             if (editor === 'Browser') state.setBrowserOpen(false);
             else if (editor === 'VS Code') state.setVscodeOpen(false);
             else if (editor === 'Neovim') state.setNvimOpen(false);
+            else if (editor === 'Chat' && paneId) state.toggleChat(paneId, false);
             else if (paneId) send({ type: 'editor_view', pane_id: paneId, op: { kind: 'hide' } });
           }}
         />

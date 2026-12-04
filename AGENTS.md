@@ -144,6 +144,8 @@ derived from each browser tab's URL, so session navigation is per-tab.
 
 7. **`/ws/browser`** (`src/browser.rs`) — the shared server-side Chromium: JPEG frames as binary messages and page state as JSON, with input and navigation coming back as JSON. See *Browser surface* below.
 
+8. **`/ws/panes/{pane_id}/agent-host`** and **`/ws/chat/{pane_id}`** (`src/chat/sockets.rs`) — a chat's host and the browsers following it. See *Chat* below.
+
 REST handlers and MCP tools share the same `SessionManager`; structural mutations must call `broadcast_state` so browser tabs stay synchronized. REST lives under `/api` and includes session/window/pane/layout operations, pane input/output, notifications, and raw local-file serving. Automation routes carry a test-only `utoipa::path` attribute giving their statuses and response bodies, collected in `api/openapi.rs`, which also lists the routes left out (`UNDOCUMENTED`); its tests check the document against the router, the sources, and real replies. `GET /api/openapi.json` serves it, and the docs render it as the API reference and list its operations in the REST API page (`docs/src/remark-api-endpoints.mjs`). `GET /api/system` (`system_info.rs`) reports the server host fastfetch-style (`sysinfo`, plus `ioreg` for the Mac model name and the shell's `--version`) for the About dialog's System tab and the `system_info` MCP tool, which adds what the browser reports about its own machine (`lib/clientInfo.ts`). `GET /api/health` (`health.rs`) finds the optional programs btmux uses and runs each one's version command in its own process group (a job on Windows), killed whole on timeout or cancellation since wrappers wait on children. The About dialog's Health tab reads `GET /api/health/stream` instead: newline-delimited JSON naming every check first (`HealthEvent::Plan`), then each result as it finishes, so rows fill in; it adds what the browser supports. MCP is mounted at `/mcp`, with rmcp's own Host check off in favor of `auth.rs`; tools cover session/window/pane lifecycle, `send_keys` (text plus tmux-style key names), `read_pane_output` (the rendered screen or scrollback), `run_command`, `system_info`, and agents (`list_agents`, `wait_for_agent`, `send_prompt`). `automation.rs` implements the pane and agent operations that REST, MCP, and the `btmux agents`/`wait` commands share; waits recheck agent status on each state broadcast. `run_command` appends Enter, captures ANSI-stripped output until 400 ms of quiet by default, and has a 15 s default timeout; quiet output does not prove process exit.
 
 ### Agent telemetry
@@ -344,6 +346,50 @@ never claims back from another viewer, and after a reconnect only if it owned
 the size when the socket dropped.
 `frontend/test-bin/claude` (also `codex`) is a fake agent that carries out
 steps for `tasks-browser-test.ts` and lists fake models.
+A task's `interface` (`[tasks] interface`, default `tui`) set to `chat` runs
+its agents as chats: `task-agent` returns a `chat` launch and `run-agent`
+runs `agent-host` in place of the CLI, with `[tasks] chat-permissions`
+(default accept-edits) and `[chat]`'s args. The host records its chat on the
+step (`Tasks::record_chat`, also for follow-ups), so a step interrupted by a
+restart resumes the agent's session while `restart-step` starts afresh.
+Follow-ups and reminders are prompt commands; a chat message counts as typing
+(`Chats::typed_at`) unless automated (btmux's prompts, the launch prompt). A
+host that ended is an exited agent, and cancel and cleanup send `stop` before
+closing panes (`close_agent_pane`).
+
+### Chat
+
+`src/chat/` runs Claude Code, Codex, or agy headless in a pane and shows it
+over the pane as a chat (`ChatSurface.tsx`). The pane runs the hidden `btmux
+agent-host`, which spawns the agent (`claude -p --input-format stream-json`,
+`codex app-server`, `agy acp`) and drives it with a driver per protocol
+(`drivers/`: translates agent lines and server commands into `ChatEvent`s,
+tested on recorded sessions). The host owns the chat's events,
+numbering them (`SeqEvent`), prints them to the pane (`render.rs`), where
+typing a number answers the oldest request, and keeps the server's copy
+current over `/ws/panes/{id}/agent-host`, a guest route, which it reopens
+after drops and upgrades, replaying from the server's `last_seq` before
+forwarding live events. Saved chat IDs are scoped to their pane or interrupted
+task step.
+Reading agent lines is cancel safe (`LineBuf`). Host and server bound events
+the same way (`Transcript`, 32 MiB). The server (`Chats` on
+`SessionManager`, `store.rs`) keeps a copy per pane for browsers
+(`/ws/chat/{pane}`), automation, and `<state dir>/chats/<id>.jsonl`,
+appended by a saver, compacted past twice the budget, and pruned after 30
+days unchanged. A chat without a host (it ended, crashed, or btmux
+restarted) is read-only until `resume` starts a host with `--resume` on the
+agent's session id (`PaneChat`, saved with the pane). The host's state is
+the pane's agent status, as `Authority::Host`, above hooks and screens.
+The server forwards the first browser answer to a request (`Chats::answer`).
+"Continue in the TUI" ends the host with `Bye { tui
+}` and starts the agent's TUI on the session. `send_prompt` on a chat pane
+sends a prompt command and returns the last reply as `screen`; `POST
+/api/chats`, `GET /api/panes/{id}/chat`, and MCP's `create_chat`/`read_chat`
+are in `api.rs`. `[chat]` holds `default-agent`, `permissions` (`ask`,
+`accept-edits`, `bypass`), and `*-args`. Markdown never renders raw HTML,
+links open with `noopener`, and remote images aren't loaded. The fake agents
+(`frontend/test-bin/lib/fake-chat.ts`, behind `claude`, `codex`, `agy`) run
+`chat-browser-test.ts`.
 
 ### PTY lifecycle (`src/pty/mod.rs`)
 

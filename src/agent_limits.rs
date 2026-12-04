@@ -502,7 +502,7 @@ async fn read_agy_at(program: &Path, path: Option<OsString>, timeout: Duration) 
 }
 
 /// Whether a dotted version is `min` or newer; a missing part counts as 0.
-fn version_at_least(version: &str, min: [u64; 3]) -> bool {
+pub(crate) fn version_at_least(version: &str, min: [u64; 3]) -> bool {
     let mut parts = version
         .split(['.', '-', '+'])
         .map(|part| part.parse::<u64>());

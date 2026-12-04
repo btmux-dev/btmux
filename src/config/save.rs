@@ -127,6 +127,7 @@ fn apply(doc: &mut DocumentMut, u: &ConfigUpdate) {
     let mut log = Edits::new();
     let mut notifications = Edits::new();
     let mut native_editor = Edits::new();
+    let mut chat = Edits::new();
 
     if let Some(prefix) = &u.prefix {
         push(&mut root, "prefix", text(prefix));
@@ -148,6 +149,12 @@ fn apply(doc: &mut DocumentMut, u: &ConfigUpdate) {
     }
     if let Some(v) = u.vim_mode {
         push(&mut native_editor, "vim", Some(v.into()));
+    }
+    if let Some(v) = &u.chat_default_agent {
+        push(&mut chat, "default-agent", name(v));
+    }
+    if let Some(v) = &u.chat_permissions {
+        push(&mut chat, "permissions", name(v));
     }
     if let Some(v) = u.virtual_text {
         push(&mut native_editor, "virtual-text", Some(v.into()));
@@ -310,6 +317,7 @@ fn apply(doc: &mut DocumentMut, u: &ConfigUpdate) {
         ("log", log),
         ("notifications", notifications),
         ("native-editor", native_editor),
+        ("chat", chat),
     ] {
         if !edits.is_empty() {
             edit(section(doc, name), edits);
@@ -488,6 +496,22 @@ mod tests {
             text.contains(
                 "[native-editor]\nformat-on-save = true\nvim = true\nvirtual-text = true\nsoft-wrap = true\n"
             ),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn writes_chat_settings() {
+        let text = saved(
+            "",
+            ConfigUpdate {
+                chat_default_agent: Some(crate::tasks::AgentCli::Codex),
+                chat_permissions: Some(crate::chat::drivers::Permissions::AcceptEdits),
+                ..ConfigUpdate::default()
+            },
+        );
+        assert!(
+            text.contains("[chat]\ndefault-agent = \"codex\"\npermissions = \"accept-edits\"\n"),
             "{text}"
         );
     }

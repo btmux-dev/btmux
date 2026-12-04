@@ -143,7 +143,7 @@ pub struct RequestArgs {
 }
 
 /// The flags of `SettingsArgs`, which a profile replaces.
-const SETTINGS: [&str; 8] = [
+const SETTINGS: [&str; 9] = [
     "plan",
     "plan_review",
     "implementer",
@@ -152,6 +152,7 @@ const SETTINGS: [&str; 8] = [
     "planner_questions",
     "implementer_questions",
     "reviewer_questions",
+    "interface",
 ];
 
 /// A task's agents, stages, questions, and merging.
@@ -186,6 +187,10 @@ pub struct SettingsArgs {
     /// Whether reviewers ask the user questions or decide themselves.
     #[arg(long, value_enum, default_value_t = Questions::Decide)]
     reviewer_questions: Questions,
+    /// Run agents in terminals (tui) or as chats; by default `[tasks]
+    /// interface`.
+    #[arg(long, value_enum)]
+    interface: Option<super::Interface>,
 }
 
 impl SettingsArgs {
@@ -202,6 +207,7 @@ impl SettingsArgs {
             "planner_questions": self.planner_questions,
             "implementer_questions": self.implementer_questions,
             "reviewer_questions": self.reviewer_questions,
+            "interface": self.interface,
         });
         match value {
             serde_json::Value::Object(map) => map,
@@ -689,6 +695,18 @@ async fn run_agent(profile: Option<&str>) -> i32 {
         },
         Err(error) => return fail(&error),
     };
+    if let Some(chat) = launch.chat {
+        let args = crate::chat::host::Args {
+            agent: Some(chat.agent),
+            model: chat.model,
+            effort: chat.effort,
+            resume: chat.resume,
+            chat: chat.chat,
+            permissions: None,
+            prompt: chat.prompt.into_iter().collect(),
+        };
+        return crate::chat::host::run(profile, args).await;
+    }
     let args: Vec<OsString> = launch.args.into_iter().map(OsString::from).collect();
     let agent = match launch.cli {
         AgentCli::Claude => crate::agent_launch::Agent::Claude,

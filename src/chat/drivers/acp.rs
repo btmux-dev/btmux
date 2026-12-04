@@ -1,0 +1,957 @@
+//! The Agent Client Protocol (v1) over stdio, as `agy acp` speaks it. This
+//! client advertises no capabilities, so agents keep files and terminals to
+//! themselves; `Flavor` holds what is particular to an agent.
+
+use std::collections::{HashMap, VecDeque};
+
+use serde_json::{json, Value};
+
+use super::{kind_from, text_of, Driver, Options, Out, Permissions};
+use crate::chat::event::{
+    Answer, ChatEvent, FileEdit, HostCommand, Location, ModeInfo, OptionKind, PermissionOption,
+    PlanEntry, PlanStatus, SessionInfo, SlashCommand, ToolStatus, TurnEnd, TurnUsage,
+};
+
+const MAX_OUTPUT: usize = crate::chat::transcript::MAX_OUTPUT;
+
+#[derive(Clone, Copy)]
+pub enum Flavor {
+    Agy,
+}
+
+impl Flavor {
+    fn args(self, permissions: Permissions) -> Vec<String> {
+        match self {
+            Self::Agy => {
+                let mut args = vec!["acp".to_string()];
+                if permissions == Permissions::Bypass {
+                    args.push("--dangerously-skip-permissions".into());
+                }
+                args
+            }
+        }
+    }
+
+    /// The session mode for `permissions`, if the agent has one.
+    fn mode(self, permissions: Permissions) -> Option<&'static str> {
+        match (self, permissions) {
+            (Self::Agy, Permissions::AcceptEdits) => Some("accept-edits"),
+            (Self::Agy, _) => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Phase {
+    Initializing,
+    Opening,
+    Ready,
+}
+
+pub struct Acp {
+    flavor: Flavor,
+    options: Options,
+    info: SessionInfo,
+    phase: Phase,
+    session: Option<String>,
+    can_resume: bool,
+    can_load: bool,
+    next_id: u64,
+    requests: HashMap<u64, &'static str>,
+    /// The running prompt's request id.
+    prompt: Option<u64>,
+    cancelling: bool,
+    /// Prompts sent while one runs, sent when it ends.
+    queue: VecDeque<(String, Vec<crate::chat::event::ChatImage>)>,
+    /// Permission requests by our string form of their id.
+    pending: HashMap<String, Value>,
+    /// The streamed message and thought, and how many came before.
+    message: Option<(String, String)>,
+    thought: Option<(String, String)>,
+    texts: u64,
+    turns: u64,
+    /// Updates a `session/load` replays, which the transcript already has.
+    loading: bool,
+    /// Why no session opened: prompts are refused with it.
+    failed: Option<String>,
+}
+
+impl Acp {
+    /// Reports why no session opened, dropping prompts waiting for one.
+    fn fail(&mut self, message: String, out: &mut Out) {
+        let unsent = std::mem::take(&mut self.queue).len();
+        let message = match unsent {
+            0 => message,
+            1 => format!("{message}. A message wasn't sent."),
+            n => format!("{message}. {n} messages weren't sent."),
+        };
+        out.event(ChatEvent::Error {
+            message: message.clone(),
+        });
+        self.failed = Some(message);
+    }
+
+    pub fn new(flavor: Flavor, options: Options) -> Self {
+        let info = SessionInfo {
+            session_id: options.resume.clone(),
+            model: options.model.clone(),
+            ..SessionInfo::default()
+        };
+        Self {
+            flavor,
+            options,
+            info,
+            phase: Phase::Initializing,
+            session: None,
+            can_resume: false,
+            can_load: false,
+            next_id: 0,
+            requests: HashMap::new(),
+            prompt: None,
+            cancelling: false,
+            queue: VecDeque::new(),
+            pending: HashMap::new(),
+            message: None,
+            thought: None,
+            texts: 0,
+            turns: 0,
+            loading: false,
+            failed: None,
+        }
+    }
+
+    fn request(&mut self, method: &'static str, params: Value, out: &mut Out) -> u64 {
+        self.next_id += 1;
+        self.requests.insert(self.next_id, method);
+        out.write(
+            json!({ "jsonrpc": "2.0", "id": self.next_id, "method": method, "params": params }),
+        );
+        self.next_id
+    }
+
+    fn info_changed(&self, out: &mut Out) {
+        out.event(ChatEvent::SessionInfo {
+            info: self.info.clone(),
+        });
+    }
+
+    /// Ends the streamed message or thought, if one is open.
+    fn flush(&mut self, out: &mut Out) {
+        if let Some((id, text)) = self.thought.take() {
+            out.event(ChatEvent::Thinking { id, text });
+        }
+        if let Some((id, text)) = self.message.take() {
+            out.event(ChatEvent::AssistantMessage { id, text });
+        }
+    }
+
+    fn send_prompt(
+        &mut self,
+        text: String,
+        images: Vec<crate::chat::event::ChatImage>,
+        out: &mut Out,
+    ) {
+        let Some(session) = self.session.clone() else {
+            self.queue.push_front((text, images));
+            return;
+        };
+        let mut prompt = vec![json!({ "type": "text", "text": text })];
+        for image in &images {
+            prompt.push(json!({ "type": "image", "mimeType": image.mime, "data": image.data }));
+        }
+        self.turns += 1;
+        self.cancelling = false;
+        let id = self.request(
+            "session/prompt",
+            json!({ "sessionId": session, "prompt": prompt }),
+            out,
+        );
+        self.prompt = Some(id);
+        out.event(ChatEvent::TurnStarted);
+    }
+
+    fn opened(&mut self, result: &Value, out: &mut Out) {
+        if let Some(session) = result["sessionId"].as_str() {
+            self.session = Some(session.into());
+        } else if self.session.is_none() {
+            self.session = self.options.resume.clone();
+        }
+        self.phase = Phase::Ready;
+        self.loading = false;
+        self.info.session_id = self.session.clone();
+        if let Some(model) = result["models"]["currentModelId"].as_str() {
+            self.info.model = Some(model.into());
+        }
+        if let Some(modes) = result["modes"]["availableModes"].as_array() {
+            self.info.modes = modes
+                .iter()
+                .filter_map(|mode| {
+                    Some(ModeInfo {
+                        id: mode["id"].as_str()?.into(),
+                        name: mode["name"].as_str().unwrap_or_default().into(),
+                    })
+                })
+                .collect();
+        }
+        if let Some(mode) = result["modes"]["currentModeId"].as_str() {
+            self.info.mode = Some(mode.into());
+        }
+        let session = self.session.clone().unwrap_or_default();
+        if let Some(model) = self.options.model.clone() {
+            if self.info.model.as_deref() != Some(model.as_str()) {
+                self.request(
+                    "session/set_model",
+                    json!({ "sessionId": session, "modelId": model }),
+                    out,
+                );
+                self.info.model = Some(model);
+            }
+        }
+        if let Some(effort) = self.options.effort.clone() {
+            self.request(
+                "session/set_config_option",
+                json!({ "sessionId": session, "configId": "thought_level", "value": effort }),
+                out,
+            );
+        }
+        if let Some(mode) = self.flavor.mode(self.options.permissions) {
+            if self.info.modes.iter().any(|m| m.id == mode) {
+                self.request(
+                    "session/set_mode",
+                    json!({ "sessionId": session, "modeId": mode }),
+                    out,
+                );
+                self.info.mode = Some(mode.into());
+            }
+        }
+        self.info_changed(out);
+        if let Some((text, images)) = self.queue.pop_front() {
+            self.send_prompt(text, images, out);
+        }
+    }
+
+    fn on_response(&mut self, id: u64, message: &Value, out: &mut Out) {
+        let Some(method) = self.requests.remove(&id) else {
+            return;
+        };
+        let error = message.get("error").map(|error| {
+            error["message"]
+                .as_str()
+                .unwrap_or("request failed")
+                .to_string()
+        });
+        let result = &message["result"];
+        match method {
+            "initialize" => {
+                let capabilities = &result["agentCapabilities"];
+                self.can_load = capabilities["loadSession"] == true;
+                self.can_resume = capabilities["sessionCapabilities"]["resume"].is_object();
+                if let Some(error) = error {
+                    self.fail(format!("The agent refused to start: {error}"), out);
+                    return;
+                }
+                self.phase = Phase::Opening;
+                let cwd = self.options.cwd.clone();
+                match self.options.resume.clone() {
+                    Some(session) if self.can_resume => {
+                        self.request(
+                            "session/resume",
+                            json!({ "sessionId": session, "cwd": cwd, "mcpServers": [] }),
+                            out,
+                        );
+                    }
+                    Some(session) if self.can_load => {
+                        self.loading = true;
+                        self.request(
+                            "session/load",
+                            json!({ "sessionId": session, "cwd": cwd, "mcpServers": [] }),
+                            out,
+                        );
+                    }
+                    _ => {
+                        self.request("session/new", json!({ "cwd": cwd, "mcpServers": [] }), out);
+                    }
+                }
+            }
+            "session/new" | "session/load" | "session/resume" => match error {
+                Some(error) => {
+                    self.loading = false;
+                    self.fail(format!("The agent couldn't open the session: {error}"), out);
+                }
+                None => self.opened(result, out),
+            },
+            "session/prompt" => {
+                self.flush(out);
+                for (request_id, _) in self.pending.drain() {
+                    out.event(ChatEvent::RequestDone {
+                        request_id,
+                        outcome: Some("cancelled".into()),
+                    });
+                }
+                self.prompt = None;
+                let reason = match (result["stopReason"].as_str(), &error) {
+                    (_, Some(_)) if self.cancelling => TurnEnd::Interrupted,
+                    (_, Some(_)) => TurnEnd::Error,
+                    (Some("cancelled"), _) => TurnEnd::Interrupted,
+                    (Some("max_tokens" | "max_turn_requests"), _) => TurnEnd::Limit,
+                    (Some("refusal"), _) => TurnEnd::Error,
+                    _ => TurnEnd::Done,
+                };
+                let usage = &result["usage"];
+                let usage = usage.is_object().then(|| TurnUsage {
+                    input_tokens: usage["inputTokens"].as_u64(),
+                    output_tokens: usage["outputTokens"].as_u64(),
+                    cached_tokens: usage["cachedReadTokens"].as_u64(),
+                    cost_usd: None,
+                });
+                self.cancelling = false;
+                out.event(ChatEvent::TurnEnded {
+                    reason,
+                    usage,
+                    message: error.or_else(|| {
+                        (reason == TurnEnd::Error).then(|| "The agent refused.".to_string())
+                    }),
+                });
+                if let Some((text, images)) = self.queue.pop_front() {
+                    self.send_prompt(text, images, out);
+                }
+            }
+            _ => {
+                if let Some(error) = error {
+                    out.event(ChatEvent::Error { message: error });
+                }
+            }
+        }
+    }
+
+    fn tool_event(&mut self, update: &Value, start: bool, out: &mut Out) {
+        self.flush(out);
+        let Some(id) = update["toolCallId"].as_str().map(str::to_owned) else {
+            return;
+        };
+        let mut edits = Vec::new();
+        let mut texts = Vec::new();
+        for item in update["content"].as_array().into_iter().flatten() {
+            match item["type"].as_str() {
+                Some("diff") => edits.push(FileEdit {
+                    path: item["path"].as_str().unwrap_or_default().into(),
+                    old_text: item["oldText"].as_str().map(str::to_owned),
+                    new_text: item["newText"].as_str().map(str::to_owned),
+                    diff: None,
+                }),
+                Some("content") => {
+                    texts.push(text_of(&Value::Array(vec![item["content"].clone()])))
+                }
+                _ => {}
+            }
+        }
+        let status = match update["status"].as_str() {
+            Some("completed") => ToolStatus::Completed,
+            Some("failed") => ToolStatus::Failed,
+            Some("in_progress") => ToolStatus::Running,
+            _ => ToolStatus::Pending,
+        };
+        if start {
+            out.event(ChatEvent::ToolCall {
+                id: id.clone(),
+                kind: kind_from(update["kind"].as_str().unwrap_or("other")),
+                title: update["title"].as_str().unwrap_or("Tool").into(),
+                input: update["rawInput"].clone(),
+                locations: locations(update),
+                edits: std::mem::take(&mut edits),
+            });
+            if status == ToolStatus::Pending {
+                return;
+            }
+        }
+        let mut output = (!texts.is_empty()).then(|| texts.join("\n"));
+        if output.is_none() && status.ended() {
+            output = update["rawOutput"]["output"].as_str().map(str::to_owned);
+        }
+        if let Some(output) = &mut output {
+            crate::chat::event::truncate(output, MAX_OUTPUT);
+        }
+        out.event(ChatEvent::ToolUpdate {
+            id,
+            status,
+            title: (!start)
+                .then(|| update["title"].as_str().map(str::to_owned))
+                .flatten(),
+            output,
+            edits,
+        });
+    }
+
+    fn on_update(&mut self, update: &Value, out: &mut Out) {
+        let kind = update["sessionUpdate"].as_str().unwrap_or_default();
+        if self.loading
+            && matches!(
+                kind,
+                "user_message_chunk"
+                    | "agent_message_chunk"
+                    | "agent_thought_chunk"
+                    | "tool_call"
+                    | "tool_call_update"
+                    | "plan"
+            )
+        {
+            return;
+        }
+        match kind {
+            "agent_message_chunk" | "agent_thought_chunk" => {
+                let text = text_of(&Value::Array(vec![update["content"].clone()]));
+                if text.is_empty() {
+                    return;
+                }
+                let thought = kind == "agent_thought_chunk";
+                // A thought ends at the message after it, and vice versa.
+                let (open, other) = if thought {
+                    (&mut self.thought, self.message.take())
+                } else {
+                    (&mut self.message, self.thought.take())
+                };
+                let close = other.map(|(id, text)| {
+                    if thought {
+                        ChatEvent::AssistantMessage { id, text }
+                    } else {
+                        ChatEvent::Thinking { id, text }
+                    }
+                });
+                if open.is_none() {
+                    self.texts += 1;
+                    *open = Some((format!("{}-{}", self.turns, self.texts), String::new()));
+                }
+                let (id, all) = open.as_mut().expect("opened");
+                all.push_str(&text);
+                let id = id.clone();
+                if let Some(close) = close {
+                    out.event(close);
+                }
+                out.event(if thought {
+                    ChatEvent::ThinkingDelta { id, text }
+                } else {
+                    ChatEvent::AssistantDelta { id, text }
+                });
+            }
+            "tool_call" => self.tool_event(update, true, out),
+            "tool_call_update" => self.tool_event(update, false, out),
+            "plan" => {
+                let entries = update["entries"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|entry| PlanEntry {
+                        content: entry["content"].as_str().unwrap_or_default().into(),
+                        status: match entry["status"].as_str() {
+                            Some("in_progress") => PlanStatus::InProgress,
+                            Some("completed") => PlanStatus::Completed,
+                            _ => PlanStatus::Pending,
+                        },
+                    })
+                    .collect();
+                out.event(ChatEvent::Plan { entries });
+            }
+            "available_commands_update" => {
+                self.info.commands = update["availableCommands"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|c| {
+                        Some(SlashCommand {
+                            name: c["name"].as_str()?.into(),
+                            description: c["description"].as_str().map(str::to_owned),
+                        })
+                    })
+                    .collect();
+                self.info_changed(out);
+            }
+            "current_mode_update" => {
+                self.info.mode = update["currentModeId"].as_str().map(str::to_owned);
+                self.info_changed(out);
+            }
+            _ => {}
+        }
+    }
+
+    fn on_request(&mut self, id: Value, method: &str, params: &Value, out: &mut Out) {
+        if method != "session/request_permission" {
+            // No fs or terminal capability was advertised.
+            out.write(json!({
+                "jsonrpc": "2.0", "id": id,
+                "error": { "code": -32601, "message": "Method not found" },
+            }));
+            return;
+        }
+        self.flush(out);
+        let key = match &id {
+            Value::String(text) => text.clone(),
+            other => other.to_string(),
+        };
+        let tool = &params["toolCall"];
+        let options = params["options"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|option| {
+                Some(PermissionOption {
+                    id: option["optionId"].as_str()?.into(),
+                    label: option["name"].as_str().unwrap_or_default().into(),
+                    kind: match option["kind"].as_str() {
+                        Some("allow_always") => OptionKind::AllowAlways,
+                        Some("reject_once") => OptionKind::RejectOnce,
+                        Some("reject_always") => OptionKind::RejectAlways,
+                        _ => OptionKind::AllowOnce,
+                    },
+                })
+            })
+            .collect();
+        self.pending.insert(key.clone(), id);
+        out.event(ChatEvent::Permission {
+            request_id: key,
+            title: tool["title"].as_str().unwrap_or("Use a tool").into(),
+            detail: None,
+            tool_call_id: tool["toolCallId"].as_str().map(str::to_owned),
+            options,
+        });
+    }
+}
+
+fn locations(update: &Value) -> Vec<Location> {
+    update["locations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|location| {
+            Some(Location {
+                path: location["path"].as_str()?.into(),
+                line: location["line"].as_u64().map(|line| line as u32),
+            })
+        })
+        .collect()
+}
+
+impl Driver for Acp {
+    fn args(&self) -> Vec<String> {
+        let mut args = self.flavor.args(self.options.permissions);
+        args.extend(self.options.extra_args.iter().cloned());
+        args
+    }
+
+    fn start(&mut self, out: &mut Out) {
+        self.request(
+            "initialize",
+            json!({
+                "protocolVersion": 1,
+                "clientCapabilities": {
+                    "fs": { "readTextFile": false, "writeTextFile": false },
+                    "terminal": false,
+                },
+                "clientInfo": { "name": "btmux", "version": env!("CARGO_PKG_VERSION") },
+            }),
+            out,
+        );
+    }
+
+    fn receive(&mut self, message: Value, out: &mut Out) {
+        let method = message["method"].as_str().map(str::to_owned);
+        match (message.get("id").cloned(), method) {
+            (Some(id), Some(method)) => self.on_request(id, &method, &message["params"], out),
+            (Some(id), None) => {
+                if let Some(id) = id.as_u64() {
+                    self.on_response(id, &message, out);
+                }
+            }
+            (None, Some(method)) if method == "session/update" => {
+                self.on_update(&message["params"]["update"], out)
+            }
+            _ => {}
+        }
+    }
+
+    fn command(&mut self, command: HostCommand, out: &mut Out) -> Result<(), String> {
+        match command {
+            HostCommand::Prompt { text, images } => {
+                if let Some(error) = &self.failed {
+                    return Err(super::refused(error));
+                }
+                let queued = self.prompt.is_some() || self.phase != Phase::Ready;
+                out.event(ChatEvent::UserMessage {
+                    text: text.clone(),
+                    images: images.len() as u32,
+                    queued: self.prompt.is_some(),
+                    automated: false,
+                });
+                if queued {
+                    self.queue.push_back((text, images));
+                } else {
+                    self.send_prompt(text, images, out);
+                }
+            }
+            HostCommand::Interrupt => {
+                let session = self.session.clone().ok_or("no session yet")?;
+                if self.prompt.is_none() {
+                    return Err("no turn is running".into());
+                }
+                self.cancelling = true;
+                out.write(json!({
+                    "jsonrpc": "2.0", "method": "session/cancel",
+                    "params": { "sessionId": session },
+                }));
+                for (request_id, id) in self.pending.drain() {
+                    out.write(json!({
+                        "jsonrpc": "2.0", "id": id,
+                        "result": { "outcome": { "outcome": "cancelled" } },
+                    }));
+                    out.event(ChatEvent::RequestDone {
+                        request_id,
+                        outcome: Some("cancelled".into()),
+                    });
+                }
+            }
+            HostCommand::Answer { request_id, answer } => {
+                let Answer { option_id, .. } = answer;
+                let id = self
+                    .pending
+                    .remove(&request_id)
+                    .ok_or("that request was already answered")?;
+                let outcome = match &option_id {
+                    Some(option) => json!({ "outcome": "selected", "optionId": option }),
+                    None => json!({ "outcome": "cancelled" }),
+                };
+                out.write(json!({ "jsonrpc": "2.0", "id": id, "result": { "outcome": outcome } }));
+                out.event(ChatEvent::RequestDone {
+                    request_id,
+                    outcome: option_id.or(Some("cancelled".into())),
+                });
+            }
+            HostCommand::SetModel { model } => {
+                let session = self.session.clone().ok_or("no session yet")?;
+                self.request(
+                    "session/set_model",
+                    json!({ "sessionId": session, "modelId": model }),
+                    out,
+                );
+                self.info.model = Some(model);
+                self.info_changed(out);
+            }
+            HostCommand::SetMode { mode } => {
+                let session = self.session.clone().ok_or("no session yet")?;
+                self.request(
+                    "session/set_mode",
+                    json!({ "sessionId": session, "modeId": mode }),
+                    out,
+                );
+                self.info.mode = Some(mode);
+                self.info_changed(out);
+            }
+            HostCommand::Stop | HostCommand::ContinueInTui => {}
+        }
+        Ok(())
+    }
+
+    fn running(&self) -> bool {
+        self.prompt.is_some()
+    }
+
+    fn session_id(&self) -> Option<String> {
+        self.session.clone().or_else(|| self.options.resume.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat::drivers::fixtures;
+
+    #[test]
+    fn prompts_queued_while_opening_are_delivered_in_order() {
+        let mut acp = Acp::new(Flavor::Agy, Options::default());
+        let mut out = Out::default();
+        for text in ["first", "second", "third"] {
+            acp.command(
+                HostCommand::Prompt {
+                    text: text.into(),
+                    images: vec![],
+                },
+                &mut out,
+            )
+            .unwrap();
+        }
+        acp.opened(&json!({ "sessionId": "s" }), &mut out);
+        for id in 1..=3 {
+            acp.receive(
+                json!({ "id": id, "result": { "stopReason": "end_turn" } }),
+                &mut out,
+            );
+        }
+        let prompts: Vec<_> = out
+            .writes
+            .iter()
+            .filter(|line| line["method"] == "session/prompt")
+            .map(|line| line["params"]["prompt"][0]["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(prompts, ["first", "second", "third"]);
+    }
+
+    #[test]
+    fn prompts_are_refused_once_no_session_opens() {
+        let mut acp = Acp::new(Flavor::Agy, Options::default());
+        let mut out = Out::default();
+        acp.start(&mut out);
+        let prompt = || HostCommand::Prompt {
+            text: "hi".into(),
+            images: vec![],
+        };
+        acp.command(prompt(), &mut out).unwrap();
+        let initialize = out.writes[0]["id"].clone();
+        acp.receive(json!({ "id": initialize, "result": {} }), &mut out);
+        let open = out.writes.last().unwrap()["id"].clone();
+        acp.receive(
+            json!({ "id": open, "error": { "message": "no such session" } }),
+            &mut out,
+        );
+        assert!(out.events.iter().any(|event| matches!(
+            event,
+            ChatEvent::Error { message } if message.contains("A message wasn't sent")
+        )));
+        let error = acp.command(prompt(), &mut out).unwrap_err();
+        assert!(error.contains("no such session"), "{error}");
+        assert!(error.ends_with("start a new one."), "{error}");
+    }
+
+    /// Replays a recording, sending its prompts as commands.
+    fn replay(name: &str, options: Options) -> (Acp, Vec<ChatEvent>, Vec<Value>) {
+        let mut acp = Acp::new(Flavor::Agy, options);
+        let mut out = Out::default();
+        acp.start(&mut out);
+        let mut events = out.events;
+        let mut writes = out.writes;
+        for (incoming, line) in fixtures::load(name) {
+            let mut out = Out::default();
+            if incoming {
+                acp.receive(line, &mut out);
+            } else if line["method"] == "session/prompt" {
+                let text = line["params"]["prompt"][0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .to_string();
+                acp.command(
+                    HostCommand::Prompt {
+                        text,
+                        images: vec![],
+                    },
+                    &mut out,
+                )
+                .unwrap();
+            } else if line["method"] == "session/cancel" {
+                acp.command(HostCommand::Interrupt, &mut out).unwrap();
+            } else if line["method"] == "session/set_model" {
+                let model = line["params"]["modelId"].as_str().unwrap().to_string();
+                acp.command(HostCommand::SetModel { model }, &mut out)
+                    .unwrap();
+            } else if let Some(option) = line["result"]["outcome"]["optionId"].as_str() {
+                let request_id = match &line["id"] {
+                    Value::String(id) => id.clone(),
+                    id => id.to_string(),
+                };
+                acp.command(
+                    HostCommand::Answer {
+                        request_id,
+                        answer: Answer {
+                            option_id: Some(option.into()),
+                            ..Answer::default()
+                        },
+                    },
+                    &mut out,
+                )
+                .unwrap();
+            }
+            events.extend(out.events);
+            writes.extend(out.writes);
+        }
+        (acp, events, writes)
+    }
+
+    #[test]
+    fn edits_commands_and_permissions() {
+        let (acp, events, writes) = replay(
+            "acp-edit.jsonl",
+            Options {
+                cwd: "/work".into(),
+                ..Options::default()
+            },
+        );
+        assert_eq!(writes[1]["method"], "session/new");
+        assert_eq!(writes[1]["params"]["cwd"], "/work");
+        let edit = events
+            .iter()
+            .find_map(|e| match e {
+                ChatEvent::ToolUpdate { edits, .. } if !edits.is_empty() => Some(edits.clone()),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(edit[0].path, "/work/hello.txt");
+        assert_eq!(edit[0].new_text.as_deref(), Some("hi\n"));
+        let permissions: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                ChatEvent::Permission {
+                    request_id,
+                    options,
+                    ..
+                } => Some((request_id.clone(), options.len())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(permissions, [("1".to_string(), 2), ("2".to_string(), 2)]);
+        // String ids are answered as strings.
+        assert!(writes
+            .iter()
+            .any(|w| w["id"] == "1" && w["result"]["outcome"]["optionId"] == "allow"));
+        assert!(events.iter().any(|e| matches!(e,
+            ChatEvent::ToolUpdate { status: ToolStatus::Completed, output: Some(o), .. } if o.contains("hi"))));
+        let text: String = events
+            .iter()
+            .filter_map(|e| match e {
+                ChatEvent::AssistantMessage { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(text.ends_with("done"));
+        let ends = events
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e,
+                    ChatEvent::TurnEnded {
+                        reason: TurnEnd::Done,
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert_eq!(ends, 2);
+        assert!(acp.info.commands.len() == 3);
+        assert_eq!(acp.info.modes.len(), 4);
+    }
+
+    #[test]
+    fn cancel_interrupts_the_turn() {
+        let (_, events, writes) = replay("acp-interrupt.jsonl", Options::default());
+        assert!(writes.iter().any(|w| w["method"] == "session/cancel"));
+        assert!(matches!(
+            events.last(),
+            Some(ChatEvent::TurnEnded {
+                reason: TurnEnd::Interrupted,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn refused_requests_are_errors() {
+        let (_, events, _) = replay("acp-error.jsonl", Options::default());
+        assert!(events.iter().any(|e| matches!(e,
+            ChatEvent::Error { message } if message.contains("Unknown model ID"))));
+    }
+
+    #[test]
+    fn prompts_queue_behind_a_running_turn_and_permissions_set_modes() {
+        let mut acp = Acp::new(
+            Flavor::Agy,
+            Options {
+                permissions: Permissions::AcceptEdits,
+                ..Options::default()
+            },
+        );
+        let mut out = Out::default();
+        acp.start(&mut out);
+        acp.receive(
+            json!({"jsonrpc": "2.0", "id": 1, "result": {"agentCapabilities": {}}}),
+            &mut out,
+        );
+        acp.receive(
+            json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "s", "modes": {"currentModeId": "default", "availableModes": [{"id": "default", "name": "Default"}, {"id": "accept-edits", "name": "Accept edits"}]}}}),
+            &mut out,
+        );
+        assert!(out
+            .writes
+            .iter()
+            .any(|w| w["method"] == "session/set_mode" && w["params"]["modeId"] == "accept-edits"));
+        for text in ["a", "b"] {
+            acp.command(
+                HostCommand::Prompt {
+                    text: text.into(),
+                    images: vec![],
+                },
+                &mut out,
+            )
+            .unwrap();
+        }
+        let prompts = || {
+            out.writes
+                .iter()
+                .filter(|w| w["method"] == "session/prompt")
+                .count()
+        };
+        assert_eq!(prompts(), 1);
+        let id = out
+            .writes
+            .iter()
+            .rev()
+            .find(|w| w["method"] == "session/prompt")
+            .unwrap()["id"]
+            .clone();
+        acp.receive(
+            json!({"jsonrpc": "2.0", "id": id, "result": {"stopReason": "end_turn"}}),
+            &mut out,
+        );
+        assert_eq!(
+            out.writes
+                .iter()
+                .filter(|w| w["method"] == "session/prompt")
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn resumes_without_replaying_history() {
+        let mut acp = Acp::new(
+            Flavor::Agy,
+            Options {
+                resume: Some("old".into()),
+                ..Options::default()
+            },
+        );
+        let mut out = Out::default();
+        acp.start(&mut out);
+        acp.receive(
+            json!({"jsonrpc": "2.0", "id": 1, "result": {"agentCapabilities": {"loadSession": true, "sessionCapabilities": {"resume": {}}}}}),
+            &mut out,
+        );
+        assert_eq!(out.writes[1]["method"], "session/resume");
+        assert_eq!(out.writes[1]["params"]["sessionId"], "old");
+        let mut acp = Acp::new(
+            Flavor::Agy,
+            Options {
+                resume: Some("old".into()),
+                ..Options::default()
+            },
+        );
+        let mut out = Out::default();
+        acp.start(&mut out);
+        acp.receive(
+            json!({"jsonrpc": "2.0", "id": 1, "result": {"agentCapabilities": {"loadSession": true}}}),
+            &mut out,
+        );
+        assert_eq!(out.writes[1]["method"], "session/load");
+        acp.receive(
+            json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "old", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "old"}}}}),
+            &mut out,
+        );
+        assert!(out.events.is_empty());
+        acp.receive(json!({"jsonrpc": "2.0", "id": 2, "result": {}}), &mut out);
+        assert_eq!(acp.session_id().as_deref(), Some("old"));
+    }
+}
