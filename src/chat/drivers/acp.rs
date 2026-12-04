@@ -792,6 +792,7 @@ mod tests {
             "acp-edit.jsonl",
             Options {
                 cwd: "/work".into(),
+                permissions: Permissions::Ask,
                 ..Options::default()
             },
         );
@@ -851,7 +852,13 @@ mod tests {
 
     #[test]
     fn cancel_interrupts_the_turn() {
-        let (_, events, writes) = replay("acp-interrupt.jsonl", Options::default());
+        let (_, events, writes) = replay(
+            "acp-interrupt.jsonl",
+            Options {
+                permissions: Permissions::Ask,
+                ..Options::default()
+            },
+        );
         assert!(writes.iter().any(|w| w["method"] == "session/cancel"));
         assert!(matches!(
             events.last(),

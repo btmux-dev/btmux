@@ -292,6 +292,19 @@ async function claude() {
 // ---- Codex: app-server JSON-RPC ----
 async function codex() {
   let thread = `fake-thread-${process.pid}`;
+  // The thread's settings, with the sandbox Codex merges from the user's config.
+  let settings: { approvalPolicy: unknown; approvalsReviewer: unknown; sandboxPolicy: unknown } | undefined;
+  const opened = (params: { approvalPolicy?: string; approvalsReviewer?: string; sandbox?: string }) => {
+    settings = {
+      approvalPolicy: params.approvalPolicy ?? 'on-request',
+      approvalsReviewer: params.approvalsReviewer ?? 'user',
+      sandboxPolicy:
+        params.sandbox === 'danger-full-access'
+          ? { type: 'dangerFullAccess' }
+          : { type: 'workspaceWrite', writableRoots: ['/fake-root'], networkAccess: true },
+    };
+    return { approvalPolicy: settings.approvalPolicy, approvalsReviewer: settings.approvalsReviewer, sandbox: settings.sandboxPolicy };
+  };
   let turn = 0;
   let running = false;
   let serverId = 1000;
@@ -400,16 +413,22 @@ async function codex() {
         process.exit(0);
       case 'thread/start':
         log({ thread: params });
-        reply({ thread: { id: thread }, model: params.model ?? 'fake-gpt' });
+        reply({ thread: { id: thread }, model: params.model ?? 'fake-gpt', ...opened(params) });
         break;
       case 'thread/resume':
         log({ resume: params });
         thread = params.threadId;
-        reply({ thread: { id: thread }, model: 'fake-gpt' });
+        reply({ thread: { id: thread }, model: 'fake-gpt', ...opened(params) });
         break;
       case 'turn/start': {
         const text = (params.input ?? []).filter((i: { type: string }) => i.type === 'text').map((i: { text: string }) => i.text).join('');
         log({ prompt: text, effort: params.effort ?? null });
+        if (params.approvalPolicy && settings) {
+          const { approvalPolicy, approvalsReviewer, sandboxPolicy } = params;
+          settings = { approvalPolicy, approvalsReviewer: approvalsReviewer ?? settings.approvalsReviewer, sandboxPolicy: sandboxPolicy ?? settings.sandboxPolicy };
+          log({ mode: settings });
+          notify('thread/settings/updated', { threadId: thread, threadSettings: settings });
+        }
         reply({ turn: { id: `turn-${turn + 1}` } });
         void run(text);
         break;

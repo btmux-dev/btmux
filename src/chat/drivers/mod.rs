@@ -28,11 +28,11 @@ use super::event::{AgentCli, ChatEvent, HostCommand, ToolKind};
 #[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 pub enum Permissions {
     /// Ask before edits and commands.
-    #[default]
     Ask,
     /// Edit files without asking; ask before commands.
     AcceptEdits,
     /// The agent decides what needs approval, as its auto mode does.
+    #[default]
     Auto,
     /// Never ask.
     Bypass,
