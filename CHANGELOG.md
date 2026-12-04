@@ -8,6 +8,10 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Changed
+
+- The experimental `btmux-orchestrate` skill is removed; tasks replace it.
+
 ## [0.0.235] - 2026-12-04
 
 ### Added

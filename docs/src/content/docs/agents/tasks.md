@@ -30,9 +30,7 @@ list. `Tab` switches to the next tab, and `Esc` closes the agent view.
 btmux runs tasks itself, so they keep going while no browser is open, and
 after `btmux upgrade`, which keeps agents running. A restart stops them: each
 step that was underway starts again with a new agent, told to check the
-worktree for the earlier agent's work. To have an agent coordinate other
-agents instead, use the [`btmux-orchestrate`](index.md#orchestrating-agents)
-skill.
+worktree for the earlier agent's work.
 
 ## Creating a task
 
