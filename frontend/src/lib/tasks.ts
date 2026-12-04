@@ -425,6 +425,17 @@ export function taskStatus(task: Task): string {
   }
 }
 
+/** Whether an unfinished task's agent runs in the pane, which stays a chat until the task ends. */
+export function taskAgentPane(tasks: Task[], paneId: string): boolean {
+  return tasks.some(
+    (task) =>
+      (task.phase === 'setup' || task.phase === 'running' || task.phase === 'ready') &&
+      (task.steps.some((step) => step.pane_id === paneId) ||
+        task.planner_pane === paneId ||
+        task.implementer_pane === paneId),
+  );
+}
+
 /** The pane the task most wants the user to see. */
 export function focusPane(task: Task): string | null {
   if (task.attention?.pane_id) return task.attention.pane_id;

@@ -252,7 +252,8 @@ ends. Answer in the chat; **Go to pane** shows it.
 Chat agents take `chat-permissions` rather than the agent arguments in
 `[tasks]`: by default they edit files without asking and ask before commands.
 `[chat]`'s `*-args` apply to them. A step interrupted by a restart continues
-its chat's session; **Restart step** starts a new chat.
+its chat's session; **Restart step** starts a new chat. **Continue in the TUI**
+is off for a task's agents until the task ends, as btmux prompts them as chats.
 
 ## Reporting
 

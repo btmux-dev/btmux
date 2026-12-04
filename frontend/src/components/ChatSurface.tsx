@@ -42,6 +42,7 @@ import { searchPaths } from '../lib/nativeEditor/quickOpen';
 import { usePaneMotion } from '../lib/paneMotion';
 import { PHONE_QUERY } from '../lib/touch';
 import { paneRectStyle } from '../state/layout';
+import { taskAgentPane } from '../lib/tasks';
 import { useStore } from '../state/store';
 import { STARTUP_THEME } from '../state/startupTheme';
 import type { ClientConfig, LayoutRect } from '../state/types';
@@ -120,6 +121,7 @@ export function ChatSurface({
   usePaneMotion(rootRef, rect);
   const { view, connected, loaded } = useChat(paneId);
   const canSend = connected && !!view?.live;
+  const taskAgent = useStore((s) => taskAgentPane(s.tasks, paneId));
   const connection = chatConnection(paneId);
   const theme = config?.theme ?? STARTUP_THEME;
   const modalOpen = useStore(
@@ -229,8 +231,8 @@ export function ChatSurface({
             )}
             items={[
               {
-                label: 'Continue in the TUI',
-                isDisabled: !canSend || !view?.sessionId,
+                label: taskAgent ? 'Continue in the TUI (after its task)' : 'Continue in the TUI',
+                isDisabled: !canSend || !view?.sessionId || taskAgent,
                 onClick: () => connection.send({ type: 'continue_in_tui' }),
               },
               {

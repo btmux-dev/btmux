@@ -354,8 +354,11 @@ pub async fn send_prompt_unless(
 }
 
 /// Refuses to paste a prompt after what may be a draft, which its Enter would
-/// submit.
+/// submit. A chat's prompts don't go through its terminal.
 pub fn refuse_draft(mgr: &SessionManager, pane_id: Uuid) -> Option<&'static str> {
+    if mgr.chats.live(pane_id) {
+        return None;
+    }
     mgr.find_pane(pane_id)
         .is_some_and(|pane| pane.pty.input_tx.draft())
         .then_some(

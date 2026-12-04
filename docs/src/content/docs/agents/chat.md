@@ -71,6 +71,12 @@ dictation. Each tab keeps its own text draft through reloads.
 | `accept-edits` | Commands                        |
 | `bypass`       | Nothing                         |
 
+Codex has no mode that asks before every command but not before edits. With
+`accept-edits` it uses its `on-request` approvals in its `workspace-write`
+sandbox: commands run in the sandbox without asking, and it asks before
+leaving it. `ask` is its `untrusted` approvals, and `bypass` is `never` with
+full access.
+
 The Settings dialog's General tab sets it and the default agent too.
 
 ## Scripts and agents

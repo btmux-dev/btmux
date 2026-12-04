@@ -1051,6 +1051,15 @@ impl Tasks {
         })
     }
 
+    /// Whether an unfinished task's agent runs in this pane, as a chat or not.
+    pub fn agent_pane(&self, pane_id: Uuid) -> bool {
+        let inner = self.inner.lock().unwrap();
+        inner.saved.tasks.iter().any(|task| {
+            matches!(task.phase, Phase::Setup | Phase::Running | Phase::Ready)
+                && task.agent_panes().contains(&pane_id)
+        })
+    }
+
     /// Whether the runner handles alerts from this pane.
     pub fn handles_agent_alerts(&self, pane_id: Uuid) -> bool {
         let inner = self.inner.lock().unwrap();
@@ -1514,10 +1523,15 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
             if current.is_none_or(|current| current.steps.len() != task.steps.len()) {
                 return Err(STEP_ENDED.into());
             }
-            // A TUI follow-up can reuse the implementer's pane.
-            if let Some(pane) = step.pane_id {
+            // A TUI follow-up can reuse the implementer's pane. A chat's
+            // goes, even if the follow-up never reached it.
+            let old = match step.pane_id {
+                None if follows_up && !reuse_pane => task.follow_up_pane(&step),
+                pane => pane,
+            };
+            if let Some(pane) = old {
                 if mgr.find_pane(pane).is_some() && !reuse_pane {
-                    let _ = mgr.kill_pane_by_id(pane);
+                    close_agent_pane(state, &mut mgr, pane);
                     crate::ws::control::broadcast_state(&mgr);
                 }
             }
@@ -1921,6 +1935,21 @@ pub(crate) mod tests {
             reviewer_questions: Questions::Ask,
             interface: None,
         }
+    }
+
+    #[test]
+    fn agent_panes_are_the_unfinished_tasks_agents() {
+        let mgr = manager();
+        let id = create(&mgr, spec()).unwrap();
+        let (implementer, other) = (Uuid::new_v4(), Uuid::new_v4());
+        mgr.tasks.update(id, |task| {
+            task.phase = Phase::Running;
+            task.implementer_pane = Some(implementer);
+        });
+        assert!(mgr.tasks.agent_pane(implementer));
+        assert!(!mgr.tasks.agent_pane(other));
+        mgr.tasks.update(id, |task| task.phase = Phase::Done);
+        assert!(!mgr.tasks.agent_pane(implementer));
     }
 
     #[test]

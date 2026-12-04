@@ -2325,6 +2325,15 @@ mod tests {
         assert!(runner.remind(&state, &task, 0, need()).await.is_some());
         assert!(commands.try_recv().is_err());
 
+        // What's typed in its terminal is no draft of the chat's.
+        let (_, state, _, pane, _, conn) = stalled_chat().await;
+        crate::automation::send_keys(&state, pane, "draft", &[] as &[&str], None)
+            .await
+            .unwrap();
+        assert!(crate::automation::refuse_draft(&*state.read().await, pane).is_none());
+        state.read().await.chats.detach(pane, conn);
+        assert!(crate::automation::refuse_draft(&*state.read().await, pane).is_some());
+
         // Its host ended: the agent exited.
         let (mut runner, state, task, pane, _, conn) = stalled_chat().await;
         state.write().await.set_host_status(
@@ -2576,6 +2585,31 @@ mod tests {
         set_state(&state, pane, AgentState::Working).await;
         runner.step(&state, &task).await.unwrap();
         assert!(!draft().await);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn restarting_a_chat_follow_up_stops_the_old_chat() {
+        use crate::chat::event::{HostCommand, ServerToHost};
+        let (_, state, task, pane, mut commands, _) = stalled_chat().await;
+        // The follow-up never reached the implementer.
+        state.read().await.tasks.update(task.id, |task| {
+            task.implementer_pane = Some(pane);
+            task.steps[0].kind = StepKind::SelfReview;
+            task.steps[0].pane_id = None;
+            task.steps[0].launched = false;
+        });
+        crate::tasks::act(&state, task.id, crate::tasks::TaskAction::RestartStep)
+            .await
+            .unwrap();
+        assert!(matches!(
+            commands.try_recv(),
+            Ok(ServerToHost::Command {
+                command: HostCommand::Stop,
+                ..
+            })
+        ));
+        assert_eq!(get(&state, task.id).await.implementer_pane, None);
     }
 
     #[cfg(unix)]

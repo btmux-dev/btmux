@@ -504,6 +504,10 @@ async fn client_message(
         return error(message);
     }
     let mgr = state.read().await;
+    // The task prompts its agents as chats.
+    if matches!(command, HostCommand::ContinueInTui) && mgr.tasks.agent_pane(pane_id) {
+        return error("A task's agent stays a chat until the task ends.".into());
+    }
     if let HostCommand::Answer { request_id, answer } = command {
         return match mgr.chats.answer(pane_id, request_id.clone(), answer) {
             Ok(true) => None,
