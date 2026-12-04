@@ -338,6 +338,7 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
                 paneIndex={paneNumberById.get(pane.id) ?? 0}
                 visible={visible}
                 isZoomed={isZoomed}
+                onePane={onePane}
                 previewConfig={previewConfig}
                 registry={registryRef.current}
                 send={send}

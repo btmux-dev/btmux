@@ -34,6 +34,10 @@ have been folded into a checkpoint.
   pane. When the owner disconnects, the longest-attached client takes over.
 - A client whose window is too small for that size shows the pane clipped,
   with a **Fit to this screen** button that takes over the size.
+- Phones and narrow windows, which show one pane at a time, take over the
+  size of the pane they show instead, if they have focus: when it appears,
+  after switching panes, and when the page gets focus again. They don't take
+  it back from a client that takes it while they sit idle.
 - Thumbnails in the window grid and agent view follow the pane's size and
   send no input.
 - The focused client's Tasks preview takes over the size while shown. When

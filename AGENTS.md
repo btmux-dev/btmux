@@ -359,7 +359,11 @@ steps for `tasks-browser-test.ts` and lists fake models.
   Tasks preview attaches as a viewer only when it claims, since the first viewer
   owns the size at once; its detach returns the size to the previous owner. A
   follower too small for the server's grid is clipped, so `TerminalPane` offers
-  "Fit to this screen", which claims.
+  "Fit to this screen", which claims. In one-pane mode (`SessionPane`'s
+  `onePane`) there is no button: the shown pane claims (`autoClaim` in
+  `usePaneTerminal`) after its replay, when it becomes shown, and on window
+  `focus` or `visibilitychange`, each once and only while the document is
+  visible and has focus, as the Tasks preview does. Popups don't.
   `portable-pty` only opens the PTY and spawns the shell: btmux keeps its own
   close-on-exec master fd, sizes it with `TIOCSWINSZ`, and reaps the shell with
   `waitpid`. Readers poll the master and a per-pane stop pipe.

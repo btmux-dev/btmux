@@ -25,16 +25,33 @@ interface Options {
   registry?: Map<string, PaneTerminal>;
   /** Called after each write of output. */
   onWriteRef?: RefObject<(() => void) | null>;
+  /**
+   * Claim the PTY size whenever the pane is shown (this turning true, the
+   * replay, the page regaining focus or visibility), if the page has focus.
+   */
+  autoClaim?: boolean;
 }
 
 /** A pane's emulator and its `/ws/pane` socket, with size ownership and replay. */
-export function usePaneTerminal({ containerRef, paneId, termOptions, visibleRef, registry, onWriteRef }: Options) {
+export function usePaneTerminal({
+  containerRef,
+  paneId,
+  termOptions,
+  visibleRef,
+  registry,
+  onWriteRef,
+  autoClaim = false,
+}: Options) {
   const termRef = useRef<PaneTerminal | null>(null);
   // Mirrors termRef for render-time consumers (search, LaTeX scan).
   const [term, setTerm] = useState<PaneTerminal | null>(null);
   const fitRef = useRef<(() => void) | null>(null);
   // Takes size ownership of the PTY from another viewer.
   const claimRef = useRef<(() => void) | null>(null);
+  const autoClaimRef = useRef(autoClaim);
+  autoClaimRef.current = autoClaim;
+  // Claims if `autoClaim` and the page is attended.
+  const shownRef = useRef<(() => void) | null>(null);
   // A follower whose server grid doesn't fit its container, so it's clipped.
   const [clipped, setClipped] = useState(false);
   // Live terminal dimensions, shown as "cols×rows" in the title bar. Updated from
@@ -130,6 +147,15 @@ export function usePaneTerminal({ containerRef, paneId, termOptions, visibleRef,
         ws.send(JSON.stringify({ type: 'claim' }));
       };
       claimRef.current = claim;
+      // Once per shown event, never on ownership changes: a viewer in use
+      // claiming back keeps the size until this page is shown again or used.
+      const claimShown = () => {
+        if (!autoClaimRef.current || !ready || document.visibilityState !== 'visible' || !document.hasFocus()) return;
+        claim();
+      };
+      shownRef.current = claimShown;
+      window.addEventListener('focus', claimShown);
+      document.addEventListener('visibilitychange', claimShown);
       // pointerdown also covers touch, where a swipe sends no mousedown.
       container.addEventListener('keydown', claim, true);
       container.addEventListener('paste', claim, true);
@@ -191,6 +217,7 @@ export function usePaneTerminal({ containerRef, paneId, termOptions, visibleRef,
                     term.scrollToBottom();
                     setInitialReplayRendered(true);
                     setConnection('connected');
+                    claimShown();
                   }),
                 );
               }
@@ -297,6 +324,8 @@ export function usePaneTerminal({ containerRef, paneId, termOptions, visibleRef,
         container.removeEventListener('paste', claim, true);
         container.removeEventListener('paste', onPaste, true);
         container.removeEventListener('pointerdown', claim, true);
+        window.removeEventListener('focus', claimShown);
+        document.removeEventListener('visibilitychange', claimShown);
         cancelAnimationFrame(connectRaf);
         cancelAnimationFrame(revealRaf);
         observer.disconnect();
@@ -309,6 +338,7 @@ export function usePaneTerminal({ containerRef, paneId, termOptions, visibleRef,
         setTerm(null);
         fitRef.current = null;
         claimRef.current = null;
+        shownRef.current = null;
         setClipped(false);
       };
     };
@@ -322,6 +352,10 @@ export function usePaneTerminal({ containerRef, paneId, termOptions, visibleRef,
     // Rebuilding on termOptions re-themes existing panes after a live config
     // reload; the pane socket replays scrollback on reconnect so content is kept.
   }, [paneId, termOptions, registry]);
+
+  useEffect(() => {
+    if (autoClaim) shownRef.current?.();
+  }, [autoClaim]);
 
   return { term, termRef, fitRef, claimRef, clipped, dims, connection, connectionError, initialReplayRendered };
 }

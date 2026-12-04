@@ -56,6 +56,11 @@ interface Props {
   visible: boolean;
   /** True when this pane is the sole, fullscreen-zoomed pane of its window. */
   isZoomed?: boolean;
+  /**
+   * The window shows only one pane (narrow screens, phones): a shown pane
+   * takes the PTY size rather than offering to fit.
+   */
+  onePane?: boolean;
   /** Draft config applied locally while the settings overlay is open. */
   previewConfig?: ClientConfig | null;
   /**
@@ -118,6 +123,7 @@ export function TerminalPane({
   paneIndex,
   visible,
   isZoomed = false,
+  onePane = false,
   previewConfig = null,
   registry,
   send,
@@ -148,6 +154,8 @@ export function TerminalPane({
   );
   const fileBrowserOpen = useStore((s) => s.fileBrowserOpen && s.fileBrowserPaneId === paneId);
   const termOptions = useTerminalOptions(config);
+  // A pane under the built-in Neovim keeps its geometry but needn't render.
+  const rendering = visible && !nvimOpen;
   // Set below; the socket handler calls it after each write to rescan for LaTeX.
   const latexPokeRef = useRef<() => void>(() => {});
   const { term, termRef, fitRef, claimRef, clipped, dims, connection, connectionError, initialReplayRendered } =
@@ -158,11 +166,10 @@ export function TerminalPane({
       visibleRef,
       registry,
       onWriteRef: latexPokeRef,
+      autoClaim: onePane && rendering,
     });
 
   // LaTeX detection (lib/latexDetect.ts).
-  // A pane under the built-in Neovim keeps its geometry but needn't render.
-  const rendering = visible && !nvimOpen;
   const { matches: latexMatches, poke: latexPoke } = useLatexScan(term, rendering);
   latexPokeRef.current = latexPoke;
   const latexOpen = useStore((s) => s.latexPanes.has(paneId));
@@ -443,8 +450,9 @@ export function TerminalPane({
             visibility: initialReplayRendered ? 'visible' : 'hidden',
           }}
         />
-        {clipped && rendering && initialReplayRendered && (
+        {clipped && rendering && initialReplayRendered && !onePane && (
           // Another viewer sized the PTY larger than this pane, so it's clipped.
+          // One-pane mode claims instead (`autoClaim`).
           // Touchscreens show it at the top, clear of the phone buttons and pane minimap.
           <div
             className="absolute bottom-3 left-1/2 -translate-x-1/2 pointer-coarse:top-3 pointer-coarse:bottom-auto"
