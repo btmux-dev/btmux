@@ -58,7 +58,7 @@ async fn host_socket(state: AppState, pane_id: Uuid, socket: WebSocket) {
         chat_id,
         agent,
         session_id,
-        ..
+        last_seq: host_seq,
     })) = hello
     else {
         return;
@@ -68,16 +68,36 @@ async fn host_socket(state: AppState, pane_id: Uuid, socket: WebSocket) {
         agent,
         session_id: session_id.filter(|id| valid_session(id)),
     };
-    load(&state, pane_id, &info).await;
-    let (tx, mut commands) = mpsc::unbounded_channel();
-    let (last_seq, conn, settings) = {
-        let mut mgr = state.write().await;
-        let Some(pane) = mgr.find_pane_mut(pane_id) else {
+    let restore = {
+        let mgr = state.read().await;
+        let Some(restore) = can_attach(&mgr, pane_id, &info) else {
             return;
         };
-        pane.chat = Some(info.clone());
+        restore
+    };
+    let loaded = if restore {
+        read_saved(&state, pane_id, &info).await
+    } else {
+        None
+    };
+    let (tx, mut commands) = mpsc::unbounded_channel();
+    let (last_seq, conn, settings, interrupted) = {
+        let mut mgr = state.write().await;
+        let Some(restore) = can_attach(&mgr, pane_id, &info) else {
+            return;
+        };
+        let previous = mgr
+            .find_pane(pane_id)
+            .and_then(|pane| pane.chat.as_ref())
+            .map(|chat| chat.id);
+        if let Some((saved, events)) = loaded.filter(|_| restore) {
+            mgr.chats.insert_loaded(pane_id, saved, events);
+        }
         let (last_seq, conn, replaced) = mgr.chats.attach(pane_id, info.clone(), tx);
-        if let Some(old) = replaced.filter(|old| !mgr.tasks.references_chat(*old)) {
+        if let Some(old) = replaced
+            .or(previous)
+            .filter(|old| *old != info.id && !mgr.tasks.references_chat(*old))
+        {
             mgr.chats.forget(old);
         }
         if let Some((agent, shown)) = mgr.chats.shown(pane_id) {
@@ -101,10 +121,16 @@ async fn host_socket(state: AppState, pane_id: Uuid, socket: WebSocket) {
             permissions,
             extra_args: config.args(agent).to_vec(),
         };
-        (last_seq, conn, settings)
+        let interrupted = host_seq == 0
+            && mgr
+                .chats
+                .state(pane_id)
+                .is_some_and(|chat| chat.running || !chat.pending.is_empty());
+        (last_seq, conn, settings, interrupted)
     };
     let welcome = ServerToHost::Welcome {
         last_seq,
+        interrupted,
         settings: Some(settings),
     };
     if send_json(&mut ws_tx, &welcome).await.is_err() {
@@ -166,12 +192,54 @@ where
 }
 
 /// Agents' session ids are UUIDs or similar; anything else isn't kept.
-fn valid_session(id: &str) -> bool {
+pub(super) fn valid_session(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
         && id
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// Transcript IDs from a host are untrusted, including on guest sockets.
+/// Only the pane or its interrupted task step can authorize loading history.
+fn can_attach(
+    mgr: &crate::session::manager::SessionManager,
+    pane_id: Uuid,
+    info: &PaneChat,
+) -> Option<bool> {
+    let pane = mgr.find_pane(pane_id)?;
+    let in_other_pane = mgr
+        .sessions
+        .iter()
+        .flat_map(|session| &session.windows)
+        .flat_map(|window| &window.panes)
+        .any(|pane| {
+            pane.id != pane_id && pane.chat.as_ref().is_some_and(|chat| chat.id == info.id)
+        });
+    if in_other_pane {
+        return None;
+    }
+    let step = mgr.tasks.step_of_pane(pane_id);
+    let authorized = pane
+        .chat
+        .as_ref()
+        .filter(|chat| chat.id == info.id)
+        .or_else(|| {
+            let (task, index) = step.as_ref()?;
+            let step = &task.steps[*index];
+            step.chat
+                .as_ref()
+                .filter(|chat| step.restarted && chat.id == info.id)
+        });
+    if let Some(chat) = authorized {
+        return (chat.agent == info.agent).then_some(true);
+    }
+    let exists = mgr.chats.dir().is_some_and(|dir| {
+        super::store::chat_file(&dir, info.id)
+            .try_exists()
+            .unwrap_or(true)
+    });
+    (!mgr.chats.live(pane_id) && !mgr.tasks.references_chat(info.id) && !exists).then_some(false)
 }
 
 async fn host_events(
@@ -228,14 +296,14 @@ async fn detached(state: &AppState, pane_id: Uuid, conn: u64) {
 /// The host ended the chat (stop, or continuing in the TUI).
 async fn ended(state: &AppState, pane_id: Uuid, conn: u64, tui: bool) {
     let mut mgr = state.write().await;
-    let Some(id) = mgr.chats.end(pane_id, conn) else {
+    if !mgr
+        .chats
+        .end(pane_id, conn, |id| mgr.tasks.references_chat(id))
+    {
         return;
-    };
+    }
     if let Some(pane) = mgr.find_pane_mut(pane_id) {
         pane.chat = None;
-    }
-    if !mgr.tasks.references_chat(id) {
-        mgr.chats.forget(id);
     }
     // The TUI's own hooks and screen take over.
     if tui {
@@ -248,16 +316,34 @@ async fn ended(state: &AppState, pane_id: Uuid, conn: u64, tui: bool) {
 
 /// Reads the pane's saved chat `info` into memory, unless it is there.
 pub(crate) async fn load(state: &AppState, pane_id: Uuid, info: &PaneChat) {
+    let Some((saved, events)) = read_saved(state, pane_id, info).await else {
+        return;
+    };
+    let mgr = state.read().await;
+    if mgr
+        .find_pane(pane_id)
+        .and_then(|pane| pane.chat.as_ref())
+        .is_some_and(|chat| chat.id == info.id)
+    {
+        mgr.chats.insert_loaded(pane_id, saved, events);
+    }
+}
+
+async fn read_saved(
+    state: &AppState,
+    pane_id: Uuid,
+    info: &PaneChat,
+) -> Option<(PaneChat, Vec<super::event::SeqEvent>)> {
     let dir = {
         let mgr = state.read().await;
         if mgr.chats.loaded(pane_id, info.id) {
-            return;
+            return None;
         }
         mgr.chats.dir()
     };
-    let Some(dir) = dir else { return };
-    let id = info.id;
-    let loaded = tokio::task::spawn_blocking(move || super::store::load(&dir, id))
+    let dir = dir?;
+    let expected = info.clone();
+    let loaded = tokio::task::spawn_blocking(move || super::store::load(&dir, &expected))
         .await
         .ok()
         .flatten();
@@ -266,11 +352,7 @@ pub(crate) async fn load(state: &AppState, pane_id: Uuid, info: &PaneChat) {
         session_id: info.session_id.clone().or(saved.session_id),
         ..info.clone()
     };
-    state
-        .read()
-        .await
-        .chats
-        .insert_loaded(pane_id, info, events);
+    Some((info, events))
 }
 
 #[derive(Deserialize)]
@@ -422,12 +504,12 @@ async fn client_message(
         return error(message);
     }
     let mgr = state.read().await;
-    if let HostCommand::Answer { request_id, .. } = &command {
-        if !mgr.chats.claim_answer(pane_id, request_id) {
-            return Some(ChatServerMessage::RequestDone {
-                request_id: request_id.clone(),
-            });
-        }
+    if let HostCommand::Answer { request_id, answer } = command {
+        return match mgr.chats.answer(pane_id, request_id.clone(), answer) {
+            Ok(true) => None,
+            Ok(false) => Some(ChatServerMessage::RequestDone { request_id }),
+            Err(message) => error(message),
+        };
     }
     mgr.chats
         .send(pane_id, command, false)
@@ -512,11 +594,16 @@ pub async fn start(state: &AppState, pane_id: Uuid, launch: Launch) -> Result<()
                 return Err("the pane runs another program; end it first".into());
             }
         }
-        mgr.chats.set_launch(pane_id, launch);
+        if pane.pty.input_tx.draft() {
+            return Err("the shell may hold a draft; clear it before resuming the chat".into());
+        }
+        if !mgr.chats.set_launch(pane_id, launch) {
+            return Err("a chat is already starting in this pane".into());
+        }
         // Leading space: kept out of shell history.
         format!(" {} agent-host", pane.pty.shell_bin())
     };
-    crate::automation::send_keys(
+    if let Err(error) = crate::automation::send_keys(
         state,
         pane_id,
         &command,
@@ -527,13 +614,30 @@ pub async fn start(state: &AppState, pane_id: Uuid, launch: Launch) -> Result<()
         )),
     )
     .await
-    .map(|_| ())
-    .map_err(|e| e.to_string())
+    {
+        state.read().await.chats.take_launch(pane_id);
+        return Err(error.to_string());
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+pub struct LaunchQuery {
+    #[serde(default)]
+    default_agent: bool,
 }
 
 /// A host asks how to start (`btmux agent-host` without `--agent`).
-pub async fn api_launch(State(state): State<AppState>, Path(pane_id): Path<Uuid>) -> Response {
-    match state.read().await.chats.take_launch(pane_id) {
+pub async fn api_launch(
+    State(state): State<AppState>,
+    Path(pane_id): Path<Uuid>,
+    Query(query): Query<LaunchQuery>,
+) -> Response {
+    let mgr = state.read().await;
+    if query.default_agent && mgr.find_pane(pane_id).is_some() {
+        return axum::Json(mgr.file_config().chat.default_agent).into_response();
+    }
+    match mgr.chats.take_launch(pane_id) {
         Some(launch) => axum::Json(launch).into_response(),
         None => (StatusCode::NOT_FOUND, "no chat is starting in this pane").into_response(),
     }
@@ -542,6 +646,34 @@ pub async fn api_launch(State(state): State<AppState>, Path(pane_id): Path<Uuid>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_saved_chat_can_only_attach_to_its_pane() {
+        let mut mgr = crate::tasks::tests::manager();
+        let original = mgr.create_session(None).await;
+        let other = mgr.create_session(None).await;
+        let pane = |id| mgr.snapshot_by_id(id).unwrap().windows[0].panes[0].id;
+        let (original, other) = (pane(original), pane(other));
+        let info = PaneChat {
+            id: Uuid::new_v4(),
+            agent: crate::tasks::AgentCli::Claude,
+            session_id: None,
+        };
+        mgr.find_pane_mut(original).unwrap().chat = Some(info.clone());
+        assert_eq!(can_attach(&mgr, original, &info), Some(true));
+        assert_eq!(can_attach(&mgr, other, &info), None);
+        assert_eq!(
+            can_attach(
+                &mgr,
+                other,
+                &PaneChat {
+                    id: Uuid::new_v4(),
+                    ..info
+                }
+            ),
+            Some(false)
+        );
+    }
 
     #[test]
     fn browser_messages_parse_commands_and_their_own() {
@@ -645,6 +777,7 @@ mod link_tests {
             last_seq,
             settings,
             replay,
+            ..
         } = next(&mut from_link).await
         else {
             panic!("no welcome")
@@ -688,7 +821,11 @@ mod link_tests {
         crate::automation::send_prompt(&state, pane, "go on", false, Duration::from_secs(5))
             .await
             .unwrap();
-        let LinkIn::Command(HostCommand::Prompt { text, .. }) = next(&mut from_link).await else {
+        let LinkIn::Command {
+            command: HostCommand::Prompt { text, .. },
+            automated: false,
+        } = next(&mut from_link).await
+        else {
             panic!("no prompt")
         };
         assert_eq!(text, "go on");

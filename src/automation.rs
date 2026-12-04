@@ -329,7 +329,7 @@ pub async fn send_prompt_to(
     wait: bool,
     timeout: Duration,
 ) -> Result<Option<PromptOutcome>, Error> {
-    submit_prompt(state, pane_id, agent_id, prompt, wait, timeout, &|_| None).await
+    submit_prompt(state, pane_id, agent_id, prompt, wait, timeout, None).await
 }
 
 /// `send_prompt` without waiting, unless `refuse` gives a reason not to,
@@ -340,9 +340,17 @@ pub async fn send_prompt_unless(
     prompt: &str,
     refuse: Refuse<'_>,
 ) -> Result<(), Error> {
-    submit_prompt(state, pane_id, None, prompt, false, DEFAULT_WAIT, refuse)
-        .await
-        .map(|_| ())
+    submit_prompt(
+        state,
+        pane_id,
+        None,
+        prompt,
+        false,
+        DEFAULT_WAIT,
+        Some(refuse),
+    )
+    .await
+    .map(|_| ())
 }
 
 /// Refuses to paste a prompt after what may be a draft, which its Enter would
@@ -364,11 +372,8 @@ async fn submit_prompt(
     prompt: &str,
     wait: bool,
     timeout: Duration,
-    refuse: Refuse<'_>,
+    refuse: Option<Refuse<'_>>,
 ) -> Result<Option<PromptOutcome>, Error> {
-    if state.read().await.chats.live(pane_id) {
-        return chat_prompt(state, pane_id, agent_id, prompt, wait, timeout, refuse).await;
-    }
     let replaced =
         |mgr: &SessionManager| agent_id.is_some_and(|id| mgr.agent_id(pane_id) != Some(id));
     let lock = state
@@ -384,6 +389,15 @@ async fn submit_prompt(
         (None, Some(lock.turn.clone().read_owned().await))
     };
     let submitting = lock.submit.lock().await;
+    let chat = {
+        let mgr = state.read().await;
+        mgr.find_pane(pane_id)
+            .is_some_and(|pane| pane.chat.is_some())
+            || mgr.chats.live(pane_id)
+    };
+    if chat {
+        return chat_prompt(state, pane_id, agent_id, prompt, wait, timeout, refuse).await;
+    }
     let (status, incarnation, input, journal, mut events) = {
         let mgr = state.read().await;
         let pane = mgr.find_pane(pane_id).ok_or(Error::PaneNotFound(pane_id))?;
@@ -395,7 +409,7 @@ async fn submit_prompt(
                 "the agent has exited or was replaced".into(),
             ));
         }
-        if let Some(reason) = refuse(&mgr) {
+        if let Some(reason) = refuse.and_then(|refuse| refuse(&mgr)) {
             return Err(Error::Conflict(reason.into()));
         }
         // Typed text would answer a pending dialog.
@@ -452,7 +466,9 @@ async fn submit_prompt(
         let conflict = if mgr.agent_incarnation(pane_id) != incarnation || replaced(&mgr) {
             Some("the agent was replaced")
         } else {
-            refuse(&mgr).or_else(|| mgr.prompt_conflict(pane_id, std::time::Instant::now()))
+            refuse
+                .and_then(|refuse| refuse(&mgr))
+                .or_else(|| mgr.prompt_conflict(pane_id, std::time::Instant::now()))
         };
         if let Some(conflict) = conflict {
             // Left in the agent's input.
@@ -522,7 +538,7 @@ async fn chat_prompt(
     prompt: &str,
     wait: bool,
     timeout: Duration,
-    refuse: Refuse<'_>,
+    refuse: Option<Refuse<'_>>,
 ) -> Result<Option<PromptOutcome>, Error> {
     let text = prompt.trim_end_matches(['\r', '\n']);
     if text.len() > MAX_INPUT {
@@ -531,12 +547,26 @@ async fn chat_prompt(
     let (status, mut events, sent_after) = {
         let mgr = state.read().await;
         mgr.find_pane(pane_id).ok_or(Error::PaneNotFound(pane_id))?;
+        if !mgr.chats.live(pane_id) {
+            return Err(Error::Conflict(
+                "the chat's agent isn't running; resume it first".into(),
+            ));
+        }
         if agent_id.is_some_and(|id| mgr.agent_id(pane_id) != Some(id)) {
             return Err(Error::Conflict(
                 "the agent has exited or was replaced".into(),
             ));
         }
         let status = mgr.agent_status(pane_id);
+        if wait
+            && status
+                .as_ref()
+                .is_some_and(|s| s.state == AgentState::Blocked)
+        {
+            return Err(Error::Conflict(
+                "the agent is blocked; answer its request first".into(),
+            ));
+        }
         if wait
             && status
                 .as_ref()
@@ -547,7 +577,7 @@ async fn chat_prompt(
                     .into(),
             ));
         }
-        if let Some(reason) = refuse(&mgr) {
+        if let Some(reason) = refuse.and_then(|refuse| refuse(&mgr)) {
             return Err(Error::Conflict(reason.into()));
         }
         let command = crate::chat::event::HostCommand::Prompt {
@@ -557,7 +587,7 @@ async fn chat_prompt(
         crate::chat::sockets::check_command(&command).map_err(Error::Invalid)?;
         let sent_after = mgr.chats.last_seq(pane_id).unwrap_or(0);
         mgr.chats
-            .send(pane_id, command, true)
+            .send(pane_id, command, refuse.is_some())
             .map_err(Error::Conflict)?;
         (status, mgr.statuses().subscribe(), sent_after)
     };

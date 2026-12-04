@@ -118,20 +118,21 @@ pub(super) async fn resume_interrupted(state: &AppState) {
     }
 }
 
-/// The pane's `InputSender::typed`, and when its chat was last prompted by
-/// someone.
-type Typed = (u64, Option<u64>);
-
-fn typed(mgr: &SessionManager, pane: Uuid) -> Option<Typed> {
+fn typed(mgr: &SessionManager, pane: Uuid, interface: Interface) -> Option<u64> {
     let found = mgr.find_pane(pane)?;
-    Some((found.pty.input_tx.typed(), mgr.chats.typed_at(pane)))
+    Some(match interface {
+        Interface::Chat => mgr.chats.typed(pane),
+        Interface::Tui => found.pty.input_tx.typed(),
+    })
 }
 
 /// Whether the pane's agent can take a follow-up: a chat's only while its
 /// host runs.
 fn agent_alive(mgr: &SessionManager, task: &Task, pane: Uuid) -> bool {
     match task.interface {
-        Interface::Chat => mgr.chats.live(pane),
+        Interface::Chat => mgr
+            .agent_status(pane)
+            .is_some_and(|status| status.source.as_deref() == Some("chat")),
         Interface::Tui => mgr.find_pane(pane).is_some() && mgr.agent_status(pane).is_some(),
     }
 }
@@ -143,7 +144,7 @@ struct Watch {
     seen_working: bool,
     settled_since: Option<Instant>,
     /// What was typed in the pane once this server launched the step.
-    typed: Option<Typed>,
+    typed: Option<u64>,
     /// Why a reminder couldn't be submitted, until the agent works again.
     unsent: Option<String>,
     blocked: bool,
@@ -274,7 +275,7 @@ resolved, or choose Clean up to discard the worktree's changes."
             let mgr = state.read().await;
             let pane = mgr.tasks.get(task.id).and_then(|t| t.steps[index].pane_id);
             if let Some(watch) = self.watches.get_mut(&(task.id, index)) {
-                watch.typed = pane.and_then(|pane| typed(&mgr, pane));
+                watch.typed = pane.and_then(|pane| typed(&mgr, pane, task.interface));
             }
             return launched;
         }
@@ -317,7 +318,8 @@ resolved, or choose Clean up to discard the worktree's changes."
         let Some(before) = watch.typed else {
             return need;
         };
-        let typed = |mgr: &SessionManager| typed(mgr, pane).is_none_or(|now| now != before);
+        let typed =
+            |mgr: &SessionManager| typed(mgr, pane, task.interface).is_none_or(|now| now != before);
         if typed(&*state.read().await) {
             return need;
         }
@@ -380,13 +382,21 @@ its input with Ctrl+U in the pane, or submit it."
         let pane = task.steps[index].pane_id?;
         let (exists, status, failure) = {
             let mgr = state.read().await;
-            // A chat's agent ended with its host.
-            let ended = task.interface == Interface::Chat && !mgr.chats.live(pane);
-            (
-                mgr.find_pane(pane).is_some(),
-                mgr.agent_status(pane).filter(|_| !ended),
-                mgr.agent_failure(pane),
-            )
+            let chat = task.interface == Interface::Chat;
+            let status = mgr
+                .agent_status(pane)
+                .filter(|status| !chat || status.source.as_deref() == Some("chat"));
+            let failure = mgr.agent_failure(pane).or_else(|| {
+                if chat && status.is_none() {
+                    let turn = mgr.chats.state(pane)?.last_turn?;
+                    use crate::chat::event::TurnEnd;
+                    if matches!(turn.reason, TurnEnd::Error | TurnEnd::Limit) {
+                        return turn.message.or_else(|| Some("The turn failed".into()));
+                    }
+                }
+                None
+            });
+            (mgr.find_pane(pane).is_some(), status, failure)
         };
         let watch = self
             .watches
@@ -400,6 +410,9 @@ its input with Ctrl+U in the pane, or submit it."
             ));
         }
         let Some(status) = status else {
+            if let Some(failure) = failure {
+                return Some((AttentionReason::AgentError, Some(failure), Some(pane)));
+            }
             if watch.seen_agent || watch.since.elapsed() > START_GRACE {
                 let message = if watch.seen_agent {
                     "The agent exited without reporting."
@@ -1741,6 +1754,14 @@ pub async fn clean_up(
     keep_branch: bool,
     force: bool,
 ) -> Result<(), String> {
+    let stopping = {
+        let mgr = state.read().await;
+        task.agent_panes()
+            .into_iter()
+            .filter(|pane| super::stop_chat(&mgr, *pane))
+            .collect::<Vec<_>>()
+    };
+    super::wait_for_chats_to_stop(state, &stopping).await;
     {
         // Removing the worktree refuses while a pane runs a program.
         let mut mgr = state.write().await;
@@ -2161,7 +2182,7 @@ mod tests {
         let mut runner = Runner::default();
         let mut watch = Watch::new();
         watch.settled_since = Instant::now().checked_sub(SETTLE_GRACE);
-        watch.typed = typed(&mgr, pane);
+        watch.typed = typed(&mgr, pane, Interface::Tui);
         runner.watches.insert((id, 0), watch);
         let state = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
         set_state(&state, pane, AgentState::Idle).await;
@@ -2278,6 +2299,7 @@ mod tests {
         match commands.try_recv() {
             Ok(ServerToHost::Command {
                 command: HostCommand::Prompt { text, .. },
+                automated: true,
             }) => assert!(text.contains("is waiting for you"), "{text}"),
             _ => panic!("no prompt"),
         }
@@ -2305,8 +2327,19 @@ mod tests {
 
         // Its host ended: the agent exited.
         let (mut runner, state, task, pane, _, conn) = stalled_chat().await;
+        state.write().await.set_host_status(
+            pane,
+            crate::session::AgentStatus {
+                state: AgentState::Working,
+                source: Some("chat".into()),
+                ..Default::default()
+            },
+            None,
+        );
         runner.observe(&state, &task, 0).await;
         state.read().await.chats.detach(pane, conn);
+        assert!(runner.observe(&state, &task, 0).await.is_none());
+        state.write().await.end_host(pane);
         let (reason, ..) = runner.observe(&state, &task, 0).await.unwrap();
         assert_eq!(reason, AttentionReason::AgentExited);
     }
@@ -2335,7 +2368,7 @@ mod tests {
         marking.await.unwrap().unwrap();
         let mgr = state.read().await;
         assert_eq!(
-            typed(&mgr, pane),
+            typed(&mgr, pane, Interface::Tui),
             runner.watches[&(task.id, 0)].typed,
             "left in the input"
         );
@@ -2567,7 +2600,7 @@ mod tests {
         restarting.await.unwrap().unwrap();
         let mgr = state.read().await;
         assert_eq!(
-            typed(&mgr, pane),
+            typed(&mgr, pane, Interface::Tui),
             runner.watches[&(task.id, 0)].typed,
             "left in the input"
         );

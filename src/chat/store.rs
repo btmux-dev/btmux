@@ -7,22 +7,21 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, mpsc};
 use uuid::Uuid;
 
-use super::event::{AgentCli, ChatEvent, HostCommand, SeqEvent, ServerToHost, TurnEnd};
+use super::event::{AgentCli, Answer, ChatEvent, HostCommand, SeqEvent, ServerToHost, TurnEnd};
 use super::transcript::{request_id_of, ChatState, BUDGET};
 use crate::session::{AgentState, AgentStatus};
 
-/// One event from a host; bigger ones become an error.
-pub const MAX_EVENT: usize = 2 * 1024 * 1024;
 /// Chat files unchanged this long are removed.
 const PRUNE_AFTER: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// A file grown past this is rewritten from the transcript.
 const COMPACT_BYTES: u64 = 2 * BUDGET as u64;
+const LAUNCH_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The chat a pane shows, saved with the pane.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -132,11 +131,8 @@ struct Chat {
     answered: HashSet<String>,
     /// The state last given to the pane's agent.
     shown: Option<Shown>,
-    /// Prompts sent by automation not yet seen as user messages.
-    automated: u64,
-    /// When someone last prompted it themselves (a browser or the pane), in
-    /// Unix milliseconds.
-    typed_at: Option<u64>,
+    /// Changes when someone prompts the chat themselves.
+    typed: u64,
     saved_seq: u64,
     saved_bytes: u64,
     /// The next save rewrites the file.
@@ -152,8 +148,7 @@ impl Chat {
             viewers: broadcast::channel(256).0,
             answered: HashSet::new(),
             shown: None,
-            automated: 0,
-            typed_at: None,
+            typed: 0,
             saved_seq: 0,
             saved_bytes: 0,
             rewrite: true,
@@ -162,7 +157,9 @@ impl Chat {
 
     fn snapshot(&self, since: Option<u64>) -> ChatSnapshot {
         let first = self.transcript.since(0).next().map(|e| e.seq);
-        let partial = since.filter(|since| first.is_none_or(|first| first <= since + 1));
+        let partial = since.filter(|since| {
+            *since <= self.transcript.last_seq() && first.is_none_or(|first| first <= since + 1)
+        });
         ChatSnapshot {
             chat: self.info.clone(),
             live: self.host.is_some(),
@@ -243,7 +240,7 @@ pub fn chat_file(dir: &Path, id: Uuid) -> PathBuf {
 #[derive(Default)]
 pub struct Chats {
     chats: Mutex<HashMap<Uuid, Chat>>,
-    launches: Mutex<HashMap<Uuid, Launch>>,
+    launches: Mutex<HashMap<Uuid, (Instant, Launch)>>,
     dir: Mutex<Option<PathBuf>>,
     next_conn: AtomicU64,
 }
@@ -255,10 +252,58 @@ struct Header {
 }
 
 pub struct Save {
+    id: Uuid,
     path: PathBuf,
     /// The whole file, else lines to append.
     rewrite: bool,
     text: String,
+}
+
+impl Chat {
+    fn save(&mut self, dir: &Path, force: bool) -> Option<Save> {
+        let last = self.transcript.last_seq();
+        let compact = self.saved_bytes > COMPACT_BYTES;
+        if !force && !compact && last == self.saved_seq && !(self.rewrite && last > 0) {
+            return None;
+        }
+        let rewrite = force || self.rewrite || compact;
+        let id = self.info.id;
+        let mut text = String::new();
+        if rewrite {
+            if let Ok(header) = serde_json::to_string(&Header {
+                chat: self.info.clone(),
+            }) {
+                text.push_str(&header);
+                text.push('\n');
+            }
+        }
+        let from = if rewrite { 0 } else { self.saved_seq };
+        for event in self.transcript.since(from) {
+            if matches!(
+                event.event,
+                ChatEvent::AssistantDelta { .. } | ChatEvent::ThinkingDelta { .. }
+            ) {
+                continue;
+            }
+            if let Ok(line) = serde_json::to_string(event) {
+                text.push_str(&line);
+                text.push('\n');
+            }
+        }
+        self.saved_seq = last;
+        self.saved_bytes = if rewrite {
+            text.len() as u64
+        } else {
+            self.saved_bytes + text.len() as u64
+        };
+        self.rewrite = false;
+        Some(Save {
+            id,
+            path: chat_file(dir, id),
+            rewrite,
+            text,
+        })
+    }
 }
 
 impl Chats {
@@ -299,7 +344,9 @@ impl Chats {
             chat.transcript.push(event);
         }
         chat.saved_seq = chat.transcript.last_seq();
-        chat.rewrite = false;
+        // The file may be missing or be an event-only file from an upgrade.
+        // Write the header before any append.
+        chat.rewrite = true;
         chat.shown = Some(Shown::of(chat.transcript.state()));
         if let Some(old) = chats.insert(pane, chat) {
             old.send_viewers(&ChatServerMessage::Snapshot { chat: None });
@@ -370,24 +417,26 @@ impl Chats {
         let mut kept = Vec::with_capacity(events.len());
         let mut changes = Changes::default();
         for mut event in events {
-            if serde_json::to_string(&event.event).map_or(true, |text| text.len() > MAX_EVENT) {
-                event.event = ChatEvent::Error {
-                    message: "An event too big to show was left out.".into(),
-                };
+            if event.seq <= chat.transcript.last_seq() || event.seq > (1_u64 << 53) - 1 {
+                continue;
+            }
+            event.event = chat.transcript.prepare(event.event);
+            if let ChatEvent::SessionInfo { info } = &mut event.event {
+                info.session_id = info
+                    .session_id
+                    .take()
+                    .filter(|id| super::sockets::valid_session(id));
             }
             match &event.event {
                 ChatEvent::RequestDone { request_id, .. } => {
                     chat.answered.remove(request_id);
                 }
+                ChatEvent::TurnEnded { .. } => chat.answered.clear(),
                 ChatEvent::UserMessage {
                     automated: true, ..
                 } => {}
                 ChatEvent::UserMessage { .. } => {
-                    if chat.automated > 0 {
-                        chat.automated -= 1;
-                    } else {
-                        chat.typed_at = Some(super::event::now_millis());
-                    }
+                    chat.typed += 1;
                 }
                 ChatEvent::SessionInfo { info }
                     if info.session_id.is_some() && info.session_id != chat.info.session_id =>
@@ -433,32 +482,50 @@ impl Chats {
             .ok_or("the chat's agent isn't running; resume it first")?;
         let prompt = matches!(command, HostCommand::Prompt { .. });
         host.tx
-            .send(ServerToHost::Command { command })
+            .send(ServerToHost::Command { command, automated })
             .map_err(|_| "the chat's agent isn't running")?;
-        if prompt {
-            if automated {
-                chat.automated += 1;
-            } else {
-                chat.typed_at = Some(super::event::now_millis());
-            }
+        if prompt && !automated {
+            chat.typed += 1;
         }
         Ok(())
     }
 
-    /// Claims the answer to `request_id`: false if it isn't pending, or was
-    /// already answered here.
-    pub fn claim_answer(&self, pane: Uuid, request_id: &str) -> bool {
+    /// Forwards the first answer. A failed send leaves the request pending.
+    pub fn answer(&self, pane: Uuid, request_id: String, answer: Answer) -> Result<bool, String> {
         let mut chats = self.chats.lock().unwrap();
-        let Some(chat) = chats.get_mut(&pane) else {
-            return false;
-        };
-        let pending = chat
+        let chat = chats.get_mut(&pane).ok_or("this pane has no chat")?;
+        let Some(pending) = chat
             .transcript
             .state()
             .pending
             .iter()
-            .any(|event| request_id_of(event).is_some_and(|id| id == request_id));
-        pending && chat.answered.insert(request_id.to_string())
+            .find(|event| request_id_of(event) == Some(&request_id))
+        else {
+            return Ok(false);
+        };
+        if chat.answered.contains(&request_id) {
+            return Ok(false);
+        }
+        if let ChatEvent::Permission { options, .. } = &pending.event {
+            if !options
+                .iter()
+                .any(|option| Some(&option.id) == answer.option_id.as_ref())
+            {
+                return Err("choose one of the request's permission options".into());
+            }
+        }
+        let host = chat.host.as_ref().ok_or("the chat's agent isn't running")?;
+        host.tx
+            .send(ServerToHost::Command {
+                command: HostCommand::Answer {
+                    request_id: request_id.clone(),
+                    answer,
+                },
+                automated: false,
+            })
+            .map_err(|_| "the chat's agent isn't running")?;
+        chat.answered.insert(request_id);
+        Ok(true)
     }
 
     /// A snapshot, and the stream of what follows it.
@@ -493,14 +560,17 @@ impl Chats {
             .map(|chat| chat.info.clone())
     }
 
-    /// When someone last prompted the pane's chat themselves, in Unix ms.
     pub fn last_seq(&self, pane: Uuid) -> Option<u64> {
         let chats = self.chats.lock().unwrap();
         chats.get(&pane).map(|chat| chat.transcript.last_seq())
     }
 
-    pub fn typed_at(&self, pane: Uuid) -> Option<u64> {
-        self.chats.lock().unwrap().get(&pane)?.typed_at
+    pub fn typed(&self, pane: Uuid) -> u64 {
+        self.chats
+            .lock()
+            .unwrap()
+            .get(&pane)
+            .map_or(0, |chat| chat.typed)
     }
 
     /// The state of the pane's chat, if loaded.
@@ -513,28 +583,39 @@ impl Chats {
     }
 
     /// The host ended the chat on purpose: the pane no longer shows it.
-    pub fn end(&self, pane: Uuid, conn: u64) -> Option<Uuid> {
+    pub fn end(&self, pane: Uuid, conn: u64, keep: impl Fn(Uuid) -> bool) -> bool {
         let mut chats = self.chats.lock().unwrap();
         if chats
             .get(&pane)
             .and_then(|chat| chat.host.as_ref())
             .is_none_or(|host| host.conn != conn)
         {
-            return None;
+            return false;
         }
-        let chat = chats.remove(&pane)?;
-        chat.send_viewers(&ChatServerMessage::Snapshot { chat: None });
-        Some(chat.info.id)
+        let chat = chats.remove(&pane).expect("host checked above");
+        drop(chats);
+        self.retire(chat, keep);
+        true
     }
 
     /// The pane closed: its chat goes, and its file unless `keep`.
-    pub fn pane_closed(&self, pane: Uuid, keep: impl Fn(Uuid) -> bool) {
+    pub fn pane_closed(&self, pane: Uuid, id: Option<Uuid>, keep: impl Fn(Uuid) -> bool) {
         self.launches.lock().unwrap().remove(&pane);
         let chat = self.chats.lock().unwrap().remove(&pane);
         if let Some(chat) = chat {
-            chat.send_viewers(&ChatServerMessage::Snapshot { chat: None });
-            if !keep(chat.info.id) {
-                self.forget(chat.info.id);
+            self.retire(chat, keep);
+        } else if let Some(id) = id.filter(|id| !keep(*id)) {
+            self.forget(id);
+        }
+    }
+
+    fn retire(&self, mut chat: Chat, keep: impl Fn(Uuid) -> bool) {
+        chat.send_viewers(&ChatServerMessage::Snapshot { chat: None });
+        if !keep(chat.info.id) {
+            self.forget(chat.info.id);
+        } else if let Some(save) = self.dir().and_then(|dir| chat.save(&dir, true)) {
+            if let Err(error) = save.write() {
+                tracing::warn!("cannot save {}: {error}", save.path.display());
             }
         }
     }
@@ -546,12 +627,21 @@ impl Chats {
         }
     }
 
-    pub fn set_launch(&self, pane: Uuid, launch: Launch) {
-        self.launches.lock().unwrap().insert(pane, launch);
+    pub fn set_launch(&self, pane: Uuid, launch: Launch) -> bool {
+        let mut launches = self.launches.lock().unwrap();
+        if launches
+            .get(&pane)
+            .is_some_and(|(when, _)| when.elapsed() < LAUNCH_TIMEOUT)
+        {
+            return false;
+        }
+        launches.insert(pane, (Instant::now(), launch));
+        true
     }
 
     pub fn take_launch(&self, pane: Uuid) -> Option<Launch> {
-        self.launches.lock().unwrap().remove(&pane)
+        let (when, launch) = self.launches.lock().unwrap().remove(&pane)?;
+        (when.elapsed() < LAUNCH_TIMEOUT).then_some(launch)
     }
 
     /// What to write since the last save.
@@ -559,51 +649,33 @@ impl Chats {
         let Some(dir) = self.dir() else {
             return Vec::new();
         };
-        let mut saves = Vec::new();
-        for chat in self.chats.lock().unwrap().values_mut() {
-            let last = chat.transcript.last_seq();
-            let compact = chat.saved_bytes > COMPACT_BYTES;
-            if last == chat.saved_seq && !compact && !(chat.rewrite && last > 0) {
-                continue;
-            }
-            let rewrite = chat.rewrite || compact;
-            let mut text = String::new();
-            if rewrite {
-                if let Ok(header) = serde_json::to_string(&Header {
-                    chat: chat.info.clone(),
-                }) {
-                    text.push_str(&header);
-                    text.push('\n');
-                }
-            }
-            let from = if rewrite { 0 } else { chat.saved_seq };
-            for event in chat.transcript.since(from) {
-                if matches!(
-                    event.event,
-                    ChatEvent::AssistantDelta { .. } | ChatEvent::ThinkingDelta { .. }
-                ) {
-                    continue;
-                }
-                if let Ok(line) = serde_json::to_string(event) {
-                    text.push_str(&line);
-                    text.push('\n');
-                }
-            }
-            // Deltas wait for their final text.
-            chat.saved_seq = last;
-            chat.saved_bytes = if rewrite {
-                text.len() as u64
-            } else {
-                chat.saved_bytes + text.len() as u64
-            };
-            chat.rewrite = false;
-            saves.push(Save {
-                path: chat_file(&dir, chat.info.id),
-                rewrite,
-                text,
-            });
+        self.chats
+            .lock()
+            .unwrap()
+            .values_mut()
+            .filter_map(|chat| chat.save(&dir, false))
+            .collect()
+    }
+
+    fn retry_save(&self, id: Uuid) {
+        if let Some(chat) = self
+            .chats
+            .lock()
+            .unwrap()
+            .values_mut()
+            .find(|chat| chat.info.id == id)
+        {
+            chat.rewrite = true;
         }
-        saves
+    }
+
+    pub fn save_all(&self) {
+        for save in self.saves() {
+            if let Err(error) = save.write() {
+                tracing::warn!("cannot save {}: {error}", save.path.display());
+                self.retry_save(save.id);
+            }
+        }
     }
 }
 
@@ -654,16 +726,11 @@ pub fn spawn_saver(state: crate::AppState) {
         let mut tick = tokio::time::interval(Duration::from_secs(2));
         loop {
             tick.tick().await;
-            let saves = state.read().await.chats.saves();
-            if saves.is_empty() {
-                continue;
-            }
+            let state = state.clone();
             let _ = tokio::task::spawn_blocking(move || {
-                for save in saves {
-                    if let Err(error) = save.write() {
-                        tracing::warn!("cannot save {}: {error}", save.path.display());
-                    }
-                }
+                // Pane removal holds the write lock. A save cannot recreate
+                // a file after removal or overwrite a closing task's final save.
+                state.blocking_read().chats.save_all();
             })
             .await;
         }
@@ -671,10 +738,17 @@ pub fn spawn_saver(state: crate::AppState) {
 }
 
 /// Reads a saved chat: its header and events, bounded as a transcript.
-pub fn load(dir: &Path, id: Uuid) -> Option<(PaneChat, Vec<SeqEvent>)> {
-    let text = std::fs::read_to_string(chat_file(dir, id)).ok()?;
-    let mut lines = text.lines();
-    let header: Header = serde_json::from_str(lines.next()?).ok()?;
+pub fn load(dir: &Path, expected: &PaneChat) -> Option<(PaneChat, Vec<SeqEvent>)> {
+    let text = std::fs::read_to_string(chat_file(dir, expected.id)).ok()?;
+    let mut lines = text.lines().peekable();
+    let chat = match serde_json::from_str::<Header>(lines.peek()?) {
+        Ok(header) if header.chat.id == expected.id && header.chat.agent == expected.agent => {
+            lines.next();
+            header.chat
+        }
+        Ok(_) => return None,
+        Err(_) => expected.clone(),
+    };
     let mut transcript = super::transcript::Transcript::new(BUDGET);
     for line in lines {
         if let Ok(event) = serde_json::from_str::<SeqEvent>(line) {
@@ -682,7 +756,7 @@ pub fn load(dir: &Path, id: Uuid) -> Option<(PaneChat, Vec<SeqEvent>)> {
         }
     }
     let events = transcript.since(0).cloned().collect();
-    Some((header.chat, events))
+    Some((chat, events))
 }
 
 fn prune(dir: &Path, age: Duration) {
@@ -768,9 +842,21 @@ mod tests {
         // Repeats change nothing; old seqs are ignored.
         assert!(shown(vec![at(2, ChatEvent::TurnStarted)]).is_none());
         // The first answer wins.
-        assert!(chats.claim_answer(pane, "r"));
-        assert!(!chats.claim_answer(pane, "r"));
-        assert!(!chats.claim_answer(pane, "other"));
+        assert!(chats.answer(pane, "r".into(), Answer::default()).is_err());
+        let answer = || Answer {
+            option_id: Some("allow".into()),
+            ..Answer::default()
+        };
+        assert!(chats.answer(pane, "r".into(), answer()).unwrap());
+        assert!(!chats.answer(pane, "r".into(), answer()).unwrap());
+        assert!(!chats.answer(pane, "other".into(), answer()).unwrap());
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(ServerToHost::Command {
+                command: HostCommand::Answer { .. },
+                ..
+            })
+        ));
         let done = ChatEvent::RequestDone {
             request_id: "r".into(),
             outcome: None,
@@ -791,7 +877,8 @@ mod tests {
         assert!(matches!(
             rx.try_recv(),
             Ok(ServerToHost::Command {
-                command: HostCommand::Interrupt
+                command: HostCommand::Interrupt,
+                ..
             })
         ));
         // Another connection's events don't count; after a detach none do.
@@ -824,13 +911,16 @@ mod tests {
         let user = |seq| message(seq, false);
         // The launch prompt.
         chats.host_events(pane, conn, vec![message(1, true)]);
-        assert_eq!(chats.typed_at(pane), None);
+        assert_eq!(chats.typed(pane), 0);
         chats.send(pane, prompt(), true).unwrap();
-        chats.host_events(pane, conn, vec![user(2)]);
-        assert_eq!(chats.typed_at(pane), None);
+        chats.host_events(pane, conn, vec![message(2, true)]);
+        assert_eq!(chats.typed(pane), 0);
         // Typed in the pane.
         chats.host_events(pane, conn, vec![user(3)]);
-        assert!(chats.typed_at(pane).is_some());
+        assert_eq!(chats.typed(pane), 1);
+        // Explicit messages are counted as soon as they're submitted.
+        chats.send(pane, prompt(), false).unwrap();
+        assert_eq!(chats.typed(pane), 2);
     }
 
     #[test]
@@ -864,16 +954,53 @@ mod tests {
         for save in saves {
             save.write().unwrap();
         }
-        let (loaded, events) = load(dir.0.as_path(), chat.id).unwrap();
+        let (loaded, events) = load(dir.0.as_path(), &chat).unwrap();
         assert_eq!(loaded, chat);
         let kinds: Vec<_> = events.iter().map(|e| (e.seq, e.event.clone())).collect();
         assert_eq!(kinds, [(1, ChatEvent::TurnStarted), (3, message)]);
         // Closing the pane removes it unless kept.
-        chats.pane_closed(pane, |_| true);
+        chats.host_events(
+            pane,
+            conn,
+            vec![at(
+                4,
+                ChatEvent::Error {
+                    message: "last event".into(),
+                },
+            )],
+        );
+        chats.pane_closed(pane, Some(chat.id), |_| true);
         assert!(chat_file(dir.0.as_path(), chat.id).exists());
+        assert_eq!(load(&dir.0, &chat).unwrap().1.last().unwrap().seq, 4);
         chats.insert_loaded(pane, chat.clone(), events);
-        chats.pane_closed(pane, |_| false);
+        chats.pane_closed(pane, Some(chat.id), |_| false);
         assert!(!chat_file(dir.0.as_path(), chat.id).exists());
+    }
+
+    #[test]
+    fn replay_into_a_missing_file_writes_the_header() {
+        let dir = TempDir::new();
+        let chats = Chats::default();
+        *chats.dir.lock().unwrap() = Some(dir.0.clone());
+        let pane = Uuid::new_v4();
+        let chat = info();
+        chats.insert_loaded(pane, chat.clone(), vec![]);
+        let (tx, _) = mpsc::unbounded_channel();
+        let (_, conn, _) = chats.attach(pane, chat.clone(), tx);
+        let event = at(1, ChatEvent::TurnStarted);
+        chats.host_events(pane, conn, vec![event.clone()]);
+        chats.save_all();
+        let file = chat_file(&dir.0, chat.id);
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Header>(text.lines().next().unwrap())
+                .unwrap()
+                .chat,
+            chat
+        );
+        // Recover existing files written by an upgrade before the first save.
+        std::fs::write(file, text.split_once('\n').unwrap().1).unwrap();
+        assert_eq!(load(&dir.0, &chat).unwrap().1, [event]);
     }
 
     #[test]

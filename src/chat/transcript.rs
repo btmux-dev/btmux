@@ -13,6 +13,7 @@ pub const BUDGET: usize = 32 * 1024 * 1024;
 const KEPT_OUTPUT: usize = 2 * 1024;
 /// One tool output, cut when it arrives.
 pub const MAX_OUTPUT: usize = 256 * 1024;
+const MAX_PENDING: usize = 16;
 
 /// How the last turn ended.
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -56,7 +57,16 @@ impl ChatState {
             }
             ChatEvent::UserMessage { .. } => self.prompts += 1,
             ChatEvent::Permission { .. } | ChatEvent::Question { .. } => {
-                self.pending.push(event.clone())
+                let id = request_id_of(event);
+                if let Some(pending) = self
+                    .pending
+                    .iter_mut()
+                    .find(|pending| request_id_of(pending) == id)
+                {
+                    *pending = event.clone();
+                } else if self.pending.len() < MAX_PENDING {
+                    self.pending.push(event.clone());
+                }
             }
             ChatEvent::RequestDone { request_id, .. } => self
                 .pending
@@ -78,12 +88,12 @@ pub fn request_id_of(event: &SeqEvent) -> Option<&String> {
 
 #[derive(Default)]
 pub struct Transcript {
-    events: VecDeque<SeqEvent>,
+    events: VecDeque<(SeqEvent, usize)>,
     bytes: usize,
     budget: usize,
     last_seq: u64,
     state: ChatState,
-    /// Ids of streamed texts not yet final, by their first delta's seq.
+    /// Ids of streamed texts not yet final, by their latest delta's seq.
     open: BTreeMap<String, u64>,
 }
 
@@ -103,9 +113,28 @@ impl Transcript {
         &self.state
     }
 
+    pub fn prepare(&self, event: ChatEvent) -> ChatEvent {
+        if let ChatEvent::Permission { request_id, .. } | ChatEvent::Question { request_id, .. } =
+            &event
+        {
+            if self.state.pending.len() >= MAX_PENDING
+                && !self
+                    .state
+                    .pending
+                    .iter()
+                    .any(|pending| request_id_of(pending) == Some(request_id))
+            {
+                return ChatEvent::Error {
+                    message: "Too many unanswered requests.".into(),
+                };
+            }
+        }
+        super::event::bound_event(event)
+    }
+
     pub fn since(&self, seq: u64) -> impl Iterator<Item = &SeqEvent> {
-        let start = self.events.partition_point(|event| event.seq <= seq);
-        self.events.range(start..)
+        let start = self.events.partition_point(|(event, _)| event.seq <= seq);
+        self.events.range(start..).map(|(event, _)| event)
     }
 
     /// Numbers what follows after `seq`, for a chat whose earlier events
@@ -123,18 +152,18 @@ impl Transcript {
         self.state.apply(&event);
         match &mut event.event {
             ChatEvent::AssistantDelta { id, .. } | ChatEvent::ThinkingDelta { id, .. } => {
-                self.open.entry(id.clone()).or_insert(event.seq);
+                self.open.insert(id.clone(), event.seq);
             }
             ChatEvent::AssistantMessage { id, .. } | ChatEvent::Thinking { id, .. } => {
                 if self.open.remove(id.as_str()).is_some() {
                     let id = id.clone();
                     let mut removed = 0;
-                    self.events.retain(|old| {
+                    self.events.retain(|(old, weight)| {
                         let delta = matches!(&old.event,
                             ChatEvent::AssistantDelta { id: old, .. }
                             | ChatEvent::ThinkingDelta { id: old, .. } if *old == id);
                         if delta {
-                            removed += old.event.weight();
+                            removed += weight;
                         }
                         !delta
                     });
@@ -147,8 +176,9 @@ impl Transcript {
             } => super::event::truncate(output, MAX_OUTPUT),
             _ => {}
         }
-        self.bytes += event.event.weight();
-        self.events.push_back(event);
+        let weight = event.weight();
+        self.bytes += weight;
+        self.events.push_back((event, weight));
         self.shrink();
         true
     }
@@ -158,11 +188,10 @@ impl Transcript {
         if self.bytes <= self.budget {
             return;
         }
-        for event in &mut self.events {
+        for (event, weight) in &mut self.events {
             if self.bytes <= self.budget {
                 return;
             }
-            let before = event.event.weight();
             match &mut event.event {
                 ChatEvent::ToolUpdate { output, edits, .. } => {
                     if let Some(output) = output {
@@ -173,13 +202,20 @@ impl Transcript {
                 ChatEvent::ToolCall { edits, .. } => cut_edits(edits),
                 _ => continue,
             }
-            self.bytes = self.bytes - before + event.event.weight();
+            let before = *weight;
+            *weight = event.weight();
+            self.bytes = self.bytes - before + *weight;
         }
         while self.bytes > self.budget {
-            let Some(event) = self.events.pop_front() else {
+            let Some((_, weight)) = self.events.pop_front() else {
                 break;
             };
-            self.bytes -= event.event.weight();
+            self.bytes -= weight;
+        }
+        if let Some((first, _)) = self.events.front() {
+            self.open.retain(|_, seq| *seq >= first.seq);
+        } else {
+            self.open.clear();
         }
     }
 }

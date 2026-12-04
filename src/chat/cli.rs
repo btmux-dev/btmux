@@ -67,7 +67,16 @@ pub async fn run(profile: Option<&str>, args: ChatArgs) -> i32 {
             }
         };
     }
-    let agent = args.agent.unwrap_or_else(default_agent);
+    let agent = match args.agent {
+        Some(agent) => agent,
+        None => match default_agent(profile, pane).await {
+            Ok(agent) => agent,
+            Err(error) => {
+                eprintln!("btmux: {error}");
+                return 1;
+            }
+        },
+    };
     super::host::run(
         profile,
         super::host::Args {
@@ -83,11 +92,14 @@ pub async fn run(profile: Option<&str>, args: ChatArgs) -> i32 {
     .await
 }
 
-/// `[chat] default-agent` from this machine's config, else Claude Code.
-fn default_agent() -> AgentCli {
-    crate::config::config_path()
-        .filter(|path| path.exists())
-        .and_then(|path| crate::config::load(&path).ok())
-        .map(|config| config.chat.default_agent)
-        .unwrap_or_default()
+async fn default_agent(profile: Option<&str>, pane: uuid::Uuid) -> Result<AgentCli, String> {
+    let reply = crate::api_client::request(
+        profile,
+        Method::GET,
+        &format!("/api/panes/{pane}/chat-launch?default_agent=true"),
+        None,
+        Duration::from_secs(5),
+    )
+    .await?;
+    serde_json::from_str(&reply).map_err(|error| format!("invalid default chat agent: {error}"))
 }

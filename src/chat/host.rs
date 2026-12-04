@@ -55,10 +55,14 @@ pub struct Args {
 pub(super) enum LinkIn {
     Welcome {
         last_seq: u64,
+        interrupted: bool,
         settings: Option<HostSettings>,
         replay: oneshot::Sender<Vec<SeqEvent>>,
     },
-    Command(HostCommand),
+    Command {
+        command: HostCommand,
+        automated: bool,
+    },
     /// The server says the pane is gone.
     Gone,
 }
@@ -91,8 +95,6 @@ struct Host {
     /// Answers typed for the oldest question, by question id.
     typed: BTreeMap<String, String>,
     session: Option<String>,
-    /// The launch prompt's message is still to come.
-    launch_prompt: bool,
 }
 
 enum Exit {
@@ -135,15 +137,18 @@ impl Host {
         // The server's settings and where its copy ends, before any event.
         let mut settings = None;
         let mut server_seq = 0;
+        let mut previous_interrupted = false;
         if linked {
             match tokio::time::timeout(WELCOME_TIMEOUT, link_in.recv()).await {
                 Ok(Some(LinkIn::Welcome {
                     last_seq,
                     settings: given,
                     replay,
+                    interrupted,
                 })) => {
                     server_seq = last_seq;
                     settings = given;
+                    previous_interrupted = interrupted;
                     let _ = replay.send(Vec::new());
                 }
                 Ok(Some(LinkIn::Gone)) => return Err("this pane is gone".into()),
@@ -151,6 +156,7 @@ impl Host {
             }
         }
         let settings = settings.unwrap_or_default();
+        let signals = Signals::new();
         check_version(agent).await?;
         let cwd = std::env::current_dir()
             .map(|dir| dir.to_string_lossy().into_owned())
@@ -170,6 +176,7 @@ impl Host {
         let mut child = crate::agent_launch::piped(agent.into(), &argv)?
             .spawn()
             .map_err(|e| format!("cannot run {}: {e}", agent.program()))?;
+        let group = child.id();
         let stdin = child.stdin.take().ok_or("no agent stdin")?;
         let stdout = child.stdout.take().ok_or("no agent stdout")?;
         let stderr = child.stderr.take().ok_or("no agent stderr")?;
@@ -188,25 +195,33 @@ impl Host {
             writes,
             typed: BTreeMap::new(),
             session: args.resume.clone(),
-            launch_prompt: !args.prompt.is_empty(),
         };
         let mut out = Out::default();
+        if previous_interrupted {
+            out.event(ChatEvent::TurnEnded {
+                reason: super::event::TurnEnd::Interrupted,
+                usage: None,
+                message: None,
+            });
+        }
         host.driver.start(&mut out);
         if !args.prompt.is_empty() {
             let text = args.prompt.join(" ");
-            if let Err(error) = host.driver.command(
+            host.apply(out);
+            host.command(
                 HostCommand::Prompt {
                     text,
                     images: vec![],
                 },
-                &mut out,
-            ) {
-                out.event(ChatEvent::Error { message: error });
-            }
+                true,
+            );
+        } else {
+            host.apply(out);
         }
-        host.apply(out);
-        let exit = host.serve(stdout, stderr, &mut link_in, &mut child).await;
-        stop_agent(&mut child).await;
+        let exit = host
+            .serve(stdout, stderr, &mut link_in, &mut child, signals)
+            .await;
+        stop_agent(&mut child, group).await;
         match exit {
             Exit::Stop => {
                 host.bye(false).await;
@@ -240,9 +255,11 @@ impl Host {
                     .into_iter()
                     .map(OsString::from)
                     .collect();
+                let agent = host.agent;
+                drop(host);
                 print!("\r\n");
                 let _ = std::io::stdout().flush();
-                Ok(crate::agent_launch::exec(host.agent.into(), &args))
+                Ok(crate::agent_launch::exec(agent.into(), &args))
             }
         }
     }
@@ -253,6 +270,7 @@ impl Host {
         stderr: tokio::process::ChildStderr,
         link_in: &mut mpsc::UnboundedReceiver<LinkIn>,
         child: &mut tokio::process::Child,
+        mut interrupts: Signals,
     ) -> Exit {
         let mut stdout = BufReader::new(stdout);
         let mut stderr = BufReader::new(stderr).lines();
@@ -260,7 +278,6 @@ impl Host {
         let mut stdin_open = true;
         let mut stderr_open = true;
         let mut line = LineBuf::default();
-        let mut interrupts = Signals::new();
         let mut last_interrupt: Option<std::time::Instant> = None;
         loop {
             tokio::select! {
@@ -275,8 +292,11 @@ impl Host {
                     }
                     Ok(false) => {}
                     Err(_) => {
-                        let status = child.wait().await;
-                        return Exit::Agent(status.map_or_else(|e| e.to_string(), |s| s.to_string()));
+                        let status = child.try_wait().map_or_else(
+                            |e| e.to_string(),
+                            |status| status.map_or_else(|| "protocol stream closed".into(), |s| s.to_string()),
+                        );
+                        return Exit::Agent(status);
                     }
                 },
                 text = stderr.next_line(), if stderr_open => match text {
@@ -290,9 +310,16 @@ impl Host {
                     Some(LinkIn::Welcome { last_seq, replay, .. }) => {
                         let _ = replay.send(self.replay(last_seq));
                     }
-                    Some(LinkIn::Command(HostCommand::Stop)) => return Exit::Stop,
-                    Some(LinkIn::Command(HostCommand::ContinueInTui)) => return Exit::Tui,
-                    Some(LinkIn::Command(command)) => self.command(command),
+                    Some(LinkIn::Command { command: HostCommand::Stop, .. }) => return Exit::Stop,
+                    Some(LinkIn::Command { command: HostCommand::ContinueInTui, .. }) => {
+                        if self.session.as_deref().is_some_and(super::sockets::valid_session) {
+                            return Exit::Tui;
+                        }
+                        let mut out = Out::default();
+                        out.event(ChatEvent::Error { message: "The agent has no session to continue.".into() });
+                        self.apply(out);
+                    }
+                    Some(LinkIn::Command { command, automated }) => self.command(command, automated),
                     Some(LinkIn::Gone) => return Exit::Hangup,
                     None => self.link = None,
                 },
@@ -303,7 +330,7 @@ impl Host {
                 signal = interrupts.next() => match signal {
                     Signal::Interrupt => {
                         if self.driver.running() {
-                            self.command(HostCommand::Interrupt);
+                            self.command(HostCommand::Interrupt, false);
                         } else if last_interrupt.is_some_and(|at| at.elapsed() < Duration::from_secs(2)) {
                             return Exit::Stop;
                         } else {
@@ -317,10 +344,18 @@ impl Host {
         }
     }
 
-    fn command(&mut self, command: HostCommand) {
+    fn command(&mut self, command: HostCommand, automated: bool) {
         let mut out = Out::default();
         if let Err(message) = self.driver.command(command, &mut out) {
             out.event(ChatEvent::Error { message });
+        }
+        for event in &mut out.events {
+            if let ChatEvent::UserMessage {
+                automated: value, ..
+            } = event
+            {
+                *value = automated;
+            }
         }
         self.apply(out);
     }
@@ -333,10 +368,13 @@ impl Host {
         let pending = self.transcript.state().pending.first().cloned();
         let Some(pending) = pending else {
             self.typed.clear();
-            self.command(HostCommand::Prompt {
-                text: text.into(),
-                images: vec![],
-            });
+            self.command(
+                HostCommand::Prompt {
+                    text: text.into(),
+                    images: vec![],
+                },
+                false,
+            );
             return;
         };
         let number = text.parse::<usize>().ok().filter(|n| *n > 0);
@@ -353,13 +391,16 @@ impl Host {
                     ));
                     return;
                 };
-                self.command(HostCommand::Answer {
-                    request_id,
-                    answer: Answer {
-                        option_id: Some(option.id.clone()),
-                        ..Answer::default()
+                self.command(
+                    HostCommand::Answer {
+                        request_id,
+                        answer: Answer {
+                            option_id: Some(option.id.clone()),
+                            ..Answer::default()
+                        },
                     },
-                });
+                    false,
+                );
             }
             ChatEvent::Question {
                 request_id,
@@ -377,13 +418,16 @@ impl Host {
                     return;
                 }
                 let answers = std::mem::take(&mut self.typed);
-                self.command(HostCommand::Answer {
-                    request_id,
-                    answer: Answer {
-                        answers,
-                        ..Answer::default()
+                self.command(
+                    HostCommand::Answer {
+                        request_id,
+                        answer: Answer {
+                            answers,
+                            ..Answer::default()
+                        },
                     },
-                });
+                    false,
+                );
             }
             _ => {}
         }
@@ -398,11 +442,8 @@ impl Host {
             return;
         }
         let mut sent = Vec::with_capacity(out.events.len());
-        for mut event in out.events {
-            // The first prompt is the launch's, wherever a driver queued it.
-            if let ChatEvent::UserMessage { automated, .. } = &mut event {
-                *automated = std::mem::take(&mut self.launch_prompt);
-            }
+        for event in out.events {
+            let event = self.transcript.prepare(event);
             if let ChatEvent::RequestDone { request_id, .. } = &event {
                 if self
                     .transcript
@@ -566,23 +607,20 @@ async fn read_line(
 /// Refuses agents older than the protocol btmux was checked against.
 async fn check_version(agent: AgentCli) -> Result<(), String> {
     let program = crate::agent_launch::program(agent.into(), &|name| std::env::var_os(name));
-    let output = tokio::time::timeout(
+    let output = crate::agent_limits::run_to_end(
+        std::path::Path::new(&program),
+        None,
+        &["--version"],
         VERSION_TIMEOUT,
-        tokio::process::Command::new(&program)
-            .arg("--version")
-            .stdin(std::process::Stdio::null())
-            .kill_on_drop(true)
-            .output(),
     )
-    .await;
-    let output = match output {
-        Ok(Ok(output)) => output,
-        Ok(Err(error)) => return Err(format!("cannot run {}: {error}", agent.program())),
-        Err(_) => {
-            eprintln!("btmux: {} --version took too long", agent.program());
-            return Ok(());
-        }
-    };
+    .await?;
+    if !output.status.success() {
+        return Err(format!(
+            "{} --version failed ({})",
+            agent.program(),
+            output.status
+        ));
+    }
     let text = String::from_utf8_lossy(&output.stdout);
     let min = drivers::min_version(agent);
     match crate::system_info::version(&text) {
@@ -592,17 +630,14 @@ async fn check_version(agent: AgentCli) -> Result<(), String> {
             min.map(|n| n.to_string()).join(".")
         )),
         Some(_) => Ok(()),
-        None => {
-            eprintln!("btmux: cannot tell the version of {}", agent.program());
-            Ok(())
-        }
+        None => Err(format!("cannot tell the version of {}", agent.program())),
     }
 }
 
 /// Ends the agent's process group: politely, then not.
-async fn stop_agent(child: &mut tokio::process::Child) {
+async fn stop_agent(child: &mut tokio::process::Child, _group: Option<u32>) {
     #[cfg(unix)]
-    if let Some(pid) = child.id() {
+    if let Some(pid) = _group {
         // SAFETY: signals the group the child leads.
         unsafe { libc::killpg(pid as libc::pid_t, libc::SIGTERM) };
         if tokio::time::timeout(Duration::from_secs(2), child.wait())
@@ -729,9 +764,9 @@ pub(super) async fn link(
                                 continue;
                             };
                             let message = match message {
-                                ServerToHost::Welcome { last_seq, settings } => {
+                                ServerToHost::Welcome { last_seq, settings, interrupted } => {
                                     let (replay, events) = oneshot::channel();
-                                    if to_host.send(LinkIn::Welcome { last_seq, settings, replay }).is_err() {
+                                    if to_host.send(LinkIn::Welcome { last_seq, settings, replay, interrupted }).is_err() {
                                         return;
                                     }
                                     let Ok(Ok(events)) = tokio::time::timeout(WELCOME_TIMEOUT, events).await else {
@@ -743,7 +778,7 @@ pub(super) async fn link(
                                     ready = true;
                                     continue;
                                 }
-                                ServerToHost::Command { command } => LinkIn::Command(command),
+                                ServerToHost::Command { command, automated } => LinkIn::Command { command, automated },
                             };
                             if to_host.send(message).is_err() {
                                 return;
@@ -796,24 +831,23 @@ async fn send_events<S>(socket: &mut S, events: Vec<SeqEvent>) -> Result<(), ()>
 where
     S: futures_util::Sink<Message> + Unpin,
 {
-    let mut batch = Vec::new();
-    let mut bytes = 0;
+    const START: &str = r#"{"type":"events","events":["#;
+    let mut batch = String::from(START);
     for event in events {
-        let weight = event.event.weight();
-        if !batch.is_empty() && bytes + weight > BATCH_BYTES {
-            let frame = HostMessage::Events {
-                events: std::mem::take(&mut batch),
-            };
-            let text = serde_json::to_string(&frame).map_err(|_| ())?;
-            socket.send(Message::text(text)).await.map_err(|_| ())?;
-            bytes = 0;
+        let text = serde_json::to_string(&event).map_err(|_| ())?;
+        if batch.len() > START.len() && batch.len() + text.len() + 3 > BATCH_BYTES {
+            batch.push_str("]}");
+            let frame = std::mem::replace(&mut batch, String::from(START));
+            socket.send(Message::text(frame)).await.map_err(|_| ())?;
         }
-        bytes += weight;
-        batch.push(event);
+        if batch.len() > START.len() {
+            batch.push(',');
+        }
+        batch.push_str(&text);
     }
-    if !batch.is_empty() {
-        let text = serde_json::to_string(&HostMessage::Events { events: batch }).map_err(|_| ())?;
-        socket.send(Message::text(text)).await.map_err(|_| ())?;
+    if batch.len() > START.len() {
+        batch.push_str("]}");
+        socket.send(Message::text(batch)).await.map_err(|_| ())?;
     }
     Ok(())
 }

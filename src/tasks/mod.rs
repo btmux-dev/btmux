@@ -1343,6 +1343,26 @@ fn draft_of(
 /// How long a chat's host gets to stop before its pane closes.
 const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
+pub(super) fn stop_chat(mgr: &crate::session::manager::SessionManager, pane: Uuid) -> bool {
+    mgr.chats
+        .send(pane, crate::chat::event::HostCommand::Stop, true)
+        .is_ok()
+}
+
+pub(super) async fn wait_for_chats_to_stop(state: &AppState, panes: &[Uuid]) {
+    let deadline = tokio::time::Instant::now() + STOP_WAIT;
+    while !panes.is_empty() && tokio::time::Instant::now() < deadline {
+        let gone = {
+            let mgr = state.read().await;
+            panes.iter().all(|pane| !mgr.chats.live(*pane))
+        };
+        if gone {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
 /// Closes an agent's pane. A chat's host is told to stop first, so its chat
 /// ends rather than waiting to be resumed; its pane closes once it has.
 pub(crate) fn close_agent_pane(
@@ -1350,20 +1370,13 @@ pub(crate) fn close_agent_pane(
     mgr: &mut crate::session::manager::SessionManager,
     pane: Uuid,
 ) {
-    if mgr
-        .chats
-        .send(pane, crate::chat::event::HostCommand::Stop, true)
-        .is_err()
-    {
+    if !stop_chat(mgr, pane) {
         let _ = mgr.kill_pane_by_id(pane);
         return;
     }
     let state = state.clone();
     tokio::spawn(async move {
-        let deadline = tokio::time::Instant::now() + STOP_WAIT;
-        while state.read().await.chats.live(pane) && tokio::time::Instant::now() < deadline {
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
+        wait_for_chats_to_stop(&state, &[pane]).await;
         let mut mgr = state.write().await;
         if mgr.kill_pane_by_id(pane).is_ok() {
             crate::ws::control::broadcast_state(&mgr);
@@ -1490,6 +1503,7 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
         TaskAction::RestartStep => {
             let step = task.current_step().ok_or("No step is running")?.clone();
             let follows_up = task.follows_up(&step);
+            let reuse_pane = follows_up && task.interface == Interface::Tui;
             let prompting = match step.pane_id.filter(|_| follows_up) {
                 Some(pane) => prompt_lock(state, pane).await,
                 None => None,
@@ -1500,9 +1514,9 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
             if current.is_none_or(|current| current.steps.len() != task.steps.len()) {
                 return Err(STEP_ENDED.into());
             }
-            // A follow-up reuses the implementer's pane; anything else gets a new one.
+            // A TUI follow-up can reuse the implementer's pane.
             if let Some(pane) = step.pane_id {
-                if mgr.find_pane(pane).is_some() && !follows_up {
+                if mgr.find_pane(pane).is_some() && !reuse_pane {
                     let _ = mgr.kill_pane_by_id(pane);
                     crate::ws::control::broadcast_state(&mgr);
                 }
@@ -1513,10 +1527,10 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
                     step.chat = None;
                 }
                 // Its new agent takes over the role.
-                if !follows_up && task.by_implementer(&step) {
+                if !reuse_pane && task.by_implementer(&step) {
                     task.implementer_pane = None;
                 }
-                if !follows_up && step.kind.by_planner() {
+                if !reuse_pane && step.kind.by_planner() {
                     task.planner_pane = None;
                 }
                 if let Some(step) = task.current_step_mut() {

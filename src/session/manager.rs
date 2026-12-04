@@ -1185,6 +1185,13 @@ impl SessionManager {
         if self.find_pane(pane_id).is_none() {
             return false;
         }
+        if self
+            .agents
+            .get(&pane_id)
+            .is_some_and(|agent| agent.is_active() && agent.authority() == Authority::Host)
+        {
+            return true;
+        }
         if status.state == AgentState::Unknown {
             self.agents.remove(&pane_id);
         } else {
@@ -1382,7 +1389,9 @@ impl SessionManager {
         self.agents.remove(&pane.id);
         self.telemetry.pane_closed(pane.id, pane.pty.is_guest());
         self.chats
-            .pane_closed(pane.id, |chat| self.tasks.references_chat(chat));
+            .pane_closed(pane.id, pane.chat.as_ref().map(|chat| chat.id), |chat| {
+                self.tasks.references_chat(chat)
+            });
         if self.popups.close_pane(pane.id) {
             crate::popup::broadcast(self);
         }

@@ -285,6 +285,33 @@ pub struct SeqEvent {
     pub event: ChatEvent,
 }
 
+impl SeqEvent {
+    pub(super) fn weight(&self) -> usize {
+        serde_json::to_vec(self).map_or(0, |bytes| bytes.len())
+    }
+}
+
+/// Keep any single event small enough for replay and browser snapshots.
+pub(super) fn bound_event(event: ChatEvent) -> ChatEvent {
+    const MAX_EVENT: usize = 2 * 1024 * 1024;
+    const MAX_REQUEST: usize = 64 * 1024;
+    let limit = if matches!(
+        event,
+        ChatEvent::Permission { .. } | ChatEvent::Question { .. }
+    ) {
+        MAX_REQUEST
+    } else {
+        MAX_EVENT
+    };
+    if serde_json::to_vec(&event).is_ok_and(|bytes| bytes.len() <= limit) {
+        event
+    } else {
+        ChatEvent::Error {
+            message: "An event too big to show was left out.".into(),
+        }
+    }
+}
+
 /// An image sent with a prompt.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
@@ -363,12 +390,16 @@ pub enum ServerToHost {
     /// The last event the server holds; the host sends those after it.
     Welcome {
         last_seq: u64,
+        #[serde(default)]
+        interrupted: bool,
         /// `[chat]` settings, which flags given to the host override.
         #[serde(default)]
         settings: Option<HostSettings>,
     },
     Command {
         command: HostCommand,
+        #[serde(default)]
+        automated: bool,
     },
 }
 
@@ -378,59 +409,6 @@ pub struct HostSettings {
     /// The agent's `[chat] *-args`.
     #[serde(default)]
     pub extra_args: Vec<String>,
-}
-
-impl ChatEvent {
-    /// Text bytes, which the transcript budget counts.
-    pub fn weight(&self) -> usize {
-        match self {
-            Self::UserMessage { text, .. }
-            | Self::AssistantDelta { text, .. }
-            | Self::AssistantMessage { text, .. }
-            | Self::ThinkingDelta { text, .. }
-            | Self::Thinking { text, .. } => text.len() + 32,
-            Self::ToolCall {
-                title,
-                input,
-                edits,
-                ..
-            } => title.len() + input.to_string().len() + edits_weight(edits) + 64,
-            Self::ToolUpdate { output, edits, .. } => {
-                output.as_ref().map_or(0, String::len) + edits_weight(edits) + 64
-            }
-            Self::Plan { entries } => entries.iter().map(|e| e.content.len() + 16).sum(),
-            Self::Permission { title, detail, .. } => {
-                title.len() + detail.as_ref().map_or(0, String::len) + 128
-            }
-            Self::Question { questions, .. } => questions
-                .iter()
-                .map(|q| {
-                    q.question.len() + q.options.iter().map(|o| o.label.len() + 32).sum::<usize>()
-                })
-                .sum(),
-            Self::SessionInfo { info } => {
-                info.commands
-                    .iter()
-                    .map(|c| c.name.len() + c.description.as_ref().map_or(0, String::len))
-                    .sum::<usize>()
-                    + 128
-            }
-            Self::Error { message } => message.len() + 32,
-            Self::RequestDone { .. } | Self::TurnStarted | Self::TurnEnded { .. } => 64,
-        }
-    }
-}
-
-fn edits_weight(edits: &[FileEdit]) -> usize {
-    edits
-        .iter()
-        .map(|e| {
-            e.path.len()
-                + e.old_text.as_ref().map_or(0, String::len)
-                + e.new_text.as_ref().map_or(0, String::len)
-                + e.diff.as_ref().map_or(0, String::len)
-        })
-        .sum()
 }
 
 /// Cuts `text` to at most `max` bytes at a character boundary, saying so.

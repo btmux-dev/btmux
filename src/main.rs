@@ -712,7 +712,8 @@ async fn main() {
     capture::shutdown();
     if let Some(path) = state_file {
         let (snapshots, commands) = {
-            let mgr = state.read().await;
+            let mgr = state.write().await;
+            mgr.chats.save_all();
             (mgr.all_snapshots(), mgr.command_panes())
         };
         if let Err(error) = persistence::save(&path, &snapshots, &commands) {
