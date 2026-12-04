@@ -14,6 +14,11 @@ actions, saved state, and API types can change in any release.
   `<prefix> + m` or the `∑` button in the chat's header.
   ([PR 257](https://github.com/btmux-dev/btmux/pull/257))
 
+### Changed
+
+- The experimental `btmux-orchestrate` skill is removed; tasks replace it.
+  ([PR 258](https://github.com/btmux-dev/btmux/pull/258))
+
 ## [0.0.235] - 2026-12-04
 
 ### Added
