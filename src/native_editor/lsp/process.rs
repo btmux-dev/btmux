@@ -127,7 +127,7 @@ async fn on_host(
     }
     let (path, shell_path) = locate(config, shell)
         .await
-        .ok_or_else(|| format!("{} not found", config.command))?;
+        .ok_or_else(|| format!("{} not found", config.program_names()))?;
     let mut command = tokio::process::Command::new(path);
     command.args(&config.args).envs(&config.environment);
     if let Some(path) = shell_path {
@@ -142,7 +142,7 @@ pub async fn locate(
     config: &LanguageServerConfig,
     shell: &str,
 ) -> Option<(PathBuf, Option<OsString>)> {
-    for program in std::iter::once(&config.command).chain(&config.fallbacks) {
+    for program in config.programs() {
         let program = OsString::from(program);
         let [shell_path] = crate::agent_limits::programs_paths(
             shell,
@@ -209,8 +209,7 @@ fn sandbox_args(
         args.push((&config.command).into());
     } else {
         args.extend(["bash".into(), "-lc".into(), FIRST_FOUND.into()]);
-        args.push((&config.command).into());
-        args.extend(config.fallbacks.iter().map(OsString::from));
+        args.extend(config.programs().map(OsString::from));
         args.push("--".into());
     }
     args.extend(config.args.iter().map(OsString::from));
@@ -363,7 +362,10 @@ async fn run(
     tracing::info!(target: LOG_TARGET, "{label}: exited ({status})");
     // The guest shell's status for a missing program; a host server's own 127 is a crash.
     if sandboxed && code == Some(NOT_FOUND) {
-        return failed(format!("{} not found in the sandbox", config.command));
+        return failed(format!(
+            "{} not found in the sandbox",
+            config.program_names()
+        ));
     }
     Exit {
         message: match tail.last() {

@@ -614,7 +614,9 @@ async fn language_server(
     let path = crate::native_editor::lsp::process::locate(&server, &shell)
         .await
         .map(|(path, _)| path);
-    present(&name, &purpose, path, None)
+    let missing =
+        (!server.fallbacks.is_empty()).then(|| format!("Looked for {}.", server.program_names()));
+    present(&name, &purpose, path, missing)
 }
 
 /// The language servers some language uses: name, config, and purpose.

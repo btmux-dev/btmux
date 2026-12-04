@@ -520,6 +520,10 @@ mod tests {
             ["--stdio", "--autoLoadProjects", "--telemetryLevel=off"]
         );
         assert_eq!(roslyn.fallbacks, ["roslyn-language-server"]);
+        assert_eq!(
+            roslyn.program_names(),
+            format!("{} or roslyn-language-server", roslyn.command)
+        );
         assert_eq!(roslyn.timeout, Some(120));
         assert!(builtin.servers["rust-analyzer"].fallbacks.is_empty());
         assert_eq!(builtin.servers["rust-analyzer"].timeout, None);

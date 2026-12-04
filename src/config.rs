@@ -835,6 +835,20 @@ pub struct LanguageServerConfig {
     pub timeout: Option<u64>,
 }
 
+impl LanguageServerConfig {
+    /// `command`, then its fallbacks.
+    pub fn programs(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(&self.command)
+            .chain(&self.fallbacks)
+            .map(String::as_str)
+    }
+
+    /// The programs for messages: "a or b".
+    pub fn program_names(&self) -> String {
+        self.programs().collect::<Vec<_>>().join(" or ")
+    }
+}
+
 /// `[[language]]`: which files a language covers and its servers.
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
