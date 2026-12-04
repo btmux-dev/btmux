@@ -47,7 +47,7 @@ steps use too:
 | Agents run as | Terminals, or [chats](#agents-as-chats); by default `interface`                               |
 | Approval mode | When every agent of the task asks before acting; by default `permissions`. See [Approval mode](#approval-mode) |
 | Plan          | Optional. A planner, and optionally a plan reviewer and who revises the plan                  |
-| Implementer   | Claude Code, Codex, or Antigravity CLI, with a model and effort, or their defaults; or the planner |
+| Implementer   | Claude Code, Codex, Antigravity CLI, or Grok Build, with a model and effort, or their defaults; or the planner |
 | Review stages | Up to 8 reviews, each by an agent or the implementer itself, and who fixes what it finds      |
 | Questions     | Whether the planner, the implementer, and the reviewers ask you or decide themselves          |
 | Merging       | By you, or automatically once checks pass                                                     |
@@ -232,7 +232,7 @@ implementer's summary.
 An agent told not to ask that stops without reporting is reminded once to
 decide and report. If it stops again, the task waits for you. An agent that
 stops on an error, such as a rate limit, isn't reminded, as it would likely
-fail again. Claude Code and Antigravity CLI report such errors; Codex's hooks
+fail again. Claude Code, Antigravity CLI, and Grok Build report such errors; Codex's hooks
 don't, so a Codex error looks like any other stop. The task also waits,
 without a reminder, if anyone typed in the agent's pane during the step, since
 the reminder would submit an unsent draft, or if btmux restarted or was
@@ -266,6 +266,8 @@ show it. Each CLI gets its own flags for the mode:
 | Accept edits | `--permission-mode acceptEdits`        | `-a on-request -s workspace-write`            | `--mode accept-edits`            |
 | Auto         | `--permission-mode auto`               | `--approve-for-me`                            | `--mode auto`                    |
 | Bypass       | `--permission-mode bypassPermissions`  | `--dangerously-bypass-approvals-and-sandbox`  | `--dangerously-skip-permissions` |
+
+Grok Build takes Claude Code's `--permission-mode` values.
 
 Codex's terminal interface no longer takes `untrusted` approvals, so its Ask
 is its read-only sandbox, which asks before edits and before commands that
@@ -385,7 +387,8 @@ settings can run commands. Claude Code and Codex ask once per repository and
 then trust its worktrees, so only a repository's first task stops to ask.
 Antigravity CLI trusts single folders, and would ask in every task's new
 worktree; btmux trusts the worktree for that session when Antigravity trusts
-the repository or another of its worktrees, without saving it. btmux never
+the repository or another of its worktrees, without saving it. Grok Build
+trusts a repository's worktrees itself. btmux never
 answers for you: a repository no agent has been told to trust, such as a new
 clone, still asks once.
 
@@ -413,7 +416,7 @@ profile's mode.
 | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | `--plan AGENT[,model=M][,effort=E]`             | Plan first, with this planner                                                                                  |
 | `--plan-review AGENT[,model=M][,effort=E][,reviser=R]` | A review of the plan. `reviser` is `reviewer` (the default) or `planner`                               |
-| `--implementer AGENT[,model=M][,effort=E]`      | The implementer: `claude` (the default), `codex`, or `agy`; or `planner`, for the planner to implement its plan |
+| `--implementer AGENT[,model=M][,effort=E]`      | The implementer: `claude` (the default), `codex`, `agy`, or `grok`; or `planner`, for the planner to implement its plan |
 | `--review AGENT[,model=M][,effort=E][,fixer=F]` | A review stage; repeat it for more. `fixer` is `reviewer` (the default) or `implementer`. No stages by default |
 | `--review self`                                 | A stage where the implementer reviews its own work                                                             |
 
@@ -503,6 +506,7 @@ permissions = "auto"                          # "ask", "accept-edits", "auto", o
 claude-args = []                              # each agent's extra arguments
 codex-args = []
 agy-args = []
+grok-args = []
 trust-worktrees = true                        # see Trusting a repository
 fix-checks = 3                                # rounds of fixing failed checks; 0 is off
 interface = "tui"                             # "tui" (terminals) or "chat" for new tasks

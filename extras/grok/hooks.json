@@ -1,0 +1,117 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl --connect-timeout 1 --max-time 2 -H \"X-Btmux-Agent-Pid: ${PPID}\" -H \"Authorization: Bearer ${BTMUX_AUTH_TOKEN}\" -sS --fail -X POST -H 'Content-Type: application/json' --data-binary @- \"${BTMUX_API_URL}/api/panes/${BTMUX_PANE_ID}/notify\" >/dev/null 2>&1 || true # btmux-notify"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl --connect-timeout 1 --max-time 2 -H \"X-Btmux-Agent-Pid: ${PPID}\" -H \"Authorization: Bearer ${BTMUX_AUTH_TOKEN}\" -sS --fail -X POST -H 'Content-Type: application/json' --data-binary @- \"${BTMUX_API_URL}/api/panes/${BTMUX_PANE_ID}/notify\" >/dev/null 2>&1 || true # btmux-notify"
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl --connect-timeout 1 --max-time 2 -H \"X-Btmux-Agent-Pid: ${PPID}\" -H \"Authorization: Bearer ${BTMUX_AUTH_TOKEN}\" -sS --fail -X POST -H 'Content-Type: application/json' --data-binary @- \"${BTMUX_API_URL}/api/panes/${BTMUX_PANE_ID}/notify\" >/dev/null 2>&1 || true # btmux-notify"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl --connect-timeout 1 --max-time 2 -H \"X-Btmux-Agent-Pid: ${PPID}\" -H \"Authorization: Bearer ${BTMUX_AUTH_TOKEN}\" -sS --fail -X POST -H 'Content-Type: application/json' --data-binary @- \"${BTMUX_API_URL}/api/panes/${BTMUX_PANE_ID}/notify\" >/dev/null 2>&1 || true; printf '{}' # btmux-notify"
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl --connect-timeout 1 --max-time 2 -H \"X-Btmux-Agent-Pid: ${PPID}\" -H \"Authorization: Bearer ${BTMUX_AUTH_TOKEN}\" -sS --fail -X POST -H 'Content-Type: application/json' --data-binary @- \"${BTMUX_API_URL}/api/panes/${BTMUX_PANE_ID}/notify\" >/dev/null 2>&1 || true; printf '{}' # btmux-notify"
+          }
+        ]
+      }
+    ],
+    "StopCancelled": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl --connect-timeout 1 --max-time 2 -H \"X-Btmux-Agent-Pid: ${PPID}\" -H \"Authorization: Bearer ${BTMUX_AUTH_TOKEN}\" -sS --fail -X POST -H 'Content-Type: application/json' --data-binary @- \"${BTMUX_API_URL}/api/panes/${BTMUX_PANE_ID}/notify\" >/dev/null 2>&1 || true; printf '{}' # btmux-notify"
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl --connect-timeout 1 --max-time 2 -H \"X-Btmux-Agent-Pid: ${PPID}\" -H \"Authorization: Bearer ${BTMUX_AUTH_TOKEN}\" -sS --fail -X POST -H 'Content-Type: application/json' --data-binary @- \"${BTMUX_API_URL}/api/panes/${BTMUX_PANE_ID}/notify\" >/dev/null 2>&1 || true; printf '{}' # btmux-notify"
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl --connect-timeout 1 --max-time 2 -H \"X-Btmux-Agent-Pid: ${PPID}\" -H \"Authorization: Bearer ${BTMUX_AUTH_TOKEN}\" -sS --fail -X POST -H 'Content-Type: application/json' --data-binary @- \"${BTMUX_API_URL}/api/panes/${BTMUX_PANE_ID}/notify\" >/dev/null 2>&1 || true; printf '{}' # btmux-notify"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl --connect-timeout 1 --max-time 2 -H \"X-Btmux-Agent-Pid: ${PPID}\" -H \"Authorization: Bearer ${BTMUX_AUTH_TOKEN}\" -sS --fail -X POST -H 'Content-Type: application/json' --data-binary @- \"${BTMUX_API_URL}/api/panes/${BTMUX_PANE_ID}/notify\" >/dev/null 2>&1 || true; printf '{}' # btmux-notify",
+            "description": "Resume a blocked agent after its tool finishes"
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl --connect-timeout 1 --max-time 2 -H \"X-Btmux-Agent-Pid: ${PPID}\" -H \"Authorization: Bearer ${BTMUX_AUTH_TOKEN}\" -sS --fail -X POST -H 'Content-Type: application/json' --data-binary @- \"${BTMUX_API_URL}/api/panes/${BTMUX_PANE_ID}/notify\" >/dev/null 2>&1 || true; printf '{}' # btmux-notify",
+            "description": "Resume a blocked agent after its tool finishes"
+          }
+        ]
+      }
+    ],
+    "PermissionDenied": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl --connect-timeout 1 --max-time 2 -H \"X-Btmux-Agent-Pid: ${PPID}\" -H \"Authorization: Bearer ${BTMUX_AUTH_TOKEN}\" -sS --fail -X POST -H 'Content-Type: application/json' --data-binary @- \"${BTMUX_API_URL}/api/panes/${BTMUX_PANE_ID}/notify\" >/dev/null 2>&1 || true; printf '{}' # btmux-notify",
+            "description": "Resume a blocked agent after its tool finishes"
+          }
+        ]
+      }
+    ]
+  }
+}

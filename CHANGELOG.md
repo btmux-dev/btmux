@@ -18,6 +18,11 @@ actions, saved state, and API types can change in any release.
   `--permissions`, `[tasks] permissions`, profiles), for their agents in
   terminals and chats, shown in the task's details.
   ([PR 260](https://github.com/btmux-dev/btmux/pull/260))
+- Grok Build support: detection of its terminal interface, status hooks and
+  the skill through `btmux skill setup`, usage through `btmux grok`, its plan
+  limit in agent view, its models in the new task form, and Grok Build as a
+  task agent (`grok`) and in chats (`grok agent stdio`).
+  ([PR 261](https://github.com/btmux-dev/btmux/pull/261))
 
 ### Changed
 

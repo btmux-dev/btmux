@@ -152,6 +152,114 @@ pub fn detect_pane_agents(
         .collect()
 }
 
+/// `grok` subcommands, from `grok --help`.
+const GROK_COMMANDS: &[&str] = &[
+    "about",
+    "agent",
+    "agent-host",
+    "ah",
+    "automations",
+    "bedrock",
+    "clone",
+    "cloud",
+    "completions",
+    "doctor",
+    "du",
+    "disk-usage",
+    "env",
+    "export",
+    "generate-rule",
+    "rule",
+    "help",
+    "inspect",
+    "leader",
+    "login",
+    "logout",
+    "mcp",
+    "memory",
+    "models",
+    "persist",
+    "plugin",
+    "sessions",
+    "setup",
+    "team",
+    "trace",
+    "update",
+    "usage",
+    "version",
+    "v",
+    "whoami",
+    "worker",
+    "worktree",
+    "wrap",
+];
+
+/// `grok` options before a subcommand that take a value, from `grok --help`.
+const GROK_VALUE_OPTIONS: &[&str] = &[
+    "--add-dir",
+    "--agent",
+    "--agents",
+    "--allow",
+    "--allowedTools",
+    "--allowed-tools",
+    "--cwd",
+    "--debug-file",
+    "--deny",
+    "--disallowedTools",
+    "--disallowed-tools",
+    "--effort",
+    "--json-schema",
+    "--leader-socket",
+    "-m",
+    "--model",
+    "--max-turns",
+    "--output-format",
+    "--permission-mode",
+    "--reasoning-effort",
+    "--ref",
+    "--rules",
+    "-s",
+    "--session-id",
+    "--sandbox",
+    "--system-prompt",
+    "--system-prompt-file",
+    "--system-prompt-override",
+    "--tools",
+    "--worktree-ref",
+];
+
+/// Options whose value is optional: they take the next argument unless it
+/// is an option.
+const GROK_OPTIONAL_VALUE_OPTIONS: &[&str] = &["-r", "--resume", "-w", "--worktree"];
+
+/// Whether `grok ARGS` runs the TUI: neither a subcommand, found after any
+/// options, nor a headless run. After `--`, a word is a prompt.
+fn grok_is_tui(args: &[String]) -> bool {
+    let mut args = args.iter().map(String::as_str).peekable();
+    while let Some(arg) = args.next() {
+        let name = arg.split_once('=').map_or(arg, |(name, _)| name);
+        if matches!(name, "-p" | "--single" | "--prompt-file" | "--prompt-json") {
+            return false;
+        }
+        if arg == "--" {
+            return true;
+        }
+        if !arg.starts_with('-') {
+            return !GROK_COMMANDS.contains(&arg);
+        }
+        if arg.contains('=') {
+            continue;
+        }
+        let takes_next = GROK_VALUE_OPTIONS.contains(&arg)
+            || (GROK_OPTIONAL_VALUE_OPTIONS.contains(&arg)
+                && args.peek().is_some_and(|next| !next.starts_with('-')));
+        if takes_next {
+            args.next();
+        }
+    }
+    true
+}
+
 pub fn agent_name(process: &PaneProcess) -> Option<&'static str> {
     let executable = process
         .command
@@ -224,6 +332,9 @@ pub fn agent_name(process: &PaneProcess) -> Option<&'static str> {
         {
             Some("gemini")
         }
+        // Grok Build's TUI; its subcommands and headless runs aren't agents
+        // in the pane (chats run `grok agent stdio`).
+        "grok" if grok_is_tui(args) => Some("grok"),
         _ => None,
     }
 }
@@ -1318,6 +1429,41 @@ mod tests {
         assert_eq!(agent_name(&processes[3]), None);
         let detected = detect_pane_agents(&processes, &[(pane, 10, Some(12))]);
         assert_eq!(detected[0].1.pid, 12);
+    }
+
+    #[test]
+    fn grok_tui_is_an_agent_but_not_its_commands() {
+        let grok = |command: &[&str]| {
+            agent_name(&PaneProcess {
+                pid: 2,
+                parent: Some(1),
+                start_time: 2,
+                name: "grok".into(),
+                command: command.iter().map(|s| s.to_string()).collect(),
+                process_group: None,
+            })
+        };
+        assert_eq!(grok(&["grok"]), Some("grok"));
+        assert_eq!(
+            grok(&["/u/.local/bin/grok", "-m", "x", "--", "fix it"]),
+            Some("grok")
+        );
+        assert_eq!(grok(&["grok", "agent", "stdio"]), None);
+        assert_eq!(grok(&["grok", "usage", "--json"]), None);
+        assert_eq!(grok(&["grok", "-p", "hi"]), None);
+        assert_eq!(grok(&["grok", "--single=hi"]), None);
+        // Subcommands after global options and their values.
+        assert_eq!(grok(&["grok", "--debug", "usage", "--json"]), None);
+        assert_eq!(grok(&["grok", "--debug", "agent", "stdio"]), None);
+        assert_eq!(grok(&["grok", "-m", "grok-4.7", "models"]), None);
+        assert_eq!(grok(&["grok", "--model=grok-4.7", "agent", "stdio"]), None);
+        // An option's value or a prompt after `--` that names a subcommand.
+        assert_eq!(grok(&["grok", "-m", "usage"]), Some("grok"));
+        assert_eq!(grok(&["grok", "--resume", "usage"]), Some("grok"));
+        assert_eq!(grok(&["grok", "--debug", "--", "usage"]), Some("grok"));
+        assert_eq!(grok(&["grok", "fix", "the", "build"]), Some("grok"));
+        // A prompt after `--` isn't a headless flag either.
+        assert_eq!(grok(&["grok", "--", "-p"]), Some("grok"));
     }
 
     fn screen(text: &str, title: &str, revision: u64) -> ScreenSnapshot {

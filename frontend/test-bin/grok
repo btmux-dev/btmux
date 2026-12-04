@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# A fake `grok` for browser tests, so none runs the real one. `usage --json`
+# prints $BTMUX_FAKE_GROK/usage.json, else exits 1 (not signed in).
+# `agent stdio` is lib/fake-chat.ts.
+set -euo pipefail
+state="${BTMUX_FAKE_GROK:-}"
+case "${1:-}" in
+  --version | -v | version)
+    echo "grok 2.0.9 (fake) [unified]"
+    exit 0
+    ;;
+  models)
+    printf 'Default model: fake-grok\n\nAvailable models:\n  * fake-grok (default)\n    fake-grok-fast\n'
+    exit 0
+    ;;
+  usage)
+    if [ -n "$state" ] && [ -f "$state/usage.json" ]; then
+      cat "$state/usage.json"
+      exit 0
+    fi
+    echo "Not signed in." >&2
+    exit 1
+    ;;
+  agent)
+    shift
+    args=()
+    while [ $# -gt 0 ] && [ "$1" != stdio ]; do
+      args+=("$1")
+      shift
+    done
+    [ "${1:-}" = stdio ] || exit 2
+    exec bun "$(dirname "$0")/lib/fake-chat.ts" grok ${args[@]+"${args[@]}"}
+    ;;
+  --resume)
+    echo "Resumed grok session ${2:-}"
+    exec cat >/dev/null
+    ;;
+esac
+exec cat >/dev/null

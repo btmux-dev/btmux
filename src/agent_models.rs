@@ -1,6 +1,7 @@
 //! The models each agent CLI offers, for the new task form's menus. As with
 //! plan limits, each read starts the CLI without a prompt: Claude Code's
-//! `initialize` control request, Codex's `model/list`, and `agy models`.
+//! `initialize` control request, Codex's `model/list`, `agy models`, and
+//! `grok models`.
 
 use std::ffi::{OsStr, OsString};
 use std::sync::LazyLock;
@@ -54,7 +55,7 @@ struct Cached {
 }
 
 /// Per CLI, held across a read so concurrent menus share it.
-static CACHE: LazyLock<[Mutex<Option<Cached>>; 3]> = LazyLock::new(Default::default);
+static CACHE: LazyLock<[Mutex<Option<Cached>>; 4]> = LazyLock::new(Default::default);
 
 pub fn routes() -> Router<AppState> {
     Router::new().route("/api/agent-models/{cli}", get(models))
@@ -65,6 +66,7 @@ async fn models(State(state): State<AppState>, Path(cli): Path<AgentCli>) -> Jso
         AgentCli::Claude => 0,
         AgentCli::Codex => 1,
         AgentCli::Agy => 2,
+        AgentCli::Grok => 3,
     };
     let mut cached = CACHE[index].lock().await;
     if let Some(cached) = cached.as_ref() {
@@ -82,12 +84,14 @@ async fn models(State(state): State<AppState>, Path(cli): Path<AgentCli>) -> Jso
         AgentCli::Claude => agent_program(Agent::Claude),
         AgentCli::Codex => agent_program(Agent::Codex),
         AgentCli::Agy => AGY_PROGRAM.into(),
+        AgentCli::Grok => agent_program(Agent::Grok),
     };
     let [path] = programs_paths(&shell, [program.clone()], AskShell::Retry).await;
     let read = match cli {
         AgentCli::Claude => read_claude(program, path).await,
         AgentCli::Codex => read_codex(program, path).await,
         AgentCli::Agy => read_agy(path).await,
+        AgentCli::Grok => read_grok(program, path).await,
     };
     let models = read.unwrap_or_else(|error| {
         tracing::warn!("agent models: {error}");
@@ -262,6 +266,61 @@ fn parse_agy(output: &str) -> Vec<AgentModel> {
         .collect()
 }
 
+async fn read_grok(program: OsString, path: Option<OsString>) -> Result<AgentModels, String> {
+    let search = path.clone().or_else(|| std::env::var_os("PATH"));
+    let program = search
+        .and_then(|search| find_in(&program, &search))
+        .ok_or_else(|| format!("{}: not found", program.to_string_lossy()))?;
+    let output = run_to_end(&program, path, &["models"], READ_TIMEOUT).await?;
+    if !output.status.success() {
+        return Err(format!("grok models failed: {}", output.status));
+    }
+    Ok(parse_grok(&String::from_utf8_lossy(&output.stdout)))
+}
+
+/// `Default model: ID`, then an indented line per model under `Available
+/// models:`, the current one starred and the default marked `(default)`.
+fn parse_grok(output: &str) -> AgentModels {
+    let model = |id: &str| AgentModel {
+        id: id.to_owned(),
+        label: id.to_owned(),
+        description: None,
+        efforts: None,
+    };
+    let mut models = Vec::new();
+    let mut default = None;
+    let mut listing = false;
+    for line in output.lines() {
+        if let Some(id) = line.trim().strip_prefix("Default model:") {
+            default = Some(id.trim().to_owned()).filter(|id| !id.is_empty());
+        } else if line.trim() == "Available models:" {
+            listing = true;
+        } else if listing && line.starts_with(char::is_whitespace) {
+            let entry = line.trim().trim_start_matches('*').trim_start();
+            let id = entry.split_whitespace().next().unwrap_or_default();
+            if !id.is_empty() {
+                if entry.ends_with("(default)") && default.is_none() {
+                    default = Some(id.to_owned());
+                }
+                models.push(model(id));
+            }
+        } else if !line.trim().is_empty() {
+            listing = false;
+        }
+    }
+    AgentModels {
+        default: default.map(|id| {
+            models
+                .iter()
+                .find(|m| m.id == id)
+                .cloned()
+                .unwrap_or_else(|| model(&id))
+        }),
+        models,
+        error: None,
+    }
+}
+
 fn strings(value: &Value) -> Vec<String> {
     value
         .as_array()
@@ -313,6 +372,18 @@ mod tests {
             parsed.default.unwrap().efforts,
             Some(vec!["low".into(), "high".into()])
         );
+    }
+
+    #[test]
+    fn grok_models_list_and_default() {
+        let parsed = parse_grok(
+            "You are logged in with cursor.com.\n\nDefault model: grok-4.7\n\n\
+             Available models:\n  * grok-4.7 (default)\n    grok-code-fast\n",
+        );
+        let ids: Vec<_> = parsed.models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["grok-4.7", "grok-code-fast"]);
+        assert_eq!(parsed.default.unwrap().id, "grok-4.7");
+        assert!(parse_grok("Not logged in.\n").models.is_empty());
     }
 
     #[test]

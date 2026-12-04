@@ -211,7 +211,7 @@ The agents see only the title and description, so put everything they need in
 it. `--repo` is the current directory by default, or a URL to clone, and
 `--base` the branch to start from, else the remote's default branch: commits
 that aren't on it are not in the task's worktree. Agents are `claude`, `codex`,
-and `agy`. Without `--review` nothing reviews the work; `self` has the
+`agy`, and `grok`. Without `--review` nothing reviews the work; `self` has the
 implementer review its own. Reviewers fix what they find unless
 `fixer=implementer`. `--plan AGENT` has a planner plan first, without
 changing files; `--plan-review AGENT` checks the plan (`reviser=planner` sends

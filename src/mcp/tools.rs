@@ -684,7 +684,7 @@ impl BtmuxMcpServer {
     }
 
     #[tool(
-        description = "Start a chat: Claude Code, Codex, or Antigravity CLI (agent claude, codex, or agy) run headless in a new pane, splitting pane_id or as a window in session_id (or, with window, in pane_id's session), shown in the browser as a chat. Returns its pane_id and chat_id. Send it messages with send_prompt, which waits for the reply as for any agent, and read it with read_chat."
+        description = "Start a chat: Claude Code, Codex, Antigravity CLI, or Grok Build (agent claude, codex, agy, or grok) run headless in a new pane, splitting pane_id or as a window in session_id (or, with window, in pane_id's session), shown in the browser as a chat. Returns its pane_id and chat_id. Send it messages with send_prompt, which waits for the reply as for any agent, and read it with read_chat."
     )]
     async fn create_chat(
         &self,

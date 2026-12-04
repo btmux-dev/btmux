@@ -1,6 +1,7 @@
 //! `btmux skill`: sets agents up to use btmux. Each agent gets the status
-//! hooks that report its state, and Claude Code, Codex, and Antigravity also
-//! a skill teaching them the btmux CLI and a SessionStart hook telling them
+//! hooks that report its state, and Claude Code, Codex, Antigravity, and Grok
+//! Build also a skill teaching them the btmux CLI, and all but Grok Build (whose
+//! SessionStart hooks can't add context) a SessionStart hook telling them
 //! which pane they run in. The skill is a stub that runs `btmux skill show`, and
 //! the hook runs `btmux skill context`, so both take their text from the
 //! installed btmux when they run.
@@ -31,9 +32,9 @@ const STUB_VERSION: &str = "1";
 #[derive(clap::Subcommand, Clone)]
 pub enum SkillCommand {
     /// Set up the agents found here (Claude Code, Codex, Gemini CLI,
-    /// Antigravity CLI), or those given with --agent: hooks that report their
-    /// state to btmux, and for all but Gemini CLI the btmux skill and a hook
-    /// telling them their pane. With no agent found, the skill alone goes into ~/.agents/skills,
+    /// Antigravity CLI, Grok Build), or those given with --agent: hooks that
+    /// report their state to btmux, for all but Gemini CLI the btmux skill, and
+    /// for all but Gemini CLI and Grok Build a hook telling them their pane. With no agent found, the skill alone goes into ~/.agents/skills,
     /// which most agents read. Safe to run again; it updates what an older
     /// btmux installed.
     Setup {
@@ -86,9 +87,16 @@ pub enum Agent {
     Codex,
     Gemini,
     Agy,
+    Grok,
 }
 
-const AGENTS: [Agent; 4] = [Agent::Claude, Agent::Codex, Agent::Gemini, Agent::Agy];
+const AGENTS: [Agent; 5] = [
+    Agent::Claude,
+    Agent::Codex,
+    Agent::Gemini,
+    Agent::Agy,
+    Agent::Grok,
+];
 
 impl Agent {
     fn label(self) -> &'static str {
@@ -97,6 +105,7 @@ impl Agent {
             Agent::Codex => "Codex",
             Agent::Gemini => "Gemini CLI",
             Agent::Agy => "Antigravity CLI",
+            Agent::Grok => "Grok Build",
         }
     }
 
@@ -106,6 +115,7 @@ impl Agent {
             Agent::Codex => "codex",
             Agent::Gemini => "gemini",
             Agent::Agy => "agy",
+            Agent::Grok => "grok",
         }
     }
 
@@ -115,13 +125,14 @@ impl Agent {
             Agent::Codex => Target::Codex,
             Agent::Gemini => Target::GeminiCli,
             Agent::Agy => Target::Antigravity,
+            Agent::Grok => Target::Grok,
         }
     }
 
     /// How the user invokes the skill by name.
     fn invocation(self) -> &'static str {
         match self {
-            Agent::Claude | Agent::Agy => "/btmux",
+            Agent::Claude | Agent::Agy | Agent::Grok => "/btmux",
             _ => "$btmux",
         }
     }
@@ -130,8 +141,8 @@ impl Agent {
     fn skill_dir(self, home: &Path) -> Option<PathBuf> {
         match self {
             Agent::Claude => Some(agent_hooks::claude_dir(home).join("skills").join("btmux")),
-            // Codex reads the shared directory.
-            Agent::Codex => Some(shared_dir(home)),
+            // Codex and Grok Build read the shared directory.
+            Agent::Codex | Agent::Grok => Some(shared_dir(home)),
             Agent::Gemini => None,
             Agent::Agy => Some(
                 agent_hooks::antigravity_dir(home)
@@ -155,12 +166,17 @@ impl Agent {
             // `settings.json`, so only files Gemini CLI writes itself count.
             Agent::Gemini => GEMINI_FILES.iter().any(|file| gemini.join(file).is_file()),
             Agent::Agy => gemini.join("antigravity-cli").is_dir(),
+            Agent::Grok => agent_hooks::grok_dir(home).is_dir(),
         }
     }
 
-    /// The SessionStart hook naming the pane; `None` without a skill.
+    /// The SessionStart hook naming the pane; `None` without a skill, and for
+    /// Grok Build, whose SessionStart hooks can't add context.
     fn context_hook(self) -> Option<Hooks> {
         self.skill_dir(Path::new("")).as_ref()?;
+        if self == Agent::Grok {
+            return None;
+        }
         // Antigravity wants a JSON object even when there is nothing to say.
         let fallback = match self {
             Agent::Agy => "printf '{}'",
@@ -342,6 +358,8 @@ enum Change {
     Absent,
     /// A skill or named hook btmux didn't install, left alone.
     Kept,
+    /// A shared skill another agent set up for btmux still reads.
+    InUse,
     Failed,
 }
 
@@ -569,9 +587,11 @@ fn remove(agents: &[Agent], dry_run: bool) -> Result<Vec<Step>, String> {
         dirs.push((shared, Vec::new()));
     }
     for (dir, readers) in dirs {
+        let in_use = !all && !other_readers(&dir, &agents, &home, has_btmux_hooks).is_empty();
         let result = match skill_state(&dir) {
             Installed::Missing => Ok(Change::Absent),
             Installed::Foreign => Ok(Change::Kept),
+            Installed::Current | Installed::Outdated if in_use => Ok(Change::InUse),
             Installed::Current | Installed::Outdated if dry_run => Ok(Change::Removed),
             Installed::Current | Installed::Outdated => {
                 remove_skill(&dir).map(|()| Change::Removed)
@@ -589,6 +609,32 @@ fn remove(agents: &[Agent], dry_run: bool) -> Result<Vec<Step>, String> {
         steps.push(step(vec![agent], Part::StatusHooks, path, result));
     }
     Ok(steps)
+}
+
+/// Agents besides `removing` that read the skill in `dir` and, by
+/// `set_up`, are set up for btmux.
+fn other_readers(
+    dir: &Path,
+    removing: &[Agent],
+    home: &Path,
+    set_up: impl Fn(Agent) -> bool,
+) -> Vec<Agent> {
+    AGENTS
+        .into_iter()
+        .filter(|agent| !removing.contains(agent))
+        .filter(|agent| agent.skill_dir(home).as_deref() == Some(dir))
+        .filter(|agent| set_up(*agent))
+        .collect()
+}
+
+/// Its status hooks are installed.
+fn has_btmux_hooks(agent: Agent) -> bool {
+    agent.target().config_path().is_ok_and(|path| {
+        matches!(
+            hooks_state(&path, &agent.status_hooks()),
+            Ok(Installed::Current | Installed::Outdated)
+        )
+    })
 }
 
 /// `path` with the home directory as `~`.
@@ -649,6 +695,12 @@ fn print_steps(action: &str, steps: &[Step], dry_run: bool, json: bool) -> i32 {
             "\nA skill named btmux that btmux didn't install was left alone, and the \
              context hook that points at it wasn't added. Run again with --force to \
              replace it."
+        );
+    }
+    if steps.iter().any(|s| s.change == Change::InUse) {
+        println!(
+            "\nThe shared skill stays, since another agent set up for btmux reads it. \
+             Remove that agent's setup too, or run remove without --agent, to remove it."
         );
     }
     if conflict(false) {
@@ -885,6 +937,27 @@ mod tests {
 
     fn temp() -> PathBuf {
         std::env::temp_dir().join(format!("btmux-skill-{}", uuid::Uuid::new_v4()))
+    }
+
+    #[test]
+    fn shared_skill_stays_while_another_reader_is_set_up() {
+        let home = Path::new("/home/u");
+        let shared = shared_dir(home);
+        let codex_set_up = |agent| agent == Agent::Codex;
+        assert_eq!(
+            other_readers(&shared, &[Agent::Grok], home, codex_set_up),
+            [Agent::Codex]
+        );
+        assert_eq!(
+            other_readers(&shared, &[Agent::Codex], home, |agent| agent == Agent::Grok),
+            [Agent::Grok]
+        );
+        // Removing both, or with the other not set up, removes it.
+        assert!(other_readers(&shared, &[Agent::Grok, Agent::Codex], home, |_| true).is_empty());
+        assert!(other_readers(&shared, &[Agent::Grok], home, |_| false).is_empty());
+        // Claude Code's skill is its own.
+        let claude = Agent::Claude.skill_dir(home).unwrap();
+        assert!(other_readers(&claude, &[Agent::Claude], home, |_| true).is_empty());
     }
 
     #[test]

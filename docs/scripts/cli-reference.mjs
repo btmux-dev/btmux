@@ -19,7 +19,7 @@ const help = (...args) =>
 // Sections in reading order; a command not listed here fails the run.
 const groups = {
   "Service and upgrades": ["install", "uninstall", "restart", "upgrade", "connect", "version"],
-  "Agents": ["claude", "codex", "chat", "skill", "agents", "wait", "prompt", "task", "events"],
+  "Agents": ["claude", "codex", "grok", "chat", "skill", "agents", "wait", "prompt", "task", "events"],
   "From a pane": ["open-editor", "popup", "pick", "fzf", "confirm", "input", "send-notification"],
   "Sessions, windows, and panes": [
     "list-sessions", "list-windows", "list-panes", "new-session", "new-window",
@@ -29,7 +29,8 @@ const groups = {
   ],
   "Setup": [
     "completions", "generate-config", "generate-claude-code-hooks", "generate-codex-hooks",
-    "generate-gemini-cli-hooks", "generate-antigravity-hooks", "install-fish-integration",
+    "generate-gemini-cli-hooks", "generate-antigravity-hooks", "generate-grok-hooks",
+    "install-fish-integration",
     "generate-fish-theme",
   ],
 };

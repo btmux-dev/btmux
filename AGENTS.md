@@ -45,7 +45,8 @@ first (`vite optimize`) so concurrent stacks don't race to build it, and output
 printed per file as it ends. Stacks put a fake
 `multipass` (`frontend/test-bin`) first on the server's `PATH`, logging its calls
 to the stack's `multipass` dir (`sandbox-browser-test.ts`), so no test starts a VM,
-and a fake `agy`, whose `--version` waits while the stack's `agy/hold` exists;
+a fake `agy`, whose `--version` waits while the stack's `agy/hold` exists,
+and a fake `grok`;
 its `test-editor` is the server's `$EDITOR`. They set `BTMUX_NO_UPDATE_CHECK`,
 so no stack asks GitHub for releases (tests set update status themselves). Stack shells read `shrc` in the
 stack's config dir (`ENV`) if a file writes one. Async page predicates must
@@ -150,7 +151,7 @@ REST handlers and MCP tools share the same `SessionManager`; structural mutation
 
 ### Agent telemetry
 
-`telemetry.rs` receives OTLP/HTTP at `/api/panes/{id}/telemetry/v1/{logs,metrics}` (JSON or protobuf, optional gzip), behind `auth.rs`, and keeps per-minute numeric usage per agent and model (agents run helpers on other models; `model` is `None` for usage reported without one, like Claude's tool calls) for 24 hours in `SessionManager`. Raw log content is discarded. Closed panes keep their usage, so totals don't shrink, and the last 1024 closed can still take an agent's last export, even its first. The store is in the handoff file, so upgrades keep it; restarts clear it. Tabs get all of it as `ServerMessage::AgentTelemetry` with `replace` on connect or lag, then only changed minutes, whole values they merge by timestamp (`mergeTelemetry`), since resending a day of history on every export is too much traffic. `GET /api/telemetry` returns it too; `AgentUsageView.tsx` graphs running totals per model in agent view's Usage tab, in 5-minute points at the 8- and 24-hour ranges. Models keep a color by first use (`modelSlots`), so filtering never repaints one; past the five slots they fold into "Other" in charts, never in the By model table. `chartColor` in `lib/astryx-theme.ts` sets those colors' lightness and chroma from the terminal palette's hues, in an order and at shades checked for colorblind separation. Claude tokens and cost come from metrics, and its requests and tool calls from logs, so nothing counts twice; Codex uses only logs. Metrics must be delta, which `btmux claude` requests; cumulative points are ignored with a warning, since they would need per-series state. Delta points and log records are deduplicated individually through `seen`, so late retries count once. `agent_launch.rs` implements `btmux claude`/`codex`, which set exporter settings for one invocation from the pane's `BTMUX_OTEL_ENDPOINT` and exec the agent, with Codex's credential in `OTEL_EXPORTER_OTLP_LOGS_HEADERS` because it doesn't expand `${VAR}` in a `-c` header (on Windows, they spawn it, looking for `.exe`, `.cmd`, and `.bat` on `PATH`).
+`telemetry.rs` receives OTLP/HTTP at `/api/panes/{id}/telemetry/v1/{logs,metrics}` (JSON or protobuf, optional gzip), behind `auth.rs`, and keeps per-minute numeric usage per agent and model (agents run helpers on other models; `model` is `None` for usage reported without one, like Claude's tool calls) for 24 hours in `SessionManager`. Raw log content is discarded. Closed panes keep their usage, so totals don't shrink, and the last 1024 closed can still take an agent's last export, even its first. The store is in the handoff file, so upgrades keep it; restarts clear it. Tabs get all of it as `ServerMessage::AgentTelemetry` with `replace` on connect or lag, then only changed minutes, whole values they merge by timestamp (`mergeTelemetry`), since resending a day of history on every export is too much traffic. `GET /api/telemetry` returns it too; `AgentUsageView.tsx` graphs running totals per model in agent view's Usage tab, in 5-minute points at the 8- and 24-hour ranges. Models keep a color by first use (`modelSlots`), so filtering never repaints one; past the five slots they fold into "Other" in charts, never in the By model table. `chartColor` in `lib/astryx-theme.ts` sets those colors' lightness and chroma from the terminal palette's hues, in an order and at shades checked for colorblind separation. Claude tokens and cost come from metrics, and its requests and tool calls from logs, so nothing counts twice; Codex and Grok Build use only logs. Metrics must be delta, which `btmux claude` requests; cumulative points are ignored with a warning, since they would need per-series state. Delta points and log records are deduplicated individually through `seen`, so late retries count once. `agent_launch.rs` implements `btmux claude`/`codex`/`grok`, which set exporter settings for one invocation from the pane's `BTMUX_OTEL_ENDPOINT` and exec the agent, with Codex's credential in `OTEL_EXPORTER_OTLP_LOGS_HEADERS` because it doesn't expand `${VAR}` in a `-c` header, and Grok's (`GROK_EXTERNAL_OTEL=1`, logs only) in `OTEL_EXPORTER_OTLP_HEADERS`, the only header variable it reads (on Windows, they spawn it, looking for `.exe`, `.cmd`, and `.bat` on `PATH`).
 
 ### Widgets from the shell
 
@@ -201,12 +202,13 @@ does, and exits once stdout's reader goes away (`poll` for `POLLOUT`, which
 macOS needs to report it).
 
 `skill.rs` implements `btmux skill setup|status|remove|show`: per agent, the
-status hooks (`extras/*/hooks.json`), and for Claude Code, Codex, and
-Antigravity CLI a skill and a context hook. The guide is `skills/btmux/SKILL.md` (also what `npx
+status hooks (`extras/*/hooks.json`), and for Claude Code, Codex,
+Antigravity CLI, and Grok Build a skill and, but for Grok Build (whose
+SessionStart hooks can't add context), a context hook. The guide is `skills/btmux/SKILL.md` (also what `npx
 skills add` copies), which `show` prints without its frontmatter; the skill
 is a marked stub telling the agent to run `btmux skill show`, in
 `$CLAUDE_CONFIG_DIR/skills/btmux` (`~/.claude`), `~/.agents/skills/btmux`
-(Codex), and `~/.gemini/config/skills/btmux` (Antigravity). A foreign skill is a conflict without `--force` (which trashes it),
+(Codex, Grok Build), and `~/.gemini/config/skills/btmux` (Antigravity). Removing one agent keeps the shared skill while another agent reading it has btmux's status hooks (`other_readers`). A foreign skill is a conflict without `--force` (which trashes it),
 and its agent's context hook is skipped. The context hook runs the hidden
 `btmux skill context --agent NAME`, which prints
 `hookSpecificOutput.additionalContext` naming the pane. Hooks merge and remove
@@ -222,7 +224,14 @@ camelCase payloads (`hookEventName`, `conversationId`, `toolCall`) reach
 `/notify` through serde aliases; `PreInvocation` starts a turn, `Stop`'s
 `terminationReason` (any case) tells a cancel, an error, or a `MAX_*` limit
 from a finished turn, and a `Stop` with `fullyIdle: false` is ignored, as
-background tasks resume the turn.
+background tasks resume the turn. Grok Build's hooks are a file btmux owns,
+`~/.grok/hooks/btmux.json` (Grok reads hooks there even with `GROK_HOME`), with Claude Code's exact commands: Grok also
+runs Claude Code's hooks, and runs a command named twice once. It sends
+`hookEventName` in snake case beside `hook_event_name`, so the two are
+separate fields; `StopCancelled` is an interrupt. It runs hooks from its node
+daemon (`grok` → supervisor `sh` → `node`), so `process_lineage` starts at the
+nearest agent process within a few ancestors. Grok also reports its state over
+OSC 7501, so it has no screen manifest.
 
 ### Popups
 
@@ -258,7 +267,7 @@ and touch screens get a `MobileKeyBar` inside it, since the dialog is modal.
 
 ### Plan limits
 
-`agent_limits.rs` serves `GET /api/agent-limits`: the session, weekly, and per-model subscription limits above agent view's Usage tab (`AgentLimitsPanel.tsx`). It starts each CLI and asks without a prompt, so the CLI does its own auth and btmux never reads a credential: Claude's undocumented `get_usage` control request (`claude -p --safe-mode`; `--safe-mode` skips hooks, MCP, and plugins, while `--bare` skips OAuth too), Codex's experimental `account/rateLimits/read` (`codex app-server`), and Antigravity's `/usage` (`agy -p /usage --output-format json`, answered without a model turn or hooks from 1.1.11, so the same executable's `--version` is checked first; exit status 2 means no account quota; its process group is killed on timeout). Only an open Usage tab in a visible browser tab polls (`useAgentLimits`), each agent's read is shared for 50 s and refreshed on its own (`Reader`): only a first read is waited for, later ones run in the background behind the last limits; a missing `agy` alone asks the shell for its `PATH` only once (`AskShell::Once`), and a failed one keeps the last limits for 10 minutes, with their age shown. A service's `PATH` lacks what shell startup adds, like `~/.local/bin`, so a CLI missing from it runs with the `PATH` of the pane shell, asked for without a terminal (again every 10 minutes while a CLI stays missing). The Health tab finds and runs them the same way. API keys and no login mean no limits, so that agent isn't shown; so does a CLI too old or changed to answer, with a warning logged once per distinct error. Claude's `limits[]` rows are shown in the server's order and severity, so a new meter needs no change; Codex's windows are named by duration, since the weekly one can be `primary` or `secondary`. Antigravity's buckets are named by window and model group, since groups of models share them.
+`agent_limits.rs` serves `GET /api/agent-limits`: the session, weekly, and per-model subscription limits above agent view's Usage tab (`AgentLimitsPanel.tsx`). It starts each CLI and asks without a prompt, so the CLI does its own auth and btmux never reads a credential: Claude's undocumented `get_usage` control request (`claude -p --safe-mode`; `--safe-mode` skips hooks, MCP, and plugins, while `--bare` skips OAuth too), Codex's experimental `account/rateLimits/read` (`codex app-server`), and Antigravity's `/usage` (`agy -p /usage --output-format json`, answered without a model turn or hooks from 1.1.11, so the same executable's `--version` is checked first; exit status 2 means no account quota; its process group is killed on timeout), and Grok's `grok usage --json` (one limit for the plan; no JSON and a failed exit means no login). Only an open Usage tab in a visible browser tab polls (`useAgentLimits`), each agent's read is shared for 50 s and refreshed on its own (`Reader`): only a first read is waited for, later ones run in the background behind the last limits; a missing `agy` or `grok` alone asks the shell for its `PATH` only once (`AskShell::Once`), and a failed one keeps the last limits for 10 minutes, with their age shown. A service's `PATH` lacks what shell startup adds, like `~/.local/bin`, so a CLI missing from it runs with the `PATH` of the pane shell, asked for without a terminal (again every 10 minutes while a CLI stays missing). The Health tab finds and runs them the same way. API keys and no login mean no limits, so that agent isn't shown; so does a CLI too old or changed to answer, with a warning logged once per distinct error. Claude's `limits[]` rows are shown in the server's order and severity, so a new meter needs no change; Codex's windows are named by duration, since the weekly one can be `primary` or `secondary`. Antigravity's buckets are named by window and model group, since groups of models share them.
 
 ### Tasks
 
@@ -336,9 +345,10 @@ restart, not an upgrade) gets a new agent, told the step was interrupted.
 The fake `gh` serves one pull request for `tasks-checks-browser-test.ts`.
 The new task form's model menus come from `GET /api/agent-models/{cli}`
 (`agent_models.rs`), which, like plan limits, asks each CLI without a prompt:
-Claude Code's `initialize` control request, Codex's `model/list`, and `agy
+Claude Code's `initialize` control request, Codex's `model/list`, `agy
 models` (only if `agy --help` lists it, as older ones would take it as a
-prompt); lists are kept 10 minutes.
+prompt), and `grok models` (text: `Default model:` and an indented list);
+lists are kept 10 minutes.
 The live preview (`MirrorPane`'s `sizesPane`) claims its pane's size for its
 box, a fixed shape, since one that followed the pane's grid would feed back. It
 claims 300 ms after the replay, once, and only if the document has focus; it
@@ -359,10 +369,17 @@ closing panes (`close_agent_pane`).
 
 ### Chat
 
-`src/chat/` runs Claude Code, Codex, or agy headless in a pane and shows it
+`src/chat/` runs Claude Code, Codex, agy, or Grok Build headless in a pane and shows it
 over the pane as a chat (`ChatSurface.tsx`). The pane runs the hidden `btmux
 agent-host`, which spawns the agent (`claude -p --input-format stream-json`,
-`codex app-server`, `agy acp`) and drives it with a driver per protocol
+`codex app-server`, `agy acp`, `grok agent stdio`; the last two speak ACP,
+`drivers/acp.rs` with a `Flavor` each: Grok's approval mode is `_meta`
+`autoMode`/`yoloMode` when a session opens, its model `grok agent -m`, so
+the session lists that model's efforts, and its effort the
+`reasoning_effort` option, set only when listed, else reported; a model
+other than the session's is set as the `model` option, whose reply lists
+its efforts; Grok has no accept-edits over ACP, so the driver approves `edit`
+permission requests itself) and drives it with a driver per protocol
 (`drivers/`: translates agent lines and server commands into `ChatEvent`s,
 tested on recorded sessions). The host owns the chat's events,
 numbering them (`SeqEvent`), prints them to the pane (`render.rs`), where
@@ -393,7 +410,7 @@ once at startup), for the `new-chat` picker and the status bar's `ChatMenu`;
 sandboxed sessions use the guest shell's list from `SandboxHealth.chat_agents`,
 checked by the heartbeat. Markdown never renders raw HTML,
 links open with `noopener`, and remote images aren't loaded. The fake agents
-(`frontend/test-bin/lib/fake-chat.ts`, behind `claude`, `codex`, `agy`) run
+(`frontend/test-bin/lib/fake-chat.ts`, behind `claude`, `codex`, `agy`, `grok`) run
 `chat-browser-test.ts`.
 
 ### PTY lifecycle (`src/pty/mod.rs`)

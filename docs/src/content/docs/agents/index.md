@@ -5,15 +5,15 @@ sidebar:
   label: "Overview"
 ---
 
-btmux tracks Claude Code, Codex, Gemini CLI, Antigravity CLI, and OpenCode in
-your panes so you can see which agents need attention.
+btmux tracks Claude Code, Codex, Gemini CLI, Antigravity CLI, Grok Build, and
+OpenCode in your panes so you can see which agents need attention.
 
 <btmux-demo name="agents" label="Demo: three agents in split panes, approving a permission request from the agent view, and jumping to a finished agent"></btmux-demo>
 
 ## Setup
 
 Run this once to set up every agent btmux finds (Claude Code, Codex, Gemini
-CLI, and Antigravity CLI):
+CLI, Antigravity CLI, and Grok Build):
 
 ```sh
 btmux skill setup
@@ -24,15 +24,17 @@ It installs, for each agent:
 - **Status hooks**, which report the agent's state to btmux for more reliable
   status, notifications, and completion messages than detection by process
   and screen alone.
-- **A skill**, for Claude Code, Codex, and Antigravity CLI, that teaches the
+- **A skill**, for Claude Code, Codex, Antigravity CLI, and Grok Build, that teaches the
   agent to use btmux: to open windows and panes, run commands there and read
   their output, ask you with [widgets](../automation/widgets.md), and
   coordinate other agents. It goes in `~/.claude/skills/btmux` for Claude
   Code (under `CLAUDE_CONFIG_DIR` if set), `~/.gemini/config/skills/btmux`
-  for Antigravity CLI, and `~/.agents/skills/btmux` for Codex and other
-  agents, and tells the agent to read the guide `btmux skill show` prints.
-- **A context hook**, for the same agents, that tells the agent at the start
-  of each session which btmux session, window, and pane it runs in.
+  for Antigravity CLI, and `~/.agents/skills/btmux` for Codex, Grok Build,
+  and other agents, and tells the agent to read the guide `btmux skill show`
+  prints.
+- **A context hook**, for the same agents but Grok Build, that tells the agent
+  at the start of each session which btmux session, window, and pane it runs
+  in. Grok Build's session start hooks can't add to its context.
 
 The skill and the context hook get their text from the installed `btmux` when
 the agent uses them, so upgrading btmux updates what agents are told. Hooks
@@ -46,9 +48,11 @@ setup again is safe and updates what an older btmux installed.
 | `btmux skill remove`  | Remove it, leaving your other hooks alone    |
 | `btmux skill show`    | Print the guide                              |
 
-`setup` and `remove` take `--agent claude`, `codex`, `gemini`, or `agy`
+`setup` and `remove` take `--agent claude`, `codex`, `gemini`, `agy`, or `grok`
 (repeatable), `--dry-run` to report what would change, and `--json`. With no
-agent found, setup puts the skill alone in `~/.agents/skills`. A `btmux` skill
+agent found, setup puts the skill alone in `~/.agents/skills`. Removing one
+agent keeps a skill in `~/.agents/skills` while another agent set up for
+btmux reads it. A `btmux` skill
 that btmux didn't install is left alone and reported as a conflict, and the
 context hook isn't added; `--force` moves the skill to the trash and replaces
 it.
@@ -63,9 +67,15 @@ names is left alone and reported as a conflict, and turning btmux's off with
 `"enabled": false` survives setup. Antigravity has no hook for permission
 requests, so btmux sees those on the screen.
 
+Grok Build's hooks go in `~/.grok/hooks/btmux.json`. Grok Build also runs Claude Code's hooks, and runs a command named in
+both only once, so its hooks are the same commands as Claude Code's. Grok
+Build also reports its state itself, through the
+[program status](detection.md) protocol.
+
 To paste the status hooks yourself instead, print them with
 `btmux generate-claude-code-hooks`, `generate-codex-hooks`,
-`generate-gemini-cli-hooks`, or `generate-antigravity-hooks`.
+`generate-gemini-cli-hooks`, `generate-antigravity-hooks`, or
+`generate-grok-hooks`.
 
 :::note
 Codex runs hooks in a shared background daemon, which reports every turn to the

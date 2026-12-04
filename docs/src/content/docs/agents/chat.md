@@ -4,7 +4,7 @@ sidebar:
   order: 2
 ---
 
-A chat runs Claude Code, Codex, or Antigravity CLI without its terminal
+A chat runs Claude Code, Codex, Antigravity CLI, or Grok Build without its terminal
 interface and shows it over its pane as a conversation: formatted replies,
 the agent's thinking, its tool calls with their diffs, its plan, and cards
 for the permissions and questions it asks you. The agent still runs in the
@@ -27,10 +27,10 @@ the palette does. On narrow windows, use the Tools menu. On a phone, use
 the chat button in the dock. In a [sandboxed session](../features/sandbox.md),
 the menus list the agents installed in the VM for the session's shell.
 
-`btmux chat` takes the agent (`claude`, `codex`, or `agy`; the default agent
-without one), `--model`, `--effort`, `--resume` with a session ID to
-continue, and `--window` for a new window. Chats require Claude Code
-2.1.336, Codex 0.173.0, or Antigravity CLI 1.5.24 or newer, installed where
+`btmux chat` takes the agent (`claude`, `codex`, `agy`, or `grok`; the
+default agent without one), `--model`, `--effort`, `--resume` with a session
+ID to continue, and `--window` for a new window. Chats require Claude Code
+2.1.336, Codex 0.173.0, Antigravity CLI 1.5.24, or Grok Build 2.0.9 or newer, installed where
 the pane runs. btmux finds an agent on its own `PATH` or the one your shell
 sets up, as panes get it.
 
@@ -39,7 +39,7 @@ sets up, as panes get it.
 Type in the message box and press Enter; Shift+Enter starts a new line. Paste
 or drop images to send them with the message. While the agent works:
 
-- A message sent to Claude Code or Antigravity CLI waits for the turn to
+- A message sent to Claude Code, Antigravity CLI, or Grok Build waits for the turn to
   end. Codex takes it at once to steer the turn. A Codex model change
   takes effect on the next turn.
 - Esc in the message box, or **Stop**, interrupts the turn.
@@ -88,10 +88,18 @@ dictation. Each tab keeps its own text draft through reloads.
 `auto` is each agent's own auto mode, as its terminal interface runs it for
 [tasks](tasks.md): Claude Code's `auto` permission mode, Codex's
 `--approve-for-me` (approval requests go to its automatic reviewer instead of
-you), and Antigravity CLI's `auto` mode. Where Claude Code's auto mode isn't
-available to the account or model, it falls back to asking, and the chat's
-mode menu shows the mode in effect. An Antigravity CLI without an `auto` mode
-uses `accept-edits`.
+you), Antigravity CLI's `auto` mode, and Grok Build's auto permission mode.
+Where Claude Code's auto mode isn't available to the account or model, it
+falls back to asking, and the chat's mode menu shows the mode in effect. An
+Antigravity CLI without an `auto` mode uses `accept-edits`.
+
+Grok Build sets its approval mode when the chat opens, so its mode menu
+switches only between Agent, Plan, and Ask (questions only). Its chats have
+no mode that edits without asking, so with `accept-edits` btmux approves its
+edits itself, and it asks before anything else. Only
+some Grok models have an effort setting, each with its own levels; a chat
+whose model doesn't take the effort asked for says so and uses the model's
+default.
 
 Codex has no mode that asks before every command but not before edits. With
 `accept-edits` it uses its `on-request` approvals in its `workspace-write`
@@ -124,11 +132,12 @@ agents as chats.
 
 ```toml
 [chat]
-default-agent = "claude"   # "claude", "codex", or "agy"; first in New chat menus
+default-agent = "claude"   # "claude", "codex", "agy", or "grok"; first in New chat menus
 permissions = "auto"       # "ask", "accept-edits", "auto", or "bypass"
 claude-args = []           # more arguments for each agent
 codex-args = []            # only "-c", "KEY=VALUE" and "--enable", "FEATURE" pairs
 agy-args = []
+grok-args = []             # for `grok agent`, before `stdio`
 ```
 
 The values shown are the defaults.
@@ -137,7 +146,8 @@ The values shown are the defaults.
 
 The pane runs the hidden `btmux agent-host`, which starts the agent headless:
 Claude Code with `-p --input-format stream-json`, Codex with `codex
-app-server`, and Antigravity CLI with `agy acp`. It turns the agent's output
+app-server`, Antigravity CLI with `agy acp`, and Grok Build with `grok agent
+stdio` (both the Agent Client Protocol). It turns the agent's output
 into chat events, prints them in the pane, and sends them to the server over
 `/ws/panes/<id>/agent-host`, reconnecting after drops and upgrades. Clients
 follow a chat over `/ws/chat/<pane>`. Its state counts as the agent's status,

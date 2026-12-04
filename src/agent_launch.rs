@@ -9,6 +9,7 @@ pub enum Agent {
     Codex,
     /// Antigravity CLI, which reports no telemetry to btmux.
     Agy,
+    Grok,
 }
 
 impl Agent {
@@ -17,6 +18,7 @@ impl Agent {
             Self::Claude => "claude",
             Self::Codex => "codex",
             Self::Agy => "agy",
+            Self::Grok => "grok",
         }
     }
 }
@@ -152,6 +154,27 @@ fn command(
                         ),
                     ]);
             }
+            Agent::Grok => {
+                // Logs carry each request's tokens, so metrics would count them twice.
+                // Grok reads headers only from the shared variable.
+                command
+                    .env("GROK_EXTERNAL_OTEL", "1")
+                    .env("OTEL_LOGS_EXPORTER", "otlp")
+                    .env("OTEL_METRICS_EXPORTER", "none")
+                    .env(
+                        "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT",
+                        format!("{}/v1/logs", telemetry.endpoint),
+                    )
+                    .env("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
+                    .env("OTEL_EXPORTER_OTLP_LOGS_PROTOCOL", "http/protobuf")
+                    .env(
+                        "OTEL_EXPORTER_OTLP_HEADERS",
+                        format!(
+                            "Authorization={}",
+                            telemetry.authorization.replace(' ', "%20")
+                        ),
+                    );
+            }
             Agent::Agy => {}
         }
     }
@@ -165,6 +188,7 @@ impl From<crate::tasks::AgentCli> for Agent {
             crate::tasks::AgentCli::Claude => Self::Claude,
             crate::tasks::AgentCli::Codex => Self::Codex,
             crate::tasks::AgentCli::Agy => Self::Agy,
+            crate::tasks::AgentCli::Grok => Self::Grok,
         }
     }
 }
@@ -230,7 +254,7 @@ mod tests {
 
     #[test]
     fn forwards_agent_flags_and_positionals() {
-        for agent in ["claude", "codex"] {
+        for agent in ["claude", "codex", "grok"] {
             for args in [
                 vec!["--help"],
                 vec!["-h"],
@@ -252,7 +276,8 @@ mod tests {
                 assert_eq!(parsed.profile.as_deref(), Some("btmux-profile"));
                 let forwarded = match parsed.command.unwrap() {
                     crate::config::SubCommand::Claude { args }
-                    | crate::config::SubCommand::Codex { args } => args,
+                    | crate::config::SubCommand::Codex { args }
+                    | crate::config::SubCommand::Grok { args } => args,
                     _ => panic!("wrong command"),
                 };
                 assert_eq!(forwarded_args(&argv, &forwarded), args, "{agent}");
@@ -308,7 +333,7 @@ mod tests {
             .into_iter()
             .map(Into::into)
             .collect();
-        for agent in [Agent::Claude, Agent::Codex] {
+        for agent in [Agent::Claude, Agent::Codex, Agent::Grok] {
             let command = command(agent, &args, |_| None).unwrap();
             assert_eq!(command.get_program(), agent.program());
             assert_eq!(command.get_args().collect::<Vec<_>>(), args);
@@ -377,6 +402,24 @@ mod tests {
             settings(&command)["OTEL_EXPORTER_OTLP_LOGS_HEADERS"],
             "Authorization=Bearer%20test-token"
         );
+    }
+
+    #[test]
+    fn grok_exports_logs_only() {
+        let command = command(Agent::Grok, &["--resume".into()], env).unwrap();
+        let settings = settings(&command);
+        assert_eq!(settings["GROK_EXTERNAL_OTEL"], "1");
+        assert_eq!(settings["OTEL_LOGS_EXPORTER"], "otlp");
+        assert_eq!(settings["OTEL_METRICS_EXPORTER"], "none");
+        assert_eq!(
+            settings["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"],
+            "http://127.0.0.1:8044/api/panes/test/telemetry/v1/logs"
+        );
+        assert_eq!(
+            settings["OTEL_EXPORTER_OTLP_HEADERS"],
+            "Authorization=Bearer%20test-token"
+        );
+        assert_eq!(command.get_args().collect::<Vec<_>>(), ["--resume"]);
     }
 
     #[test]

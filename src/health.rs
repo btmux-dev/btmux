@@ -738,6 +738,11 @@ async fn plan(state: &AppState) -> Plan {
             "Plan limits in agent view, and usage through btmux codex.",
         ),
         agent("Antigravity CLI", "agy", "Plan limits in agent view."),
+        agent(
+            "Grok Build",
+            "grok",
+            "Plan limits in agent view, and usage through btmux grok.",
+        ),
     ];
 
     // Not run: some start serving instead of printing a version.

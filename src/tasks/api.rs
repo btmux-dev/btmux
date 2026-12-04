@@ -324,6 +324,10 @@ fn permission_args(cli: AgentCli, permissions: Permissions) -> &'static [&'stati
         (AgentCli::Agy, Permissions::AcceptEdits) => &["--mode", "accept-edits"],
         (AgentCli::Agy, Permissions::Auto) => &["--mode", "auto"],
         (AgentCli::Agy, Permissions::Bypass) => &["--dangerously-skip-permissions"],
+        (AgentCli::Grok, Permissions::Ask) => &["--permission-mode", "default"],
+        (AgentCli::Grok, Permissions::AcceptEdits) => &["--permission-mode", "acceptEdits"],
+        (AgentCli::Grok, Permissions::Auto) => &["--permission-mode", "auto"],
+        (AgentCli::Grok, Permissions::Bypass) => &["--permission-mode", "bypassPermissions"],
     }
 }
 
@@ -375,6 +379,15 @@ pub(crate) fn approval_flag(cli: AgentCli, args: &[String]) -> Option<&str> {
                 }
             }
             AgentCli::Agy => named(arg, &["--mode", "--dangerously-skip-permissions"]),
+            AgentCli::Grok => named(
+                arg,
+                &[
+                    "--permission-mode",
+                    "--always-approve",
+                    "--yolo",
+                    "--dangerously-skip-permissions",
+                ],
+            ),
         };
         if clashes {
             return Some(arg);
@@ -481,6 +494,19 @@ pub fn launch_args(
                 // JSON's quoting is also TOML's.
                 let effort = serde_json::to_string(&effort).unwrap();
                 args.extend(["-c".into(), format!("model_reasoning_effort={effort}")]);
+            }
+            args.extend(["--".into(), prompt]);
+            Ok(args)
+        }
+        AgentCli::Grok => {
+            let mut args = config.grok_args.clone();
+            args.extend(mode);
+            if let Some(model) = model {
+                args.extend(["--model".into(), model]);
+            }
+            // A model without efforts ignores it.
+            if let Some(effort) = effort {
+                args.extend(["--reasoning-effort".into(), effort]);
             }
             args.extend(["--".into(), prompt]);
             Ok(args)
@@ -837,6 +863,9 @@ mod tests {
             (AgentCli::Codex, &["--config=sandbox_mode=read-only"]),
             (AgentCli::Agy, &["--mode", "auto"]),
             (AgentCli::Agy, &["--dangerously-skip-permissions"]),
+            (AgentCli::Grok, &["--permission-mode", "auto"]),
+            (AgentCli::Grok, &["--yolo"]),
+            (AgentCli::Grok, &["--always-approve"]),
         ] {
             assert!(found(cli, args).is_some(), "{args:?}");
         }
@@ -848,8 +877,36 @@ mod tests {
                 &["-c", "sandbox_workspace_write.network_access=true"],
             ),
             (AgentCli::Agy, &["--settings", "{}"]),
+            (AgentCli::Grok, &["--no-memory", "--sandbox", "enabled"]),
         ] {
             assert_eq!(found(cli, args), None, "{args:?}");
         }
+    }
+
+    #[test]
+    fn grok_takes_the_mode_model_and_effort_as_flags() {
+        let config = TasksConfig {
+            grok_args: vec!["--no-memory".into()],
+            ..TasksConfig::default()
+        };
+        let grok = AgentSpec {
+            cli: AgentCli::Grok,
+            model: Some("grok-4.7".into()),
+            effort: Some("high".into()),
+        };
+        assert_eq!(
+            launch(&config, &grok, Permissions::AcceptEdits, "-p".into(), None),
+            [
+                "--no-memory",
+                "--permission-mode",
+                "acceptEdits",
+                "--model",
+                "grok-4.7",
+                "--reasoning-effort",
+                "high",
+                "--",
+                "-p"
+            ]
+        );
     }
 }

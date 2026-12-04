@@ -57,6 +57,8 @@ const AGY_ARGS: &[&str] = &["-p", "/usage", "--output-format", "json"];
 pub(crate) const AGY_PROGRAM: &str = "agy";
 /// agy's exit status when there is no account quota, as with an API key.
 const AGY_NO_QUOTA: i32 = 2;
+/// Asks Grok's background service, without a model turn.
+const GROK_ARGS: &[&str] = &["usage", "--json"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -139,9 +141,10 @@ enum Source {
     Claude,
     Codex,
     Agy,
+    Grok,
 }
 
-const SOURCES: [Source; 3] = [Source::Claude, Source::Codex, Source::Agy];
+const SOURCES: [Source; 4] = [Source::Claude, Source::Codex, Source::Agy, Source::Grok];
 
 impl Source {
     async fn read(self, path: Option<OsString>) -> Read {
@@ -149,6 +152,7 @@ impl Source {
             Source::Claude => read_claude(path).await,
             Source::Codex => read_codex(path).await,
             Source::Agy => read_agy(path).await,
+            Source::Grok => read_grok(path).await,
         }
     }
 }
@@ -176,7 +180,7 @@ impl Reader {
     }
 }
 
-static READERS: LazyLock<[Reader; 3]> = LazyLock::new(Default::default);
+static READERS: LazyLock<[Reader; 4]> = LazyLock::new(Default::default);
 /// Shared with the Health tab, so it finds the CLIs where limits run them.
 static SHELL_PATH: LazyLock<Mutex<ShellPath>> = LazyLock::new(Mutex::default);
 
@@ -190,13 +194,13 @@ pub fn routes() -> Router<AppState> {
     tag = "Agents",
     operation_id = "agent-limits",
     summary = "Subscription limits",
-    description = "How much of each subscription limit Claude Code, Codex, and Antigravity accounts on the server have used, and when each resets. Agents using an API key, or not logged in, aren't listed.",
+    description = "How much of each subscription limit Claude Code, Codex, Antigravity, and Grok Build accounts on the server have used, and when each resets. Agents using an API key, or not logged in, aren't listed.",
     responses(
         (status = 200, description = "Each logged-in agent's limits", body = Vec<AgentLimits>),
     ),
 ))]
 pub(crate) async fn limits(State(state): State<AppState>) -> Json<Vec<AgentLimits>> {
-    let readers: &'static [Reader; 3] = &READERS;
+    let readers: &'static [Reader; 4] = &READERS;
     let now = Instant::now();
     if readers.iter().any(|reader| reader.slot().due(now)) {
         let shell = state.read().await.shell().to_owned();
@@ -233,17 +237,23 @@ fn now_seconds() -> f64 {
         .as_secs_f64()
 }
 
-/// The `PATH` the Claude, Codex, and Antigravity CLIs run with, `None` for the server's own.
-/// Fewer have agy, so its absence alone doesn't start the shell again.
-async fn agent_paths(shell: &str) -> [Option<OsString>; 3] {
+/// The `PATH` the Claude, Codex, Antigravity, and Grok CLIs run with, `None` for the
+/// server's own. Fewer have agy and grok, so their absence alone doesn't start the
+/// shell again.
+async fn agent_paths(shell: &str) -> [Option<OsString>; 4] {
     let [claude, codex] = programs_paths(
         shell,
         [agent_program(Agent::Claude), agent_program(Agent::Codex)],
         AskShell::Retry,
     )
     .await;
-    let [agy] = programs_paths(shell, [AGY_PROGRAM.into()], AskShell::Once).await;
-    [claude, codex, agy]
+    let [agy, grok] = programs_paths(
+        shell,
+        [AGY_PROGRAM.into(), agent_program(Agent::Grok)],
+        AskShell::Once,
+    )
+    .await;
+    [claude, codex, agy, grok]
 }
 
 /// When a program missing from both `PATH`s starts the shell.
@@ -501,6 +511,54 @@ async fn read_agy_at(program: &Path, path: Option<OsString>, timeout: Duration) 
         .find_map(|line| serde_json::from_str::<Value>(line).ok())
         .ok_or_else(|| format!("{AGY_PROGRAM} /usage printed no JSON"))?;
     parse_agy(&reply, now_seconds())
+}
+
+async fn read_grok(path: Option<OsString>) -> Read {
+    let name = agent_program(Agent::Grok);
+    let search = path.clone().or_else(|| std::env::var_os("PATH"));
+    let program = search
+        .and_then(|search| find_in(&name, &search))
+        .ok_or("grok: not found")?;
+    let output = run_to_end(&program, path, GROK_ARGS, READ_TIMEOUT).await?;
+    let reply = serde_json::from_slice::<Value>(&output.stdout).ok();
+    match reply {
+        Some(reply) => parse_grok(&reply, now_seconds()),
+        // Not signed in, or limits managed by a team, print no JSON.
+        None if !output.status.success() => Ok(None),
+        None => Err("grok usage printed no JSON".into()),
+    }
+}
+
+/// One limit for the plan, as `grok usage --json` reports it.
+fn parse_grok(reply: &Value, now: f64) -> Read {
+    if reply["status"] != "ok" {
+        return Err(format!(
+            "grok usage: {}",
+            reply["status"].as_str().unwrap_or("no status")
+        ));
+    }
+    let Some(percent) = reply["usedPercent"].as_f64() else {
+        return Ok(None);
+    };
+    let percent = percent.clamp(0.0, 100.0);
+    let label = match reply["period"].as_str() {
+        Some(period) if !period.is_empty() => capitalized(period),
+        _ => "Plan".into(),
+    };
+    Ok(Some(AgentLimits {
+        agent: "Grok".into(),
+        plan: reply["plan"].as_str().map(str::to_owned),
+        updated_at: now,
+        limits: vec![AgentLimit {
+            label,
+            percent,
+            resets_at: reply["resetsAt"]
+                .as_str()
+                .and_then(|at| OffsetDateTime::parse(at, &Rfc3339).ok())
+                .map(|at| at.unix_timestamp() as f64),
+            severity: graded(percent),
+        }],
+    }))
 }
 
 /// Whether a dotted version is `min` or newer; a missing part counts as 0.
@@ -1030,6 +1088,23 @@ mod tests {
         assert!(parse_agy(&json!({ "status": "SUCCESS" }), NOW).is_err());
         let empty = json!({ "command": { "data": { "groups": [] } } });
         assert_eq!(parse_agy(&empty, NOW), Ok(None));
+    }
+
+    #[test]
+    fn grok_reports_one_plan_limit() {
+        let reply = json!({ "status": "ok", "plan": "Free", "period": null, "usedPercent": 2.0,
+            "resetsAt": "2026-12-26T10:40:13Z", "payAsYouGo": { "mode": "disabled" },
+            "partialFailure": null });
+        let parsed = parse_grok(&reply, NOW).unwrap().unwrap();
+        assert_eq!(parsed.agent, "Grok");
+        assert_eq!(parsed.plan.as_deref(), Some("Free"));
+        assert_eq!(parsed.limits, [limit("Plan", 2.0, Some(1_798_281_613.0))]);
+        let weekly = json!({ "status": "ok", "period": "weekly", "usedPercent": 91.5 });
+        let parsed = parse_grok(&weekly, NOW).unwrap().unwrap();
+        assert_eq!(parsed.limits[0].label, "Weekly");
+        assert_eq!(parsed.limits[0].severity, LimitSeverity::Warning);
+        assert_eq!(parse_grok(&json!({ "status": "ok" }), NOW), Ok(None));
+        assert!(parse_grok(&json!({ "status": "error" }), NOW).is_err());
     }
 
     #[test]

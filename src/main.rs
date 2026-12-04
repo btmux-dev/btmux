@@ -177,6 +177,9 @@ async fn main() {
         Some(config::SubCommand::Codex { args }) => {
             std::process::exit(agent_launch::run(agent_launch::Agent::Codex, args))
         }
+        Some(config::SubCommand::Grok { args }) => {
+            std::process::exit(agent_launch::run(agent_launch::Agent::Grok, args))
+        }
         Some(config::SubCommand::Chat(chat)) => {
             std::process::exit(chat::cli::run(args.profile.as_deref(), chat.clone()).await)
         }
@@ -351,6 +354,11 @@ async fn main() {
 
     if let Some(config::SubCommand::GenerateAntigravityHooks) = args.command {
         print!("{}", agent_hooks::antigravity());
+        return;
+    }
+
+    if let Some(config::SubCommand::GenerateGrokHooks) = args.command {
+        print!("{}", agent_hooks::grok());
         return;
     }
 

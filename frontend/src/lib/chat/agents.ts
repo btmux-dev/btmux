@@ -6,7 +6,7 @@ import { startChat } from './start';
 /** Why New chat offers nothing: `agents` from `chatAgents`. */
 export function noChatAgents(agents: AgentCli[] | null, session: SessionState | null | undefined): string {
   if (session?.runtime.type !== 'multipass')
-    return 'No chat agent is installed: install Claude Code, Codex, or Antigravity CLI';
+    return 'No chat agent is installed: install Claude Code, Codex, Antigravity CLI, or Grok Build';
   return agents
     ? 'No chat agent is installed in the sandbox for this shell'
     : 'The sandbox hasn’t reported its chat agents yet: start it, or try again shortly';

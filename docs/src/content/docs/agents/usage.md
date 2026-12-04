@@ -15,6 +15,7 @@ Launch agents through btmux to track usage by pane.
 btmux claude --resume
 btmux codex
 btmux codex exec "Explain this project"
+btmux grok
 ```
 
 The wrappers forward arguments and set telemetry options for that run.
@@ -30,17 +31,18 @@ Outside a btmux pane they run the agent unchanged.
 - Cached input is included in input and also shown on its own. For Codex,
   reasoning tokens are part of output.
 - Cost is the agent's own estimate, not a subscription bill. btmux does not
-  infer prices, so Codex shows none.
+  infer prices, so Codex and Grok Build show none.
 
 History covers 24 hours, including panes that have since closed. It is kept in
 memory: `btmux upgrade` keeps it, and restarting the server clears it.
 
 ## Plan limits
 
-For Claude Code, Codex, and Antigravity accounts logged in on the server, Usage
-shows the percentage used and reset time for each subscription limit, including
-use outside btmux. Antigravity's limits are shared by groups of models, so each
-is named by its window and group. Agents using an API key, or not logged in,
+For Claude Code, Codex, Antigravity, and Grok Build accounts logged in on the
+server, Usage shows the percentage used and reset time for each subscription
+limit, including use outside btmux. Antigravity's limits are shared by groups
+of models, so each is named by its window and group. Grok Build reports one
+limit for its plan, through `grok usage --json`. Agents using an API key, or not logged in,
 aren't listed.
 
 btmux reads limits through the CLI without sending a prompt or reading

@@ -935,6 +935,7 @@ export function ConfigPage({ config, send, request }: Props) {
           { value: 'claude', label: 'Claude Code' },
           { value: 'codex', label: 'Codex' },
           { value: 'agy', label: 'Antigravity CLI' },
+          { value: 'grok', label: 'Grok Build' },
         ],
         'The agent New chat (prefix + A) and btmux chat start.',
       ),

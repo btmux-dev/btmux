@@ -159,15 +159,15 @@ const SETTINGS: [&str; 9] = [
 #[derive(clap::Args, Clone)]
 pub struct SettingsArgs {
     /// Plan first: AGENT[,model=MODEL][,effort=EFFORT], where AGENT is
-    /// claude, codex, or agy.
+    /// claude, codex, agy, or grok.
     #[arg(long, value_name = "AGENT", value_parser = parse_agent)]
     plan: Option<AgentSpec>,
     /// A review of the plan: AGENT[,model=MODEL][,effort=EFFORT][,reviser=REVISER],
     /// where REVISER is reviewer (default) or planner.
     #[arg(long, value_name = "AGENT", requires = "plan", value_parser = parse_plan_review)]
     plan_review: Option<PlanReview>,
-    /// AGENT[,model=MODEL][,effort=EFFORT], where AGENT is claude, codex, or
-    /// agy; or `planner`, for the planner to implement its plan.
+    /// AGENT[,model=MODEL][,effort=EFFORT], where AGENT is claude, codex,
+    /// agy, or grok; or `planner`, for the planner to implement its plan.
     #[arg(long, value_name = "AGENT", default_value = "claude", value_parser = parse_implementer)]
     implementer: Implementer,
     /// A review stage: AGENT[,model=MODEL][,effort=EFFORT][,fixer=FIXER],
@@ -257,7 +257,7 @@ fn parse_spec(spec: &str, key: Option<&str>) -> Result<(AgentSpec, Option<String
     let cli = parts.next().unwrap_or_default();
     let mut agent = AgentSpec {
         cli: <AgentCli as clap::ValueEnum>::from_str(cli, false)
-            .map_err(|_| format!("unknown agent {cli:?}: use claude, codex, or agy"))?,
+            .map_err(|_| format!("unknown agent {cli:?}: use claude, codex, agy, or grok"))?,
         model: None,
         effort: None,
     };
@@ -718,12 +718,7 @@ async fn run_agent(profile: Option<&str>) -> i32 {
         return crate::chat::host::run(profile, args).await;
     }
     let args: Vec<OsString> = launch.args.into_iter().map(OsString::from).collect();
-    let agent = match launch.cli {
-        AgentCli::Claude => crate::agent_launch::Agent::Claude,
-        AgentCli::Codex => crate::agent_launch::Agent::Codex,
-        AgentCli::Agy => crate::agent_launch::Agent::Agy,
-    };
-    crate::agent_launch::exec(agent, &args)
+    crate::agent_launch::exec(launch.cli.into(), &args)
 }
 
 #[cfg(test)]
