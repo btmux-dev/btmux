@@ -133,6 +133,7 @@ export function ChatSurface({
   const mobileInput = useRef<HTMLTextAreaElement>(null);
   const phone = useMediaQuery(PHONE_QUERY);
   const math = useStore((s) => s.chatMath.has(paneId));
+  useMathLoad(paneId, math);
 
   useEffect(() => {
     if (!visible || !focused || modalOpen) return;
@@ -152,6 +153,8 @@ export function ChatSurface({
     <div
       ref={rootRef}
       data-chat-pane={paneId}
+      // The container the header's @max-* classes measure.
+      className="@container"
       inert={!visible}
       aria-hidden={!visible}
       onMouseDown={() => {
@@ -187,39 +190,48 @@ export function ChatSurface({
       }}
     >
       <HStack gap={2} vAlign="center" className="shrink-0 px-2 py-1" data-chat-header>
-        {meta && <Icon icon={meta.logo} size="sm" label={agentName(agent)} />}
-        <Text weight="semibold" maxLines={1} className="@max-sm:hidden">
-          {agentName(agent)}
-        </Text>
-        {view && (
-          <ModelMenu view={view} canSend={canSend} onPick={(model) => connection.send({ type: 'set_model', model })} />
-        )}
-        {view && view.info.modes.length > 0 && (
-          <DropdownMenu
-            button={{ label: modeLabel(view), size: 'sm', variant: 'ghost', isDisabled: !canSend }}
-            items={view.info.modes.map((mode) => ({
-              label: mode.name,
-              onClick: () => connection.send({ type: 'set_mode', mode: mode.id }),
-            }))}
-          />
-        )}
-        <StateToken view={view} connected={connected} />
-        <HStack gap={1} vAlign="center" className="ml-auto min-w-0">
+        {/* Clipped before the actions, which must stay reachable in narrow panes. */}
+        <HStack gap={2} vAlign="center" className="min-w-0 overflow-hidden">
+          {meta && <Icon icon={meta.logo} size="sm" label={agentName(agent)} />}
+          <Text weight="semibold" maxLines={1} className="@max-sm:hidden">
+            {agentName(agent)}
+          </Text>
+          {view && (
+            <ModelMenu
+              view={view}
+              canSend={canSend}
+              onPick={(model) => connection.send({ type: 'set_model', model })}
+            />
+          )}
+          {view && view.info.modes.length > 0 && (
+            <DropdownMenu
+              button={{ label: modeLabel(view), size: 'sm', variant: 'ghost', isDisabled: !canSend }}
+              items={view.info.modes.map((mode) => ({
+                label: mode.name,
+                onClick: () => connection.send({ type: 'set_mode', mode: mode.id }),
+              }))}
+            />
+          )}
+          <StateToken view={view} connected={connected} />
+        </HStack>
+        <HStack gap={1} vAlign="center" className="ml-auto min-w-0 shrink-0">
           {view && view.totals.input + view.totals.output > 0 && (
             <Text size="sm" color="secondary" hasTabularNumbers maxLines={1} className="@max-md:hidden" data-chat-usage>
               {formatCount(view.totals.input + view.totals.output)} tokens
               {view.totals.cost > 0 && ` · $${view.totals.cost.toFixed(2)}`}
             </Text>
           )}
-          <ToggleButton
-            label="Render LaTeX"
-            tooltip="Render LaTeX"
-            size="sm"
-            icon={<Sigma />}
-            isIconOnly
-            isPressed={math}
-            onPressedChange={() => useStore.getState().toggleLatex(paneId)}
-          />
+          <span className="@max-sm:hidden">
+            <ToggleButton
+              label="Render LaTeX"
+              tooltip="Render LaTeX"
+              size="sm"
+              icon={<Sigma />}
+              isIconOnly
+              isPressed={math}
+              onPressedChange={(on) => useStore.getState().setChatMath(paneId, on)}
+            />
+          </span>
           <IconButton
             label="Show the terminal"
             tooltip="Show the terminal"
@@ -242,6 +254,11 @@ export function ChatSurface({
               />
             )}
             items={[
+              {
+                label: math ? 'Show LaTeX source' : 'Render LaTeX',
+                icon: Sigma,
+                onClick: () => useStore.getState().setChatMath(paneId, !math),
+              },
               {
                 label: taskAgent ? 'Continue in the TUI (after its task)' : 'Continue in the TUI',
                 isDisabled: !canSend || !view?.sessionId || taskAgent,
@@ -546,6 +563,30 @@ const MARKDOWN_COMPONENTS: MarkdownComponents = {
   ),
 };
 
+/**
+ * Loads KaTeX while the pane's math is on. A failed load turns it off, so the
+ * toggle shows the source it leaves; turning it on again retries.
+ */
+function useMathLoad(paneId: string, on: boolean) {
+  useEffect(() => {
+    if (!on || loadedRenderTex()) return;
+    let live = true;
+    loadRenderTex().catch(() => {
+      if (!live) return;
+      const store = useStore.getState();
+      store.setChatMath(paneId, false);
+      store.showToast("Couldn't load the LaTeX renderer", 'error', {
+        id: 'chat-math-load',
+        body: 'Try again, or reload the page if it keeps failing.',
+        action: { label: 'Reload', run: () => window.location.reload() },
+      });
+    });
+    return () => {
+      live = false;
+    };
+  }, [paneId, on]);
+}
+
 /** KaTeX once loaded; the source until then, or if KaTeX rejects it. */
 function ChatMath({ value, display }: { value: string; display: 'inline' | 'block' }) {
   const block = display === 'block';
@@ -553,7 +594,11 @@ function ChatMath({ value, display }: { value: string; display: 'inline' | 'bloc
   useEffect(() => {
     if (render) return;
     let live = true;
-    void loadRenderTex().then((r) => live && setRender(() => r));
+    // A failure is reported by useMathLoad, which turns math off.
+    loadRenderTex().then(
+      (r) => live && setRender(() => r),
+      () => {},
+    );
     return () => {
       live = false;
     };
@@ -565,7 +610,8 @@ function ChatMath({ value, display }: { value: string; display: 'inline' | 'bloc
   return block ? (
     <div className="overflow-x-auto overflow-y-hidden" dangerouslySetInnerHTML={{ __html: html }} />
   ) : (
-    <span dangerouslySetInnerHTML={{ __html: html }} />
+    // An unbreakable formula scrolls rather than leaving the message.
+    <span className="chat-math-inline" dangerouslySetInnerHTML={{ __html: html }} />
   );
 }
 

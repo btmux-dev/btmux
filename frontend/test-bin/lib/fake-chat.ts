@@ -85,6 +85,8 @@ function script(text: string): Step[] {
           '',
           'Euler: $e^{i\\pi} + 1 = 0$',
           '',
+          `Wide: $\\underbrace{${Array.from({ length: 31 }, (_, i) => `a_{${i}}`).join(' + ')}}_{n}$`,
+          '',
           '$$',
           '\\int_0^1 x \\, dx',
           '$$',

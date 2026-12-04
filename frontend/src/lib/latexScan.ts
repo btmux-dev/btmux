@@ -69,7 +69,14 @@ export function useLatexScan(term: PaneTerminal | null, enabled: boolean) {
       lastText = text;
       // Cheap pass first: KaTeX is only fetched once something looks like TeX.
       if (detectLatex(rows).length === 0) return publish([]);
-      const render = await loadRenderTex();
+      let render;
+      try {
+        render = await loadRenderTex();
+      } catch {
+        // Retried on the next change.
+        lastText = null;
+        return;
+      }
       if (disposed || text !== lastText) return;
       if (htmlCache.size > HTML_CACHE_MAX) htmlCache.clear();
       const html = (tex: string, display: boolean) => {

@@ -66,8 +66,9 @@ under btmux's state directory, so they outlast restarts and upgrades. In the
 Replies are shown as Markdown but never as raw HTML, links open in a new tab
 without access to btmux, and remote images aren't loaded.
 
-To render `$…$` and `$$…$$` math in replies, press `<prefix> + m` or the `∑`
-button in the chat's header. It's off by default, since dollar signs in prose
+To render `$…$` and `$$…$$` math in replies, press `<prefix> + m`, the `∑`
+button in the chat's header, or **Render LaTeX** in its `⋯` menu (the only
+place in narrow panes). Formulas too wide for the pane scroll sideways. It's off by default, since dollar signs in prose
 and shell commands can read as math. Each tab sets it per pane.
 
 On a phone, the message box stays above the dock and works with keyboard

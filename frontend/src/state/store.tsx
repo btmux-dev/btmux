@@ -127,6 +127,7 @@ interface AppStore {
   latexPanes: Set<string>;
   // Chat panes rendering `$…$` and `$$…$$` math. Local UI state.
   chatMath: Set<string>;
+  setChatMath: (paneId: string, on: boolean) => void;
   // Chat panes showing their terminal instead of the chat. Local UI state.
   chatHidden: Set<string>;
   toggleChat: (paneId: string, shown?: boolean) => void;
@@ -350,6 +351,14 @@ export const useStore = create<AppStore>((set, get) => ({
   terminals: new Map(),
   latexPanes: new Set(),
   chatMath: new Set(),
+  setChatMath: (paneId, on) =>
+    set((s) => {
+      if (s.chatMath.has(paneId) === on) return s;
+      const next = new Set(s.chatMath);
+      if (on) next.add(paneId);
+      else next.delete(paneId);
+      return { chatMath: next };
+    }),
   chatHidden: new Set(),
   toggleChat: (paneId, shown) =>
     set((s) => {
