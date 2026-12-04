@@ -346,8 +346,19 @@ btmux task show "$id"
 ```
 
 `btmux task create` prints the task's number. The description comes from
-stdin or a second argument. `--draft` saves a [draft](#drafts) instead, which
-`btmux task start` starts:
+stdin or a second argument. `--repo` is the current directory by default, and
+`--base`, `--auto-merge`, `--planner-questions`, `--implementer-questions`,
+and `--reviewer-questions` are the form's other fields.
+
+| Flag                                            | Sets                                                                                                           |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `--plan AGENT[,model=M][,effort=E]`             | Plan first, with this planner                                                                                  |
+| `--plan-review AGENT[,model=M][,effort=E][,reviser=R]` | A review of the plan. `reviser` is `reviewer` (the default) or `planner`                               |
+| `--implementer AGENT[,model=M][,effort=E]`      | The implementer: `claude` (the default), `codex`, or `agy`; or `planner`, for the planner to implement its plan |
+| `--review AGENT[,model=M][,effort=E][,fixer=F]` | A review stage; repeat it for more. `fixer` is `reviewer` (the default) or `implementer`. No stages by default |
+| `--review self`                                 | A stage where the implementer reviews its own work                                                             |
+
+`--draft` saves a [draft](#drafts) instead, which `btmux task start` starts:
 
 ```sh
 id=$(btmux task create 'Fix the login timeout' --profile thorough --draft <<'EOF'
@@ -360,17 +371,7 @@ btmux task start "$id"
 
 `btmux task edit` replaces a draft's title, description, and settings with
 the same arguments `create` takes; without `--repo`, the draft keeps its
-repository. `--repo` is the current directory by default, and
-`--base`, `--auto-merge`, `--planner-questions`, `--implementer-questions`,
-and `--reviewer-questions` are the form's other fields.
-
-| Flag                                            | Sets                                                                                                           |
-| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `--plan AGENT[,model=M][,effort=E]`             | Plan first, with this planner                                                                                  |
-| `--plan-review AGENT[,model=M][,effort=E][,reviser=R]` | A review of the plan. `reviser` is `reviewer` (the default) or `planner`                               |
-| `--implementer AGENT[,model=M][,effort=E]`      | The implementer: `claude` (the default), `codex`, or `agy`; or `planner`, for the planner to implement its plan |
-| `--review AGENT[,model=M][,effort=E][,fixer=F]` | A review stage; repeat it for more. `fixer` is `reviewer` (the default) or `implementer`. No stages by default |
-| `--review self`                                 | A stage where the implementer reviews its own work                                                             |
+repository.
 
 | Shell                                    | MCP tool        | REST                          | Does                                          |
 | ---------------------------------------- | --------------- | ----------------------------- | --------------------------------------------- |

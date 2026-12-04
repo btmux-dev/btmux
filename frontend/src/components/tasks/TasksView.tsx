@@ -690,7 +690,7 @@ function attentionTitle(task: Task): string {
 }
 
 function TaskFacts({ task }: { task: Task }) {
-  const profile = task.request && 'profile' in task.request ? task.request.profile : null;
+  const profile = task.request && 'profile' in task.request ? task.request.profile.trim() : null;
   const facts: [string, React.ReactNode][] = [
     ['Profile', profile],
     ['Repository', task.repo_root ?? task.repo],
