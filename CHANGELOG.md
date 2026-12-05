@@ -8,6 +8,8 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+## [0.0.238] - 2026-12-05
+
 ### Added
 
 - Chats get an effort menu beside the model menu, listing the efforts the
