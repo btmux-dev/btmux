@@ -337,7 +337,11 @@ partial: boolean, id: string, agent: AgentCli,
 session_id: string | null, };
 
 // prettier-ignore
-export type ChatServerMessage = { "type": "snapshot", chat: ChatSnapshot | null, } | { "type": "events", events: Array<SeqEvent>, } | { "type": "live", live: boolean, } | { "type": "request_done", request_id: string, } | { "type": "error", message: string, } | { "type": "pong" };
+export type ChatServerMessage = { "type": "snapshot", chat: ChatSnapshot | null, } | { "type": "events", events: Array<SeqEvent>, } | { "type": "live", live: boolean, } | { "type": "request_done", request_id: string, } | { "type": "error", message: string,
+/**
+ * The request's, when it named one.
+ */
+request_id: string | null, } | { "type": "pong" };
 
 // prettier-ignore
 export type PaneSnapshot = { id: string, title: string | null, cwd: string | null,

@@ -8,10 +8,17 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Added
+
+- Ctrl+C in a chat's message box works as in agent terminal interfaces: it
+  stops a turn, else clears the box, else, pressed twice, ends the chat and
+  closes its pane. Ctrl+D in an empty box closes it too.
+
 ### Changed
 
 - A task's description starts collapsed to its first line in the Tasks tab,
   with **Show more** to read the rest, so its steps stay in view.
+  ([PR 270](https://github.com/btmux-dev/btmux/pull/270))
 
 ## [0.0.238] - 2026-12-05
 
