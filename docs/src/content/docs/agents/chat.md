@@ -119,10 +119,11 @@ permissions** only if it started with `bypass`; a Codex chat can switch to it
 at any time. Codex has no plan mode.
 
 The effort menu beside the model shows the chat's reasoning effort and
-changes it, listing the levels its model takes. Claude Code, Antigravity CLI,
-and Grok Build change it at once, Codex from the next message. Claude Code
-takes `max` only from `--effort` when a chat starts; a level it doesn't apply
-is reported in the chat.
+changes it, listing the levels its model takes; in narrow panes, the chat's
+`⋯` menu has it. Claude Code, Antigravity CLI, and Grok Build change it at
+once, Codex from the next message. A level the agent doesn't apply is
+reported in the chat. Changing the model keeps the effort if the new model
+takes it, else the chat uses that model's default.
 
 The Settings dialog's General tab sets it and the default agent too.
 

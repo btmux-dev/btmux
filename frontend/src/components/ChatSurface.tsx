@@ -147,6 +147,8 @@ export function ChatSurface({
     useStore.getState().toggleChat(paneId, false);
   };
 
+  const { effort, efforts } = useEfforts(view);
+  const pickEffort = (value: string) => connection.send({ type: 'set_effort', effort: value });
   const agent = view?.agent ?? chat.agent;
   const meta = AGENTS.get(agent);
   return (
@@ -203,11 +205,15 @@ export function ChatSurface({
               onPick={(model) => connection.send({ type: 'set_model', model })}
             />
           )}
-          {view && (
-            <EffortMenu
-              view={view}
-              canSend={canSend}
-              onPick={(effort) => connection.send({ type: 'set_effort', effort })}
+          {(efforts.length > 0 || effort) && (
+            <DropdownMenu
+              button={{
+                label: effortLabel(effort),
+                size: 'sm',
+                variant: 'ghost',
+                isDisabled: !canSend || !efforts.length,
+              }}
+              items={effortItems(effort, efforts, pickEffort)}
             />
           )}
           {view && view.info.modes.length > 0 && (
@@ -259,6 +265,10 @@ export function ChatSurface({
               />
             )}
             items={[
+              // The header's menu is clipped first in narrow panes.
+              ...(efforts.length > 0 && canSend
+                ? [{ label: `Effort: ${effort ?? 'default'}`, items: effortItems(effort, efforts, pickEffort) }]
+                : []),
               {
                 label: taskAgent ? 'Continue in the TUI (after its task)' : 'Continue in the TUI',
                 isDisabled: !canSend || !view?.sessionId || taskAgent,
@@ -352,37 +362,38 @@ function ModelMenu({ view, canSend, onPick }: { view: ChatView; canSend: boolean
   );
 }
 
-/** The efforts the chat's model takes: the agent's word, else its model list's. */
-function EffortMenu({ view, canSend, onPick }: { view: ChatView; canSend: boolean; onPick: (effort: string) => void }) {
+/**
+ * The chat's effort and the efforts its model takes: the agent's word, else
+ * its model list's entry for the model (the default's only for no model).
+ */
+function useEfforts(view: ChatView | null): { effort: string | null; efforts: string[] } {
   const [list, setList] = useState<AgentModels | null>(null);
+  const agent = view?.agent;
+  const known = !!view?.info.efforts;
   useEffect(() => {
-    if (view.info.efforts) return;
+    if (!agent || known) return;
     let live = true;
-    void agentModels(view.agent).then((models) => live && setList(models));
+    void agentModels(agent).then((models) => live && setList(models));
     return () => {
       live = false;
     };
-  }, [view.agent, view.info.efforts]);
-  // The session may name its model otherwise than the list (an alias, a context suffix).
-  const listed = list?.models.find((m) => m.id === view.info.model) ?? list?.default;
-  const efforts = view.info.efforts ?? listed?.efforts ?? [];
-  const effort = view.info.effort;
-  if (!efforts.length && !effort) return null;
-  return (
-    <DropdownMenu
-      button={{
-        label: effort ? `${effort} effort` : 'Default effort',
-        size: 'sm',
-        variant: 'ghost',
-        isDisabled: !canSend || !efforts.length,
-      }}
-      items={efforts.map((value) => ({
-        label: value,
-        endContent: value === effort ? <Icon icon={Check} size="sm" /> : undefined,
-        onClick: () => onPick(value),
-      }))}
-    />
-  );
+  }, [agent, known]);
+  if (!view) return { effort: null, efforts: [] };
+  const model = view.info.model;
+  const listed = model
+    ? (list?.models.find((m) => m.id === model) ?? (list?.default?.id === model ? list.default : undefined))
+    : list?.default;
+  return { effort: view.info.effort, efforts: view.info.efforts ?? listed?.efforts ?? [] };
+}
+
+const effortLabel = (effort: string | null) => (effort ? `${effort} effort` : 'Default effort');
+
+function effortItems(effort: string | null, efforts: string[], onPick: (effort: string) => void) {
+  return efforts.map((value) => ({
+    label: value,
+    endContent: value === effort ? <Icon icon={Check} size="sm" /> : undefined,
+    onClick: () => onPick(value),
+  }));
 }
 
 function StateToken({ view, connected }: { view: ChatView | null; connected: boolean }) {

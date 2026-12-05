@@ -212,6 +212,16 @@ try {
       );
     }
   }
+  // There the actions menu has the effort, which the header clips.
+  await surface(page, claude).getByRole('button', { name: 'Chat actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Effort: low', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'max', exact: true }).click();
+  await until('max effort from the actions menu', () =>
+    chatLog('claude').some((e) => (e.control as { settings?: { effortLevel?: string } } | undefined)?.settings?.effortLevel === 'max'),
+  );
+  await surface(page, claude).getByRole('button', { name: 'Chat actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Effort: max', exact: true }).waitFor();
+  await page.keyboard.press('Escape');
   await mathToggle.click();
   await until('math source shown', async () => (await katex()) === 0);
   await page.setViewportSize(viewport);
@@ -354,6 +364,17 @@ try {
   assert.equal(switched.approvalPolicy, 'untrusted');
   assert.equal(switched.approvalsReviewer, 'user');
   assert.deepEqual(switched.sandboxPolicy, { type: 'workspaceWrite', writableRoots: ['/fake-root'], networkAccess: true });
+
+  // A model without efforts, named as it resolves, offers none.
+  const haiku = await createChat(page, { pane_id: first, agent: 'claude', model: 'fake-haiku-1', prompt: 'hello haiku' });
+  await shows(page, haiku, 'You said: hello haiku');
+  await until('the session read', async () => (await agentState(page, haiku)) !== 'working');
+  await page.waitForTimeout(500);
+  assert.equal(await surface(page, haiku).getByRole('button', { name: /effort$/ }).count(), 0);
+  await surface(page, haiku).getByRole('button', { name: 'Chat actions', exact: true }).click();
+  assert.equal(await page.getByRole('menuitem', { name: /^Effort/ }).count(), 0);
+  await page.getByRole('menuitem', { name: 'End the chat and close the pane', exact: true }).click();
+  await page.locator(`[data-pane-id="${haiku}"]`).first().waitFor({ state: 'detached', timeout: 20_000 });
 
   // Antigravity CLI over ACP, ending the chat.
   const agy = await createChat(page, { pane_id: first, agent: 'agy', prompt: 'hello agy' });
