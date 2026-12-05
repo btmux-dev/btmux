@@ -9763,6 +9763,13 @@
               "null"
             ]
           },
+          "repo_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The repository's name: its main worktree's, not a linked one's."
+          },
           "base": {
             "type": [
               "string",

@@ -1147,11 +1147,13 @@ async fn setup(state: &AppState, task: &Task) -> Result<(), String> {
         }
     };
     let root_text = root.to_string_lossy().into_owned();
+    let name = super::repo_name(&root_text);
     let alive = state.read().await.tasks.update(task.id, |t| {
         if t.phase != Phase::Setup {
             return false;
         }
         t.repo_root = Some(root_text.clone());
+        t.repo_name = name.clone().or(t.repo_name.take());
         t.base = Some(base.clone());
         t.base_commit = Some(base_commit.clone());
         t.branch = Some(branch.clone());
@@ -1903,6 +1905,7 @@ mod tests {
             body: String::new(),
             repo: "/r".into(),
             repo_root: None,
+            repo_name: None,
             base: None,
             base_commit: None,
             plan: None,

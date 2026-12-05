@@ -673,6 +673,9 @@ pub struct Task {
     /// As submitted; `repo_root` once resolved.
     pub repo: String,
     pub repo_root: Option<String>,
+    /// The repository's name: its main worktree's, not a linked one's.
+    #[serde(default)]
+    pub repo_name: Option<String>,
     /// The base branch, once resolved.
     pub base: Option<String>,
     /// What the worktree started from, which reviews diff against.
@@ -984,6 +987,11 @@ impl Tasks {
         self.profiles.load(path.with_file_name(profiles::FILE_NAME));
         let mut inner = self.inner.lock().unwrap();
         inner.saved = saved;
+        for task in &mut inner.saved.tasks {
+            if task.repo_name.is_none() {
+                task.repo_name = repo_name(task.repo_root.as_ref().unwrap_or(&task.repo));
+            }
+        }
         inner.path = Some(path);
         drop(inner);
         self.publish();
@@ -1251,6 +1259,19 @@ fn check_repo(repo: &str) -> Result<String, String> {
     Ok(repo)
 }
 
+/// The name of the repository `repo` (a clone URL or a directory in it)
+/// names, as its main worktree has it.
+fn repo_name(repo: &str) -> Option<String> {
+    if git::is_url(repo) {
+        return git::clone_name(repo);
+    }
+    let dir = crate::config::expand_home(repo);
+    crate::pane_git::worktree_of(&dir)
+        .map(|(git, _)| git.repo_name)
+        .or_else(|| Some(crate::pane_git::repo_name(&dir)))
+        .filter(|name| !name.is_empty())
+}
+
 /// The base branch, `None` if empty.
 fn check_base(base: Option<&str>) -> Result<Option<String>, String> {
     let base = base.map(str::trim).filter(|b| !b.is_empty());
@@ -1328,6 +1349,7 @@ fn checked(spec: TaskSpec, config: &crate::config::TasksConfig) -> Result<Task, 
         id: 0,
         title,
         body,
+        repo_name: repo_name(&repo),
         repo,
         repo_root: None,
         base,
@@ -1992,6 +2014,42 @@ pub(crate) mod tests {
             model: Some(" opus ".into()),
             effort: None,
         }
+    }
+
+    #[test]
+    fn repo_names_are_the_main_repos() {
+        assert_eq!(
+            repo_name("https://github.com/o/castle.git").as_deref(),
+            Some("castle")
+        );
+        assert_eq!(
+            repo_name("git@github.com:o/castle").as_deref(),
+            Some("castle")
+        );
+        let dir = std::env::temp_dir().join(format!("btmux-repo-name-{}", Uuid::new_v4().simple()));
+        let main = dir.join("proj");
+        let linked = dir.join("proj-task-3");
+        std::fs::create_dir_all(main.join(".git/worktrees/proj-task-3")).unwrap();
+        std::fs::create_dir_all(main.join("src")).unwrap();
+        std::fs::write(main.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        let wt = main.join(".git/worktrees/proj-task-3");
+        std::fs::write(wt.join("HEAD"), "ref: refs/heads/task-3\n").unwrap();
+        std::fs::write(wt.join("commondir"), "../..\n").unwrap();
+        std::fs::create_dir_all(linked.join("sub")).unwrap();
+        std::fs::write(linked.join(".git"), format!("gitdir: {}\n", wt.display())).unwrap();
+        for path in [&main, &main.join("src"), &linked, &linked.join("sub")] {
+            assert_eq!(repo_name(path.to_str().unwrap()).as_deref(), Some("proj"));
+        }
+        let missing = dir.join("gone");
+        assert_eq!(
+            repo_name(missing.to_str().unwrap()).as_deref(),
+            Some("gone")
+        );
+        // A bare repository's main worktree is the repository itself.
+        let bare = dir.join("castle.git");
+        std::fs::create_dir_all(&bare).unwrap();
+        assert_eq!(repo_name(bare.to_str().unwrap()).as_deref(), Some("castle"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     pub(crate) fn manager() -> crate::session::manager::SessionManager {

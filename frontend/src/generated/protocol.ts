@@ -1388,6 +1388,10 @@ export type Task = { id: number, title: string, body: string,
  */
 repo: string, repo_root: string | null,
 /**
+ * The repository's name: its main worktree's, not a linked one's.
+ */
+repo_name: string | null,
+/**
  * The base branch, once resolved.
  */
 base: string | null,

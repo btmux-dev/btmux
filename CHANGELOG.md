@@ -19,6 +19,8 @@ actions, saved state, and API types can change in any release.
 
 ### Changed
 
+- Tasks list items show the task's repository before its branch, so tasks
+  in different repositories can be told apart.
 - The chat's message box sits flat, without a shadow, and **Show chat** on a
   pane has an opaque background.
 - **Render LaTeX** left the chat's menu; the header's `∑` button stays in
