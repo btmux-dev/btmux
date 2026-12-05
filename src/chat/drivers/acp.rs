@@ -870,11 +870,20 @@ impl Driver for Acp {
             }
             HostCommand::SetModel { model } => {
                 let session = self.session.clone().ok_or("no session yet")?;
-                self.request(
-                    "session/set_model",
-                    json!({ "sessionId": session, "modelId": model }),
-                    out,
-                );
+                if self.flavor == Flavor::Grok {
+                    // Its reply lists the new model's options, efforts among them.
+                    self.request(
+                        "session/set_config_option",
+                        json!({ "sessionId": session, "configId": "model", "value": model }),
+                        out,
+                    );
+                } else {
+                    self.request(
+                        "session/set_model",
+                        json!({ "sessionId": session, "modelId": model }),
+                        out,
+                    );
+                }
                 self.info.model = Some(model);
                 self.info_changed(out);
             }
@@ -1299,6 +1308,31 @@ mod tests {
         );
         assert!(matches!(out.events.last(),
             Some(ChatEvent::SessionInfo { info }) if info.effort.as_deref() == Some("low")));
+
+        // A model change lists the new model's efforts, keeping what it takes.
+        let mut out = Out::default();
+        acp.command(
+            HostCommand::SetModel {
+                model: "grok-mini".into(),
+            },
+            &mut out,
+        )
+        .unwrap();
+        let switch = &out.writes[0];
+        assert_eq!(switch["method"], "session/set_config_option");
+        assert_eq!(switch["params"]["configId"], "model");
+        acp.receive(
+            json!({"jsonrpc": "2.0", "id": switch["id"], "result": {"configOptions": [
+                {"id": "model", "currentValue": "grok-mini"},
+                {"id": "reasoning_effort", "currentValue": "low",
+                 "options": [{"value": "low"}]}]}}),
+            &mut out,
+        );
+        assert!(
+            matches!(out.events.last(), Some(ChatEvent::SessionInfo { info })
+            if info.model.as_deref() == Some("grok-mini")
+                && info.efforts == Some(vec!["low".to_string()]))
+        );
 
         // A model without efforts, as the agent reports it.
         acp.receive(
