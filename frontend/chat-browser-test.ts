@@ -402,6 +402,16 @@ try {
   // Another key disarms.
   await keysInput.press('ArrowLeft');
   await hint.waitFor({ state: 'detached', timeout: 5_000 });
+  // The empty hint's live region takes no room.
+  const status = surface(page, keys).locator('[data-chat-status]');
+  assert.equal(await status.evaluate((node) => node.getBoundingClientRect().height), 0);
+  // A layout without Latin letters: Ctrl+C by its key's position.
+  await keysInput.evaluate((input) =>
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'с', code: 'KeyC', ctrlKey: true, bubbles: true })),
+  );
+  await hint.getByText('Press Ctrl+C again to close', { exact: true }).waitFor();
+  await keysInput.press('ArrowLeft');
+  await hint.waitFor({ state: 'detached', timeout: 5_000 });
   // A held key is one press: its repeats only arm.
   await page.keyboard.down('Control');
   for (let i = 0; i < 3; i++) await page.keyboard.down('c');

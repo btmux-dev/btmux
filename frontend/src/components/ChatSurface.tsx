@@ -957,6 +957,13 @@ const HINT_MS = 4000;
 /** The hint's fade before it's removed. */
 const HINT_FADE_MS = 300;
 
+/** The letter of a Ctrl chord, by its position when the layout has no Latin letter there. */
+function ctrlLetter(event: React.KeyboardEvent): string {
+  if (!event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) return '';
+  if (/^[a-z]$/i.test(event.key)) return event.key.toLowerCase();
+  return /^Key[A-Z]$/.test(event.code) ? event.code.slice(3).toLowerCase() : '';
+}
+
 /** Whether text is selected on the page or in the phone's message box. */
 function hasSelection(area: HTMLTextAreaElement | null): boolean {
   const selection = document.getSelection();
@@ -1027,7 +1034,7 @@ function useCloseKeys({
   const onKeyDownCapture = (event: React.KeyboardEvent) => {
     if (['Control', 'Shift', 'Alt', 'Meta'].includes(event.key)) return;
     const target = event.target as HTMLElement;
-    const key = event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey ? event.key.toLowerCase() : '';
+    const key = ctrlLetter(event);
     // The desktop input stays focusable, not editable, once the chat ends.
     const inInput =
       target === mobileInput.current ||
@@ -1076,15 +1083,17 @@ function useCloseKeys({
   return {
     onKeyDownCapture,
     disarm: () => !closing.current && disarm(),
-    hint: hint && (
+    // Always there, so screen readers announce what appears in it.
+    hint: (
       <Text
         size="sm"
-        color={hint.error ? 'inherit' : 'secondary'}
+        color={hint?.error ? 'inherit' : 'secondary'}
         role="status"
-        className={`px-2 transition-opacity duration-(--duration-fast) ${hint.error ? 'text-error' : ''} ${shown ? 'opacity-100' : 'opacity-0'}`}
-        data-chat-hint
+        className={`px-2 transition-opacity duration-(--duration-fast) ${hint ? 'pt-1' : ''} ${hint?.error ? 'text-error' : ''} ${shown ? 'opacity-100' : 'opacity-0'}`}
+        data-chat-hint={hint ? '' : undefined}
+        data-chat-status
       >
-        {hint.text}
+        {hint?.text ?? ''}
       </Text>
     ),
   };
@@ -1247,7 +1256,7 @@ function Composer({
         : `Message ${agentName(view?.agent ?? 'claude')}…`;
   const showStop = live && running && !hasMessage;
   return (
-    <VStack gap={1} onKeyDownCapture={closeKeys.onKeyDownCapture}>
+    <VStack onKeyDownCapture={closeKeys.onKeyDownCapture}>
       <ChatComposer
         density="balanced"
         elevation="none"
