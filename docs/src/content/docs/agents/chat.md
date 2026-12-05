@@ -47,6 +47,23 @@ or drop images to send them with the message. While the agent works:
   its choices and a box for another answer. The first answer from any client
   wins; the pane also takes a number.
 
+Ctrl+C in the message box does the least drastic thing that applies, as in
+the agents' terminal interfaces:
+
+| Key                     | Does                                                                  |
+| ----------------------- | --------------------------------------------------------------------- |
+| `Esc`                   | Interrupts the turn                                                   |
+| `Ctrl+C`                | Interrupts the turn, else clears the message box, else asks to close  |
+| `Ctrl+C` twice          | In an idle chat with an empty box, ends the chat and closes its pane  |
+| `Ctrl+D` twice          | The same, in an empty box                                             |
+
+The second press must follow within about 1.5 seconds; a line under the
+message box says when one will close the pane. Interrupting a turn never
+counts toward closing, so pressing Ctrl+C repeatedly only stops the agent.
+While text is selected, Ctrl+C copies it instead. A [task's](tasks.md) chat
+doesn't close this way, since its task needs it. The keys are the same on
+macOS, where copying is Cmd+C.
+
 The status beside the agent's name says whether it is working, needs you,
 failed, or has ended. A file an edit changed opens in the editor over the
 pane when you click its path. **Show the terminal** hides the chat, which

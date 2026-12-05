@@ -7,7 +7,8 @@ import { apply, applySnapshot, fromSnapshot, settle, type ChatView } from './mod
 const RECONNECT_MS = 1000;
 
 /** Browser to server: the host's commands, and starting a host. */
-export type ChatClientMessage = HostCommand | { type: 'resume' } | { type: 'close' } | { type: 'ping' };
+export type ChatClientMessage =
+  HostCommand | { type: 'resume' } | { type: 'close'; request_id?: string } | { type: 'ping' };
 
 export interface ChatConnectionState {
   view: ChatView | null;
@@ -28,6 +29,9 @@ export class ChatConnection {
   state: ChatConnectionState = { view: null, connected: false, loaded: false };
   /** Server errors, for a toast. */
   onError: ((message: string) => void) | null = null;
+  /** Requests' own error handlers, by request id. */
+  private failures = new Map<string, (message: string) => void>();
+  private requests = 0;
 
   constructor(private paneId: string) {}
 
@@ -51,6 +55,14 @@ export class ChatConnection {
   send(message: ChatClientMessage): boolean {
     if (!this.state.connected || this.ws?.readyState !== WebSocket.OPEN) return false;
     this.ws.send(JSON.stringify(message));
+    return true;
+  }
+
+  /** Ends the chat and closes its pane; `onError` gets a failure. False if not connected. */
+  closePane(onError: (message: string) => void): boolean {
+    const id = String(++this.requests);
+    if (!this.send({ type: 'close', request_id: id })) return false;
+    this.failures.set(id, onError);
     return true;
   }
 
@@ -79,6 +91,7 @@ export class ChatConnection {
       this.stopWatch?.();
       this.stopWatch = null;
       this.ws = null;
+      this.failures.clear();
       this.emit({ connected: false });
       if (!this.closed) this.timer = setTimeout(() => this.connect(), RECONNECT_MS);
     };
@@ -121,9 +134,14 @@ export class ChatConnection {
       case 'request_done':
         if (view && settle(view, message.request_id, 'answered elsewhere', true)) this.emit({ view });
         return;
-      case 'error':
-        this.onError?.(message.message);
+      case 'error': {
+        const failed = message.request_id ? this.failures.get(message.request_id) : undefined;
+        if (failed) {
+          this.failures.delete(message.request_id!);
+          failed(message.message);
+        } else this.onError?.(message.message);
         return;
+      }
       case 'pong':
         return;
     }
@@ -140,6 +158,7 @@ export class ChatConnection {
     const ws = this.ws;
     this.ws = null;
     ws?.close();
+    this.failures.clear();
     this.state = { view: null, connected: false, loaded: false };
   }
 }

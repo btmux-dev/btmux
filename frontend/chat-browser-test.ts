@@ -380,6 +380,88 @@ try {
   await page.getByRole('menuitem', { name: 'End the chat and close the pane', exact: true }).click();
   await page.locator(`[data-pane-id="${haiku}"]`).first().waitFor({ state: 'detached', timeout: 20_000 });
 
+  // Ctrl+C stops a turn, else clears the input, else closes the pane when pressed twice.
+  const keys = await createChat(page, { pane_id: first, agent: 'claude', prompt: 'hello keys' });
+  await shows(page, keys, 'You said: hello keys');
+  await waitState(page, keys, 'done');
+  const keysInput = composer(page, keys);
+  const hint = surface(page, keys).locator('[data-chat-hint]');
+  const paneOf = (pane: string) => page.locator(`[data-pane-id="${pane}"]`).first();
+  await say(page, keys, 'something slow');
+  await surface(page, keys).getByRole('button', { name: 'Stop', exact: true }).waitFor();
+  await keysInput.press('Control+c');
+  await shows(page, keys, 'Interrupted');
+  await waitState(page, keys, 'done');
+  assert.equal(await hint.count(), 0, 'stopping a turn arms nothing');
+  // The stop didn't count: the next press only arms, and the hint times out.
+  await keysInput.press('Control+c');
+  await hint.getByText('Press Ctrl+C again to close', { exact: true }).waitFor();
+  await hint.waitFor({ state: 'detached', timeout: 5_000 });
+  await keysInput.press('Control+c');
+  await hint.getByText('Press Ctrl+C again to close', { exact: true }).waitFor();
+  // Another key disarms.
+  await keysInput.press('ArrowLeft');
+  await hint.waitFor({ state: 'detached', timeout: 5_000 });
+  // Text is cleared.
+  await page.keyboard.type('a draft');
+  await keysInput.press('Control+c');
+  await until('the input cleared', async () => (await keysInput.innerText()).trim() === '');
+  assert.equal(await hint.count(), 0);
+  // A selection, in the transcript or the input, leaves Ctrl+C to copying.
+  await page.keyboard.type('keep me');
+  for (const where of ['transcript', 'input']) {
+    const focused = await keysInput.evaluate((input, where) => {
+      const node =
+        where === 'input'
+          ? input
+          : [...input.closest('[data-chat-pane]')!.querySelectorAll('*')].find(
+              (el) => !el.children.length && el.textContent?.includes('You said: hello keys'),
+            )!;
+      document.getSelection()!.selectAllChildren(node);
+      return document.activeElement === input;
+    }, where);
+    assert(focused, `the input kept focus with a selection in the ${where}`);
+    await page.keyboard.press('Control+c');
+    await page.keyboard.press('Control+c');
+    assert.equal(await hint.count(), 0, `a selection in the ${where}`);
+    assert((await keysInput.innerText()).includes('keep me'), where);
+  }
+  await keysInput.evaluate((input) => document.getSelection()!.collapse(input, 0));
+  await keysInput.press('Control+c');
+  await until('the input cleared', async () => (await keysInput.innerText()).trim() === '');
+  // Idle and empty, a second press ends the chat and closes its pane.
+  await keysInput.press('Control+c');
+  await hint.getByText('Press Ctrl+C again to close', { exact: true }).waitFor();
+  await keysInput.press('Control+c');
+  await paneOf(keys).waitFor({ state: 'detached', timeout: 20_000 });
+
+  // A task's chat doesn't close; Ctrl+D in an empty input closes others too.
+  const owned = await createChat(page, { pane_id: first, agent: 'claude', prompt: 'hello task' });
+  await shows(page, owned, 'You said: hello task');
+  await waitState(page, owned, 'done');
+  const setTasks = (pane: string | null) =>
+    page.evaluate(async (pane) => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      useStore.setState({
+        tasks: pane ? [{ phase: 'running', steps: [], planner_pane: null, implementer_pane: pane }] : [],
+      });
+    }, pane);
+  await setTasks(owned);
+  const ownedInput = composer(page, owned);
+  const ownedHint = surface(page, owned).locator('[data-chat-hint]');
+  await ownedInput.click();
+  await ownedInput.press('Control+c');
+  await ownedHint.getByText('This chat belongs to a task', { exact: true }).waitFor();
+  await ownedInput.press('Control+c');
+  await page.waitForTimeout(500);
+  await ownedHint.getByText('This chat belongs to a task', { exact: true }).waitFor();
+  assert.equal(await paneOf(owned).count(), 1, "the task's chat stays");
+  await setTasks(null);
+  await ownedInput.press('Control+d');
+  await ownedHint.getByText('Press Ctrl+D again to close', { exact: true }).waitFor();
+  await ownedInput.press('Control+d');
+  await paneOf(owned).waitFor({ state: 'detached', timeout: 20_000 });
+
   // Antigravity CLI over ACP, ending the chat.
   const agy = await createChat(page, { pane_id: first, agent: 'agy', prompt: 'hello agy' });
   await shows(page, agy, 'You said: hello agy');
