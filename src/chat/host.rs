@@ -678,6 +678,7 @@ async fn stop_agent(child: &mut tokio::process::Child, _group: Option<u32>) {
 
 enum Signal {
     Interrupt,
+    #[cfg_attr(not(unix), expect(dead_code))]
     Hangup,
 }
 
