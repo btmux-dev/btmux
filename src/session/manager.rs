@@ -1759,8 +1759,6 @@ impl SessionManager {
         true
     }
 
-    /// tmux's kill-pane, for any pane: the last pane closes its window and the
-    /// last window kills its session. Refuses the server's last pane.
     /// Why `kill_pane_by_id` would refuse the pane, if it would.
     pub fn pane_closable(&self, pane_id: Uuid) -> Result<(), String> {
         let Some(session) = self.sessions.iter().find(|s| {
@@ -1777,6 +1775,8 @@ impl SessionManager {
         Ok(())
     }
 
+    /// tmux's kill-pane, for any pane: the last pane closes its window and the
+    /// last window kills its session. Refuses the server's last pane.
     pub fn kill_pane_by_id(&mut self, pane_id: Uuid) -> Result<(), String> {
         let Some(session) = self.sessions.iter().find(|s| {
             s.windows
