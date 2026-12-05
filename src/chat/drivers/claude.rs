@@ -9,8 +9,8 @@ use serde_json::{json, Value};
 use super::{headline, text_of, Driver, Options, Out, Permissions};
 use crate::chat::event::{
     Answer, ChatEvent, FileEdit, HostCommand, Location, ModeInfo, OptionKind, PermissionOption,
-    PlanEntry, PlanStatus, Question, QuestionOption, SessionInfo, SlashCommand, ToolKind,
-    ToolStatus, TurnEnd, TurnUsage,
+    PlanEntry, PlanStatus, Question, QuestionOption, ResetKind, SessionInfo, SlashCommand,
+    ToolKind, ToolStatus, TurnEnd, TurnUsage,
 };
 
 const MAX_OUTPUT: usize = crate::chat::transcript::MAX_OUTPUT;
@@ -792,6 +792,20 @@ impl Driver for Claude {
                     self.read_settings(None, out);
                 }
             }
+            // `/clear`; the new session's `init` follows.
+            Some("conversation_reset") => out.event(ChatEvent::ContextReset {
+                kind: ResetKind::Cleared,
+                trigger: message["trigger"].as_str().map(str::to_owned),
+            }),
+            // `/compact`, or compaction when the context fills up.
+            Some("system") if message["subtype"] == "compact_boundary" => {
+                out.event(ChatEvent::ContextReset {
+                    kind: ResetKind::Compacted,
+                    trigger: message["compact_metadata"]["trigger"]
+                        .as_str()
+                        .map(str::to_owned),
+                })
+            }
             Some("system") if message["subtype"] == "status" => {
                 if let Some(mode) = message["permissionMode"].as_str() {
                     self.show_mode(mode, out);
@@ -1317,5 +1331,43 @@ mod tests {
             claude.session_id().as_deref(),
             Some("00000000-0000-4000-8000-000000000002")
         );
+    }
+
+    #[test]
+    fn clear_and_compact_reset_the_context() {
+        let mut claude = driver();
+        let events = fixtures::replay(&mut claude, "claude-clear.jsonl");
+        let resets: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                ChatEvent::ContextReset { kind, trigger } => Some((*kind, trigger.as_deref())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            resets,
+            [
+                (ResetKind::Compacted, Some("manual")),
+                (ResetKind::Cleared, Some("clear"))
+            ]
+        );
+        // The cleared conversation is a new session.
+        assert_eq!(
+            claude.session_id().as_deref(),
+            Some("00000000-0000-4000-8000-000000000004")
+        );
+        let ends = events
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e,
+                    ChatEvent::TurnEnded {
+                        reason: TurnEnd::Done,
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert_eq!(ends, 5);
     }
 }

@@ -149,7 +149,7 @@ async function claude() {
     const at = args.indexOf(name);
     return at >= 0 ? args[at + 1] : undefined;
   };
-  const session = flag('--session-id') ?? flag('--resume') ?? crypto.randomUUID();
+  let session = flag('--session-id') ?? flag('--resume') ?? crypto.randomUUID();
   let model = flag('--model') ?? 'fake-opus';
   let effort = flag('--effort') ?? 'max';
   const mode = flag('--permission-mode') ?? 'default';
@@ -176,6 +176,21 @@ async function claude() {
     running = true;
     interrupted = false;
     init();
+    // As Claude Code: `/clear` starts a new session, `/compact` keeps it.
+    const command = text.trim();
+    if (command === '/clear' || command === '/compact') {
+      if (command === '/clear') {
+        const old = session;
+        session = crypto.randomUUID();
+        send({ type: 'conversation_reset', new_conversation_id: crypto.randomUUID(), trigger: 'clear', session_id: old });
+        send({ type: 'system', subtype: 'init', session_id: session, model, permissionMode: mode, slash_commands: ['review', 'compact'] });
+      } else {
+        send({ type: 'system', subtype: 'compact_boundary', session_id: session, compact_metadata: { trigger: 'manual', pre_tokens: 2000, post_tokens: 500 } });
+      }
+      running = false;
+      send({ type: 'result', subtype: 'success', is_error: false, num_turns: 0, result: '', session_id: session, total_cost_usd: 0, usage: { input_tokens: 0, output_tokens: 0 } });
+      return next();
+    }
     const message = id('msg_');
     stream({ type: 'message_start', message: { id: message, model } });
     let index = 0;
