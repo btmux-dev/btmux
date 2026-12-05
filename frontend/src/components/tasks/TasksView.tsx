@@ -13,12 +13,13 @@ import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Stepper, Step as StepperStep } from '@astryxdesign/core/Stepper';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { Badge } from '@astryxdesign/core/Badge';
+import { Selector } from '@astryxdesign/core/Selector';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
 import { ArrowLeft, ChevronDown, ChevronUp, ListTodo, Plus, X } from 'lucide-react';
 import clsx from 'clsx';
 import { NARROW_QUERY } from '../../lib/touch';
 import { getAnimations } from '../../state/configDefaults';
-import type { ChecksRound, FailedCheck, Report, Step, Task, TaskAction } from '../../generated/protocol';
+import type { ChecksRound, FailedCheck, MergeMode, Report, Step, Task, TaskAction } from '../../generated/protocol';
 import type { ClientMessage } from '../../protocol/messages';
 import { useStore } from '../../state/store';
 import { formatSince } from '../../lib/agentGroups';
@@ -622,7 +623,7 @@ function TaskDetail({ task, now, act, isBusy, confirm, onAddReview, onEdit, onGo
           />
         )}
         {actions}
-        <TaskFacts task={task} />
+        <TaskFacts task={task} act={act} isBusy={isBusy} />
         <TaskSteps
           task={task}
           animate={animate}
@@ -695,7 +696,13 @@ function attentionTitle(task: Task): string {
   }
 }
 
-function TaskFacts({ task }: { task: Task }) {
+const MERGE_LABELS: Record<MergeMode, string> = {
+  auto: 'Automatic, once checks pass',
+  manual: 'By you',
+};
+
+function TaskFacts({ task, act, isBusy }: { task: Task } & Pick<DetailProps, 'act' | 'isBusy'>) {
+  const switchable = !['draft', 'merged', 'done', 'canceled'].includes(task.phase) && !task.cleaned_up;
   const profile = task.request && 'profile' in task.request ? task.request.profile.trim() : null;
   const facts: [string, React.ReactNode][] = [
     ['Profile', profile],
@@ -719,7 +726,26 @@ function TaskFacts({ task }: { task: Task }) {
       ),
     ],
     ['Failed checks', !!task.pr?.failed.length && <FailedChecks checks={task.pr.failed} />],
-    ['Merging', <Text key="merge">{task.merge === 'auto' ? 'Automatic, once checks pass' : 'By you'}</Text>],
+    [
+      'Merging',
+      switchable ? (
+        <Selector
+          key="merge"
+          label="Merging"
+          isLabelHidden
+          size="sm"
+          variant="ghost"
+          options={(['auto', 'manual'] as const).map((value) => ({ value, label: MERGE_LABELS[value] }))}
+          value={task.merge}
+          isDisabled={isBusy('set_merge')}
+          onChange={(merge) => {
+            if (merge && merge !== task.merge) void act({ type: 'set_merge', merge: merge as MergeMode });
+          }}
+        />
+      ) : (
+        <Text key="merge">{MERGE_LABELS[task.merge]}</Text>
+      ),
+    ],
     [
       'Approval mode',
       <HStack key="permissions" gap={1} vAlign="center">

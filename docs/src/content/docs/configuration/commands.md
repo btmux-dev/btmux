@@ -855,6 +855,7 @@ Commands:
   fix-checks         Have the implementer fix the pull request's failed checks
   resolve-conflicts  Have the implementer resolve the pull request's conflicts with its base
   merge              Ask the forge to merge the pull request
+  set-merge          Switch between merging once checks pass (auto) and by you (manual). Manual takes back a merge btmux asked for
   add-review         Add review stages after the others. A task ready to merge goes back to review
   remove-review      Remove a review stage that hasn't started
   clean-up           Remove the worktree, discarding changes in it, and its window
@@ -1322,6 +1323,27 @@ Usage: btmux task merge <ID>
 
 Arguments:
   <ID>
+```
+
+#### `btmux task set-merge`
+
+Switch between merging once checks pass (auto) and by you (manual). Manual takes back a merge btmux asked for
+
+```text
+Usage: btmux task set-merge <ID> <MERGE>
+
+Arguments:
+  <ID>
+
+
+  <MERGE>
+          Possible values:
+          - manual: The user merges the pull request
+          - auto:   Merged once it's ready and its checks pass
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
 ```
 
 #### `btmux task add-review`

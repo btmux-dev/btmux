@@ -70,6 +70,13 @@ pub enum TaskCommand {
     ResolveConflicts { id: TaskId },
     /// Ask the forge to merge the pull request.
     Merge { id: TaskId },
+    /// Switch between merging once checks pass (auto) and by you (manual).
+    /// Manual takes back a merge btmux asked for.
+    SetMerge {
+        id: TaskId,
+        #[arg(value_enum)]
+        merge: super::MergeMode,
+    },
     /// Add review stages after the others. A task ready to merge goes back to review.
     AddReview {
         id: TaskId,
@@ -365,6 +372,7 @@ pub async fn run(profile: Option<&str>, command: &TaskCommand) -> i32 {
         TaskCommand::FixChecks { id } => (id, TaskAction::FixChecks),
         TaskCommand::ResolveConflicts { id } => (id, TaskAction::ResolveConflicts),
         TaskCommand::Merge { id } => (id, TaskAction::Merge),
+        TaskCommand::SetMerge { id, merge } => (id, TaskAction::SetMerge { merge: *merge }),
         TaskCommand::AddReview { id, stages } => {
             let stages = stages.clone();
             (id, TaskAction::AddStages { stages })
@@ -815,6 +823,11 @@ mod tests {
         assert_eq!(settings["merge"], "auto");
         assert_eq!(settings["stages"][0]["reviewer"], serde_json::Value::Null);
         assert_eq!(settings["implementer"]["cli"], "claude");
+        let Ok(TaskCommand::SetMerge { id: 3, merge }) = parse(&["set-merge", "3", "auto"]) else {
+            panic!("no set-merge");
+        };
+        assert_eq!(merge, super::super::MergeMode::Auto);
+        assert!(parse(&["set-merge", "3", "later"]).is_err());
     }
 
     #[test]

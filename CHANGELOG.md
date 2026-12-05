@@ -13,6 +13,9 @@ actions, saved state, and API types can change in any release.
 - Chats get an effort menu beside the model menu, listing the efforts the
   model takes.
 - **End the chat and close the pane** in a chat's menu.
+- A started task can switch between manual and automatic merging, from its
+  **Merging** row, `btmux task set-merge`, REST, or MCP. Switching to manual
+  turns off a merge btmux already asked for.
 
 ### Changed
 

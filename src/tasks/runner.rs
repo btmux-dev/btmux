@@ -597,11 +597,17 @@ its input with Ctrl+U in the pane, or submit it."
                 Ok(Some(false))
             )
         {
-            state.read().await.tasks.update(task.id, |task| {
-                if task.merge_requested_at == requested {
+            // Not one btmux took back meanwhile, or is taking back.
+            let owned = state.read().await.tasks.update(task.id, |task| {
+                let owned = task.merge_requested_at == requested && !task.merge_in_flight;
+                if owned {
                     task.merge_requested_at = None;
                 }
+                owned
             });
+            if owned != Some(true) {
+                return Ok(());
+            }
             return Err(format!(
                 "{} dropped the merge btmux asked for, such as after its merge queue's \
 checks failed. Retry, or merge again, once that's resolved.",
@@ -629,7 +635,7 @@ checks failed. Retry, or merge again, once that's resolved.",
                     let auto = task.merge == MergeMode::Auto && task.merge_requested_at.is_none();
                     if auto && current.status == PrStatus::Open {
                         // Not if the user acted meanwhile.
-                        merge(state, task.id).await?;
+                        merge(state, task.id, true).await?;
                     }
                 }
                 Checks::Fix => {
@@ -803,12 +809,11 @@ pub async fn disarm(state: &AppState, task: &Task) -> Result<(), String> {
     let Some(pr) = task
         .pr
         .as_ref()
-        .filter(|pr| task.merge_armed && pr.auto_merge)
+        .filter(|pr| task.merge_asked() && pr.auto_merge)
     else {
         return Ok(());
     };
-    let shell = state.read().await.shell().to_owned();
-    git::pr_disable_auto(&shell, &task_dir(task)?, pr.forge, &pr.url).await?;
+    disable_auto(state, task, pr).await?;
     state.read().await.tasks.update(task.id, |task| {
         task.merge_armed = false;
         task.merge_requested_at = None;
@@ -913,7 +918,7 @@ async fn redraft(state: &AppState, task: &Task, index: usize) -> Result<bool, St
     let Some(pr) = task
         .pr
         .as_ref()
-        .filter(|_| marked_ready || task.merge_armed)
+        .filter(|_| marked_ready || task.merge_asked())
     else {
         return Ok(true);
     };
@@ -950,20 +955,8 @@ async fn redraft(state: &AppState, task: &Task, index: usize) -> Result<bool, St
         }
         return Ok(false);
     }
-    if task.merge_armed {
-        if seen.auto_merge {
-            disarm(
-                state,
-                &Task {
-                    pr: Some(seen.clone()),
-                    ..task.clone()
-                },
-            )
-            .await?;
-            seen.auto_merge = false;
-        } else {
-            git::pr_dequeue(&shell, &dir, seen.forge, &seen.url).await?;
-        }
+    if task.merge_asked() {
+        withdraw(state, task, &mut seen).await?;
     }
     if marked_ready && seen.status == PrStatus::Open {
         git::pr_draft(&shell, &dir, seen.forge, &seen.url).await?;
@@ -980,6 +973,47 @@ async fn redraft(state: &AppState, task: &Task, index: usize) -> Result<bool, St
         false
     });
     Ok(prepared == Some(true))
+}
+
+async fn disable_auto(state: &AppState, task: &Task, pr: &TaskPr) -> Result<(), String> {
+    let shell = state.read().await.shell().to_owned();
+    git::pr_disable_auto(&shell, &task_dir(task)?, pr.forge, &pr.url).await
+}
+
+/// Stops the forge merging `seen`, as btmux asked it to: turns off its
+/// auto-merge, else takes it out of the merge queue. Callers record it.
+async fn withdraw(state: &AppState, task: &Task, seen: &mut TaskPr) -> Result<(), String> {
+    if seen.auto_merge {
+        disable_auto(state, task, seen).await?;
+        seen.auto_merge = false;
+    } else {
+        let shell = state.read().await.shell().to_owned();
+        git::pr_dequeue(&shell, &task_dir(task)?, seen.forge, &seen.url).await?;
+    }
+    Ok(())
+}
+
+pub const ALREADY_MERGED: &str = "The pull request has already merged";
+
+/// Takes back a merge btmux asked for, which the forge may still carry out,
+/// for a task to be merged by hand. The caller holds its merge claim and
+/// records the result.
+pub async fn withdraw_merge(state: &AppState, task: &Task) -> Result<(), String> {
+    let Some(pr) = task.pr.as_ref() else {
+        return Ok(());
+    };
+    let shell = state.read().await.shell().to_owned();
+    // The last poll may predate an auto-merge.
+    let mut seen = git::pr_view(&shell, &task_dir(task)?, pr.forge, &pr.url)
+        .await?
+        .ok_or("The pull request could not be found")?;
+    match seen.status {
+        // The poll records it.
+        PrStatus::Merged => Err(ALREADY_MERGED.into()),
+        // Nothing merges a closed one.
+        PrStatus::Closed => Ok(()),
+        PrStatus::Draft | PrStatus::Open => withdraw(state, task, &mut seen).await,
+    }
 }
 
 /// Sends a ready task back to its implementer to fix failed checks.
@@ -1689,11 +1723,15 @@ async fn finish_plan(state: &AppState, task: &Task, index: usize) -> Result<(), 
 
 /// Asks the forge to merge the task's pull request at the commit last checked.
 /// The task is merged once a poll sees it: the forge may only queue it.
-/// Returns whether the task was ready to merge.
-pub async fn merge(state: &AppState, id: TaskId) -> Result<bool, String> {
+/// Returns whether the task was ready to merge. `auto` is the runner's merge,
+/// which the task must still want.
+pub async fn merge(state: &AppState, id: TaskId, auto: bool) -> Result<bool, String> {
     // Claimed against the current task, so a cancel can't slip in.
     let claimed = state.read().await.tasks.update(id, |task| {
         if task.phase != Phase::Ready || task.merge_in_flight {
+            return None;
+        }
+        if auto && (task.merge != MergeMode::Auto || task.merge_requested_at.is_some()) {
             return None;
         }
         let pr = task
@@ -2696,6 +2734,33 @@ mod tests {
 
     async fn get(state: &AppState, id: TaskId) -> Task {
         state.read().await.tasks.get(id).unwrap()
+    }
+
+    #[tokio::test]
+    async fn merges_taken_back_during_a_poll_are_not_reported_dropped() {
+        let gh = crate::tasks::tests::FakeGh::new();
+        gh.touch("queued");
+        let (state, id) = crate::tasks::tests::asked_to_merge(&gh);
+        // The poll asks whether the queue still has it as the user switches
+        // to merging by hand, which takes it out of the queue.
+        gh.touch("hold-queue");
+        let task = get(&state, id).await;
+        let poll = tokio::spawn({
+            let state = state.clone();
+            async move { Runner::default().ready(&state, &task).await }
+        });
+        gh.held("queue").await;
+        let manual = crate::tasks::TaskAction::SetMerge {
+            merge: MergeMode::Manual,
+        };
+        crate::tasks::act(&state, id, manual).await.unwrap();
+        assert!(!gh.has("queued"));
+        gh.remove("hold-queue");
+        poll.await.unwrap().unwrap();
+        let task = get(&state, id).await;
+        assert_eq!(task.attention, None);
+        assert_eq!(task.merge, MergeMode::Manual);
+        assert_eq!(task.merge_requested_at, None);
     }
 
     #[tokio::test]

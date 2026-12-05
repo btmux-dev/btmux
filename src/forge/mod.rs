@@ -253,9 +253,23 @@ pub(crate) struct Cli {
     pub path: Option<OsString>,
 }
 
+/// A shell naming a directory of fake forge CLIs, for tests.
+#[cfg(test)]
+pub(crate) const TEST_CLIS: &str = "test-clis:";
+
 /// Finds a forge's CLI as plan limits find agent CLIs.
 pub(crate) async fn cli(shell: &str, forge: Forge) -> Option<Cli> {
     use crate::agent_limits::{programs_paths, AskShell};
+    // Tests name a directory of fake CLIs as the shell.
+    #[cfg(test)]
+    if let Some(dir) = shell.strip_prefix(TEST_CLIS) {
+        let program = Path::new(dir).join(forge.program()).into_os_string();
+        return Some(Cli {
+            forge,
+            program,
+            path: None,
+        });
+    }
     let name = OsString::from(forge.program());
     // Polling never starts a shell after the first time; the Health tab can.
     let [path] = programs_paths(shell, [name.clone()], AskShell::Once).await;

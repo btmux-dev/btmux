@@ -10099,6 +10099,25 @@
           },
           {
             "type": "object",
+            "description": "Switch between merging by hand and once checks pass. Switching to\nmanual takes back a merge btmux asked for.",
+            "required": [
+              "merge",
+              "type"
+            ],
+            "properties": {
+              "merge": {
+                "$ref": "#/components/schemas/MergeMode"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "set_merge"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "Add review stages after the others. A ready task goes back to review.",
             "required": [
               "stages",
