@@ -88,6 +88,21 @@ if [[ "${BTMUX_DEMO:-}" == tasks && $# -gt 0 ]]; then
         hook "{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"$3\"}"
     }
 
+    # Runs the tests, printing their counts.
+    run_tests() {
+        step "$1 bun test" 0.3
+        local out
+        out=$(PORT=0 bun test 2>&1)
+        local pass fail
+        pass=$(sed -n 's/^ *\([0-9][0-9]*\) pass$/\1/p' <<<"$out")
+        fail=$(sed -n 's/^ *\([0-9][0-9]*\) fail$/\1/p' <<<"$out")
+        if [[ -n "$pass" ]]; then
+            say 0.8 "  ${dim}$pass pass, ${fail:-0} fail${reset}"
+        else
+            say 0.8 "  ${dim}$(tail -n 1 <<<"$out")${reset}"
+        fi
+    }
+
     commit() {
         git add -A
         git commit -qm "$1"
@@ -170,8 +185,7 @@ test('pages through orders', async () => {
 });
 TS
         step "Write tests/orders.test.ts ${green}+15${reset}" 1.2
-        step "Bash bun test" 1.5
-        say 0.8 "  ${dim}5 pass, 0 fail${reset}"
+        run_tests Bash
         commit "Paginate GET /orders"
         say 1 "" "${bold}GET /orders${reset} now pages with ${bold}?limit=${reset} (capped at 100) and ${bold}?cursor=${reset}." ""
         report done "Paginates GET /orders: ?limit= sets the page size (20 by default, capped at 100, as asked), and ?cursor= continues after an order's id. Replies carry next_cursor, null on the last page. Tests cover the first and last pages." "Paginated GET /orders."
@@ -184,12 +198,19 @@ TS
             "  whose next_cursor never moves on." ""
         sed -i.bak 's/Math.min(limit, MAX_LIMIT)/Math.max(1, Math.min(limit, MAX_LIMIT) || 20)/' src/routes/orders.ts
         rm -f src/routes/orders.ts.bak
-        step "Edited src/routes/orders.ts ${green}+1${reset} ${dim}-1${reset}" 1.2
-        step "Ran bun test" 1.5
-        say 0.6 "  ${dim}5 pass, 0 fail${reset}"
+        step "Edited src/routes/orders.ts ${green}+1${reset} ${dim}-1${reset}" 1
+        cat >>tests/orders.test.ts <<'TS'
+
+test('keeps page sizes of at least 1', async () => {
+  expect((await get('?limit=0')).items).toHaveLength(20);
+  expect((await get('?limit=-5')).items).toHaveLength(1);
+});
+TS
+        step "Edited tests/orders.test.ts ${green}+5${reset}" 1
+        run_tests Ran
         commit "Keep page sizes of at least 1"
         say 1 "" "Fixed the one problem I found; the rest reads well." ""
-        report done "Found and fixed: ?limit=0 or a negative limit gave an empty page whose cursor never moved on; page sizes are now at least 1. Checked the cursor handling, the last page, and the tests." "Reviewed and fixed the page size."
+        report done "Found and fixed: ?limit=0 or a negative limit gave an empty page whose cursor never moved on; page sizes are now at least 1, with a test. Checked the cursor handling, the last page, and the tests." "Reviewed and fixed the page size."
         ;;
     *)
         report done "Done." "Done."

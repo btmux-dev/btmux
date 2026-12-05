@@ -100,6 +100,14 @@ if (demo === 'tasks') {
   git(work, 'init', '-q', '--bare', '-b', 'main', origin);
   git(repo, 'config', 'user.name', 'Ada');
   git(repo, 'config', 'user.email', 'ada@example.invalid');
+  // A passing baseline for the task: the work in progress, with a health
+  // test that allows uptime.
+  writeFileSync(
+    path.join(repo, 'tests', 'server.test.ts'),
+    `import { expect, test } from 'bun:test';\nimport { handle } from '../src/server';\n\ntest('health', async () => {\n  const response = handle(new Request('http://x/health'));\n  expect(await response.json()).toMatchObject({ ok: true });\n});\n`,
+  );
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '-qm', 'Route /orders');
   git(repo, 'remote', 'add', 'origin', originUrl);
   git(repo, 'config', `url.${origin}.insteadOf`, originUrl);
   git(repo, 'push', '-q', 'origin', 'main');
