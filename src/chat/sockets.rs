@@ -375,8 +375,11 @@ pub struct FollowQuery {
 enum ClientMessage {
     /// Starts a host for a chat whose agent isn't running.
     Resume,
-    /// Ends the chat and closes its pane.
-    Close,
+    /// Ends the chat and closes its pane; a failure's error names `request_id`.
+    Close {
+        #[serde(default)]
+        request_id: Option<String>,
+    },
     Ping,
     #[serde(untagged)]
     Command(HostCommand),
@@ -478,7 +481,7 @@ async fn browser_socket(
                 let message = match serde_json::from_str::<ClientMessage>(&text) {
                     Ok(message) => message,
                     Err(error) => {
-                        let _ = replies_tx.send(ChatServerMessage::Error { message: format!("invalid message: {error}") });
+                        let _ = replies_tx.send(ChatServerMessage::Error { message: format!("invalid message: {error}"), request_id: None });
                         continue;
                     }
                 };
@@ -501,13 +504,26 @@ async fn client_message(
     pane_id: Uuid,
     message: ClientMessage,
 ) -> Option<ChatServerMessage> {
-    let error = |message: String| Some(ChatServerMessage::Error { message });
+    let error = |message: String| {
+        Some(ChatServerMessage::Error {
+            message,
+            request_id: None,
+        })
+    };
     let command = match message {
         ClientMessage::Ping => return Some(ChatServerMessage::Pong),
         ClientMessage::Resume => {
             return resume(state, pane_id).await.err().and_then(error);
         }
-        ClientMessage::Close => return close(state, pane_id).await.err().and_then(error),
+        ClientMessage::Close { request_id } => {
+            return close(state, pane_id)
+                .await
+                .err()
+                .map(|message| ChatServerMessage::Error {
+                    message,
+                    request_id,
+                });
+        }
         ClientMessage::Command(command) => command,
     };
     if let Err(message) = check_command(&command) {
@@ -721,6 +737,14 @@ mod tests {
         assert!(matches!(
             parse(r#"{"type":"answer","request_id":"r","option_id":"allow"}"#),
             ClientMessage::Command(HostCommand::Answer { .. })
+        ));
+        assert!(matches!(
+            parse(r#"{"type":"close"}"#),
+            ClientMessage::Close { request_id: None }
+        ));
+        assert!(matches!(
+            parse(r#"{"type":"close","request_id":"7"}"#),
+            ClientMessage::Close { request_id: Some(id) } if id == "7"
         ));
         assert!(serde_json::from_str::<ClientMessage>(r#"{"type":"nope"}"#).is_err());
     }
@@ -963,6 +987,20 @@ mod link_tests {
         // The server's last pane: the chat keeps running.
         let error = close(&state, pane).await.unwrap_err();
         assert!(error.contains("last pane"), "{error}");
+        // A browser's close gets its error by request id.
+        let reply = client_message(
+            &state,
+            pane,
+            ClientMessage::Close {
+                request_id: Some("7".into()),
+            },
+        )
+        .await;
+        assert!(
+            matches!(&reply, Some(ChatServerMessage::Error { message, request_id: Some(id) })
+                if id == "7" && message.contains("last pane")),
+            "{reply:?}"
+        );
         assert!(state.read().await.chats.live(pane));
         assert!(from_link.try_recv().is_err(), "no stop was sent");
 
