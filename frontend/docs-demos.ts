@@ -287,6 +287,7 @@ async function wheel(target: Locator, by: number) {
 }
 
 type Task = {
+  id: number;
   phase: string;
   attention: { reason: string } | null;
   check_rounds: { state: string }[];
