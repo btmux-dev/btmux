@@ -1,18 +1,30 @@
 /**
  * Records one of the docs' demos with rrweb from a fresh stack, in dark or
- * light: DOCS_DEMO (panes, files, editor, agents, latex) and DOCS_DEMO_SCHEME.
- * Run all with `just docs-demos`; writes docs/public/demos/<demo>-<scheme>.json.gz
- * and the fonts and images it uses as asset-<hash>.<ext>, which the recording
- * names as `@demos@/asset-…` for the docs' player to resolve.
+ * light: DOCS_DEMO (panes, files, editor, agents, latex, tasks) and
+ * DOCS_DEMO_SCHEME. Run all with `just docs-demos`; writes
+ * docs/public/demos/<demo>-<scheme>.json.gz and the fonts and images it uses as
+ * asset-<hash>.<ext>, which the recording names as `@demos@/asset-…` for the
+ * docs' player to resolve.
  *
  * A recording carries the whole DOM, not only what is visible, so text naming
- * the user's home is rewritten, and it fails if the home, the user's name, or
- * the token remain.
+ * the user's home or the playground's is rewritten, and it fails if the home,
+ * the user's name, or the token remain. Waits marked as gaps (`skip`) are cut
+ * from it, all but a second.
  */
 import assert from 'node:assert/strict';
-import { chromium, type Page } from 'playwright';
+import { chromium, type Locator, type Page } from 'playwright';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -23,7 +35,7 @@ const url = process.env.BTMUX_TEST_URL!;
 const token = process.env.BTMUX_AUTH_TOKEN!;
 const configHome = process.env.BTMUX_TEST_CONFIG_HOME!;
 assert(url && token && configHome, 'run through browser-test-stack.ts');
-const demos = ['panes', 'files', 'editor', 'agents', 'latex'] as const;
+const demos = ['panes', 'files', 'editor', 'agents', 'latex', 'tasks'] as const;
 type Demo = (typeof demos)[number];
 const demo = process.env.DOCS_DEMO as Demo;
 const scheme = process.env.DOCS_DEMO_SCHEME ?? 'dark';
@@ -71,6 +83,34 @@ writeFileSync(
   ].join('\n'),
 );
 
+// The tasks demo's pull request: the repository's origin is a GitHub URL
+// rewritten to a local bare repository, so btmux pushes there and opens the
+// pull request with the fake `gh` (test-bin), whose checks run until the demo
+// lets them pass. The fake agents behind the new task form's model menus list
+// none, so the menus say Default.
+const stack = path.dirname(configHome);
+const pr = path.join(stack, 'gh', 'pr');
+if (demo === 'tasks') {
+  const origin = path.join(work, 'acme-api.git');
+  const originUrl = 'https://github.com/acme/acme-api.git';
+  const git = (dir: string, ...args: string[]) =>
+    execFileSync('git', ['-C', dir, ...args], {
+      env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+    });
+  git(work, 'init', '-q', '--bare', '-b', 'main', origin);
+  git(repo, 'config', 'user.name', 'Ada');
+  git(repo, 'config', 'user.email', 'ada@example.invalid');
+  git(repo, 'remote', 'add', 'origin', originUrl);
+  git(repo, 'config', `url.${origin}.insteadOf`, originUrl);
+  git(repo, 'push', '-q', 'origin', 'main');
+  mkdirSync(pr, { recursive: true });
+  writeFileSync(path.join(pr, 'url'), 'https://github.com/acme/acme-api/pull/42\n');
+  writeFileSync(path.join(pr, 'pass'), '');
+  writeFileSync(path.join(pr, 'pending'), '');
+  mkdirSync(path.join(stack, 'agents'), { recursive: true });
+  writeFileSync(path.join(stack, 'agents', 'no-models'), '');
+}
+
 // Pressed key bindings and chords show on screen (`?keys` below); typing doesn't.
 mkdirSync(path.join(configHome, 'btmux'), { recursive: true });
 appendFileSync(path.join(configHome, 'btmux', 'config.toml'), '[key-overlay]\nmode = "chords"\n');
@@ -108,10 +148,15 @@ if (demo === 'editor') await warmEditor(page);
 await page.waitForTimeout(500);
 
 await page.evaluate(
-  ({ home, user }) => {
+  ({ home, user, playgrounds }) => {
     const w = window as any;
     w.demoEvents = [];
-    const scrub = (text: string) => text.replaceAll(home, '~').replaceAll(`/${user}/`, '/ada/');
+    // The playground's paths, such as a task's worktree, read as the shells show them.
+    const scrub = (text: string) =>
+      playgrounds
+        .reduce((text, playground) => text.replaceAll(playground, '~'), text)
+        .replaceAll(home, '~')
+        .replaceAll(`/${user}/`, '/ada/');
     w.stopDemo = w.rrwebRecord.record({
       emit: (event: unknown) => w.demoEvents.push(event),
       inlineStylesheet: true,
@@ -120,6 +165,9 @@ await page.evaluate(
       slimDOMOptions: 'all',
       maskTextSelector: '*',
       maskTextFn: scrub,
+      // Fields, such as the new task form's repository.
+      maskInputOptions: { password: true, text: true, textarea: true },
+      maskInputFn: scrub,
       sampling: { mousemove: 40, scroll: 100, input: 'all' },
     });
     // rrweb records no Web Animations (pane motion), so each becomes an
@@ -147,7 +195,12 @@ await page.evaluate(
       return animation;
     };
   },
-  { home: homedir(), user: userInfo().username },
+  {
+    home: homedir(),
+    user: userInfo().username,
+    // Longest first: /private/tmp/… before /tmp/….
+    playgrounds: [...new Set([home, playground.home])].sort((a, b) => b.length - a.length),
+  },
 );
 await pace(1);
 
@@ -179,6 +232,68 @@ async function waitFor(marker: string, seconds: number) {
   const deadline = Date.now() + seconds * 1000;
   while (!existsSync(path.join(sync, marker))) {
     assert(Date.now() < deadline, `timed out waiting for ${marker}`);
+    await Bun.sleep(200);
+  }
+}
+// Waits until `done`, marking the wait as a gap, which `cutGaps` drops from
+// the recording but for a second, after which the screen shows how it ended.
+async function skip(what: string, done: () => Promise<boolean>, seconds: number) {
+  await page.evaluate(() => (window as any).rrwebRecord.record.addCustomEvent('gap-start', {}));
+  const deadline = Date.now() + seconds * 1000;
+  while (!(await done())) {
+    assert(Date.now() < deadline, `timed out waiting for ${what}`);
+    await Bun.sleep(200);
+  }
+  await page.evaluate(() => (window as any).rrwebRecord.record.addCustomEvent('gap-end', {}));
+}
+// Moves the pointer to the middle of `target` over `seconds`, eased, and
+// clicks it.
+let pointer = { x: 640, y: 400 };
+async function click(target: Locator, seconds = 0.6) {
+  await target.scrollIntoViewIfNeeded();
+  const box = (await target.boundingBox())!;
+  await glide({ x: box.x + box.width / 2, y: box.y + box.height / 2 }, seconds);
+  await pace(0.2);
+  await page.mouse.down();
+  await page.mouse.up();
+}
+async function glide(to: { x: number; y: number }, seconds = 0.6) {
+  const steps = Math.max(1, Math.round(seconds * 30));
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const eased = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
+    await page.mouse.move(pointer.x + (to.x - pointer.x) * eased, pointer.y + (to.y - pointer.y) * eased);
+    await page.waitForTimeout(1000 / 30);
+  }
+  pointer = to;
+}
+// Scrolls `target` by wheel, with the pointer over it, `by` pixels in steps.
+async function wheel(target: Locator, by: number) {
+  const box = (await target.boundingBox())!;
+  await glide({ x: box.x + Math.min(box.width / 2, 200), y: box.y + Math.min(box.height / 2, 300) });
+  for (let moved = 0; moved < by; moved += 60) {
+    await page.mouse.wheel(0, 60);
+    await pace(0.05);
+  }
+}
+
+type Task = {
+  phase: string;
+  attention: { reason: string } | null;
+  check_rounds: { state: string }[];
+};
+// The first task, as the page has it.
+const firstTask = () =>
+  page.evaluate(async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    return (useStore.getState().tasks as Task[]).find((task) => task.id === 1) ?? null;
+  });
+async function waitForTask(what: string, check: (task: Task) => boolean, seconds: number) {
+  const deadline = Date.now() + seconds * 1000;
+  for (;;) {
+    const task = await firstTask();
+    if (task && check(task)) return;
+    assert(Date.now() < deadline, `timed out waiting for the task to be ${what}: ${JSON.stringify(task)}`);
     await Bun.sleep(200);
   }
 }
@@ -391,6 +506,78 @@ const scripts: Record<Demo, () => Promise<void>> = {
     await pace(2.5);
   },
 
+  // A task from the new task form to its merge: the plan and the
+  // implementation in the live preview, the implementer's question answered
+  // in its pane, a review that fixes what it finds, and the pull request's
+  // checks, after which btmux merges it.
+  async tasks() {
+    await prefix('a');
+    await pace(1.5);
+    await press('Tab', 1, 1);
+    await click(page.getByRole('button', { name: 'New task' }).first());
+    await pace(1);
+    const form = page.getByRole('dialog', { name: 'New task' });
+    await type('Paginate GET /orders');
+    await pace(0.6);
+    await click(form.getByRole('textbox', { name: 'Description' }));
+    await type('GET /orders returns every order at once. Page it with ?limit= and ?cursor=.');
+    await pace(0.8);
+    await click(form.getByRole('button', { name: /^Known repositories/ }));
+    await pace(0.8);
+    await click(page.getByRole('option', { name: /acme-api/ }).first());
+    await pace(0.8);
+    await click(form.getByRole('switch', { name: 'Plan first' }));
+    await pace(1.2);
+    // Down to the review stage and merging.
+    await wheel(form.getByRole('group', { name: 'Content' }), 480);
+    await pace(1);
+    await click(form.getByRole('combobox', { name: 'Merging' }));
+    await pace(0.8);
+    await click(page.getByRole('option', { name: 'Merge once checks pass' }));
+    await pace(1.5);
+    await click(form.getByRole('button', { name: 'Create task' }));
+    // The plan, in the live preview.
+    await waitFor('claude-step-1', 60);
+    await pace(2);
+    // The implementer asks: the task needs the user, who answers in its pane.
+    await waitForTask('waiting for the user', (task) => task.attention?.reason === 'blocked', 60);
+    await pace(3);
+    await click(page.getByRole('button', { name: 'Go to pane' }));
+    await pace(1.5);
+    await line('Cap it at 100');
+    await waitFor('claude-step-2', 60);
+    // The reviewer starts below it.
+    await pace(4);
+    await prefix('a');
+    await pace(1);
+    if ((await page.getByRole('tab', { name: 'Tasks' }).getAttribute('aria-selected')) !== 'true')
+      await press('Tab', 1, 1);
+    // Down to the review, and later the pull request's steps.
+    const steps = page.locator('[data-task-detail="1"]');
+    await pace(1);
+    await wheel(steps, 600);
+    await waitFor('codex-step-3', 60);
+    await pace(2);
+    // The pull request's checks run, then pass, after which btmux merges it.
+    await waitForTask('running checks', (task) => task.check_rounds.at(-1)?.state === 'running', 60);
+    await wheel(steps, 600);
+    await pace(3);
+    rmSync(path.join(pr, 'pending'));
+    await skip(
+      'checks to pass',
+      async () => {
+        const task = await firstTask();
+        return !!task && (task.check_rounds.at(-1)?.state === 'passed' || task.phase !== 'ready');
+      },
+      180,
+    );
+    await pace(1.5);
+    await waitForTask('finished', (task) => task.phase === 'done', 60);
+    await pace(0.5);
+    await wheel(steps, 900);
+    await calm(4);
+  },
+
   // LaTeX in agent output, rendered in the side panel; hovering a formula
   // highlights its source.
   async latex() {
@@ -525,6 +712,31 @@ function atLayout(events: any[]) {
   return events.flatMap((event) => (placed.has(event) ? [] : [event, ...(moved.get(event) ?? [])]));
 }
 events = atLayout(events);
+
+// Each gap (`skip`) is cut to a second, at whose end everything it changed
+// shows at once; later events move back by what was cut.
+function cutGaps(events: any[]) {
+  const kept = 1000;
+  const marks = events.filter((e) => e.type === 5 && ['gap-start', 'gap-end'].includes(e.data.tag));
+  assert(marks.length % 2 === 0, 'unpaired gap marks');
+  const gaps: { start: number; end: number }[] = [];
+  for (let i = 0; i < marks.length; i += 2) {
+    assert(marks[i].data.tag === 'gap-start' && marks[i + 1].data.tag === 'gap-end', 'unpaired gap marks');
+    gaps.push({ start: marks[i].timestamp, end: marks[i + 1].timestamp });
+  }
+  const shown = events.filter((e) => !marks.includes(e));
+  for (const event of shown) {
+    let cut = 0;
+    for (const { start, end } of gaps) {
+      const at = Math.min(start + kept, end);
+      if (event.timestamp >= end) cut += end - at;
+      else if (event.timestamp > start) event.timestamp = at;
+    }
+    event.timestamp -= cut;
+  }
+  return shown;
+}
+events = cutGaps(events);
 
 // Replays never open popovers, so the key overlay (a manual popover) would
 // stay hidden: it becomes a plain fixed element above everything but modal

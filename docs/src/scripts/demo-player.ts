@@ -150,6 +150,11 @@ class BtmuxDemo extends HTMLElement {
       pauseAnimation: false,
       // Focusing replayed elements would scroll the page to them.
       triggerFocus: false,
+      // Scaled, Chromium draws a blurred backdrop over another modal with
+      // mirrored copies of the page around it. More specific than the app's.
+      insertStyleRules: [
+        "html body dialog::backdrop { backdrop-filter: none !important; }",
+      ],
       showWarning: false,
     });
     this.replayer = replayer;

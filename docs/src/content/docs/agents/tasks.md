@@ -11,6 +11,8 @@ or you do. The **Tasks** tab
 in the agent view (`<prefix> + a`, then Tab) shows where each task stands,
 and puts the ones waiting for you at the top.
 
+<btmux-demo name="tasks" label="Demo: creating a task with a planner, an implementer, and a review stage, answering the implementer's question in its pane, and the pull request merging once its checks pass"></btmux-demo>
+
 The list groups tasks by what they wait for:
 
 | Group             | Tasks                                                                            |

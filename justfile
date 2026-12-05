@@ -268,7 +268,7 @@ docs-config:
     } > "$temp_dir/page"
     mv "$temp_dir/page" "$reference"
 
-# Demos: panes, files, editor, agents, latex (default: all), e.g.
+# Demos: panes, files, editor, agents, latex, tasks (default: all), e.g.
 # `just docs-demos agents`. The editor demo needs rust-analyzer and
 # RUST_SRC_PATH (the Rust standard library's sources).
 # Record the docs' demos (docs/public/demos) with rrweb from fresh stacks, in dark and light
@@ -278,7 +278,7 @@ docs-demos *demos:
     cd frontend
     bunx playwright install chromium
     demos=({{demos}})
-    [[ ${#demos[@]} -gt 0 ]] || demos=(panes files editor agents latex)
+    [[ ${#demos[@]} -gt 0 ]] || demos=(panes files editor agents latex tasks)
     for demo in "${demos[@]}"; do
         for scheme in dark light; do
             DOCS_DEMO="$demo" DOCS_DEMO_SCHEME="$scheme" bun browser-test-stack.ts docs-demos.ts

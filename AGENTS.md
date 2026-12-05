@@ -82,7 +82,10 @@ which needs `RUST_SRC_PATH` set to the standard library's sources, and a Rust
 tree-sitter parser with queries, taken from your Neovim or `NVIM_TS_RUNTIME`),
 and `just docs-demos` (`frontend/docs-demos.ts`, one rrweb recording per demo
 and theme, each from a fresh stack with the same playground,
-`frontend/demo-playground.ts`, and scripted agents, `frontend/demo-agent.sh`).
+`frontend/demo-playground.ts`, and scripted agents, `frontend/demo-agent.sh`,
+which also carry out the tasks demo's steps). Waits a script marks as gaps
+(`skip`, such as for a pull request's checks) are cut to a second, so nothing
+in the runner needs to be faster for a demo.
 A recording holds the whole DOM, not just what shows, so it rewrites text
 naming the home directory and fails if the home, the user's name, or the token
 remain; it keeps the fonts and images the page loaded beside it, under content
