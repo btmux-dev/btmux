@@ -8,6 +8,11 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Changed
+
+- A task's description starts collapsed to its first line in the Tasks tab,
+  with **Show more** to read the rest, so its steps stay in view.
+
 ## [0.0.238] - 2026-12-05
 
 ### Added

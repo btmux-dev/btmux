@@ -615,9 +615,8 @@ function TaskDetail({ task, now, act, isBusy, confirm, onAddReview, onEdit, onGo
           </Text>
         </VStack>
         {task.body && (
-          <Text className="whitespace-pre-wrap" data-task-description>
-            {task.body}
-          </Text>
+          // TaskDetail is keyed by task, so another task starts collapsed.
+          <CollapsibleText text={task.body} data-task-description />
         )}
         {attention && (
           <Banner
@@ -846,6 +845,37 @@ function rowView(task: Task, row: TaskRow, progress: RowProgress) {
 
 /** A step's report, its summary's first line until expanded. */
 function StepReport({ report, step }: { report: Report; step: string }) {
+  return (
+    <CollapsibleText
+      text={report.summary}
+      type="supporting"
+      name={step}
+      details={
+        report.findings && (
+          <Text type="supporting" color="secondary" className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+            {report.findings}
+          </Text>
+        )
+      }
+    />
+  );
+}
+
+/** Text showing its first line until expanded, then `details` below it. */
+function CollapsibleText({
+  text,
+  type,
+  name,
+  details,
+  ...dataProps
+}: {
+  text: string;
+  type?: 'supporting';
+  /** What the toggle's label names, e.g. "Show more for Review 1". */
+  name?: string;
+  details?: React.ReactNode;
+  [data: `data-${string}`]: unknown;
+}) {
   const [open, setOpen] = useState(false);
   const { ref, isTruncated } = useTruncation({ maxLines: 1, isExpanded: open });
   const id = useId();
@@ -854,19 +884,16 @@ function StepReport({ report, step }: { report: Report; step: string }) {
     <VStack gap={1} hAlign="start">
       <VStack gap={1} id={id} className="w-full">
         <Text
+          {...dataProps}
           ref={ref}
-          type="supporting"
+          type={type}
           className={open ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'block truncate'}
         >
-          {open ? report.summary : report.summary.split('\n', 1)[0]}
+          {open ? text : text.split('\n', 1)[0]}
         </Text>
-        {open && report.findings && (
-          <Text type="supporting" color="secondary" className="whitespace-pre-wrap [overflow-wrap:anywhere]">
-            {report.findings}
-          </Text>
-        )}
+        {open && details}
       </VStack>
-      {(open || isTruncated || !!report.findings || report.summary.includes('\n')) && (
+      {(open || isTruncated || !!details || text.includes('\n')) && (
         <Button
           label={label}
           variant="ghost"
@@ -874,7 +901,7 @@ function StepReport({ report, step }: { report: Report; step: string }) {
           icon={<Icon icon={open ? ChevronUp : ChevronDown} size="xsm" />}
           aria-expanded={open}
           aria-controls={id}
-          aria-label={`${label} for ${step}`}
+          aria-label={name ? `${label} for ${name}` : undefined}
           onClick={() => setOpen(!open)}
         />
       )}

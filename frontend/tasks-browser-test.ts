@@ -380,6 +380,8 @@ try {
   const description = (await detail.locator('[data-task-description]').boundingBox())!;
   const facts = (await detail.getByText('Repository', { exact: true }).boundingBox())!;
   assert(description.y < facts.y, 'the description is above the facts');
+  const descriptionMore = detail.getByRole('button', { name: 'Show more', exact: true });
+  assert.equal(await descriptionMore.count(), 0, 'a one-line description has nothing more to show');
   await detail.getByRole('button', { name: 'About steps' }).click();
   await tip.waitFor();
   await page.keyboard.press('Escape');
@@ -715,13 +717,14 @@ try {
   await phone.getByRole('heading', { name: 'No tasks yet' }).waitFor();
   await page.getByRole('heading', { name: 'No tasks yet' }).waitFor();
 
-  const created = cli(['create', 'Try a missing repo', '--repo', './missing'], 'Description from stdin.');
+  const body = 'Description from stdin.\nIts second line.';
+  const created = cli(['create', 'Try a missing repo', '--repo', './missing'], body);
   assert.equal(created.status, 0, created.stderr);
   const id = created.stdout.trim();
   assert.equal(id, '2');
   const shownTask = JSON.parse(cli(['show', id]).stdout);
   assert.equal(shownTask.repo, path.join(parent, 'missing'));
-  assert.equal(shownTask.body, 'Description from stdin.');
+  assert.equal(shownTask.body, body);
   const timedOut = cli(['wait', id, '--state', 'finished', '--timeout', '0']);
   assert.equal(timedOut.status, 2, timedOut.stderr);
   assert.equal(JSON.parse(timedOut.stdout).timed_out, true);
@@ -730,6 +733,19 @@ try {
   const settled = cli(['wait', id, '--timeout', '0']);
   assert.equal(settled.status, 0, settled.stderr);
   assert.equal(JSON.parse(settled.stdout).task.phase, 'canceled');
+  // A long description starts collapsed to its first line.
+  await page.locator('[data-task-row="2"]').click();
+  const canceledDetail = page.locator('[data-task-detail="2"]');
+  const longDescription = canceledDetail.locator('[data-task-description]');
+  assert.equal(await longDescription.innerText(), 'Description from stdin.');
+  const lineHeight = (await longDescription.boundingBox())!.height;
+  const moreDescription = canceledDetail.getByRole('button', { name: 'Show more', exact: true });
+  assert.equal(await moreDescription.getAttribute('aria-expanded'), 'false');
+  await moreDescription.click();
+  await until(async () => (await longDescription.innerText()) === body, 'the description did not expand');
+  assert((await longDescription.boundingBox())!.height > lineHeight, 'the description expands');
+  await canceledDetail.getByRole('button', { name: 'Show less', exact: true }).click();
+  assert.equal(await longDescription.innerText(), 'Description from stdin.');
 
   // Planning first: the plan is reviewed, revised by the planner, and implemented in its session.
   const claudeCalls = () => readdirSync(agents).filter((file) => /^claude-.*\.args$/.test(file)).length;
