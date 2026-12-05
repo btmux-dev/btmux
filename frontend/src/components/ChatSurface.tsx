@@ -970,6 +970,7 @@ function hasSelection(area: HTMLTextAreaElement | null): boolean {
  * Ctrl+D in an empty input closes too.
  */
 function useCloseKeys({
+  connected,
   running,
   hasContent,
   taskAgent,
@@ -978,6 +979,8 @@ function useCloseKeys({
   onClear,
   onClose,
 }: {
+  connected: boolean;
+  /** Whether the agent is mid-turn; false once the chat ended. */
   running: boolean;
   hasContent: boolean;
   taskAgent: boolean;
@@ -988,18 +991,26 @@ function useCloseKeys({
 }) {
   const [hint, setHint] = useState<{ text: string; error: boolean } | null>(null);
   const [shown, setShown] = useState(false);
+  // Refs, so keys before the next render see them.
   const armed = useRef<string | null>(null);
+  const visible = useRef(false);
+  /** A close was sent and hasn't failed. */
+  const closing = useRef(false);
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
   const disarm = useCallback(() => {
     armed.current = null;
+    closing.current = false;
+    if (!visible.current) return;
+    visible.current = false;
     window.clearTimeout(timer.current);
     setShown(false);
     timer.current = window.setTimeout(() => setHint(null), HINT_FADE_MS);
   }, []);
   const show = (text: string, { error = false, arm = null as string | null, ms = HINT_MS } = {}) => {
     armed.current = arm;
+    visible.current = true;
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(disarm, ms);
     setHint({ text, error });
@@ -1008,6 +1019,10 @@ function useCloseKeys({
   useEffect(() => {
     if (running && armed.current) disarm();
   }, [running, disarm]);
+  // A lost socket drops the close's reply.
+  useEffect(() => {
+    if (!connected && closing.current) disarm();
+  }, [connected, disarm]);
 
   const onKeyDownCapture = (event: React.KeyboardEvent) => {
     if (['Control', 'Shift', 'Alt', 'Meta'].includes(event.key)) return;
@@ -1025,13 +1040,15 @@ function useCloseKeys({
       hasSelection(mobileInput.current) ||
       (key === 'd' && (running || hasContent))
     ) {
-      if (shown) disarm();
+      if (!closing.current) disarm();
       return;
     }
     event.preventDefault();
     event.stopPropagation();
+    // A held key is one press.
+    if (event.repeat || closing.current) return;
     if (key === 'c' && (running || hasContent)) {
-      if (shown) disarm();
+      disarm();
       if (running) onStop();
       else onClear();
       return;
@@ -1044,13 +1061,21 @@ function useCloseKeys({
       show(`Press Ctrl+${key.toUpperCase()} again to close`, { arm: key, ms: CLOSE_ARM_MS });
       return;
     }
-    if (onClose((message) => show(message, { error: true }))) show('Closing…', { ms: 15_000 });
-    else show('The chat is reconnecting; try again', { error: true });
+    const sent = onClose((message) => {
+      closing.current = false;
+      show(message, { error: true });
+    });
+    if (!sent) {
+      show('The chat is reconnecting; try again', { error: true });
+      return;
+    }
+    show('Closing…', { ms: 15_000 });
+    closing.current = true;
   };
 
   return {
     onKeyDownCapture,
-    disarm: () => shown && disarm(),
+    disarm: () => !closing.current && disarm(),
     hint: hint && (
       <Text
         size="sm"
@@ -1197,7 +1222,9 @@ function Composer({
 
   const hasMessage = !!draft.trim() || images.length > 0;
   const closeKeys = useCloseKeys({
-    running,
+    connected,
+    // A crashed host can leave a turn running in an ended chat.
+    running: !!view?.live && running,
     hasContent: !!draft || images.length > 0,
     taskAgent,
     mobileInput,

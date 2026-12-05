@@ -402,6 +402,16 @@ try {
   // Another key disarms.
   await keysInput.press('ArrowLeft');
   await hint.waitFor({ state: 'detached', timeout: 5_000 });
+  // A held key is one press: its repeats only arm.
+  await page.keyboard.down('Control');
+  for (let i = 0; i < 3; i++) await page.keyboard.down('c');
+  await page.keyboard.up('c');
+  await page.keyboard.up('Control');
+  await hint.getByText('Press Ctrl+C again to close', { exact: true }).waitFor();
+  await page.waitForTimeout(300);
+  assert.equal(await paneOf(keys).count(), 1, 'a held Ctrl+C keeps the pane');
+  await keysInput.press('ArrowLeft');
+  await hint.waitFor({ state: 'detached', timeout: 5_000 });
   // Text is cleared.
   await page.keyboard.type('a draft');
   await keysInput.press('Control+c');
@@ -461,6 +471,30 @@ try {
   await ownedHint.getByText('Press Ctrl+D again to close', { exact: true }).waitFor();
   await ownedInput.press('Control+d');
   await paneOf(owned).waitFor({ state: 'detached', timeout: 20_000 });
+
+  // An agent that died leaves an ended chat, which Ctrl+C still closes.
+  const crashed = await createChat(page, { pane_id: first, agent: 'claude', prompt: 'hello ended' });
+  await shows(page, crashed, 'You said: hello ended');
+  await waitState(page, crashed, 'done');
+  await say(page, crashed, 'crash now');
+  await shows(page, crashed, "The agent isn't running");
+  // As a restart mid-turn leaves it: a turn still running in the ended chat.
+  await page.evaluate(async (pane) => {
+    const { chatConnection } = await import('/src/lib/chat/connection.ts' as string);
+    const connection = chatConnection(pane);
+    connection.state.view.running = true;
+    connection.state.view.version++;
+    connection.emit({ view: connection.state.view });
+  }, crashed);
+  const crashedInput = composer(page, crashed);
+  await crashedInput.focus();
+  await page.keyboard.press('Control+c');
+  await surface(page, crashed)
+    .locator('[data-chat-hint]')
+    .getByText('Press Ctrl+C again to close', { exact: true })
+    .waitFor();
+  await page.keyboard.press('Control+c');
+  await paneOf(crashed).waitFor({ state: 'detached', timeout: 20_000 });
 
   // Antigravity CLI over ACP, ending the chat.
   const agy = await createChat(page, { pane_id: first, agent: 'agy', prompt: 'hello agy' });
