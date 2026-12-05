@@ -745,7 +745,9 @@ try {
   await until(async () => (await longDescription.innerText()) === body, 'the description did not expand');
   assert((await longDescription.boundingBox())!.height > lineHeight, 'the description expands');
   await canceledDetail.getByRole('button', { name: 'Show less', exact: true }).click();
-  assert.equal(await longDescription.innerText(), 'Description from stdin.');
+  const collapsed = (what: string) =>
+    until(async () => (await longDescription.innerText()) === 'Description from stdin.', what);
+  await collapsed('the description did not collapse');
 
   // Planning first: the plan is reviewed, revised by the planner, and implemented in its session.
   const claudeCalls = () => readdirSync(agents).filter((file) => /^claude-.*\.args$/.test(file)).length;
@@ -840,6 +842,9 @@ try {
   await page.keyboard.press('j');
   await detailShown(2);
   await waitForAsync(page, async () => !!document.activeElement?.closest('[data-task-row="2"]'));
+  // Left expanded, the description collapses again once another task is shown.
+  await moreDescription.click();
+  await until(async () => (await longDescription.innerText()) === body, 'the description did not expand');
   // From the dialog's background too.
   await page.getByRole('dialog').first().focus();
   await page.keyboard.press('k');
@@ -850,6 +855,7 @@ try {
   await page.locator('[data-task-detail="3"]').getByRole('button').first().focus();
   await page.keyboard.press('j');
   await detailShown(2);
+  await collapsed('the description stayed expanded for another task');
   await waitForAsync(page, async () => !!document.activeElement?.closest('[data-task-row="2"]'));
   await page.keyboard.press('k');
   await detailShown(3);
