@@ -952,6 +952,50 @@ mod tests {
     }
 
     #[test]
+    fn context_changes_reach_control_sockets_once() {
+        let chats = Chats::default();
+        let pane = Uuid::new_v4();
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let chat = info();
+        let (_, conn, _) = chats.attach(pane, chat.clone(), tx);
+        let context = |seq, used| {
+            let event = ChatEvent::Context {
+                used,
+                size: Some(1_000),
+            };
+            chats
+                .host_events(pane, conn, vec![at(seq, event)])
+                .unwrap()
+                .context
+        };
+        let sent = context(1, 100).unwrap();
+        assert_eq!((sent.pane_id, sent.chat_id), (pane, chat.id));
+        assert_eq!(sent.context.used, 100);
+        // Other events and an unchanged context send nothing.
+        assert!(chats
+            .host_events(pane, conn, vec![at(2, ChatEvent::TurnStarted)])
+            .unwrap()
+            .context
+            .is_none());
+        assert!(context(3, 100).is_none());
+        assert_eq!(context(4, 200).unwrap().context.used, 200);
+        assert!(chats.context_change(pane).is_none());
+        // A connecting socket gets the latest.
+        let all = chats.contexts();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].context.used, 200);
+        // A chat read from its file is sent once loaded.
+        let loaded = Uuid::new_v4();
+        let event = ChatEvent::Context {
+            used: 7,
+            size: None,
+        };
+        chats.insert_loaded(loaded, info(), vec![at(1, event)]);
+        assert_eq!(chats.context_change(loaded).unwrap().context.used, 7);
+        assert!(chats.context_change(loaded).is_none());
+    }
+
+    #[test]
     fn prompts_count_as_typed_unless_automated() {
         let chats = Chats::default();
         let pane = Uuid::new_v4();
