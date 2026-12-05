@@ -9,6 +9,7 @@ import type {
   PermissionOption,
   PlanEntry,
   Question,
+  ResetKind,
   SeqEvent,
   SessionInfo,
   ToolKind,
@@ -63,6 +64,8 @@ export type Row = Base &
       }
     | { kind: 'turn'; reason: TurnEnd; usage: TurnUsage | null; message: string | null }
     | { kind: 'error'; message: string }
+    /** The agent no longer sees the rows before it. */
+    | { kind: 'reset'; reset: ResetKind; trigger: string | null }
   );
 
 export interface Totals {
@@ -381,6 +384,9 @@ function push(view: ChatView, event: SeqEvent) {
       break;
     case 'error':
       add(view, { key, rev: 0, kind: 'error', message: event.message });
+      break;
+    case 'context_reset':
+      add(view, { key, rev: 0, kind: 'reset', reset: event.kind, trigger: event.trigger });
       break;
   }
 }

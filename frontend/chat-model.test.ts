@@ -63,3 +63,13 @@ test('context text', () => {
   expect(contextFull({ used: 790_000, size: 1_000_000 })).toBe(false);
   expect(contextFull({ used: 790_000, size: null })).toBe(false);
 });
+
+test('a context reset is a row, with the rows before it kept', () => {
+  const v = emptyView({ id: 'c', agent: 'claude', session_id: null, live: true } as ChatSnapshot);
+  apply(v, [
+    { seq: 1, at: 0, type: 'user_message', text: 'hi', images: 0, queued: false, automated: false },
+    { seq: 2, at: 0, type: 'context_reset', kind: 'cleared', trigger: 'clear' },
+  ]);
+  expect(v.rows.map((r) => r.kind)).toEqual(['user', 'reset']);
+  expect(v.rows[1]).toMatchObject({ reset: 'cleared', trigger: 'clear' });
+});

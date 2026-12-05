@@ -173,6 +173,17 @@ pub struct SlashCommand {
     pub description: Option<String>,
 }
 
+/// How an agent's context was reset.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
+pub enum ResetKind {
+    /// Emptied (Claude's `/clear`).
+    Cleared,
+    /// Replaced with a summary.
+    Compacted,
+}
+
 /// What the agent says about its session, whole each time.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
@@ -293,6 +304,13 @@ pub enum ChatEvent {
         #[serde(default)]
         #[cfg_attr(test, ts(type = "number | null"))]
         size: Option<u64>,
+    },
+    /// The agent's context was reset: it no longer sees earlier events.
+    ContextReset {
+        kind: ResetKind,
+        /// What started it, as the agent says (Claude: `clear`, `manual`, `auto`).
+        #[serde(default)]
+        trigger: Option<String>,
     },
     Error {
         message: String,

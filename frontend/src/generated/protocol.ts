@@ -233,6 +233,9 @@ effort: string | null,
 efforts: Array<string> | null, commands: Array<SlashCommand>, };
 
 // prettier-ignore
+export type ResetKind = "cleared" | "compacted";
+
+// prettier-ignore
 export type ChatEvent = { "type": "user_message", text: string,
 /**
  * Images sent with it; their data stays with the agent.
@@ -245,7 +248,11 @@ queued: boolean,
 /**
  * Not typed: the prompt the chat was started with.
  */
-automated: boolean, } | { "type": "assistant_delta", id: string, text: string, } | { "type": "assistant_message", id: string, text: string, } | { "type": "thinking_delta", id: string, text: string, } | { "type": "thinking", id: string, text: string, } | { "type": "tool_call", id: string, kind: ToolKind, title: string, input: unknown, locations: Array<Location>, edits: Array<FileEdit>, } | { "type": "tool_update", id: string, status: ToolStatus, title: string | null, output: string | null, edits: Array<FileEdit>, } | { "type": "plan", entries: Array<PlanEntry>, } | { "type": "permission", request_id: string, title: string, detail: string | null, tool_call_id: string | null, options: Array<PermissionOption>, } | { "type": "question", request_id: string, questions: Array<Question>, } | { "type": "request_done", request_id: string, outcome: string | null, } | { "type": "turn_started" } | { "type": "turn_ended", reason: TurnEnd, usage: TurnUsage | null, message: string | null, } | { "type": "session_info", info: SessionInfo, } | { "type": "context", used: number, size: number | null, } | { "type": "error", message: string, };
+automated: boolean, } | { "type": "assistant_delta", id: string, text: string, } | { "type": "assistant_message", id: string, text: string, } | { "type": "thinking_delta", id: string, text: string, } | { "type": "thinking", id: string, text: string, } | { "type": "tool_call", id: string, kind: ToolKind, title: string, input: unknown, locations: Array<Location>, edits: Array<FileEdit>, } | { "type": "tool_update", id: string, status: ToolStatus, title: string | null, output: string | null, edits: Array<FileEdit>, } | { "type": "plan", entries: Array<PlanEntry>, } | { "type": "permission", request_id: string, title: string, detail: string | null, tool_call_id: string | null, options: Array<PermissionOption>, } | { "type": "question", request_id: string, questions: Array<Question>, } | { "type": "request_done", request_id: string, outcome: string | null, } | { "type": "turn_started" } | { "type": "turn_ended", reason: TurnEnd, usage: TurnUsage | null, message: string | null, } | { "type": "session_info", info: SessionInfo, } | { "type": "context", used: number, size: number | null, } | { "type": "context_reset", kind: ResetKind,
+/**
+ * What started it, as the agent says (Claude: `clear`, `manual`, `auto`).
+ */
+trigger: string | null, } | { "type": "error", message: string, };
 
 // prettier-ignore
 export type SeqEvent = { seq: number,
@@ -264,7 +271,11 @@ queued: boolean,
 /**
  * Not typed: the prompt the chat was started with.
  */
-automated: boolean, } | { "type": "assistant_delta", id: string, text: string, } | { "type": "assistant_message", id: string, text: string, } | { "type": "thinking_delta", id: string, text: string, } | { "type": "thinking", id: string, text: string, } | { "type": "tool_call", id: string, kind: ToolKind, title: string, input: unknown, locations: Array<Location>, edits: Array<FileEdit>, } | { "type": "tool_update", id: string, status: ToolStatus, title: string | null, output: string | null, edits: Array<FileEdit>, } | { "type": "plan", entries: Array<PlanEntry>, } | { "type": "permission", request_id: string, title: string, detail: string | null, tool_call_id: string | null, options: Array<PermissionOption>, } | { "type": "question", request_id: string, questions: Array<Question>, } | { "type": "request_done", request_id: string, outcome: string | null, } | { "type": "turn_started" } | { "type": "turn_ended", reason: TurnEnd, usage: TurnUsage | null, message: string | null, } | { "type": "session_info", info: SessionInfo, } | { "type": "context", used: number, size: number | null, } | { "type": "error", message: string, });
+automated: boolean, } | { "type": "assistant_delta", id: string, text: string, } | { "type": "assistant_message", id: string, text: string, } | { "type": "thinking_delta", id: string, text: string, } | { "type": "thinking", id: string, text: string, } | { "type": "tool_call", id: string, kind: ToolKind, title: string, input: unknown, locations: Array<Location>, edits: Array<FileEdit>, } | { "type": "tool_update", id: string, status: ToolStatus, title: string | null, output: string | null, edits: Array<FileEdit>, } | { "type": "plan", entries: Array<PlanEntry>, } | { "type": "permission", request_id: string, title: string, detail: string | null, tool_call_id: string | null, options: Array<PermissionOption>, } | { "type": "question", request_id: string, questions: Array<Question>, } | { "type": "request_done", request_id: string, outcome: string | null, } | { "type": "turn_started" } | { "type": "turn_ended", reason: TurnEnd, usage: TurnUsage | null, message: string | null, } | { "type": "session_info", info: SessionInfo, } | { "type": "context", used: number, size: number | null, } | { "type": "context_reset", kind: ResetKind,
+/**
+ * What started it, as the agent says (Claude: `clear`, `manual`, `auto`).
+ */
+trigger: string | null, } | { "type": "error", message: string, });
 
 // prettier-ignore
 export type ChatImage = { mime: string,
@@ -355,7 +366,11 @@ session_id: string | null, };
 export type PaneContext = { pane_id: string, chat_id: string, context: ContextUsage, };
 
 // prettier-ignore
-export type ChatServerMessage = { "type": "snapshot", chat: ChatSnapshot | null, } | { "type": "events", events: Array<SeqEvent>, } | { "type": "live", live: boolean, } | { "type": "request_done", request_id: string, } | { "type": "error", message: string, } | { "type": "pong" };
+export type ChatServerMessage = { "type": "snapshot", chat: ChatSnapshot | null, } | { "type": "events", events: Array<SeqEvent>, } | { "type": "live", live: boolean, } | { "type": "request_done", request_id: string, } | { "type": "error", message: string,
+/**
+ * The request's, when it named one.
+ */
+request_id: string | null, } | { "type": "pong" };
 
 // prettier-ignore
 export type PaneSnapshot = { id: string, title: string | null, cwd: string | null,

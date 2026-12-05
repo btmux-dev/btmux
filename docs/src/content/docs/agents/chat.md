@@ -47,6 +47,23 @@ or drop images to send them with the message. While the agent works:
   its choices and a box for another answer. The first answer from any client
   wins; the pane also takes a number.
 
+Ctrl+C in the message box does the least drastic thing that applies, as in
+the agents' terminal interfaces:
+
+| Key                     | Does                                                                  |
+| ----------------------- | --------------------------------------------------------------------- |
+| `Esc`                   | Interrupts the turn                                                   |
+| `Ctrl+C`                | Interrupts the turn, else clears the message box, else asks to close  |
+| `Ctrl+C` twice          | In an idle chat with an empty box, ends the chat and closes its pane  |
+| `Ctrl+D` twice          | The same, in an empty box                                             |
+
+The second press must follow within about 1.5 seconds; a line under the
+message box says when one will close the pane. Interrupting a turn never
+counts toward closing, so pressing Ctrl+C repeatedly only stops the agent.
+While text is selected, Ctrl+C copies it instead. A [task's](tasks.md) chat
+doesn't close this way, since its task needs it. The keys are the same on
+macOS, where copying is Cmd+C.
+
 The status beside the agent's name says whether it is working, needs you,
 failed, or has ended. The right of the header shows how full the agent's
 context window is, such as `42k / 1M · 4%`: the tokens in context as of the
@@ -65,6 +82,12 @@ text. The chat's menu has:
 | Continue in the TUI             | Ends the chat and starts the agent's terminal interface on its session |
 | End the chat                    | Stops the agent; the transcript stays readable                         |
 | End the chat and close the pane | Stops the agent and closes its pane                                    |
+
+When the agent's context is cleared or compacted, by Claude Code's `/clear`
+or `/compact` or by compaction when the context fills up, a divider marks
+it, and the messages above it fade: the agent no longer sees them, or only
+as a summary. A cleared Claude Code chat continues in a new session, which
+**Resume** and **Continue in the TUI** use.
 
 A chat restored after an agent crash or server restart is read-only until
 you choose **Resume**, which continues its session. Chats are saved

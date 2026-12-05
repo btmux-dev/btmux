@@ -168,7 +168,8 @@ export function ChatSurface({
         const target = event.target as HTMLElement;
         if (
           event.key !== 'Escape' ||
-          !connection.state.view?.running ||
+          !connection.state.view?.live ||
+          !connection.state.view.running ||
           (!target.isContentEditable && target !== mobileInput.current) ||
           target.getAttribute('aria-expanded') === 'true'
         )
@@ -333,6 +334,8 @@ export function ChatSurface({
             inputRef={inputRef}
             onSend={(text, images) => connection.send({ type: 'prompt', text, images })}
             onStop={() => connection.send({ type: 'interrupt' })}
+            taskAgent={taskAgent}
+            onClose={(onError) => connection.closePane(onError)}
           />
         }
       />
@@ -484,6 +487,8 @@ function Transcript({
       <ChatMessageList
         density="compact"
         isStreaming={!!view?.running}
+        // Rows above the last context reset: the agent no longer sees them.
+        className="[&_[data-chat-row]:has(~[data-chat-row=reset])]:opacity-60"
         emptyState={
           <Text color="secondary" className="p-4">
             {loaded ? 'Send a message to start.' : 'Loading…'}
@@ -593,6 +598,16 @@ const RowView = memo(function RowView({
       );
     case 'error':
       return <ChatSystemMessage data-chat-row="error">{row.message}</ChatSystemMessage>;
+    case 'reset':
+      return (
+        <ChatSystemMessage variant="divider" data-chat-row="reset">
+          {row.reset === 'cleared'
+            ? 'Context cleared'
+            : row.trigger === 'auto'
+              ? 'Context compacted automatically'
+              : 'Context compacted'}
+        </ChatSystemMessage>
+      );
     default:
       return null;
   }
@@ -955,6 +970,154 @@ function readImage(file: File): Promise<Attached> {
   });
 }
 
+/** How long a first Ctrl+C or Ctrl+D waits for the second. */
+const CLOSE_ARM_MS = 1500;
+const HINT_MS = 4000;
+/** The hint's fade before it's removed. */
+const HINT_FADE_MS = 300;
+
+/** The letter of a Ctrl chord, by its position when the layout has no Latin letter there. */
+function ctrlLetter(event: React.KeyboardEvent): string {
+  if (!event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) return '';
+  if (/^[a-z]$/i.test(event.key)) return event.key.toLowerCase();
+  return /^Key[A-Z]$/.test(event.code) ? event.code.slice(3).toLowerCase() : '';
+}
+
+/** Whether text is selected on the page or in the phone's message box. */
+function hasSelection(area: HTMLTextAreaElement | null): boolean {
+  const selection = document.getSelection();
+  if (selection && !selection.isCollapsed && selection.toString()) return true;
+  return !!area && document.activeElement === area && area.selectionStart !== area.selectionEnd;
+}
+
+/**
+ * Ctrl+C in the message input, as agent TUIs take it: stops a turn, else
+ * clears the input, else, pressed twice, ends the chat and closes its pane.
+ * Ctrl+D in an empty input closes too.
+ */
+function useCloseKeys({
+  connected,
+  running,
+  hasContent,
+  taskAgent,
+  mobileInput,
+  onStop,
+  onClear,
+  onClose,
+}: {
+  connected: boolean;
+  /** Whether the agent is mid-turn; false once the chat ended. */
+  running: boolean;
+  hasContent: boolean;
+  taskAgent: boolean;
+  mobileInput: React.RefObject<HTMLTextAreaElement | null>;
+  onStop: () => void;
+  onClear: () => void;
+  onClose: (onError: (message: string) => void) => boolean;
+}) {
+  const [hint, setHint] = useState<{ text: string; error: boolean } | null>(null);
+  const [shown, setShown] = useState(false);
+  // Refs, so keys before the next render see them.
+  const armed = useRef<string | null>(null);
+  const visible = useRef(false);
+  /** A close was sent and hasn't failed. */
+  const closing = useRef(false);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  const disarm = useCallback(() => {
+    armed.current = null;
+    closing.current = false;
+    if (!visible.current) return;
+    visible.current = false;
+    window.clearTimeout(timer.current);
+    setShown(false);
+    timer.current = window.setTimeout(() => setHint(null), HINT_FADE_MS);
+  }, []);
+  const show = (text: string, { error = false, arm = null as string | null, ms = HINT_MS } = {}) => {
+    armed.current = arm;
+    visible.current = true;
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(disarm, ms);
+    setHint({ text, error });
+    setShown(true);
+  };
+  useEffect(() => {
+    if (running && armed.current) disarm();
+  }, [running, disarm]);
+  // A lost socket drops the close's reply.
+  useEffect(() => {
+    if (!connected && closing.current) disarm();
+  }, [connected, disarm]);
+
+  const onKeyDownCapture = (event: React.KeyboardEvent) => {
+    if (['Control', 'Shift', 'Alt', 'Meta'].includes(event.key)) return;
+    const target = event.target as HTMLElement;
+    const key = ctrlLetter(event);
+    // The desktop input stays focusable, not editable, once the chat ends.
+    const inInput =
+      target === mobileInput.current ||
+      (!!target.closest('[data-chat-input]') &&
+        (target.isContentEditable || target.getAttribute('aria-disabled') === 'true'));
+    if (
+      (key !== 'c' && key !== 'd') ||
+      !inInput ||
+      target.getAttribute('aria-expanded') === 'true' ||
+      hasSelection(mobileInput.current) ||
+      (key === 'd' && (running || hasContent))
+    ) {
+      if (!closing.current) disarm();
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    // A held key is one press.
+    if (event.repeat || closing.current) return;
+    if (key === 'c' && (running || hasContent)) {
+      disarm();
+      if (running) onStop();
+      else onClear();
+      return;
+    }
+    if (taskAgent) {
+      show('This chat belongs to a task');
+      return;
+    }
+    if (armed.current !== key) {
+      show(`Press Ctrl+${key.toUpperCase()} again to close`, { arm: key, ms: CLOSE_ARM_MS });
+      return;
+    }
+    const sent = onClose((message) => {
+      closing.current = false;
+      show(message, { error: true });
+    });
+    if (!sent) {
+      show('The chat is reconnecting; try again', { error: true });
+      return;
+    }
+    show('Closing…', { ms: 15_000 });
+    closing.current = true;
+  };
+
+  return {
+    onKeyDownCapture,
+    disarm: () => !closing.current && disarm(),
+    // Always there, so screen readers announce what appears in it.
+    hint: (
+      <Text
+        size="sm"
+        color={hint?.error ? 'inherit' : 'secondary'}
+        role="status"
+        className={`px-2 transition-opacity duration-(--duration-fast) ${hint ? 'pt-1' : ''} ${hint?.error ? 'text-error' : ''} ${shown ? 'opacity-100' : 'opacity-0'}`}
+        data-chat-hint={hint ? '' : undefined}
+        data-chat-status
+      >
+        {hint?.text ?? ''}
+      </Text>
+    ),
+  };
+}
+
 function Composer({
   chatId,
   view,
@@ -966,6 +1129,8 @@ function Composer({
   inputRef,
   onSend,
   onStop,
+  taskAgent,
+  onClose,
 }: {
   chatId: string;
   view: ChatView | null;
@@ -977,6 +1142,10 @@ function Composer({
   inputRef: React.RefObject<ChatComposerInputHandle | null>;
   onSend: (text: string, images: ChatImage[]) => boolean;
   onStop: () => void;
+  /** Its task's chat, which Ctrl+C doesn't close. */
+  taskAgent: boolean;
+  /** Ends the chat and closes the pane; false if not connected. */
+  onClose: (onError: (message: string) => void) => boolean;
 }) {
   const [draft, setDraft] = useState(() => {
     try {
@@ -1076,7 +1245,24 @@ function Composer({
     }
     updateDraft('');
     setImages([]);
+    closeKeys.disarm();
   };
+
+  const hasMessage = !!draft.trim() || images.length > 0;
+  const closeKeys = useCloseKeys({
+    connected,
+    // A crashed host can leave a turn running in an ended chat.
+    running: !!view?.live && running,
+    hasContent: !!draft || images.length > 0,
+    taskAgent,
+    mobileInput,
+    onStop,
+    onClear: () => {
+      updateDraft('');
+      setImages([]);
+    },
+    onClose,
+  });
 
   const placeholder = !connected
     ? 'Reconnecting…'
@@ -1087,73 +1273,76 @@ function Composer({
           ? 'Steer the turn…'
           : 'Queue a message…'
         : `Message ${agentName(view?.agent ?? 'claude')}…`;
-  const hasMessage = !!draft.trim() || images.length > 0;
   const showStop = live && running && !hasMessage;
   return (
-    <ChatComposer
-      density="balanced"
-      elevation="none"
-      value={draft}
-      onChange={updateDraft}
-      onSubmit={submit}
-      onStop={onStop}
-      isStopShown={showStop}
-      isDisabled={!live}
-      sendActions={
-        live && (
-          <>
-            {!phone && <ChatDictationButton dictation={dictation} size="sm" />}
-            {running && hasMessage && <ChatSendButton isStopShown onStop={onStop} />}
-          </>
-        )
-      }
-      sendButton={<ChatSendButton isDisabled={!live || !hasMessage} onSend={() => submit(draft)} />}
-      drawer={
-        images.length > 0 ? (
-          <ChatComposerDrawer label="Images">
-            <HStack gap={1}>
-              {images.map((image, i) => (
-                <Thumbnail
-                  key={i}
-                  src={image.url}
-                  label={image.name}
-                  alt={image.name}
-                  onRemove={() => setImages((prev) => prev.filter((_, j) => j !== i))}
-                />
-              ))}
-            </HStack>
-          </ChatComposerDrawer>
-        ) : undefined
-      }
-      input={
-        phone ? (
-          <MobileComposerInput
-            inputRef={mobileInput}
-            draft={draft}
-            onChange={updateDraft}
-            onSubmit={submit}
-            onFiles={(files) => void addFiles(files)}
-            triggers={triggers}
-            disabled={!live}
-            placeholder={placeholder}
-          />
-        ) : (
-          <ChatComposerInput
-            handleRef={inputRef}
-            value={draft}
-            onChange={updateDraft}
-            onSubmit={submit}
-            placeholder={placeholder}
-            label="Message"
-            maxRows={10}
-            triggers={triggers}
-            pasteAsToken={false}
-            isDisabled={!live}
-            onFiles={(files) => void addFiles(files)}
-          />
-        )
-      }
-    />
+    <VStack onKeyDownCapture={closeKeys.onKeyDownCapture}>
+      <ChatComposer
+        density="balanced"
+        elevation="none"
+        value={draft}
+        onChange={updateDraft}
+        onSubmit={submit}
+        onStop={onStop}
+        isStopShown={showStop}
+        isDisabled={!live}
+        sendActions={
+          live && (
+            <>
+              {!phone && <ChatDictationButton dictation={dictation} size="sm" />}
+              {running && hasMessage && <ChatSendButton isStopShown onStop={onStop} />}
+            </>
+          )
+        }
+        sendButton={<ChatSendButton isDisabled={!live || !hasMessage} onSend={() => submit(draft)} />}
+        drawer={
+          images.length > 0 ? (
+            <ChatComposerDrawer label="Images">
+              <HStack gap={1}>
+                {images.map((image, i) => (
+                  <Thumbnail
+                    key={i}
+                    src={image.url}
+                    label={image.name}
+                    alt={image.name}
+                    onRemove={() => setImages((prev) => prev.filter((_, j) => j !== i))}
+                  />
+                ))}
+              </HStack>
+            </ChatComposerDrawer>
+          ) : undefined
+        }
+        input={
+          phone ? (
+            <MobileComposerInput
+              inputRef={mobileInput}
+              draft={draft}
+              onChange={updateDraft}
+              onSubmit={submit}
+              onFiles={(files) => void addFiles(files)}
+              triggers={triggers}
+              disabled={!live}
+              placeholder={placeholder}
+            />
+          ) : (
+            <ChatComposerInput
+              handleRef={inputRef}
+              value={draft}
+              onChange={updateDraft}
+              onSubmit={submit}
+              placeholder={placeholder}
+              label="Message"
+              maxRows={10}
+              triggers={triggers}
+              pasteAsToken={false}
+              isDisabled={!live}
+              onFiles={(files) => void addFiles(files)}
+              data-chat-input
+            />
+          )
+        }
+      />
+      {closeKeys.hint}
+    </VStack>
   );
 }
 

@@ -9,8 +9,8 @@ use serde_json::{json, Value};
 use super::{headline, Driver, Options, Out, Permissions};
 use crate::chat::event::{
     Answer, ChatEvent, ContextUsage, FileEdit, HostCommand, Location, ModeInfo, OptionKind,
-    PermissionOption, PlanEntry, PlanStatus, Question, QuestionOption, SessionInfo, ToolKind,
-    ToolStatus, TurnEnd, TurnUsage,
+    PermissionOption, PlanEntry, PlanStatus, Question, QuestionOption, ResetKind, SessionInfo,
+    ToolKind, ToolStatus, TurnEnd, TurnUsage,
 };
 
 const MAX_OUTPUT: usize = crate::chat::transcript::MAX_OUTPUT;
@@ -640,6 +640,10 @@ impl Codex {
                     out.event(ChatEvent::Thinking { id, text });
                 }
             }
+            Some("contextCompaction") if completed => out.event(ChatEvent::ContextReset {
+                kind: ResetKind::Compacted,
+                trigger: None,
+            }),
             Some("plan") if completed => {
                 let text = item["text"].as_str().unwrap_or_default().to_string();
                 out.event(ChatEvent::AssistantMessage { id, text });
@@ -1995,5 +1999,30 @@ mod tests {
         assert_eq!(out.writes[2]["method"], "thread/resume");
         assert_eq!(out.writes[2]["params"]["threadId"], "t1");
         assert_eq!(codex.session_id().as_deref(), Some("t1"));
+    }
+
+    #[test]
+    fn compaction_resets_the_context() {
+        let (_, events) = started("codex-compact.jsonl");
+        let reset = events
+            .iter()
+            .position(|e| {
+                matches!(
+                    e,
+                    ChatEvent::ContextReset {
+                        kind: ResetKind::Compacted,
+                        trigger: None
+                    }
+                )
+            })
+            .unwrap();
+        assert!(matches!(events[reset - 1], ChatEvent::TurnStarted));
+        assert!(matches!(
+            events[reset + 1],
+            ChatEvent::TurnEnded {
+                reason: TurnEnd::Done,
+                ..
+            }
+        ));
     }
 }

@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::fmt::Write as _;
 
-use super::event::{ChatEvent, PlanStatus, ToolStatus, TurnEnd, TurnUsage};
+use super::event::{ChatEvent, PlanStatus, ResetKind, ToolStatus, TurnEnd, TurnUsage};
 
 const DIM: &str = "\x1b[2m";
 const BOLD: &str = "\x1b[1m";
@@ -168,6 +168,14 @@ impl Printer {
                     let _ = write!(out, "{color}{}{RESET}\r\n", crlf(message));
                 }
             }
+            ChatEvent::ContextReset { kind, trigger } => {
+                let label = match (kind, trigger.as_deref()) {
+                    (ResetKind::Cleared, _) => "context cleared",
+                    (ResetKind::Compacted, Some("auto")) => "context compacted automatically",
+                    (ResetKind::Compacted, _) => "context compacted",
+                };
+                let _ = write!(out, "{DIM}── {label} ──{RESET}\r\n");
+            }
             ChatEvent::Error { message } => {
                 let _ = write!(out, "{RED}{}{RESET}\r\n", crlf(message));
             }
@@ -324,5 +332,25 @@ mod tests {
         }
         assert!(!all.contains("\x1b[1A") && !all.contains("\x1b]") && !all.contains('\u{9b}'));
         assert!(!all.contains('\x07'));
+    }
+
+    #[test]
+    fn a_reset_is_one_dim_line() {
+        let mut printer = Printer::default();
+        printer.render(&ChatEvent::AssistantDelta {
+            id: "a".into(),
+            text: "hi".into(),
+        });
+        let reset = |kind, trigger: &str| ChatEvent::ContextReset {
+            kind,
+            trigger: Some(trigger.into()),
+        };
+        assert_eq!(
+            printer.render(&reset(ResetKind::Cleared, "clear")),
+            format!("\r\n{DIM}── context cleared ──{RESET}\r\n")
+        );
+        assert!(printer
+            .render(&reset(ResetKind::Compacted, "auto"))
+            .contains("context compacted automatically"));
     }
 }
