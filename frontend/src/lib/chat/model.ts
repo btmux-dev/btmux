@@ -90,7 +90,15 @@ export interface ChatView {
   version: number;
 }
 
-const EMPTY_INFO: SessionInfo = { session_id: null, model: null, mode: null, modes: [], commands: [] };
+const EMPTY_INFO: SessionInfo = {
+  session_id: null,
+  model: null,
+  mode: null,
+  modes: [],
+  commands: [],
+  effort: null,
+  efforts: null,
+};
 
 export function emptyView(snapshot: ChatSnapshot): ChatView {
   return {

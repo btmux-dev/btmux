@@ -211,7 +211,15 @@ export type ModeInfo = { id: string, name: string, };
 export type SlashCommand = { name: string, description: string | null, };
 
 // prettier-ignore
-export type SessionInfo = { session_id: string | null, model: string | null, mode: string | null, modes: Array<ModeInfo>, commands: Array<SlashCommand>, };
+export type SessionInfo = { session_id: string | null, model: string | null, mode: string | null, modes: Array<ModeInfo>,
+/**
+ * The reasoning effort, when the agent says.
+ */
+effort: string | null,
+/**
+ * The efforts the model takes, when the agent says (empty: none).
+ */
+efforts: Array<string> | null, commands: Array<SlashCommand>, };
 
 // prettier-ignore
 export type ChatEvent = { "type": "user_message", text: string,
@@ -282,7 +290,7 @@ text: string | null,
 /**
  * Answers keyed by question id.
  */
-answers: { [key in string]: string }, } | { "type": "set_model", model: string, } | { "type": "set_mode", mode: string, } | { "type": "stop" } | { "type": "continue_in_tui" };
+answers: { [key in string]: string }, } | { "type": "set_model", model: string, } | { "type": "set_mode", mode: string, } | { "type": "set_effort", effort: string, } | { "type": "stop" } | { "type": "continue_in_tui" };
 
 // prettier-ignore
 export type Permissions = "ask" | "accept-edits" | "auto" | "bypass";

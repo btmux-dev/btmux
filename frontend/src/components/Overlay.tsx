@@ -463,7 +463,8 @@ export function Overlay({ sessionId, send, config }: Props) {
           header={<DialogHeader title={overlay.title} onOpenChange={changeOpen} />}
           content={
             <LayoutContent ref={pickerRef} padding={0}>
-              <List density="compact">
+              {/* Focus follows the selection there, which already shows it. */}
+              <List density="compact" className={overlay.pickLabel ? '[--focus-outline-style:none]' : undefined}>
                 {overlay.items.map((item, index) => (
                   <ListItem
                     key={item.id}

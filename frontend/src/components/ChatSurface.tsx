@@ -35,7 +35,7 @@ import { TextArea } from '@astryxdesign/core/TextArea';
 import { Thumbnail } from '@astryxdesign/core/Thumbnail';
 import { Token } from '@astryxdesign/core/Token';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
-import { CheckCircle2, Circle, CircleDot, Ellipsis, ImageIcon, Sigma, SquareTerminal } from 'lucide-react';
+import { Check, CheckCircle2, Circle, CircleDot, Ellipsis, ImageIcon, Sigma, SquareTerminal } from 'lucide-react';
 import type { AgentCli, AgentModels, ChatImage, PaneChat } from '../generated/protocol';
 import { chatConnection, type ChatConnectionState } from '../lib/chat/connection';
 import { loadedRenderTex, loadRenderTex, type RenderTex } from '../lib/katexLoad';
@@ -203,6 +203,13 @@ export function ChatSurface({
               onPick={(model) => connection.send({ type: 'set_model', model })}
             />
           )}
+          {view && (
+            <EffortMenu
+              view={view}
+              canSend={canSend}
+              onPick={(effort) => connection.send({ type: 'set_effort', effort })}
+            />
+          )}
           {view && view.info.modes.length > 0 && (
             <DropdownMenu
               button={{ label: modeLabel(view), size: 'sm', variant: 'ghost', isDisabled: !canSend }}
@@ -229,7 +236,6 @@ export function ChatSurface({
             isIconOnly
             isPressed={math}
             onPressedChange={(on) => useStore.getState().setChatMath(paneId, on)}
-            className="@max-sm:hidden"
           />
           <IconButton
             label="Show the terminal"
@@ -254,11 +260,6 @@ export function ChatSurface({
             )}
             items={[
               {
-                label: math ? 'Show LaTeX source' : 'Render LaTeX',
-                icon: Sigma,
-                onClick: () => useStore.getState().setChatMath(paneId, !math),
-              },
-              {
                 label: taskAgent ? 'Continue in the TUI (after its task)' : 'Continue in the TUI',
                 isDisabled: !canSend || !view?.sessionId || taskAgent,
                 onClick: () => connection.send({ type: 'continue_in_tui' }),
@@ -267,6 +268,11 @@ export function ChatSurface({
                 label: 'End the chat',
                 isDisabled: !canSend,
                 onClick: () => connection.send({ type: 'stop' }),
+              },
+              {
+                label: 'End the chat and close the pane',
+                isDisabled: !connected,
+                onClick: () => connection.send({ type: 'close' }),
               },
             ]}
           />
@@ -342,6 +348,39 @@ function ModelMenu({ view, canSend, onPick }: { view: ChatView; canSend: boolean
                 onClick: () => onPick(model.id),
               }))
       }
+    />
+  );
+}
+
+/** The efforts the chat's model takes: the agent's word, else its model list's. */
+function EffortMenu({ view, canSend, onPick }: { view: ChatView; canSend: boolean; onPick: (effort: string) => void }) {
+  const [list, setList] = useState<AgentModels | null>(null);
+  useEffect(() => {
+    if (view.info.efforts) return;
+    let live = true;
+    void agentModels(view.agent).then((models) => live && setList(models));
+    return () => {
+      live = false;
+    };
+  }, [view.agent, view.info.efforts]);
+  // The session may name its model otherwise than the list (an alias, a context suffix).
+  const listed = list?.models.find((m) => m.id === view.info.model) ?? list?.default;
+  const efforts = view.info.efforts ?? listed?.efforts ?? [];
+  const effort = view.info.effort;
+  if (!efforts.length && !effort) return null;
+  return (
+    <DropdownMenu
+      button={{
+        label: effort ? `${effort} effort` : 'Default effort',
+        size: 'sm',
+        variant: 'ghost',
+        isDisabled: !canSend || !efforts.length,
+      }}
+      items={efforts.map((value) => ({
+        label: value,
+        endContent: value === effort ? <Icon icon={Check} size="sm" /> : undefined,
+        onClick: () => onPick(value),
+      }))}
     />
   );
 }
@@ -1036,6 +1075,7 @@ function Composer({
   return (
     <ChatComposer
       density="balanced"
+      elevation="none"
       value={draft}
       onChange={updateDraft}
       onSubmit={submit}

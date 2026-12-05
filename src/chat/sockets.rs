@@ -375,6 +375,8 @@ pub struct FollowQuery {
 enum ClientMessage {
     /// Starts a host for a chat whose agent isn't running.
     Resume,
+    /// Ends the chat and closes its pane.
+    Close,
     Ping,
     #[serde(untagged)]
     Command(HostCommand),
@@ -505,6 +507,12 @@ async fn client_message(
         ClientMessage::Resume => {
             return resume(state, pane_id).await.err().and_then(error);
         }
+        ClientMessage::Close => {
+            let mut mgr = state.write().await;
+            crate::tasks::close_agent_pane(state, &mut mgr, pane_id);
+            crate::ws::control::broadcast_state(&mgr);
+            return None;
+        }
         ClientMessage::Command(command) => command,
     };
     if let Err(message) = check_command(&command) {
@@ -564,7 +572,9 @@ pub fn check_command(command: &HostCommand) -> Result<(), String> {
                 return Err("the answer exceeds 256 KiB".into());
             }
         }
-        HostCommand::SetModel { model: name } | HostCommand::SetMode { mode: name }
+        HostCommand::SetModel { model: name }
+        | HostCommand::SetMode { mode: name }
+        | HostCommand::SetEffort { effort: name }
             if name.is_empty() || name.len() > 128 || name.chars().any(char::is_control) =>
         {
             return Err("invalid name".into());

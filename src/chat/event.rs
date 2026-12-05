@@ -172,6 +172,12 @@ pub struct SessionInfo {
     pub mode: Option<String>,
     #[serde(default)]
     pub modes: Vec<ModeInfo>,
+    /// The reasoning effort, when the agent says.
+    #[serde(default)]
+    pub effort: Option<String>,
+    /// The efforts the model takes, when the agent says (empty: none).
+    #[serde(default)]
+    pub efforts: Option<Vec<String>>,
     #[serde(default)]
     pub commands: Vec<SlashCommand>,
 }
@@ -357,6 +363,9 @@ pub enum HostCommand {
     },
     SetMode {
         mode: String,
+    },
+    SetEffort {
+        effort: String,
     },
     Stop,
     ContinueInTui,

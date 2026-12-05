@@ -8,6 +8,24 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Added
+
+- Chats get an effort menu beside the model menu, listing the efforts the
+  model takes.
+- **End the chat and close the pane** in a chat's menu.
+
+### Changed
+
+- The chat's message box sits flat, without a shadow, and **Show chat** on a
+  pane has an opaque background.
+- **Render LaTeX** left the chat's menu; the header's `∑` button stays in
+  narrow panes too.
+
+### Fixed
+
+- New chat's agent list no longer draws a focus ring around the selected
+  agent.
+
 ## [0.0.237] - 2026-12-05
 
 ### Added

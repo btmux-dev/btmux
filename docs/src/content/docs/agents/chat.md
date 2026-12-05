@@ -40,8 +40,8 @@ Type in the message box and press Enter; Shift+Enter starts a new line. Paste
 or drop images to send them with the message. While the agent works:
 
 - A message sent to Claude Code, Antigravity CLI, or Grok Build waits for the turn to
-  end. Codex takes it at once to steer the turn. A Codex model change
-  takes effect on the next turn.
+  end. Codex takes it at once to steer the turn. A Codex model or effort
+  change takes effect on the next turn.
 - Esc in the message box, or **Stop**, interrupts the turn.
 - A permission request shows the options the agent offers, and a question
   its choices and a box for another answer. The first answer from any client
@@ -53,10 +53,11 @@ pane when you click its path. **Show the terminal** hides the chat, which
 **Show chat** on the pane brings back; the pane shows the transcript as
 text. The chat's menu has:
 
-| Item                | Does                                                                    |
-| ------------------- | ----------------------------------------------------------------------- |
-| Continue in the TUI | Ends the chat and starts the agent's terminal interface on its session  |
-| End the chat        | Stops the agent; the transcript stays readable                          |
+| Item                            | Does                                                                   |
+| ------------------------------- | ---------------------------------------------------------------------- |
+| Continue in the TUI             | Ends the chat and starts the agent's terminal interface on its session |
+| End the chat                    | Stops the agent; the transcript stays readable                         |
+| End the chat and close the pane | Stops the agent and closes its pane                                    |
 
 A chat restored after an agent crash or server restart is read-only until
 you choose **Resume**, which continues its session. Chats are saved
@@ -67,8 +68,7 @@ Replies are shown as Markdown but never as raw HTML, links open in a new tab
 without access to btmux, and remote images aren't loaded.
 
 To render `$…$` and `$$…$$` math in replies, press `<prefix> + m`, the `∑`
-button in the chat's header, or **Render LaTeX** in its `⋯` menu (the only
-place in narrow panes). Formulas too wide for the pane scroll sideways. It's off by default, since dollar signs in prose
+button in the chat's header. Formulas too wide for the pane scroll sideways. It's off by default, since dollar signs in prose
 and shell commands can read as math. Each tab sets it per pane.
 
 On a phone, the message box stays above the dock and works with keyboard
@@ -117,6 +117,12 @@ writable directories and network access, even in a chat that started in
 last in. A Claude Code chat offers **Bypass
 permissions** only if it started with `bypass`; a Codex chat can switch to it
 at any time. Codex has no plan mode.
+
+The effort menu beside the model shows the chat's reasoning effort and
+changes it, listing the levels its model takes. Claude Code, Antigravity CLI,
+and Grok Build change it at once, Codex from the next message. Claude Code
+takes `max` only from `--effort` when a chat starts; a level it doesn't apply
+is reported in the chat.
 
 The Settings dialog's General tab sets it and the default agent too.
 

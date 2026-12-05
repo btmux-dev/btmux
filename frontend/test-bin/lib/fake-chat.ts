@@ -151,6 +151,7 @@ async function claude() {
   };
   const session = flag('--session-id') ?? flag('--resume') ?? crypto.randomUUID();
   let model = flag('--model') ?? 'fake-opus';
+  let effort = flag('--effort') ?? 'max';
   const mode = flag('--permission-mode') ?? 'default';
   let initialized = false;
   const queue: string[] = [];
@@ -271,7 +272,15 @@ async function claude() {
       log({ control: request });
       if (request.subtype === 'interrupt') interrupt();
       if (request.subtype === 'set_model') model = request.model;
-      const response = request.subtype === 'initialize' ? { commands: [{ name: 'review', description: 'Review the changes' }, { name: 'compact', description: 'Compact the conversation' }] } : {};
+      // As Claude Code: flag settings take no `max`, which only --effort sets.
+      const level = request.settings?.effortLevel;
+      if (request.subtype === 'apply_flag_settings' && ['low', 'medium', 'high', 'xhigh'].includes(level)) effort = level;
+      const response =
+        request.subtype === 'initialize'
+          ? { commands: [{ name: 'review', description: 'Review the changes' }, { name: 'compact', description: 'Compact the conversation' }] }
+          : request.subtype === 'get_settings'
+            ? { applied: { model, effort } }
+            : {};
       send({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id, response } });
       if (request.subtype === 'initialize') init();
     } else if (message.type === 'control_response') {

@@ -116,6 +116,7 @@ impl Codex {
             model: options.model.clone(),
             mode: Some(mode_id(options.permissions).into()),
             modes: modes(),
+            effort: options.effort.clone(),
             ..SessionInfo::default()
         };
         Self {
@@ -344,6 +345,9 @@ impl Codex {
                 self.info.session_id = self.thread.clone();
                 if let Some(model) = result["model"].as_str().or(thread["model"].as_str()) {
                     self.info.model = Some(model.into());
+                }
+                if self.options.effort.is_none() {
+                    self.info.effort = result["reasoningEffort"].as_str().map(str::to_owned);
                 }
                 let reviewer = &result["approvalsReviewer"];
                 if let Some(reviewer) = reviewer.as_str().filter(|_| !auto_reviewer(reviewer)) {
@@ -1081,6 +1085,14 @@ impl Driver for Codex {
                     info: self.info.clone(),
                 });
             }
+            HostCommand::SetEffort { effort } => {
+                // Applies from the next turn, as the model does.
+                self.options.effort = Some(effort.clone());
+                self.info.effort = Some(effort);
+                out.event(ChatEvent::SessionInfo {
+                    info: self.info.clone(),
+                });
+            }
             HostCommand::SetMode { mode } => {
                 let mode = permissions_of(&mode).ok_or_else(|| format!("unknown mode {mode}"))?;
                 // Sent with the next turn, as `turn/steer` takes none.
@@ -1162,7 +1174,7 @@ mod tests {
     }
 
     #[test]
-    fn prompts_wait_for_a_turn_id_and_picked_model_applies() {
+    fn prompts_wait_for_a_turn_id_and_picked_model_and_effort_apply() {
         let mut codex = Codex::new(Options::default());
         codex.thread = Some("thread".into());
         let mut out = Out::default();
@@ -1174,6 +1186,16 @@ mod tests {
                 &mut out,
             )
             .unwrap();
+        codex
+            .command(
+                HostCommand::SetEffort {
+                    effort: "low".into(),
+                },
+                &mut out,
+            )
+            .unwrap();
+        assert!(matches!(out.events.last(),
+            Some(ChatEvent::SessionInfo { info }) if info.effort.as_deref() == Some("low")));
         for text in ["first", "second"] {
             codex
                 .command(
@@ -1187,6 +1209,7 @@ mod tests {
         }
         assert_eq!(out.writes.len(), 1);
         assert_eq!(out.writes[0]["params"]["model"], "picked");
+        assert_eq!(out.writes[0]["params"]["effort"], "low");
         codex.receive(
             json!({ "id": 1, "result": { "turn": { "id": "turn" } } }),
             &mut out,
