@@ -35,7 +35,7 @@ import { TextArea } from '@astryxdesign/core/TextArea';
 import { Thumbnail } from '@astryxdesign/core/Thumbnail';
 import { Token } from '@astryxdesign/core/Token';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
-import { CheckCircle2, Circle, CircleDot, Ellipsis, ImageIcon, Sigma, SquareTerminal } from 'lucide-react';
+import { Check, CheckCircle2, Circle, CircleDot, Ellipsis, ImageIcon, Sigma, SquareTerminal } from 'lucide-react';
 import type { AgentCli, AgentModels, ChatImage, PaneChat } from '../generated/protocol';
 import { chatConnection, type ChatConnectionState } from '../lib/chat/connection';
 import { loadedRenderTex, loadRenderTex, type RenderTex } from '../lib/katexLoad';
@@ -147,6 +147,8 @@ export function ChatSurface({
     useStore.getState().toggleChat(paneId, false);
   };
 
+  const { effort, efforts } = useEfforts(view);
+  const pickEffort = (value: string) => connection.send({ type: 'set_effort', effort: value });
   const agent = view?.agent ?? chat.agent;
   const meta = AGENTS.get(agent);
   return (
@@ -203,6 +205,17 @@ export function ChatSurface({
               onPick={(model) => connection.send({ type: 'set_model', model })}
             />
           )}
+          {(efforts.length > 0 || effort) && (
+            <DropdownMenu
+              button={{
+                label: effortLabel(effort),
+                size: 'sm',
+                variant: 'ghost',
+                isDisabled: !canSend || !efforts.length,
+              }}
+              items={effortItems(effort, efforts, pickEffort)}
+            />
+          )}
           {view && view.info.modes.length > 0 && (
             <DropdownMenu
               button={{ label: modeLabel(view), size: 'sm', variant: 'ghost', isDisabled: !canSend }}
@@ -229,7 +242,6 @@ export function ChatSurface({
             isIconOnly
             isPressed={math}
             onPressedChange={(on) => useStore.getState().setChatMath(paneId, on)}
-            className="@max-sm:hidden"
           />
           <IconButton
             label="Show the terminal"
@@ -253,11 +265,10 @@ export function ChatSurface({
               />
             )}
             items={[
-              {
-                label: math ? 'Show LaTeX source' : 'Render LaTeX',
-                icon: Sigma,
-                onClick: () => useStore.getState().setChatMath(paneId, !math),
-              },
+              // The header's menu is clipped first in narrow panes.
+              ...(efforts.length > 0 && canSend
+                ? [{ label: `Effort: ${effort ?? 'default'}`, items: effortItems(effort, efforts, pickEffort) }]
+                : []),
               {
                 label: taskAgent ? 'Continue in the TUI (after its task)' : 'Continue in the TUI',
                 isDisabled: !canSend || !view?.sessionId || taskAgent,
@@ -267,6 +278,11 @@ export function ChatSurface({
                 label: 'End the chat',
                 isDisabled: !canSend,
                 onClick: () => connection.send({ type: 'stop' }),
+              },
+              {
+                label: 'End the chat and close the pane',
+                isDisabled: !connected,
+                onClick: () => connection.send({ type: 'close' }),
               },
             ]}
           />
@@ -344,6 +360,40 @@ function ModelMenu({ view, canSend, onPick }: { view: ChatView; canSend: boolean
       }
     />
   );
+}
+
+/**
+ * The chat's effort and the efforts its model takes: the agent's word, else
+ * its model list's entry for the model (the default's only for no model).
+ */
+function useEfforts(view: ChatView | null): { effort: string | null; efforts: string[] } {
+  const [list, setList] = useState<AgentModels | null>(null);
+  const agent = view?.agent;
+  const known = !!view?.info.efforts;
+  useEffect(() => {
+    if (!agent || known) return;
+    let live = true;
+    void agentModels(agent).then((models) => live && setList(models));
+    return () => {
+      live = false;
+    };
+  }, [agent, known]);
+  if (!view) return { effort: null, efforts: [] };
+  const model = view.info.model;
+  const listed = model
+    ? (list?.models.find((m) => m.id === model) ?? (list?.default?.id === model ? list.default : undefined))
+    : list?.default;
+  return { effort: view.info.effort, efforts: view.info.efforts ?? listed?.efforts ?? [] };
+}
+
+const effortLabel = (effort: string | null) => (effort ? `${effort} effort` : 'Default effort');
+
+function effortItems(effort: string | null, efforts: string[], onPick: (effort: string) => void) {
+  return efforts.map((value) => ({
+    label: value,
+    endContent: value === effort ? <Icon icon={Check} size="sm" /> : undefined,
+    onClick: () => onPick(value),
+  }));
 }
 
 function StateToken({ view, connected }: { view: ChatView | null; connected: boolean }) {
@@ -1036,6 +1086,7 @@ function Composer({
   return (
     <ChatComposer
       density="balanced"
+      elevation="none"
       value={draft}
       onChange={updateDraft}
       onSubmit={submit}

@@ -157,6 +157,8 @@ pub struct Acp {
     /// Grok's switch to the model asked for, which lists that model's
     /// efforts: the effort and prompts wait for it.
     switching_model: Option<u64>,
+    /// Effort changes by request id: the effort asked for.
+    effort_requests: HashMap<u64, String>,
     /// Running tool calls' kinds, while the driver approves edits.
     tool_kinds: HashMap<String, String>,
 }
@@ -204,6 +206,7 @@ impl Acp {
             failed: None,
             mode_requests: HashMap::new(),
             switching_model: None,
+            effort_requests: HashMap::new(),
             tool_kinds: HashMap::new(),
         }
     }
@@ -221,6 +224,30 @@ impl Acp {
         out.event(ChatEvent::SessionInfo {
             info: self.info.clone(),
         });
+    }
+
+    /// Takes the effort and its choices from the session's config options,
+    /// if `options` lists them; returns whether the info changed.
+    fn read_configs(&mut self, options: &Value) -> bool {
+        let Some(options) = options.as_array() else {
+            return false;
+        };
+        let option = options
+            .iter()
+            .find(|option| option["id"] == self.flavor.effort_option());
+        let effort = option.and_then(|o| o["currentValue"].as_str().map(str::to_owned));
+        let efforts = Some(
+            option
+                .and_then(|o| o["options"].as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|choice| choice["value"].as_str().map(str::to_owned))
+                .collect(),
+        );
+        let changed = self.info.effort != effort || self.info.efforts != efforts;
+        self.info.effort = effort;
+        self.info.efforts = efforts;
+        changed
     }
 
     /// Ends the streamed message or thought, if one is open.
@@ -283,6 +310,7 @@ impl Acp {
         if let Some(mode) = result["modes"]["currentModeId"].as_str() {
             self.info.mode = Some(mode.into());
         }
+        self.read_configs(&result["configOptions"]);
         let session = self.session.clone().unwrap_or_default();
         let mut switching = false;
         if let Some(model) = self.options.model.clone() {
@@ -357,6 +385,7 @@ impl Acp {
             }),
             None => {
                 self.info.model = self.options.model.clone();
+                self.read_configs(&result["configOptions"]);
                 self.info_changed(out);
                 let session = json!({
                     "configOptions": result["configOptions"],
@@ -460,14 +489,27 @@ impl Acp {
             _ if self.switching_model == Some(id) => self.switched_model(result, error, out),
             _ => {
                 let requested = self.mode_requests.remove(&id);
+                let effort = self.effort_requests.remove(&id);
                 match error {
+                    Some(error) if effort.is_some() => out.event(ChatEvent::Error {
+                        message: format!("The effort wasn't changed: {error}"),
+                    }),
                     Some(error) => out.event(ChatEvent::Error { message: error }),
                     None => {
+                        let mut changed = self.read_configs(&result["configOptions"]);
+                        if let Some(effort) = effort.filter(|_| !result["configOptions"].is_array())
+                        {
+                            changed |= self.info.effort.as_ref() != Some(&effort);
+                            self.info.effort = Some(effort);
+                        }
                         if let Some(mode) = requested {
                             if self.info.mode.as_deref() != Some(mode.as_str()) {
                                 self.info.mode = Some(mode);
-                                self.info_changed(out);
+                                changed = true;
                             }
+                        }
+                        if changed {
+                            self.info_changed(out);
                         }
                     }
                 }
@@ -636,6 +678,10 @@ impl Acp {
             }
             "current_mode_update" => {
                 self.info.mode = update["currentModeId"].as_str().map(str::to_owned);
+                self.info_changed(out);
+            }
+            // Guarded, so an unchanged update falls through to nothing.
+            "config_option_update" if self.read_configs(&update["configOptions"]) => {
                 self.info_changed(out);
             }
             _ => {}
@@ -824,17 +870,48 @@ impl Driver for Acp {
             }
             HostCommand::SetModel { model } => {
                 let session = self.session.clone().ok_or("no session yet")?;
-                self.request(
-                    "session/set_model",
-                    json!({ "sessionId": session, "modelId": model }),
-                    out,
-                );
+                if self.flavor == Flavor::Grok {
+                    // Its reply lists the new model's options, efforts among them.
+                    self.request(
+                        "session/set_config_option",
+                        json!({ "sessionId": session, "configId": "model", "value": model }),
+                        out,
+                    );
+                } else {
+                    self.request(
+                        "session/set_model",
+                        json!({ "sessionId": session, "modelId": model }),
+                        out,
+                    );
+                }
                 self.info.model = Some(model);
                 self.info_changed(out);
             }
             HostCommand::SetMode { mode } => {
                 let session = self.session.clone().ok_or("no session yet")?;
                 self.set_mode(session, mode, out);
+            }
+            HostCommand::SetEffort { effort } => {
+                let session = self.session.clone().ok_or("no session yet")?;
+                match &self.info.efforts {
+                    Some(efforts) if efforts.is_empty() => {
+                        return Err("this model has no effort setting".into())
+                    }
+                    Some(efforts) if !efforts.contains(&effort) => {
+                        return Err(format!("this model takes effort {}", efforts.join(", ")))
+                    }
+                    _ => {}
+                }
+                let id = self.request(
+                    "session/set_config_option",
+                    json!({
+                        "sessionId": session,
+                        "configId": self.flavor.effort_option(),
+                        "value": effort,
+                    }),
+                    out,
+                );
+                self.effort_requests.insert(id, effort);
             }
             HostCommand::Stop | HostCommand::ContinueInTui => {}
         }
@@ -1191,6 +1268,80 @@ mod tests {
             assert!(events.iter().any(|e| matches!(e,
                 ChatEvent::Error { message } if message.contains(says))));
         }
+    }
+
+    #[test]
+    fn efforts_show_and_change_as_session_config_options() {
+        let efforts = json!([
+            {"id": "reasoning_effort", "currentValue": "high",
+             "options": [{"value": "low"}, {"value": "high"}]},
+        ]);
+        let mut acp = Acp::new(Flavor::Grok, Options::default());
+        let mut out = Out::default();
+        acp.start(&mut out);
+        acp.receive(
+            json!({"jsonrpc": "2.0", "id": 1, "result": {"agentCapabilities": {}}}),
+            &mut out,
+        );
+        acp.receive(
+            json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "s",
+                "models": {"currentModelId": "grok-4.6"}, "configOptions": efforts}}),
+            &mut out,
+        );
+        assert_eq!(acp.info.effort.as_deref(), Some("high"));
+        assert_eq!(acp.info.efforts, Some(vec!["low".into(), "high".into()]));
+
+        let set_effort = |effort: &str| HostCommand::SetEffort {
+            effort: effort.into(),
+        };
+        let mut out = Out::default();
+        assert!(acp.command(set_effort("max"), &mut out).is_err());
+        acp.command(set_effort("low"), &mut out).unwrap();
+        let set = &out.writes[0];
+        assert_eq!(set["method"], "session/set_config_option");
+        assert_eq!(set["params"]["configId"], "reasoning_effort");
+        acp.receive(
+            json!({"jsonrpc": "2.0", "id": set["id"], "result": {"configOptions": [
+                {"id": "reasoning_effort", "currentValue": "low",
+                 "options": [{"value": "low"}, {"value": "high"}]}]}}),
+            &mut out,
+        );
+        assert!(matches!(out.events.last(),
+            Some(ChatEvent::SessionInfo { info }) if info.effort.as_deref() == Some("low")));
+
+        // A model change lists the new model's efforts, keeping what it takes.
+        let mut out = Out::default();
+        acp.command(
+            HostCommand::SetModel {
+                model: "grok-mini".into(),
+            },
+            &mut out,
+        )
+        .unwrap();
+        let switch = &out.writes[0];
+        assert_eq!(switch["method"], "session/set_config_option");
+        assert_eq!(switch["params"]["configId"], "model");
+        acp.receive(
+            json!({"jsonrpc": "2.0", "id": switch["id"], "result": {"configOptions": [
+                {"id": "model", "currentValue": "grok-mini"},
+                {"id": "reasoning_effort", "currentValue": "low",
+                 "options": [{"value": "low"}]}]}}),
+            &mut out,
+        );
+        assert!(
+            matches!(out.events.last(), Some(ChatEvent::SessionInfo { info })
+            if info.model.as_deref() == Some("grok-mini")
+                && info.efforts == Some(vec!["low".to_string()]))
+        );
+
+        // A model without efforts, as the agent reports it.
+        acp.receive(
+            json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s",
+                "update": {"sessionUpdate": "config_option_update", "configOptions": []}}}),
+            &mut out,
+        );
+        assert_eq!(acp.info.effort, None);
+        assert_eq!(acp.info.efforts, Some(vec![]));
     }
 
     fn prompt() -> HostCommand {

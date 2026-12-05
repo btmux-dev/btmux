@@ -96,16 +96,7 @@ export function PaneTitleBar({
       )}
       {/* Only the agent badge shrinks, so the pane number stays visible. */}
       <HStack gap={2} vAlign="center" className="ml-auto min-w-0 *:flex-none">
-        {onShowChat && (
-          <Button
-            size="sm"
-            variant="secondary"
-            label="Show chat"
-            onClick={onShowChat}
-            onMouseDown={(e) => e.preventDefault()}
-            className="pointer-events-auto"
-          />
-        )}
+        {onShowChat && <ShowChatButton onClick={onShowChat} />}
         {(latexCount > 0 || latexOpen) && (
           <ToggleButton
             size="sm"
@@ -132,6 +123,21 @@ export function PaneTitleBar({
   );
 }
 
+/** Opaque: the secondary fill is translucent, and the button sits over output. */
+function ShowChatButton({ onClick }: { onClick: () => void }) {
+  return (
+    <span className="pointer-events-auto inline-flex rounded-[var(--_button-radius,var(--radius-element))] bg-[var(--color-background-body)]">
+      <Button
+        size="sm"
+        variant="secondary"
+        label="Show chat"
+        onClick={onClick}
+        onMouseDown={(e) => e.preventDefault()}
+      />
+    </span>
+  );
+}
+
 /** The pane's badges without a title bar; only its controls take the pointer. */
 export function PaneCorner({
   index,
@@ -152,16 +158,7 @@ export function PaneCorner({
 }) {
   return (
     <HStack gap={2} vAlign="center" className="pointer-events-none absolute top-2 right-2 z-3">
-      {onShowChat && (
-        <Button
-          size="sm"
-          variant="secondary"
-          label="Show chat"
-          onClick={onShowChat}
-          onMouseDown={(e) => e.preventDefault()}
-          className="pointer-events-auto"
-        />
-      )}
+      {onShowChat && <ShowChatButton onClick={onShowChat} />}
       {latexCount > 0 && (
         <ToggleButton
           size="sm"

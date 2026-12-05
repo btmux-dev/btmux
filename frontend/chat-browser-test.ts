@@ -108,6 +108,16 @@ try {
   assert(args.includes('--input-format') && args.includes('--session-id'), args.join(' '));
   assert.equal(args[args.indexOf('--permission-mode') + 1], 'auto', 'auto mode by default');
 
+  // Its effort is in the header, with the efforts its model takes.
+  await surface(page, claude).getByRole('button', { name: 'max effort', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'low', exact: true }).click();
+  await surface(page, claude).getByRole('button', { name: 'low effort', exact: true }).waitFor();
+  assert(
+    chatLog('claude').some(
+      (e) => (e.control as { subtype?: string; settings?: { effortLevel?: string } } | undefined)?.settings?.effortLevel === 'low',
+    ),
+  );
+
   // REST and MCP read it without deltas.
   const read = (await (await page.request.get(`${url}/api/panes/${claude}/chat`)).json()) as {
     live: boolean;
@@ -187,21 +197,32 @@ try {
     return { right: span.getBoundingClientRect().right, edge: root.getBoundingClientRect().right, scrolls: span.scrollWidth > span.clientWidth };
   });
   assert(wide.right <= wide.edge && wide.scrolls, JSON.stringify(wide));
-  // In narrow panes the actions stay inside, and the menu holds the toggle.
+  // In narrow panes the toggle and actions stay inside.
   const viewport = page.viewportSize()!;
   for (const width of [320, 280]) {
     await page.setViewportSize({ width, height: viewport.height });
-    await until(`the header at ${width}px`, async () => !(await mathToggle.isVisible()));
-    const actions = surface(page, claude).getByRole('button', { name: 'Chat actions' });
-    const fits = await actions.evaluate((button) => {
-      const pane = button.closest('[data-chat-pane]')!.getBoundingClientRect();
-      const rect = button.getBoundingClientRect();
-      return rect.left >= pane.left && rect.right <= pane.right;
-    });
-    assert(fits, `Chat actions inside the pane at ${width}px`);
+    for (const name of ['Render LaTeX', 'Chat actions']) {
+      const button = surface(page, claude).getByRole('button', { name, exact: true });
+      await until(`${name} inside the pane at ${width}px`, () =>
+        button.evaluate((button) => {
+          const pane = button.closest('[data-chat-pane]')!.getBoundingClientRect();
+          const rect = button.getBoundingClientRect();
+          return rect.width > 0 && rect.left >= pane.left && rect.right <= pane.right;
+        }),
+      );
+    }
   }
-  await surface(page, claude).getByRole('button', { name: 'Chat actions' }).click();
-  await page.getByRole('menuitem', { name: 'Show LaTeX source' }).click();
+  // There the actions menu has the effort, which the header clips.
+  await surface(page, claude).getByRole('button', { name: 'Chat actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Effort: low', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'max', exact: true }).click();
+  await until('max effort from the actions menu', () =>
+    chatLog('claude').some((e) => (e.control as { settings?: { effortLevel?: string } } | undefined)?.settings?.effortLevel === 'max'),
+  );
+  await surface(page, claude).getByRole('button', { name: 'Chat actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Effort: max', exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await mathToggle.click();
   await until('math source shown', async () => (await katex()) === 0);
   await page.setViewportSize(viewport);
   // A failed KaTeX load turns math back off, and turning it on retries.
@@ -344,12 +365,28 @@ try {
   assert.equal(switched.approvalsReviewer, 'user');
   assert.deepEqual(switched.sandboxPolicy, { type: 'workspaceWrite', writableRoots: ['/fake-root'], networkAccess: true });
 
+  // A model without efforts, named as it resolves, offers none.
+  const haiku = await createChat(page, { pane_id: first, agent: 'claude', model: 'fake-haiku-1', prompt: 'hello haiku' });
+  await shows(page, haiku, 'You said: hello haiku');
+  await until('the model read as taking no effort', async () => {
+    const read = (await (await page.request.get(`${url}/api/panes/${haiku}/chat`)).json()) as {
+      events: { type: string; info?: { efforts: string[] | null } }[];
+    };
+    return read.events.some((e) => e.type === 'session_info' && e.info?.efforts?.length === 0);
+  });
+  assert.equal(await surface(page, haiku).getByRole('button', { name: /effort$/ }).count(), 0);
+  await surface(page, haiku).getByRole('button', { name: 'Chat actions', exact: true }).click();
+  assert.equal(await page.getByRole('menuitem', { name: /^Effort/ }).count(), 0);
+  await page.getByRole('menuitem', { name: 'End the chat and close the pane', exact: true }).click();
+  await page.locator(`[data-pane-id="${haiku}"]`).first().waitFor({ state: 'detached', timeout: 20_000 });
+
   // Antigravity CLI over ACP, ending the chat.
   const agy = await createChat(page, { pane_id: first, agent: 'agy', prompt: 'hello agy' });
   await shows(page, agy, 'You said: hello agy');
   await surface(page, agy).getByRole('button', { name: 'Chat actions', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'End the chat', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'End the chat and close the pane', exact: true }).click();
   await surface(page, agy).waitFor({ state: 'detached', timeout: 20_000 });
+  await page.locator(`[data-pane-id="${agy}"]`).first().waitFor({ state: 'detached', timeout: 20_000 });
 
   // Grok Build over ACP: `grok agent stdio`, with auto mode asked for when the session opens.
   const grok = await createChat(page, { pane_id: first, agent: 'grok', prompt: 'hello grok' });
@@ -385,6 +422,17 @@ try {
     ['Codex', 'Claude Code', 'Antigravity CLI', 'Grok Build'],
   );
   await picker.getByRole('button', { name: 'Codex', exact: true }).and(picker.locator(':focus')).waitFor();
+  // The selection shows focus, without a ring as well.
+  const rings = await page.evaluate(() => {
+    const out: string[] = [];
+    for (let el = document.activeElement; el && el.tagName !== 'DIALOG'; el = el.parentElement)
+      for (const pseudo of [null, '::before', '::after']) {
+        const style = getComputedStyle(el, pseudo);
+        if (style.outlineStyle !== 'none' && style.outlineWidth !== '0px') out.push(`${el.tagName}${pseudo ?? ''}`);
+      }
+    return out;
+  });
+  assert.deepEqual(rings, []);
   let before = started('codex');
   await page.keyboard.press('Enter');
   await picker.waitFor({ state: 'hidden' });

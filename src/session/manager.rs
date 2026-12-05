@@ -1759,6 +1759,22 @@ impl SessionManager {
         true
     }
 
+    /// Why `kill_pane_by_id` would refuse the pane, if it would.
+    pub fn pane_closable(&self, pane_id: Uuid) -> Result<(), String> {
+        let Some(session) = self.sessions.iter().find(|s| {
+            s.windows
+                .iter()
+                .any(|w| w.panes.iter().any(|p| p.id == pane_id))
+        }) else {
+            return Err(format!("pane {pane_id} not found"));
+        };
+        let alone = session.windows.len() == 1 && session.windows[0].panes.len() == 1;
+        if alone && self.sessions.len() == 1 {
+            return Err("cannot kill the last pane".into());
+        }
+        Ok(())
+    }
+
     /// tmux's kill-pane, for any pane: the last pane closes its window and the
     /// last window kills its session. Refuses the server's last pane.
     pub fn kill_pane_by_id(&mut self, pane_id: Uuid) -> Result<(), String> {

@@ -41,6 +41,13 @@ pub struct Claude {
     next_request: u64,
     /// `set_permission_mode` requests by id: the mode asked for, shown once accepted.
     mode_requests: HashMap<String, String>,
+    /// `get_settings` requests by id, with the effort asked for, if any.
+    settings_requests: HashMap<String, Option<String>>,
+    /// `initialize`'s models: the name picked, the model it resolves to, and
+    /// its efforts.
+    models: Vec<(String, Option<String>, Vec<String>)>,
+    /// The model `get_settings` last reported.
+    applied_model: Option<String>,
 }
 
 impl Claude {
@@ -55,6 +62,8 @@ impl Claude {
             mode: Some(mode_for(options.permissions).into()),
             modes: modes(options.permissions),
             commands: Vec::new(),
+            effort: options.effort.clone(),
+            efforts: None,
         };
         Self {
             options,
@@ -70,7 +79,32 @@ impl Claude {
             blocks: HashMap::new(),
             next_request: 0,
             mode_requests: HashMap::new(),
+            settings_requests: HashMap::new(),
+            models: Vec::new(),
+            applied_model: None,
         }
+    }
+
+    /// Sets the efforts of the session's model, by name or resolved model;
+    /// returns whether they changed.
+    fn fit_efforts(&mut self) -> bool {
+        let named = |model: &Option<String>| {
+            let model = model.as_deref()?;
+            self.models
+                .iter()
+                .find(|(name, resolved, _)| name == model || resolved.as_deref() == Some(model))
+                .map(|(_, _, efforts)| efforts.clone())
+        };
+        let efforts = named(&self.info.model).or_else(|| named(&self.applied_model));
+        let changed = self.info.efforts != efforts;
+        self.info.efforts = efforts;
+        changed
+    }
+
+    /// Asks for the effort in use, which Claude may clamp to the model's.
+    fn read_settings(&mut self, asked: Option<String>, out: &mut Out) {
+        let id = self.control(json!({ "subtype": "get_settings" }), out);
+        self.settings_requests.insert(id, asked);
     }
 
     fn control(&mut self, request: Value, out: &mut Out) -> String {
@@ -82,6 +116,41 @@ impl Claude {
             "request": request,
         }));
         id
+    }
+
+    /// Shows the effort `get_settings` reports, saying so when it isn't
+    /// the one asked for (a model without it, or a level only `--effort` takes).
+    fn on_settings(&mut self, response: &Value, asked: Option<String>, out: &mut Out) {
+        if response["subtype"] == "error" {
+            if asked.is_some() {
+                let error = response["error"].as_str().unwrap_or("request failed");
+                out.event(ChatEvent::Error {
+                    message: format!("The effort wasn't changed: {error}"),
+                });
+            }
+            return;
+        }
+        let applied = &response["response"]["applied"];
+        if !applied.is_object() {
+            return;
+        }
+        self.applied_model = applied["model"].as_str().map(str::to_owned);
+        let fitted = self.fit_efforts();
+        let effort = applied["effort"].as_str().map(str::to_owned);
+        if let Some(asked) = asked.filter(|asked| effort.as_deref() != Some(asked.as_str())) {
+            out.event(ChatEvent::Error {
+                message: match &effort {
+                    Some(effort) => format!("Effort {asked} wasn't applied; it stays {effort}."),
+                    None => format!("Effort {asked} wasn't applied."),
+                },
+            });
+        }
+        if self.info.effort != effort || fitted {
+            self.info.effort = effort;
+            out.event(ChatEvent::SessionInfo {
+                info: self.info.clone(),
+            });
+        }
     }
 
     /// Shows the mode Claude confirmed, which may not be the one asked for
@@ -663,10 +732,11 @@ impl Driver for Claude {
             }
             Some("control_response") => {
                 let response = &message["response"];
-                let requested = response["request_id"]
-                    .as_str()
-                    .and_then(|id| self.mode_requests.remove(id));
-                if response["subtype"] == "error" {
+                let id = response["request_id"].as_str().unwrap_or_default();
+                let requested = self.mode_requests.remove(id);
+                if let Some(asked) = self.settings_requests.remove(id) {
+                    self.on_settings(response, asked, out);
+                } else if response["subtype"] == "error" {
                     let error = response["error"].as_str().unwrap_or("request failed");
                     out.event(ChatEvent::Error {
                         message: error.into(),
@@ -693,9 +763,33 @@ impl Driver for Claude {
                     if let Some(mode) = reply["current_permission_mode"].as_str() {
                         self.info.mode = Some(mode.into());
                     }
+                    self.models = reply["models"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|model| {
+                            let efforts = if model["supportsEffort"] == true {
+                                model["supportedEffortLevels"]
+                                    .as_array()
+                                    .into_iter()
+                                    .flatten()
+                                    .filter_map(|e| e.as_str().map(str::to_owned))
+                                    .collect()
+                            } else {
+                                Vec::new()
+                            };
+                            Some((
+                                model["value"].as_str()?.to_owned(),
+                                model["resolvedModel"].as_str().map(str::to_owned),
+                                efforts,
+                            ))
+                        })
+                        .collect();
+                    self.fit_efforts();
                     out.event(ChatEvent::SessionInfo {
                         info: self.info.clone(),
                     });
+                    self.read_settings(None, out);
                 }
             }
             Some("system") if message["subtype"] == "status" => {
@@ -728,8 +822,9 @@ impl Driver for Claude {
                         })
                         .collect();
                 }
-                if info != self.info {
-                    self.info = info;
+                let old = std::mem::replace(&mut self.info, info);
+                self.fit_efforts();
+                if old != self.info {
                     out.event(ChatEvent::SessionInfo {
                         info: self.info.clone(),
                     });
@@ -768,9 +863,24 @@ impl Driver for Claude {
             HostCommand::SetModel { model } => {
                 self.control(json!({ "subtype": "set_model", "model": model }), out);
                 self.info.model = Some(model);
+                self.fit_efforts();
                 out.event(ChatEvent::SessionInfo {
                     info: self.info.clone(),
                 });
+                // The new model may take another effort.
+                self.read_settings(None, out);
+            }
+            HostCommand::SetEffort { effort } => {
+                if let Some(efforts) = &self.info.efforts {
+                    if !efforts.contains(&effort) {
+                        return Err(format!("this model doesn't take effort {effort}"));
+                    }
+                }
+                self.control(
+                    json!({ "subtype": "apply_flag_settings", "settings": { "effortLevel": effort } }),
+                    out,
+                );
+                self.read_settings(Some(effort), out);
             }
             HostCommand::SetMode { mode } => {
                 if !self.info.modes.iter().any(|m| m.id == mode) {
@@ -1090,6 +1200,101 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    /// Claude's reply to the control request `request` wrote.
+    fn reply(request: &Value, response: Value) -> Value {
+        json!({ "type": "control_response", "response": {
+            "subtype": "success", "request_id": request["request_id"], "response": response } })
+    }
+
+    #[test]
+    fn efforts_apply_as_flag_settings_and_show_what_claude_uses() {
+        let mut claude = driver();
+        let mut out = Out::default();
+        claude.start(&mut out);
+        let levels = ["low", "medium", "high", "xhigh", "max"];
+        claude.receive(
+            reply(
+                &out.writes[0],
+                json!({ "commands": [], "models": [
+                    { "value": "default", "resolvedModel": "opus-1",
+                      "supportsEffort": true, "supportedEffortLevels": levels },
+                    { "value": "haiku", "resolvedModel": "haiku-1" },
+                ] }),
+            ),
+            &mut out,
+        );
+        let get = out.writes.last().unwrap().clone();
+        assert_eq!(get["request"]["subtype"], "get_settings");
+        claude.receive(
+            reply(
+                &get,
+                json!({ "applied": { "model": "opus-1", "effort": "high" } }),
+            ),
+            &mut out,
+        );
+        assert_eq!(claude.info.effort.as_deref(), Some("high"));
+        assert_eq!(
+            claude.info.efforts,
+            Some(levels.map(String::from).to_vec()),
+            "by resolved model"
+        );
+
+        let set = |effort: &str| HostCommand::SetEffort {
+            effort: effort.into(),
+        };
+        // Accepted, max too; then one Claude doesn't apply.
+        for (asked, applied, error) in [
+            ("low", "low", false),
+            ("max", "max", false),
+            ("xhigh", "high", true),
+        ] {
+            let mut out = Out::default();
+            claude.command(set(asked), &mut out).unwrap();
+            assert_eq!(out.writes[0]["request"]["subtype"], "apply_flag_settings");
+            assert_eq!(out.writes[0]["request"]["settings"]["effortLevel"], asked);
+            claude.receive(reply(&out.writes[0], json!({})), &mut out);
+            claude.receive(
+                reply(
+                    &out.writes[1],
+                    json!({ "applied": { "model": "opus-1", "effort": applied } }),
+                ),
+                &mut out,
+            );
+            assert_eq!(claude.info.effort.as_deref(), Some(applied));
+            assert_eq!(
+                out.events
+                    .iter()
+                    .any(|e| matches!(e, ChatEvent::Error { .. })),
+                error,
+                "{asked}: {:?}",
+                out.events
+            );
+        }
+
+        // A failed readback says the effort didn't change.
+        let mut out = Out::default();
+        claude.command(set("medium"), &mut out).unwrap();
+        claude.receive(
+            json!({ "type": "control_response", "response": {
+                "subtype": "error", "request_id": out.writes[1]["request_id"], "error": "busy" } }),
+            &mut out,
+        );
+        assert!(out.events.iter().any(|e| matches!(e,
+            ChatEvent::Error { message } if message.contains("effort wasn't changed"))));
+
+        // A level the model doesn't list is refused; a model without efforts lists none.
+        assert!(claude.command(set("minimal"), &mut Out::default()).is_err());
+        claude
+            .command(
+                HostCommand::SetModel {
+                    model: "haiku".into(),
+                },
+                &mut Out::default(),
+            )
+            .unwrap();
+        assert_eq!(claude.info.efforts, Some(vec![]));
     }
 
     #[test]

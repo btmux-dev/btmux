@@ -9195,6 +9195,23 @@
               "$ref": "#/components/schemas/ModeInfo"
             }
           },
+          "effort": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The reasoning effort, when the agent says."
+          },
+          "efforts": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The efforts the model takes, when the agent says (empty: none)."
+          },
           "commands": {
             "type": "array",
             "items": {

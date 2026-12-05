@@ -43,6 +43,8 @@ pub struct Codex {
     steering: HashMap<u64, Vec<Value>>,
     images: Option<crate::ws::nvim::PrivateDir>,
     usage: Option<TurnUsage>,
+    /// `model/list`, by model.
+    models: Option<HashMap<String, ModelEfforts>>,
     failure: Option<String>,
     /// The thread's workspace-write sandbox, with the user's writable roots
     /// and network access, for switching back to it.
@@ -109,6 +111,9 @@ fn mode_of(approval: &Value, reviewer: &Value, sandbox: &Value) -> Option<Permis
     }
 }
 
+/// A model's efforts and its default effort.
+type ModelEfforts = (Vec<String>, Option<String>);
+
 impl Codex {
     pub fn new(options: Options) -> Self {
         let info = SessionInfo {
@@ -116,6 +121,7 @@ impl Codex {
             model: options.model.clone(),
             mode: Some(mode_id(options.permissions).into()),
             modes: modes(),
+            effort: options.effort.clone(),
             ..SessionInfo::default()
         };
         Self {
@@ -132,6 +138,7 @@ impl Codex {
             failed: None,
             images: None,
             usage: None,
+            models: None,
             failure: None,
             workspace: None,
             reviewer: "user".into(),
@@ -185,6 +192,26 @@ impl Codex {
             out.event(ChatEvent::SessionInfo {
                 info: self.info.clone(),
             });
+        }
+    }
+
+    /// Fits the effort to the model, once `model/list` named its efforts: an
+    /// override it doesn't take gives way to its default.
+    fn fit_effort(&mut self) {
+        let Some(models) = &self.models else {
+            return;
+        };
+        let Some((efforts, default)) = self.info.model.as_ref().and_then(|m| models.get(m)) else {
+            self.info.efforts = None;
+            return;
+        };
+        self.info.efforts = Some(efforts.clone());
+        let takes = |effort: &Option<String>| effort.as_ref().is_some_and(|e| efforts.contains(e));
+        if self.options.effort.is_some() && !takes(&self.options.effort) {
+            self.options.effort = default.clone();
+        }
+        if !takes(&self.info.effort) {
+            self.info.effort = self.options.effort.clone().or_else(|| default.clone());
         }
     }
 
@@ -332,6 +359,8 @@ impl Codex {
                     self.config_read = true;
                     self.send_waiting(out);
                 }
+                // Older Codex: efforts aren't checked.
+                "model/list" => {}
                 _ => out.event(ChatEvent::Error { message: text }),
             }
             return;
@@ -345,16 +374,46 @@ impl Codex {
                 if let Some(model) = result["model"].as_str().or(thread["model"].as_str()) {
                     self.info.model = Some(model.into());
                 }
+                if self.options.effort.is_none() {
+                    self.info.effort = result["reasoningEffort"].as_str().map(str::to_owned);
+                }
                 let reviewer = &result["approvalsReviewer"];
                 if let Some(reviewer) = reviewer.as_str().filter(|_| !auto_reviewer(reviewer)) {
                     self.reviewer = reviewer.into();
                 }
                 let mode = self.settings(&result["approvalPolicy"], reviewer, &result["sandbox"]);
                 self.info.mode = mode.map(str::to_owned);
+                self.fit_effort();
                 out.event(ChatEvent::SessionInfo {
                     info: self.info.clone(),
                 });
                 self.send_waiting(out);
+            }
+            "model/list" => {
+                let models = result["data"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|entry| {
+                        let id = entry["model"].as_str().or(entry["id"].as_str())?;
+                        let efforts = entry["supportedReasoningEfforts"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|e| e["reasoningEffort"].as_str().map(str::to_owned))
+                            .collect();
+                        let default = entry["defaultReasoningEffort"].as_str().map(str::to_owned);
+                        Some((id.to_owned(), (efforts, default)))
+                    })
+                    .collect();
+                self.models = Some(models);
+                let before = self.info.clone();
+                self.fit_effort();
+                if self.info != before {
+                    out.event(ChatEvent::SessionInfo {
+                        info: self.info.clone(),
+                    });
+                }
             }
             "config/read" if self.workspace.is_none() => {
                 let config = &result["config"]["sandbox_workspace_write"];
@@ -1030,6 +1089,8 @@ impl Driver for Codex {
         }
         // The user's workspace-write settings, for a thread that isn't in it.
         self.request("config/read", json!({ "cwd": self.options.cwd }), out);
+        // Each model's efforts, to fit the effort to a model picked later.
+        self.request("model/list", json!({}), out);
     }
 
     fn receive(&mut self, message: Value, out: &mut Out) {
@@ -1077,6 +1138,20 @@ impl Driver for Codex {
                 // Applies from the next turn.
                 self.options.model = Some(model.clone());
                 self.info.model = Some(model);
+                self.fit_effort();
+                out.event(ChatEvent::SessionInfo {
+                    info: self.info.clone(),
+                });
+            }
+            HostCommand::SetEffort { effort } => {
+                if let Some(efforts) = &self.info.efforts {
+                    if !efforts.contains(&effort) {
+                        return Err(format!("this model doesn't take effort {effort}"));
+                    }
+                }
+                // Applies from the next turn, as the model does.
+                self.options.effort = Some(effort.clone());
+                self.info.effort = Some(effort);
                 out.event(ChatEvent::SessionInfo {
                     info: self.info.clone(),
                 });
@@ -1162,7 +1237,7 @@ mod tests {
     }
 
     #[test]
-    fn prompts_wait_for_a_turn_id_and_picked_model_applies() {
+    fn prompts_wait_for_a_turn_id_and_picked_model_and_effort_apply() {
         let mut codex = Codex::new(Options::default());
         codex.thread = Some("thread".into());
         let mut out = Out::default();
@@ -1174,6 +1249,16 @@ mod tests {
                 &mut out,
             )
             .unwrap();
+        codex
+            .command(
+                HostCommand::SetEffort {
+                    effort: "low".into(),
+                },
+                &mut out,
+            )
+            .unwrap();
+        assert!(matches!(out.events.last(),
+            Some(ChatEvent::SessionInfo { info }) if info.effort.as_deref() == Some("low")));
         for text in ["first", "second"] {
             codex
                 .command(
@@ -1187,6 +1272,7 @@ mod tests {
         }
         assert_eq!(out.writes.len(), 1);
         assert_eq!(out.writes[0]["params"]["model"], "picked");
+        assert_eq!(out.writes[0]["params"]["effort"], "low");
         codex.receive(
             json!({ "id": 1, "result": { "turn": { "id": "turn" } } }),
             &mut out,
@@ -1194,6 +1280,74 @@ mod tests {
         assert_eq!(out.writes[1]["method"], "turn/steer");
         assert_eq!(out.writes[1]["params"]["expectedTurnId"], "turn");
         assert_eq!(out.writes[1]["params"]["input"][0]["text"], "second");
+    }
+
+    #[test]
+    fn a_model_change_keeps_an_effort_it_takes_else_uses_its_default() {
+        let mut codex = Codex::new(Options::default());
+        let mut out = Out::default();
+        codex.start(&mut out);
+        let list = out
+            .writes
+            .iter()
+            .find(|w| w["method"] == "model/list")
+            .unwrap()["id"]
+            .clone();
+        codex.receive(
+            json!({ "id": list, "result": { "data": [
+                { "model": "big", "defaultReasoningEffort": "medium",
+                  "supportedReasoningEfforts": [{ "reasoningEffort": "medium" }, { "reasoningEffort": "high" }] },
+                { "model": "mini", "defaultReasoningEffort": "low",
+                  "supportedReasoningEfforts": [{ "reasoningEffort": "low" }, { "reasoningEffort": "medium" }] },
+            ] } }),
+            &mut out,
+        );
+        codex.thread = Some("thread".into());
+        codex.info.model = Some("big".into());
+        let command = |codex: &mut Codex, sent| {
+            let mut out = Out::default();
+            codex.command(sent, &mut out).map(|_| out)
+        };
+        let model = |name: &str| HostCommand::SetModel { model: name.into() };
+        let effort = |name: &str| HostCommand::SetEffort {
+            effort: name.into(),
+        };
+        command(&mut codex, model("big")).unwrap();
+        assert!(
+            command(&mut codex, effort("low")).is_err(),
+            "big takes no low"
+        );
+        command(&mut codex, effort("medium")).unwrap();
+        // Kept by a model that takes it.
+        let out = command(&mut codex, model("mini")).unwrap();
+        assert!(
+            matches!(out.events.last(), Some(ChatEvent::SessionInfo { info })
+            if info.effort.as_deref() == Some("medium")
+                && info.efforts == Some(vec!["low".into(), "medium".into()]))
+        );
+        // Replaced by the model's default where it isn't.
+        command(&mut codex, model("big")).unwrap();
+        command(&mut codex, effort("high")).unwrap();
+        let out = command(&mut codex, model("mini")).unwrap();
+        assert!(
+            matches!(out.events.last(), Some(ChatEvent::SessionInfo { info })
+            if info.effort.as_deref() == Some("low"))
+        );
+        let out = command(
+            &mut codex,
+            HostCommand::Prompt {
+                text: "go".into(),
+                images: vec![],
+            },
+        )
+        .unwrap();
+        let turn = out
+            .writes
+            .iter()
+            .find(|w| w["method"] == "turn/start")
+            .unwrap();
+        assert_eq!(turn["params"]["model"], "mini");
+        assert_eq!(turn["params"]["effort"], "low");
     }
 
     #[test]

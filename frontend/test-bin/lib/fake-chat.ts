@@ -151,6 +151,7 @@ async function claude() {
   };
   const session = flag('--session-id') ?? flag('--resume') ?? crypto.randomUUID();
   let model = flag('--model') ?? 'fake-opus';
+  let effort = flag('--effort') ?? 'max';
   const mode = flag('--permission-mode') ?? 'default';
   let initialized = false;
   const queue: string[] = [];
@@ -271,7 +272,23 @@ async function claude() {
       log({ control: request });
       if (request.subtype === 'interrupt') interrupt();
       if (request.subtype === 'set_model') model = request.model;
-      const response = request.subtype === 'initialize' ? { commands: [{ name: 'review', description: 'Review the changes' }, { name: 'compact', description: 'Compact the conversation' }] } : {};
+      // As Claude Code, which applies a level only on a model that takes it.
+      const level = request.settings?.effortLevel;
+      if (request.subtype === 'apply_flag_settings' && !model.startsWith('fake-haiku') && ['low', 'max'].includes(level)) effort = level;
+      const response =
+        request.subtype === 'initialize'
+          ? {
+              commands: [{ name: 'review', description: 'Review the changes' }, { name: 'compact', description: 'Compact the conversation' }],
+              // As test-bin/claude lists them.
+              models: [
+                { value: 'default', resolvedModel: 'fake-opus-1', supportsEffort: true, supportedEffortLevels: ['low', 'max'] },
+                { value: 'fake-opus', resolvedModel: 'fake-opus-1', supportsEffort: true, supportedEffortLevels: ['low', 'max'] },
+                { value: 'fake-haiku', resolvedModel: 'fake-haiku-1' },
+              ],
+            }
+          : request.subtype === 'get_settings'
+            ? { applied: { model, effort: model.startsWith('fake-haiku') ? null : effort } }
+            : {};
       send({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id, response } });
       if (request.subtype === 'initialize') init();
     } else if (message.type === 'control_response') {
@@ -292,6 +309,7 @@ async function claude() {
 // ---- Codex: app-server JSON-RPC ----
 async function codex() {
   let thread = `fake-thread-${process.pid}`;
+  let chatting = false;
   // The thread's settings, with the sandbox Codex merges from the user's config.
   let settings: { approvalPolicy: unknown; approvalsReviewer: unknown; sandboxPolicy: unknown } | undefined;
   const opened = (params: { approvalPolicy?: string; approvalsReviewer?: string; sandbox?: string }) => {
@@ -409,9 +427,12 @@ async function codex() {
       case 'initialized':
         break;
       case 'model/list':
-        reply({ data: [{ id: 'fake-gpt', model: 'fake-gpt', displayName: 'Fake GPT', isDefault: true, supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }] }, { id: 'fake-gpt-mini', model: 'fake-gpt-mini', displayName: 'Fake GPT Mini', supportedReasoningEfforts: [{ reasoningEffort: 'low' }] }] });
-        process.exit(0);
+        reply({ data: [{ id: 'fake-gpt', model: 'fake-gpt', displayName: 'Fake GPT', isDefault: true, defaultReasoningEffort: 'high', supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }] }, { id: 'fake-gpt-mini', model: 'fake-gpt-mini', displayName: 'Fake GPT Mini', defaultReasoningEffort: 'low', supportedReasoningEfforts: [{ reasoningEffort: 'low' }] }] });
+        // A model listing alone, not a chat's.
+        if (!chatting) process.exit(0);
+        break;
       case 'thread/start':
+        chatting = true;
         log({ thread: params });
         reply({ thread: { id: thread }, model: params.model ?? 'fake-gpt', ...opened(params) });
         break;
@@ -419,6 +440,7 @@ async function codex() {
         reply({ config: { sandbox_workspace_write: { writable_roots: ['/fake-root'], network_access: true } } });
         break;
       case 'thread/resume':
+        chatting = true;
         log({ resume: params });
         thread = params.threadId;
         reply({ thread: { id: thread }, model: 'fake-gpt', ...opened(params) });

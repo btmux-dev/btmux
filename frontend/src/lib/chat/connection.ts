@@ -7,7 +7,7 @@ import { apply, applySnapshot, fromSnapshot, settle, type ChatView } from './mod
 const RECONNECT_MS = 1000;
 
 /** Browser to server: the host's commands, and starting a host. */
-export type ChatClientMessage = HostCommand | { type: 'resume' } | { type: 'ping' };
+export type ChatClientMessage = HostCommand | { type: 'resume' } | { type: 'close' } | { type: 'ping' };
 
 export interface ChatConnectionState {
   view: ChatView | null;
