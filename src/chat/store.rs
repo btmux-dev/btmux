@@ -206,6 +206,8 @@ pub enum ChatServerMessage {
     /// What this tab sent failed.
     Error {
         message: String,
+        /// The request's, when it named one.
+        request_id: Option<String>,
     },
     Pong,
 }

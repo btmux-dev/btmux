@@ -14,6 +14,9 @@ actions, saved state, and API types can change in any release.
   Code's `/clear` and `/compact`, or compaction when the context fills up)
   with a divider, and fade the messages above it, which the agent no longer
   sees. The pane prints it too.
+- Ctrl+C in a chat's message box works as in agent terminal interfaces: it
+  stops a turn, else clears the box, else, pressed twice, ends the chat and
+  closes its pane. Ctrl+D in an empty box closes it too.
 
 ## [0.0.238] - 2026-12-05
 
