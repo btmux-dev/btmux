@@ -136,9 +136,9 @@ until it is merged, finished, or canceled: choose in the **Merging** row of
 its details, or run `btmux task set-merge ID auto|manual`. Switched to
 automatic, a task whose checks passed merges at the next poll. Switched to
 manual after btmux asked the forge to merge, btmux turns off the auto-merge
-it enabled or takes the pull request out of the merge queue; if the forge
-can't be reached, the task keeps merging automatically and you get the
-error. A draft changes this by editing it.
+it enabled or takes the pull request out of the merge queue, and other merge
+actions wait until it has. If the forge can't be reached, or the pull request
+already merged, the task keeps merging automatically and you get the error. A draft changes this by editing it.
 
 ## How a task runs
 

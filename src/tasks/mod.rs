@@ -734,7 +734,8 @@ pub struct Task {
     /// didn't record this.
     #[serde(default)]
     pub marked_ready: Option<bool>,
-    /// btmux is asking the forge to merge, so cancelling waits.
+    /// btmux is asking the forge to merge, or taking a merge back, so other
+    /// merge actions and cancelling wait.
     #[serde(skip)]
     #[cfg_attr(test, ts(skip))]
     pub merge_in_flight: bool,
@@ -751,6 +752,12 @@ pub struct Task {
 }
 
 impl Task {
+    /// btmux asked the forge to merge, which it may still do. Older tasks
+    /// recorded only the request.
+    pub fn merge_asked(&self) -> bool {
+        self.merge_armed || self.merge_requested_at.is_some()
+    }
+
     pub fn current_step(&self) -> Option<&Step> {
         (self.phase == Phase::Running)
             .then(|| self.steps.last())
@@ -1457,7 +1464,8 @@ async fn submitted(
         .ok()
 }
 
-const MERGING: &str = "btmux is asking the forge to merge the pull request; try again in a moment";
+const MERGING: &str =
+    "btmux is asking the forge to merge the pull request, or not to; try again in a moment";
 
 /// Runs a user action on a task.
 pub async fn act(state: &AppState, id: TaskId, action: TaskAction) -> Result<(), String> {
@@ -1490,6 +1498,7 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
                     if task.merge_in_flight {
                         return Err(MERGING.into());
                     }
+                    let asked = task.merge_asked();
                     task.end_checks();
                     if let Some(step) = task.current_step_mut() {
                         step.stop_model_window();
@@ -1498,16 +1507,16 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
                     task.attention = None;
                     task.finished_at = Some(now());
                     task.merge_requested_at = None;
-                    Ok(task.clone())
+                    Ok((task.clone(), asked))
                 });
-                let task = canceled.ok_or_else(|| format!("No task #{id}"))??;
+                let (task, asked) = canceled.ok_or_else(|| format!("No task #{id}"))??;
                 for pane in task.agent_panes() {
                     if Some(pane) != task.shell_pane && mgr.find_pane(pane).is_some() {
                         close_agent_pane(state, &mut mgr, pane);
                     }
                 }
                 crate::ws::control::broadcast_state(&mgr);
-                let requested = task.pr.clone().filter(|_| task.merge_armed);
+                let requested = task.pr.clone().filter(|_| asked);
                 (task, requested)
             };
             // Auto-merge that btmux turned on; a merge queue keeps its entry.
@@ -1635,6 +1644,9 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
             .map_err(|e| e.to_string())
         }
         TaskAction::FixChecks => {
+            if task.merge_in_flight {
+                return Err(MERGING.into());
+            }
             // The fix isn't to merge by itself.
             runner::disarm(state, &task).await?;
             let mgr = state.read().await;
@@ -1659,6 +1671,9 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
             Ok(())
         }
         TaskAction::ResolveConflicts => {
+            if task.merge_in_flight {
+                return Err(MERGING.into());
+            }
             // The resolution isn't to merge by itself.
             runner::disarm(state, &task).await?;
             let mgr = state.read().await;
@@ -1737,39 +1752,55 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
         },
         TaskAction::SetMerge { merge } => {
             let mgr = state.read().await;
-            let set = mgr.tasks.update(id, |task| {
+            let claimed = mgr.tasks.update(id, |task| {
                 if task.phase == Phase::Draft {
                     return Err("Edit the draft instead");
                 }
                 if task.phase.finished() || task.phase == Phase::Merged || task.cleaned_up {
                     return Err("The task has finished");
                 }
+                if task.merge_in_flight {
+                    return Err(MERGING);
+                }
                 if task.merge == merge {
                     return Ok(None);
                 }
-                if merge == MergeMode::Manual && task.merge_in_flight {
-                    return Err(MERGING);
+                // A running task's earlier request was taken back when it left Ready.
+                let asked = task.phase == Phase::Ready && task.merge_asked() && task.pr.is_some();
+                if merge == MergeMode::Auto || !asked {
+                    task.merge = merge;
+                    return Ok(None);
                 }
-                // Set first, so the runner doesn't merge meanwhile.
-                task.merge = merge;
+                // Nothing else changes the merge until it's taken back; the
+                // mode changes with it, so an interrupted one can be retried.
+                task.merge_in_flight = true;
                 Ok(Some(task.clone()))
             });
-            let Some(task) = set.ok_or_else(|| format!("No task #{id}"))?? else {
-                return Ok(());
-            };
+            let claimed = claimed.ok_or_else(|| format!("No task #{id}"))??;
             mgr.tasks.wake();
             drop(mgr);
-            if merge == MergeMode::Manual {
-                if let Err(error) = runner::withdraw_merge(state, &task).await {
-                    state.read().await.tasks.update(id, |t| {
-                        if t.merge == MergeMode::Manual {
-                            t.merge = MergeMode::Auto;
-                        }
-                    });
-                    return Err(error);
+            let Some(task) = claimed else {
+                return Ok(());
+            };
+            let withdrawn = runner::withdraw_merge(state, &task).await;
+            let mgr = state.read().await;
+            let set = mgr.tasks.update(id, |t| {
+                t.merge_in_flight = false;
+                withdrawn.clone()?;
+                // Only a poll could have moved it on, seeing the merge.
+                if t.phase != Phase::Ready {
+                    return Err(runner::ALREADY_MERGED.into());
                 }
-            }
-            Ok(())
+                t.merge = MergeMode::Manual;
+                t.merge_armed = false;
+                t.merge_requested_at = None;
+                if let Some(pr) = t.pr.as_mut() {
+                    pr.auto_merge = false;
+                }
+                Ok(())
+            });
+            mgr.tasks.wake();
+            set.ok_or_else(|| format!("No task #{id}"))?
         }
         TaskAction::CleanUp { keep_branch } => {
             if !matches!(
@@ -1959,10 +1990,14 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn manager() -> crate::session::manager::SessionManager {
+        manager_with_shell("/bin/sh")
+    }
+
+    pub(crate) fn manager_with_shell(shell: &str) -> crate::session::manager::SessionManager {
         let (exit_tx, _) = tokio::sync::mpsc::unbounded_channel();
         let (meta_tx, _) = tokio::sync::mpsc::unbounded_channel();
         crate::session::manager::SessionManager::new(
-            "/bin/sh".into(),
+            shell.into(),
             crate::config::FileConfig::default(),
             exit_tx,
             meta_tx,
@@ -2342,10 +2377,8 @@ pub(crate) mod tests {
         .await;
         set(MergeMode::Manual).await.unwrap();
         assert_eq!(get().await.merge, MergeMode::Manual);
-        // The same mode again does nothing, even while merging.
-        update(&|task| task.merge_in_flight = true).await;
+        // The same mode again does nothing.
         set(MergeMode::Manual).await.unwrap();
-        update(&|task| task.merge_in_flight = false).await;
 
         // Not on finished tasks or drafts.
         for phase in [Phase::Merged, Phase::Done, Phase::Canceled] {
@@ -2367,6 +2400,235 @@ pub(crate) mod tests {
         let refused = set(MergeMode::Auto).await.unwrap_err();
         assert!(refused.contains("draft"), "{refused}");
         assert_eq!(get().await.merge, MergeMode::Manual);
+    }
+
+    /// A fake `gh` serving one pull request from files in its directory:
+    /// `state` (OPEN or MERGED), `automerge`, `queued`, and `fail`. While
+    /// `hold-NAME` exists, the first `view`, `disable`, or `queue` call waits,
+    /// having made `held-NAME`.
+    pub(crate) struct FakeGh {
+        pub dir: PathBuf,
+    }
+
+    impl FakeGh {
+        pub fn new() -> Self {
+            let dir = std::env::temp_dir().join(format!("btmux-fake-gh-{}", Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let script = format!(
+                r#"#!/bin/sh
+d='{}'
+echo "$*" >> "$d/log"
+hold() {{
+  if [ -e "$d/hold-$1" ] && mkdir "$d/held-$1" 2>/dev/null; then
+    while [ -e "$d/hold-$1" ]; do sleep 0.02; done
+  fi
+}}
+case "$*" in
+"pr view "*)
+  hold view
+  auto=null; [ -e "$d/automerge" ] && auto='{{}}'
+  printf '{{"number":7,"url":"https://github.com/o/r/pull/7","state":"%s","isDraft":false,"headRefOid":"a","baseRefName":"main","mergeable":"MERGEABLE","autoMergeRequest":%s,"statusCheckRollup":[]}}\n' "$(cat "$d/state")" "$auto" ;;
+*--disable-auto*)
+  hold disable
+  [ -e "$d/fail" ] && {{ echo "disable failed" >&2; exit 1; }}
+  rm -f "$d/automerge" ;;
+"pr merge "*) touch "$d/automerge" ;;
+*dequeuePullRequest*)
+  rm -f "$d/queued"
+  echo '{{"data":{{"dequeuePullRequest":{{"mergeQueueEntry":{{"id":"e"}}}}}}}}' ;;
+*isInMergeQueue*)
+  hold queue
+  q=false; [ -e "$d/queued" ] && q=true
+  printf '{{"data":{{"resource":{{"id":"PR_1","state":"%s","isInMergeQueue":%s}}}}}}\n' "$(cat "$d/state")" "$q" ;;
+*) echo "unsupported: $*" >&2; exit 1 ;;
+esac
+"#,
+                dir.display()
+            );
+            let gh = dir.join("gh");
+            std::fs::write(&gh, script).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            std::fs::write(dir.join("state"), "OPEN\n").unwrap();
+            Self { dir }
+        }
+
+        pub fn shell(&self) -> String {
+            format!("{}{}", crate::forge::TEST_CLIS, self.dir.display())
+        }
+
+        pub fn has(&self, name: &str) -> bool {
+            self.dir.join(name).exists()
+        }
+
+        pub fn touch(&self, name: &str) {
+            std::fs::write(self.dir.join(name), "").unwrap();
+        }
+
+        pub fn remove(&self, name: &str) {
+            let _ = std::fs::remove_file(self.dir.join(name));
+        }
+
+        pub async fn held(&self, name: &str) {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !self.has(&format!("held-{name}")) {
+                assert!(std::time::Instant::now() < deadline, "{name} never held");
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }
+
+        pub fn log(&self) -> String {
+            std::fs::read_to_string(self.dir.join("log")).unwrap_or_default()
+        }
+    }
+
+    impl Drop for FakeGh {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    /// A ready task whose merge btmux asked for, with `gh` as its forge CLI.
+    pub(crate) fn asked_to_merge(gh: &FakeGh) -> (crate::AppState, TaskId) {
+        let mgr = manager_with_shell(&gh.shell());
+        let id = create(&mgr, spec()).unwrap();
+        mgr.tasks.update(id, |task| {
+            task.phase = Phase::Ready;
+            task.merge = MergeMode::Auto;
+            task.repo_root = Some(gh.dir.to_string_lossy().into_owned());
+            task.merge_requested_at = Some(1);
+            task.merge_armed = true;
+            task.pr = Some(TaskPr {
+                forge: crate::forge::Forge::Github,
+                number: 7,
+                url: "https://github.com/o/r/pull/7".into(),
+                status: PrStatus::Open,
+                checks: None,
+                failed: Vec::new(),
+                head: Some("a".into()),
+                auto_merge: false,
+                conflicts: false,
+                base: Some("main".into()),
+                checks_done: 0,
+                checks_total: 0,
+            });
+        });
+        (std::sync::Arc::new(tokio::sync::RwLock::new(mgr)), id)
+    }
+
+    #[tokio::test]
+    async fn switching_to_manual_holds_off_other_merge_actions() {
+        let gh = FakeGh::new();
+        gh.touch("automerge");
+        let (state, id) = asked_to_merge(&gh);
+        let get = async || state.read().await.tasks.get(id).unwrap();
+        let manual = TaskAction::SetMerge {
+            merge: MergeMode::Manual,
+        };
+        gh.touch("hold-disable");
+        let switching = tokio::spawn({
+            let (state, manual) = (state.clone(), manual.clone());
+            async move { act(&state, id, manual).await }
+        });
+        gh.held("disable").await;
+        // Until the forge took it back, the task still merges by itself, as
+        // it would after a restart, which forgets the claim.
+        let task = get().await;
+        assert_eq!(task.merge, MergeMode::Auto);
+        assert_eq!(task.merge_requested_at, Some(1));
+        let saved = serde_json::to_value(&task).unwrap();
+        assert_eq!(saved["merge"], "auto");
+        assert!(saved.get("merge_in_flight").is_none());
+        // Nothing else changes the merge meanwhile.
+        for action in [
+            manual.clone(),
+            TaskAction::SetMerge {
+                merge: MergeMode::Auto,
+            },
+            TaskAction::Merge,
+            TaskAction::Cancel,
+            TaskAction::FixChecks,
+        ] {
+            let refused = act(&state, id, action.clone()).await.unwrap_err();
+            assert!(refused.contains("merge"), "{action:?}: {refused}");
+        }
+        assert_eq!(runner::merge(&state, id, true).await, Ok(false));
+        gh.remove("hold-disable");
+        switching.await.unwrap().unwrap();
+        let task = get().await;
+        assert_eq!(task.merge, MergeMode::Manual);
+        assert_eq!(task.merge_requested_at, None);
+        assert!(!task.merge_armed && !task.merge_in_flight);
+        assert!(!gh.has("automerge"));
+        assert_eq!(gh.log().matches("--disable-auto").count(), 1);
+    }
+
+    #[tokio::test]
+    async fn switching_to_manual_keeps_auto_when_the_forge_refuses() {
+        let gh = FakeGh::new();
+        gh.touch("automerge");
+        gh.touch("fail");
+        let (state, id) = asked_to_merge(&gh);
+        let manual = TaskAction::SetMerge {
+            merge: MergeMode::Manual,
+        };
+        let refused = act(&state, id, manual.clone()).await.unwrap_err();
+        assert!(refused.contains("disable failed"), "{refused}");
+        let task = state.read().await.tasks.get(id).unwrap();
+        assert_eq!(task.merge, MergeMode::Auto);
+        assert_eq!(task.merge_requested_at, Some(1));
+        assert!(task.merge_armed && !task.merge_in_flight);
+        // Retried once the forge answers.
+        gh.remove("fail");
+        act(&state, id, manual).await.unwrap();
+        assert!(!gh.has("automerge"));
+    }
+
+    #[tokio::test]
+    async fn requests_saved_before_merge_armed_are_taken_back() {
+        for disarming in [false, true] {
+            let gh = FakeGh::new();
+            gh.touch("automerge");
+            let (state, id) = asked_to_merge(&gh);
+            // Tasks saved before `merge_armed` load without it.
+            state.read().await.tasks.update(id, |task| {
+                task.merge_armed = false;
+                if let Some(pr) = task.pr.as_mut() {
+                    pr.auto_merge = true;
+                }
+            });
+            if disarming {
+                let task = state.read().await.tasks.get(id).unwrap();
+                runner::disarm(&state, &task).await.unwrap();
+            } else {
+                let manual = TaskAction::SetMerge {
+                    merge: MergeMode::Manual,
+                };
+                act(&state, id, manual).await.unwrap();
+            }
+            assert!(!gh.has("automerge"), "disarming: {disarming}");
+            let task = state.read().await.tasks.get(id).unwrap();
+            assert_eq!(task.merge_requested_at, None);
+        }
+    }
+
+    #[tokio::test]
+    async fn switching_a_merged_task_to_manual_is_refused() {
+        let gh = FakeGh::new();
+        std::fs::write(gh.dir.join("state"), "MERGED\n").unwrap();
+        let (state, id) = asked_to_merge(&gh);
+        let manual = TaskAction::SetMerge {
+            merge: MergeMode::Manual,
+        };
+        let refused = act(&state, id, manual).await.unwrap_err();
+        assert!(refused.contains("already merged"), "{refused}");
+        let task = state.read().await.tasks.get(id).unwrap();
+        assert_eq!(task.merge, MergeMode::Auto);
+        assert_eq!(task.merge_requested_at, Some(1));
+        assert!(!task.merge_in_flight);
     }
 
     #[tokio::test]
