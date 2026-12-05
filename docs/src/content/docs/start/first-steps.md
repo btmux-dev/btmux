@@ -106,7 +106,8 @@ again or press Esc twice quickly.
 | `<prefix> + e`   | [Editor](../features/editors.md)                         |
 | `<prefix> + b`   | [Browser](../features/browser.md)                        |
 | `<prefix> + t`   | [Process and port viewer](../features/process-viewer.md) |
-| `<prefix> + a`   | [Agent view](../agents/index.md)                         |
+| `<prefix> + a`   | [Agent view](../agents/index.md), with [tasks](../agents/tasks.md) |
+| `<prefix> + A`   | [New chat](../agents/chat.md) in a pane beside this one  |
 
 ## Make it yours
 
@@ -119,4 +120,5 @@ also in a [config file](../configuration/index.md).
 - [What survives a restart](how-it-works.md#what-survives)
 - [Connect from another device](../features/remote-access.mdx)
 - [Track coding agents](../agents/index.md)
+- [Hand a change to agents](../agents/tasks.md)
 - [Compare btmux and tmux](tmux.md)

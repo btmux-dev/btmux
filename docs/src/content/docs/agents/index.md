@@ -6,7 +6,15 @@ sidebar:
 ---
 
 btmux tracks Claude Code, Codex, Gemini CLI, Antigravity CLI, Grok Build, and
-OpenCode in your panes so you can see which agents need attention.
+OpenCode in your panes so you can see which agents need attention. It can
+also run them for you:
+
+- A [chat](chat.md) shows Claude Code, Codex, Antigravity CLI, or Grok Build
+  as a conversation over its pane, with cards for the permissions and
+  questions it asks you.
+- A [task](tasks.md) hands a change to agents from start to finish: an
+  optional plan, the implementation in a worktree of its own, review stages,
+  and a pull request that btmux merges once checks pass, or you do.
 
 <btmux-demo name="agents" label="Demo: three agents in split panes, approving a permission request from the agent view, and jumping to a finished agent"></btmux-demo>
 
@@ -119,10 +127,11 @@ it.
 
 ## Agent view
 
-`<prefix> + a` lists every agent on the server, grouped by state with the most
-urgent first: **blocked**, then **done**, **working**, **waiting**, and
-**idle**. Within a
-group, the agent that has waited longest comes first.
+`<prefix> + a` opens the agent view. Its tabs are **Agents**,
+[Tasks](tasks.md), and [Usage](usage.md). The Agents tab lists every agent on
+the server, grouped by state with the most urgent first: **blocked**, then
+**done**, **working**, **waiting**, and **idle**. Within a group, the agent
+that has waited longest comes first.
 
 Each row shows the pane title, agent message, time in state, session, window,
 and Git branch. Click a row to go to its pane. The eye button opens a live
@@ -133,7 +142,7 @@ To focus on one project, pick a session in the menu above the list, or press
 tiles, **Show all**, and broadcasts then cover only that session's agents.
 Each client remembers its choice, and a session that closes returns it to
 all sessions. The menu counts each session's agents by state, such as
-"(1 done, 2 working)". The [Usage](usage.md) tab always shows every session.
+"(1 done, 2 working)". The Tasks and Usage tabs always show every session.
 
 ![The agent view with three agents: working, blocked, and done](../../../assets/screenshots/agent-view-dark.png)
 ![The agent view with three agents: working, blocked, and done](../../../assets/screenshots/agent-view-light.png)
@@ -150,7 +159,7 @@ all sessions. The menu counts each session's agents by state, such as
 | `r`                  | Reset the agent's state                         |
 | `x`                  | End the agent's session (asks first)            |
 | `b`                  | Send one prompt to several agents               |
-| `Tab`                | Switch to the [Usage](usage.md) tab             |
+| `Tab`                | Switch to the next tab                          |
 | `Esc`                | Close                                           |
 
 ### Broadcasting a prompt
@@ -201,6 +210,8 @@ Your own scripts can notify too, with
 
 ## More
 
+- [Chat with an agent](chat.md)
+- [Hand a change to agents as a task](tasks.md)
 - [Track tokens, cost, and plan limits](usage.md)
 - [Prompt agents from scripts](orchestrating.md)
 - [Run agents in a sandbox](../features/sandbox.md)
