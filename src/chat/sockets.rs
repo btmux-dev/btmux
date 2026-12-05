@@ -507,12 +507,7 @@ async fn client_message(
         ClientMessage::Resume => {
             return resume(state, pane_id).await.err().and_then(error);
         }
-        ClientMessage::Close => {
-            let mut mgr = state.write().await;
-            crate::tasks::close_agent_pane(state, &mut mgr, pane_id);
-            crate::ws::control::broadcast_state(&mgr);
-            return None;
-        }
+        ClientMessage::Close => return close(state, pane_id).await.err().and_then(error),
         ClientMessage::Command(command) => command,
     };
     if let Err(message) = check_command(&command) {
@@ -534,6 +529,26 @@ async fn client_message(
         .send(pane_id, command, false)
         .err()
         .and_then(error)
+}
+
+/// Ends the pane's chat and closes the pane, refusing a pane that can't close
+/// before the chat ends.
+pub async fn close(state: &AppState, pane_id: Uuid) -> Result<(), String> {
+    let stopping = {
+        let mgr = state.read().await;
+        mgr.pane_closable(pane_id)
+            .map_err(|e| format!("The pane can't close: {e}"))?;
+        crate::tasks::stop_chat(&mgr, pane_id)
+    };
+    if stopping {
+        crate::tasks::wait_for_chats_to_stop(state, &[pane_id]).await;
+    }
+    // The layout may have changed while the host stopped.
+    let mut mgr = state.write().await;
+    mgr.kill_pane_by_id(pane_id)
+        .map_err(|e| format!("The chat ended, but its pane couldn't close: {e}"))?;
+    crate::ws::control::broadcast_state(&mgr);
+    Ok(())
 }
 
 /// Refuses commands too big to pass on.
@@ -925,6 +940,51 @@ mod link_tests {
             mgr.find_pane(pane).unwrap().chat.is_none() && mgr.agent_status(pane).is_none()
         })
         .await;
+    }
+
+    #[tokio::test]
+    async fn closing_a_chat_pane_refuses_the_last_pane_before_ending_the_chat() {
+        let (state, url, pane) = server().await;
+        let (_hello_tx, hello_rx) = tokio::sync::watch::channel(HostMessage::Hello {
+            chat_id: Uuid::new_v4(),
+            agent: crate::tasks::AgentCli::Claude,
+            session_id: None,
+            last_seq: 0,
+        });
+        let (in_tx, mut from_link) = mpsc::unbounded_channel();
+        let (to_link, out_rx) = mpsc::unbounded_channel();
+        tokio::spawn(link(url, "token".into(), pane, hello_rx, in_tx, out_rx));
+        let LinkIn::Welcome { replay, .. } = next(&mut from_link).await else {
+            panic!("no welcome")
+        };
+        replay.send(Vec::new()).unwrap();
+        until(&state, |mgr| mgr.chats.live(pane)).await;
+
+        // The server's last pane: the chat keeps running.
+        let error = close(&state, pane).await.unwrap_err();
+        assert!(error.contains("last pane"), "{error}");
+        assert!(state.read().await.chats.live(pane));
+        assert!(from_link.try_recv().is_err(), "no stop was sent");
+
+        // With another window, the host is told to stop, then the pane goes.
+        let session = state.read().await.sessions[0].id;
+        state.write().await.create_window(session).await;
+        let closing = tokio::spawn({
+            let state = state.clone();
+            async move { close(&state, pane).await }
+        });
+        let LinkIn::Command {
+            command: HostCommand::Stop,
+            ..
+        } = next(&mut from_link).await
+        else {
+            panic!("no stop")
+        };
+        let (sent, bye) = tokio::sync::oneshot::channel();
+        to_link.send(LinkOut::Bye(false, sent)).unwrap();
+        bye.await.unwrap();
+        closing.await.unwrap().unwrap();
+        assert!(state.read().await.find_pane(pane).is_none());
     }
 
     #[tokio::test]

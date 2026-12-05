@@ -1365,13 +1365,13 @@ fn draft_of(
 /// How long a chat's host gets to stop before its pane closes.
 const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
-pub(super) fn stop_chat(mgr: &crate::session::manager::SessionManager, pane: Uuid) -> bool {
+pub(crate) fn stop_chat(mgr: &crate::session::manager::SessionManager, pane: Uuid) -> bool {
     mgr.chats
         .send(pane, crate::chat::event::HostCommand::Stop, true)
         .is_ok()
 }
 
-pub(super) async fn wait_for_chats_to_stop(state: &AppState, panes: &[Uuid]) {
+pub(crate) async fn wait_for_chats_to_stop(state: &AppState, panes: &[Uuid]) {
     let deadline = tokio::time::Instant::now() + STOP_WAIT;
     while !panes.is_empty() && tokio::time::Instant::now() < deadline {
         let gone = {
