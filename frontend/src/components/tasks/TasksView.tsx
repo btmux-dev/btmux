@@ -387,8 +387,14 @@ function TaskRow({
               {taskStatus(task)}
             </Text>
           </HStack>
-          <Text type="supporting" color="secondary" maxLines={1} className="btm-mono">
-            {task.branch ?? task.repo}
+          <Text type="supporting" maxLines={1} className="btm-mono">
+            {task.repo_name ?? task.repo}
+            {task.branch && (
+              <Text type="inherit" color="secondary">
+                {' '}
+                {task.branch}
+              </Text>
+            )}
           </Text>
         </VStack>
       }

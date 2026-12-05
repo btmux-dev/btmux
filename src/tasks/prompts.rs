@@ -561,6 +561,7 @@ mod tests {
             body: "Logins time out.".into(),
             repo: "/r".into(),
             repo_root: Some("/r".into()),
+            repo_name: None,
             base: Some("main".into()),
             base_commit: Some("0123456789abcdef".into()),
             plan: None,
