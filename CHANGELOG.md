@@ -17,6 +17,8 @@ actions, saved state, and API types can change in any release.
 - Ctrl+C in a chat's message box works as in agent terminal interfaces: it
   stops a turn, else clears the box, else, pressed twice, ends the chat and
   closes its pane. Ctrl+D in an empty box closes it too.
+- Chats show how full the agent's context window is, as tokens and percent
+  used, in their header and on their tile in agent view.
 
 ### Changed
 

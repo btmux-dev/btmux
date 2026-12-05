@@ -205,6 +205,17 @@ export type TurnEnd = "done" | "interrupted" | "error" | "limit";
 export type TurnUsage = { input_tokens: number | null, output_tokens: number | null, cached_tokens: number | null, cost_usd: number | null, };
 
 // prettier-ignore
+export type ContextUsage = {
+/**
+ * Tokens in context as of the last request.
+ */
+used: number,
+/**
+ * The window's size, when known.
+ */
+size: number | null, };
+
+// prettier-ignore
 export type ModeInfo = { id: string, name: string, };
 
 // prettier-ignore
@@ -237,7 +248,7 @@ queued: boolean,
 /**
  * Not typed: the prompt the chat was started with.
  */
-automated: boolean, } | { "type": "assistant_delta", id: string, text: string, } | { "type": "assistant_message", id: string, text: string, } | { "type": "thinking_delta", id: string, text: string, } | { "type": "thinking", id: string, text: string, } | { "type": "tool_call", id: string, kind: ToolKind, title: string, input: unknown, locations: Array<Location>, edits: Array<FileEdit>, } | { "type": "tool_update", id: string, status: ToolStatus, title: string | null, output: string | null, edits: Array<FileEdit>, } | { "type": "plan", entries: Array<PlanEntry>, } | { "type": "permission", request_id: string, title: string, detail: string | null, tool_call_id: string | null, options: Array<PermissionOption>, } | { "type": "question", request_id: string, questions: Array<Question>, } | { "type": "request_done", request_id: string, outcome: string | null, } | { "type": "turn_started" } | { "type": "turn_ended", reason: TurnEnd, usage: TurnUsage | null, message: string | null, } | { "type": "session_info", info: SessionInfo, } | { "type": "context_reset", kind: ResetKind,
+automated: boolean, } | { "type": "assistant_delta", id: string, text: string, } | { "type": "assistant_message", id: string, text: string, } | { "type": "thinking_delta", id: string, text: string, } | { "type": "thinking", id: string, text: string, } | { "type": "tool_call", id: string, kind: ToolKind, title: string, input: unknown, locations: Array<Location>, edits: Array<FileEdit>, } | { "type": "tool_update", id: string, status: ToolStatus, title: string | null, output: string | null, edits: Array<FileEdit>, } | { "type": "plan", entries: Array<PlanEntry>, } | { "type": "permission", request_id: string, title: string, detail: string | null, tool_call_id: string | null, options: Array<PermissionOption>, } | { "type": "question", request_id: string, questions: Array<Question>, } | { "type": "request_done", request_id: string, outcome: string | null, } | { "type": "turn_started" } | { "type": "turn_ended", reason: TurnEnd, usage: TurnUsage | null, message: string | null, } | { "type": "session_info", info: SessionInfo, } | { "type": "context", used: number, size: number | null, } | { "type": "context_reset", kind: ResetKind,
 /**
  * What started it, as the agent says (Claude: `clear`, `manual`, `auto`).
  */
@@ -260,7 +271,7 @@ queued: boolean,
 /**
  * Not typed: the prompt the chat was started with.
  */
-automated: boolean, } | { "type": "assistant_delta", id: string, text: string, } | { "type": "assistant_message", id: string, text: string, } | { "type": "thinking_delta", id: string, text: string, } | { "type": "thinking", id: string, text: string, } | { "type": "tool_call", id: string, kind: ToolKind, title: string, input: unknown, locations: Array<Location>, edits: Array<FileEdit>, } | { "type": "tool_update", id: string, status: ToolStatus, title: string | null, output: string | null, edits: Array<FileEdit>, } | { "type": "plan", entries: Array<PlanEntry>, } | { "type": "permission", request_id: string, title: string, detail: string | null, tool_call_id: string | null, options: Array<PermissionOption>, } | { "type": "question", request_id: string, questions: Array<Question>, } | { "type": "request_done", request_id: string, outcome: string | null, } | { "type": "turn_started" } | { "type": "turn_ended", reason: TurnEnd, usage: TurnUsage | null, message: string | null, } | { "type": "session_info", info: SessionInfo, } | { "type": "context_reset", kind: ResetKind,
+automated: boolean, } | { "type": "assistant_delta", id: string, text: string, } | { "type": "assistant_message", id: string, text: string, } | { "type": "thinking_delta", id: string, text: string, } | { "type": "thinking", id: string, text: string, } | { "type": "tool_call", id: string, kind: ToolKind, title: string, input: unknown, locations: Array<Location>, edits: Array<FileEdit>, } | { "type": "tool_update", id: string, status: ToolStatus, title: string | null, output: string | null, edits: Array<FileEdit>, } | { "type": "plan", entries: Array<PlanEntry>, } | { "type": "permission", request_id: string, title: string, detail: string | null, tool_call_id: string | null, options: Array<PermissionOption>, } | { "type": "question", request_id: string, questions: Array<Question>, } | { "type": "request_done", request_id: string, outcome: string | null, } | { "type": "turn_started" } | { "type": "turn_ended", reason: TurnEnd, usage: TurnUsage | null, message: string | null, } | { "type": "session_info", info: SessionInfo, } | { "type": "context", used: number, size: number | null, } | { "type": "context_reset", kind: ResetKind,
 /**
  * What started it, as the agent says (Claude: `clear`, `manual`, `auto`).
  */
@@ -312,6 +323,10 @@ export type LastTurn = { reason: TurnEnd, message: string | null, seq: number, }
 // prettier-ignore
 export type ChatState = { running: boolean, info: SessionInfo,
 /**
+ * How full the context window was last reported.
+ */
+context: ContextUsage | null,
+/**
  * Unanswered permissions and questions, oldest first.
  */
 pending: Array<SeqEvent>, last_turn: LastTurn | null,
@@ -346,6 +361,9 @@ partial: boolean, id: string, agent: AgentCli,
  * The agent's own session, which `--resume` continues.
  */
 session_id: string | null, };
+
+// prettier-ignore
+export type PaneContext = { pane_id: string, chat_id: string, context: ContextUsage, };
 
 // prettier-ignore
 export type ChatServerMessage = { "type": "snapshot", chat: ChatSnapshot | null, } | { "type": "events", events: Array<SeqEvent>, } | { "type": "live", live: boolean, } | { "type": "request_done", request_id: string, } | { "type": "error", message: string,
@@ -1537,7 +1555,7 @@ os_client: number | null, } | { "type": "notification", level: NotificationLevel
 /**
  * The client that should show an OS notification; `None` lets every client decide.
  */
-os_client: number | null, } | { "type": "client", id: number, } | { "type": "open_file_browser", pane_id: string, path: string, mode: FileBrowserMode, focus_file: string | null, } | { "type": "focus_pane", pane_id: string, } | { "type": "editor_reveal", pane_id: string, path: string, line: number, } | { "type": "open_nvim", pane_id: string, } | { "type": "open_vscode", pane_id: string, path: string | null, line: number | null, explicit: boolean, } | { "type": "editor_shut_down", editor: Editor, id: string | null, replay: boolean, } | { "type": "tailscale", status: TailscaleStatus, } | { "type": "update", status: UpdateStatus | null, } | { "type": "connect", status: ConnectStatus, } | { "type": "widgets", widgets: Array<WidgetSummary>, } | { "type": "popups", popups: Array<PopupSummary>, } | { "type": "sandbox", health: SandboxHealth | null, } | { "type": "forge", statuses: Array<ForgeStatus>, } | { "type": "tasks", tasks: Array<Task>, } | { "type": "task_profiles", profiles: Array<TaskProfile>, };
+os_client: number | null, } | { "type": "client", id: number, } | { "type": "open_file_browser", pane_id: string, path: string, mode: FileBrowserMode, focus_file: string | null, } | { "type": "focus_pane", pane_id: string, } | { "type": "editor_reveal", pane_id: string, path: string, line: number, } | { "type": "open_nvim", pane_id: string, } | { "type": "open_vscode", pane_id: string, path: string | null, line: number | null, explicit: boolean, } | { "type": "editor_shut_down", editor: Editor, id: string | null, replay: boolean, } | { "type": "tailscale", status: TailscaleStatus, } | { "type": "update", status: UpdateStatus | null, } | { "type": "connect", status: ConnectStatus, } | { "type": "chat_contexts", contexts: Array<PaneContext>, replace: boolean, } | { "type": "widgets", widgets: Array<WidgetSummary>, } | { "type": "popups", popups: Array<PopupSummary>, } | { "type": "sandbox", health: SandboxHealth | null, } | { "type": "forge", statuses: Array<ForgeStatus>, } | { "type": "tasks", tasks: Array<Task>, } | { "type": "task_profiles", profiles: Array<TaskProfile>, };
 
 // prettier-ignore
 export type FileBrowserMode = "files" | "git" | "process";

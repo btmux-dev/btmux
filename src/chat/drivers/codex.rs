@@ -8,9 +8,9 @@ use serde_json::{json, Value};
 
 use super::{headline, Driver, Options, Out, Permissions};
 use crate::chat::event::{
-    Answer, ChatEvent, FileEdit, HostCommand, Location, ModeInfo, OptionKind, PermissionOption,
-    PlanEntry, PlanStatus, Question, QuestionOption, ResetKind, SessionInfo, ToolKind, ToolStatus,
-    TurnEnd, TurnUsage,
+    Answer, ChatEvent, ContextUsage, FileEdit, HostCommand, Location, ModeInfo, OptionKind,
+    PermissionOption, PlanEntry, PlanStatus, Question, QuestionOption, ResetKind, SessionInfo,
+    ToolKind, ToolStatus, TurnEnd, TurnUsage,
 };
 
 const MAX_OUTPUT: usize = crate::chat::transcript::MAX_OUTPUT;
@@ -43,6 +43,7 @@ pub struct Codex {
     steering: HashMap<u64, Vec<Value>>,
     images: Option<crate::ws::nvim::PrivateDir>,
     usage: Option<TurnUsage>,
+    context: Option<ContextUsage>,
     /// `model/list`, by model.
     models: Option<HashMap<String, ModelEfforts>>,
     failure: Option<String>,
@@ -138,6 +139,7 @@ impl Codex {
             failed: None,
             images: None,
             usage: None,
+            context: None,
             models: None,
             failure: None,
             workspace: None,
@@ -868,6 +870,11 @@ impl Codex {
                 add(&mut usage.input_tokens, "inputTokens");
                 add(&mut usage.output_tokens, "outputTokens");
                 add(&mut usage.cached_tokens, "cachedInputTokens");
+                // The last request's whole size, baseline included.
+                if let Some(used) = last["totalTokens"].as_u64() {
+                    let size = params["tokenUsage"]["modelContextWindow"].as_u64();
+                    super::report_context(&mut self.context, used, size, out);
+                }
             }
             "serverRequest/resolved" => {
                 let key = params["requestId"].to_string();
@@ -1752,6 +1759,32 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn context_is_the_last_requests_total() {
+        let (_, events) = started("codex-edit.jsonl");
+        let contexts: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                ChatEvent::Context { used, size } => Some((*used, *size)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(contexts, [(18_067, Some(475_000)), (18_131, Some(475_000))]);
+        // A zero window is unknown.
+        let mut codex = Codex::new(Options::default());
+        let mut out = Out::default();
+        codex.receive(
+            json!({"method": "thread/tokenUsage/updated", "params": {"tokenUsage": {
+                "last": {"totalTokens": 5}, "modelContextWindow": 0}}}),
+            &mut out,
+        );
+        let context = out.events.iter().find_map(|e| match e {
+            ChatEvent::Context { used, size } => Some((*used, *size)),
+            _ => None,
+        });
+        assert_eq!(context, Some((5, None)));
     }
 
     #[test]

@@ -46,6 +46,7 @@ import { Badge } from '@astryxdesign/core/Badge';
 import { AgentBroadcastDialog, type BroadcastTarget } from './AgentBroadcastDialog';
 import { cycleTabs, enterTabPanel } from '../lib/tabKeys';
 import { NARROW_QUERY } from '../lib/touch';
+import { ChatContext } from './ChatContext';
 
 interface Props {
   send: (msg: ClientMessage) => void;
@@ -73,6 +74,7 @@ interface AgentPaneEntry {
   git: PaneGit | null;
   /** The pane runs its agent as a chat. */
   chat: boolean;
+  chatId: string | null;
 }
 
 function buildEntries(
@@ -97,6 +99,7 @@ function buildEntries(
           since: pane.agent_since,
           git: pane.git,
           chat: !!pane.chat,
+          chatId: pane.chat?.id ?? null,
         });
       });
     });
@@ -277,6 +280,7 @@ export function AgentGrid({ send, request }: Props) {
   const allSessions = useStore((s) => s.allSessions);
   const agentPanes = useStore((s) => s.agentPanes);
   const telemetry = useStore((s) => s.agentTelemetry);
+  const chatContexts = useStore((s) => s.chatContexts);
   const forges = useStore((s) => s.forges);
   const config = useStore((s) => s.config);
   const location = useLocation();
@@ -647,6 +651,10 @@ export function AgentGrid({ send, request }: Props) {
     ];
     return parts.filter(Boolean).join(' · ') || null;
   };
+  const chatContext = (entry: AgentPaneEntry) => {
+    const pane = chatContexts[entry.paneId];
+    return pane && pane.chat_id === entry.chatId ? pane.context : null;
+  };
   const forgeStatus = (entry: AgentPaneEntry) =>
     entry.git?.branch ? forges.get(forgeKey(entry.git.repo_id, entry.git.branch)) : undefined;
   const since = (entry: AgentPaneEntry) => (entry.since == null ? null : formatSince(entry.since, now));
@@ -828,6 +836,7 @@ export function AgentGrid({ send, request }: Props) {
           const detail = paneDetail(entry);
           const status = forgeStatus(entry);
           const spent = usage(entry);
+          const context = chatContext(entry);
           const time = since(entry);
           // The row gap, as a line of its own (gap-x-3's height).
           const rowBreak = packed.lines.some((line, row) => row > 0 && line[0] === i) && (
@@ -937,6 +946,7 @@ export function AgentGrid({ send, request }: Props) {
                         </Text>
                       )
                     )}
+                    {context && <ChatContext context={context} supporting className="shrink-0" />}
                     {spent && (
                       <Text
                         type="supporting"

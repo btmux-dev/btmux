@@ -235,6 +235,8 @@ export function useControlSocket() {
           useStore.getState().setSandboxHealth(msg.health);
         } else if (msg.type === 'connect') {
           useStore.getState().setConnect(msg.status);
+        } else if (msg.type === 'chat_contexts') {
+          useStore.getState().updateChatContexts(msg.contexts, msg.replace);
         } else if (msg.type === 'widgets') {
           useStore.getState().setWidgets(msg.widgets);
         } else if (msg.type === 'popups') {

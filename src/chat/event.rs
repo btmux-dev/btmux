@@ -145,6 +145,19 @@ pub struct TurnUsage {
     pub cost_usd: Option<f64>,
 }
 
+/// How full the agent's context window is.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
+pub struct ContextUsage {
+    /// Tokens in context as of the last request.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub used: u64,
+    /// The window's size, when known.
+    #[serde(default)]
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub size: Option<u64>,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 pub struct ModeInfo {
@@ -283,6 +296,14 @@ pub enum ChatEvent {
     },
     SessionInfo {
         info: SessionInfo,
+    },
+    /// How full the context window is; sent when it changes.
+    Context {
+        #[cfg_attr(test, ts(type = "number"))]
+        used: u64,
+        #[serde(default)]
+        #[cfg_attr(test, ts(type = "number | null"))]
+        size: Option<u64>,
     },
     /// The agent's context was reset: it no longer sees earlier events.
     ContextReset {

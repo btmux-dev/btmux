@@ -9,7 +9,7 @@ pub mod codex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::event::{AgentCli, ChatEvent, HostCommand, ToolKind};
+use super::event::{AgentCli, ChatEvent, ContextUsage, HostCommand, ToolKind};
 
 /// How freely the agent may act, mapped onto each protocol.
 #[derive(
@@ -117,6 +117,22 @@ pub fn min_version(agent: AgentCli) -> [u64; 3] {
         AgentCli::Codex => [0, 173, 0],
         AgentCli::Agy => [1, 5, 24],
         AgentCli::Grok => [2, 0, 9],
+    }
+}
+
+/// Reports the context window's use if it changed since `last`. A zero
+/// size is unknown.
+pub(crate) fn report_context(
+    last: &mut Option<ContextUsage>,
+    used: u64,
+    size: Option<u64>,
+    out: &mut Out,
+) {
+    let size = size.filter(|size| *size > 0);
+    let now = Some(ContextUsage { used, size });
+    if *last != now {
+        *last = now;
+        out.event(ChatEvent::Context { used, size });
     }
 }
 

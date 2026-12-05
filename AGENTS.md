@@ -409,7 +409,13 @@ agents whose CLI `agents.rs` finds (as plan limits do, the shell's `PATH` asked
 once at startup), for the `new-chat` picker and the status bar's `ChatMenu`;
 sandboxed sessions use the guest shell's list from `SandboxHealth.chat_agents`,
 checked by the heartbeat. Markdown never renders raw HTML,
-links open with `noopener`, and remote images aren't loaded. The fake agents
+links open with `noopener`, and remote images aren't loaded. Drivers report
+the context window's use as `ChatEvent::Context` when it changes (Claude:
+the last main-agent message's input plus cache tokens, the window from
+results' per-model `contextWindow`, remembered; Codex: `last.totalTokens`;
+ACP: `usage_update`); `ChatState.context` keeps the latest, and control
+sockets get `ServerMessage::ChatContexts` (all on connect, then each change,
+keyed by pane and chat) for agent view's tiles. The fake agents
 (`frontend/test-bin/lib/fake-chat.ts`, behind `claude`, `codex`, `agy`, `grok`) run
 `chat-browser-test.ts`.
 

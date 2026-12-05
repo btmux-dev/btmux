@@ -6,11 +6,11 @@ use std::collections::{HashMap, VecDeque};
 
 use serde_json::{json, Value};
 
-use super::{headline, text_of, Driver, Options, Out, Permissions};
+use super::{headline, report_context, text_of, Driver, Options, Out, Permissions};
 use crate::chat::event::{
-    Answer, ChatEvent, FileEdit, HostCommand, Location, ModeInfo, OptionKind, PermissionOption,
-    PlanEntry, PlanStatus, Question, QuestionOption, ResetKind, SessionInfo, SlashCommand,
-    ToolKind, ToolStatus, TurnEnd, TurnUsage,
+    Answer, ChatEvent, ContextUsage, FileEdit, HostCommand, Location, ModeInfo, OptionKind,
+    PermissionOption, PlanEntry, PlanStatus, Question, QuestionOption, ResetKind, SessionInfo,
+    SlashCommand, ToolKind, ToolStatus, TurnEnd, TurnUsage,
 };
 
 const MAX_OUTPUT: usize = crate::chat::transcript::MAX_OUTPUT;
@@ -48,6 +48,11 @@ pub struct Claude {
     models: Vec<(String, Option<String>, Vec<String>)>,
     /// The model `get_settings` last reported.
     applied_model: Option<String>,
+    /// The context last reported, and the model of the message it came from.
+    context: Option<ContextUsage>,
+    context_model: Option<String>,
+    /// Context window sizes by model, from results.
+    windows: HashMap<String, u64>,
 }
 
 impl Claude {
@@ -82,6 +87,9 @@ impl Claude {
             settings_requests: HashMap::new(),
             models: Vec::new(),
             applied_model: None,
+            context: None,
+            context_model: None,
+            windows: HashMap::new(),
         }
     }
 
@@ -238,8 +246,61 @@ impl Claude {
         }
     }
 
+    /// The window of the model last seen, else the only one known.
+    fn window(&self) -> Option<u64> {
+        let model = self.context_model.as_deref();
+        model
+            .and_then(|model| self.windows.get(model).copied())
+            .or_else(|| {
+                let mut sizes = self.windows.values();
+                match (sizes.next(), sizes.next()) {
+                    (Some(size), None) => Some(*size),
+                    _ => None,
+                }
+            })
+    }
+
+    /// Tokens in context, as Claude Code's status line counts them: the
+    /// request's input, cached or not. Output can be stale on partial messages.
+    fn on_message_usage(&mut self, message: &Value, out: &mut Out) {
+        let usage = &message["usage"];
+        if !usage.is_object() || message["model"] == "<synthetic>" {
+            return;
+        }
+        let used = [
+            "input_tokens",
+            "cache_creation_input_tokens",
+            "cache_read_input_tokens",
+        ]
+        .iter()
+        .filter_map(|key| usage[*key].as_u64())
+        .fold(0_u64, u64::saturating_add);
+        self.context_model = message["model"].as_str().map(str::to_owned);
+        let size = self.window();
+        report_context(&mut self.context, used, size, out);
+    }
+
+    /// Learns context window sizes from a result's per-model usage.
+    fn on_model_usage(&mut self, result: &Value, out: &mut Out) {
+        for key in ["model_usage_since_last_result", "modelUsage"] {
+            let Some(models) = result[key].as_object() else {
+                continue;
+            };
+            for (model, usage) in models {
+                if let Some(size) = usage["contextWindow"].as_u64().filter(|size| *size > 0) {
+                    self.windows.insert(model.clone(), size);
+                }
+            }
+        }
+        if let Some(used) = self.context.map(|context| context.used) {
+            let size = self.window();
+            report_context(&mut self.context, used, size, out);
+        }
+    }
+
     fn on_assistant(&mut self, message: &Value, out: &mut Out) {
         self.start_turn(out);
+        self.on_message_usage(message, out);
         let id = message["id"].as_str().unwrap_or("message").to_string();
         let Some(blocks) = message["content"].as_array() else {
             return;
@@ -319,6 +380,7 @@ impl Claude {
             cached_tokens: usage["cache_read_input_tokens"].as_u64(),
             cost_usd: result["total_cost_usd"].as_f64(),
         };
+        self.on_model_usage(result, out);
         for (request_id, _) in self.pending.drain() {
             out.event(ChatEvent::RequestDone {
                 request_id,
@@ -1309,6 +1371,50 @@ mod tests {
             )
             .unwrap();
         assert_eq!(claude.info.efforts, Some(vec![]));
+    }
+
+    #[test]
+    fn context_counts_input_and_learns_the_window_from_results() {
+        let mut claude = driver();
+        let contexts = |events: &[ChatEvent]| -> Vec<(u64, Option<u64>)> {
+            events
+                .iter()
+                .filter_map(|e| match e {
+                    ChatEvent::Context { used, size } => Some((*used, *size)),
+                    _ => None,
+                })
+                .collect()
+        };
+        let events = fixtures::replay(&mut claude, "claude-edit.jsonl");
+        assert_eq!(
+            contexts(&events),
+            [(25_627, None), (28_217, None), (28_217, Some(1_000_000))]
+        );
+        // The window is remembered; a subagent's context is its own.
+        let mut out = Out::default();
+        let message = |parent: Value, model: &str, input: u64| {
+            json!({"type": "assistant", "parent_tool_use_id": parent, "message": {
+                "id": "m", "model": model, "content": [],
+                "usage": {"input_tokens": input, "cache_creation_input_tokens": 0,
+                    "cache_read_input_tokens": 0, "output_tokens": 5}}})
+        };
+        claude.receive(message(json!("toolu_1"), "claude-haiku-5-5", 99), &mut out);
+        claude.receive(message(Value::Null, "claude-haiku-5-5", 30_000), &mut out);
+        claude.receive(message(Value::Null, "<synthetic>", 0), &mut out);
+        assert_eq!(contexts(&out.events), [(30_000, Some(1_000_000))]);
+        // With several windows known, the message's model picks one.
+        let mut out = Out::default();
+        claude.receive(
+            json!({"type": "result", "subtype": "success", "usage": {},
+                "modelUsage": {"claude-big": {"contextWindow": 2_000_000}}}),
+            &mut out,
+        );
+        claude.receive(message(Value::Null, "claude-big", 30_000), &mut out);
+        claude.receive(message(Value::Null, "claude-other", 30_000), &mut out);
+        assert_eq!(
+            contexts(&out.events),
+            [(30_000, Some(2_000_000)), (30_000, None)]
+        );
     }
 
     #[test]
