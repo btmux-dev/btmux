@@ -5797,6 +5797,35 @@
           },
           {
             "type": "object",
+            "description": "How full the context window is; sent when it changes.",
+            "required": [
+              "used",
+              "type"
+            ],
+            "properties": {
+              "used": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "size": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "context"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "required": [
               "message",
               "type"
@@ -5874,6 +5903,17 @@
           },
           "info": {
             "$ref": "#/components/schemas/SessionInfo"
+          },
+          "context": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ContextUsage",
+                "description": "How full the context window was last reported."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "pending": {
             "type": "array",
@@ -5977,6 +6017,30 @@
           "success",
           "failure"
         ]
+      },
+      "ContextUsage": {
+        "type": "object",
+        "description": "How full the agent's context window is.",
+        "required": [
+          "used"
+        ],
+        "properties": {
+          "used": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tokens in context as of the last request.",
+            "minimum": 0
+          },
+          "size": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The window's size, when known.",
+            "minimum": 0
+          }
+        }
       },
       "CpuInfo": {
         "type": "object",

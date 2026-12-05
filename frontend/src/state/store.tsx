@@ -9,6 +9,7 @@ import type {
   ConnectStatus,
   Editor,
   ForgeStatus,
+  PaneContext,
   Task,
   TaskProfile,
   PopupSummary,
@@ -65,6 +66,9 @@ interface AppStore {
   setForges: (statuses: ForgeStatus[]) => void;
   agentTelemetry: Record<string, AgentTelemetry>;
   updateAgentTelemetry: (panes: AgentTelemetry[], replace?: boolean, removed?: string[]) => void;
+  /** Chats' context windows by pane, for views not following the chat. */
+  chatContexts: Record<string, PaneContext>;
+  updateChatContexts: (contexts: PaneContext[], replace: boolean) => void;
   // The server's `--tailscale` status; null without it.
   tailscale: TailscaleStatus | null;
   // How the server's version compares to the latest release; null until known.
@@ -318,6 +322,13 @@ export const useStore = create<AppStore>((set, get) => ({
       for (const pane of panes) agentTelemetry[pane.pane_id] = mergeTelemetry(agentTelemetry[pane.pane_id], pane);
       for (const id of removed) delete agentTelemetry[id];
       return { agentTelemetry };
+    }),
+  chatContexts: {},
+  updateChatContexts: (contexts, replace) =>
+    set((state) => {
+      const chatContexts = replace ? {} : { ...state.chatContexts };
+      for (const context of contexts) chatContexts[context.pane_id] = context;
+      return { chatContexts };
     }),
   tailscale: null,
   updateStatus: null,

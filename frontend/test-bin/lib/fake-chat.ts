@@ -101,6 +101,11 @@ function script(text: string): Step[] {
   ];
 }
 
+// Tokens in context each turn reports: 42k, then 2k more a turn; "full context" fills 85%.
+const CONTEXT_WINDOW = 1_000_000;
+let context = 40_000;
+const nextContext = (text: string) => (context = /full context/i.test(text) ? 850_000 : context + 2_000);
+
 // The task of the chat's first step; follow-ups name only `btmux task report`.
 let task: string | undefined;
 const taskStep = (text: string) => {
@@ -171,11 +176,14 @@ async function claude() {
       session_id: session,
       total_cost_usd: 0.0123,
       usage: { input_tokens: 1200, output_tokens: 340, cache_read_input_tokens: 800 },
+      model_usage_since_last_result: { [model]: { contextWindow: CONTEXT_WINDOW } },
     });
   async function run(text: string) {
     running = true;
     interrupted = false;
     init();
+    const used = nextContext(text);
+    const usage = { input_tokens: 2, cache_creation_input_tokens: 1_000, cache_read_input_tokens: used - 1_002, output_tokens: 5 };
     const message = id('msg_');
     stream({ type: 'message_start', message: { id: message, model } });
     let index = 0;
@@ -185,7 +193,7 @@ async function claude() {
         stream({ type: 'content_block_delta', index, delta: type === 'text' ? { type: 'text_delta', text: piece } : { type: 'thinking_delta', thinking: piece } });
         await sleep(15);
       }
-      send({ type: 'assistant', message: { id: message, model, content: [{ type, [type]: body }] }, session_id: session });
+      send({ type: 'assistant', message: { id: message, model, content: [{ type, [type]: body }], usage }, session_id: session });
       stream({ type: 'content_block_stop', index });
       index++;
     };
@@ -337,6 +345,7 @@ async function codex() {
     interrupted = false;
     const turnId = `turn-${++turn}`;
     notify('turn/started', { threadId: thread, turn: { id: turnId } });
+    notify('thread/tokenUsage/updated', { threadId: thread, turnId, tokenUsage: { last: { totalTokens: nextContext(text) }, modelContextWindow: CONTEXT_WINDOW } });
     const say = async (body: string) => {
       const item = id('msg-');
       notify('item/started', { threadId: thread, turnId, item: { type: 'agentMessage', id: item, text: '' } });
@@ -517,6 +526,7 @@ async function acp(flavor: 'agy' | 'grok') {
   async function run(promptId: unknown, text: string) {
     interrupted = false;
     cancelled = false;
+    update({ sessionUpdate: 'usage_update', used: nextContext(text), size: CONTEXT_WINDOW });
     const chunk = async (kind: string, body: string) => {
       for (const piece of body.match(/.{1,12}/gs) ?? []) {
         update({ sessionUpdate: kind, content: { type: 'text', text: piece } });

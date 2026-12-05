@@ -15,6 +15,7 @@ use uuid::Uuid;
 use super::event::{HostCommand, HostMessage, HostSettings, ServerToHost};
 use super::store::{ChatServerMessage, Launch, PaneChat, Shown};
 use crate::ws::control::broadcast_state;
+use crate::ws::control::ServerMessage;
 use crate::ws::keepalive::{self, Keepalive};
 use crate::AppState;
 
@@ -92,6 +93,9 @@ async fn host_socket(state: AppState, pane_id: Uuid, socket: WebSocket) {
             .map(|chat| chat.id);
         if let Some((saved, events)) = loaded.filter(|_| restore) {
             mgr.chats.insert_loaded(pane_id, saved, events);
+            if let Some(context) = mgr.chats.context_change(pane_id) {
+                send_context(&mgr, context);
+            }
         }
         let (last_seq, conn, replaced) = mgr.chats.attach(pane_id, info.clone(), tx);
         if let Some(old) = replaced
@@ -255,7 +259,14 @@ async fn host_events(
     conn: u64,
     events: Vec<super::event::SeqEvent>,
 ) {
-    let changes = state.read().await.chats.host_events(pane_id, conn, events);
+    let changes = {
+        let mgr = state.read().await;
+        let mut changes = mgr.chats.host_events(pane_id, conn, events);
+        if let Some(context) = changes.as_mut().and_then(|c| c.context.take()) {
+            send_context(&mgr, context);
+        }
+        changes
+    };
     let Some(changes) = changes else { return };
     if changes.shown.is_none() && changes.session_id.is_none() {
         return;
@@ -275,6 +286,15 @@ async fn host_events(
         }
     }
     broadcast_state(&mgr);
+}
+
+/// Tells control sockets the context of a chat they don't follow.
+fn send_context(mgr: &crate::session::manager::SessionManager, context: super::store::PaneContext) {
+    let message = ServerMessage::ChatContexts {
+        contexts: vec![context],
+        replace: false,
+    };
+    let _ = mgr.events().send(serde_json::to_string(&message).unwrap());
 }
 
 fn set_shown(mgr: &mut crate::session::manager::SessionManager, pane_id: Uuid, shown: Shown) {
@@ -333,6 +353,9 @@ pub(crate) async fn load(state: &AppState, pane_id: Uuid, info: &PaneChat) {
         .is_some_and(|chat| chat.id == info.id)
     {
         mgr.chats.insert_loaded(pane_id, saved, events);
+        if let Some(context) = mgr.chats.context_change(pane_id) {
+            send_context(&mgr, context);
+        }
     }
 }
 

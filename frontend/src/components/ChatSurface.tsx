@@ -38,6 +38,8 @@ import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { Check, CheckCircle2, Circle, CircleDot, Ellipsis, ImageIcon, Sigma, SquareTerminal } from 'lucide-react';
 import type { AgentCli, AgentModels, ChatImage, PaneChat } from '../generated/protocol';
 import { chatConnection, type ChatConnectionState } from '../lib/chat/connection';
+import { ChatContext } from './ChatContext';
+import { shortCount } from '../lib/chat/context';
 import { loadedRenderTex, loadRenderTex, type RenderTex } from '../lib/katexLoad';
 import { editDiff, editStats, MAX_ROWS, toolTarget, type ChatView, type Row } from '../lib/chat/model';
 import { searchPaths } from '../lib/nativeEditor/quickOpen';
@@ -87,8 +89,6 @@ function useChat(paneId: string): ChatConnectionState {
   }, [connection]);
   return state;
 }
-
-const formatCount = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : String(n));
 
 function agentName(agent: AgentCli): string {
   return agent === 'agy' ? 'Antigravity CLI' : (AGENTS.get(agent)?.name ?? agent);
@@ -228,9 +228,10 @@ export function ChatSurface({
           <StateToken view={view} connected={connected} />
         </HStack>
         <HStack gap={1} vAlign="center" className="ml-auto min-w-0 shrink-0">
+          {view?.context && <ChatContext context={view.context} className="@max-md:hidden" />}
           {view && view.totals.input + view.totals.output > 0 && (
             <Text size="sm" color="secondary" hasTabularNumbers maxLines={1} className="@max-md:hidden" data-chat-usage>
-              {formatCount(view.totals.input + view.totals.output)} tokens
+              {shortCount(view.totals.input + view.totals.output)} tokens
               {view.totals.cost > 0 && ` · $${view.totals.cost.toFixed(2)}`}
             </Text>
           )}

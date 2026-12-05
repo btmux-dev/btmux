@@ -13,7 +13,9 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, mpsc};
 use uuid::Uuid;
 
-use super::event::{AgentCli, Answer, ChatEvent, HostCommand, SeqEvent, ServerToHost, TurnEnd};
+use super::event::{
+    AgentCli, Answer, ChatEvent, ContextUsage, HostCommand, SeqEvent, ServerToHost, TurnEnd,
+};
 use super::transcript::{request_id_of, ChatState, BUDGET};
 use crate::session::{AgentState, AgentStatus};
 
@@ -32,6 +34,16 @@ pub struct PaneChat {
     /// The agent's own session, which `--resume` continues.
     #[serde(default)]
     pub session_id: Option<String>,
+}
+
+/// How full a pane's chat's context window is, for tabs not following the
+/// chat (agent view's tiles).
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct PaneContext {
+    pub pane_id: Uuid,
+    pub chat_id: Uuid,
+    pub context: ContextUsage,
 }
 
 /// A chat as a browser first sees it.
@@ -133,6 +145,8 @@ struct Chat {
     shown: Option<Shown>,
     /// Changes when someone prompts the chat themselves.
     typed: u64,
+    /// The context last sent to control sockets.
+    sent_context: Option<ContextUsage>,
     saved_seq: u64,
     saved_bytes: u64,
     /// The next save rewrites the file.
@@ -149,6 +163,7 @@ impl Chat {
             answered: HashSet::new(),
             shown: None,
             typed: 0,
+            sent_context: None,
             saved_seq: 0,
             saved_bytes: 0,
             rewrite: true,
@@ -172,6 +187,20 @@ impl Chat {
                 .collect(),
             partial: partial.is_some(),
         }
+    }
+
+    /// The context, if it changed since control sockets last got it.
+    fn context_change(&mut self, pane: Uuid) -> Option<PaneContext> {
+        let context = self.transcript.state().context;
+        if context == self.sent_context {
+            return None;
+        }
+        self.sent_context = context;
+        Some(PaneContext {
+            pane_id: pane,
+            chat_id: self.info.id,
+            context: context?,
+        })
     }
 
     fn send_viewers(&self, message: &ChatServerMessage) {
@@ -215,6 +244,7 @@ pub enum ChatServerMessage {
 pub struct Changes {
     pub shown: Option<Shown>,
     pub session_id: Option<Option<String>>,
+    pub context: Option<PaneContext>,
 }
 
 /// A launch waiting for its `btmux agent-host` to ask for it.
@@ -455,6 +485,7 @@ impl Chats {
             return Some(changes);
         }
         chat.send_viewers(&ChatServerMessage::Events { events: kept });
+        changes.context = chat.context_change(pane);
         let shown = Shown::of(chat.transcript.state());
         if chat.shown.as_ref() != Some(&shown) {
             chat.shown = Some(shown.clone());
@@ -572,6 +603,31 @@ impl Chats {
             .unwrap()
             .get(&pane)
             .map_or(0, |chat| chat.typed)
+    }
+
+    /// Every loaded chat's context, for a control socket connecting.
+    pub fn contexts(&self) -> Vec<PaneContext> {
+        self.chats
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|(pane, chat)| {
+                Some(PaneContext {
+                    pane_id: *pane,
+                    chat_id: chat.info.id,
+                    context: chat.transcript.state().context?,
+                })
+            })
+            .collect()
+    }
+
+    /// The pane's context, if it changed since control sockets last got it.
+    pub fn context_change(&self, pane: Uuid) -> Option<PaneContext> {
+        self.chats
+            .lock()
+            .unwrap()
+            .get_mut(&pane)?
+            .context_change(pane)
     }
 
     /// The state of the pane's chat, if loaded.

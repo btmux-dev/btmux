@@ -8,6 +8,11 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Added
+
+- Chats show how full the agent's context window is, as tokens and percent
+  used, in their header and on their tile in agent view.
+
 ## [0.0.238] - 2026-12-05
 
 ### Added

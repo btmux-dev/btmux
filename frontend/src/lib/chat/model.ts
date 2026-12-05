@@ -3,6 +3,7 @@
 import type {
   ChatSnapshot,
   ChatState,
+  ContextUsage,
   FileEdit,
   Location,
   PermissionOption,
@@ -85,6 +86,8 @@ export interface ChatView {
   pending: Row[];
   lastTurn: ChatState['last_turn'];
   totals: Totals;
+  /** How full the context window is, once the agent says. */
+  context: ContextUsage | null;
   lastSeq: number;
   /** Bumped on every change. */
   version: number;
@@ -114,6 +117,7 @@ export function emptyView(snapshot: ChatSnapshot): ChatView {
     pending: [],
     lastTurn: null,
     totals: { input: 0, output: 0, cost: 0 },
+    context: null,
     lastSeq: 0,
     version: 0,
   };
@@ -167,6 +171,7 @@ export function applySnapshot(view: ChatView, snapshot: ChatSnapshot) {
   view.sessionId = snapshot.session_id;
   view.running = snapshot.state.running;
   view.lastTurn = snapshot.state.last_turn;
+  view.context = snapshot.state.context;
   const pending = new Set(snapshot.state.pending.map((event) => requestOf(event)));
   for (const row of view.rows) {
     if (row.kind !== 'permission' && row.kind !== 'question') continue;
@@ -367,6 +372,9 @@ function push(view: ChatView, event: SeqEvent) {
       add(view, { key, rev: 0, kind: 'turn', reason: event.reason, usage: event.usage, message: event.message });
       break;
     }
+    case 'context':
+      view.context = { used: event.used, size: event.size };
+      break;
     case 'session_info':
       view.info = event.info;
       if (event.info.session_id) view.sessionId = event.info.session_id;

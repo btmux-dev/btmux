@@ -172,6 +172,7 @@ impl Printer {
                 let _ = write!(out, "{RED}{}{RESET}\r\n", crlf(message));
             }
             ChatEvent::SessionInfo { .. }
+            | ChatEvent::Context { .. }
             | ChatEvent::TurnStarted
             | ChatEvent::ToolUpdate { .. }
             | ChatEvent::AssistantDelta { .. }

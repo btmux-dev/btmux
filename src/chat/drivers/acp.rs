@@ -161,6 +161,7 @@ pub struct Acp {
     effort_requests: HashMap<u64, String>,
     /// Running tool calls' kinds, while the driver approves edits.
     tool_kinds: HashMap<String, String>,
+    context: Option<crate::chat::event::ContextUsage>,
 }
 
 impl Acp {
@@ -208,6 +209,7 @@ impl Acp {
             switching_model: None,
             effort_requests: HashMap::new(),
             tool_kinds: HashMap::new(),
+            context: None,
         }
     }
 
@@ -676,6 +678,12 @@ impl Acp {
                     .collect();
                 self.info_changed(out);
             }
+            "usage_update" => {
+                if let Some(used) = update["used"].as_u64() {
+                    let size = update["size"].as_u64().filter(|size| *size > 0);
+                    super::report_context(&mut self.context, used, size, out);
+                }
+            }
             "current_mode_update" => {
                 self.info.mode = update["currentModeId"].as_str().map(str::to_owned);
                 self.info_changed(out);
@@ -1039,6 +1047,29 @@ mod tests {
             writes.extend(out.writes);
         }
         (acp, events, writes)
+    }
+
+    #[test]
+    fn usage_updates_are_the_context() {
+        let (_, events, _) = replay("acp-edit.jsonl", Options::default());
+        let contexts: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                ChatEvent::Context { used, size } => Some((*used, *size)),
+                _ => None,
+            })
+            .collect();
+        let size = Some(1_048_576);
+        assert_eq!(
+            contexts,
+            [
+                (0, size),
+                (10_002, size),
+                (10_083, size),
+                (10_198, size),
+                (10_288, size)
+            ]
+        );
     }
 
     #[test]

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use serde::Serialize;
 
-use super::event::{ChatEvent, SeqEvent, SessionInfo, TurnEnd};
+use super::event::{ChatEvent, ContextUsage, SeqEvent, SessionInfo, TurnEnd};
 
 /// What a transcript keeps before shortening the oldest tool output.
 pub const BUDGET: usize = 32 * 1024 * 1024;
@@ -31,6 +31,8 @@ pub struct LastTurn {
 pub struct ChatState {
     pub running: bool,
     pub info: SessionInfo,
+    /// How full the context window was last reported.
+    pub context: Option<ContextUsage>,
     /// Unanswered permissions and questions, oldest first.
     pub pending: Vec<SeqEvent>,
     pub last_turn: Option<LastTurn>,
@@ -72,6 +74,12 @@ impl ChatState {
                 .pending
                 .retain(|pending| request_id_of(pending) != Some(request_id)),
             ChatEvent::SessionInfo { info } => self.info = info.clone(),
+            ChatEvent::Context { used, size } => {
+                self.context = Some(ContextUsage {
+                    used: *used,
+                    size: *size,
+                })
+            }
             _ => {}
         }
     }
@@ -341,5 +349,34 @@ mod tests {
         }
         assert!(small.since(0).count() < 4);
         assert_eq!(small.last_seq(), 4);
+    }
+
+    #[test]
+    fn context_outlives_its_event() {
+        let mut transcript = Transcript::new(4 * 1024);
+        transcript.push(at(
+            1,
+            ChatEvent::Context {
+                used: 42_000,
+                size: Some(1_000_000),
+            },
+        ));
+        for seq in 2..6 {
+            transcript.push(at(
+                seq,
+                ChatEvent::AssistantMessage {
+                    id: seq.to_string(),
+                    text: "x".repeat(2 * 1024),
+                },
+            ));
+        }
+        assert!(transcript.since(0).all(|e| e.seq != 1));
+        assert_eq!(
+            transcript.state().context,
+            Some(ContextUsage {
+                used: 42_000,
+                size: Some(1_000_000)
+            })
+        );
     }
 }

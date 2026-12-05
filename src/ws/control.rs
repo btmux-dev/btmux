@@ -133,6 +133,14 @@ fn initial_messages(mgr: &crate::session::manager::SessionManager) -> Vec<String
         })
         .unwrap(),
     );
+    // Sent when empty too, replacing what a tab kept from before.
+    messages.push(
+        serde_json::to_string(&ServerMessage::ChatContexts {
+            contexts: mgr.chats.contexts(),
+            replace: true,
+        })
+        .unwrap(),
+    );
     messages.push(mgr.tasks.message());
     messages.push(mgr.tasks.profiles.message());
     messages
@@ -1354,6 +1362,12 @@ pub enum ServerMessage {
     Connect {
         status: crate::connect::status::ConnectStatus,
     },
+    /// How full chats' context windows are: all on connect (`replace`),
+    /// then each change.
+    ChatContexts {
+        contexts: Vec<crate::chat::store::PaneContext>,
+        replace: bool,
+    },
     /// All open pane widgets; sent on connect and on change.
     Widgets {
         widgets: Vec<crate::widget::WidgetSummary>,
@@ -1512,11 +1526,15 @@ mod tests {
             Err(tokio::sync::broadcast::error::RecvError::Lagged(_))
         ));
         let state = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
-        let [config, snapshot, update, sandbox, github, popups, widgets, tasks, profiles] =
+        let [config, snapshot, update, sandbox, github, popups, widgets, contexts, tasks, profiles] =
             &resynchronize(&mut events, &state).await[..]
         else {
-            panic!("expected config, state, update, sandbox, github, popups, widgets, tasks, and task profiles");
+            panic!("expected config, state, update, sandbox, github, popups, widgets, chat contexts, tasks, and task profiles");
         };
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(contexts).unwrap(),
+            serde_json::json!({"type": "chat_contexts", "contexts": [], "replace": true})
+        );
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(tasks).unwrap(),
             serde_json::json!({"type": "tasks", "tasks": []})

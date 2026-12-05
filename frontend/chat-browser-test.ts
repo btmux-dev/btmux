@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { chromium, devices, webkit, type Page } from 'playwright';
+import { chromium, devices, webkit, type Locator, type Page } from 'playwright';
 import { waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
@@ -108,6 +108,21 @@ try {
   assert(args.includes('--input-format') && args.includes('--session-id'), args.join(' '));
   assert.equal(args[args.indexOf('--permission-mode') + 1], 'auto', 'auto mode by default');
 
+  // The context window's use is in the header, and on the chat's tile in agent view.
+  const contextText = (scope: Locator) => scope.locator('[data-chat-context]').first();
+  await until('the context in the header', async () => (await contextText(surface(page, claude)).textContent()) === '42k / 1M · 4%');
+  await page.evaluate(async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    useStore.getState().setAgentGridOpen(true);
+  });
+  await page.locator(`[data-agent-row="${claude}"]`).getByRole('button', { name: 'Show live pane', exact: true }).click();
+  const tile = page.locator(`[data-agent-tile="${claude}"]`);
+  await until('the context on the tile', async () => (await contextText(tile).textContent()) === '42k / 1M · 4%');
+  await page.evaluate(async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    useStore.getState().setAgentGridOpen(false);
+  });
+
   // Its effort is in the header, with the efforts its model takes.
   await surface(page, claude).getByRole('button', { name: 'max effort', exact: true }).click();
   await page.getByRole('menuitem', { name: 'low', exact: true }).click();
@@ -121,9 +136,11 @@ try {
   // REST and MCP read it without deltas.
   const read = (await (await page.request.get(`${url}/api/panes/${claude}/chat`)).json()) as {
     live: boolean;
+    state: { context: { used: number; size: number | null } | null };
     events: { type: string; text?: string }[];
   };
   assert(read.live);
+  assert.deepEqual(read.state.context, { used: 42_000, size: 1_000_000 });
   assert(read.events.some((e) => e.type === 'assistant_message' && e.text === 'You said: hello there'));
   assert(!read.events.some((e) => e.type === 'assistant_delta'));
 
@@ -364,6 +381,11 @@ try {
   assert.equal(switched.approvalPolicy, 'untrusted');
   assert.equal(switched.approvalsReviewer, 'user');
   assert.deepEqual(switched.sandboxPolicy, { type: 'workspaceWrite', writableRoots: ['/fake-root'], networkAccess: true });
+  // A nearly full context shows as a warning.
+  await say(page, codex, 'full context');
+  const codexContext = surface(page, codex).locator('[data-chat-context]');
+  await until('the full context', async () => (await codexContext.textContent()) === '850k / 1M · 85%');
+  assert.match((await codexContext.getAttribute('class')) ?? '', /\btext-warning\b/);
 
   // A model without efforts, named as it resolves, offers none.
   const haiku = await createChat(page, { pane_id: first, agent: 'claude', model: 'fake-haiku-1', prompt: 'hello haiku' });
@@ -383,6 +405,7 @@ try {
   // Antigravity CLI over ACP, ending the chat.
   const agy = await createChat(page, { pane_id: first, agent: 'agy', prompt: 'hello agy' });
   await shows(page, agy, 'You said: hello agy');
+  await until('the context over ACP', async () => (await surface(page, agy).locator('[data-chat-context]').textContent()) === '42k / 1M · 4%');
   await surface(page, agy).getByRole('button', { name: 'Chat actions', exact: true }).click();
   await page.getByRole('menuitem', { name: 'End the chat and close the pane', exact: true }).click();
   await surface(page, agy).waitFor({ state: 'detached', timeout: 20_000 });

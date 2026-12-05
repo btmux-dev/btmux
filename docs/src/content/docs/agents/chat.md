@@ -48,7 +48,14 @@ or drop images to send them with the message. While the agent works:
   wins; the pane also takes a number.
 
 The status beside the agent's name says whether it is working, needs you,
-failed, or has ended. A file an edit changed opens in the editor over the
+failed, or has ended. The right of the header shows how full the agent's
+context window is, such as `42k / 1M · 4%`: the tokens in context as of the
+agent's last request, the window's size, and the percent used, turning to a
+warning color past 80%. It updates during a turn, shows only the tokens
+until the agent reports the window's size, and goes down after the agent
+compacts the conversation. Hover it for exact figures. Beside it are the
+tokens and cost of the chat's turns so far. Narrow panes hide both. The
+chat's tile in the [agent view](index.md) shows the context too. A file an edit changed opens in the editor over the
 pane when you click its path. **Show the terminal** hides the chat, which
 **Show chat** on the pane brings back; the pane shows the transcript as
 text. The chat's menu has:
@@ -159,3 +166,12 @@ into chat events, prints them in the pane, and sends them to the server over
 `/ws/panes/<id>/agent-host`, reconnecting after drops and upgrades. Clients
 follow a chat over `/ws/chat/<pane>`. Its state counts as the agent's status,
 so notifications, the agent view, and waits work as for agents in terminals.
+
+The context comes from each agent's own report: for Claude Code, the input,
+cache creation, and cache read tokens of the last main-agent message (as its
+status line counts them; subagents have their own context), with the window
+from its turn results; for Codex, the last request's total tokens and
+`modelContextWindow` from `thread/tokenUsage/updated`; and for ACP agents,
+the `usage_update` session update. The latest value is part of the chat's
+state, so `read_chat` and `GET /api/panes/<id>/chat` include it, and control
+sockets get it as `chat_contexts` when it changes, for the agent view.
