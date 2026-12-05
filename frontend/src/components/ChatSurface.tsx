@@ -229,15 +229,17 @@ export function ChatSurface({
         </HStack>
         <HStack gap={1} vAlign="center" className="ml-auto min-w-0 shrink-0">
           {/* Apart from each other, as each has its own " · ". */}
-          <HStack gap={3} vAlign="center" className="mr-1 @max-md:hidden">
-            {view?.context && <ChatContext context={view.context} />}
-            {view && view.totals.input + view.totals.output > 0 && (
-              <Text size="sm" color="secondary" hasTabularNumbers maxLines={1} data-chat-usage>
-                {shortCount(view.totals.input + view.totals.output)} tokens
-                {view.totals.cost > 0 && ` · $${view.totals.cost.toFixed(2)}`}
-              </Text>
-            )}
-          </HStack>
+          {view && (view.context || view.totals.input + view.totals.output > 0) && (
+            <HStack gap={3} vAlign="center" className="mr-1 @max-md:hidden">
+              {view.context && <ChatContext context={view.context} />}
+              {view.totals.input + view.totals.output > 0 && (
+                <Text size="sm" color="secondary" hasTabularNumbers maxLines={1} data-chat-usage>
+                  {shortCount(view.totals.input + view.totals.output)} tokens
+                  {view.totals.cost > 0 && ` · $${view.totals.cost.toFixed(2)}`}
+                </Text>
+              )}
+            </HStack>
+          )}
           <ToggleButton
             label="Render LaTeX"
             tooltip="Render LaTeX"

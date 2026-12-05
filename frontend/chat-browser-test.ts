@@ -111,6 +111,9 @@ try {
   // The context window's use is in the header, and on the chat's tile in agent view.
   const contextText = (scope: Locator) => scope.locator('[data-chat-context]').first();
   await until('the context in the header', async () => (await contextText(surface(page, claude)).textContent()) === '42k / 1M · 4%');
+  await contextText(surface(page, claude)).hover();
+  await page.getByText('42,000 of 1,000,000 tokens in context (4% used)', { exact: true }).waitFor();
+  await page.mouse.move(0, 0);
   await page.evaluate(async () => {
     const { useStore } = await import('/src/state/store.tsx' as string);
     useStore.getState().setAgentGridOpen(true);
@@ -228,6 +231,7 @@ try {
         }),
       );
     }
+    assert(!(await surface(page, claude).locator('[data-chat-context]').isVisible()), `context hidden at ${width}px`);
   }
   // There the actions menu has the effort, which the header clips.
   await surface(page, claude).getByRole('button', { name: 'Chat actions', exact: true }).click();
