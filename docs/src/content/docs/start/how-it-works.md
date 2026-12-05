@@ -35,12 +35,15 @@ one or more **panes**, each with its own shell.
 | Close the last desktop window (its own server) | Kept   | Lost, unless you [keep it running](desktop.md#keeping-shells-running) | Lost, likewise |
 
 After a restart, each pane starts a fresh shell in the directory it was in.
+[Chats](../agents/chat.md) are saved and can be resumed, and a
+[task](../agents/tasks.md) starts its interrupted step again with a new agent.
 See [how in-place upgrades work](../internals/upgrade.md).
 
 ## Over a pane
 
 The [editors](../features/editors.md) and the
-[browser](../features/browser.md) cover the active pane. The
+[browser](../features/browser.md) cover the active pane, and a
+[chat](../agents/chat.md) covers the pane its agent runs in. The
 [file browser](../features/files-and-git.md), process viewer, and agent view
 open as dialogs.
 

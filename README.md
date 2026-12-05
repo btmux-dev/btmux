@@ -16,20 +16,28 @@ macOS, Linux, and Windows. Powered by
 [First steps](https://btmux-dev.github.io/btmux/start/first-steps/) ·
 [Changelog](https://btmux-dev.github.io/btmux/project/changelog/)
 
-https://github.com/user-attachments/assets/0de7c12a-b7b3-4151-859e-c44684bc1472
+<https://github.com/user-attachments/assets/0de7c12a-b7b3-4151-859e-c44684bc1472>
 
 ## Highlights
 
 - tmux-style sessions, windows, splits, zoom, and key bindings
 - Server-side sessions with simultaneous clients
-- Tailscale HTTPS access with QR sign-in for mobile
+- Coding agent support:
+  - Status tracking and notifications
+  - Usage and plan limits
+  - Chat and TUI mode
+  - Tasks: agents plan, implement, and review a change in a worktree, through to a merged pull request
 - File and Git browser, process viewer, and web browser
-- Native editor with language servers, Neovim GUI, and VS Code
-- Coding agent status tracking, usage, and notifications
-- Sandboxed sessions in a Multipass VM with selected directories mounted
-- LaTeX overlay, shader wallpapers, and base16/base24 themes
-- tmux-style CLI, REST API, MCP server, and agent skill
-- Single self-contained binary (~20 MB), and a Nix Home Manager module
+- Tailscale HTTPS access with QR sign-in for mobile devices
+- Choice of editors:
+  - Built-in modern editor with LSP support and vim mode.
+  - Neovim GUI
+  - VS Code integration
+- Sandboxed sessions using [Multipass](https://canonical.com/multipass)
+- LaTeX rendering, shader wallpapers, and base16/base24 themes
+- Automation and agent use: CLI, REST API, MCP server, and agent skill
+- Nix package and Home Manager module
+- Single self-contained binary
 
 ## Install
 
