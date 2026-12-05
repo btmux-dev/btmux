@@ -1787,9 +1787,11 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
             let set = mgr.tasks.update(id, |t| {
                 t.merge_in_flight = false;
                 withdrawn.clone()?;
-                // Only a poll could have moved it on, seeing the merge.
-                if t.phase != Phase::Ready {
-                    return Err(runner::ALREADY_MERGED.into());
+                match t.phase {
+                    Phase::Ready => {}
+                    // A poll saw the merge.
+                    Phase::Merged => return Err(runner::ALREADY_MERGED.into()),
+                    _ => return Err("The task moved on; the merge mode is unchanged".into()),
                 }
                 t.merge = MergeMode::Manual;
                 t.merge_armed = false;
@@ -1811,6 +1813,9 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
             }
             if task.cleaned_up {
                 return Err("Already cleaned up".into());
+            }
+            if task.merge_in_flight {
+                return Err(MERGING.into());
             }
             // Confirmed by the user, so the worktree's changes go too.
             runner::clean_up(state, &task, keep_branch, true).await?;
@@ -2551,6 +2556,7 @@ esac
             TaskAction::Merge,
             TaskAction::Cancel,
             TaskAction::FixChecks,
+            TaskAction::CleanUp { keep_branch: true },
         ] {
             let refused = act(&state, id, action.clone()).await.unwrap_err();
             assert!(refused.contains("merge"), "{action:?}: {refused}");
