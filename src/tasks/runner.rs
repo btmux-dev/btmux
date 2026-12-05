@@ -629,7 +629,7 @@ checks failed. Retry, or merge again, once that's resolved.",
                     let auto = task.merge == MergeMode::Auto && task.merge_requested_at.is_none();
                     if auto && current.status == PrStatus::Open {
                         // Not if the user acted meanwhile.
-                        merge(state, task.id).await?;
+                        merge(state, task.id, true).await?;
                     }
                 }
                 Checks::Fix => {
@@ -951,19 +951,7 @@ async fn redraft(state: &AppState, task: &Task, index: usize) -> Result<bool, St
         return Ok(false);
     }
     if task.merge_armed {
-        if seen.auto_merge {
-            disarm(
-                state,
-                &Task {
-                    pr: Some(seen.clone()),
-                    ..task.clone()
-                },
-            )
-            .await?;
-            seen.auto_merge = false;
-        } else {
-            git::pr_dequeue(&shell, &dir, seen.forge, &seen.url).await?;
-        }
+        withdraw(state, task, &mut seen).await?;
     }
     if marked_ready && seen.status == PrStatus::Open {
         git::pr_draft(&shell, &dir, seen.forge, &seen.url).await?;
@@ -980,6 +968,55 @@ async fn redraft(state: &AppState, task: &Task, index: usize) -> Result<bool, St
         false
     });
     Ok(prepared == Some(true))
+}
+
+/// Stops the forge merging `seen`, as btmux asked it to: turns off its
+/// auto-merge, else takes it out of the merge queue.
+async fn withdraw(state: &AppState, task: &Task, seen: &mut TaskPr) -> Result<(), String> {
+    if seen.auto_merge {
+        let viewed = Task {
+            pr: Some(seen.clone()),
+            ..task.clone()
+        };
+        disarm(state, &viewed).await?;
+        seen.auto_merge = false;
+    } else {
+        let shell = state.read().await.shell().to_owned();
+        git::pr_dequeue(&shell, &task_dir(task)?, seen.forge, &seen.url).await?;
+    }
+    Ok(())
+}
+
+/// Takes back a merge btmux asked for, which the forge may still carry out,
+/// as the task is to be merged by hand.
+pub async fn withdraw_merge(state: &AppState, task: &Task) -> Result<(), String> {
+    let Some(pr) = task.pr.as_ref().filter(|_| task.merge_armed) else {
+        return Ok(());
+    };
+    let shell = state.read().await.shell().to_owned();
+    // The last poll may predate an auto-merge.
+    let mut seen = git::pr_view(&shell, &task_dir(task)?, pr.forge, &pr.url)
+        .await?
+        .ok_or("The pull request could not be found")?;
+    // A merged or closed one is the poll's to record.
+    if !matches!(seen.status, PrStatus::Draft | PrStatus::Open) {
+        return Ok(());
+    }
+    withdraw(state, task, &mut seen).await?;
+    let mgr = state.read().await;
+    mgr.tasks.update(task.id, |t| {
+        // Not a merge asked for since.
+        if t.merge_in_flight || t.merge_requested_at != task.merge_requested_at {
+            return;
+        }
+        t.merge_armed = false;
+        t.merge_requested_at = None;
+        if let Some(pr) = t.pr.as_mut() {
+            pr.auto_merge = false;
+        }
+    });
+    mgr.tasks.wake();
+    Ok(())
 }
 
 /// Sends a ready task back to its implementer to fix failed checks.
@@ -1689,11 +1726,15 @@ async fn finish_plan(state: &AppState, task: &Task, index: usize) -> Result<(), 
 
 /// Asks the forge to merge the task's pull request at the commit last checked.
 /// The task is merged once a poll sees it: the forge may only queue it.
-/// Returns whether the task was ready to merge.
-pub async fn merge(state: &AppState, id: TaskId) -> Result<bool, String> {
+/// Returns whether the task was ready to merge. `auto` is the runner's merge,
+/// which the task must still want.
+pub async fn merge(state: &AppState, id: TaskId, auto: bool) -> Result<bool, String> {
     // Claimed against the current task, so a cancel can't slip in.
     let claimed = state.read().await.tasks.update(id, |task| {
         if task.phase != Phase::Ready || task.merge_in_flight {
+            return None;
+        }
+        if auto && (task.merge != MergeMode::Auto || task.merge_requested_at.is_some()) {
             return None;
         }
         let pr = task

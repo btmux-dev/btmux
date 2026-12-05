@@ -1457,7 +1457,7 @@ check_rounds: Array<ChecksRound>,
 request: TaskRequest | null, };
 
 // prettier-ignore
-export type TaskAction = { "type": "cancel" } | { "type": "retry" } | { "type": "restart_step" } | { "type": "mark_done", summary: string | null, } | { "type": "nudge" } | { "type": "fix_checks" } | { "type": "resolve_conflicts" } | { "type": "merge" } | { "type": "add_stages", stages: Array<ReviewStage>, } | { "type": "remove_stage", index: number,
+export type TaskAction = { "type": "cancel" } | { "type": "retry" } | { "type": "restart_step" } | { "type": "mark_done", summary: string | null, } | { "type": "nudge" } | { "type": "fix_checks" } | { "type": "resolve_conflicts" } | { "type": "merge" } | { "type": "set_merge", merge: MergeMode, } | { "type": "add_stages", stages: Array<ReviewStage>, } | { "type": "remove_stage", index: number,
 /**
  * The stage list the caller selected from, if it has one.
  */

@@ -49,6 +49,7 @@ type Task = {
   steps: { kind: string; head: string | null; launched: boolean }[];
   check_rounds: { after: number; state: string }[];
   worktree: string | null;
+  merge: 'auto' | 'manual';
   merge_requested_at: number | null;
   marked_ready: boolean | null;
 };
@@ -290,6 +291,24 @@ try {
   await page.getByRole('alertdialog').getByRole('button', { name: 'Merge' }).click();
   await waitForTask(4, (task) => task.merge_requested_at != null);
   assert(existsSync(path.join(gh, 'pr', 'automerge')), 'GitHub merges it by itself');
+  // Switched to automatic, then back to merging by hand: btmux turns off the
+  // auto-merge it asked for, and merges again only when asked.
+  const merging = fourth.getByRole('combobox', { name: 'Merging' });
+  const setMerge = async (label: string) => {
+    await merging.click();
+    await page.getByRole('option', { name: label }).click();
+  };
+  await setMerge('Automatic, once checks pass');
+  await waitForTask(4, (task) => task.merge === 'auto');
+  assert(existsSync(path.join(gh, 'pr', 'automerge')), 'still merging');
+  await setMerge('By you');
+  const withdrawn = await waitForTask(4, (task) => task.merge === 'manual' && task.merge_requested_at == null);
+  assert.equal(withdrawn.phase, 'ready');
+  assert(!existsSync(path.join(gh, 'pr', 'automerge')), 'auto-merge is off');
+  await fourth.getByRole('button', { name: 'Merge' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Merge' }).click();
+  await waitForTask(4, (task) => task.merge_requested_at != null);
+  assert(existsSync(path.join(gh, 'pr', 'automerge')));
   const reopened = readFileSync(path.join(gh, 'log'), 'utf8').length;
   await fourth.getByRole('button', { name: 'Add review' }).click();
   const addForm = page.getByRole('dialog', { name: 'Add a review stage to task #4' });

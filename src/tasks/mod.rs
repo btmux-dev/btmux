@@ -116,7 +116,16 @@ pub struct ReviewStage {
 }
 
 #[derive(
-    Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default, schemars::JsonSchema,
+    Serialize,
+    Deserialize,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Debug,
+    Default,
+    schemars::JsonSchema,
+    clap::ValueEnum,
 )]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
@@ -886,6 +895,9 @@ pub enum TaskAction {
     ResolveConflicts,
     /// Merge the pull request now.
     Merge,
+    /// Switch between merging by hand and once checks pass. Switching to
+    /// manual takes back a merge btmux asked for.
+    SetMerge { merge: MergeMode },
     /// Add review stages after the others. A ready task goes back to review.
     AddStages { stages: Vec<ReviewStage> },
     /// Remove a review stage that hasn't started, by its index from 0.
@@ -1719,10 +1731,46 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
             mgr.tasks.wake();
             Ok(())
         }
-        TaskAction::Merge => match runner::merge(state, id).await? {
+        TaskAction::Merge => match runner::merge(state, id, false).await? {
             true => Ok(()),
             false => Err("The task isn't ready to merge".into()),
         },
+        TaskAction::SetMerge { merge } => {
+            let mgr = state.read().await;
+            let set = mgr.tasks.update(id, |task| {
+                if task.phase == Phase::Draft {
+                    return Err("Edit the draft instead");
+                }
+                if task.phase.finished() || task.phase == Phase::Merged || task.cleaned_up {
+                    return Err("The task has finished");
+                }
+                if task.merge == merge {
+                    return Ok(None);
+                }
+                if merge == MergeMode::Manual && task.merge_in_flight {
+                    return Err(MERGING);
+                }
+                // Set first, so the runner doesn't merge meanwhile.
+                task.merge = merge;
+                Ok(Some(task.clone()))
+            });
+            let Some(task) = set.ok_or_else(|| format!("No task #{id}"))?? else {
+                return Ok(());
+            };
+            mgr.tasks.wake();
+            drop(mgr);
+            if merge == MergeMode::Manual {
+                if let Err(error) = runner::withdraw_merge(state, &task).await {
+                    state.read().await.tasks.update(id, |t| {
+                        if t.merge == MergeMode::Manual {
+                            t.merge = MergeMode::Auto;
+                        }
+                    });
+                    return Err(error);
+                }
+            }
+            Ok(())
+        }
         TaskAction::CleanUp { keep_branch } => {
             if !matches!(
                 task.phase,
@@ -2217,7 +2265,7 @@ pub(crate) mod tests {
         // A merge being requested holds off a cancel, and a second merge.
         let refused = act(&state, id, TaskAction::Cancel).await.unwrap_err();
         assert!(refused.contains("merge"), "{refused}");
-        assert_eq!(runner::merge(&state, id).await, Ok(false));
+        assert_eq!(runner::merge(&state, id, false).await, Ok(false));
         // Once canceled, a poll that saw passing checks can't merge it.
         state
             .read()
@@ -2225,11 +2273,100 @@ pub(crate) mod tests {
             .tasks
             .update(id, |task| task.merge_in_flight = false);
         act(&state, id, TaskAction::Cancel).await.unwrap();
-        assert_eq!(runner::merge(&state, id).await, Ok(false));
+        assert_eq!(runner::merge(&state, id, false).await, Ok(false));
         assert_eq!(
             state.read().await.tasks.get(id).unwrap().phase,
             Phase::Canceled
         );
+    }
+
+    #[tokio::test]
+    async fn merge_mode_changes_after_start() {
+        let mgr = manager();
+        let id = create(&mgr, spec()).unwrap();
+        mgr.tasks.update(id, |task| {
+            task.phase = Phase::Ready;
+            task.pr = Some(TaskPr {
+                forge: crate::forge::Forge::Github,
+                number: 7,
+                url: "https://github.com/o/r/pull/7".into(),
+                status: PrStatus::Open,
+                checks: Some(ChecksStatus::Success),
+                failed: Vec::new(),
+                head: Some("a".into()),
+                auto_merge: true,
+                conflicts: false,
+                base: None,
+                checks_done: 0,
+                checks_total: 0,
+            });
+        });
+        let state: crate::AppState = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
+        let set = |merge| act(&state, id, TaskAction::SetMerge { merge });
+        let get = async || state.read().await.tasks.get(id).unwrap();
+        let update = async |f: &dyn Fn(&mut Task)| {
+            state.read().await.tasks.update(id, f);
+        };
+
+        // Manual to auto only sets it; the next poll merges.
+        set(MergeMode::Auto).await.unwrap();
+        assert_eq!(get().await.merge, MergeMode::Auto);
+        // The runner's merge only while the task wants it.
+        update(&|task| task.merge = MergeMode::Manual).await;
+        assert_eq!(runner::merge(&state, id, true).await, Ok(false));
+        update(&|task| task.merge = MergeMode::Auto).await;
+        update(&|task| task.merge_requested_at = Some(1)).await;
+        assert_eq!(runner::merge(&state, id, true).await, Ok(false));
+        assert!(!get().await.merge_in_flight);
+
+        // Not while btmux asks the forge to merge.
+        update(&|task| task.merge_in_flight = true).await;
+        let refused = set(MergeMode::Manual).await.unwrap_err();
+        assert!(refused.contains("merge"), "{refused}");
+        assert_eq!(get().await.merge, MergeMode::Auto);
+        update(&|task| task.merge_in_flight = false).await;
+
+        // A merge btmux asked for that can't be taken back keeps the mode.
+        update(&|task| task.merge_armed = true).await;
+        let refused = set(MergeMode::Manual).await.unwrap_err();
+        assert!(refused.contains("no repository"), "{refused}");
+        let task = get().await;
+        assert_eq!(task.merge, MergeMode::Auto);
+        assert_eq!(task.merge_requested_at, Some(1));
+
+        // Nothing to take back.
+        update(&|task| {
+            task.merge_armed = false;
+            task.merge_requested_at = None;
+        })
+        .await;
+        set(MergeMode::Manual).await.unwrap();
+        assert_eq!(get().await.merge, MergeMode::Manual);
+        // The same mode again does nothing, even while merging.
+        update(&|task| task.merge_in_flight = true).await;
+        set(MergeMode::Manual).await.unwrap();
+        update(&|task| task.merge_in_flight = false).await;
+
+        // Not on finished tasks or drafts.
+        for phase in [Phase::Merged, Phase::Done, Phase::Canceled] {
+            update(&|task| task.phase = phase).await;
+            let refused = set(MergeMode::Auto).await.unwrap_err();
+            assert!(refused.contains("finished"), "{refused}");
+        }
+        update(&|task| {
+            task.phase = Phase::Ready;
+            task.cleaned_up = true;
+        })
+        .await;
+        assert!(set(MergeMode::Auto).await.is_err());
+        update(&|task| {
+            task.phase = Phase::Draft;
+            task.cleaned_up = false;
+        })
+        .await;
+        let refused = set(MergeMode::Auto).await.unwrap_err();
+        assert!(refused.contains("draft"), "{refused}");
+        assert_eq!(get().await.merge, MergeMode::Manual);
     }
 
     #[tokio::test]

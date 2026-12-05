@@ -129,6 +129,17 @@ btmux marked the pull request ready, it converts it to a draft until the
 added reviews finish. A stage added while the implementer fixes checks or
 resolves conflicts runs once that's done.
 
+## Changing how it merges
+
+A started task can switch between merging by you and merging automatically
+until it is merged, finished, or canceled: choose in the **Merging** row of
+its details, or run `btmux task set-merge ID auto|manual`. Switched to
+automatic, a task whose checks passed merges at the next poll. Switched to
+manual after btmux asked the forge to merge, btmux turns off the auto-merge
+it enabled or takes the pull request out of the merge queue; if the forge
+can't be reached, the task keeps merging automatically and you get the
+error. A draft changes this by editing it.
+
 ## How a task runs
 
 1. **Setup.** btmux finds or creates a session named after the repository
@@ -467,10 +478,10 @@ command exits 2 on a timeout. Waiting on a draft returns at once, in state
 agent works again.
 
 Actions are `cancel`, `retry`, `restart-step`, `mark-done`, `nudge` (remind to
-report), `fix-checks`, `resolve-conflicts`, `merge`, `clean-up`, `delete`
+report), `fix-checks`, `resolve-conflicts`, `merge`, `set-merge`, `clean-up`, `delete`
 (of a finished task or a draft), and, for drafts, `start` and `update_draft`.
 Over REST the body is `{"type": "cancel"}`, with underscores (`restart_step`);
-`mark_done` takes a `summary`, and `update_draft` a `request` with the fields
+`mark_done` takes a `summary`, `set_merge` a `merge` (`auto` or `manual`), and `update_draft` a `request` with the fields
 `POST /api/tasks` takes, without `draft`. REST and MCP also accept an optional
 `request` with `start` to apply edits and start the draft together. For
 `clean_up`, REST takes `keep_branch`. The CLI and MCP keep
