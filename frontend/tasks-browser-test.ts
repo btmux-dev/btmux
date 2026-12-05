@@ -121,7 +121,9 @@ const watchSize = async (pane: string) => {
 /** The grid the preview's box should give its pane. */
 const previewGrid = (page: Page, pane: string) =>
   page.evaluate((pane) => {
-    const box = document.querySelector<HTMLElement>(`[data-task-preview="${pane}"]`)!;
+    const preview = document.querySelector<HTMLElement>(`[data-task-preview="${pane}"]`)!;
+    // The mirror fills the gutter's inset area, not the whole box.
+    const box = preview.firstElementChild as HTMLElement;
     const style = getComputedStyle(box.querySelector('.btm-wterm')!);
     const width = parseFloat(style.getPropertyValue('--term-cell-width'));
     const height = parseFloat(style.getPropertyValue('--term-row-height'));
@@ -292,6 +294,26 @@ try {
   assert(Math.abs(previewBox.width / previewBox.height - 1.6) < 0.02, 'the box is 16:10');
   const pty = await watchSize(reviewer);
   await pty.until(await previewGrid(page, reviewer), 'the preview sizes the pane');
+  // Sized to the area inside the gutter, the terminal fills it without clipping, clear of the box's edge.
+  await waitForAsync(
+    page,
+    (pane) => {
+      const box = document.querySelector<HTMLElement>(`[data-task-preview="${pane}"]`)!;
+      const area = (box.firstElementChild as HTMLElement).getBoundingClientRect();
+      const outer = box.getBoundingClientRect();
+      const shown = box.querySelector('.btm-wterm')!.getBoundingClientRect();
+      return (
+        Math.abs(area.left - outer.left - 12) < 0.5 &&
+        Math.abs(area.top - outer.top - 12) < 0.5 &&
+        shown.left === area.left &&
+        shown.top === area.top &&
+        shown.width <= area.width + 1 &&
+        shown.height <= area.height + 1 &&
+        (Math.abs(shown.width - area.width) < 1 || Math.abs(shown.height - area.height) < 1)
+      );
+    },
+    reviewer,
+  );
   const resized = (await preview.boundingBox())!;
   assert.deepEqual([resized.width, resized.height], [previewBox.width, previewBox.height]);
   // A new cell measurement changes the grid even when the box stays put.
@@ -456,8 +478,8 @@ try {
     page,
     (pane) => {
       const box = document.querySelector<HTMLElement>(`[data-task-preview="${pane}"]`)!;
-      const scaler = box.querySelector('.btm-wterm')!.parentElement!.getBoundingClientRect();
-      const outer = box.getBoundingClientRect();
+      const scaler = box.querySelector('.btm-wterm')!.getBoundingClientRect();
+      const outer = (box.firstElementChild as HTMLElement).getBoundingClientRect();
       return scaler.width <= outer.width + 1 && scaler.height <= outer.height + 1;
     },
     reviewer,

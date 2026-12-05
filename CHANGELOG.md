@@ -23,6 +23,9 @@ actions, saved state, and API types can change in any release.
   pane has an opaque background.
 - **Render LaTeX** left the chat's menu; the header's `∑` button stays in
   narrow panes too.
+- The Tasks tab's live preview and agent view's pane mirrors keep a gutter
+  around the terminal, like regular panes.
+  ([PR 264](https://github.com/btmux-dev/btmux/pull/264))
 
 ### Fixed
 
