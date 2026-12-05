@@ -167,7 +167,8 @@ await page.evaluate(
       maskTextFn: scrub,
       // Fields, such as the new task form's repository.
       maskInputOptions: { password: true, text: true, textarea: true },
-      maskInputFn: scrub,
+      maskInputFn: (text: string, element: HTMLElement) =>
+        (element as HTMLInputElement).type === 'password' ? '*'.repeat(text.length) : scrub(text),
       sampling: { mousemove: 40, scroll: 100, input: 'all' },
     });
     // rrweb records no Web Animations (pane motion), so each becomes an
