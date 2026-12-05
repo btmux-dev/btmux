@@ -168,7 +168,8 @@ export function ChatSurface({
         const target = event.target as HTMLElement;
         if (
           event.key !== 'Escape' ||
-          !connection.state.view?.running ||
+          !connection.state.view?.live ||
+          !connection.state.view.running ||
           (!target.isContentEditable && target !== mobileInput.current) ||
           target.getAttribute('aria-expanded') === 'true'
         )
