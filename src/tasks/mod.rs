@@ -2469,10 +2469,12 @@ pub(crate) mod tests {
     /// `state` (OPEN or MERGED), `automerge`, `queued`, and `fail`. While
     /// `hold-NAME` exists, the first `view`, `disable`, or `queue` call waits,
     /// having made `held-NAME`.
+    #[cfg(unix)]
     pub(crate) struct FakeGh {
         pub dir: PathBuf,
     }
 
+    #[cfg(unix)]
     impl FakeGh {
         pub fn new() -> Self {
             let dir = std::env::temp_dir().join(format!("btmux-fake-gh-{}", Uuid::new_v4()));
@@ -2548,6 +2550,7 @@ esac
         }
     }
 
+    #[cfg(unix)]
     impl Drop for FakeGh {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.dir);
@@ -2555,6 +2558,7 @@ esac
     }
 
     /// A ready task whose merge btmux asked for, with `gh` as its forge CLI.
+    #[cfg(unix)]
     pub(crate) fn asked_to_merge(gh: &FakeGh) -> (crate::AppState, TaskId) {
         let mgr = manager_with_shell(&gh.shell());
         let id = create(&mgr, spec()).unwrap();
@@ -2582,6 +2586,7 @@ esac
         (std::sync::Arc::new(tokio::sync::RwLock::new(mgr)), id)
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn switching_to_manual_holds_off_other_merge_actions() {
         let gh = FakeGh::new();
@@ -2630,6 +2635,7 @@ esac
         assert_eq!(gh.log().matches("--disable-auto").count(), 1);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn switching_to_manual_keeps_auto_when_the_forge_refuses() {
         let gh = FakeGh::new();
@@ -2651,6 +2657,7 @@ esac
         assert!(!gh.has("automerge"));
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn requests_saved_before_merge_armed_are_taken_back() {
         for disarming in [false, true] {
@@ -2679,6 +2686,7 @@ esac
         }
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn switching_a_merged_task_to_manual_is_refused() {
         let gh = FakeGh::new();

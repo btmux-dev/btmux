@@ -2739,6 +2739,7 @@ mod tests {
         state.read().await.tasks.get(id).unwrap()
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn merges_taken_back_during_a_poll_are_not_reported_dropped() {
         let gh = crate::tasks::tests::FakeGh::new();
