@@ -667,7 +667,10 @@ function TaskPreview({ paneId, onGoToPane }: { paneId: string; onGoToPane: (pane
         style={{ background, aspectRatio: '16 / 10' }}
         onClick={() => onGoToPane(paneId)}
       >
-        <MirrorPane paneId={paneId} visible sizesPane />
+        {/* A gutter in the terminal's color, as regular panes have; the pane is sized to it. */}
+        <div className="absolute inset-3">
+          <MirrorPane paneId={paneId} visible sizesPane />
+        </div>
       </div>
     </VStack>
   );

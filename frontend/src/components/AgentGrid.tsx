@@ -959,11 +959,13 @@ export function AgentGrid({ send, request }: Props) {
                       <SizeDeadline paneId={entry.paneId} onExpire={sizeTimedOut} />
                     )}
                     {mirrorsReady && (
-                      <MirrorPane
-                        paneId={entry.paneId}
-                        visible={open && view === 'panes'}
-                        onNaturalSize={(w, h) => reportSize(entry.paneId, w, h)}
-                      />
+                      <div className="absolute inset-2">
+                        <MirrorPane
+                          paneId={entry.paneId}
+                          visible={open && view === 'panes'}
+                          onNaturalSize={(w, h) => reportSize(entry.paneId, w, h)}
+                        />
+                      </div>
                     )}
                   </VStack>
                 </VStack>

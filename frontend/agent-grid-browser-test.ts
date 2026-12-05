@@ -252,6 +252,22 @@ try {
     ),
     [84, 84, 84, 84],
   );
+  // Mirrors keep an 8px gutter inside their box, and their terminals fit inside it.
+  assert.deepEqual(
+    await page.$$eval('[data-agent-mirror]', (boxes) =>
+      boxes.map((box) => {
+        const outer = box.getBoundingClientRect();
+        const term = box.querySelector('.btm-wterm')!.getBoundingClientRect();
+        return (
+          Math.abs(term.left - outer.left - 8) < 0.5 &&
+          Math.abs(term.top - outer.top - 8) < 0.5 &&
+          term.right <= outer.right - 8 + 1 &&
+          term.bottom <= outer.bottom - 8 + 1
+        );
+      }),
+    ),
+    [true, true, true, true],
+  );
   // Tile widths follow the panes' current columns, not the fallback.
   const widths = settled.map((tile) => tile.w).sort((a, b) => b - a);
   const perColumn = [200, 160, 120, 90].map((cols, i) => widths[i] / cols);
