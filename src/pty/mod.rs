@@ -874,8 +874,12 @@ impl PtyHandle {
     /// The program that runs `btmux` subcommands in this pane's shell: its
     /// `$BTMUX_BIN`, unless an upgrade replaced that binary.
     pub fn shell_bin(&self) -> String {
-        let exe =
-            server_exe().filter(|exe| self.guest.is_none() && self.bin.as_deref() != Some(*exe));
+        // A shell yet to start gets this binary as its `BTMUX_BIN`.
+        let bin = self
+            .bin
+            .as_deref()
+            .or(server_exe().filter(|_| !self.is_spawned()));
+        let exe = server_exe().filter(|exe| self.guest.is_none() && bin != Some(*exe));
         self.dialect
             .btmux(exe.map(|exe| exe.to_string_lossy()).as_deref())
     }
@@ -2124,6 +2128,7 @@ mod lifecycle_tests {
     #[tokio::test]
     async fn adopted_shells_run_the_current_binary() {
         let mut pane = pane("/bin/sh");
+        assert_eq!(pane.shell_bin(), "\"$BTMUX_BIN\"", "a shell yet to start");
         pane.bin = server_exe().map(Path::to_path_buf);
         assert_eq!(pane.shell_bin(), "\"$BTMUX_BIN\"");
         pane.bin = Some("/old/btmux".into());

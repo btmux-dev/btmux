@@ -11,6 +11,7 @@
 # reports a plan, and a plan reviewer finds something when the planner revises.
 # Status comes from hooks, as for real agents, and each turn reports its model
 # in telemetry: the one asked for, or the default, with Claude's as resolved.
+# With $BTMUX_FAKE_AGENTS/no-models, it lists no models.
 # Headless, as chats run it, it is lib/fake-chat.ts.
 set -euo pipefail
 dir="${BTMUX_FAKE_AGENTS:-}"
@@ -42,6 +43,10 @@ if [ "${1:-}" = -p ] && [ "${2:-}" = --safe-mode ]; then
   IFS= read -r line || exit 2
   case "$line" in
     *'"initialize"'*)
+      if [ -n "$dir" ] && [ -e "$dir/no-models" ]; then
+        echo '{"type":"control_response","response":{"subtype":"success","request_id":"models","response":{"models":[]}}}'
+        exit 0
+      fi
       echo '{"type":"control_response","response":{"subtype":"success","request_id":"models","response":{"models":[{"value":"default","resolvedModel":"fake-opus-1","displayName":"Default (recommended)","supportsEffort":true,"supportedEffortLevels":["low","max"]},{"value":"fake-opus","resolvedModel":"fake-opus-1","displayName":"Fake Opus","description":"For hard work","supportsEffort":true,"supportedEffortLevels":["low","max"]},{"value":"fake-haiku","resolvedModel":"fake-haiku-1","displayName":"Fake Haiku","description":"No effort setting"}]}}}'
       exit 0
       ;;

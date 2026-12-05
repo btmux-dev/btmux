@@ -4,7 +4,8 @@
 // agent's own turn (`claude` with FAKE_TURN_ONLY) and replies with its output.
 // "crash" exits, as an agent that died.
 // Arguments and prompts are logged to $BTMUX_FAKE_AGENTS/chat-<agent>.log.
-import { appendFileSync, mkdirSync } from 'node:fs';
+// With $BTMUX_FAKE_AGENTS/no-models, Codex lists no models.
+import { appendFileSync, existsSync, mkdirSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { join } from 'node:path';
 
@@ -451,7 +452,9 @@ async function codex() {
       case 'initialized':
         break;
       case 'model/list':
-        reply({ data: [{ id: 'fake-gpt', model: 'fake-gpt', displayName: 'Fake GPT', isDefault: true, defaultReasoningEffort: 'high', supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }] }, { id: 'fake-gpt-mini', model: 'fake-gpt-mini', displayName: 'Fake GPT Mini', defaultReasoningEffort: 'low', supportedReasoningEfforts: [{ reasoningEffort: 'low' }] }] });
+        if (dir && existsSync(join(dir, 'no-models'))) reply({ data: [] });
+        else
+          reply({ data: [{ id: 'fake-gpt', model: 'fake-gpt', displayName: 'Fake GPT', isDefault: true, defaultReasoningEffort: 'high', supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }] }, { id: 'fake-gpt-mini', model: 'fake-gpt-mini', displayName: 'Fake GPT Mini', defaultReasoningEffort: 'low', supportedReasoningEfforts: [{ reasoningEffort: 'low' }] }] });
         // A model listing alone, not a chat's.
         if (!chatting) process.exit(0);
         break;

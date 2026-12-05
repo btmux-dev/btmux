@@ -15,10 +15,13 @@ fi
 # `api graphql` says whether it's queued. With pr/conflict, it conflicts with
 # its base until the pushed commit contains the base's tip; with pr/unknown
 # too, GitHub doesn't know that until a merge is tried, and the next view
-# still doesn't, as GitHub works it out in the background.
+# still doesn't, as GitHub works it out in the background. With pr/pass, test
+# passes whatever the commit; pr/url replaces the pull request's URL.
 if [ -n "$state" ] && [ -d "$state/pr" ] && [ "${1:-}" = pr ]; then
   printf '%s\n' "$*" >> "$state/log"
   pr="$state/pr"
+  url="https://github.com/test/repo/pull/7"
+  [ -f "$pr/url" ] && url=$(cat "$pr/url")
   mergeable() {
     tip=$(git ls-remote origin "refs/heads/$(cat "$pr/base")" | cut -f1)
     if [ ! -e "$pr/conflict" ] || { [ -n "$1" ] && git merge-base --is-ancestor "$tip" "$1" 2>/dev/null; }; then
@@ -39,7 +42,7 @@ if [ -n "$state" ] && [ -d "$state/pr" ] && [ "${1:-}" = pr ]; then
     done
     echo OPEN >"$pr/state"
     echo true >"$pr/draft"
-    echo "https://github.com/test/repo/pull/7"
+    echo "$url"
     ;;
   view)
     if [ ! -f "$pr/branch" ]; then
@@ -62,7 +65,7 @@ if [ -n "$state" ] && [ -d "$state/pr" ] && [ "${1:-}" = pr ]; then
     status=COMPLETED
     if [ -e "$pr/pending" ]; then
       status=IN_PROGRESS conclusion=''
-    elif [ -n "$head" ] && git cat-file -e "$head:ci-fixed.txt" 2>/dev/null; then
+    elif [ -e "$pr/pass" ] || { [ -n "$head" ] && git cat-file -e "$head:ci-fixed.txt" 2>/dev/null; }; then
       conclusion=SUCCESS
     else
       conclusion=FAILURE
@@ -74,8 +77,8 @@ if [ -n "$state" ] && [ -d "$state/pr" ] && [ "${1:-}" = pr ]; then
     fi
     auto=null
     [ -e "$pr/automerge" ] && auto='{}'
-    printf '{"number":7,"url":"https://github.com/test/repo/pull/7","state":"%s","isDraft":%s,"headRefOid":"%s","baseRefName":"%s","mergeable":"%s","autoMergeRequest":%s,"statusCheckRollup":[{"name":"test","workflowName":"CI","status":"%s","conclusion":"%s","detailsUrl":"https://github.com/test/repo/actions/runs/1"},{"name":"lint","workflowName":"CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://github.com/test/repo/actions/runs/2"}]}\n' \
-      "$(cat "$pr/state")" "$(cat "$pr/draft")" "$head" "$(cat "$pr/base")" "$mergeable" "$auto" "$status" "$conclusion"
+    printf '{"number":%s,"url":"%s","state":"%s","isDraft":%s,"headRefOid":"%s","baseRefName":"%s","mergeable":"%s","autoMergeRequest":%s,"statusCheckRollup":[{"name":"test","workflowName":"CI","status":"%s","conclusion":"%s","detailsUrl":"%s/actions/runs/1"},{"name":"lint","workflowName":"CI","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"%s/actions/runs/2"}]}\n' \
+      "${url##*/}" "$url" "$(cat "$pr/state")" "$(cat "$pr/draft")" "$head" "$(cat "$pr/base")" "$mergeable" "$auto" "$status" "$conclusion" "${url%/pull/*}" "${url%/pull/*}"
     ;;
   ready)
     if [ "${4:-}" = --undo ]; then
