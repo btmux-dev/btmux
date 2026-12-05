@@ -126,7 +126,7 @@ export function PaneTitleBar({
 /** Opaque: the secondary fill is translucent, and the button sits over output. */
 function ShowChatButton({ onClick }: { onClick: () => void }) {
   return (
-    <span className="pointer-events-auto inline-flex rounded-[var(--radius-element)] bg-[var(--color-background-body)]">
+    <span className="pointer-events-auto inline-flex rounded-[var(--_button-radius,var(--radius-element))] bg-[var(--color-background-body)]">
       <Button
         size="sm"
         variant="secondary"
