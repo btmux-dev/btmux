@@ -478,6 +478,8 @@ function Transcript({
       <ChatMessageList
         density="compact"
         isStreaming={!!view?.running}
+        // Rows above the last context reset: the agent no longer sees them.
+        className="[&_[data-chat-row]:has(~[data-chat-row=reset])]:opacity-60"
         emptyState={
           <Text color="secondary" className="p-4">
             {loaded ? 'Send a message to start.' : 'Loading…'}
@@ -587,6 +589,16 @@ const RowView = memo(function RowView({
       );
     case 'error':
       return <ChatSystemMessage data-chat-row="error">{row.message}</ChatSystemMessage>;
+    case 'reset':
+      return (
+        <ChatSystemMessage variant="divider" data-chat-row="reset">
+          {row.reset === 'cleared'
+            ? 'Context cleared'
+            : row.trigger === 'auto'
+              ? 'Context compacted automatically'
+              : 'Context compacted'}
+        </ChatSystemMessage>
+      );
     default:
       return null;
   }

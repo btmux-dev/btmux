@@ -59,6 +59,12 @@ text. The chat's menu has:
 | End the chat                    | Stops the agent; the transcript stays readable                         |
 | End the chat and close the pane | Stops the agent and closes its pane                                    |
 
+When the agent's context is cleared or compacted, by Claude Code's `/clear`
+or `/compact` or by compaction when the context fills up, a divider marks
+it, and the messages above it fade: the agent no longer sees them, or only
+as a summary. A cleared Claude Code chat continues in a new session, which
+**Resume** and **Continue in the TUI** use.
+
 A chat restored after an agent crash or server restart is read-only until
 you choose **Resume**, which continues its session. Chats are saved
 under btmux's state directory, so they outlast restarts and upgrades. In the

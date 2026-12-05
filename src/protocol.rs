@@ -53,6 +53,7 @@ fn generated_protocol_is_current() {
         crate::chat::event::ModeInfo::decl(&config),
         crate::chat::event::SlashCommand::decl(&config),
         crate::chat::event::SessionInfo::decl(&config),
+        crate::chat::event::ResetKind::decl(&config),
         crate::chat::event::ChatEvent::decl(&config),
         crate::chat::event::SeqEvent::decl(&config),
         crate::chat::event::ChatImage::decl(&config),

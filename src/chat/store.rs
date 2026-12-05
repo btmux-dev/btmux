@@ -791,7 +791,7 @@ fn prune(dir: &Path, age: Duration, keep: &HashSet<Uuid>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chat::event::PermissionOption;
+    use crate::chat::event::{PermissionOption, ResetKind};
 
     struct TempDir(PathBuf);
 
@@ -1049,5 +1049,33 @@ mod tests {
         let (snapshot, _) = chats.follow(pane, Some((Uuid::new_v4(), 2))).unwrap();
         assert!(!snapshot.partial);
         assert_eq!(snapshot.events.len(), 3);
+    }
+
+    #[test]
+    fn context_resets_are_saved_and_replayed() {
+        let dir = TempDir::new();
+        let chats = Chats::default();
+        *chats.dir.lock().unwrap() = Some(dir.0.clone());
+        let pane = Uuid::new_v4();
+        let chat = info();
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let (_, conn, _) = chats.attach(pane, chat.clone(), tx);
+        let reset = at(
+            1,
+            ChatEvent::ContextReset {
+                kind: ResetKind::Cleared,
+                trigger: Some("clear".into()),
+            },
+        );
+        let json = serde_json::to_value(&reset).unwrap();
+        assert_eq!(
+            (&json["type"], &json["kind"], &json["trigger"]),
+            (&"context_reset".into(), &"cleared".into(), &"clear".into())
+        );
+        chats.host_events(pane, conn, vec![reset.clone()]);
+        chats.save_all();
+        assert_eq!(load(&dir.0, &chat).unwrap().1, std::slice::from_ref(&reset));
+        let (snapshot, _) = chats.follow(pane, None).unwrap();
+        assert_eq!(snapshot.events, [reset]);
     }
 }

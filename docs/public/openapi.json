@@ -5797,6 +5797,32 @@
           },
           {
             "type": "object",
+            "description": "The agent's context was reset: it no longer sees earlier events.",
+            "required": [
+              "kind",
+              "type"
+            ],
+            "properties": {
+              "kind": {
+                "$ref": "#/components/schemas/ResetKind"
+              },
+              "trigger": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "What started it, as the agent says (Claude: `clear`, `manual`, `auto`)."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "context_reset"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "required": [
               "message",
               "type"
@@ -8978,6 +9004,14 @@
         "enum": [
           "done",
           "findings"
+        ]
+      },
+      "ResetKind": {
+        "type": "string",
+        "description": "How an agent's context was reset.",
+        "enum": [
+          "cleared",
+          "compacted"
         ]
       },
       "ReviewStage": {

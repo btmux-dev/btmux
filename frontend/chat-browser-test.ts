@@ -294,8 +294,42 @@ try {
   await surface(page, claude).getByText('unsent draft').waitFor();
   await composer(page, claude).fill('');
 
+  // /compact and /clear divide the transcript; the rows above fade, as the agent no longer sees them.
+  const slash = async (text: string) => {
+    await say(page, claude, text);
+    // Enter may first pick the command from its menu.
+    await page.waitForTimeout(300);
+    if ((await composer(page, claude).innerText()).trim()) await composer(page, claude).press('Enter');
+  };
+  const reset = (text: string) => surface(page, claude).locator('[data-chat-row="reset"]', { hasText: text });
+  await slash('/compact');
+  await reset('Context compacted').waitFor({ timeout: 20_000 });
+  await slash('/clear');
+  await reset('Context cleared').waitFor({ timeout: 20_000 });
+  await say(page, claude, 'after the clear');
+  await shows(page, claude, 'You said: after the clear');
+  const opacity = (text: string) =>
+    surface(page, claude)
+      .locator('[data-chat-row]', { hasText: text })
+      .last()
+      .evaluate((row) => getComputedStyle(row).opacity);
+  assert.equal(await opacity('You said: from automation'), '0.6');
+  assert.equal(await opacity('Context compacted'), '0.6');
+  assert.equal(await opacity('Context cleared'), '1');
+  assert.equal(await opacity('You said: after the clear'), '1');
+  // The pane prints it too.
+  const printed = await (await page.request.get(`${url}/api/panes/${claude}/capture`)).text();
+  assert(printed.includes('── context cleared ──'), printed);
+  // The cleared conversation is a new session, which Resume and the TUI continue.
+  const cleared = (await (await page.request.get(`${url}/api/panes/${claude}/chat`)).json()) as {
+    session_id: string;
+    events: { type: string; kind?: string }[];
+  };
+  assert.notEqual(cleared.session_id, (read as unknown as { session_id: string }).session_id);
+  assert(cleared.events.some((e) => e.type === 'context_reset' && e.kind === 'cleared'));
+
   // A server restart restores the transcript read-only until Resume.
-  const session = read as unknown as { session_id: string };
+  const session = cleared;
   const shutdown = await page.request.post(`${url}/api/server/shutdown`);
   assert(shutdown.ok(), await shutdown.text());
   await until(
@@ -313,6 +347,7 @@ try {
   await surface(page, claude).getByRole('button', { name: 'Resume', exact: true }).waitFor({ timeout: 20_000 });
   try {
     await shows(page, claude, 'You said: from automation');
+    await reset('Context cleared').waitFor();
   } catch (error) {
     const restored = await (await page.request.get(`${url}/api/panes/${claude}/chat`)).json();
     assert.fail(
