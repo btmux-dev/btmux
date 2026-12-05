@@ -103,6 +103,15 @@ if [[ "${BTMUX_DEMO:-}" == tasks && $# -gt 0 ]]; then
         fi
     }
 
+    # An edit's step, with the lines it changed.
+    edited() {
+        local added removed
+        read -r added removed _ < <(git diff --numstat HEAD -- "$2")
+        local text="$1 $2 ${green}+${added:-0}${reset}"
+        [[ "${removed:-0}" != 0 ]] && text+=" ${dim}-$removed${reset}"
+        step "$text" "$3"
+    }
+
     commit() {
         git add -A
         git commit -qm "$1"
@@ -167,7 +176,7 @@ export const orders = {
   },
 };
 TS
-        step "Edit src/routes/orders.ts ${green}+21${reset} ${dim}-2${reset}" 1.5
+        edited Edit src/routes/orders.ts 1.5
         cat >tests/orders.test.ts <<'TS'
 import { expect, test } from 'bun:test';
 import { handle } from '../src/server';
@@ -184,7 +193,7 @@ test('pages through orders', async () => {
   expect(last.next_cursor).toBeNull();
 });
 TS
-        step "Write tests/orders.test.ts ${green}+15${reset}" 1.2
+        edited Write tests/orders.test.ts 1.2
         run_tests Bash
         commit "Paginate GET /orders"
         say 1 "" "${bold}GET /orders${reset} now pages with ${bold}?limit=${reset} (capped at 100) and ${bold}?cursor=${reset}." ""
@@ -198,7 +207,7 @@ TS
             "  whose next_cursor never moves on." ""
         sed -i.bak 's/Math.min(limit, MAX_LIMIT)/Math.max(1, Math.min(limit, MAX_LIMIT) || 20)/' src/routes/orders.ts
         rm -f src/routes/orders.ts.bak
-        step "Edited src/routes/orders.ts ${green}+1${reset} ${dim}-1${reset}" 1
+        edited Edited src/routes/orders.ts 1
         cat >>tests/orders.test.ts <<'TS'
 
 test('keeps page sizes of at least 1', async () => {
@@ -206,7 +215,7 @@ test('keeps page sizes of at least 1', async () => {
   expect((await get('?limit=-5')).items).toHaveLength(1);
 });
 TS
-        step "Edited tests/orders.test.ts ${green}+5${reset}" 1
+        edited Edited tests/orders.test.ts 1
         run_tests Ran
         commit "Keep page sizes of at least 1"
         say 1 "" "Fixed the one problem I found; the rest reads well." ""
