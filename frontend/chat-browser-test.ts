@@ -368,8 +368,12 @@ try {
   // A model without efforts, named as it resolves, offers none.
   const haiku = await createChat(page, { pane_id: first, agent: 'claude', model: 'fake-haiku-1', prompt: 'hello haiku' });
   await shows(page, haiku, 'You said: hello haiku');
-  await until('the session read', async () => (await agentState(page, haiku)) !== 'working');
-  await page.waitForTimeout(500);
+  await until('the model read as taking no effort', async () => {
+    const read = (await (await page.request.get(`${url}/api/panes/${haiku}/chat`)).json()) as {
+      events: { type: string; info?: { efforts: string[] | null } }[];
+    };
+    return read.events.some((e) => e.type === 'session_info' && e.info?.efforts?.length === 0);
+  });
   assert.equal(await surface(page, haiku).getByRole('button', { name: /effort$/ }).count(), 0);
   await surface(page, haiku).getByRole('button', { name: 'Chat actions', exact: true }).click();
   assert.equal(await page.getByRole('menuitem', { name: /^Effort/ }).count(), 0);
