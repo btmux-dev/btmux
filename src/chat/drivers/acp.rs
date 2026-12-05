@@ -680,7 +680,7 @@ impl Acp {
             }
             "usage_update" => {
                 if let Some(used) = update["used"].as_u64() {
-                    let size = update["size"].as_u64().filter(|size| *size > 0);
+                    let size = update["size"].as_u64();
                     super::report_context(&mut self.context, used, size, out);
                 }
             }

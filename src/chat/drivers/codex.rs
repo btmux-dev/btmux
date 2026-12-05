@@ -1768,6 +1768,19 @@ mod tests {
             })
             .collect();
         assert_eq!(contexts, [(18_067, Some(475_000)), (18_131, Some(475_000))]);
+        // A zero window is unknown.
+        let mut codex = Codex::new(Options::default());
+        let mut out = Out::default();
+        codex.receive(
+            json!({"method": "thread/tokenUsage/updated", "params": {"tokenUsage": {
+                "last": {"totalTokens": 5}, "modelContextWindow": 0}}}),
+            &mut out,
+        );
+        let context = out.events.iter().find_map(|e| match e {
+            ChatEvent::Context { used, size } => Some((*used, *size)),
+            _ => None,
+        });
+        assert_eq!(context, Some((5, None)));
     }
 
     #[test]

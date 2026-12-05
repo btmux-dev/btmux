@@ -23,6 +23,8 @@ export function ChatContext({
         color={full ? 'inherit' : 'secondary'}
         hasTabularNumbers
         maxLines={1}
+        // The tooltip above has the exact figures.
+        hasTruncateTooltip={false}
         className={classes || undefined}
         data-chat-context
       >

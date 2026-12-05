@@ -120,13 +120,15 @@ pub fn min_version(agent: AgentCli) -> [u64; 3] {
     }
 }
 
-/// Reports the context window's use if it changed since `last`.
+/// Reports the context window's use if it changed since `last`. A zero
+/// size is unknown.
 pub(crate) fn report_context(
     last: &mut Option<ContextUsage>,
     used: u64,
     size: Option<u64>,
     out: &mut Out,
 ) {
+    let size = size.filter(|size| *size > 0);
     let now = Some(ContextUsage { used, size });
     if *last != now {
         *last = now;
