@@ -1268,7 +1268,7 @@ fn repo_name(repo: &str) -> Option<String> {
     let dir = crate::config::expand_home(repo);
     crate::pane_git::worktree_of(&dir)
         .map(|(git, _)| git.repo_name)
-        .or_else(|| Some(dir.file_name()?.to_string_lossy().into_owned()))
+        .or_else(|| Some(crate::pane_git::repo_name(&dir)))
         .filter(|name| !name.is_empty())
 }
 
@@ -2045,6 +2045,10 @@ pub(crate) mod tests {
             repo_name(missing.to_str().unwrap()).as_deref(),
             Some("gone")
         );
+        // A bare repository's main worktree is the repository itself.
+        let bare = dir.join("castle.git");
+        std::fs::create_dir_all(&bare).unwrap();
+        assert_eq!(repo_name(bare.to_str().unwrap()).as_deref(), Some("castle"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
