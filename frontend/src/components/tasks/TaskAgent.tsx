@@ -156,6 +156,15 @@ function TaskTerminal({
     return () => container.removeEventListener('wheel', onWheel, { capture: true });
   }, []);
 
+  // A quick connect shows no label, which would only flash by.
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    setSlow(false);
+    if (connection === 'connected') return;
+    const timer = window.setTimeout(() => setSlow(true), 1000);
+    return () => window.clearTimeout(timer);
+  }, [connection]);
+
   const offer = connection === 'connected' && !owns;
   useEffect(() => {
     // Focus stays on the terminal, not the button that goes.
@@ -177,7 +186,7 @@ function TaskTerminal({
         // `visibility` keeps layout, so the grid is sized while the replay stays hidden.
         style={{ visibility: initialReplayRendered ? 'visible' : 'hidden' }}
       />
-      {connection !== 'connected' && (
+      {connection !== 'connected' && (slow || connectionError) && (
         <div
           role="status"
           // Over the terminal, which shows its last screen while it reconnects.
