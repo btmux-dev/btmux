@@ -378,15 +378,23 @@ function waited(waits: Wait[], start: number, end: number): number {
   return waits.reduce((sum, w) => sum + Math.max(0, Math.min(w.until ?? end, end) - Math.max(w.since, start)), 0);
 }
 
-/** A step's time over all its attempts, until it ended (or the task did, or `now`); null before it started. */
+/**
+ * A step's time over all its attempts, until it ended (or the task did, or `now`); null before it started.
+ * Waits between attempts, before a restarted step launched again, count as time too.
+ */
 export function stepTime(task: Task, step: Step, now: number): TimeSpent | null {
-  if (!step.launched && !step.attempts.length) return null;
   const end = step.ended_at ?? task.finished_at ?? now;
-  const first = step.attempts[0]?.started_at ?? step.started_at;
-  const total =
-    step.attempts.reduce((sum, a) => sum + Math.max(0, a.ended_at - a.started_at), 0) +
-    (step.launched ? Math.max(0, end - step.started_at) : 0);
-  return { total, waiting: Math.min(total, waited(step.waits, first, end)) };
+  const spans = step.attempts.map((a): [number, number] => [a.started_at, a.ended_at]);
+  if (step.launched) spans.push([step.started_at, end]);
+  if (!spans.length) return null;
+  let total = 0;
+  let waiting = 0;
+  for (const [start, stop] of spans) {
+    total += Math.max(0, stop - start);
+    waiting += Math.min(Math.max(0, stop - start), waited(step.waits, start, stop));
+  }
+  const gaps = Math.max(0, waited(step.waits, spans[0][0], end) - waiting);
+  return { total: total + gaps, waiting: waiting + gaps };
 }
 
 /** The task's time in its steps, plus its waits outside them. */

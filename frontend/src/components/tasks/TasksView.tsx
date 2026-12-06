@@ -880,7 +880,8 @@ function StepStats({ task, step }: { task: Task; step: Step }) {
   const now = useNow(running ? 15_000 : null);
   const time = stepTime(task, step, now);
   if (!time) return null;
-  const attempts = step.attempts.length ? ` · ${step.attempts.length + 1} attempts` : '';
+  const count = step.attempts.length + (step.launched ? 1 : 0);
+  const attempts = count > 1 ? ` · ${count} attempts` : '';
   return (
     <Text type="supporting" color="secondary" hasTabularNumbers data-task-usage="">
       {formatTimeSpent(time)}
