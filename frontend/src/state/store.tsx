@@ -287,6 +287,9 @@ function initialKeyOverlay(): boolean {
   }
 }
 
+// Terminals of a pane that a later one replaced in `terminals`, oldest first.
+const replacedTerminals = new Map<string, Terminal[]>();
+
 export const useStore = create<AppStore>((set, get) => ({
   sessions: [],
   allSessions: [],
@@ -396,12 +399,25 @@ export const useStore = create<AppStore>((set, get) => ({
   setSettingsOpen: (settingsOpen) => set({ settingsOpen, prefixActive: false }),
   setControlConnectionState: (controlConnectionState, controlOutage = null) =>
     set({ controlConnectionState, controlOutage }),
-  registerTerminal: (paneId, term) => get().terminals.set(paneId, term),
-  // Guard against a stale unmount clobbering a remounted pane's entry: only
-  // delete if the registered Terminal is still the one being torn down.
+  registerTerminal: (paneId, term) => {
+    const map = get().terminals;
+    const previous = map.get(paneId);
+    if (previous && previous !== term)
+      replacedTerminals.set(paneId, [...(replacedTerminals.get(paneId) ?? []), previous]);
+    map.set(paneId, term);
+  },
+  // A stale unmount mustn't clobber a remounted pane's entry; a second
+  // terminal of a pane (the Tasks tab's) hands the entry back as it goes.
   unregisterTerminal: (paneId, term) => {
     const map = get().terminals;
-    if (map.get(paneId) === term) map.delete(paneId);
+    const replaced = (replacedTerminals.get(paneId) ?? []).filter((other) => other !== term);
+    if (map.get(paneId) === term) {
+      const previous = replaced.pop();
+      if (previous) map.set(paneId, previous);
+      else map.delete(paneId);
+    }
+    if (replaced.length) replacedTerminals.set(paneId, replaced);
+    else replacedTerminals.delete(paneId);
   },
   setPrefixActive: (active) => set({ prefixActive: active }),
   setOverlay: (overlay) => set({ overlay }),

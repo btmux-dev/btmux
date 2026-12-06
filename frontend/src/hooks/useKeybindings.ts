@@ -93,6 +93,24 @@ function sendPrefix(sessionId: string, p: ParsedKey, send: (msg: ClientMessage) 
   if (paneId && text) send({ type: 'write_pane_input', session_id: sessionId, pane_id: paneId, text });
 }
 
+/** Sends the prefix to the Tasks tab's terminal or chat holding `target`, if one does. */
+function sendPrefixToTaskAgent(target: EventTarget | null, p: ParsedKey, send: (msg: ClientMessage) => void) {
+  const surface = target instanceof Element ? target.closest<HTMLElement>('[data-task-agent]') : null;
+  const paneId = surface?.dataset.taskAgent;
+  if (!surface || !paneId) return false;
+  const chat = surface.querySelector('[data-chat-pane] [contenteditable="true"], [data-chat-pane] textarea');
+  if (chat) {
+    dispatchKey(chat, p.key, { ctrlKey: p.ctrl, altKey: p.alt });
+    return true;
+  }
+  const session = useStore
+    .getState()
+    .allSessions.find((s) => s.windows.some((w) => w.panes.some((pane) => pane.id === paneId)));
+  const text = prefixBytes(p);
+  if (session && text) send({ type: 'write_pane_input', session_id: session.id, pane_id: paneId, text });
+  return true;
+}
+
 /** VS Code's key `e` presses where it applies; VS Code keeps its own while focused. */
 function workbenchChord(e: KeyboardEvent): WorkbenchKey | undefined {
   if (!getVscodeKeys(useStore.getState().config)) return undefined;
@@ -354,6 +372,7 @@ export function useKeybindings(
         // prefix prefix → send the prefix key itself to the pane (tmux send-prefix).
         if (matchesPrefix(e, prefixRef.current)) {
           keyCaster.note(e, { kind: 'binding', label: 'Send prefix' });
+          if (sendPrefixToTaskAgent(e.target, prefixRef.current, sendRef.current)) return;
           leaveAgents();
           sendPrefix(sessionIdRef.current, prefixRef.current, sendRef.current);
           return;

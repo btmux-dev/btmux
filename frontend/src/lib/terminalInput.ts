@@ -21,7 +21,8 @@ export interface InputSocket {
 
 const MAX_REPORTS = 256;
 
-const sockets = new Map<string, InputSocket>();
+// Per pane or popup, newest last: the Tasks tab can show a pane the pool also has.
+const sockets = new Map<string, InputSocket[]>();
 const listeners = new Set<() => void>();
 let watching = false;
 
@@ -32,17 +33,17 @@ const changed = () => {
 export const terminalInput = {
   /** A socket that finished its replay and takes input. */
   attach(id: string, watch: InputSocket['watch']): InputSocket {
-    const previous = sockets.get(id);
-    if (previous) previous.closed = true;
     const socket: InputSocket = { sent: 0, reports: [], closed: false, watch };
-    sockets.set(id, socket);
+    sockets.set(id, [...(sockets.get(id) ?? []), socket]);
     if (watching) watch(true);
     changed();
     return socket;
   },
   detach(id: string, socket: InputSocket) {
     socket.closed = true;
-    if (sockets.get(id) === socket) sockets.delete(id);
+    const rest = (sockets.get(id) ?? []).filter((other) => other !== socket);
+    if (rest.length) sockets.set(id, rest);
+    else sockets.delete(id);
     changed();
   },
   sent(socket: InputSocket) {
@@ -54,12 +55,13 @@ export const terminalInput = {
     changed();
   },
   socket(id: string): InputSocket | null {
-    return sockets.get(id) ?? null;
+    const list = sockets.get(id);
+    return list?.[list.length - 1] ?? null;
   },
   setWatching(on: boolean) {
     if (watching === on) return;
     watching = on;
-    for (const socket of sockets.values()) {
+    for (const socket of [...sockets.values()].flat()) {
       // Reports from an earlier watch are stale.
       socket.reports = [];
       socket.watch(on);

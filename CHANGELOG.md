@@ -55,6 +55,10 @@ actions, saved state, and API types can change in any release.
   into its tile among recent windows, and picking one grows it back into the
   panes, keeping its terminals running. The `window-grid` action is now
   `overview`.
+- A task's details show its agent in a terminal you can type in, instead of a
+  read-only preview, so you can answer or steer it without leaving the
+  Agents view. Above it are the agent's role, where it runs, **Fit to this
+  screen**, and **Open in Panes**; tasks run as chats show the chat.
 
 ## [0.0.238] - 2026-12-05
 

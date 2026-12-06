@@ -69,11 +69,11 @@ import { MAX_STAGES, NewTaskDialog } from './NewTaskDialog';
 import { AddReviewDialog } from './AddReviewDialog';
 import { DependencyPicker } from './DependencyPicker';
 import { STAGE_ICONS } from './stageIcons';
-import { MirrorPane } from '../MirrorPane';
 import { FORGES, changeRef } from '../ForgeBadge';
-import { STARTUP_THEME } from '../../state/startupTheme';
+import { TaskAgent } from './TaskAgent';
 
 interface Props {
+  send: (msg: ClientMessage) => void;
   request: (msg: ClientMessage) => Promise<string | null>;
   /** Shows the pane in the Panes view. */
   onGoToPane: (paneId: string) => void;
@@ -143,7 +143,7 @@ function useNow(intervalMs: number | null) {
 }
 
 /** Tasks in the Agents view: what each is doing, what it waits on, and its steps. */
-export function TasksView({ request, onGoToPane, keys, selectedId, onSelect: setSelectedId }: Props) {
+export function TasksView({ send, request, onGoToPane, keys, selectedId, onSelect: setSelectedId }: Props) {
   const stored = useStore((s) => s.tasks);
   const profiles = useStore((s) => s.taskProfiles);
   // Drafts with their profiles' settings, as they would start.
@@ -330,6 +330,7 @@ export function TasksView({ request, onGoToPane, keys, selectedId, onSelect: set
               onEdit={() => setEditingId(selected.id)}
               onGoToPane={onGoToPane}
               paneExists={paneExists}
+              send={send}
             />
           ) : (
             <VStack hAlign="center" vAlign="center" className="h-full">
@@ -467,6 +468,7 @@ interface DetailProps {
   onEdit: () => void;
   onGoToPane: (paneId: string) => void;
   paneExists: (paneId: string | null) => boolean;
+  send: (msg: ClientMessage) => void;
 }
 
 function TaskDetail({
@@ -480,12 +482,15 @@ function TaskDetail({
   onEdit,
   onGoToPane,
   paneExists,
+  send,
 }: DetailProps) {
   const animate = useAnimate(task);
   const isDraft = task.phase === 'draft';
   const finished = task.phase === 'done' || task.phase === 'canceled';
   const current = task.phase === 'running' ? task.steps[task.steps.length - 1] : undefined;
   const pane = focusPane(task);
+  // A finished task's agents are done; the pane may stay until cleanup.
+  const agentPane = !finished && paneExists(pane) ? pane : null;
   const attention = task.attention;
   const prOpen = task.pr?.status === 'draft' || task.pr?.status === 'open';
 
@@ -509,7 +514,7 @@ function TaskDetail({
     </HStack>
   ) : (
     <HStack gap={2} wrap="wrap">
-      {paneExists(pane) && (
+      {!agentPane && paneExists(pane) && (
         <Button
           label="Go to pane"
           variant={attention ? 'primary' : 'secondary'}
@@ -681,84 +686,50 @@ function TaskDetail({
     </HStack>
   );
 
-  const preview = pane && paneExists(pane) ? pane : null;
   return (
-    // Side by side when wide, so the preview's text isn't oversized.
-    <div data-task-detail={task.id} className="flex flex-col gap-6 xl:flex-row xl:items-start">
-      <VStack gap={4} className="min-w-0 xl:flex-1">
-        <VStack gap={1}>
-          <HStack gap={2} vAlign="center">
-            <Text type="large" hasTabularNumbers>
-              #{task.id} {task.title}
-            </Text>
-            {isDraft && <Badge label="Draft" variant="purple" />}
-            {task.phase === 'blocked' && <Badge label="Blocked" variant="neutral" />}
-          </HStack>
-          <Text type="supporting" color="secondary">
-            <Text type="inherit" className={clsx(animate && 'btm-task-shimmer')}>
-              {taskStatus(task)}
-            </Text>{' '}
-            · created {formatSince(task.created_at, now)} ago
+    <VStack gap={4} data-task-detail={task.id} className="min-w-0">
+      <VStack gap={1}>
+        <HStack gap={2} vAlign="center">
+          <Text type="large" hasTabularNumbers>
+            #{task.id} {task.title}
           </Text>
-        </VStack>
-        {task.body && (
-          // TaskDetail is keyed by task, so another task starts collapsed.
-          <CollapsibleText text={task.body} data-task-description />
-        )}
-        {attention && (
-          <Banner
-            status={
-              ['error', 'agent_error', 'checks_failed', 'conflicts'].includes(attention.reason) ? 'error' : 'warning'
-            }
-            title={attentionTitle(task)}
-            description={attention.message ?? undefined}
-          />
-        )}
-        {actions}
-        <TaskFacts task={task} now={now} act={act} isBusy={isBusy} />
-        <TaskDependencies task={task} tasks={tasks} act={act} isBusy={isBusy} />
-        <TaskSteps
-          task={task}
-          animate={animate}
-          onRemoveStage={
-            canChangeStages(task) && !isBusy('remove_stage')
-              ? (index) => void act({ type: 'remove_stage', index, expected_stages: task.stages })
-              : undefined
-          }
-        />
+          {isDraft && <Badge label="Draft" variant="purple" />}
+          {task.phase === 'blocked' && <Badge label="Blocked" variant="neutral" />}
+        </HStack>
+        <Text type="supporting" color="secondary">
+          <Text type="inherit" className={clsx(animate && 'btm-task-shimmer')}>
+            {taskStatus(task)}
+          </Text>{' '}
+          · created {formatSince(task.created_at, now)} ago
+        </Text>
       </VStack>
-      {preview && (
-        <VStack className="min-w-0 xl:sticky xl:top-0 xl:flex-1">
-          <TaskPreview key={preview} paneId={preview} onGoToPane={onGoToPane} />
-        </VStack>
+      {task.body && (
+        // TaskDetail is keyed by task, so another task starts collapsed.
+        <CollapsibleText text={task.body} data-task-description />
       )}
-    </div>
-  );
-}
-
-/**
- * A live, read-only mirror of the pane the task most wants seen; a click goes there.
- * It sizes the pane to its box, so the box's shape mustn't depend on the pane's grid.
- */
-function TaskPreview({ paneId, onGoToPane }: { paneId: string; onGoToPane: (paneId: string) => void }) {
-  const background = useStore((s) => s.config?.theme?.background) ?? STARTUP_THEME.background;
-  return (
-    <VStack gap={1}>
-      <Text type="label">Live preview</Text>
-      {/* "Go to pane" is the keyboard path; this is a larger target for the pointer. */}
-      <div
-        data-agent-mirror
-        data-task-preview={paneId}
-        title="Go to pane"
-        className="rounded-card-inset-2 relative max-h-[70vh] w-full cursor-pointer overflow-hidden"
-        style={{ background, aspectRatio: '16 / 10' }}
-        onClick={() => onGoToPane(paneId)}
-      >
-        {/* A gutter in the terminal's color, as regular panes have; the pane is sized to it. */}
-        <div className="absolute inset-3">
-          <MirrorPane paneId={paneId} visible sizesPane />
-        </div>
-      </div>
+      {attention && (
+        <Banner
+          status={
+            ['error', 'agent_error', 'checks_failed', 'conflicts'].includes(attention.reason) ? 'error' : 'warning'
+          }
+          title={attentionTitle(task)}
+          description={attention.message ?? undefined}
+        />
+      )}
+      {actions}
+      {/* Full width, under what it may be asking, so the agent has room to draw; keyed, so another step's pane gets its own. */}
+      {agentPane && <TaskAgent key={agentPane} task={task} paneId={agentPane} send={send} onGoToPane={onGoToPane} />}
+      <TaskFacts task={task} now={now} act={act} isBusy={isBusy} />
+      <TaskDependencies task={task} tasks={tasks} act={act} isBusy={isBusy} />
+      <TaskSteps
+        task={task}
+        animate={animate}
+        onRemoveStage={
+          canChangeStages(task) && !isBusy('remove_stage')
+            ? (index) => void act({ type: 'remove_stage', index, expected_stages: task.stages })
+            : undefined
+        }
+      />
     </VStack>
   );
 }
