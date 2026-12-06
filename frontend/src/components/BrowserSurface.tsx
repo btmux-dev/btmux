@@ -23,7 +23,7 @@ import {
 import type { ParsedKey } from '../lib/prefixKey';
 import { IS_MAC, RESERVED_CMD_KEYS } from '../lib/nvimKeys';
 import { ClientConfig, LayoutRect } from '../state/types';
-import { useStore } from '../state/store';
+import { overviewCovers, useStore } from '../state/store';
 import { STARTUP_THEME } from '../state/startupTheme';
 import { paneRectStyle } from '../state/layout';
 import { usePaneMotion } from '../lib/paneMotion';
@@ -86,7 +86,7 @@ export function BrowserSurface({
   /** Resolves the running copy with the selected text. */
   const pendingCopy = useRef<((text: string) => void) | null>(null);
   const modalOpen = useStore(
-    (s) => !!s.overlay || s.settingsOpen || s.fileBrowserOpen || s.switcherOpen || s.overviewOpen,
+    (s) => !!s.overlay || s.settingsOpen || s.fileBrowserOpen || s.switcherOpen || overviewCovers(s),
   );
 
   /** Typed while the socket connects, which starts Chromium. */

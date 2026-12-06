@@ -245,6 +245,9 @@ export const editorShown = (s: { allSessions: SessionState[] }, paneId: string |
 
 /** The native editor is what this tab shows over the pane: no local surface covers it. */
 /** Whether this tab shows the pane's chat over it. */
+/** Whether the overview has the keyboard: from opening until the panes show again. */
+export const overviewCovers = (s: AppStore) => s.overviewOpen || s.panesHidden;
+
 export const chatOver = (s: AppStore, paneId: string | null | undefined) =>
   !!paneId &&
   !!findPaneState(s, paneId)?.chat &&

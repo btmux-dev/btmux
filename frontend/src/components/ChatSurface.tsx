@@ -47,7 +47,7 @@ import { usePaneMotion } from '../lib/paneMotion';
 import { PHONE_QUERY } from '../lib/touch';
 import { paneRectStyle } from '../state/layout';
 import { taskAgentPane } from '../lib/tasks';
-import { useStore } from '../state/store';
+import { overviewCovers, useStore } from '../state/store';
 import { STARTUP_THEME } from '../state/startupTheme';
 import type { ClientConfig, LayoutRect } from '../state/types';
 import type { ClientMessage } from '../protocol/messages';
@@ -127,7 +127,7 @@ export function ChatSurface({
   const connection = chatConnection(paneId);
   const theme = config?.theme ?? STARTUP_THEME;
   const modalOpen = useStore(
-    (s) => !!s.overlay || s.settingsOpen || s.fileBrowserOpen || s.switcherOpen || s.overviewOpen,
+    (s) => !!s.overlay || s.settingsOpen || s.fileBrowserOpen || s.switcherOpen || overviewCovers(s),
   );
   const inputRef = useRef<ChatComposerInputHandle>(null);
   const mobileInput = useRef<HTMLTextAreaElement>(null);

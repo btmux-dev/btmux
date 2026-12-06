@@ -9,7 +9,7 @@ import { clsx } from 'clsx';
 import type { PopupSummary } from '../generated/protocol';
 import type { ClientMessage } from '../protocol/messages';
 import { usePaneTerminal } from '../hooks/usePaneTerminal';
-import { useStore } from '../state/store';
+import { overviewCovers, useStore } from '../state/store';
 import { STARTUP_THEME } from '../state/startupTheme';
 import { getAnimations } from '../state/configDefaults';
 import { CONNECTION_STATE_LABEL } from '../lib/connectionState';
@@ -29,7 +29,7 @@ interface Props {
 
 /** Whether a modal surface, which a popup opened now would cover, is open. */
 function useOtherModalOpen() {
-  return useStore((s) => !!s.overlay || s.settingsOpen || s.switcherOpen || s.fileBrowserOpen || s.overviewOpen);
+  return useStore((s) => !!s.overlay || s.settingsOpen || s.switcherOpen || s.fileBrowserOpen || overviewCovers(s));
 }
 
 /**
@@ -98,7 +98,7 @@ function OpenPopupDialog({ popup, sessionId, send }: Props) {
 
   const background = config?.theme?.background ?? STARTUP_THEME.background;
   // Modal, it would make the overview inert; closed, its terminal stays.
-  const overviewOpen = useStore((s) => s.overviewOpen);
+  const overviewOpen = useStore(overviewCovers);
   return (
     <Dialog
       isOpen={!overviewOpen}

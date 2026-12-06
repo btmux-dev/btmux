@@ -21,7 +21,7 @@ import {
 } from '../state/layout';
 import { animateGhost } from '../lib/paneMotion';
 import { ClientMessage } from '../protocol/messages';
-import { forgeKey, useStore } from '../state/store';
+import { forgeKey, overviewCovers, useStore } from '../state/store';
 import { STARTUP_THEME } from '../state/startupTheme';
 import { recordWindowMruVisit } from '../state/windowMru';
 import { useWindowAttended } from '../lib/windowAttention';
@@ -57,7 +57,7 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
   const containerRef = useRef<HTMLDivElement>(null);
   const overlay = useStore((s) => s.overlay);
   // The overview owns the keyboard from opening until the panes show again.
-  const overviewCovers = useStore((s) => s.overviewOpen || s.panesHidden);
+  const overviewCovered = useStore(overviewCovers);
   const switcherOpen = useStore((s) => s.switcherOpen);
   const settingsOpen = useStore((s) => s.settingsOpen);
   const paneNumbersVisible = useStore((s) => s.paneNumbersVisible);
@@ -143,7 +143,7 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
   // window shows. The switcher dialog stays mounted and closes in its own
   // effect, which restores focus to <body> (TerminalPane blurred before it
   // opened), so focus after it.
-  const dialogOpen = overviewCovers || switcherOpen;
+  const dialogOpen = overviewCovered || switcherOpen;
   const prevDialogOpen = useRef(dialogOpen);
   useEffect(() => {
     const dialogClosed = prevDialogOpen.current && !dialogOpen;
@@ -160,7 +160,7 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
     if (
       settingsOpen ||
       overlay ||
-      overviewCovers ||
+      overviewCovered ||
       switcherOpen ||
       browserOwnsActivePane ||
       nvimOwnsActivePane ||
@@ -183,7 +183,7 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
     activePaneId,
     zoomedPaneId,
     overlay,
-    overviewCovers,
+    overviewCovered,
     switcherOpen,
     fileBrowserOpen,
     fileBrowserPaneId,
