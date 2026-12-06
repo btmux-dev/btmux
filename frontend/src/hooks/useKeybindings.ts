@@ -54,6 +54,7 @@ import { keyCaster } from '../lib/keyCast';
 import { chatAgents, newChat, noChatAgents } from '../lib/chat/agents';
 import { cliLabel } from '../lib/tasks';
 import { OPEN_SETTINGS, workbenchKey, type WorkbenchKey } from '../lib/workbenchKeys';
+import { isAgentsPath, lastAgentsPath, showPanes } from '../lib/views';
 
 /** How long the display-panes (prefix + q) number overlay stays up, in ms. */
 const DISPLAY_PANES_MS = 1500;
@@ -145,7 +146,6 @@ export function useKeybindings(
   const setPrefixActive = useStore((s) => s.setPrefixActive);
   const overlay = useStore((s) => s.overlay);
   const windowGridOpen = useStore((s) => s.windowGridOpen);
-  const agentGridOpen = useStore((s) => s.agentGridOpen);
   const switcherOpen = useStore((s) => s.switcherOpen);
   const settingsOpen = useStore((s) => s.settingsOpen);
   const searchOpen = useStore((s) => s.searchPaneId !== null);
@@ -169,7 +169,6 @@ export function useKeybindings(
   const prefixActiveRef = useRef(prefixActive);
   const overlayRef = useRef(overlay);
   const windowGridOpenRef = useRef(windowGridOpen);
-  const agentGridOpenRef = useRef(agentGridOpen);
   const switcherOpenRef = useRef(switcherOpen);
   const settingsOpenRef = useRef(settingsOpen);
   const searchOpenRef = useRef(searchOpen);
@@ -185,7 +184,6 @@ export function useKeybindings(
   prefixActiveRef.current = prefixActive;
   overlayRef.current = overlay;
   windowGridOpenRef.current = windowGridOpen;
-  agentGridOpenRef.current = agentGridOpen;
   switcherOpenRef.current = switcherOpen;
   settingsOpenRef.current = settingsOpen;
   searchOpenRef.current = searchOpen;
@@ -237,8 +235,8 @@ export function useKeybindings(
           settingsOpenRef.current ||
           searchOpenRef.current ||
           windowGridOpenRef.current ||
-          agentGridOpenRef.current ||
-          switcherOpenRef.current;
+          switcherOpenRef.current ||
+          inAgentsDialog(e);
         if (!modal) {
           hidePaneNumbers();
           if (chord.action === OPEN_SETTINGS) {
@@ -266,11 +264,12 @@ export function useKeybindings(
 
       if (overlayRef.current) return;
       if (settingsOpenRef.current) return;
+      if (inAgentsDialog(e)) return;
       // The search bar owns the keyboard while open.
       if (searchOpenRef.current) return;
-      // While a grid or the session switcher is open it owns the keyboard
+      // While the window grid or the session switcher is open it owns the keyboard
       // (arrows/enter/esc/digits navigate it); don't let pane binds fire.
-      if (windowGridOpenRef.current || agentGridOpenRef.current || switcherOpenRef.current) return;
+      if (windowGridOpenRef.current || switcherOpenRef.current) return;
 
       // While display-panes (prefix + q) numbers are showing, the keyboard is
       // captured: a digit selects the pane with that index, any other key just
@@ -332,6 +331,7 @@ export function useKeybindings(
         // prefix prefix → send the prefix key itself to the pane (tmux send-prefix).
         if (matchesPrefix(e, prefixRef.current)) {
           keyCaster.note(e, { kind: 'binding', label: 'Send prefix' });
+          leaveAgents();
           sendPrefix(sessionIdRef.current, prefixRef.current, sendRef.current);
           return;
         }
@@ -387,6 +387,7 @@ function dispatch(
     // the hotkey matches the (possibly sorted) status-bar numbering.
     const target = windowIndexAtDisplayPos(sessionId, parseInt(e.key, 10));
     if (target !== null) {
+      leaveAgents();
       send({ type: 'switch_window', session_id: sessionId, index: target });
     }
     return null;
@@ -398,6 +399,39 @@ function dispatch(
   return action;
 }
 
+/** Actions that run in either view; the rest act on panes, so they show the Panes view first. */
+const EITHER_VIEW = new Set([
+  'agents',
+  'panes',
+  'command-palette',
+  'list-keys',
+  'toggle-key-overlay',
+  'choose-session',
+  'choose-tree',
+  'choose-colors',
+  'choose-appearance',
+  'choose-font',
+  'choose-font-weight',
+  'new-session',
+  'next-session',
+  'prev-session',
+  'last-session',
+  'window-grid',
+  'shut-down-neovim',
+  'shut-down-vscode',
+]);
+
+/** Dialogs over the Agents view, such as the new task form, keep their keys. */
+function inAgentsDialog(e: KeyboardEvent): boolean {
+  return isAgentsPath(window.location.pathname) && e.target instanceof Element && !!e.target.closest('dialog[open]');
+}
+
+/** Shows the Panes view if Agents is shown. */
+function leaveAgents() {
+  const { navigateFn, allSessions } = useStore.getState();
+  showPanes(navigateFn, allSessions);
+}
+
 export function runAction(
   action: string,
   sessionId: string,
@@ -405,6 +439,7 @@ export function runAction(
   onSwitchToSession: (sessionName: string) => void,
   target?: ActionTarget,
 ) {
+  if (!EITHER_VIEW.has(action)) leaveAgents();
   const store = useStore.getState();
   const paneId = target?.paneId ?? store.getActivePaneId(sessionId);
   // A shown popup's terminal gets what goes to a terminal; its pane, structural actions.
@@ -565,9 +600,13 @@ export function runAction(
       store.markWindowGridMounted();
       store.setWindowGridOpen(true);
       break;
-    case 'agent-grid':
-      store.markAgentGridMounted();
-      store.setAgentGridOpen(true);
+    case 'agents':
+      // Toggles between the Agents view and this tab's last Panes route.
+      if (isAgentsPath(window.location.pathname)) leaveAgents();
+      else store.navigateFn?.(lastAgentsPath());
+      break;
+    case 'panes':
+      leaveAgents();
       break;
     case 'rename-session':
       openOverlay({

@@ -144,6 +144,9 @@ fn apply(doc: &mut DocumentMut, u: &ConfigUpdate) {
     if let Some(v) = &u.window_sort {
         push(&mut root, "window-sort", name(v));
     }
+    if let Some(v) = &u.start_view {
+        push(&mut root, "start-view", name(v));
+    }
     if let Some(v) = &u.editor {
         push(&mut root, "editor", name(v));
     }
@@ -479,6 +482,18 @@ mod tests {
         assert!(text.contains("[github]\nenabled = false\n"), "{text}");
         assert!(text.contains("[terminal]\nfont-size = 14.5\n"), "{text}");
         assert!(text.contains("[keys]\nsplit-vertical = \"v\"\n"), "{text}");
+    }
+
+    #[test]
+    fn writes_start_view() {
+        let text = saved(
+            "",
+            ConfigUpdate {
+                start_view: Some(crate::config::StartView::Agents),
+                ..ConfigUpdate::default()
+            },
+        );
+        assert!(text.contains("start-view = \"agents\"\n"), "{text}");
     }
 
     #[test]

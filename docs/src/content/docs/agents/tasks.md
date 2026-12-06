@@ -8,7 +8,7 @@ A task hands a change to agents from start to finish. A planner can plan it
 first, an implementer agent writes it in a worktree of its own, review stages
 check it one after another, and it ends in a pull request that btmux merges,
 or you do. The **Tasks** tab
-in the agent view (`<prefix> + a`, then Tab) shows where each task stands,
+in the [Agents view](index.md#agents-view) (`<prefix> + a`) shows where each task stands,
 and puts the ones waiting for you at the top.
 
 <btmux-demo name="tasks" label="Demo: creating a task with a planner, an implementer, and a review stage, answering the implementer's question in its pane, and the pull request merging once its checks pass"></btmux-demo>
@@ -27,7 +27,9 @@ The list groups tasks by what they wait for:
 | Finished          | Merged and cleaned up, or canceled                                               |
 
 `Up` and `Down`, or `j` and `k`, select the next or previous task in the
-list. `Tab` switches to the next tab, and `Esc` closes the agent view.
+list; each task has its own address, `/agents/tasks/<id>`, which
+notifications about it open. `Tab` switches to the next tab, and
+`<prefix> + a` goes back to your panes.
 
 btmux runs tasks itself, so they keep going while no browser is open, and
 after `btmux upgrade`, which keeps agents running. A restart stops them: each

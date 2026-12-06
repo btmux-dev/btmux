@@ -1,7 +1,6 @@
 import { useNavigate, useParams } from 'react-router-dom';
-import { useEffect, useCallback, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { useStore } from '../state/store';
-import { useKeybindings } from '../hooks/useKeybindings';
 import { ClientMessage } from '../protocol/messages';
 
 interface Props {
@@ -14,8 +13,8 @@ interface Props {
  * so it survives navigation), and StatusBar/Overlay are single instances in
  * AppInner. SessionView exists purely for its route-driven effects — keeping the
  * URL in sync with the active window, switching to the URL's window on entry,
- * leaving the route if the session was killed — plus binding
- * keyboard shortcuts to the active session. These must stay in the route-mounted
+ * leaving the route if the session was killed. Key bindings are AppInner's, so they also
+ * work in the Agents view. These must stay in the route-mounted
  * component (not SessionPool, which never remounts) so e.g. initialWindowSwitch
  * fires once per route entry.
  */
@@ -61,20 +60,6 @@ export function SessionView({ send }: Props) {
       navigate(target, { replace: true });
     }
   }, [session?.active_window, activeWindowName, session?.name, navigate]);
-
-  const switchToSession = useCallback(
-    (name: string) => {
-      const target = allSessions.find((s) => s.name === name);
-      if (!target) return;
-      const activeWin = target.windows[target.active_window];
-      const url = activeWin
-        ? `/s/${encodeURIComponent(target.name)}/w/${encodeURIComponent(activeWin.name)}`
-        : `/s/${encodeURIComponent(target.name)}`;
-      navigate(url);
-    },
-    [allSessions, navigate],
-  );
-  useKeybindings(session?.id ?? '', send, switchToSession);
 
   // Renders nothing: the terminal grid (SessionPool), StatusBar and Overlay are
   // owned by AppInner so they persist across session switches. SessionView is an

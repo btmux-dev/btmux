@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
-import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import { useNavigate } from 'react-router-dom';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import {
   Layout,
@@ -11,6 +10,8 @@ import {
   HStack,
   VStack,
 } from '@astryxdesign/core/Layout';
+import { Card } from '@astryxdesign/core/Card';
+import { Heading } from '@astryxdesign/core/Heading';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Button } from '@astryxdesign/core/Button';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
@@ -30,9 +31,8 @@ import { ClientMessage } from '../protocol/messages';
 import type { AgentStatus, PaneGit } from '../state/types';
 import { AgentStatusBadge } from './PaneTitleBar';
 import { AGENTS } from './AgentIcon';
-import { AGENT_DOT_VARIANT } from './AgentNavItem';
 import { ForgeBadge } from './ForgeBadge';
-import { AGENT_GROUP_LABELS, formatSince, groupAgents, summarizeAgents } from '../lib/agentGroups';
+import { AGENT_DOT_VARIANT, AGENT_GROUP_LABELS, formatSince, groupAgents, summarizeAgents } from '../lib/agentGroups';
 import { formatCost, formatTokens, recentUsage } from '../lib/agentUsage';
 import { MirrorPane } from './MirrorPane';
 import { KeyHint } from './KeyHint';
@@ -44,17 +44,18 @@ import { layerTakesEscape } from '../lib/layerEscape';
 import { needsYouCount } from '../lib/tasks';
 import { Badge } from '@astryxdesign/core/Badge';
 import { AgentBroadcastDialog, type BroadcastTarget } from './AgentBroadcastDialog';
-import { cycleTabs, enterTabPanel } from '../lib/tabKeys';
+import { cycleTabs, enterTabPanel, TABLIST } from '../lib/tabKeys';
 import { NARROW_QUERY } from '../lib/touch';
 import { ChatContext } from './ChatContext';
+import { RouterLink } from './RouterLink';
+import { AGENTS_TABS, agentsTabPath, taskPath, type AgentsRoute, type AgentsTab } from '../lib/views';
 
 interface Props {
+  /** What the URL shows; null while the Panes view is shown, which keeps this mounted but hidden. */
+  route: AgentsRoute | null;
   send: (msg: ClientMessage) => void;
   request: (msg: ClientMessage) => Promise<string | null>;
 }
-
-const VIEWS = ['panes', 'tasks', 'usage'] as const;
-type AgentView = (typeof VIEWS)[number];
 
 /** Keys a focused tab handles itself; the rest still reach the grid. */
 const TAB_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'Enter', ' ']);
@@ -270,20 +271,23 @@ function SizeDeadline({ paneId, onExpire }: { paneId: string; onExpire: (paneId:
   return null;
 }
 
-/** Every agent, grouped by state, with live mirrors of the ones chosen. */
-export function AgentGrid({ send, request }: Props) {
-  const [view, setView] = useState<AgentView>('panes');
+/** The Agents view: tasks, every agent grouped by state with live mirrors of the ones chosen, and usage. */
+export function AgentsView({ route, send, request }: Props) {
+  const open = route !== null;
+  // Hidden, it keeps showing the tab it showed last.
+  const [lastRoute, setLastRoute] = useState<AgentsRoute>(route ?? { tab: 'tasks', taskId: null });
+  if (route && (route.tab !== lastRoute.tab || route.taskId !== lastRoute.taskId)) setLastRoute(route);
+  const { tab: view, taskId } = route ?? lastRoute;
+  // The task the Tasks tab showed last, which its tab link returns to.
+  const [lastTaskId, setLastTaskId] = useState(taskId);
+  if (view === 'tasks' && taskId !== lastTaskId) setLastTaskId(taskId);
   const needsYou = useStore((s) => needsYouCount(s.tasks));
-  const open = useStore((s) => s.agentGridOpen);
-  const mounted = useStore((s) => s.agentGridMounted);
-  const setOpen = useStore((s) => s.setAgentGridOpen);
   const allSessions = useStore((s) => s.allSessions);
   const agentPanes = useStore((s) => s.agentPanes);
   const telemetry = useStore((s) => s.agentTelemetry);
   const chatContexts = useStore((s) => s.chatContexts);
   const forges = useStore((s) => s.forges);
   const config = useStore((s) => s.config);
-  const location = useLocation();
   const navigate = useNavigate();
   const isNarrow = useMediaQuery(NARROW_QUERY);
   const now = useNow(open);
@@ -299,7 +303,7 @@ export function AgentGrid({ send, request }: Props) {
   const cycleSession = () => {
     const next = allSessions[allSessions.findIndex((s) => s.id === sessionFilter) + 1];
     setSessionFilter(next?.id ?? null);
-    // The focused row or button may leave the list, which would drop focus out of the dialog.
+    // The focused row or button may leave the list, which would drop focus out of the view.
     dialogRef.current?.focus();
   };
   const sessionOptions = useMemo(() => {
@@ -439,17 +443,37 @@ export function AgentGrid({ send, request }: Props) {
       })),
     [ordered],
   );
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  // A synthetic Tab moves no focus, so hints must reach the dialog's handler.
+  const dialogRef = useRef<HTMLDivElement>(null);
+  // A synthetic Tab moves no focus, so hints must reach the view's handler.
   const focusDialog = useCallback(() => dialogRef.current?.focus(), []);
   const pressHint = usePressHint(dialogRef, focusDialog);
   const tasksKeys = useRef<TasksKeys>(null);
   const wasOpen = useRef(false);
 
+  // Closing a modal over the view gives the keyboard back to it. The window grid and switcher
+  // restore focus to <body> as they close, so focus after them.
+  const modalOpen = useStore(
+    (s) => !!s.overlay || s.windowGridOpen || s.switcherOpen || s.settingsOpen || s.fileBrowserOpen,
+  );
+  const prevModalOpen = useRef(modalOpen);
+  useEffect(() => {
+    const closed = prevModalOpen.current && !modalOpen;
+    prevModalOpen.current = modalOpen;
+    if (!open || !closed) return;
+    const refocus = () => {
+      const view = dialogRef.current;
+      if (view && !view.contains(document.activeElement)) view.focus();
+    };
+    refocus();
+    const id = window.setTimeout(refocus, 0);
+    return () => window.clearTimeout(id);
+  }, [open, modalOpen]);
+
   useEffect(() => {
     if (open && !wasOpen.current) {
-      const match = location.pathname.match(/^\/s\/([^/]+)/);
-      const sessionName = match ? decodeURIComponent(match[1]) : null;
+      // The keyboard moves here from the pane that had it.
+      if (!dialogRef.current?.contains(document.activeElement)) dialogRef.current?.focus();
+      const sessionName = sessionStorage.getItem('btmux-last-session');
       const session = sessionName ? allSessions.find((s) => s.name === sessionName) : null;
       const activeWindow = session?.windows[session.active_window];
       const activePaneId = activeWindow?.panes[activeWindow.active_pane]?.id;
@@ -457,7 +481,7 @@ export function AgentGrid({ send, request }: Props) {
       setSelectedId((active ?? ordered[0])?.paneId ?? null);
     }
     wasOpen.current = open;
-  }, [open, entries, ordered, location.pathname, allSessions]);
+  }, [open, entries, ordered, allSessions]);
 
   // Selection is by pane, over all agents; a gone agent falls back to the most urgent.
   const selectedIdx = Math.max(
@@ -478,16 +502,12 @@ export function AgentGrid({ send, request }: Props) {
     if (focused && focused !== row) row.querySelector<HTMLElement>('button:not([aria-pressed])')?.focus();
   }, [open, selectedPane]);
 
-  // SessionPane refocuses the active pane on close.
-  const cancel = () => setOpen(false);
-
   const select = (entry: AgentPaneEntry | undefined) => {
     if (!entry) return;
     send({ type: 'switch_window', session_id: entry.sessionId, index: entry.windowIndex });
     send({ type: 'select_pane', session_id: entry.sessionId, pane_id: entry.paneId });
     const session = allSessions.find((item) => item.id === entry.sessionId);
     navigate(`/s/${encodeURIComponent(session?.name ?? entry.sessionName)}/w/${encodeURIComponent(entry.windowName)}`);
-    setOpen(false);
   };
 
   // Any pane, such as a task's, whether or not an agent runs in it.
@@ -499,7 +519,6 @@ export function AgentGrid({ send, request }: Props) {
       send({ type: 'switch_window', session_id: session.id, index: windowIndex });
       send({ type: 'select_pane', session_id: session.id, pane_id: paneId });
       navigate(`/s/${encodeURIComponent(session.name)}/w/${encodeURIComponent(window.name)}`);
-      setOpen(false);
       return;
     }
     useStore.getState().showToast('That pane is gone', 'error');
@@ -525,7 +544,7 @@ export function AgentGrid({ send, request }: Props) {
     if (confirmed && killTarget?.agentId != null)
       send({ type: 'kill_agent', pane_id: killTarget.paneId, agent_id: killTarget.agentId });
     setKilling(null);
-    // After the alert returns focus to its trigger, so the grid keeps its keys.
+    // After the alert returns focus to its trigger, so the view keeps its keys.
     requestAnimationFrame(() => dialogRef.current?.focus());
   };
 
@@ -546,33 +565,37 @@ export function AgentGrid({ send, request }: Props) {
     setShown(alone ? entries.map((other) => other.paneId) : [entry.paneId]);
   };
 
-  const changeView = (value: AgentView) => {
-    setView(value);
-    // A tab keeping focus would take the grid's keys.
+  const tabPath = (tab: AgentsTab) =>
+    tab === 'tasks' && lastTaskId !== null ? taskPath(lastTaskId) : agentsTabPath(tab);
+  const changeView = (value: AgentsTab) => {
+    navigate(tabPath(value));
+    // A tab keeping focus would take the view's keys.
     dialogRef.current?.focus();
   };
+  // Selecting a task is a step in history; moving through the list with keys replaces it.
+  const selectTask = useCallback(
+    (id: number | null, replace = false) => {
+      if (id !== taskId) navigate(id === null ? agentsTabPath('tasks') : taskPath(id), { replace });
+    },
+    [taskId, navigate],
+  );
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
     if (layerTakesEscape(e)) return;
-    e.stopPropagation();
+    // Keys from dialogs over the view are theirs.
+    if (!e.currentTarget.contains(e.target as Node)) return;
     const n = entries.length;
-    // The session menu keeps its keys, but Esc on its closed trigger closes the grid.
-    const menu = (e.target as Element).closest('[role="combobox"], [role="listbox"]');
-    if (menu && !(e.key === 'Escape' && menu.getAttribute('aria-expanded') === 'false')) return;
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      cancel();
-      return;
-    }
-    if (cycleTabs(e, VIEWS, view, changeView)) return;
-    if (view !== 'panes') {
+    // The session menu keeps its keys.
+    if ((e.target as Element).closest('[role="combobox"], [role="listbox"]')) return;
+    if (cycleTabs(e, AGENTS_TABS, view, changeView)) return;
+    if (view !== 'live') {
       // From the tab strip, Down still enters the panel.
-      const inTabs = !!(e.target as Element).closest('[role="tablist"]');
+      const inTabs = !!(e.target as Element).closest(TABLIST);
       if (view === 'tasks' && !inTabs && tasksKeys.current?.keyDown(e)) return;
       enterTabPanel(e);
       return;
     }
-    if (TAB_KEYS.has(e.key) && (e.target as Element).closest('[role="tablist"]')) return;
+    if (TAB_KEYS.has(e.key) && (e.target as Element).closest(TABLIST)) return;
     if (e.key === 's' && !e.metaKey && !e.ctrlKey && !e.altKey && allEntries.length) {
       e.preventDefault();
       cycleSession();
@@ -635,8 +658,6 @@ export function AgentGrid({ send, request }: Props) {
       }
     }
   };
-
-  if (!mounted) return null;
 
   const allShown = shown.length === entries.length;
   const number = (entry: AgentPaneEntry) => ordered.indexOf(entry);
@@ -965,14 +986,14 @@ export function AgentGrid({ send, request }: Props) {
                     style={{ background: terminalBg }}
                   >
                     {/* Only while shown: a hidden mirror can't report its size, and closing clears expiries. */}
-                    {open && view === 'panes' && !naturals[entry.paneId] && (
+                    {open && view === 'live' && !naturals[entry.paneId] && (
                       <SizeDeadline paneId={entry.paneId} onExpire={sizeTimedOut} />
                     )}
                     {mirrorsReady && (
                       <div className="absolute inset-2">
                         <MirrorPane
                           paneId={entry.paneId}
-                          visible={open && view === 'panes'}
+                          visible={open && view === 'live'}
                           onNaturalSize={(w, h) => reportSize(entry.paneId, w, h)}
                         />
                       </div>
@@ -986,20 +1007,22 @@ export function AgentGrid({ send, request }: Props) {
     </HStack>
   );
 
-  const hasSidebar = view === 'panes' && allEntries.length > 0;
+  const hasSidebar = view === 'live' && allEntries.length > 0;
 
   return (
-    <Dialog
+    <Card
       ref={dialogRef}
       tabIndex={-1}
-      isOpen={open}
-      onOpenChange={(value) => {
-        if (!value) cancel();
-      }}
-      variant="fullscreen"
+      padding={0}
+      // Hidden, it stays mounted, so its live panes and state are kept. Inset like a pane.
+      className={`absolute inset-1 overflow-hidden outline-none ${open ? '' : 'hidden'}`}
+      role="region"
+      aria-label="Agents"
+      // Set only while shown.
+      data-agents-view={open ? view : undefined}
       onKeyDown={onKeyDown}
       onFocus={(e) => {
-        // MirrorPane's Terminal.open() focuses its textarea; keep keys on the dialog.
+        // MirrorPane's Terminal.open() focuses its textarea; keep keys on the view.
         if ((e.target as Element).closest('[data-agent-mirror]')) dialogRef.current?.focus();
       }}
     >
@@ -1017,7 +1040,7 @@ export function AgentGrid({ send, request }: Props) {
         actionLabel="Kill session"
         onAction={() => closeKill(true)}
         onKeyDown={(e) => {
-          // React bubbles portal events to the grid's handler.
+          // React bubbles portal events to the view's handler.
           e.stopPropagation();
           if (e.key === 'y' || e.key === 'n') {
             e.preventDefault();
@@ -1033,48 +1056,48 @@ export function AgentGrid({ send, request }: Props) {
       />
       <Layout
         header={
-          <>
-            <DialogHeader
-              title="Agents"
-              onOpenChange={(value) => {
-                if (!value) cancel();
-              }}
-            />
-            <LayoutHeader paddingBlockEnd={0}>
+          <LayoutHeader padding={3} paddingBlockEnd={0}>
+            <VStack gap={2}>
+              <Heading level={2}>Agents</Heading>
+              {/* Route links: RouterLink navigates, and leaves modified clicks to the browser. */}
               <TabList
                 value={view}
-                onChange={(value) => changeView(value as AgentView)}
-                role="tablist"
+                // A focused tab would take the view's keys.
+                onChange={focusDialog}
+                aria-label="Agents tabs"
+                data-tab-strip
                 hasDivider
                 isFullBleed
               >
-                <Tab value="panes" label="Live panes" panelId="agents-panes" />
                 <Tab
                   value="tasks"
                   label="Tasks"
-                  panelId="agents-tasks"
+                  href={tabPath('tasks')}
+                  as={RouterLink}
                   endContent={needsYou > 0 ? <Badge variant="warning" label={needsYou} /> : undefined}
                 />
-                <Tab value="usage" label="Usage" panelId="agents-usage" />
+                <Tab value="live" label="Live panes" href={tabPath('live')} as={RouterLink} />
+                <Tab value="usage" label="Usage" href={tabPath('usage')} as={RouterLink} />
               </TabList>
-            </LayoutHeader>
-          </>
+            </VStack>
+          </LayoutHeader>
         }
         start={
           hasSidebar && !isNarrow ? (
             <LayoutPanel width={SIDEBAR_WIDTH} label="Agent list">
-              {sidebar}
+              <div className="pt-4 pl-4">{sidebar}</div>
             </LayoutPanel>
           ) : undefined
         }
         content={
           <LayoutContent padding={4}>
             <VStack
-              id="agents-panes"
-              role="tabpanel"
+              id="agents-live"
+              data-tab-panel
+              role="region"
               aria-label="Live panes"
               gap={2}
-              className={view === 'panes' ? 'h-full min-h-0' : 'hidden'}
+              className={view === 'live' ? 'h-full min-h-0' : 'hidden'}
             >
               {allEntries.length === 0 ? (
                 <VStack hAlign="center" vAlign="center" className="h-full">
@@ -1099,24 +1122,31 @@ export function AgentGrid({ send, request }: Props) {
               )}
             </VStack>
             {view === 'tasks' && open && (
-              <VStack id="agents-tasks" role="tabpanel" aria-label="Tasks" className="h-full">
-                <TasksView request={request} onGoToPane={goToPane} keys={tasksKeys} />
+              <VStack id="agents-tasks" data-tab-panel role="region" aria-label="Tasks" className="h-full">
+                <TasksView
+                  request={request}
+                  onGoToPane={goToPane}
+                  keys={tasksKeys}
+                  selectedId={taskId}
+                  onSelect={selectTask}
+                />
               </VStack>
             )}
             {view === 'usage' && open && (
-              <VStack id="agents-usage" role="tabpanel" aria-label="Usage" className="h-full">
+              <VStack id="agents-usage" data-tab-panel role="region" aria-label="Usage" className="h-full">
                 <AgentUsageView />
               </VStack>
             )}
           </LayoutContent>
         }
         footer={
-          <LayoutFooter hasDivider>
-            <HStack gap={4} wrap="wrap">
+          <LayoutFooter hasDivider padding={2}>
+            {/* Hints wrap beside the side nav; tight rows leave the tiles room. */}
+            <HStack gap={4} wrap="wrap" className="gap-y-1">
               {(view === 'tasks'
                 ? TASK_HINTS
-                : view !== 'panes' || !allEntries.length
-                  ? CLOSE_HINTS
+                : view !== 'live' || !allEntries.length
+                  ? TAB_HINTS
                   : entries.length
                     ? HINTS
                     : SESSION_HINTS
@@ -1127,7 +1157,7 @@ export function AgentGrid({ send, request }: Props) {
           </LayoutFooter>
         }
       />
-    </Dialog>
+    </Card>
   );
 }
 
@@ -1143,23 +1173,17 @@ const HINTS: [string[], string][] = [
   [['b'], 'broadcast prompt'],
   [['r'], 'reset agent state'],
   [['x'], 'kill agent session'],
-  [['esc'], 'close'],
 ];
 
 const TASK_HINTS: [string[], string][] = [
   [['tab'], 'next tab'],
   [['up', 'down'], 'select task'],
-  [['esc'], 'close'],
 ];
 
-const CLOSE_HINTS: [string[], string][] = [
-  [['tab'], 'next tab'],
-  [['esc'], 'close'],
-];
+const TAB_HINTS: [string[], string][] = [[['tab'], 'next tab']];
 
 // A chosen session without agents.
 const SESSION_HINTS: [string[], string][] = [
   [['tab'], 'next tab'],
   [['s'], 'next session'],
-  [['esc'], 'close'],
 ];

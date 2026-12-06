@@ -2,8 +2,9 @@ import type { KeyboardEvent } from 'react';
 import { stepIndex } from './utils';
 
 const CONTROLS = 'a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])';
-const PANEL = '[role="tabpanel"]';
-const TABLIST = '[role="tablist"]';
+// Tab strips are tablists, or route links (`data-tab-strip`) whose panels are `data-tab-panel`.
+const PANEL = '[role="tabpanel"], [data-tab-panel]';
+export const TABLIST = '[role="tablist"], [data-tab-strip]';
 
 /** Enter a field directly. Its label's info tip stays in the Tab order. */
 export function firstControl(root: HTMLElement | null): HTMLElement | undefined {
@@ -38,7 +39,7 @@ export function cycleTabs<T extends string>(
   const index = stepIndex(tabs.indexOf(value), e.shiftKey ? -1 : 1, tabs.length, true);
   // Focus left on the old tab would reselect it on Enter.
   const tablist = target.closest(TABLIST);
-  if (tablist) tablist.querySelectorAll<HTMLElement>('[role="tab"]')[index]?.focus();
+  if (tablist) tablist.querySelectorAll<HTMLElement>('[data-tab-value]')[index]?.focus();
   // The panel may unmount, which would drop focus out of the dialog.
   else if (inPanel) e.currentTarget.focus();
   onChange(tabs[index]);

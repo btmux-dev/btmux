@@ -1,11 +1,11 @@
 import { Layout, LayoutContent, LayoutFooter, VStack } from '@astryxdesign/core/Layout';
 import { Spinner } from './components/Spinner';
 import { WorkspaceShell } from './components/WorkspaceShell';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route, useNavigate, useLocation } from 'react-router-dom';
 import { useStore } from './state/store';
 import { useControlSocket } from './hooks/useControlSocket';
-import { getSessionMruOrder, recordSessionMruVisit } from './state/sessionMru';
+import { recordSessionMruVisit } from './state/sessionMru';
 import { SessionView } from './components/SessionView';
 import { SessionPool } from './components/SessionPool';
 import { NvimSurface } from './components/NvimSurface';
@@ -15,7 +15,16 @@ import { StatusBar } from './components/StatusBar';
 import { ConfigErrorBanner } from './components/ConfigErrorBanner';
 import { Overlay } from './components/Overlay';
 import { WindowGrid } from './components/WindowGrid';
-import { AgentGrid } from './components/AgentGrid';
+import { AgentsView } from './components/AgentsView';
+import { useKeybindings } from './hooks/useKeybindings';
+import {
+  isAgentsPath,
+  lastAgentsPath,
+  lastSession,
+  parseAgentsPath,
+  rememberAgentsRoute,
+  sessionPath,
+} from './lib/views';
 import { SessionSwitcher } from './components/SessionSwitcher';
 import { ConnectionBanner } from './components/ConnectionBanner';
 import { ShaderWallpaper, WallpaperImage } from './components/ShaderWallpaper';
@@ -110,28 +119,42 @@ function AppInner({
     };
   }, [navigate, send, setNavigateFn, setControlSendFn]);
 
-  // / has no view of its own: open this tab's last session, else the most recently used one.
+  // / has no view of its own: open `start-view`, by default this tab's last session, else the most recently used one.
+  const startView = config?.start_view ?? 'panes';
   useEffect(() => {
     if (location.pathname !== '/' || allSessions.length === 0) return;
-    const byName = (name: string | null) => allSessions.find((s) => s.name === name);
-    const target =
-      byName(sessionStorage.getItem('btmux-last-session')) ??
-      byName(sessionStorage.getItem('btmux-prev-session')) ??
-      getSessionMruOrder()
-        .map((id) => allSessions.find((s) => s.id === id))
-        .find((s) => s != null) ??
-      allSessions[0];
-    const activeWin = target.windows[target.active_window];
-    const url = activeWin
-      ? `/s/${encodeURIComponent(target.name)}/w/${encodeURIComponent(activeWin.name)}`
-      : `/s/${encodeURIComponent(target.name)}`;
-    navigate(url, { replace: true });
-  }, [allSessions, location.pathname, navigate]);
+    if (startView === 'agents') navigate(lastAgentsPath(), { replace: true });
+    else navigate(sessionPath(lastSession(allSessions)!), { replace: true });
+  }, [allSessions, location.pathname, navigate, startView]);
+
+  // /agents opens the tab shown last; unknown Agents paths go there too.
+  const agentsRoute = parseAgentsPath(location.pathname);
+  const agentsPathUnknown = isAgentsPath(location.pathname) && !agentsRoute;
+  useEffect(() => {
+    if (agentsPathUnknown) navigate(lastAgentsPath(), { replace: true });
+  }, [agentsPathUnknown, navigate]);
+  useEffect(() => {
+    const route = parseAgentsPath(location.pathname);
+    if (route) rememberAgentsRoute(location.pathname, route);
+  }, [location.pathname]);
+  // Mounted on first show and kept, hidden, like the session pool.
+  const [agentsMounted, setAgentsMounted] = useState(agentsRoute !== null);
+  if (agentsRoute && !agentsMounted) setAgentsMounted(true);
 
   const currentSessionNameMatch = location.pathname.match(/^\/s\/([^/]+)/);
   const currentSessionName = currentSessionNameMatch ? decodeURIComponent(currentSessionNameMatch[1]) : null;
   const lastSessionName = currentSessionName ?? sessionStorage.getItem('btmux-last-session');
   const currentSessionId = allSessions.find((s) => s.name === lastSessionName)?.id ?? null;
+  // The Agents view acts on the last session's panes, as / does.
+  const keySessionId = currentSessionId ?? lastSession(allSessions)?.id ?? '';
+  const switchToSession = useCallback(
+    (name: string) => {
+      const target = allSessions.find((s) => s.name === name);
+      if (target) navigate(sessionPath(target));
+    },
+    [allSessions, navigate],
+  );
+  useKeybindings(keySessionId, send, switchToSession);
 
   // The session shown right now is derived from the URL. Settings is an
   // in-place overlay, so opening it never changes the session route.
@@ -186,6 +209,9 @@ function AppInner({
     if (activeSessionId) recordSessionMruVisit(activeSessionId);
   }, [activeSessionId]);
 
+  // The Agents view keeps the last session's status bar or dock.
+  const footerSessionId = activeSessionId ?? (agentsRoute && keySessionId ? keySessionId : null);
+
   const effectiveConfig = settingsOpen ? (configPreview ?? config) : config;
   useModalBackdrop(effectiveConfig);
   const wallpaper = effectiveConfig?.wallpaper_url ?? null;
@@ -233,10 +259,13 @@ function AppInner({
         content={
           <LayoutContent isScrollable={false} padding={0} className="relative min-h-0 overflow-hidden">
             <SessionPool send={send} request={request} />
+            {agentsMounted && <AgentsView route={agentsRoute} send={send} request={request} />}
             <Routes>
               <Route path="/" element={null} />
               <Route path="/s/:sessionName" element={<SessionView send={send} />} />
               <Route path="/s/:sessionName/w/:windowName" element={<SessionView send={send} />} />
+              {/* The Agents view renders above, outside the routes, so it stays mounted. */}
+              <Route path="/agents/*" element={null} />
             </Routes>
             {(nvimOpen || nvimMounted) && (
               <NvimSurface
@@ -285,24 +314,17 @@ function AppInner({
             {settingsOpen && config && <ConfigPage config={config} send={send} request={request} />}
             {/* Single Overlay. While / redirects, activeSessionId is null, so
             anchor to the last-visited session. */}
-            {!settingsOpen && (
-              <Overlay
-                sessionId={activeSessionId ?? currentSessionId ?? allSessions[0]?.id ?? ''}
-                send={send}
-                config={config}
-              />
-            )}
+            {!settingsOpen && <Overlay sessionId={activeSessionId ?? keySessionId} send={send} config={config} />}
             {/* Live window-grid thumbnails (prefix + w). Sits above the pane region
             like the Overlay; mounts lazily on first open and stays warm. */}
             {!settingsOpen && <WindowGrid send={send} />}
-            {!settingsOpen && <AgentGrid send={send} request={request} />}
             {/* Session/window switcher modal (prefix + s). Also above the pane region;
             lazily mounted on first open and kept warm like the grid. */}
             {!settingsOpen && <SessionSwitcher send={send} />}
           </LayoutContent>
         }
         footer={
-          activeSessionId ? (
+          footerSessionId ? (
             <LayoutFooter
               padding={0}
               // Phones' dock is cards over the wallpaper, not a bar.
@@ -312,11 +334,11 @@ function AppInner({
               style={{ paddingBottom: 'var(--btm-safe-bottom, env(safe-area-inset-bottom, 0px))' }}
             >
               {phone ? (
-                <PhoneDock sessionId={activeSessionId} send={send} />
+                <PhoneDock sessionId={footerSessionId} send={send} />
               ) : (
                 <>
-                  {touch && <MobileKeyBar sessionId={activeSessionId} send={send} />}
-                  <StatusBar sessionId={activeSessionId} send={send} />
+                  {touch && activeSessionId && <MobileKeyBar sessionId={activeSessionId} send={send} />}
+                  <StatusBar sessionId={footerSessionId} send={send} />
                 </>
               )}
             </LayoutFooter>
@@ -380,7 +402,8 @@ export function App() {
   }
 
   return (
-    <BrowserRouter>
+    // Navigation renders synchronously, so an action leaving the Agents view finds its panes shown.
+    <BrowserRouter useTransitions={false}>
       <ConnectionBanner />
       <NotificationToasts />
       <KeyOverlay />

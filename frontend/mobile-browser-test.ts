@@ -908,6 +908,49 @@ try {
   await drawer.getByRole('button', { name: 'Close navigation' }).tap();
   await page.locator('dialog.btm-side-nav').waitFor({ state: 'hidden' });
 
+  // The dock and the drawer switch views; the Agents view is fullscreen, with no keys.
+  const panesUrl = new URL(page.url()).pathname;
+  const quick = page.getByRole('toolbar', { name: 'Quick actions' });
+  await quick.getByRole('button', { name: /^Agents/ }).tap();
+  await page.waitForURL(/\/agents\/tasks$/);
+  const agentsView = page.locator('[data-agents-view]');
+  const viewBox = (await agentsView.boundingBox())!;
+  assert(viewBox.width >= (await page.evaluate(() => innerWidth)) - 16, 'the Agents view takes the width');
+  assert.equal(await quick.getByRole('button', { name: 'Keys' }).count(), 0, 'no keys in the Agents view');
+  await quick.getByRole('button', { name: 'Panes', exact: true }).tap();
+  await page.waitForURL((u) => u.pathname === panesUrl);
+  await agentsView.waitFor({ state: 'detached' });
+  // The drawer is expanded even with the rail saved collapsed: the count sits at the row's end.
+  const blockedPane = await page.evaluate(async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    const state = useStore.getState();
+    return state.getActivePaneId(state.sessions[0].id);
+  });
+  const notify = (hook_event_name: string) =>
+    api(`/api/panes/${blockedPane}/notify`, {
+      method: 'POST',
+      body: JSON.stringify({ hook_event_name, session_id: 'mobile-agent', tool_name: 'Bash' }),
+    });
+  assert((await notify('PermissionRequest')).ok);
+  await keys('Menu').tap();
+  const agentsItem = drawer.getByRole('link', { name: /^Agents/ });
+  await agentsItem.locator('[data-needs-you]').filter({ hasText: '1' }).waitFor({ timeout: 5000 });
+  assert.equal((await agentsItem.innerText()).split('\n')[0].trim(), 'Agents', 'the drawer shows the plain label');
+  const badgeInRow = await agentsItem.evaluate((item) => {
+    const badge = item.querySelector('[data-needs-you]')!.getBoundingClientRect();
+    const label = [...item.querySelectorAll('*')].find((el) => el.textContent === 'Agents')!.getBoundingClientRect();
+    return badge.left > label.right;
+  });
+  assert(badgeInRow, 'the drawer puts the count after the label, not on the icon');
+  assert((await notify('Stop')).ok);
+  await agentsItem.tap();
+  await page.waitForURL(/\/agents\/tasks$/);
+  await page.locator('dialog.btm-side-nav').waitFor({ state: 'hidden' });
+  await keys('Menu').tap();
+  await drawer.getByRole('link', { name: 'Panes', exact: true }).tap();
+  await page.waitForURL((u) => u.pathname === panesUrl);
+  await page.locator('dialog.btm-side-nav').waitFor({ state: 'hidden' });
+
   // `btmux pick` fits the screen and takes taps and the key bar's keys.
   const pickPane = await page.evaluate(async () => {
     const { useStore } = await import('/src/state/store.tsx' as string);

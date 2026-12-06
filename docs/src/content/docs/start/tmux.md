@@ -35,7 +35,7 @@ Most default keys match tmux. btmux uses `Ctrl+A` for the prefix. Set
 | `]`     | paste buffer | pastes the system clipboard                      |
 | `:`     | command prompt | command palette of btmux commands              |
 | `C`     | (unbound)   | new session (prompts for name)                    |
-| `g` `a` | (unbound)   | Git mode, agent view                              |
+| `g` `a` | (unbound)   | Git mode, Agents view                             |
 | `A`     | (unbound)   | new [chat](../agents/chat.md) beside this pane    |
 | `e` `b` | (unbound)   | editor, browser                                   |
 | `W` `X` | (unbound)   | new Git worktree (prompts for branch), remove it  |

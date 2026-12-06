@@ -1,13 +1,25 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { IconButton } from '@astryxdesign/core/IconButton';
-import { Activity, Bot, Command, FolderOpen, GitBranch, Keyboard, KeyboardOff, Menu, Search } from 'lucide-react';
+import {
+  Activity,
+  Bot,
+  Command,
+  FolderOpen,
+  GitBranch,
+  Keyboard,
+  KeyboardOff,
+  Menu,
+  Search,
+  SquareTerminal,
+} from 'lucide-react';
 import { useStore, type FileBrowserMode } from '../state/store';
 import { agentGroup } from '../lib/agentGroups';
 import { newChat } from '../lib/chat/agents';
 import { openFileBrowserFiles } from '../lib/openFileBrowserFiles';
 import { computeRectsAndDividers, paneIdsInOrder } from '../state/layout';
 import { STARTUP_THEME } from '../state/startupTheme';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { isAgentsPath, lastAgentsPath, panesPath, showPanes } from '../lib/views';
 import { runAction } from '../hooks/useKeybindings';
 import { editorButton } from './EditorIcon';
 import { ChatMenu, useChatMenuState } from './ChatMenu';
@@ -40,6 +52,8 @@ const card = (theme: Theme): CSSProperties => ({
  */
 export function PhoneDock({ sessionId, send }: { sessionId: string; send: (message: ClientMessage) => void }) {
   const navigate = useNavigate();
+  // The Agents view has no terminal, so no keys or minimap.
+  const agentsShown = isAgentsPath(useLocation().pathname);
   const editor = editorButton(useStore((state) => state.config?.editor) ?? 'native');
   const theme = useStore((state) => state.config?.theme) ?? STARTUP_THEME;
   const session = useStore((state) => state.allSessions.find((item) => item.id === sessionId));
@@ -65,7 +79,8 @@ export function PhoneDock({ sessionId, send }: { sessionId: string; send: (messa
   const dockRef = useRef<HTMLDivElement>(null);
   const [shellHeight, setShellHeight] = useState(0);
   const [fullHeights, setFullHeights] = useState<Partial<Record<'open' | 'closed', number>>>({});
-  const keysState = keysOpen ? 'open' : 'closed';
+  // The Agents view hides the keys.
+  const keysState = keysOpen && !agentsShown ? 'open' : 'closed';
   const fullHeight = fullHeights[keysState];
   const compact = fullHeight !== undefined && shellHeight > 0 && shellHeight - fullHeight < shellHeight / 2;
   const compactRef = useRef(compact);
@@ -90,7 +105,7 @@ export function PhoneDock({ sessionId, send }: { sessionId: string; send: (messa
   const rowRef = useRef<HTMLDivElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const [toolbarWidth, setToolbarWidth] = useState<number>();
-  const hasMinimap = !!win && win.panes.length > 1;
+  const hasMinimap = !agentsShown && !!win && win.panes.length > 1;
   useLayoutEffect(() => {
     const row = rowRef.current;
     const toolbar = toolbarRef.current;
@@ -133,12 +148,12 @@ export function PhoneDock({ sessionId, send }: { sessionId: string; send: (messa
     state.setSettingsOpen(false);
     state.setSwitcherOpen(false);
     state.setWindowGridOpen(false);
-    state.setAgentGridOpen(false);
     state.setFileBrowserOpen(false);
     surface();
   };
   const openFiles = (mode: FileBrowserMode) =>
     open(() => {
+      showPanes(navigate, useStore.getState().allSessions);
       const pane = win?.panes[win.active_pane];
       if (!pane) return;
       if (mode === 'files') void openFileBrowserFiles(pane.id, pane.cwd ?? null);
@@ -147,7 +162,7 @@ export function PhoneDock({ sessionId, send }: { sessionId: string; send: (messa
   const action = (label: string, icon: ReactNode, onClick: () => void) => (
     <IconButton key={label} label={label} variant="ghost" size="lg" icon={icon} onClick={onClick} />
   );
-  const minimap = win && win.panes.length > 1 && (
+  const minimap = hasMinimap && (
     <PaneMinimap
       docked
       rects={computeRectsAndDividers(win.layout, { top: 0, left: 0, width: 100, height: 100 }, NO_OVERRIDES).rects}
@@ -173,26 +188,30 @@ export function PhoneDock({ sessionId, send }: { sessionId: string; send: (messa
   const surfaces = [
     action('Menu', <Menu />, () => open(() => useStore.getState().setMobileNavOpen(true))),
     action('Switch session', <Search />, () => open(() => useStore.getState().setSwitcherOpen(true))),
-    <IconButton
-      key="Agents"
-      label={alert ? `Agents (${alert})` : 'Agents'}
-      variant="ghost"
-      size="lg"
-      icon={
-        <span className="relative">
-          <Bot />
-          {alert && (
-            <span
-              className="btm-agent-dot -top-0.5 -right-0.5 size-2 rounded-full"
-              // Inline: .btm-agent-dot sets position after the utilities.
-              style={{ position: 'absolute' }}
-              data-agent-state={alert}
-            />
-          )}
-        </span>
-      }
-      onClick={() => open(() => useStore.getState().setAgentGridOpen(true))}
-    />,
+    agentsShown ? (
+      action('Panes', <SquareTerminal />, () => open(() => navigate(panesPath(useStore.getState().allSessions))))
+    ) : (
+      <IconButton
+        key="Agents"
+        label={alert ? `Agents (${alert})` : 'Agents'}
+        variant="ghost"
+        size="lg"
+        icon={
+          <span className="relative">
+            <Bot />
+            {alert && (
+              <span
+                className="btm-agent-dot -top-0.5 -right-0.5 size-2 rounded-full"
+                // Inline: .btm-agent-dot sets position after the utilities.
+                style={{ position: 'absolute' }}
+                data-agent-state={alert}
+              />
+            )}
+          </span>
+        }
+        onClick={() => open(() => navigate(lastAgentsPath()))}
+      />
+    ),
     action('Commands', <Command />, () =>
       open(() => {
         const state = useStore.getState();
@@ -214,7 +233,12 @@ export function PhoneDock({ sessionId, send }: { sessionId: string; send: (messa
         onToggle={() =>
           open(() => runAction('toggle-chat', sessionId, send, (name) => navigate(`/s/${encodeURIComponent(name)}`)))
         }
-        onNew={(agent) => open(() => newChat(sessionId, agent))}
+        onNew={(agent) =>
+          open(() => {
+            showPanes(navigate, useStore.getState().allSessions);
+            newChat(sessionId, agent);
+          })
+        }
       />
     ),
     action('Process viewer', <Activity />, () => openFiles('process')),
@@ -249,9 +273,9 @@ export function PhoneDock({ sessionId, send }: { sessionId: string; send: (messa
           className="btm-toolbar-glass [&_button]:size-10 [&>*]:shrink-0"
           style={{ ...card(theme), display: 'flex', alignItems: 'center', gap: 2, padding: 2, overflowX: 'auto' }}
         >
-          {hide}
-          {keys}
-          {keysOpen && keyPanel}
+          {!agentsShown && hide}
+          {!agentsShown && keys}
+          {!agentsShown && keysOpen && keyPanel}
           {surfaces}
           {tools}
         </div>
@@ -268,7 +292,7 @@ export function PhoneDock({ sessionId, send }: { sessionId: string; send: (messa
       onMouseDown={(event) => event.preventDefault()}
     >
       {reconnecting}
-      {keysOpen && (
+      {keysOpen && !agentsShown && (
         <div className="btm-toolbar-glass self-start" style={card(theme)}>
           {keyPanel}
         </div>
@@ -291,8 +315,8 @@ export function PhoneDock({ sessionId, send }: { sessionId: string; send: (messa
           }}
         >
           {surfaces}
-          {keys}
-          {hide}
+          {!agentsShown && keys}
+          {!agentsShown && hide}
           {tools}
         </div>
         {minimap && (

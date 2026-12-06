@@ -50,3 +50,12 @@ export function formatSince(since: number, nowSeconds: number): string {
   if (days < 1) return `${hours}h ${minutes % 60}m`;
   return `${days}d ${hours % 24}h`;
 }
+
+/** The StatusDot variant of each group. */
+export const AGENT_DOT_VARIANT = {
+  blocked: 'warning',
+  working: 'accent',
+  waiting: 'accent',
+  done: 'success',
+  idle: 'neutral',
+} as const satisfies Record<AgentGroup, string>;

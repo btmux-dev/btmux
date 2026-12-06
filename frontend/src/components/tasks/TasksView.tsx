@@ -63,10 +63,14 @@ import { STARTUP_THEME } from '../../state/startupTheme';
 
 interface Props {
   request: (msg: ClientMessage) => Promise<string | null>;
-  /** Shows the pane and closes agent view. */
+  /** Shows the pane in the Panes view. */
   onGoToPane: (paneId: string) => void;
-  /** Agent view passes its keys on through this. */
+  /** The Agents view passes its keys on through this. */
   keys?: Ref<TasksKeys>;
+  /** The task the URL selects. */
+  selectedId: number | null;
+  /** Selects a task, or none; `replace` replaces the history entry. */
+  onSelect: (id: number | null, replace?: boolean) => void;
 }
 
 export interface TasksKeys {
@@ -125,8 +129,8 @@ function useNow(intervalMs: number | null) {
   return now;
 }
 
-/** Tasks in agent view: what each is doing, what it waits on, and its steps. */
-export function TasksView({ request, onGoToPane, keys }: Props) {
+/** Tasks in the Agents view: what each is doing, what it waits on, and its steps. */
+export function TasksView({ request, onGoToPane, keys, selectedId, onSelect: setSelectedId }: Props) {
   const stored = useStore((s) => s.tasks);
   const profiles = useStore((s) => s.taskProfiles);
   // Drafts with their profiles' settings, as they would start.
@@ -139,7 +143,6 @@ export function TasksView({ request, onGoToPane, keys }: Props) {
   const now = useNow(15_000);
   const groups = useMemo(() => groupTasks(tasks), [tasks]);
   const ordered = useMemo(() => groups.flatMap(([, members]) => members), [groups]);
-  const [selectedId, setSelectedId] = useState<number | null>(null);
   const [creating, setCreating] = useState(false);
   // The draft being amended, while it's still one.
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -173,13 +176,13 @@ export function TasksView({ request, onGoToPane, keys }: Props) {
         const index = selected ? ordered.indexOf(selected) : -1;
         const next = index < 0 ? ordered[down ? 0 : ordered.length - 1] : ordered[index + (down ? 1 : -1)];
         if (!next) return true;
-        setSelectedId(next.id);
+        setSelectedId(next.id, true);
         const dialog = e.currentTarget;
         requestAnimationFrame(() => {
           const row = document.querySelector<HTMLElement>(`[data-task-row="${next.id}"]`);
           row?.scrollIntoView({ block: 'nearest' });
           // Focus follows into the list, as Down once entered the panel, and Tab goes on from there.
-          // The detail's controls are replaced, and narrow screens hide the list: keep keys on the dialog.
+          // The detail's controls are replaced, and narrow screens hide the list: keep keys on the view.
           const button = row?.querySelector<HTMLElement>('button, a[href]');
           if (button) button.focus();
           else if (!dialog.contains(document.activeElement)) dialog.focus();
@@ -187,7 +190,7 @@ export function TasksView({ request, onGoToPane, keys }: Props) {
         return true;
       },
     }),
-    [ordered, selected],
+    [ordered, selected, setSelectedId],
   );
 
   const paneExists = (paneId: string | null) =>

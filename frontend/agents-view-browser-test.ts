@@ -1,4 +1,4 @@
-/** Run with `bun browser-test-stack.ts agent-grid-browser-test.ts`. */
+/** Run with `bun browser-test-stack.ts agents-view-browser-test.ts`. */
 import assert from 'node:assert/strict';
 import { chromium, type Page } from 'playwright';
 import { waitForAsync } from './browser-test-utils';
@@ -108,11 +108,16 @@ const mirrorFrames = async (pane: string) => {
   });
 };
 
-const setOpen = (page: Page, open: boolean) =>
-  page.evaluate(async (open) => {
+/** Shows the Agents view's Live panes, or goes back to the panes. */
+const setOpen = async (page: Page, open: boolean) => {
+  await page.evaluate(async (open) => {
     const { useStore } = await import('/src/state/store.tsx' as string);
-    useStore.getState().setAgentGridOpen(open);
+    const { panesPath } = await import('/src/lib/views.ts' as string);
+    const state = useStore.getState();
+    state.navigateFn(open ? '/agents/live' : panesPath(state.allSessions));
   }, open);
+  await page.locator('[data-agents-view]').waitFor({ state: open ? 'visible' : 'detached', timeout: 5000 });
+};
 
 /** Logs tile rects each frame in `__layouts`, from the moment any are visible. */
 const watchLayouts = (page: Page) =>
@@ -227,6 +232,16 @@ try {
   const rows = page.locator('[data-agent-row]');
   const mirrorCount = () =>
     page.evaluate(() => ((window as any).__sockets as WebSocket[]).filter((s) => s.url.includes('mirror=1')).length);
+  // The panes' own sockets, which a replay would open again.
+  const paneSockets = () =>
+    page.evaluate(
+      () =>
+        ((window as any).__sockets as WebSocket[]).filter(
+          (s) => s.url.includes('/ws/pane/') && !s.url.includes('mirror=1'),
+        ).length,
+    );
+  await page.locator('[data-pane-id] .btm-wterm').first().waitFor();
+  const panesBefore = await paneSockets();
   await setOpen(page, true);
   await page.getByRole('heading', { name: 'No live panes shown' }).waitFor();
   assert.equal(await rows.count(), 4);
@@ -245,7 +260,7 @@ try {
   assert.equal(first.length, 1, `showing all moved tiles: ${JSON.stringify(first)}`);
   const settled = first[0];
   assert.equal(settled.length, 4);
-  // The card rows take exactly the height packing reserves (CHROME_H in AgentGrid.tsx), so terminals aren't clipped.
+  // The card rows take exactly the height packing reserves (CHROME_H in AgentsView.tsx), so terminals aren't clipped.
   assert.deepEqual(
     await page.$$eval('[data-agent-tile]', (tiles) =>
       tiles.map((tile) => tile.clientHeight - tile.querySelector<HTMLElement>('[data-agent-mirror]')!.offsetHeight),
@@ -273,8 +288,13 @@ try {
   const perColumn = [200, 160, 120, 90].map((cols, i) => widths[i] / cols);
   assert(Math.max(...perColumn) / Math.min(...perColumn) < 1.1, JSON.stringify(settled));
 
-  // Reopening rebuilds the mirrors at the same layout.
+  // The Agents view is a page beside the side nav, not a dialog.
+  assert.equal(await page.evaluate(() => document.querySelectorAll(':modal').length), 0);
+  // Going back to the panes shows the same terminals, without a new socket or replay.
   await setOpen(page, false);
+  await page.locator('[data-pane-id] .btm-wterm').first().waitFor({ state: 'visible' });
+  assert.equal(await paneSockets(), panesBefore, 'switching views must keep the pane sockets');
+  // Reopening keeps the mirrors at the same layout.
   await page.waitForTimeout(200);
   await watchLayouts(page);
   await setOpen(page, true);
@@ -286,9 +306,33 @@ try {
   const connectionsBeforeUsage = await page.evaluate(
     () => ((window as any).__sockets as WebSocket[]).filter((socket) => socket.url.includes('mirror=1')).length,
   );
-  await page.getByRole('tab', { name: 'Usage', exact: true }).click();
+  // Tabs are routes: back returns to the last, and /agents opens the tab shown last.
+  const usageTab = page.locator('[data-tab-strip]').getByRole('link', { name: 'Usage', exact: true });
+  assert.equal(await usageTab.getAttribute('href'), '/agents/usage');
+  // A modified click is the browser's (a new tab), and leaves this one where it is.
+  await page.evaluate(() => {
+    const link = document.querySelector<HTMLElement>('[data-tab-strip] a[href="/agents/usage"]')!;
+    // After React's handlers: keeps the browser from opening the new tab.
+    window.addEventListener('click', (e) => e.preventDefault(), { once: true });
+    link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true, ctrlKey: true }));
+  });
+  await page.waitForTimeout(100);
+  assert.match(page.url(), /\/agents\/live$/, 'a modified click on a tab must not navigate this tab');
+  await usageTab.click();
   await page.getByRole('heading', { name: 'No usage received yet' }).waitFor();
-  await page.getByRole('tab', { name: 'Live panes', exact: true }).click();
+  await page.waitForURL(/\/agents\/usage$/);
+  await page.goBack();
+  await page.waitForURL(/\/agents\/live$/);
+  await page.goForward();
+  await page.waitForURL(/\/agents\/usage$/);
+  await page.evaluate(async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    useStore.getState().navigateFn('/agents');
+  });
+  await page.waitForURL(/\/agents\/usage$/);
+  await page.getByRole('heading', { name: 'No usage received yet' }).waitFor();
+  await page.locator('[data-tab-strip]').getByRole('link', { name: 'Live panes', exact: true }).click();
+  await page.waitForURL(/\/agents\/live$/);
   await replaysShown(page, 4);
   assert.equal(
     await page.evaluate(
@@ -327,36 +371,37 @@ try {
   await pressAndExpect('l', tileIds[1]);
   await pressAndExpect('l', tileIds[2]);
   await pressAndExpect('h', tileIds[1]);
-  await page.getByRole('tab', { name: 'Live panes', exact: true }).focus();
+  await page.locator('[data-tab-strip]').getByRole('link', { name: 'Live panes', exact: true }).focus();
   await pressAndExpect('1', rowIds[0]);
-  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowLeft');
   assert.equal(await selectedTile(), rowIds[0], 'arrow keys on a focused tab belong to the tabs');
   await page.keyboard.press('Enter');
   await page.getByRole('heading', { name: 'No tasks yet' }).waitFor();
+  await page.waitForURL(/\/agents\/tasks$/);
   await page.keyboard.press('2');
   assert.equal(await selectedTile(), rowIds[0], 'grid keys must not move the hidden selection');
-  await page.getByRole('tab', { name: 'Live panes', exact: true }).focus();
+  await page.locator('[data-tab-strip]').getByRole('link', { name: 'Live panes', exact: true }).focus();
   await page.keyboard.press('Enter');
   await replaysShown(page, 4);
   await pressAndExpect('2', rowIds[1]);
   await pressAndExpect('1', rowIds[0]);
 
   // Tab cycles the views and leaves the grid its keys.
-  const selectedView = () => page.locator('dialog[open] [role="tab"][aria-selected="true"]').innerText();
+  const selectedView = () => page.locator('[data-agents-view] [data-tab-strip] [aria-current="true"]').innerText();
+  await page.keyboard.press('Tab');
+  await page.getByRole('heading', { name: 'No usage received yet' }).waitFor();
+  assert.equal(await selectedView(), 'Usage');
   await page.keyboard.press('Tab');
   await page.getByRole('heading', { name: 'No tasks yet' }).waitFor();
   assert.equal(await selectedView(), 'Tasks');
   await page.keyboard.press('Tab');
-  await page.getByRole('heading', { name: 'No usage received yet' }).waitFor();
-  assert.equal(await selectedView(), 'Usage');
-  await page.keyboard.press('Tab');
   await replaysShown(page, 4);
   assert.equal(await selectedView(), 'Live panes');
   await page.keyboard.press('Shift+Tab');
-  await page.getByRole('heading', { name: 'No usage received yet' }).waitFor();
-  assert.equal(await selectedView(), 'Usage');
-  await page.keyboard.press('Shift+Tab');
   await page.getByRole('heading', { name: 'No tasks yet' }).waitFor();
+  assert.equal(await selectedView(), 'Tasks');
+  await page.keyboard.press('Shift+Tab');
+  await page.getByRole('heading', { name: 'No usage received yet' }).waitFor();
   await page.keyboard.press('Shift+Tab');
   await replaysShown(page, 4);
   await pressAndExpect('2', rowIds[1]);
@@ -395,7 +440,7 @@ try {
   const eye = (id: string) => page.locator(`[data-agent-row="${id}"] [data-agent-eye]`);
   await eye(rowIds[2]).click();
   await tilesAre(3);
-  assert.equal(await page.locator('dialog[open]').count(), 1, 'the eye must not leave the grid');
+  assert.equal(await page.locator('[data-agents-view]').count(), 1, 'the eye must not leave the grid');
   await eye(rowIds[2]).click();
   await replaysShown(page, 4);
   // `o` shows only the selected agent, and again shows all.
@@ -414,7 +459,7 @@ try {
   await page.getByRole('button', { name: 'Show all' }).focus();
   await page.keyboard.press('Enter');
   await replaysShown(page, 4);
-  assert.equal(await page.locator('dialog[open]').count(), 1, 'Show all must not leave the grid');
+  assert.equal(await page.locator('[data-agents-view]').count(), 1, 'Show all must not leave the grid');
   await eye(rowIds[2]).focus();
   await page.keyboard.press('Enter');
   await waitForAsync(
@@ -422,7 +467,7 @@ try {
     (id) => !document.querySelector(`[data-agent-row="${id}"]`)!.hasAttribute('data-shown'),
     rowIds[2],
   );
-  assert.equal(await page.locator('dialog[open]').count(), 1, 'an eye must not leave the grid');
+  assert.equal(await page.locator('[data-agents-view]').count(), 1, 'an eye must not leave the grid');
   await eye(rowIds[2]).focus();
   await page.keyboard.press('Enter');
   await replaysShown(page, 4);
@@ -432,10 +477,10 @@ try {
   await page.locator(`[data-agent-row="${rowIds[2]}"] button:not([aria-pressed])`).focus();
   await page.keyboard.press(' ');
   await tilesAre(3);
-  assert.equal(await page.locator('dialog[open]').count(), 1, 'Space on a row must not leave the grid');
+  assert.equal(await page.locator('[data-agents-view]').count(), 1, 'Space on a row must not leave the grid');
   await page.keyboard.press(' ');
   await replaysShown(page, 4);
-  await page.locator('dialog[open]').focus();
+  await page.locator('[data-agents-view]').focus();
 
   // Clicking a row goes to its pane, shown or not; so does Enter on a focused row,
   // which arrows keep on the selected one.
@@ -481,9 +526,9 @@ try {
   await tilesAre(1);
   assert.equal(await page.locator('[data-agent-row]').getAttribute('data-agent-row'), rowIds[1]);
   assert.equal(await storedSession(), filtered);
-  assert.equal(await page.locator('dialog[open]').count(), 1, 'choosing a session must not leave the grid');
+  assert.equal(await page.locator('[data-agents-view]').count(), 1, 'choosing a session must not leave the grid');
   // The grid gets its keys back from the menu, without a refocus: Space hides and shows the tile.
-  const focusIsDialog = () => waitForAsync(page, () => document.activeElement?.matches('dialog[open]') ?? false);
+  const focusIsDialog = () => waitForAsync(page, () => document.activeElement?.matches('[data-agents-view]') ?? false);
   await focusIsDialog();
   await page.keyboard.press(' ');
   await tilesAre(0);
@@ -549,7 +594,7 @@ try {
   await waitForAsync(page, () => document.activeElement?.getAttribute('role') === 'combobox');
   await page.keyboard.press('Escape');
   await page.getByRole('listbox').waitFor({ state: 'hidden' });
-  assert.equal(await page.locator('dialog[open]').count(), 1, 'Esc in the menu must not close the grid');
+  assert.equal(await page.locator('[data-agents-view]').count(), 1, 'Esc in the menu must not close the grid');
   // Choosing by keyboard also gives the grid its keys back.
   await page.keyboard.press('Enter');
   await page.getByRole('listbox').waitFor();
@@ -572,7 +617,7 @@ try {
     const session = await sessionOf(pane);
     await go();
     await page.waitForURL(new RegExp(`/s/${session}\\b`), { timeout: 5000 });
-    await page.locator('dialog[open]').waitFor({ state: 'detached', timeout: 5000 });
+    await page.locator('[data-agents-view]').waitFor({ state: 'detached', timeout: 5000 });
     await setOpen(page, true);
     await replaysShown(page, 4);
     await pressAndExpect('1', rowIds[0]);
@@ -718,8 +763,8 @@ try {
     assert.match(await alert.innerText(), /agent-kill/);
     await page.keyboard.press(cancelKey);
     await alert.waitFor({ state: 'hidden', timeout: 5000 });
-    assert.equal(await page.locator('dialog[open]').count(), 1, `${cancelKey} must not close the grid`);
-    await waitForAsync(page, () => document.activeElement === document.querySelector('dialog[open]'));
+    assert.equal(await page.locator('[data-agents-view]').count(), 1, `${cancelKey} must not close the grid`);
+    await waitForAsync(page, () => document.activeElement === document.querySelector('[data-agents-view]'));
   }
   await page.waitForTimeout(400);
   assert.equal(await interrupts(), 0, 'a canceled kill sends nothing');
@@ -753,7 +798,7 @@ try {
   await alert.waitFor({ timeout: 5000 });
   await notify(victim.id, 'SessionEnd', 'agent-kill');
   await alert.waitFor({ state: 'hidden', timeout: 5000 });
-  assert.equal(await page.locator('dialog[open]').count(), 1, 'an exited agent must not close the grid');
+  assert.equal(await page.locator('[data-agents-view]').count(), 1, 'an exited agent must not close the grid');
   await page.keyboard.press('y');
   // The server sends nothing for that agent, even to one replacing it.
   await notify(victim.id, 'UserPromptSubmit', 'agent-kill-2');
@@ -788,14 +833,14 @@ try {
   await notify(closedAgent.id, 'Stop', 'agent-closed');
   await page.getByRole('button', { name: 'View pane', exact: true }).click({ timeout: 5000 });
   await page.waitForURL(/\/s\/agent-closed\b/, { timeout: 5000 });
-  await page.locator('dialog[open]').waitFor({ state: 'detached', timeout: 5000 });
+  await page.locator('[data-agents-view]').waitFor({ state: 'detached', timeout: 5000 });
   assert.equal(await page.evaluate(() => document.querySelectorAll(':modal').length), 0, 'no modal is left');
   await page.locator(`[data-pane-id="${closedAgent.id}"]`).click({ timeout: 5000 });
 
   // `b` sends one prompt to the agents ticked, and closes back to the grid.
   await setOpen(page, true);
-  await page.locator('dialog[open]').waitFor({ timeout: 5000 });
-  await waitForAsync(page, () => !!document.querySelector('dialog[open]')?.contains(document.activeElement));
+  await page.locator('[data-agents-view]').waitFor({ timeout: 5000 });
+  await waitForAsync(page, () => !!document.querySelector('[data-agents-view]')?.contains(document.activeElement));
   const broadcast = page.getByRole('dialog', { name: 'Broadcast prompt' });
   const promptBox = broadcast.getByRole('textbox', { name: 'Prompt' });
   const row = (name: string) => broadcast.locator('li', { hasText: `${name} ›` }).getByRole('checkbox');
@@ -838,7 +883,7 @@ try {
   assert(await row('agent-a').isChecked());
   await page.keyboard.press('Enter');
   await broadcast.waitFor({ state: 'hidden', timeout: 5000 });
-  assert.equal(await page.locator('dialog[open]').count(), 1, 'the grid stays open');
+  assert.equal(await page.locator('[data-agents-view]').count(), 1, 'the grid stays open');
   const deadline = Date.now() + 5000;
   while (!(await received(agents[0].id))) {
     assert(Date.now() < deadline, 'agent-a got no prompt');
@@ -855,7 +900,7 @@ try {
   const chooseSession = async (name: string) => {
     await page.getByRole('combobox', { name: 'Session' }).click();
     await page.getByRole('option', { name: optionName(name) }).click();
-    await waitForAsync(page, () => document.activeElement?.matches('dialog[open]') ?? false);
+    await waitForAsync(page, () => document.activeElement?.matches('[data-agents-view]') ?? false);
   };
   await openBroadcast();
   await broadcast.getByRole('button', { name: 'Select none', exact: true }).click();
@@ -981,10 +1026,61 @@ try {
   }
   await page.setViewportSize({ width: 1440, height: 900 });
 
+  // The side nav's Views: Agents is selected here, and counts agents waiting on the user.
+  const nav = page.getByRole('navigation', { name: 'Sessions and windows' });
+  const expanded = async (on: boolean) => {
+    const toggle = nav.getByRole('button', { name: on ? 'Expand sidebar' : 'Collapse sidebar' });
+    if (await toggle.count()) await toggle.click();
+  };
+  await expanded(true);
+  const agentsLink = nav.getByRole('link', { name: /^Agents/ });
+  assert.equal(await agentsLink.getAttribute('aria-current'), 'page');
+  assert.equal(await nav.locator('[data-needs-you]').count(), 0);
+  const blocked = agents.at(-1)!.id;
+  const hook = await fetch(`${url}/api/panes/${blocked}/notify`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ hook_event_name: 'PermissionRequest', session_id: 'agent-mixed-3', tool_name: 'Bash' }),
+  });
+  assert(hook.ok);
+  await nav.locator('[data-needs-you]').filter({ hasText: '1' }).waitFor({ timeout: 5000 });
+  // Collapsed, the count rides on the icon.
+  await expanded(false);
+  await nav.locator('[data-needs-you]').filter({ hasText: '1' }).waitFor({ timeout: 5000 });
+  await expanded(true);
+  // Panes goes back to this tab's last session, as prefix + a does.
+  await nav.getByRole('link', { name: 'Panes', exact: true }).click();
+  await page.waitForURL(/\/s\//);
+  await page.locator('[data-agents-view]').waitFor({ state: 'detached' });
+  await agentsLink.click();
+  await page.waitForURL(/\/agents\/live$/);
+
+  // `start-view` decides what / opens.
+  await page.evaluate(async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    useStore.getState().controlSendFn({ type: 'update_config', update: { start_view: 'agents' } });
+  });
+  await waitForAsync(page, async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    return useStore.getState().config.start_view === 'agents';
+  });
+  await page.goto(url);
+  await page.waitForURL(/\/agents\/live$/);
+  await page.evaluate(async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    useStore.getState().controlSendFn({ type: 'update_config', update: { start_view: 'panes' } });
+  });
+  await waitForAsync(page, async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    return useStore.getState().config.start_view === 'panes';
+  });
+  await page.goto(url);
+  await page.waitForURL(/\/s\//);
+
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();
   for (const agent of agents) agent.ws.close();
 }
-console.log('Agent grid browser tests passed.');
+console.log('Agents view browser tests passed.');
 process.exit(0);

@@ -16,7 +16,7 @@ also run them for you:
   optional plan, the implementation in a worktree of its own, review stages,
   and a pull request that btmux merges once checks pass, or you do.
 
-<btmux-demo name="agents" label="Demo: three agents in split panes, approving a permission request from the agent view, and jumping to a finished agent"></btmux-demo>
+<btmux-demo name="agents" label="Demo: three agents in split panes, approving a permission request from the Agents view, and jumping to a finished agent"></btmux-demo>
 
 ## Setup
 
@@ -125,11 +125,31 @@ is shown beside the state. An agent at its prompt with such work is
 2 shells, 1 monitor`. `btmux wait` and `wait_for_agent` keep waiting through
 it.
 
-## Agent view
+## Agents view
 
-`<prefix> + a` opens the agent view. Its tabs are **Agents**,
-[Tasks](tasks.md), and [Usage](usage.md). The Agents tab lists every agent on
-the server, grouped by state with the most urgent first: **blocked**, then
+btmux has two views, listed under **Views** at the top of the side nav:
+**Panes**, your sessions' terminals, and **Agents**, which shows what your
+agents and [tasks](tasks.md) are doing. A badge on **Agents** counts the
+tasks and agents that need you. `<prefix> + a` switches between the two,
+back to the same session and window. Terminals keep running while the
+Agents view is shown.
+
+The Agents view's tabs are [Tasks](tasks.md), **Live panes**, and
+[Usage](usage.md). Each has its own address, so back, forward, and reload
+work, and you can bookmark one:
+
+| Address              | Shows                                   |
+| -------------------- | --------------------------------------- |
+| `/agents/tasks`      | The task list                           |
+| `/agents/tasks/<id>` | One task                                |
+| `/agents/live`       | Live panes                              |
+| `/agents/usage`      | Usage and plan limits                   |
+| `/agents`            | The tab you showed last (Tasks at first) |
+
+`start-view = "agents"` opens the Agents view when the address names no
+session or view, such as when you open btmux at `/`.
+
+The Live panes tab lists every agent on the server, grouped by state with the most urgent first: **blocked**, then
 **done**, **working**, **waiting**, and **idle**. Within a group, the agent
 that has waited longest comes first.
 
@@ -144,8 +164,8 @@ Each client remembers its choice, and a session that closes returns it to
 all sessions. The menu counts each session's agents by state, such as
 "(1 done, 2 working)". The Tasks and Usage tabs always show every session.
 
-![The agent view with three agents: working, blocked, and done](../../../assets/screenshots/agent-view-dark.png)
-![The agent view with three agents: working, blocked, and done](../../../assets/screenshots/agent-view-light.png)
+![The Agents view with three agents: working, blocked, and done](../../../assets/screenshots/agent-view-dark.png)
+![The Agents view with three agents: working, blocked, and done](../../../assets/screenshots/agent-view-light.png)
 
 | Key                  | Action                                          |
 | -------------------- | ----------------------------------------------- |
@@ -160,7 +180,6 @@ all sessions. The menu counts each session's agents by state, such as
 | `x`                  | End the agent's session (asks first)            |
 | `b`                  | Send one prompt to several agents               |
 | `Tab`                | Switch to the next tab                          |
-| `Esc`                | Close                                           |
 
 ### Broadcasting a prompt
 

@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { type NotificationAction, showNotification } from '../lib/notifications';
+import { type Notification, showNotification } from '../lib/notifications';
 import type { PaneTerminal as Terminal } from '../lib/paneTerminal';
 import { SessionState, SessionSummary, ClientConfig, LayoutRect, Overlay } from './types';
 import type { ClientMessage, NotificationLevel } from '../protocol/messages';
@@ -20,6 +20,7 @@ import type {
 } from '../generated/protocol';
 import { mergeTelemetry } from '../lib/agentUsage';
 import { cacheThemes } from './startupTheme';
+import { taskPath } from '../lib/views';
 
 export const forgeKey = (repoId: string, branch: string) => `${repoId}\n${branch}`;
 
@@ -43,9 +44,7 @@ interface AppStore {
   // toggles which is shown vs display:none.
   windowGridOpen: boolean;
   windowGridMounted: boolean;
-  // Live thumbnails of panes whose agent hooks report a running session.
-  agentGridOpen: boolean;
-  agentGridMounted: boolean;
+  /** Panes whose agent hooks report a running session. */
   agentPanes: Set<string>;
   /** Whether this client shows pressed keys. Local UI state. */
   keyOverlay: boolean;
@@ -157,8 +156,6 @@ interface AppStore {
   setOverlay: (overlay: Overlay | null) => void;
   setWindowGridOpen: (open: boolean) => void;
   markWindowGridMounted: () => void;
-  setAgentGridOpen: (open: boolean) => void;
-  markAgentGridMounted: () => void;
   setAgentPanes: (paneIds: string[]) => void;
   setWidgets: (widgets: WidgetSummary[]) => void;
   setPopups: (popups: PopupSummary[]) => void;
@@ -173,7 +170,7 @@ interface AppStore {
   showToast: (
     message: string,
     level?: NotificationLevel,
-    opts?: { body?: string; paneId?: string; persistent?: boolean; id?: string; action?: NotificationAction },
+    opts?: Pick<Notification, 'body' | 'paneId' | 'taskId' | 'persistent' | 'id' | 'action'>,
   ) => void;
   toggleLatex: (paneId: string) => void;
   setFileBrowserOpen: (
@@ -199,6 +196,8 @@ interface AppStore {
   setControlSendFn: (fn: ((message: ClientMessage) => void) | null) => void;
   // Navigate to the window containing a pane, if it can be located.
   navigateToPane: (paneId: string) => void;
+  /** Shows a task in the Agents view, closing what would cover it. */
+  navigateToTask: (taskId: number) => void;
   // Derive a session snapshot by id from allSessions
   getSession: (sessionId: string) => SessionState | null;
   getActivePaneId: (sessionId: string) => string | null;
@@ -294,8 +293,6 @@ export const useStore = create<AppStore>((set, get) => ({
   overlay: null,
   windowGridOpen: false,
   windowGridMounted: false,
-  agentGridOpen: false,
-  agentGridMounted: false,
   agentPanes: new Set(),
   keyOverlay: initialKeyOverlay(),
   setKeyOverlay: (keyOverlay) => {
@@ -413,9 +410,6 @@ export const useStore = create<AppStore>((set, get) => ({
   setWindowGridOpen: (open) =>
     set((state) => ({ windowGridOpen: open, windowGridMounted: state.windowGridMounted || open })),
   markWindowGridMounted: () => set((s) => (s.windowGridMounted ? s : { windowGridMounted: true })),
-  setAgentGridOpen: (open) =>
-    set((state) => ({ agentGridOpen: open, agentGridMounted: state.agentGridMounted || open })),
-  markAgentGridMounted: () => set((s) => (s.agentGridMounted ? s : { agentGridMounted: true })),
   setAgentPanes: (paneIds) => set({ agentPanes: new Set(paneIds) }),
   setWidgets: (widgets) => set({ widgets }),
   setPopups: (popups) => set({ popups }),
@@ -487,12 +481,27 @@ export const useStore = create<AppStore>((set, get) => ({
           controlSendFn({ type: 'switch_window', session_id: session.id, index: windowIndex });
           controlSendFn({ type: 'select_pane', session_id: session.id, pane_id: paneId });
           navigateFn(`/s/${encodeURIComponent(session.name)}/w/${encodeURIComponent(win.name)}`);
-          // The grids would cover the pane.
-          set({ agentGridOpen: false, windowGridOpen: false });
+          // The grid would cover the pane.
+          set({ windowGridOpen: false });
           return;
         }
       }
     }
+  },
+  navigateToTask: (taskId) => {
+    const { navigateFn } = get();
+    if (!navigateFn) return;
+    set({
+      overlay: null,
+      settingsOpen: false,
+      windowGridOpen: false,
+      switcherOpen: false,
+      mobileNavOpen: false,
+      fileBrowserOpen: false,
+      fileBrowserPaneId: null,
+      prefixActive: false,
+    });
+    navigateFn(taskPath(taskId));
   },
   getSession: (sessionId) => {
     return get().allSessions.find((s) => s.id === sessionId) ?? null;

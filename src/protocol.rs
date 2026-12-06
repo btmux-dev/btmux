@@ -78,6 +78,7 @@ fn generated_protocol_is_current() {
         SessionSummary::decl(&config),
         SessionSort::decl(&config),
         WindowSort::decl(&config),
+        StartView::decl(&config),
         Editor::decl(&config),
         KeyOverlayMode::decl(&config),
         KeyOverlayPosition::decl(&config),

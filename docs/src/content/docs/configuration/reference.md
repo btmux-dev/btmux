@@ -111,6 +111,10 @@ Every option with its default, as `btmux generate-config` prints it. Uncomment a
 # "alphabetical" = sorted by name.
 # window-sort = "created"
 
+# The view a bare address (/) opens: "panes" = the last session's panes
+# (default), "agents" = the Agents view (tasks, live panes, usage).
+# start-view = "panes"
+
 # The editor prefix + e, prefix + [, the file browser, and Git mode open.
 # "native" = btmux's own editor (default),
 # "neovim" = your Neovim in btmux's GUI (needs Neovim 0.12+),
@@ -138,7 +142,7 @@ Every option with its default, as `btmux generate-config` prints it. Uncomment a
 
 # Per-action key overrides. Uncomment a line to rebind that action.
 # [keys]
-# agent-grid = "a"
+# agents = "a"
 # browser = "b"
 # capture-pane = "["
 # choose-session = "s"
@@ -268,7 +272,7 @@ Every option with its default, as `btmux generate-config` prints it. Uncomment a
 # enabled = true
 # hosts = ["gitea.example.com"]   # self-hosted Gitea to ask besides gitea.com
 
-# Tasks in the agent view: an implementer agent carries out a task in its own Git
+# Tasks in the Agents view: an implementer agent carries out a task in its own Git
 # worktree, review stages check the work, and it ends in a pull request (through
 # `gh`, `glab`, or `gt`). Agent arguments come before the approval mode, model,
 # effort, and prompt, and can't set the approval mode themselves.

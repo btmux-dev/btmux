@@ -386,7 +386,7 @@ fn accepts(mgr: &crate::session::manager::SessionManager, id: Uuid) -> bool {
     tag = "Agents",
     operation_id = "agent-usage",
     summary = "Agent usage",
-    description = "Tokens, cost, requests, and tool calls per agent and model, per minute, for the last 24 hours, as agent view's Usage tab shows them.",
+    description = "Tokens, cost, requests, and tool calls per agent and model, per minute, for the last 24 hours, as the Agents view's Usage tab shows them.",
     responses(
         (status = 200, description = "Each agent's usage", body = Vec<AgentTelemetry>),
     ),

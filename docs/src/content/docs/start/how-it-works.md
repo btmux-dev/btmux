@@ -44,8 +44,9 @@ See [how in-place upgrades work](../internals/upgrade.md).
 The [editors](../features/editors.md) and the
 [browser](../features/browser.md) cover the active pane, and a
 [chat](../agents/chat.md) covers the pane its agent runs in. The
-[file browser](../features/files-and-git.md), process viewer, and agent view
-open as dialogs.
+[file browser](../features/files-and-git.md) and process viewer open as
+dialogs. The [Agents view](../agents/index.md#agents-view) takes the place of
+the panes, which keep running behind it.
 
 ## Profiles and access
 

@@ -260,13 +260,16 @@ try {
     await shot(
       'agent-view',
       async () => {
-        await store('setAgentGridOpen(true)');
+        await store("navigateFn('/agents/live')");
         // Live panes are hidden until shown; the choice persists across schemes.
         await page.locator('[data-agent-row]').first().waitFor();
         const showAll = page.getByRole('button', { name: 'Show all', exact: true });
         if (await showAll.isVisible()) await showAll.click();
       },
-      () => store('setAgentGridOpen(false)'),
+      async () => {
+        await page.goBack();
+        await page.locator('[data-agents-view]').waitFor({ state: 'detached' });
+      },
       3000,
     );
     await shot(

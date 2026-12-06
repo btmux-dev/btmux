@@ -108,7 +108,7 @@ curl -H "Authorization: Bearer $BTMUX_AUTH_TOKEN" \
 The states are `unknown`, `idle`, `working`, `waiting`, `blocked`, and `done`. Use
 `DELETE` on the same endpoint when the reporter no longer knows which agent is
 in the pane. Reports without a process identity expire after 12 hours unless
-renewed, and need a state other than `unknown` to appear in the agent view.
+renewed, and need a state other than `unknown` to appear in the Agents view.
 
 A report's `turn_id` (Claude Code's `prompt_id`) ties it to a turn: reports
 for a finished or replaced turn are ignored, and a repeated start of the

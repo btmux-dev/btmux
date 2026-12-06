@@ -1,5 +1,6 @@
 import { useEffect, useRef, useCallback } from 'react';
 import { useStore } from '../state/store';
+import { taskPath } from '../lib/views';
 import { ClientMessage, NotificationLevel, ServerMessage } from '../protocol/messages';
 import { windowAttended } from '../lib/windowAttention';
 import { needsPasskey } from '../components/AuthGate';
@@ -110,6 +111,9 @@ export function useControlSocket() {
       };
 
       // Show an OS notification if preferences allow and this client is the target.
+      // Whether the user is looking at the task a notification is about.
+      const taskShown = (taskId: number | undefined, away: boolean) =>
+        taskId != null && !away && window.location.pathname === taskPath(taskId);
       const notifyOs = (
         msg: { level: NotificationLevel; body: string | null; os_client: number | null },
         title: string,
@@ -178,11 +182,12 @@ export function useControlSocket() {
           // tag per pane so a burst from one pane coalesces into a single
           // updating banner instead of stacking N popups (renotify
           // defaults to false, so updates don't re-alert).
+          const taskId = msg.task_id ?? undefined;
           notifyOs(msg, msg.title || `Agent: ${msg.event}`, `btmux-pane-${paneId}`, () =>
-            useStore.getState().navigateToPane(paneId),
+            taskId != null ? useStore.getState().navigateToTask(taskId) : useStore.getState().navigateToPane(paneId),
           );
           if (msg.level === 'attention' || msg.level === 'error') {
-            // Show an in-app toast unless the user is looking at the notified pane.
+            // Show an in-app toast unless the user is looking at the notified pane or task.
             const state = useStore.getState();
             const match = window.location.pathname.match(/^\/s\/([^/]+)/);
             const activeSessionName = match ? decodeURIComponent(match[1]) : null;
@@ -194,17 +199,25 @@ export function useControlSocket() {
                   activeSession.windows[activeSession.active_window]?.active_pane
                 ]?.id
               : null;
-            if (away || msg.pane_id !== focusedPaneId) {
+            if ((away || msg.pane_id !== focusedPaneId) && !taskShown(taskId, away)) {
               const label = msg.title || msg.event;
               showToast(label, msg.level, {
                 body: msg.body ?? undefined,
                 paneId: msg.pane_id,
+                taskId,
               });
             }
           }
         } else if (msg.type === 'notification') {
-          notifyOs(msg, msg.title);
-          showToast(msg.title, msg.level, { body: msg.body ?? undefined });
+          const taskId = msg.task_id ?? undefined;
+          notifyOs(
+            msg,
+            msg.title,
+            undefined,
+            taskId != null ? () => useStore.getState().navigateToTask(taskId) : undefined,
+          );
+          if (!taskShown(taskId, !windowAttended()))
+            showToast(msg.title, msg.level, { body: msg.body ?? undefined, taskId });
         } else if (msg.type === 'focus_pane') {
           useStore.getState().navigateToPane(msg.pane_id);
         } else if (msg.type === 'open_file_browser') {

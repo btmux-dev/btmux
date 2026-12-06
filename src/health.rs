@@ -730,18 +730,18 @@ async fn plan(state: &AppState) -> Plan {
         agent(
             "Claude Code",
             "claude",
-            "Plan limits in agent view, and usage through btmux claude.",
+            "Plan limits in the Agents view, and usage through btmux claude.",
         ),
         agent(
             "Codex",
             "codex",
-            "Plan limits in agent view, and usage through btmux codex.",
+            "Plan limits in the Agents view, and usage through btmux codex.",
         ),
-        agent("Antigravity CLI", "agy", "Plan limits in agent view."),
+        agent("Antigravity CLI", "agy", "Plan limits in the Agents view."),
         agent(
             "Grok Build",
             "grok",
-            "Plan limits in agent view, and usage through btmux grok.",
+            "Plan limits in the Agents view, and usage through btmux grok.",
         ),
     ];
 
