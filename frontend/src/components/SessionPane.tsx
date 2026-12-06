@@ -151,12 +151,13 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
     const focusId = zoomedPaneId ?? activePaneId;
     // Don't steal focus into the terminal while the file browser occupies that pane.
     const browserOwnsActivePane = fileBrowserOpen && fileBrowserPaneId === focusId;
-    // Neovim takes focus itself when it covers the active pane.
+    // Surfaces over the active pane (Neovim, editors, a chat) take focus themselves.
     const nvimOwnsActivePane =
       nvimPaneId === focusId ||
       vscodePaneId === focusId ||
       browserPaneId === focusId ||
-      !!activeWindow?.panes.find((p) => p.id === focusId)?.editor.shown;
+      !!focusedPane?.editor.shown ||
+      (!!focusedPane?.chat && !chatHidden.has(focusedPane.id));
     if (
       settingsOpen ||
       overlay ||
@@ -191,6 +192,8 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
     vscodePaneId,
     browserPaneId,
     focusedPane?.editor.shown,
+    !!focusedPane?.chat,
+    chatHidden,
     isActiveSession,
     settingsOpen,
     previewConfig,

@@ -149,6 +149,12 @@ try {
   assert(read.events.some((e) => e.type === 'assistant_message' && e.text === 'You said: hello there'));
   assert(!read.events.some((e) => e.type === 'assistant_delta'));
 
+  // The input keeps focus through a turn, so the next message needs no click.
+  await say(page, claude, 'keep focus');
+  await shows(page, claude, 'You said: keep focus');
+  await waitState(page, claude, 'done');
+  assert(await composer(page, claude).evaluate((input) => input === document.activeElement), 'the input lost focus');
+
   // A permission: the pane shows blocked until it's answered.
   await say(page, claude, 'ask permission');
   const card = surface(page, claude).locator('[data-chat-row="permission"]');
