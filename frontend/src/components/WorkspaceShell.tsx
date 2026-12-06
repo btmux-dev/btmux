@@ -46,7 +46,7 @@ export function WorkspaceShell({ children, send }: { children: ReactNode; send: 
   const setOverlay = useStore((state) => state.setOverlay);
   const setSettingsOpen = useStore((state) => state.setSettingsOpen);
   const setSwitcherOpen = useStore((state) => state.setSwitcherOpen);
-  const setWindowGridOpen = useStore((state) => state.setWindowGridOpen);
+  const overviewOpen = useStore((state) => state.overviewOpen);
   const mobileNavOpen = useStore((state) => state.mobileNavOpen);
   const phone = useMediaQuery(PHONE_QUERY);
   const setMobileNavOpen = useStore((state) => state.setMobileNavOpen);
@@ -72,12 +72,13 @@ export function WorkspaceShell({ children, send }: { children: ReactNode; send: 
   });
   const currentName = location.pathname.match(/^\/s\/([^/]+)/)?.[1];
   const active = sessions.find((session) => session.name === (currentName ? decodeURIComponent(currentName) : null));
-  const closeSurfaces = () => {
+  /** Closes what covers the panes; a closing overview zooms into `windowId`, else the shown window. */
+  const closeSurfaces = (windowId?: string) => {
     const state = useStore.getState();
     state.setOverlay(null);
     state.setSettingsOpen(false);
     state.setSwitcherOpen(false);
-    state.setWindowGridOpen(false);
+    state.setOverviewOpen(false, windowId);
     state.setFileBrowserOpen(false);
     state.setMobileNavOpen(false);
   };
@@ -122,9 +123,9 @@ export function WorkspaceShell({ children, send }: { children: ReactNode; send: 
           href={panesPath(sessions)}
           as={RouterLink}
           isSelected={!agentsShown}
-          onClick={closeSurfaces}
+          onClick={() => closeSurfaces()}
         />
-        <AgentsNavItem needsYou={needsYou} isSelected={agentsShown} onClick={closeSurfaces} />
+        <AgentsNavItem needsYou={needsYou} isSelected={agentsShown} onClick={() => closeSurfaces()} />
       </SideNavSection>
       <SideNavSection title="Workspace">
         <SideNavItem
@@ -137,11 +138,12 @@ export function WorkspaceShell({ children, send }: { children: ReactNode; send: 
         />
         {active && (
           <SideNavItem
-            label="Window overview"
+            label="Overview"
             icon={Grid2X2}
+            isSelected={overviewOpen}
             onClick={() => {
               closeSurfaces();
-              setWindowGridOpen(true);
+              if (!overviewOpen) useStore.getState().setOverviewOpen(true);
             }}
           />
         )}
@@ -285,7 +287,7 @@ export function WorkspaceShell({ children, send }: { children: ReactNode; send: 
                     collapsed={collapsed}
                     isSelected={session.id === active?.id}
                     onClick={() => {
-                      closeSurfaces();
+                      closeSurfaces(session.windows[session.active_window]?.id);
                       navigate(`/s/${encodeURIComponent(session.name)}`);
                     }}
                   >
@@ -295,7 +297,7 @@ export function WorkspaceShell({ children, send }: { children: ReactNode; send: 
                         label={`${displayIndex} · ${win.name}`}
                         isSelected={session.id === active?.id && index === session.active_window}
                         onClick={() => {
-                          closeSurfaces();
+                          closeSurfaces(win.id);
                           send({ type: 'switch_window', session_id: session.id, index });
                           navigate(`/s/${encodeURIComponent(session.name)}/w/${encodeURIComponent(win.name)}`);
                         }}

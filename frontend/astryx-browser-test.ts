@@ -1202,10 +1202,10 @@ try {
   await page.waitForTimeout(300);
   assert.equal(await page.evaluate(() => (window as any).paneTestInput), '');
   console.log('PASS prompt Enter stays out of the pane');
-  await page.getByRole('button', { name: 'Window overview', exact: true }).first().click();
-  await page.locator('dialog[open]').waitFor();
+  await page.getByRole('navigation').getByRole('button', { name: 'Overview', exact: true }).click();
+  await page.locator('[data-overview]').waitFor();
   await page.keyboard.press('Escape');
-  await page.locator('dialog[open]').waitFor({ state: 'hidden' });
+  await page.locator('[data-overview]').waitFor({ state: 'detached' });
 
   // Clicking a file focuses it, like moving to it with the keyboard.
   writeFileSync(path.join(repo, 'zz-clicked.txt'), 'clicked\n');

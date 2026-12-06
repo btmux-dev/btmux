@@ -56,7 +56,7 @@ interface Props {
 export function SessionPane({ sessionId, isActiveSession, previewConfig, send, request }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const overlay = useStore((s) => s.overlay);
-  const windowGridOpen = useStore((s) => s.windowGridOpen);
+  const overviewOpen = useStore((s) => s.overviewOpen);
   const switcherOpen = useStore((s) => s.switcherOpen);
   const settingsOpen = useStore((s) => s.settingsOpen);
   const paneNumbersVisible = useStore((s) => s.paneNumbersVisible);
@@ -137,11 +137,11 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
   // so the newly-shown session re-asserts focus.
   // A config update also rebuilds every Terminal (see TerminalPane's termOptions
   // effect), so re-run for it even when activePaneId is unchanged.
-  // While a modal is open it owns the keyboard, so don't focus a pane. The
-  // window grid and switcher dialogs stay mounted and close in
-  // their own effect, which keeps the pane inert here and then restores focus
-  // to <body> (TerminalPane blurred before they opened), so focus after it.
-  const dialogOpen = windowGridOpen || switcherOpen;
+  // While a modal or the overview is open it owns the keyboard, so don't focus
+  // a pane. The switcher dialog stays mounted and closes in its own effect,
+  // which restores focus to <body> (TerminalPane blurred before it opened), so
+  // focus after it.
+  const dialogOpen = overviewOpen || switcherOpen;
   const prevDialogOpen = useRef(dialogOpen);
   useEffect(() => {
     const dialogClosed = prevDialogOpen.current && !dialogOpen;
@@ -158,7 +158,7 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
     if (
       settingsOpen ||
       overlay ||
-      windowGridOpen ||
+      overviewOpen ||
       switcherOpen ||
       browserOwnsActivePane ||
       nvimOwnsActivePane ||
@@ -181,7 +181,7 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
     activePaneId,
     zoomedPaneId,
     overlay,
-    windowGridOpen,
+    overviewOpen,
     switcherOpen,
     fileBrowserOpen,
     fileBrowserPaneId,

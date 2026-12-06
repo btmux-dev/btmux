@@ -6,7 +6,7 @@ sidebar:
 
 btmux opens with one session, one window, and one pane running your shell.
 
-<btmux-demo name="panes" label="Demo: splitting panes, resizing, zooming, layouts, windows, the window grid, and the session picker"></btmux-demo>
+<btmux-demo name="panes" label="Demo: splitting panes, resizing, zooming, layouts, windows, the overview, and the session picker"></btmux-demo>
 
 ## Split your first pane
 
@@ -55,10 +55,16 @@ Switch windows from the status bar or with these keys.
 | `<prefix> + 0`-`9`     | Go to a window by number             |
 | `<prefix> + ,`         | Rename the window                    |
 | `<prefix> + &`         | Close the window (asks first)        |
-| `<prefix> + w`         | Window grid: live thumbnails of recent windows, from every session |
+| `<prefix> + w`         | Overview: live thumbnails of recent windows, from every session |
 
-![The window grid showing four windows as live thumbnails](../../../assets/screenshots/window-grid-dark.png)
-![The window grid showing four windows as live thumbnails](../../../assets/screenshots/window-grid-light.png)
+The overview zooms out of the shown window to show recent windows side by
+side, above the status bar, whose **Overview** button turns it on and off
+too. Pick one with the arrow keys or its number and press Enter, or click it,
+to zoom back into it; Esc zooms back into the window you were in. Its
+terminals keep running meanwhile.
+
+![The overview showing four windows as live thumbnails](../../../assets/screenshots/overview-dark.png)
+![The overview showing four windows as live thumbnails](../../../assets/screenshots/overview-light.png)
 
 ## Sessions
 

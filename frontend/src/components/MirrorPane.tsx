@@ -13,7 +13,7 @@ interface Props {
   /** Optional draft config used by the settings-page preview. */
   config?: ClientConfig | null;
   /**
-   * Whether the thumbnail is on-screen (the window-grid is open). A mirror stays
+   * Whether the thumbnail is on-screen (the overview is open). A mirror stays
    * mounted and streaming while hidden so reopening is instant, but pauses
    * painting (~0 CPU) — the same warm pattern as TerminalPane. On the way
    * back in we resume and recompute the fit-scale (offsetWidth is 0 while hidden).
@@ -46,7 +46,7 @@ function gridForBox(box: HTMLElement, cell: { width: number; height: number }) {
 }
 
 /**
- * A read-only, scaled-down live mirror of a pane, used as a window-grid thumbnail.
+ * A read-only, scaled-down live mirror of a pane, used as an overview thumbnail.
  *
  * A thumbnail adopts the pane's grid from `{type:"size"}` frames and scales it
  * with CSS. DOM text re-renders at the scaled size, so TUIs stay faithful.

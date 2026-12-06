@@ -20,7 +20,10 @@ try {
     ws.connectToServer().onMessage((message) => (holdReplies ? held.push(message) : ws.send(message)));
   });
   let slowPanes = false;
+  // Pane connections, not counting mirrors.
+  let paneSockets = 0;
   await page.routeWebSocket(/\/ws\/pane\//, async (ws) => {
+    if (!ws.url().includes('mirror=1')) paneSockets++;
     if (slowPanes) await new Promise((resolve) => setTimeout(resolve, 1500));
     ws.connectToServer();
   });
@@ -360,6 +363,112 @@ try {
   await settled();
   console.log('PASS a slow pane connection shows its label');
 
+  // The overview shrinks the shown window into its tile and grows the picked
+  // one out of its own, keeping terminals: no new connection, replay, or resize.
+  await settled();
+  const stage = page.locator('[data-panes-stage]');
+  const overview = page.locator('[data-overview]');
+  const toggle = page
+    .getByRole('toolbar', { name: 'Terminal controls' })
+    .getByRole('button', { name: 'Overview', exact: true });
+  const zoomed = await shown();
+  for (const id of zoomed.panes) await countResizes(id);
+  await page.evaluate(async (ids) => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    (window as any).__terms = ids.map((id) => useStore.getState().terminals.get(id));
+  }, zoomed.panes);
+  const sameTerminals = () =>
+    page.evaluate(async (ids) => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      return ids.every((id, i) => useStore.getState().terminals.get(id) === (window as any).__terms[i]);
+    }, zoomed.panes);
+  {
+    const other = (zoomed.index + 1) % 2;
+    await switchWindow(zoomed.sessionId, other === zoomed.index ? 0 : other);
+    await page.waitForTimeout(800);
+    await switchWindow(zoomed.sessionId, zoomed.index);
+    await page.waitForTimeout(800);
+      for (const id of zoomed.panes) await countResizes(id);
+  }
+  const socketsBefore = paneSockets;
+  const fullStage = (await stage.boundingBox())!;
+  /** The stage's widths over `ms`, from the next frame. */
+  const stageWidths = (ms: number) =>
+    stage.evaluate(
+      (el, ms) =>
+        new Promise<number[]>((resolve) => {
+          const seen: number[] = [];
+          const end = performance.now() + ms;
+          const tick = () => {
+            seen.push(el.getBoundingClientRect().width);
+            if (performance.now() < end) requestAnimationFrame(tick);
+            else resolve(seen);
+          };
+          requestAnimationFrame(tick);
+        }),
+      ms,
+    );
+  let zoomWidths = stageWidths(800);
+  await toggle.click();
+  await overview.waitFor();
+  const tile = (await page.locator(`[data-overview-window="${zoomed.windowId}"]`).boundingBox())!;
+  const out = await zoomWidths;
+  await settled();
+  assert(
+    out.some((w) => w < fullStage.width - 50 && w > tile.width + 20),
+    `the window shrinks into its tile: ${out.map(Math.round)} (${Math.round(tile.width)}–${Math.round(fullStage.width)})`,
+  );
+  const end = Math.min(...out);
+  assert(end <= tile.width + 1 && end > tile.width / 2, `it ends on its tile: ${Math.round(end)}`);
+  assert.equal(await stage.getAttribute('inert'), '', 'the panes are hidden behind the overview');
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
+  // Arrows move from the shown window, first, to the one before it.
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  await overview.waitFor({ state: 'detached' });
+  await waitForAsync(
+    page,
+    async (id) => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      const session = useStore.getState().allSessions[0];
+      return session.windows[session.active_window].id !== id;
+    },
+    zoomed.windowId,
+  );
+  await settled();
+  assert.equal(await stage.getAttribute('inert'), null);
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+  // Back with a digit, from the key binding.
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('w');
+  await overview.waitFor();
+  await settled();
+  await page.keyboard.press('2');
+  zoomWidths = stageWidths(800);
+  await page.keyboard.press('Enter');
+  const back = await zoomWidths;
+  await overview.waitFor({ state: 'detached' });
+  await settled();
+  assert.equal((await shown()).windowId, zoomed.windowId);
+  assert(
+    back.some((w) => w < fullStage.width - 50 && w > tile.width + 20),
+    `the window grows out of its tile: ${back.map(Math.round)}`,
+  );
+  // Esc zooms back into the shown window.
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('w');
+  await overview.waitFor();
+  await settled();
+  await page.keyboard.press('Escape');
+  await overview.waitFor({ state: 'detached' });
+  await settled();
+  assert.equal((await shown()).windowId, zoomed.windowId);
+  assert.equal(Math.round((await stage.boundingBox())!.width), Math.round(fullStage.width));
+  assert(await sameTerminals(), 'the terminals are the same instances');
+  assert.equal(paneSockets, socketsBefore, 'no pane reconnects');
+  for (const id of zoomed.panes) assert.equal(await resizes(id), 0, 'no terminal resizes');
+  console.log('PASS the overview zooms windows out and in, keeping their terminals');
+
   // Reduced motion changes the layout at once.
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await split('%');
@@ -368,6 +477,17 @@ try {
     0,
   );
   console.log('PASS reduced motion changes the layout at once');
+
+  // So does the overview.
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('w');
+  await overview.waitFor();
+  assert.equal(await stage.getAttribute('inert'), '');
+  assert.equal(await page.evaluate(() => document.getAnimations().filter((a) => a.id === 'overview-zoom').length), 0);
+  await page.keyboard.press('Escape');
+  await overview.waitFor({ state: 'detached' });
+  assert.equal(await stage.getAttribute('inert'), null);
+  console.log('PASS reduced motion opens and closes the overview at once');
 
   assert.deepEqual(errors, []);
 } finally {

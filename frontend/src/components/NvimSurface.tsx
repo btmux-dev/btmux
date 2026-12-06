@@ -119,7 +119,7 @@ export function NvimSurface({
   const [floats, setFloats] = useState<FloatFrame[]>([]);
   const [titles, setTitles] = useState<Record<number, string>>({});
   const modalOpen = useStore(
-    (s) => !!s.overlay || s.settingsOpen || s.fileBrowserOpen || s.switcherOpen || s.windowGridOpen,
+    (s) => !!s.overlay || s.settingsOpen || s.fileBrowserOpen || s.switcherOpen || s.overviewOpen,
   );
   const selectRef = useRef<(index: number) => void>(() => {});
   const dismissPanelRef = useRef<() => void>(() => {});

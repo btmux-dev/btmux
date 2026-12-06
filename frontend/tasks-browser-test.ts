@@ -438,18 +438,18 @@ try {
     const { useStore } = await import('/src/state/store.tsx' as string);
     const state = useStore.getState();
     state.showToast('Task needs you', 'attention', { taskId: 1, persistent: true });
-    state.setWindowGridOpen(true);
+    state.setOverviewOpen(true);
   });
-  await page.locator('dialog[open]').waitFor();
+  await page.locator('[data-overview]').waitFor();
   // The task's own attention toast may still show too; this one is newest.
   await page.getByRole('button', { name: 'View task', exact: true }).last().click();
   await page.waitForURL(/\/agents\/tasks\/1$/);
-  await page.locator('dialog[open]').waitFor({ state: 'detached' });
+  await page.locator('[data-overview]').waitFor({ state: 'detached' });
   await page.locator('[data-task-detail="1"]').waitFor();
   assert.equal(
     await page.evaluate(async () => {
       const { useStore } = await import('/src/state/store.tsx' as string);
-      return useStore.getState().windowGridOpen;
+      return useStore.getState().overviewOpen;
     }),
     false,
   );

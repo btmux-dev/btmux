@@ -31,7 +31,7 @@ function motion(el: Element): Motion | null {
 }
 
 /** A box in viewport pixels, as `getBoundingClientRect` gives it. */
-interface Box {
+export interface Box {
   top: number;
   left: number;
   width: number;
@@ -180,4 +180,42 @@ export function animateGhost(el: HTMLElement, from: Bounds, to: Bounds, done: ()
   const animation = el.animate([paneRectStyle(from), paneRectStyle(to)], { ...m, fill: 'forwards', id: PANE_MOTION });
   animation.onfinish = done;
   return () => animation.cancel();
+}
+
+/** Marks the overview's zoom animations. */
+export const OVERVIEW_ZOOM = 'overview-zoom';
+
+/**
+ * Zoom `el`, which fills its area, out into `box` or in from it with a
+ * transform, so its contents keep their layout size, while `behind` (what it reveals
+ * or covers) fades in or out. Calls `done` at the end, and at once with motion
+ * off. `el` stays at `box` until canceled.
+ */
+export function animateZoom(
+  el: HTMLElement,
+  behind: HTMLElement,
+  box: Box,
+  direction: 'out' | 'in',
+  done: () => void,
+): () => void {
+  const m = motion(el);
+  if (!m) {
+    done();
+    return noop;
+  }
+  const area = el.getBoundingClientRect();
+  // Uniform, as terminals unscale their measurements by one factor; centered in `box`.
+  const scale = Math.min(box.width / area.width, box.height / area.height);
+  const left = box.left + (box.width - area.width * scale) / 2 - area.left;
+  const top = box.top + (box.height - area.height * scale) / 2 - area.top;
+  const zoomed: Keyframe = { transformOrigin: '0 0', transform: `translate(${left}px, ${top}px) scale(${scale})` };
+  const full: Keyframe = { transformOrigin: '0 0', transform: 'none' };
+  const out = direction === 'out';
+  const options: KeyframeAnimationOptions = { ...m, fill: 'forwards', id: OVERVIEW_ZOOM };
+  const animations = [
+    el.animate(out ? [full, zoomed] : [zoomed, full], options),
+    behind.animate({ opacity: out ? [0, 1] : [1, 0] }, options),
+  ];
+  animations[0].onfinish = done;
+  return () => animations.forEach((animation) => animation.cancel());
 }

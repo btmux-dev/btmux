@@ -210,9 +210,9 @@ try {
       2000,
     );
     await shot(
-      'window-grid',
-      () => store('setWindowGridOpen(true)'),
-      () => store('setWindowGridOpen(false)'),
+      'overview',
+      () => store('setOverviewOpen(true)'),
+      () => store('setOverviewOpen(false)'),
       2500,
     );
     await shot(

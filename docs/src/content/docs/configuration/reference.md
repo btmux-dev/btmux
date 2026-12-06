@@ -123,7 +123,7 @@ Every option with its default, as `btmux generate-config` prints it. Uncomment a
 #   (prefix + [ runs $EDITOR in a popup).
 # editor = "native"
 
-# How many recently-viewed windows the window-grid (prefix + w) shows as live
+# How many recently-viewed windows the overview (prefix + w) shows as live
 # thumbnails, laid out on a square-ish grid.
 # window-grid-count = 4
 
@@ -168,6 +168,7 @@ Every option with its default, as `btmux generate-config` prints it. Uncomment a
 # next-pane = "o"
 # next-session = ")"
 # next-window = "n"
+# overview = "w"
 # paste-clipboard = "]"
 # prev-session = "("
 # prev-window = "p"
@@ -191,7 +192,6 @@ Every option with its default, as `btmux generate-config` prints it. Uncomment a
 # swap-pane-back = "{"
 # swap-pane-forward = "}"
 # toggle-latex = "m"
-# window-grid = "w"
 # zoom-pane = "z"
 
 # A key (after the prefix) that runs a command in a popup over the active pane,
