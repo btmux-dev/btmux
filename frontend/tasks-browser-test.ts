@@ -157,6 +157,12 @@ const browser = await chromium.launch({ headless: true, channel: process.env.BTM
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 const page = await context.newPage();
 const headers = { Authorization: `Bearer ${token}` };
+// New task is at the header's end, where toasts show: dismiss them first.
+const newTask = async () => {
+  for (const dismiss of await page.getByRole('button', { name: 'Dismiss notification' }).all())
+    await dismiss.click().catch(() => {});
+  await page.getByRole('button', { name: 'New task' }).first().click();
+};
 try {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -176,7 +182,7 @@ try {
 
   // A task with three review stages: the implementer fixes the first one's findings,
   // the second reviewer fixes its own, and the implementer does the third.
-  await page.getByRole('button', { name: 'New task' }).first().click();
+  await newTask();
   const form = page.getByRole('dialog', { name: 'New task' });
   await form.getByRole('textbox', { name: 'Title' }).fill('Say hello');
   await form.getByRole('textbox', { name: 'Description' }).fill('Add a hello.txt that greets the world.');
@@ -770,7 +776,7 @@ try {
   const claudeBefore = claudeCalls();
   const holdPlan = path.join(agents, 'hold-plan');
   writeFileSync(holdPlan, '');
-  await page.getByRole('button', { name: 'New task' }).first().click();
+  await newTask();
   await form.getByRole('textbox', { name: 'Title' }).fill('Plan hello');
   await form.getByRole('textbox', { name: 'Repository' }).fill(repo);
   assert.equal(await form.getByRole('combobox', { name: 'Planner agent' }).count(), 0, 'no planning by default');
@@ -888,7 +894,7 @@ try {
   // Profiles: saved with the CLI, applied and saved again in the form, deleted there.
   const savedProfile = cli(['profile', 'save', 'Quick', '--repo', repo, '--review=self', '--auto-merge']);
   assert.equal(savedProfile.status, 0, savedProfile.stderr);
-  await page.getByRole('button', { name: 'New task' }).first().click();
+  await newTask();
   // A task's own mode isn't the next one's: the form starts from [tasks] permissions.
   await approval.getByText('Auto', { exact: true }).waitFor();
   await form.getByRole('textbox', { name: 'Repository' }).fill('');
@@ -1003,7 +1009,7 @@ try {
   assert.equal(draftOf().request.repo, repo);
 
   // A new task saved as a draft, then deleted.
-  await page.getByRole('button', { name: 'New task' }).first().click();
+  await newTask();
   await form.getByRole('textbox', { name: 'Title' }).fill('Second draft');
   await form.getByRole('textbox', { name: 'Repository' }).fill('');
   await form.getByRole('combobox', { name: 'Profile' }).click();
@@ -1065,7 +1071,7 @@ try {
   const upstreamCreated = cli(['create', 'Upstream', 'First.', '--repo', './missing-upstream', '--draft']);
   assert.equal(upstreamCreated.status, 0, upstreamCreated.stderr);
   const upstream = Number(upstreamCreated.stdout.trim());
-  await page.getByRole('button', { name: 'New task' }).first().click();
+  await newTask();
   await form.getByRole('textbox', { name: 'Title' }).fill('Downstream');
   await form.getByRole('textbox', { name: 'Repository' }).fill(path.join(parent, 'missing-downstream'));
   await form.getByRole('combobox', { name: 'Wait for' }).click();
