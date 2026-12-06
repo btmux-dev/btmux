@@ -160,7 +160,7 @@ const headers = { Authorization: `Bearer ${token}` };
 // New task is at the header's end, where toasts show: dismiss them first.
 const newTask = async () => {
   for (const dismiss of await page.getByRole('button', { name: 'Dismiss notification' }).all())
-    await dismiss.click().catch(() => {});
+    await dismiss.click({ timeout: 2_000 }).catch(() => {}); // It may be leaving.
   await page.getByRole('button', { name: 'New task' }).first().click();
 };
 try {
@@ -302,7 +302,10 @@ try {
   // The prefix twice sends it there too, staying in the Agents view.
   await page.keyboard.press('Control+a');
   await page.keyboard.press('Control+a');
-  await until(async () => (await paneOutput(reviewer)).includes('typed-in-task^A'), 'the prefix never reached the pane');
+  await until(
+    async () => (await paneOutput(reviewer)).includes('typed-in-task^A'),
+    'the prefix never reached the pane',
+  );
   assert.equal(page.url(), agentsUrl);
   // Ctrl+U clears the line, so the agent never reads it.
   await page.keyboard.press('Control+u');
@@ -552,8 +555,14 @@ try {
     .locator('[data-task-usage]')
     .getByText(/active · .*1K in \/ 0 out · \d+ tool calls?$/)
     .waitFor();
-  await detail.locator('[data-task-step="implement"] [data-task-usage]').getByText(/0 in \/ 0 out/).waitFor();
-  await detail.locator('[data-task-total-usage]').getByText(/K in \/ 0 out · \d+ tool calls · .* active/).waitFor();
+  await detail
+    .locator('[data-task-step="implement"] [data-task-usage]')
+    .getByText(/0 in \/ 0 out/)
+    .waitFor();
+  await detail
+    .locator('[data-task-total-usage]')
+    .getByText(/K in \/ 0 out · \d+ tool calls · .* active/)
+    .waitFor();
   const usage = (await tasks(page))[0];
   assert(usage.steps.every((step) => step.usage && step.usage.requests >= 1 && step.usage.tool_calls >= 1));
   assert.equal(
@@ -569,7 +578,10 @@ try {
 
   // The task's timeline: a segment per step, the reviewer's wait over its step, and a click goes to the step.
   const ownRow = detail.locator('[data-task-timeline="1"]');
-  assert.equal(await ownRow.locator('[data-timeline-segment][data-timeline-step]:not([data-timeline-segment="waiting"])').count(), 5);
+  assert.equal(
+    await ownRow.locator('[data-timeline-segment][data-timeline-step]:not([data-timeline-segment="waiting"])').count(),
+    5,
+  );
   const waitBar = ownRow.locator('[data-timeline-track] [data-timeline-segment="waiting"]');
   assert.equal(await waitBar.getAttribute('aria-label'), 'Waiting on you, Waiting for a decision');
   // Its tooltip describes it: when, and how long.
@@ -591,7 +603,9 @@ try {
   const oneDay = await page.evaluate(async () => {
     const { useStore } = await import('/src/state/store.tsx' as string);
     const day = (t: number) => new Date(t * 1000).toDateString();
-    const shown = (useStore.getState().tasks as { created_at: number; phase: string }[]).filter((t) => t.phase !== 'draft');
+    const shown = (useStore.getState().tasks as { created_at: number; phase: string }[]).filter(
+      (t) => t.phase !== 'draft',
+    );
     return shown.every((t) => day(t.created_at) === day(Date.now() / 1000));
   });
   assert(await timelineAll.getByRole('button', { name: 'Next day', exact: true }).isDisabled());
@@ -1185,11 +1199,7 @@ try {
   await page.locator('[data-agents-view]').focus();
   await page.keyboard.press('j');
   await until(async () => (await finishedRows.count()) >= 40, 'Down never rendered more finished tasks');
-  await waitForAsync(
-    page,
-    async (id) => !!document.activeElement?.closest(`[data-task-row="${id}"]`),
-    finishedIds[20],
-  );
+  await waitForAsync(page, async (id) => !!document.activeElement?.closest(`[data-task-row="${id}"]`), finishedIds[20]);
   // A task opened from the timeline leaves the list's limit alone.
   await openTasks('/agents/tasks');
   await page.getByRole('radio', { name: 'Timeline', exact: true }).click();
@@ -1271,7 +1281,10 @@ try {
   await chatDetail.evaluate((el) => (el.scrollTop = 0));
   await chatAgent.hover();
   await page.mouse.wheel(0, 120);
-  await until(() => chatDetail.evaluate((el) => el.scrollTop > 0), 'the wheel over the chat never scrolled the details');
+  await until(
+    () => chatDetail.evaluate((el) => el.scrollTop > 0),
+    'the wheel over the chat never scrolled the details',
+  );
   assert.equal(await chatWheels(), 0, 'an unfocused chat took the wheel');
   await chatAgent.hover();
   await page.mouse.down();
