@@ -39,7 +39,7 @@ have been folded into a checkpoint.
   replay, after switching panes, and when the page becomes visible and focused
   again. Automatic claims require both page visibility and focus. A client
   that claims the size from an idle phone keeps it until the next claim.
-- Thumbnails in the window grid and agent view follow the pane's size and
+- Thumbnails in the window grid and Agents view follow the pane's size and
   send no input.
 - The focused client's Tasks preview takes over the size while shown. When
   it closes, the previous client takes the size back. With no other client

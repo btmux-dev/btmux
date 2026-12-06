@@ -22,6 +22,15 @@ actions, saved state, and API types can change in any release.
 
 ### Changed
 
+- Panes and Agents are top-level views, listed under **Views** in the side
+  nav, where Agents counts the tasks and agents that need you. The Agents view
+  replaces the agent view dialog, with Tasks as its first tab; its tabs and
+  tasks have addresses (`/agents/tasks/<id>`), so back, forward, and reload
+  work, and notifications about a task open it. `<prefix> + a` switches
+  between the views, and terminals keep running behind Agents. The
+  `agent-grid` action is now `agents`, a new `panes` action goes back, and
+  `start-view = "agents"` opens Agents at `/`.
+  ([PR 277](https://github.com/btmux-dev/btmux/pull/277))
 - A task's description starts collapsed to its first line in the Tasks tab,
   with **Show more** to read the rest, so its steps stay in view.
   ([PR 270](https://github.com/btmux-dev/btmux/pull/270))

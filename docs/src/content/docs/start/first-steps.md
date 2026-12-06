@@ -106,7 +106,7 @@ again or press Esc twice quickly.
 | `<prefix> + e`   | [Editor](../features/editors.md)                         |
 | `<prefix> + b`   | [Browser](../features/browser.md)                        |
 | `<prefix> + t`   | [Process and port viewer](../features/process-viewer.md) |
-| `<prefix> + a`   | [Agent view](../agents/index.md), with [tasks](../agents/tasks.md) |
+| `<prefix> + a`   | [Agents view](../agents/index.md#agents-view), with [tasks](../agents/tasks.md), and back |
 | `<prefix> + A`   | [New chat](../agents/chat.md) in a pane beside this one  |
 
 ## Make it yours

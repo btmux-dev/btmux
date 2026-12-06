@@ -111,6 +111,10 @@ Every option with its default, as `btmux generate-config` prints it. Uncomment a
 # "alphabetical" = sorted by name.
 # window-sort = "created"
 
+# The view a bare address (/) opens: "panes" = the last session's panes
+# (default), "agents" = the Agents view (tasks, live panes, usage).
+# start-view = "panes"
+
 # The editor prefix + e, prefix + [, the file browser, and Git mode open.
 # "native" = btmux's own editor (default),
 # "neovim" = your Neovim in btmux's GUI (needs Neovim 0.12+),
@@ -138,7 +142,7 @@ Every option with its default, as `btmux generate-config` prints it. Uncomment a
 
 # Per-action key overrides. Uncomment a line to rebind that action.
 # [keys]
-# agent-grid = "a"
+# agents = "a"
 # browser = "b"
 # capture-pane = "["
 # choose-session = "s"
