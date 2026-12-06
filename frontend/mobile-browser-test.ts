@@ -827,6 +827,11 @@ try {
       })
     ).ok,
   );
+  // The dock opens the overview too.
+  await page.getByRole('toolbar', { name: 'Quick actions' }).getByRole('button', { name: 'Overview' }).tap();
+  await page.locator('[data-overview]').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('[data-overview]').waitFor({ state: 'detached' });
   // Phones open it from the quick actions, opposite the minimap.
   await page.getByRole('toolbar', { name: 'Quick actions' }).getByRole('button', { name: 'Switch session' }).tap();
   const switcher = page.getByRole('dialog', { name: 'Sessions', exact: true });

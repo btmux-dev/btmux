@@ -6,6 +6,7 @@ import {
   Command,
   FolderOpen,
   GitBranch,
+  Grid2X2,
   Keyboard,
   KeyboardOff,
   Menu,
@@ -188,6 +189,9 @@ export function PhoneDock({ sessionId, send }: { sessionId: string; send: (messa
   const surfaces = [
     action('Menu', <Menu />, () => open(() => useStore.getState().setMobileNavOpen(true))),
     action('Switch session', <Search />, () => open(() => useStore.getState().setSwitcherOpen(true))),
+    action('Overview', <Grid2X2 />, () =>
+      open(() => runAction('overview', sessionId, send, (name) => navigate(`/s/${encodeURIComponent(name)}`))),
+    ),
     agentsShown ? (
       action('Panes', <SquareTerminal />, () => open(() => navigate(panesPath(useStore.getState().allSessions))))
     ) : (

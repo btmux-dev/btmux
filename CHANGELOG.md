@@ -10,6 +10,9 @@ actions, saved state, and API types can change in any release.
 
 ### Changed
 
+- The Overview button moved from the sidebar to the phone dock; desktops
+  keep the status bar's. The sidebar's items no longer shift when you switch
+  between Panes and Agents.
 - On wide screens, a task's details show the agent's terminal or chat beside
   them at full height, and only the details scroll. Narrower, the wheel over
   a task's chat scrolls the details until you click into it, as it already

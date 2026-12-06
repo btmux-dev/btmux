@@ -1202,7 +1202,10 @@ try {
   await page.waitForTimeout(300);
   assert.equal(await page.evaluate(() => (window as any).paneTestInput), '');
   console.log('PASS prompt Enter stays out of the pane');
-  await page.getByRole('navigation').getByRole('button', { name: 'Overview', exact: true }).click();
+  await page
+    .getByRole('toolbar', { name: 'Terminal controls' })
+    .getByRole('button', { name: 'Overview', exact: true })
+    .click();
   await page.locator('[data-overview]').waitFor();
   await page.keyboard.press('Escape');
   await page.locator('[data-overview]').waitFor({ state: 'detached' });
