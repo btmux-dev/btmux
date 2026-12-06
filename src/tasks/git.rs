@@ -133,9 +133,13 @@ pub async fn has_origin(repo: &Path) -> bool {
 
 /// Fetches `base` and returns the full ref to start from: the remote's, else
 /// the local branch. Full, so a tag of the same name can't stand in for it.
-pub async fn start_point(repo: &Path, base: &str) -> Result<String, String> {
+/// With `fetched`, a failed fetch is an error rather than a warning.
+pub async fn start_point(repo: &Path, base: &str, fetched: bool) -> Result<String, String> {
     if has_origin(repo).await {
         if let Err(error) = git(repo, &["fetch", "origin", "--", base]).await {
+            if fetched {
+                return Err(format!("Can't fetch {base} from origin: {error}"));
+            }
             tracing::warn!("task: {error}");
         }
         let remote = format!("refs/remotes/origin/{base}");
@@ -555,14 +559,29 @@ mod tests {
             crate::pane_git::real_path(&dir)
         );
         assert_eq!(default_branch(&dir).await.unwrap(), "main");
-        assert_eq!(start_point(&dir, "main").await.unwrap(), "refs/heads/main");
-        assert!(start_point(&dir, "nope").await.is_err());
+        assert_eq!(
+            start_point(&dir, "main", false).await.unwrap(),
+            "refs/heads/main"
+        );
+        assert!(start_point(&dir, "nope", false).await.is_err());
         assert_eq!(create_branch(&dir, 3, "main").await.unwrap(), "task-3");
         assert_eq!(create_branch(&dir, 3, "main").await.unwrap(), "task-3-2");
         // A tag of the same name doesn't stand in for the branch.
         git(&dir, &["tag", "main", "HEAD"]).await.unwrap();
-        assert_eq!(start_point(&dir, "main").await.unwrap(), "refs/heads/main");
+        assert_eq!(
+            start_point(&dir, "main", false).await.unwrap(),
+            "refs/heads/main"
+        );
         assert_eq!(branch(&dir).await.unwrap(), "main");
+        // A fetch that fails is an error only for tasks that waited for others.
+        git(&dir, &["remote", "add", "origin", "/nonexistent/btmux"])
+            .await
+            .unwrap();
+        assert_eq!(
+            start_point(&dir, "main", false).await.unwrap(),
+            "refs/heads/main"
+        );
+        assert!(start_point(&dir, "main", true).await.is_err());
         let _ = std::fs::remove_dir_all(dir);
     }
 

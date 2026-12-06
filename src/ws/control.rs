@@ -303,14 +303,21 @@ async fn handle_command(
         return run_palette_command(command, *session_id, state).await;
     }
 
-    if let ClientMessage::CreateTask { task, draft } = cmd {
-        return crate::tasks::control::create(state, caller, *task, draft)
+    if let ClientMessage::CreateTask {
+        task,
+        draft,
+        dependencies,
+    } = cmd
+    {
+        return crate::tasks::control::create(state, caller, *task, &dependencies, draft)
             .await
             .map(|_| ())
             .map_err(|error| error.message());
     }
     if let ClientMessage::TaskAction { id, action } = cmd {
-        return crate::tasks::control::act(state, caller, id, action).await;
+        return crate::tasks::control::act(state, caller, id, action)
+            .await
+            .map(|_| ());
     }
     if let ClientMessage::SaveTaskProfile { profile } = &cmd {
         let mgr = state.read().await;
@@ -1242,6 +1249,10 @@ pub(crate) enum ClientMessage {
         task: Box<crate::tasks::TaskRequest>,
         #[serde(default)]
         draft: bool,
+        /// Tasks it waits for once started.
+        #[serde(default)]
+        #[cfg_attr(test, ts(as = "Option<Vec<crate::tasks::Dependency>>", optional))]
+        dependencies: Vec<crate::tasks::Dependency>,
     },
     TaskAction {
         #[cfg_attr(test, ts(type = "number"))]

@@ -234,6 +234,14 @@ them as for `create`; without `--repo` it keeps the draft's repository. A draft
 with `--profile` takes the profile's settings when it starts. `wait` on a draft
 returns at once with state `draft`.
 
+A task can wait for others: `create --after 3` starts it only once task 3's
+pull request is merged, staying `blocked` until then. If task 3 is canceled
+instead, it's canceled too, or with `--after 3:unblock` starts anyway. Use it
+for work that builds on another task's change. `btmux task deps ID [TASK…]`
+replaces a draft's or blocked task's dependencies, `back-to-draft ID` makes a
+blocked task a draft again, and `duplicate ID` saves a new draft like a
+finished task and prints its number.
+
 Profiles are saved task settings. When the user names one, or `btmux task
 profile list` has one that fits, create with `--profile NAME` instead of the
 flags that set agents, stages, questions, and merging (they're refused with
@@ -247,7 +255,7 @@ btmux task show "$id"               # one, with its steps and their reports
 btmux task wait "$id" --timeout 3600
 ```
 
-`state` is `draft`, `running`, `attention` (it waits for the user; `attention` says why
+`state` is `draft`, `blocked` (waiting for its dependencies), `running`, `attention` (it waits for the user; `attention` says why
 and in which pane), `ready` (done; waiting for a merge or cleanup), or
 `finished` (merged and cleaned up, or canceled). `wait` returns on the last
 three (or a `--state`) and exits 2 on timeout. Tasks take a while: wait in the

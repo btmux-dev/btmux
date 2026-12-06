@@ -374,6 +374,9 @@ Options:
                                         (optionally named)
 
 Commands:
+  accept-program [path]                 Let Claude Code run a moved or newly
+                                        installed program, such as git or bwrap.
+                                        With no path, list what changed.
   agents [options]                      Manage background agents
   attach <id|name>                      Open a background session in this
                                         terminal. <id> is the short id that
@@ -842,7 +845,10 @@ Usage: btmux task <COMMAND>
 Commands:
   create             Create a task and print its number. Refused in the panes of an unfinished task, except with `--draft`
   edit               Replace a draft's title, description, and settings with these, as `create` takes them. Without `--repo`, the draft keeps its repository
-  start              Start a draft. Refused in the panes of an unfinished task
+  start              Start a draft. Refused in the panes of an unfinished task. With dependencies not yet merged, it waits, blocked, until they are
+  deps               Replace the tasks a draft or blocked task waits for; none clears them. Refused for a blocked task in the panes of an unfinished task
+  back-to-draft      Turn a blocked task back into a draft
+  duplicate          Save a new draft with a finished task's title, description, and settings as it ran, and print its number
   list               Print every task as JSON, without descriptions and reports
   profile            Manage task profiles: saved settings that `create --profile` takes
   show               Print a task as JSON, with its description, steps, and reports
@@ -951,6 +957,9 @@ Options:
       --draft
           Save it without starting it, for the user to review and start (`btmux task start`) or amend (`btmux task edit`). A draft with `--profile` takes the profile's settings when it starts
 
+      --after <TASK>
+          TASK[:unblock]: start only once that task is merged. If it's canceled instead, this one is canceled too, or with `:unblock` starts anyway. Repeatable
+
   -h, --help
           Print help (see a summary with '-h')
 ```
@@ -1048,10 +1057,44 @@ Options:
 
 #### `btmux task start`
 
-Start a draft. Refused in the panes of an unfinished task
+Start a draft. Refused in the panes of an unfinished task. With dependencies not yet merged, it waits, blocked, until they are
 
 ```text
 Usage: btmux task start <ID>
+
+Arguments:
+  <ID>
+```
+
+#### `btmux task deps`
+
+Replace the tasks a draft or blocked task waits for; none clears them. Refused for a blocked task in the panes of an unfinished task
+
+```text
+Usage: btmux task deps <ID> [TASK]...
+
+Arguments:
+  <ID>
+  [TASK]...  TASK[:unblock]: a task to wait for until it's merged. If it's canceled instead, this one is canceled too, or with `:unblock` starts anyway
+```
+
+#### `btmux task back-to-draft`
+
+Turn a blocked task back into a draft
+
+```text
+Usage: btmux task back-to-draft <ID>
+
+Arguments:
+  <ID>
+```
+
+#### `btmux task duplicate`
+
+Save a new draft with a finished task's title, description, and settings as it ran, and print its number
+
+```text
+Usage: btmux task duplicate <ID>
 
 Arguments:
   <ID>
@@ -1220,6 +1263,7 @@ Options:
 
           Possible values:
           - draft:     A draft: nothing runs until someone starts it
+          - blocked:   Started, waiting for the tasks it depends on to be merged
           - running:   Setting up, working, or merging; nothing to do but wait
           - attention: Waiting for the user; its `attention` says why
           - ready:     Every step is done; waiting for someone to merge it or clean it up
