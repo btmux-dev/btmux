@@ -74,7 +74,15 @@ first: ask an agent to "create a draft task for this", then read it, amend
 it, and start it.
 
 Drafts are listed under **Drafts** with a **Draft** badge. Choose one to
-open it in the new task form, with these buttons:
+see its details, with these buttons:
+
+| Button     | Does                                                 |
+| ---------- | ---------------------------------------------------- |
+| Start      | Starts the task, which keeps its number              |
+| Edit draft | Opens the draft in the new task form                 |
+| Delete     | Removes the draft                                    |
+
+The form has these buttons:
 
 | Button     | Does                                                       |
 | ---------- | ---------------------------------------------------------- |
