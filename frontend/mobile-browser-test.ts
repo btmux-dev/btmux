@@ -920,8 +920,30 @@ try {
   await quick.getByRole('button', { name: 'Panes', exact: true }).tap();
   await page.waitForURL((u) => u.pathname === panesUrl);
   await agentsView.waitFor({ state: 'detached' });
+  // The drawer is expanded even with the rail saved collapsed: the count sits at the row's end.
+  const blockedPane = await page.evaluate(async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    const state = useStore.getState();
+    return state.getActivePaneId(state.sessions[0].id);
+  });
+  const notify = (hook_event_name: string) =>
+    api(`/api/panes/${blockedPane}/notify`, {
+      method: 'POST',
+      body: JSON.stringify({ hook_event_name, session_id: 'mobile-agent', tool_name: 'Bash' }),
+    });
+  assert((await notify('PermissionRequest')).ok);
   await keys('Menu').tap();
-  await drawer.getByRole('link', { name: /^Agents/ }).tap();
+  const agentsItem = drawer.getByRole('link', { name: /^Agents/ });
+  await agentsItem.locator('[data-needs-you]').filter({ hasText: '1' }).waitFor({ timeout: 5000 });
+  assert.equal((await agentsItem.innerText()).split('\n')[0].trim(), 'Agents', 'the drawer shows the plain label');
+  const badgeInRow = await agentsItem.evaluate((item) => {
+    const badge = item.querySelector('[data-needs-you]')!.getBoundingClientRect();
+    const label = [...item.querySelectorAll('*')].find((el) => el.textContent === 'Agents')!.getBoundingClientRect();
+    return badge.left > label.right;
+  });
+  assert(badgeInRow, 'the drawer puts the count after the label, not on the icon');
+  assert((await notify('Stop')).ok);
+  await agentsItem.tap();
   await page.waitForURL(/\/agents\/tasks$/);
   await page.locator('dialog.btm-side-nav').waitFor({ state: 'hidden' });
   await keys('Menu').tap();

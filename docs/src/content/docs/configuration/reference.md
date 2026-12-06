@@ -272,7 +272,7 @@ Every option with its default, as `btmux generate-config` prints it. Uncomment a
 # enabled = true
 # hosts = ["gitea.example.com"]   # self-hosted Gitea to ask besides gitea.com
 
-# Tasks in the agent view: an implementer agent carries out a task in its own Git
+# Tasks in the Agents view: an implementer agent carries out a task in its own Git
 # worktree, review stages check the work, and it ends in a pull request (through
 # `gh`, `glab`, or `gt`). Agent arguments come before the approval mode, model,
 # effort, and prompt, and can't set the approval mode themselves.

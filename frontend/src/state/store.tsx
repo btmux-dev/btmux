@@ -20,6 +20,7 @@ import type {
 } from '../generated/protocol';
 import { mergeTelemetry } from '../lib/agentUsage';
 import { cacheThemes } from './startupTheme';
+import { taskPath } from '../lib/views';
 
 export const forgeKey = (repoId: string, branch: string) => `${repoId}\n${branch}`;
 
@@ -195,6 +196,8 @@ interface AppStore {
   setControlSendFn: (fn: ((message: ClientMessage) => void) | null) => void;
   // Navigate to the window containing a pane, if it can be located.
   navigateToPane: (paneId: string) => void;
+  /** Shows a task in the Agents view, closing what would cover it. */
+  navigateToTask: (taskId: number) => void;
   // Derive a session snapshot by id from allSessions
   getSession: (sessionId: string) => SessionState | null;
   getActivePaneId: (sessionId: string) => string | null;
@@ -484,6 +487,21 @@ export const useStore = create<AppStore>((set, get) => ({
         }
       }
     }
+  },
+  navigateToTask: (taskId) => {
+    const { navigateFn } = get();
+    if (!navigateFn) return;
+    set({
+      overlay: null,
+      settingsOpen: false,
+      windowGridOpen: false,
+      switcherOpen: false,
+      mobileNavOpen: false,
+      fileBrowserOpen: false,
+      fileBrowserPaneId: null,
+      prefixActive: false,
+    });
+    navigateFn(taskPath(taskId));
   },
   getSession: (sessionId) => {
     return get().allSessions.find((s) => s.id === sessionId) ?? null;

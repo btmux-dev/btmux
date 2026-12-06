@@ -79,7 +79,8 @@ export function PhoneDock({ sessionId, send }: { sessionId: string; send: (messa
   const dockRef = useRef<HTMLDivElement>(null);
   const [shellHeight, setShellHeight] = useState(0);
   const [fullHeights, setFullHeights] = useState<Partial<Record<'open' | 'closed', number>>>({});
-  const keysState = keysOpen ? 'open' : 'closed';
+  // The Agents view hides the keys.
+  const keysState = keysOpen && !agentsShown ? 'open' : 'closed';
   const fullHeight = fullHeights[keysState];
   const compact = fullHeight !== undefined && shellHeight > 0 && shellHeight - fullHeight < shellHeight / 2;
   const compactRef = useRef(compact);

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { AppShell } from '@astryxdesign/core/AppShell';
-import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from '@astryxdesign/core/SideNav';
+import { SideNav, SideNavHeading, SideNavItem, SideNavSection, useSideNavCollapse } from '@astryxdesign/core/SideNav';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Badge } from '@astryxdesign/core/Badge';
@@ -113,7 +113,6 @@ export function WorkspaceShell({ children, send }: { children: ReactNode; send: 
   }, [scroller, workspaceEl, pinWorkspace]);
   const agentsShown = isAgentsPath(location.pathname);
   const needsYou = useNeedsYou();
-  const needsYouLabel = `${needsYou} need${needsYou === 1 ? 's' : ''} you`;
   const workspace = (
     <div ref={setWorkspaceEl}>
       <SideNavSection title="Views">
@@ -125,32 +124,7 @@ export function WorkspaceShell({ children, send }: { children: ReactNode; send: 
           isSelected={!agentsShown}
           onClick={closeSurfaces}
         />
-        <SideNavItem
-          // The collapsed rail's tooltip shows the label, so it carries the count.
-          label={collapsed && needsYou ? `Agents · ${needsYouLabel}` : 'Agents'}
-          aria-label={needsYou ? `Agents, ${needsYouLabel}` : undefined}
-          icon={
-            // The collapsed rail clips endContent, so the count rides on the icon.
-            <span className="relative inline-flex">
-              <Icon icon={Bot} size="sm" color="secondary" />
-              {collapsed && needsYou > 0 && (
-                <Badge
-                  variant="warning"
-                  label={needsYou}
-                  data-needs-you
-                  className="pointer-events-none absolute -end-2.5 -top-2"
-                />
-              )}
-            </span>
-          }
-          endContent={
-            !collapsed && needsYou > 0 ? <Badge variant="warning" label={needsYou} data-needs-you /> : undefined
-          }
-          href={lastAgentsPath()}
-          as={RouterLink}
-          isSelected={agentsShown}
-          onClick={closeSurfaces}
-        />
+        <AgentsNavItem needsYou={needsYou} isSelected={agentsShown} onClick={closeSurfaces} />
       </SideNavSection>
       <SideNavSection title="Workspace">
         <SideNavItem
@@ -338,5 +312,46 @@ export function WorkspaceShell({ children, send }: { children: ReactNode; send: 
     >
       {children}
     </AppShell>
+  );
+}
+
+/** The Agents view's nav item, with a count of what needs you. */
+function AgentsNavItem({
+  needsYou,
+  isSelected,
+  onClick,
+}: {
+  needsYou: number;
+  isSelected: boolean;
+  onClick: () => void;
+}) {
+  // The rail, not the saved setting: the mobile drawer is expanded either way.
+  const { isCollapsed: rail } = useSideNavCollapse();
+  const needsYouLabel = `${needsYou} need${needsYou === 1 ? 's' : ''} you`;
+  return (
+    <SideNavItem
+      // The rail's tooltip shows the label, so it carries the count.
+      label={rail && needsYou ? `Agents · ${needsYouLabel}` : 'Agents'}
+      aria-label={needsYou ? `Agents, ${needsYouLabel}` : undefined}
+      icon={
+        // The rail clips endContent, so the count rides on the icon.
+        <span className="relative inline-flex">
+          <Icon icon={Bot} size="sm" color="secondary" />
+          {rail && needsYou > 0 && (
+            <Badge
+              variant="warning"
+              label={needsYou}
+              data-needs-you
+              className="pointer-events-none absolute -end-2.5 -top-2"
+            />
+          )}
+        </span>
+      }
+      endContent={!rail && needsYou > 0 ? <Badge variant="warning" label={needsYou} data-needs-you /> : undefined}
+      href={lastAgentsPath()}
+      as={RouterLink}
+      isSelected={isSelected}
+      onClick={onClick}
+    />
   );
 }

@@ -595,7 +595,7 @@ const scripts: Record<Demo, () => Promise<void>> = {
     await pace(4);
     await prefix('a');
     await pace(1);
-    if ((await page.getByRole('tab', { name: 'Tasks' }).getAttribute('aria-selected')) !== 'true')
+    if ((await page.locator('[data-tab-strip]').getByRole('link', { name: 'Tasks' }).getAttribute('aria-current')) !== 'true')
       await press('Tab', 1, 1);
     // Down to the review, and later the pull request's steps.
     const steps = page.locator('[data-task-detail="1"]');

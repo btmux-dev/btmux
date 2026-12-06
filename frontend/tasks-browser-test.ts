@@ -210,7 +210,7 @@ try {
   // Tasks is the Agents view's first tab, and /agents opens it.
   await setOpen(page, true);
   await page.waitForURL(/\/agents\/tasks$/);
-  assert.equal(await page.locator('[data-agents-view] [role="tab"][aria-selected="true"]').innerText(), 'Tasks');
+  assert.equal(await page.locator('[data-agents-view] [data-tab-strip] [aria-current="true"]').innerText(), 'Tasks');
   await page.getByRole('heading', { name: 'No tasks yet' }).waitFor();
 
   // A task with three review stages: the implementer fixes the first one's findings,
@@ -395,7 +395,7 @@ try {
   await tip.waitFor({ state: 'hidden' });
   assert(await detail.isVisible(), 'Escape on a pinned tip closed the Agents view');
   await page.locator('[data-task-group="attention"] [data-task-row="1"]').waitFor();
-  await page.getByRole('tab', { name: /Tasks/ }).getByText('1').waitFor();
+  await page.locator('[data-tab-strip]').getByRole('link', { name: /Tasks/ }).getByText('1').waitFor();
 
   // A click on the preview, like Go to pane, shows the reviewer in the task's window, in the repo's session.
   await detail.locator(`[data-task-preview="${reviewer}"]`).click();
@@ -433,6 +433,28 @@ try {
   };
   const splitGrid = await restored('a click on the preview restores the split');
 
+  // A task's notification shows the task, closing what covers the view.
+  await page.evaluate(async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    const state = useStore.getState();
+    state.showToast('Task needs you', 'attention', { taskId: 1, persistent: true });
+    state.setWindowGridOpen(true);
+  });
+  await page.locator('dialog[open]').waitFor();
+  // The task's own attention toast may still show too; this one is newest.
+  await page.getByRole('button', { name: 'View task', exact: true }).last().click();
+  await page.waitForURL(/\/agents\/tasks\/1$/);
+  await page.locator('dialog[open]').waitFor({ state: 'detached' });
+  await page.locator('[data-task-detail="1"]').waitFor();
+  assert.equal(
+    await page.evaluate(async () => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      return useStore.getState().windowGridOpen;
+    }),
+    false,
+  );
+  await setOpen(page, false);
+
   // Now with the pane's own terminal mounted, hidden, beside the Agents view.
   await setOpen(page, true);
   await previewShown(page, reviewer);
@@ -468,9 +490,9 @@ try {
   await preview.evaluate((el) => (el.style.display = ''));
   await pty.until(boxGrid, 'the preview reclaims the size once the box can be measured');
 
-  await page.getByRole('tab', { name: 'Usage' }).click();
+  await page.locator('[data-tab-strip]').getByRole('link', { name: 'Usage' }).click();
   await pty.until(splitGrid, 'another tab of the Agents view restores the split');
-  await page.getByRole('tab', { name: /Tasks/ }).click();
+  await page.locator('[data-tab-strip]').getByRole('link', { name: /Tasks/ }).click();
   await pty.until(boxGrid, 'the preview takes the size back in its tab');
 
   // Another viewer's claim wins, through box resizes and a reconnect.
@@ -745,7 +767,7 @@ try {
   // Selecting a task is a step in history, which a reload keeps.
   await page.locator('[data-task-row="2"]').click();
   await page.waitForURL(/\/agents\/tasks\/2$/);
-  await page.getByRole('tab', { name: 'Usage' }).click();
+  await page.locator('[data-tab-strip]').getByRole('link', { name: 'Usage' }).click();
   await page.waitForURL(/\/agents\/usage$/);
   await page.goBack();
   await page.waitForURL(/\/agents\/tasks\/2$/);

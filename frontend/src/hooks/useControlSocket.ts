@@ -10,7 +10,6 @@ import { atLeast } from '../lib/notifications';
 import { SYSTEM_LIGHT_QUERY, systemColorMode } from '../state/startupTheme';
 import { onWake, PING, resuming, watchSocket } from '../lib/liveness';
 import { outageLost, type ControlOutage } from '../lib/connectionState';
-import { taskPath } from '../lib/views';
 
 let nextRequestId = 0;
 // Callers awaiting a command's result, by request id.
@@ -181,9 +180,7 @@ export function useControlSocket() {
           // defaults to false, so updates don't re-alert).
           const taskId = msg.task_id ?? undefined;
           notifyOs(msg, msg.title || `Agent: ${msg.event}`, `btmux-pane-${paneId}`, () =>
-            taskId != null
-              ? useStore.getState().navigateFn?.(taskPath(taskId))
-              : useStore.getState().navigateToPane(paneId),
+            taskId != null ? useStore.getState().navigateToTask(taskId) : useStore.getState().navigateToPane(paneId),
           );
           if (msg.level === 'attention' || msg.level === 'error') {
             // Show an in-app toast unless the user is looking at the notified pane.
@@ -213,7 +210,7 @@ export function useControlSocket() {
             msg,
             msg.title,
             undefined,
-            taskId != null ? () => useStore.getState().navigateFn?.(taskPath(taskId)) : undefined,
+            taskId != null ? () => useStore.getState().navigateToTask(taskId) : undefined,
           );
           showToast(msg.title, msg.level, { body: msg.body ?? undefined, taskId });
         } else if (msg.type === 'focus_pane') {

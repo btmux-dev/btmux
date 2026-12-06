@@ -8,7 +8,6 @@ import { Link } from '@astryxdesign/core/Link';
 import { subscribeNotifications } from '../lib/notifications';
 import { findUrls } from '../lib/urlDetect';
 import { useStore } from '../state/store';
-import { taskPath } from '../lib/views';
 
 /** Text with its HTTP(S) URLs as links. */
 function linkify(text: string): ReactNode {
@@ -69,7 +68,7 @@ export function NotificationToasts() {
               variant="ghost"
               onClick={() => {
                 dismiss();
-                useStore.getState().navigateFn?.(taskPath(taskId));
+                useStore.getState().navigateToTask(taskId);
               }}
             />
           ) : paneId ? (

@@ -44,7 +44,7 @@ import { layerTakesEscape } from '../lib/layerEscape';
 import { needsYouCount } from '../lib/tasks';
 import { Badge } from '@astryxdesign/core/Badge';
 import { AgentBroadcastDialog, type BroadcastTarget } from './AgentBroadcastDialog';
-import { cycleTabs, enterTabPanel } from '../lib/tabKeys';
+import { cycleTabs, enterTabPanel, TABLIST } from '../lib/tabKeys';
 import { NARROW_QUERY } from '../lib/touch';
 import { ChatContext } from './ChatContext';
 import { RouterLink } from './RouterLink';
@@ -450,6 +450,25 @@ export function AgentsView({ route, send, request }: Props) {
   const tasksKeys = useRef<TasksKeys>(null);
   const wasOpen = useRef(false);
 
+  // Closing a modal over the view gives the keyboard back to it. The window grid and switcher
+  // restore focus to <body> as they close, so focus after them.
+  const modalOpen = useStore(
+    (s) => !!s.overlay || s.windowGridOpen || s.switcherOpen || s.settingsOpen || s.fileBrowserOpen,
+  );
+  const prevModalOpen = useRef(modalOpen);
+  useEffect(() => {
+    const closed = prevModalOpen.current && !modalOpen;
+    prevModalOpen.current = modalOpen;
+    if (!open || !closed) return;
+    const refocus = () => {
+      const view = dialogRef.current;
+      if (view && !view.contains(document.activeElement)) view.focus();
+    };
+    refocus();
+    const id = window.setTimeout(refocus, 0);
+    return () => window.clearTimeout(id);
+  }, [open, modalOpen]);
+
   useEffect(() => {
     if (open && !wasOpen.current) {
       // The keyboard moves here from the pane that had it.
@@ -554,9 +573,12 @@ export function AgentsView({ route, send, request }: Props) {
     dialogRef.current?.focus();
   };
   // Selecting a task is a step in history; moving through the list with keys replaces it.
-  const selectTask = (id: number | null, replace = false) => {
-    if (id !== taskId) navigate(id === null ? agentsTabPath('tasks') : taskPath(id), { replace });
-  };
+  const selectTask = useCallback(
+    (id: number | null, replace = false) => {
+      if (id !== taskId) navigate(id === null ? agentsTabPath('tasks') : taskPath(id), { replace });
+    },
+    [taskId, navigate],
+  );
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
     if (layerTakesEscape(e)) return;
@@ -568,12 +590,12 @@ export function AgentsView({ route, send, request }: Props) {
     if (cycleTabs(e, AGENTS_TABS, view, changeView)) return;
     if (view !== 'live') {
       // From the tab strip, Down still enters the panel.
-      const inTabs = !!(e.target as Element).closest('[role="tablist"]');
+      const inTabs = !!(e.target as Element).closest(TABLIST);
       if (view === 'tasks' && !inTabs && tasksKeys.current?.keyDown(e)) return;
       enterTabPanel(e);
       return;
     }
-    if (TAB_KEYS.has(e.key) && (e.target as Element).closest('[role="tablist"]')) return;
+    if (TAB_KEYS.has(e.key) && (e.target as Element).closest(TABLIST)) return;
     if (e.key === 's' && !e.metaKey && !e.ctrlKey && !e.altKey && allEntries.length) {
       e.preventDefault();
       cycleSession();
@@ -1037,10 +1059,13 @@ export function AgentsView({ route, send, request }: Props) {
           <LayoutHeader padding={3} paddingBlockEnd={0}>
             <VStack gap={2}>
               <Heading level={2}>Agents</Heading>
+              {/* Route links: RouterLink navigates, and leaves modified clicks to the browser. */}
               <TabList
                 value={view}
-                onChange={(value) => changeView(value as AgentsTab)}
-                role="tablist"
+                // A focused tab would take the view's keys.
+                onChange={focusDialog}
+                aria-label="Agents tabs"
+                data-tab-strip
                 hasDivider
                 isFullBleed
               >
@@ -1049,11 +1074,10 @@ export function AgentsView({ route, send, request }: Props) {
                   label="Tasks"
                   href={tabPath('tasks')}
                   as={RouterLink}
-                  panelId="agents-tasks"
                   endContent={needsYou > 0 ? <Badge variant="warning" label={needsYou} /> : undefined}
                 />
-                <Tab value="live" label="Live panes" href={tabPath('live')} as={RouterLink} panelId="agents-live" />
-                <Tab value="usage" label="Usage" href={tabPath('usage')} as={RouterLink} panelId="agents-usage" />
+                <Tab value="live" label="Live panes" href={tabPath('live')} as={RouterLink} />
+                <Tab value="usage" label="Usage" href={tabPath('usage')} as={RouterLink} />
               </TabList>
             </VStack>
           </LayoutHeader>
@@ -1069,7 +1093,8 @@ export function AgentsView({ route, send, request }: Props) {
           <LayoutContent padding={4}>
             <VStack
               id="agents-live"
-              role="tabpanel"
+              data-tab-panel
+              role="region"
               aria-label="Live panes"
               gap={2}
               className={view === 'live' ? 'h-full min-h-0' : 'hidden'}
@@ -1097,7 +1122,7 @@ export function AgentsView({ route, send, request }: Props) {
               )}
             </VStack>
             {view === 'tasks' && open && (
-              <VStack id="agents-tasks" role="tabpanel" aria-label="Tasks" className="h-full">
+              <VStack id="agents-tasks" data-tab-panel role="region" aria-label="Tasks" className="h-full">
                 <TasksView
                   request={request}
                   onGoToPane={goToPane}
@@ -1108,7 +1133,7 @@ export function AgentsView({ route, send, request }: Props) {
               </VStack>
             )}
             {view === 'usage' && open && (
-              <VStack id="agents-usage" role="tabpanel" aria-label="Usage" className="h-full">
+              <VStack id="agents-usage" data-tab-panel role="region" aria-label="Usage" className="h-full">
                 <AgentUsageView />
               </VStack>
             )}

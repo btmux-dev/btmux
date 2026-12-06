@@ -188,7 +188,7 @@ export function TasksView({ request, onGoToPane, keys, selectedId, onSelect: set
         return true;
       },
     }),
-    [ordered, selected],
+    [ordered, selected, setSelectedId],
   );
 
   const paneExists = (paneId: string | null) =>

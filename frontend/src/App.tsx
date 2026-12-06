@@ -266,6 +266,8 @@ function AppInner({
               <Route path="/" element={null} />
               <Route path="/s/:sessionName" element={<SessionView send={send} />} />
               <Route path="/s/:sessionName/w/:windowName" element={<SessionView send={send} />} />
+              {/* The Agents view renders above, outside the routes, so it stays mounted. */}
+              <Route path="/agents/*" element={null} />
             </Routes>
             {(nvimOpen || nvimMounted) && (
               <NvimSurface
@@ -314,13 +316,7 @@ function AppInner({
             {settingsOpen && config && <ConfigPage config={config} send={send} request={request} />}
             {/* Single Overlay. While / redirects, activeSessionId is null, so
             anchor to the last-visited session. */}
-            {!settingsOpen && (
-              <Overlay
-                sessionId={activeSessionId ?? currentSessionId ?? allSessions[0]?.id ?? ''}
-                send={send}
-                config={config}
-              />
-            )}
+            {!settingsOpen && <Overlay sessionId={activeSessionId ?? keySessionId} send={send} config={config} />}
             {/* Live window-grid thumbnails (prefix + w). Sits above the pane region
             like the Overlay; mounts lazily on first open and stays warm. */}
             {!settingsOpen && <WindowGrid send={send} />}

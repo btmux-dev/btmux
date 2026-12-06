@@ -462,6 +462,16 @@ try {
   assert.match(new URL(page.url()).pathname, /^\/agents\//);
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  // Closing a modal over the view gives it the keys back.
+  await page.waitForFunction(() => document.activeElement?.closest('[data-agents-view]'));
+  for (const key of ['s', 'w']) {
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press(key);
+    await page.waitForFunction(() => document.activeElement?.closest('dialog[open]'));
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+    await page.waitForFunction(() => document.activeElement?.closest('[data-agents-view]'));
+  }
   console.log('PASS prefix + a toggles the Agents view, and pane actions return to the panes');
 } finally {
   await browser.close();

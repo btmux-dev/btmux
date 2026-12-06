@@ -235,7 +235,8 @@ export function useKeybindings(
           settingsOpenRef.current ||
           searchOpenRef.current ||
           windowGridOpenRef.current ||
-          switcherOpenRef.current;
+          switcherOpenRef.current ||
+          inAgentsDialog(e);
         if (!modal) {
           hidePaneNumbers();
           if (chord.action === OPEN_SETTINGS) {
@@ -263,9 +264,7 @@ export function useKeybindings(
 
       if (overlayRef.current) return;
       if (settingsOpenRef.current) return;
-      // Dialogs over the Agents view, such as the new task form, keep their keys.
-      if (isAgentsPath(window.location.pathname) && e.target instanceof Element && e.target.closest('dialog[open]'))
-        return;
+      if (inAgentsDialog(e)) return;
       // The search bar owns the keyboard while open.
       if (searchOpenRef.current) return;
       // While the window grid or the session switcher is open it owns the keyboard
@@ -421,6 +420,11 @@ const EITHER_VIEW = new Set([
   'shut-down-neovim',
   'shut-down-vscode',
 ]);
+
+/** Dialogs over the Agents view, such as the new task form, keep their keys. */
+function inAgentsDialog(e: KeyboardEvent): boolean {
+  return isAgentsPath(window.location.pathname) && e.target instanceof Element && !!e.target.closest('dialog[open]');
+}
 
 /** Shows the Panes view if Agents is shown. */
 function leaveAgents() {

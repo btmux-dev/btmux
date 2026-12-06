@@ -307,7 +307,18 @@ try {
     () => ((window as any).__sockets as WebSocket[]).filter((socket) => socket.url.includes('mirror=1')).length,
   );
   // Tabs are routes: back returns to the last, and /agents opens the tab shown last.
-  await page.getByRole('tab', { name: 'Usage', exact: true }).click();
+  const usageTab = page.locator('[data-tab-strip]').getByRole('link', { name: 'Usage', exact: true });
+  assert.equal(await usageTab.getAttribute('href'), '/agents/usage');
+  // A modified click is the browser's (a new tab), and leaves this one where it is.
+  await page.evaluate(() => {
+    const link = document.querySelector<HTMLElement>('[data-tab-strip] a[href="/agents/usage"]')!;
+    // After React's handlers: keeps the browser from opening the new tab.
+    window.addEventListener('click', (e) => e.preventDefault(), { once: true });
+    link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true, ctrlKey: true }));
+  });
+  await page.waitForTimeout(100);
+  assert.match(page.url(), /\/agents\/live$/, 'a modified click on a tab must not navigate this tab');
+  await usageTab.click();
   await page.getByRole('heading', { name: 'No usage received yet' }).waitFor();
   await page.waitForURL(/\/agents\/usage$/);
   await page.goBack();
@@ -320,7 +331,7 @@ try {
   });
   await page.waitForURL(/\/agents\/usage$/);
   await page.getByRole('heading', { name: 'No usage received yet' }).waitFor();
-  await page.getByRole('tab', { name: 'Live panes', exact: true }).click();
+  await page.locator('[data-tab-strip]').getByRole('link', { name: 'Live panes', exact: true }).click();
   await page.waitForURL(/\/agents\/live$/);
   await replaysShown(page, 4);
   assert.equal(
@@ -360,7 +371,7 @@ try {
   await pressAndExpect('l', tileIds[1]);
   await pressAndExpect('l', tileIds[2]);
   await pressAndExpect('h', tileIds[1]);
-  await page.getByRole('tab', { name: 'Live panes', exact: true }).focus();
+  await page.locator('[data-tab-strip]').getByRole('link', { name: 'Live panes', exact: true }).focus();
   await pressAndExpect('1', rowIds[0]);
   await page.keyboard.press('ArrowLeft');
   assert.equal(await selectedTile(), rowIds[0], 'arrow keys on a focused tab belong to the tabs');
@@ -369,14 +380,14 @@ try {
   await page.waitForURL(/\/agents\/tasks$/);
   await page.keyboard.press('2');
   assert.equal(await selectedTile(), rowIds[0], 'grid keys must not move the hidden selection');
-  await page.getByRole('tab', { name: 'Live panes', exact: true }).focus();
+  await page.locator('[data-tab-strip]').getByRole('link', { name: 'Live panes', exact: true }).focus();
   await page.keyboard.press('Enter');
   await replaysShown(page, 4);
   await pressAndExpect('2', rowIds[1]);
   await pressAndExpect('1', rowIds[0]);
 
   // Tab cycles the views and leaves the grid its keys.
-  const selectedView = () => page.locator('[data-agents-view] [role="tab"][aria-selected="true"]').innerText();
+  const selectedView = () => page.locator('[data-agents-view] [data-tab-strip] [aria-current="true"]').innerText();
   await page.keyboard.press('Tab');
   await page.getByRole('heading', { name: 'No usage received yet' }).waitFor();
   assert.equal(await selectedView(), 'Usage');
