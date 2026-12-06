@@ -26,7 +26,7 @@ import { editorConnection } from '../lib/nativeEditor/connection';
 import type { BufferSummary, LspServerStatus } from '../generated/protocol';
 import { ClientConfig, LayoutRect } from '../state/types';
 import { ClientMessage } from '../protocol/messages';
-import { useStore } from '../state/store';
+import { overviewCovers, useStore } from '../state/store';
 import { runAction } from '../hooks/useKeybindings';
 import { WhichKey } from './WhichKey';
 import { STARTUP_THEME } from '../state/startupTheme';
@@ -144,6 +144,7 @@ export function NativeEditor({
   const [editor, setEditor] = useState<PaneEditor | null>(null);
   const [, changed] = useReducer((n: number) => n + 1, 0);
   const [closing, setClosing] = useState<string | null>(null);
+  const overviewCovered = useStore(overviewCovers);
   const [search, setSearch] = useState<SearchPanelHandle | null>(null);
   const [buffers, setBuffers] = useState<BufferSummary[]>([]);
   useEffect(() => editorConnection.subscribeBuffers(setBuffers), []);
@@ -170,7 +171,7 @@ export function NativeEditor({
   // Unsaved files this pane doesn't show, as when their pane closed.
   const unsaved = buffers.filter((b) => b.dirty && !state.files.includes(b.path));
   const modalOpen = useStore(
-    (s) => !!s.overlay || s.settingsOpen || s.fileBrowserOpen || s.switcherOpen || s.windowGridOpen,
+    (s) => !!s.overlay || s.settingsOpen || s.fileBrowserOpen || s.switcherOpen || overviewCovers(s),
   );
   const theme = config?.theme ?? STARTUP_THEME;
   const appearance: EditorAppearance = useMemo(
@@ -609,7 +610,8 @@ export function NativeEditor({
       )}
       {search && createPortal(<EditorSearch handle={search} />, search.dom)}
       <Dialog
-        isOpen={closing !== null}
+        // Modal, it would make the overview inert.
+        isOpen={closing !== null && !overviewCovered}
         onOpenChange={(open) => !open && setClosing(null)}
         {...dialogSize('S')}
         padding={4}

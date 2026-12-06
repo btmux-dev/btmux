@@ -7,7 +7,8 @@ import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Spinner } from './Spinner';
 import { KeyCap } from './KeyHint';
 import { HStack } from '@astryxdesign/core/Layout';
-import { Activity, Box, Cast, Ellipsis, FolderOpen, GitBranch, Globe, Menu } from 'lucide-react';
+import { Activity, Box, Cast, Ellipsis, FolderOpen, GitBranch, Globe, Grid2X2, Menu } from 'lucide-react';
+import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
 import { NARROW_QUERY } from '../lib/touch';
@@ -41,6 +42,7 @@ export function StatusBar({ sessionId, send }: { sessionId: string; send: (messa
   const config = useStore((state) => state.config);
   const prefixActive = useStore((state) => state.prefixActive);
   const keyOverlay = useStore((state) => state.keyOverlay);
+  const overviewOpen = useStore((state) => state.overviewOpen);
   const navigate = useNavigate();
   // In the Agents view no window is shown; a window's tab goes back to the panes.
   const agentsShown = isAgentsPath(useLocation().pathname);
@@ -62,7 +64,7 @@ export function StatusBar({ sessionId, send }: { sessionId: string; send: (messa
     state().setOverlay(null);
     state().setSettingsOpen(false);
     state().setSwitcherOpen(false);
-    state().setWindowGridOpen(false);
+    state().setOverviewOpen(false);
   };
   const openFiles = (mode: FileBrowserMode) => {
     if (!pane) return;
@@ -122,12 +124,27 @@ export function StatusBar({ sessionId, send }: { sessionId: string; send: (messa
           else state().setSwitcherOpen(true);
         }}
       />
+      <ToggleButton
+        label="Overview"
+        isIconOnly
+        icon={<Grid2X2 />}
+        size="sm"
+        isPressed={overviewOpen}
+        onPressedChange={(on) => {
+          if (on) {
+            closeModals();
+            state().setFileBrowserOpen(false);
+          }
+          runAction('overview', session.id, send, (name) => navigate(`/s/${encodeURIComponent(name)}`));
+        }}
+      />
       <TabList
         value={agentsShown ? '' : (activeWindow?.id ?? '')}
         onChange={(id) => {
           const index = session.windows.findIndex((item) => item.id === id);
           if (index < 0) return;
           state().setSettingsOpen(false);
+          state().setOverviewOpen(false, id);
           send({ type: 'switch_window', session_id: session.id, index });
           navigate(`/s/${encodeURIComponent(session.name)}/w/${encodeURIComponent(session.windows[index].name)}`);
         }}

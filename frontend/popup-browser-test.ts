@@ -110,6 +110,69 @@ try {
   await popupShows('waiting');
   await page.reload();
   await popupShows('waiting');
+  // The overview closes its modal, which would make the overview inert, and
+  // keeps its terminal, showing it again once closed.
+  await page.waitForFunction(() => document.activeElement?.closest('[data-popup] [data-pane-terminal]') != null);
+  const popupTerminal = await page.evaluate(async (id) => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    return ((window as any).__popupTerm = useStore.getState().terminals.get(id)) !== undefined;
+  }, (await popup.getAttribute('data-popup'))!);
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('w');
+  await page.waitForFunction(() => document.activeElement?.closest('[data-overview]'));
+  await page.waitForSelector('dialog[open]', { state: 'detached' });
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('[data-overview]', { state: 'detached' });
+  await page.waitForSelector('dialog[open] [data-popup]');
+  await popupShows('waiting');
+  assert(popupTerminal);
+  assert(
+    await page.evaluate(async () => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      return [...useStore.getState().terminals.values()].includes((window as any).__popupTerm);
+    }),
+    'the popup keeps its terminal',
+  );
+  // Picking another window keeps it closed until that window shows.
+  const sessionId = await page.evaluate(async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    return useStore.getState().allSessions[0].id as string;
+  });
+  assert((await page.request.post(api(`/sessions/${sessionId}/windows`), { data: {} })).ok());
+  await page.waitForSelector('dialog[open] [data-popup]', { state: 'detached' });
+  assert((await page.request.post(api(`/sessions/${sessionId}/windows/switch`), { data: { index: 0 } })).ok());
+  await page.waitForSelector('dialog[open] [data-popup]');
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('w');
+  await page.waitForFunction(() => document.activeElement?.closest('[data-overview]'));
+  await page.waitForSelector('dialog[open]', { state: 'detached' });
+  await page.evaluate(() => {
+    (window as any).__popupOpened = false;
+    const observer = new MutationObserver(() => {
+      if (document.querySelector('dialog[open] [data-popup]')) (window as any).__popupOpened = true;
+    });
+    observer.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['open'], childList: true });
+    (window as any).__popupObserver = observer;
+  });
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('[data-overview]', { state: 'detached' });
+  await waitForAsync(page, async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    const session = useStore.getState().allSessions[0];
+    return session.active_window === 1 && !useStore.getState().panesHidden;
+  });
+  await page.waitForTimeout(300);
+  assert.equal(
+    await page.evaluate(() => {
+      (window as any).__popupObserver.disconnect();
+      return (window as any).__popupOpened;
+    }),
+    false,
+    "the old window's popup stays closed",
+  );
+  assert((await page.request.post(api(`/sessions/${sessionId}/windows/switch`), { data: { index: 0 } })).ok());
+  await page.waitForSelector('dialog[open] [data-popup]');
   await popup.getByRole('button', { name: 'Close popup' }).click();
   await closed();
   await waitForOutput('rc=129');

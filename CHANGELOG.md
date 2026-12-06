@@ -49,6 +49,12 @@ actions, saved state, and API types can change in any release.
   dialogs keep their height when you switch tabs. The file browser's `m`
   fills the dialog with the preview rather than the screen, and Settings
   shows config.toml in a **Config file** tab instead of widening.
+- The window grid is now the overview, a zoomed-out mode of the Panes view
+  rather than a fullscreen dialog: `<prefix> + w`, the status bar's
+  **Overview** button, or the side nav's **Overview** shrinks the shown window
+  into its tile among recent windows, and picking one grows it back into the
+  panes, keeping its terminals running. The `window-grid` action is now
+  `overview`.
 
 ## [0.0.238] - 2026-12-05
 

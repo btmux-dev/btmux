@@ -14,7 +14,7 @@ import { BrowserSurface } from './components/BrowserSurface';
 import { StatusBar } from './components/StatusBar';
 import { ConfigErrorBanner } from './components/ConfigErrorBanner';
 import { Overlay } from './components/Overlay';
-import { WindowGrid } from './components/WindowGrid';
+import { PanesView } from './components/PanesView';
 import { AgentsView } from './components/AgentsView';
 import { useKeybindings } from './hooks/useKeybindings';
 import {
@@ -140,6 +140,12 @@ function AppInner({
   // Mounted on first show and kept, hidden, like the session pool.
   const [agentsMounted, setAgentsMounted] = useState(agentsRoute !== null);
   if (agentsRoute && !agentsMounted) setAgentsMounted(true);
+  // The overview is a mode of the panes view.
+  const agentsShown = agentsRoute !== null;
+  const overviewOpen = useStore((s) => s.overviewOpen);
+  useEffect(() => {
+    if (agentsShown && overviewOpen) useStore.getState().setOverviewOpen(false);
+  }, [agentsShown, overviewOpen]);
 
   const currentSessionNameMatch = location.pathname.match(/^\/s\/([^/]+)/);
   const currentSessionName = currentSessionNameMatch ? decodeURIComponent(currentSessionNameMatch[1]) : null;
@@ -258,7 +264,54 @@ function AppInner({
         header={config?.config_error ? <ConfigErrorBanner /> : undefined}
         content={
           <LayoutContent isScrollable={false} padding={0} className="relative min-h-0 overflow-hidden">
-            <SessionPool send={send} request={request} />
+            {/* The panes view, with its overview (prefix + w). */}
+            <PanesView shown={!agentsRoute} shownWindowId={activeWindow?.id ?? null} send={send}>
+              <SessionPool send={send} request={request} />
+              {(nvimOpen || nvimMounted) && (
+                <NvimSurface
+                  config={effectiveConfig}
+                  open={nvimOpen}
+                  paneId={nvimPaneId}
+                  rect={nvimOpen ? nvimShownRect : null}
+                  focused={nvimOpen && nvimShownRect !== null && focusPaneId === nvimPaneId}
+                  zoomed={activeWindow?.zoomed_pane === nvimPaneId}
+                  onActivate={() => {
+                    if (activeSessionId && nvimPaneId)
+                      send({ type: 'select_pane', session_id: activeSessionId, pane_id: nvimPaneId });
+                  }}
+                  activeSessionId={activeSessionId}
+                  cwd={nvimPane?.cwd ?? null}
+                />
+              )}
+              {(vscodeOpen || vscodeMounted) && (
+                <VscodeSurface
+                  key={vscodeEpoch}
+                  config={effectiveConfig}
+                  open={vscodeOpen}
+                  paneId={vscodePaneId}
+                  rect={vscodeOpen ? vscodeShownRect : null}
+                  focused={vscodeOpen && vscodeShownRect !== null && focusPaneId === vscodePaneId}
+                  zoomed={activeWindow?.zoomed_pane === vscodePaneId}
+                  onActivate={() => {
+                    if (activeSessionId && vscodePaneId)
+                      send({ type: 'select_pane', session_id: activeSessionId, pane_id: vscodePaneId });
+                  }}
+                />
+              )}
+              {(browserOpen || browserMounted) && (
+                <BrowserSurface
+                  config={effectiveConfig}
+                  open={browserOpen}
+                  rect={browserOpen ? browserShownRect : null}
+                  focused={browserOpen && browserShownRect !== null && focusPaneId === browserPaneId}
+                  zoomed={activeWindow?.zoomed_pane === browserPaneId}
+                  onActivate={() => {
+                    if (activeSessionId && browserPaneId)
+                      send({ type: 'select_pane', session_id: activeSessionId, pane_id: browserPaneId });
+                  }}
+                />
+              )}
+            </PanesView>
             {agentsMounted && <AgentsView route={agentsRoute} send={send} request={request} />}
             <Routes>
               <Route path="/" element={null} />
@@ -267,59 +320,12 @@ function AppInner({
               {/* The Agents view renders above, outside the routes, so it stays mounted. */}
               <Route path="/agents/*" element={null} />
             </Routes>
-            {(nvimOpen || nvimMounted) && (
-              <NvimSurface
-                config={effectiveConfig}
-                open={nvimOpen}
-                paneId={nvimPaneId}
-                rect={nvimOpen ? nvimShownRect : null}
-                focused={nvimOpen && nvimShownRect !== null && focusPaneId === nvimPaneId}
-                zoomed={activeWindow?.zoomed_pane === nvimPaneId}
-                onActivate={() => {
-                  if (activeSessionId && nvimPaneId)
-                    send({ type: 'select_pane', session_id: activeSessionId, pane_id: nvimPaneId });
-                }}
-                activeSessionId={activeSessionId}
-                cwd={nvimPane?.cwd ?? null}
-              />
-            )}
-            {(vscodeOpen || vscodeMounted) && (
-              <VscodeSurface
-                key={vscodeEpoch}
-                config={effectiveConfig}
-                open={vscodeOpen}
-                paneId={vscodePaneId}
-                rect={vscodeOpen ? vscodeShownRect : null}
-                focused={vscodeOpen && vscodeShownRect !== null && focusPaneId === vscodePaneId}
-                zoomed={activeWindow?.zoomed_pane === vscodePaneId}
-                onActivate={() => {
-                  if (activeSessionId && vscodePaneId)
-                    send({ type: 'select_pane', session_id: activeSessionId, pane_id: vscodePaneId });
-                }}
-              />
-            )}
-            {(browserOpen || browserMounted) && (
-              <BrowserSurface
-                config={effectiveConfig}
-                open={browserOpen}
-                rect={browserOpen ? browserShownRect : null}
-                focused={browserOpen && browserShownRect !== null && focusPaneId === browserPaneId}
-                zoomed={activeWindow?.zoomed_pane === browserPaneId}
-                onActivate={() => {
-                  if (activeSessionId && browserPaneId)
-                    send({ type: 'select_pane', session_id: activeSessionId, pane_id: browserPaneId });
-                }}
-              />
-            )}
             {settingsOpen && config && <ConfigPage config={config} send={send} request={request} />}
             {/* Single Overlay. While / redirects, activeSessionId is null, so
             anchor to the last-visited session. */}
             {!settingsOpen && <Overlay sessionId={activeSessionId ?? keySessionId} send={send} config={config} />}
-            {/* Live window-grid thumbnails (prefix + w). Sits above the pane region
-            like the Overlay; mounts lazily on first open and stays warm. */}
-            {!settingsOpen && <WindowGrid send={send} />}
             {/* Session/window switcher modal (prefix + s). Also above the pane region;
-            lazily mounted on first open and kept warm like the grid. */}
+            lazily mounted on first open and kept warm. */}
             {!settingsOpen && <SessionSwitcher send={send} />}
           </LayoutContent>
         }

@@ -77,7 +77,7 @@ export const KEY_SECTIONS: { title: string; actions: string[] }[] = [
       'prev-window',
       'last-window',
       'rename-window',
-      'window-grid',
+      'overview',
       'kill-window',
       'new-worktree',
       'remove-worktree',

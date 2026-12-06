@@ -21,7 +21,7 @@ import {
 } from '../state/layout';
 import { animateGhost } from '../lib/paneMotion';
 import { ClientMessage } from '../protocol/messages';
-import { forgeKey, useStore } from '../state/store';
+import { forgeKey, overviewCovers, useStore } from '../state/store';
 import { STARTUP_THEME } from '../state/startupTheme';
 import { recordWindowMruVisit } from '../state/windowMru';
 import { useWindowAttended } from '../lib/windowAttention';
@@ -56,7 +56,8 @@ interface Props {
 export function SessionPane({ sessionId, isActiveSession, previewConfig, send, request }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const overlay = useStore((s) => s.overlay);
-  const windowGridOpen = useStore((s) => s.windowGridOpen);
+  // The overview owns the keyboard from opening until the panes show again.
+  const overviewCovered = useStore(overviewCovers);
   const switcherOpen = useStore((s) => s.switcherOpen);
   const settingsOpen = useStore((s) => s.settingsOpen);
   const paneNumbersVisible = useStore((s) => s.paneNumbersVisible);
@@ -137,11 +138,12 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
   // so the newly-shown session re-asserts focus.
   // A config update also rebuilds every Terminal (see TerminalPane's termOptions
   // effect), so re-run for it even when activePaneId is unchanged.
-  // While a modal is open it owns the keyboard, so don't focus a pane. The
-  // window grid and switcher dialogs stay mounted and close in
-  // their own effect, which keeps the pane inert here and then restores focus
-  // to <body> (TerminalPane blurred before they opened), so focus after it.
-  const dialogOpen = windowGridOpen || switcherOpen;
+  // While a modal or the overview is open it owns the keyboard, so don't focus
+  // a pane or mark it seen; the overview hides the panes until the picked
+  // window shows. The switcher dialog stays mounted and closes in its own
+  // effect, which restores focus to <body> (TerminalPane blurred before it
+  // opened), so focus after it.
+  const dialogOpen = overviewCovered || switcherOpen;
   const prevDialogOpen = useRef(dialogOpen);
   useEffect(() => {
     const dialogClosed = prevDialogOpen.current && !dialogOpen;
@@ -158,7 +160,7 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
     if (
       settingsOpen ||
       overlay ||
-      windowGridOpen ||
+      overviewCovered ||
       switcherOpen ||
       browserOwnsActivePane ||
       nvimOwnsActivePane ||
@@ -181,7 +183,7 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
     activePaneId,
     zoomedPaneId,
     overlay,
-    windowGridOpen,
+    overviewCovered,
     switcherOpen,
     fileBrowserOpen,
     fileBrowserPaneId,

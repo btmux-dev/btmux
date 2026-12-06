@@ -9,6 +9,7 @@ import {
   useStore,
 } from '../state/store';
 import { dispatchKey } from '../lib/paneTerminal';
+import { layerTakesEscape } from '../lib/layerEscape';
 import {
   EDITOR_COMMANDS,
   LSP_COMMANDS,
@@ -145,7 +146,7 @@ export function useKeybindings(
   const prefixActive = useStore((s) => s.prefixActive);
   const setPrefixActive = useStore((s) => s.setPrefixActive);
   const overlay = useStore((s) => s.overlay);
-  const windowGridOpen = useStore((s) => s.windowGridOpen);
+  const overviewOpen = useStore((s) => s.overviewOpen);
   const switcherOpen = useStore((s) => s.switcherOpen);
   const settingsOpen = useStore((s) => s.settingsOpen);
   const searchOpen = useStore((s) => s.searchPaneId !== null);
@@ -168,7 +169,7 @@ export function useKeybindings(
   // without needing to re-register on every state change.
   const prefixActiveRef = useRef(prefixActive);
   const overlayRef = useRef(overlay);
-  const windowGridOpenRef = useRef(windowGridOpen);
+  const overviewOpenRef = useRef(overviewOpen);
   const switcherOpenRef = useRef(switcherOpen);
   const settingsOpenRef = useRef(settingsOpen);
   const searchOpenRef = useRef(searchOpen);
@@ -183,7 +184,7 @@ export function useKeybindings(
 
   prefixActiveRef.current = prefixActive;
   overlayRef.current = overlay;
-  windowGridOpenRef.current = windowGridOpen;
+  overviewOpenRef.current = overviewOpen;
   switcherOpenRef.current = switcherOpen;
   settingsOpenRef.current = settingsOpen;
   searchOpenRef.current = searchOpen;
@@ -234,7 +235,7 @@ export function useKeybindings(
           overlayRef.current ||
           settingsOpenRef.current ||
           searchOpenRef.current ||
-          windowGridOpenRef.current ||
+          overviewOpenRef.current ||
           switcherOpenRef.current ||
           inAgentsDialog(e);
         if (!modal) {
@@ -267,9 +268,31 @@ export function useKeybindings(
       if (inAgentsDialog(e)) return;
       // The search bar owns the keyboard while open.
       if (searchOpenRef.current) return;
-      // While the window grid or the session switcher is open it owns the keyboard
-      // (arrows/enter/esc/digits navigate it); don't let pane binds fire.
-      if (windowGridOpenRef.current || switcherOpenRef.current) return;
+      // While the session switcher is open it owns the keyboard (arrows/enter/
+      // esc/digits navigate it); don't let pane binds fire.
+      if (switcherOpenRef.current) return;
+      // So does the overview, but the side nav and status bar stay usable: from
+      // them, Esc closes it, and the prefix runs only its binding, as from it.
+      if (overviewOpenRef.current) {
+        const target = e.target instanceof Element ? e.target : null;
+        if (target?.closest('dialog[open]')) return;
+        if (!prefixActiveRef.current) {
+          if (e.key === 'Escape' && !target?.closest('[data-overview]') && !layerTakesEscape(e)) {
+            e.preventDefault();
+            e.stopPropagation();
+            useStore.getState().setOverviewOpen(false);
+            return;
+          }
+          if (!matchesPrefix(e, prefixRef.current)) return;
+        } else if (!MODIFIER_KEYS.has(e.key) && bindFor(e, bindsRef.current) !== 'overview') {
+          e.preventDefault();
+          e.stopPropagation();
+          clearTimeout(timeoutRef.current);
+          setPrefixActive(false);
+          prefixActiveRef.current = false;
+          return;
+        }
+      }
 
       // While display-panes (prefix + q) numbers are showing, the keyboard is
       // captured: a digit selects the pane with that index, any other key just
@@ -399,6 +422,8 @@ function dispatch(
   return action;
 }
 
+const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta']);
+
 /** Actions that run in either view; the rest act on panes, so they show the Panes view first. */
 const EITHER_VIEW = new Set([
   'agents',
@@ -416,7 +441,6 @@ const EITHER_VIEW = new Set([
   'next-session',
   'prev-session',
   'last-session',
-  'window-grid',
   'shut-down-neovim',
   'shut-down-vscode',
 ]);
@@ -594,11 +618,9 @@ export function runAction(
       // keyboard while open (the hook early-returns on switcherOpen below).
       store.setSwitcherOpen(true);
       break;
-    case 'window-grid':
-      // Mount the grid (sticky) and show it. The WindowGrid component takes over
-      // keyboard handling while open (the hook early-returns below).
-      store.markWindowGridMounted();
-      store.setWindowGridOpen(true);
+    case 'overview':
+      // The overview owns the keyboard while open (the hook early-returns below).
+      store.setOverviewOpen(!store.overviewOpen);
       break;
     case 'agents':
       // Toggles between the Agents view and this tab's last Panes route.

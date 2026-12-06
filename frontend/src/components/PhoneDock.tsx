@@ -147,7 +147,7 @@ export function PhoneDock({ sessionId, send }: { sessionId: string; send: (messa
     state.setOverlay(null);
     state.setSettingsOpen(false);
     state.setSwitcherOpen(false);
-    state.setWindowGridOpen(false);
+    state.setOverviewOpen(false);
     state.setFileBrowserOpen(false);
     surface();
   };
