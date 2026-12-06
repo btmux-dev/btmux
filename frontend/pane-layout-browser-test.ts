@@ -530,6 +530,34 @@ try {
   });
   console.log('PASS animations = false opens and closes the overview at once');
 
+  // On narrow screens its tiles scroll, keeping the selected one in view.
+  const narrowSession = (await shown()).sessionId;
+  for (let i = 0; i < 4; i++)
+    assert((await page.request.post(`${url}/api/sessions/${narrowSession}/windows`, { headers: { Authorization: `Bearer ${token}` }, data: {} })).ok());
+  await page.setViewportSize({ width: 600, height: 380 });
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Terminal');
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('w');
+  await overview.waitFor();
+  await settled();
+  const inView = (index: number) =>
+    page.evaluate((index) => {
+      const tiles = [...document.querySelectorAll('[data-overview] [data-overview-window]')];
+      const tile = tiles[index]!.getBoundingClientRect();
+      const area = tiles[index]!.closest('[data-overview]')!.getBoundingClientRect();
+      return tiles.length > index && tile.top >= area.top && tile.bottom <= area.bottom;
+    }, index);
+  assert(await inView(0));
+  assert.equal(await inView(3), false, 'the tiles overflow');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowRight');
+  assert(await inView(3), 'the selected tile scrolls into view');
+  await page.keyboard.press('Escape');
+  await overview.waitFor({ state: 'detached' });
+  await settled();
+  await page.setViewportSize({ width: 1400, height: 900 });
+  console.log('PASS narrow screens keep the selected tile in view');
+
   // Reduced motion changes the layout at once.
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await split('%');

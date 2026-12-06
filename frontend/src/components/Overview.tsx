@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type Ref } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Layout, LayoutContent, LayoutFooter, HStack, VStack } from '@astryxdesign/core/Layout';
 import { Grid } from '@astryxdesign/core/Grid';
@@ -136,6 +136,17 @@ export function Overview({ ref, shown, shownWindowId, send }: Props) {
   }, [open]);
 
   const clampedIdx = Math.min(selectedIdx, Math.max(0, entries.length - 1));
+  // Narrow screens scroll the tiles: keep the selected one in view, before
+  // PanesView measures it for the zoom out (a parent's layout effect runs after).
+  const selectedWindowId = entries[clampedIdx]?.windowId;
+  useLayoutEffect(() => {
+    if (!open || !selectedWindowId) return;
+    rootRef.current
+      ?.querySelector(`[data-overview-window="${CSS.escape(selectedWindowId)}"]`)
+      ?.scrollIntoView({ block: 'nearest' });
+    // Not on every update of the tiles, which would undo the user's scrolling.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, clampedIdx]);
 
   const select = (entry: Entry | undefined) => {
     if (!entry) return;
