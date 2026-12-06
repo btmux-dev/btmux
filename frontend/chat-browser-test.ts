@@ -154,6 +154,14 @@ try {
   await shows(page, claude, 'You said: keep focus');
   await waitState(page, claude, 'done');
   assert(await composer(page, claude).evaluate((input) => input === document.activeElement), 'the input lost focus');
+  // So does a popup over the chat's pane, once it closes.
+  const popup = await page.request.post(`${url}/api/panes/${claude}/popup`, { data: { command: { shell: 'sleep 1' } } });
+  assert(popup.ok(), await popup.text());
+  await page.waitForSelector('dialog[open] [data-popup]');
+  await page.waitForSelector('dialog[open] [data-popup]', { state: 'detached' });
+  await until('the input focused after the popup', () =>
+    composer(page, claude).evaluate((input) => input === document.activeElement),
+  );
 
   // A permission: the pane shows blocked until it's answered.
   await say(page, claude, 'ask permission');

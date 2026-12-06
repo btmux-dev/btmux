@@ -95,6 +95,7 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
       [...popups].reverse().find((popup) => activeWindow?.panes.some((pane) => pane.id === popup.pane_id)))
     : undefined;
   const popupOpen = shownPopup !== undefined;
+  const chatOverFocused = !!focusedPane?.chat && !chatHidden.has(focusedPane.id);
   const focusedAgentState = focusedPane?.agent_status.state ?? null;
   const focusedUnread = focusedPane?.unread != null;
   const attended = useWindowAttended();
@@ -157,7 +158,7 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
       vscodePaneId === focusId ||
       browserPaneId === focusId ||
       !!focusedPane?.editor.shown ||
-      (!!focusedPane?.chat && !chatHidden.has(focusedPane.id));
+      chatOverFocused;
     if (
       settingsOpen ||
       overlay ||
@@ -192,8 +193,7 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
     vscodePaneId,
     browserPaneId,
     focusedPane?.editor.shown,
-    !!focusedPane?.chat,
-    chatHidden,
+    chatOverFocused,
     isActiveSession,
     settingsOpen,
     previewConfig,
@@ -323,7 +323,8 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
                 root={workspaceFolder(pane)}
                 rect={paneRect}
                 visible={visible && chatShown}
-                focused={isActive}
+                // A popup has the keyboard; its closing refocuses the input.
+                focused={isActive && !popupOpen}
                 zoomed={isZoomed}
                 config={config}
                 send={send}
