@@ -30,6 +30,7 @@ const segments = [
   { name: 'editor', from: 'dark' },
   { name: 'agents', from: 'light' },
   { name: 'latex', from: 'dark' },
+  { name: 'tasks', from: 'light' },
 ];
 for (const { name } of segments)
   for (const scheme of ['dark', 'light'])
@@ -101,14 +102,12 @@ try {
         segment.className = 'segment';
         document.body.append(segment);
         const players = [];
-        let wipeAt = 0;
+        const marks: number[] = [];
         for (const scheme of [from, to]) {
           const events = await load(`${name}-${scheme}.json.gz`);
-          if (scheme === from) {
-            const mark = events.find((e: any) => e.type === 5 && e.data.tag === 'calm');
-            if (!mark) throw new Error(`${name}-${scheme} has no calm mark; run just docs-demos`);
-            wipeAt = mark.timestamp - events[0].timestamp;
-          }
+          const mark = events.find((e: any) => e.type === 5 && e.data.tag === 'calm');
+          if (!mark) throw new Error(`${name}-${scheme} has no calm mark; run just docs-demos`);
+          marks.push(mark.timestamp - events[0].timestamp);
           if (events.some((e: any) => e.type === 3 && e.data.source === 1)) segment.classList.add('mouse');
           const stage = document.createElement('div');
           stage.className = 'stage';
@@ -123,19 +122,25 @@ try {
           });
           replayAnimations(replayer, events);
           replayPopovers(replayer, events);
-          replayer.pause(0);
           players.push({ replayer, stage });
         }
+        // Recordings that wait on agents drift apart, so the second starts
+        // ahead or behind by the difference, meeting the first at the mark.
+        const [wipeAt, lead] = [marks[0], marks[1] - marks[0]];
+        players[0].replayer.pause(0);
+        players[1].replayer.pause(Math.max(0, lead));
+        const [first, second] = players.map((p) => p.replayer.getMetaData().totalTime);
+        const total = Math.max(first, second - lead) / speed;
         players[1].stage.style.clipPath = 'inset(0 100% 0 0)';
         const edge = document.createElement('div');
         edge.className = 'edge';
         segment.append(edge);
-        built.push({ segment, players, edge, wipeAt });
+        built.push({ segment, players, edge, wipeAt, lead, total });
       }
       await Promise.all(built.flatMap((b) => b.players.map((p) => p.replayer.iframe.contentDocument?.fonts.ready)));
       await new Promise((resolve) => setTimeout(resolve, 500));
       (window as any).built = built;
-      return built.map((b) => Math.max(...b.players.map((p) => p.replayer.getMetaData().totalTime)) / speed);
+      return built.map((b) => b.total);
     },
     { segments, origin, speed },
   );
@@ -177,9 +182,10 @@ try {
       const FADE = 600;
       const WIPE = 1200;
       for (let i = 0; i < built.length; i++) {
-        const { segment, players, edge } = built[i];
-        const total = Math.max(...players.map((p: any) => p.replayer.getMetaData().totalTime)) / speed;
-        for (const p of players) p.replayer.play(0);
+        const { segment, players, edge, lead, total } = built[i];
+        players[0].replayer.play(0);
+        if (lead >= 0) players[1].replayer.play(lead);
+        else setTimeout(() => players[1].replayer.play(0), -lead / speed);
         segment.style.zIndex = String(i + 1);
         await animate(i === 0 ? 1 : FADE, (t) => (segment.style.opacity = String(t)));
         // Hide the previous segment once covered.

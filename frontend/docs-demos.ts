@@ -585,7 +585,7 @@ const scripts: Record<Demo, () => Promise<void>> = {
     await pace(2);
     // The implementer asks: the task needs the user, who answers in its pane.
     await waitForTask('waiting for the user', (task) => task.attention?.reason === 'blocked', 60);
-    await pace(3);
+    await calm(3);
     await click(page.getByRole('button', { name: 'Go to pane' }));
     await pace(1.5);
     await line('Cap it at 100');
@@ -619,7 +619,7 @@ const scripts: Record<Demo, () => Promise<void>> = {
     await waitForTask('finished', (task) => task.phase === 'done', 60);
     await pace(0.5);
     await wheel(steps, 900);
-    await calm(4);
+    await pace(4);
   },
 
   // LaTeX in agent output, rendered in the side panel; hovering a formula
