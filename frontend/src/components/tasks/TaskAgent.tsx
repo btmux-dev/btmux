@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Button } from '@astryxdesign/core/Button';
 import { Text } from '@astryxdesign/core/Text';
@@ -52,8 +52,22 @@ export function TaskAgent({ task, paneId, send, onGoToPane }: Props) {
   const { role, agent } = paneRole(task, paneId);
   const background = useStore((s) => s.config?.theme?.background) ?? STARTUP_THEME.background;
   const [claim, setClaim] = useState<{ fit: () => void } | null>(null);
+  // Gone with focus (another step's pane, a finished task), it hands the keys to the view, not <body>.
+  const panelRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    return () => {
+      if (!panel?.contains(document.activeElement)) return;
+      const view = panel.closest<HTMLElement>('[data-agents-view]');
+      // Unless something else took them meanwhile, such as a pane as the view closes.
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body || !document.activeElement) view?.focus();
+      });
+    };
+  }, []);
+
   return (
-    <VStack gap={2} data-task-agent-panel={paneId}>
+    <VStack ref={panelRef} gap={2} data-task-agent-panel={paneId}>
       <HStack gap={2} vAlign="center" wrap="wrap">
         <VStack gap={0.5} className="min-w-0 flex-1">
           <HStack gap={2} vAlign="center" className="min-w-0">
