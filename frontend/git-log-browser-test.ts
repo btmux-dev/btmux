@@ -378,24 +378,21 @@ try {
   await page.keyboard.press('o');
   console.log('PASS large status diffs');
 
-  // The preview takes over the window; moving keeps it, a filter or Esc leaves.
+  // The preview fills the dialog, which keeps its size; moving keeps it, a filter or Esc leaves.
   const list = page.locator('[aria-label="Git commit history"]');
   const dialog = page.getByRole('dialog', { name: 'Git', exact: true });
   await list.waitFor();
   const windowed = (await dialog.boundingBox())!;
-  assert(windowed.height < 900);
+  assert(windowed.height < 900 && windowed.width < 1440);
   await page.keyboard.press('m');
   await list.waitFor({ state: 'hidden' });
-  await waitForAsync(page, () => {
-    const rect = document.querySelector('dialog[open]')!.getBoundingClientRect();
-    return rect.width === innerWidth && rect.height === innerHeight;
-  });
-  assert((await preview.boundingBox())!.width > 1400);
+  assert.deepEqual(await dialog.boundingBox(), windowed, 'the dialog keeps its size');
+  assert((await preview.boundingBox())!.width > windowed.width - 40);
   await page.keyboard.press('j');
   await list.waitFor({ state: 'hidden' });
   await page.keyboard.press('Escape');
   await list.waitFor();
-  await waitForAsync(page, () => document.querySelector('dialog[open]')!.getBoundingClientRect().height < innerHeight);
+  assert.deepEqual(await dialog.boundingBox(), windowed);
   await page.keyboard.press('m');
   await list.waitFor({ state: 'hidden' });
   await page.keyboard.press('/');
@@ -459,14 +456,14 @@ try {
   await page.getByRole('button', { name: 'Close file browser' }).evaluate((button) => {
     (button.closest('[tabindex="-1"]') as HTMLElement).focus();
   });
-  await page.getByRole('button', { name: 'm: fullscreen', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'm: maximize', exact: true }).waitFor();
   await page.keyboard.press('m');
   await fileRow.waitFor({ state: 'hidden' });
   await page.keyboard.press('j');
   await fileRow.waitFor({ state: 'hidden' });
   await page.keyboard.press('Escape');
   await fileRow.waitFor();
-  assert.equal(await page.locator('dialog[open]').count(), 1, 'Esc leaves fullscreen, not the browser');
+  assert.equal(await page.locator('dialog[open]').count(), 1, 'Esc leaves the maximized preview, not the browser');
 
   // As in the log, after clicking an overflowing list.
   const many = path.join(repo, 'many');

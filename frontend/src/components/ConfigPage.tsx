@@ -67,17 +67,10 @@ import { VisuallyHidden } from '@astryxdesign/core/VisuallyHidden';
 import { useClipboard, useMediaQuery } from '@astryxdesign/core/hooks';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
-import {
-  Layout,
-  LayoutContent,
-  LayoutFooter,
-  LayoutHeader,
-  LayoutPanel,
-  HStack,
-  VStack,
-} from '@astryxdesign/core/Layout';
+import { Layout, LayoutContent, LayoutFooter, LayoutHeader, HStack, VStack } from '@astryxdesign/core/Layout';
 import { KeyCap } from './KeyHint';
-import { NARROW_DIALOG, NARROW_QUERY, TOUCH_QUERY, plainTextInput } from '../lib/touch';
+import { dialogSize } from '../lib/dialogSize';
+import { NARROW_QUERY, TOUCH_QUERY, plainTextInput } from '../lib/touch';
 import { actionLabel, popupIndex } from '../lib/actionLabel';
 import { prefixError } from '../lib/prefixKey';
 import { IS_MAC } from '../lib/nvimKeys';
@@ -319,6 +312,10 @@ const TAB_LABELS = {
 };
 type SettingsTab = keyof typeof TAB_LABELS;
 const SETTINGS_TABS = Object.keys(TAB_LABELS) as SettingsTab[];
+/** The settings tabs plus the generated config file, which search skips. */
+type SettingsView = SettingsTab | 'file';
+const VIEWS: SettingsView[] = [...SETTINGS_TABS, 'file'];
+const VIEW_LABELS: Record<SettingsView, string> = { ...TAB_LABELS, file: 'Config file' };
 
 /**
  * One setting: a stable id (its React key, so edits never remount it), the
@@ -530,7 +527,7 @@ function KeyBindField({ label, value, onChange }: { label: string; value: string
 
 export function ConfigPage({ config, send, request }: Props) {
   const isNarrow = useMediaQuery(NARROW_QUERY);
-  const [tab, setTab] = useState<SettingsTab>('general');
+  const [tab, setTab] = useState<SettingsView>('general');
   const connect = useStore((state) => state.connect);
   const setConfigPreview = useStore((state) => state.setConfigPreview);
   const setSettingsOpen = useStore((state) => state.setSettingsOpen);
@@ -542,14 +539,14 @@ export function ConfigPage({ config, send, request }: Props) {
   const wallpaperCheck = useWallpaperCheck(draft.wallpaper);
   const [dirty, setDirty] = useState<Set<DraftKey>>(() => new Set());
   const { copy, isCopied } = useClipboard({ announce: 'Copied' });
-  const [showToml, setShowToml] = useState(false);
   const [query, setQuery] = useState('');
+  const showFile = tab === 'file' && query.trim() === '';
   const searchRef = useRef<HTMLInputElement | null>(null);
   const resultsRef = useRef<HTMLElement>(null);
   const [fileFormat, setFileFormat] = useState<FileFormat>(storedFileFormat);
   const configUpdate = useMemo(() => toConfigUpdate(draft, dirty), [draft, dirty]);
   // What Save would write, so it keeps settings the dialog doesn't show.
-  const configPreview = useConfigPreview(configUpdate, showToml, config);
+  const configPreview = useConfigPreview(configUpdate, showFile, config);
   const configText = configPreview.preview?.[fileFormat] ?? '';
 
   const knownFont = config.fonts.some((font) => font.family === draft.fontFamily);
@@ -675,8 +672,10 @@ export function ConfigPage({ config, send, request }: Props) {
     setSaving(true);
     const error = await request({ type: 'save_config', update: toConfigUpdate(draft, dirty) });
     setSaving(false);
-    if (error) setShowToml(true);
-    else setSettingsOpen(false);
+    if (error) {
+      setQuery('');
+      setTab('file');
+    } else setSettingsOpen(false);
   };
 
   const reset = () => {
@@ -1193,16 +1192,8 @@ export function ConfigPage({ config, send, request }: Props) {
   })).filter(({ found }) => found.length > 0);
   const resultCount = results.reduce((sum, { found }) => sum + found.length, 0);
 
-  const tomlPanel = (
-    <LayoutPanel
-      width={isNarrow ? '100%' : '50%'}
-      padding={0}
-      hasDivider={!isNarrow}
-      isScrollable={false}
-      role="region"
-      label="Generated config"
-      className={isNarrow ? 'h-64 border-t border-border' : 'h-full'}
-    >
+  const filePanel = (
+    <div id="settings-file" role="tabpanel" aria-label={VIEW_LABELS.file} className="h-full min-h-0">
       <Layout
         header={
           <LayoutHeader paddingBlockEnd={0}>
@@ -1250,7 +1241,7 @@ export function ConfigPage({ config, send, request }: Props) {
           </LayoutContent>
         }
       />
-    </LayoutPanel>
+    </div>
   );
 
   return (
@@ -1260,9 +1251,9 @@ export function ConfigPage({ config, send, request }: Props) {
         if (!open) goBack();
       }}
       purpose="form"
-      {...(isNarrow ? NARROW_DIALOG : { width: showToml ? 1200 : 640, maxHeight: '90dvh' })}
+      {...dialogSize('L', { fixed: true, fullscreen: isNarrow })}
       // No blur or dim: the app behind previews the changes.
-      className="h-full btm-clear-backdrop"
+      className="btm-clear-backdrop"
       // Clicking text keeps focus here, so Tab still reaches the handler.
       tabIndex={-1}
       onKeyDown={(e) => {
@@ -1273,7 +1264,7 @@ export function ConfigPage({ config, send, request }: Props) {
           return;
         }
         if (typeToSearch(e, searchRef.current)) return;
-        if (!searching && !cycleTabs(e, SETTINGS_TABS, tab, setTab)) enterTabPanel(e);
+        if (!searching && !cycleTabs(e, VIEWS, tab, setTab)) enterTabPanel(e);
       }}
     >
       <Layout
@@ -1286,8 +1277,6 @@ export function ConfigPage({ config, send, request }: Props) {
             }}
           />
         }
-        end={showToml && !isNarrow ? tomlPanel : undefined}
-        footer={showToml && isNarrow ? tomlPanel : undefined}
         content={
           <Layout
             header={
@@ -1316,13 +1305,13 @@ export function ConfigPage({ config, send, request }: Props) {
                   {!searching && (
                     <TabList
                       value={tab}
-                      onChange={(value) => setTab(value as SettingsTab)}
+                      onChange={(value) => setTab(value as SettingsView)}
                       role="tablist"
                       hasDivider
                       isFullBleed
                     >
-                      {SETTINGS_TABS.map((value) => (
-                        <Tab key={value} value={value} label={TAB_LABELS[value]} panelId={`settings-${value}`} />
+                      {VIEWS.map((value) => (
+                        <Tab key={value} value={value} label={VIEW_LABELS[value]} panelId={`settings-${value}`} />
                       ))}
                     </TabList>
                   )}
@@ -1338,31 +1327,34 @@ export function ConfigPage({ config, send, request }: Props) {
               </LayoutHeader>
             }
             content={
-              <LayoutContent padding={6}>
-                {!searching ? (
-                  <VStack gap={4} id={`settings-${tab}`} role="tabpanel" aria-label={TAB_LABELS[tab]}>
-                    {renderEntries(entries[tab])}
-                  </VStack>
-                ) : results.length ? (
-                  <VStack ref={resultsRef} gap={8} role="region" aria-label="Search results">
-                    {results.map(({ tab: value, found }) => (
-                      <VStack key={value} gap={4} role="group" aria-label={TAB_LABELS[value]}>
-                        <Heading level={4}>{TAB_LABELS[value]}</Heading>
-                        {renderEntries(found)}
-                      </VStack>
-                    ))}
-                  </VStack>
-                ) : (
-                  <Text color="secondary">No settings match “{query.trim()}”.</Text>
-                )}
-              </LayoutContent>
+              showFile ? (
+                filePanel
+              ) : (
+                <LayoutContent padding={6}>
+                  {!searching && tab !== 'file' ? (
+                    <VStack gap={4} id={`settings-${tab}`} role="tabpanel" aria-label={TAB_LABELS[tab]}>
+                      {renderEntries(entries[tab])}
+                    </VStack>
+                  ) : results.length ? (
+                    <VStack ref={resultsRef} gap={8} role="region" aria-label="Search results">
+                      {results.map(({ tab: value, found }) => (
+                        <VStack key={value} gap={4} role="group" aria-label={TAB_LABELS[value]}>
+                          <Heading level={4}>{TAB_LABELS[value]}</Heading>
+                          {renderEntries(found)}
+                        </VStack>
+                      ))}
+                    </VStack>
+                  ) : (
+                    <Text color="secondary">No settings match “{query.trim()}”.</Text>
+                  )}
+                </LayoutContent>
+              )
             }
             footer={
               <LayoutFooter hasDivider>
                 <HStack gap={2} wrap="wrap" hAlign="between" vAlign="center">
                   <HStack gap={4} wrap="wrap" vAlign="center">
                     <Button label="Reset" onClick={reset} />
-                    <Switch label="Show TOML" value={showToml} onChange={setShowToml} />
                   </HStack>
                   <HStack gap={2} wrap="wrap" vAlign="center">
                     <Button label="Close" onClick={goBack} />

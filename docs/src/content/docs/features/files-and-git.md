@@ -34,7 +34,7 @@ footer lists the available keys.
 | `r`                         | Rename                                                 |
 | `d` / `D`                   | Move to trash / delete permanently (asks first)        |
 | `Ctrl+D` / `Ctrl+U`         | Scroll the preview                                     |
-| `m`, `w`                    | Preview fullscreen, wrap lines                         |
+| `m`, `w`                    | Preview fills the dialog, wrap lines                   |
 | `q`, `Esc`                  | Close                                                  |
 
 Previews cover code with syntax highlighting, Markdown, JSON, CSV, images,

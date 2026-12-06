@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ServerInfo, UpdateStatus } from '../generated/protocol';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import { dialogSize } from '../lib/dialogSize';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Link } from '@astryxdesign/core/Link';
 import { Text } from '@astryxdesign/core/Text';
@@ -79,10 +80,8 @@ export function InfoDialog({ initialTab = 'about', onClose }: { initialTab?: Inf
     <Dialog
       isOpen
       onOpenChange={changeOpen}
-      maxHeight="85dvh"
-      width={640}
-      // Fill maxHeight so switching tabs doesn't resize the dialog.
-      className="h-full"
+      // A fixed height, so switching tabs doesn't resize the dialog.
+      {...dialogSize('M', { fixed: true })}
       // Clicking text keeps focus here, so Tab still reaches the handler.
       tabIndex={-1}
       onKeyDown={(e) => {

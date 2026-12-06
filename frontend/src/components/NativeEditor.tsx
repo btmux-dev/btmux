@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import { dialogSize } from '../lib/dialogSize';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Tab, TabList } from '@astryxdesign/core/TabList';
@@ -607,7 +608,12 @@ export function NativeEditor({
         </HStack>
       )}
       {search && createPortal(<EditorSearch handle={search} />, search.dom)}
-      <Dialog isOpen={closing !== null} onOpenChange={(open) => !open && setClosing(null)} width={420} padding={4}>
+      <Dialog
+        isOpen={closing !== null}
+        onOpenChange={(open) => !open && setClosing(null)}
+        {...dialogSize('S')}
+        padding={4}
+      >
         <DialogHeader
           title={`Save changes to ${closing ? basename(closing) : ''}?`}
           subtitle="Your changes are lost if you don't save them."

@@ -14,7 +14,7 @@ import { STARTUP_THEME } from '../state/startupTheme';
 import { getAnimations } from '../state/configDefaults';
 import { CONNECTION_STATE_LABEL } from '../lib/connectionState';
 import { NARROW_QUERY, TOUCH_QUERY } from '../lib/touch';
-import { wideDialogProps } from '../lib/wideDialog';
+import { dialogSize } from '../lib/dialogSize';
 import { useTerminalOptions } from './TerminalPane';
 import { MobileKeyBar } from './MobileKeyBar';
 import { PaneSearch } from './PaneSearch';
@@ -106,7 +106,7 @@ function OpenPopupDialog({ popup, sessionId, send }: Props) {
       purpose="required"
       aria-label={popup.title}
       padding={0}
-      {...wideDialogProps(narrow)}
+      {...dialogSize('XL', { fullscreen: narrow })}
     >
       <VStack ref={rootRef} tabIndex={-1} className="h-full min-h-0 overflow-hidden outline-none" data-popup={popup.id}>
         <HStack gap={3} vAlign="center" className="min-w-0 flex-none border-b border-border px-3 py-1.5">

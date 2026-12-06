@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import { dialogSize } from '../lib/dialogSize';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Text } from '@astryxdesign/core/Text';
 import { List, ListItem } from '@astryxdesign/core/List';
@@ -168,10 +169,8 @@ export function KeysDialog({
       ref={dialogRef}
       isOpen
       onOpenChange={changeOpen}
-      width={960}
-      maxHeight="85dvh"
-      // Fill maxHeight so switching tabs doesn't resize the dialog.
-      className="h-full"
+      // A fixed height, so switching tabs doesn't resize the dialog.
+      {...dialogSize('L', { fixed: true })}
       // Clicking text keeps focus here, so Tab still reaches the handler.
       tabIndex={-1}
       onKeyDown={(event) => {

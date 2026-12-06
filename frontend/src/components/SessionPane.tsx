@@ -8,7 +8,7 @@ import { workspaceFolder } from '../lib/vscodeFolder';
 import { FileBrowserOverlay } from './FileBrowserOverlay';
 import { PopupDialog } from './PopupDialog';
 import { PaneMinimap } from './PaneMinimap';
-import { wideDialogProps } from '../lib/wideDialog';
+import { dialogSize } from '../lib/dialogSize';
 import { ProcessOverlay } from './ProcessOverlay';
 import { ClientConfig, LayoutRect } from '../state/types';
 import {
@@ -22,7 +22,6 @@ import {
 import { animateGhost } from '../lib/paneMotion';
 import { ClientMessage } from '../protocol/messages';
 import { forgeKey, useStore } from '../state/store';
-import { useFileStore } from '../state/fileStore';
 import { STARTUP_THEME } from '../state/startupTheme';
 import { recordWindowMruVisit } from '../state/windowMru';
 import { useWindowAttended } from '../lib/windowAttention';
@@ -86,7 +85,6 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
   const phone = useMediaQuery(PHONE_QUERY);
   // Narrow screens and phones show only the active pane, as if zoomed (locally), with a minimap to switch.
   const onePane = narrow || phone;
-  const previewFullscreen = useFileStore((s) => s.previewFullscreen);
   const zoomedPaneId =
     activeWindow?.zoomed_pane ?? (onePane && (activeWindow?.panes.length ?? 0) > 1 ? activePaneId : null);
   const focusedPane = activeWindow?.panes.find((pane) => pane.id === (zoomedPaneId ?? activePaneId));
@@ -420,7 +418,7 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
           }}
           aria-label={fileBrowserMode === 'process' ? 'Processes' : fileBrowserMode === 'git' ? 'Git' : 'Files'}
           padding={0}
-          {...wideDialogProps(narrow || previewFullscreen)}
+          {...dialogSize('XL', { fullscreen: narrow })}
         >
           {fileBrowserMode === 'process' ? (
             <ProcessOverlay

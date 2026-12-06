@@ -75,8 +75,9 @@ export function replayAnimations(replayer: Replayer, events: any[]) {
 }
 
 // The top layer stacks modal dialogs and popovers in the order they opened.
-// Popovers (menus, tooltips, toasts) are recorded as `popover` custom events,
-// since rrweb never opens them, and shown and hidden here as they are cast.
+// Popovers (menus, tooltips, toasts, the key overlay) are recorded as
+// `popover` custom events, since rrweb never opens them, and shown and hidden
+// here as they are cast; the key overlay is shown again over each dialog.
 // rrweb opens dialogs itself, in order while playing, but a seek applies
 // earlier events by diffing the page, which opens a dialog after those inside
 // it: the agent view would cover its New task dialog, and scrolls inside a

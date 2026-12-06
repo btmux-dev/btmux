@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import { dialogSize } from '../lib/dialogSize';
 import { Layout, LayoutContent } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
 import { useStore } from '../state/store';
@@ -36,7 +37,7 @@ export function ConfigErrorDialog({ onClose }: { onClose: () => void }) {
     if (!open) onClose();
   };
   return (
-    <Dialog isOpen onOpenChange={changeOpen} maxHeight="85dvh" width={720}>
+    <Dialog isOpen onOpenChange={changeOpen} {...dialogSize('M')}>
       <Layout
         header={<DialogHeader title="config.toml was rejected" onOpenChange={changeOpen} />}
         content={

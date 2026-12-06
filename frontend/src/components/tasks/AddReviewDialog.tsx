@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import { dialogSize } from '../../lib/dialogSize';
 import { Layout, LayoutContent, LayoutFooter, HStack, VStack } from '@astryxdesign/core/Layout';
 import { Button } from '@astryxdesign/core/Button';
 import { Text } from '@astryxdesign/core/Text';
@@ -61,7 +62,7 @@ export function AddReviewDialog({ task, onClose, add }: Props) {
         if (!value) onClose();
       }}
       purpose="form"
-      width={760}
+      {...dialogSize('S')}
       onKeyDown={(e: React.KeyboardEvent) => {
         if (layerTakesEscape(e)) return;
         // React bubbles portal events to agent view's handler.
