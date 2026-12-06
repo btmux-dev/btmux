@@ -2,7 +2,7 @@
 // with `animate-cancel` when one is interrupted (see frontend/docs-demos.ts).
 // This plays them on the replayed nodes: live as they are cast, and, after
 // every start, seek, or pause, those spanning the replay's time, at their
-// progress then, paused with the replay. Popovers likewise (`replayPopovers`).
+// progress then, paused with the replay. The top layer likewise (`replayTopLayer`).
 // Shared with frontend/readme-video.ts.
 
 interface Span {
@@ -74,30 +74,65 @@ export function replayAnimations(replayer: Replayer, events: any[]) {
   replayer.on("pause", () => sync(false));
 }
 
+// The top layer stacks modal dialogs and popovers in the order they opened.
 // Popovers (menus, tooltips, toasts) are recorded as `popover` custom events,
-// since rrweb never opens them. This shows and hides them on the replayed
-// nodes: live as they are cast, and after every start, seek, or pause, as
-// they were at the replay's time.
-export function replayPopovers(replayer: Replayer, events: any[]) {
+// since rrweb never opens them, and shown and hidden here as they are cast.
+// rrweb opens dialogs itself, in order while playing, but a seek applies
+// earlier events by diffing the page, which opens a dialog after those inside
+// it: the agent view would cover its New task dialog, and scrolls inside a
+// dialog are applied before it is modal, clamped to its smaller box. So after
+// every start, seek, or pause, the popovers and modal dialogs open at the
+// replay's time are shown again in the order they last opened, and scrolls in
+// modal dialogs are applied again.
+export function replayTopLayer(replayer: Replayer, events: any[]) {
   const start = replayer.getMetaData().startTime;
-  const changes = events
-    .filter((event) => event.type === 5 && event.data.tag === "popover")
-    .map((event) => ({ at: event.timestamp - start, ...event.data.payload }));
   interface Change {
     id: number;
     open: boolean;
     /** The invoker, which nests an auto popover in another. */
     source?: number;
   }
-  const set = ({ id, open, source }: Change, raise: boolean) => {
+  interface Toggle {
+    at: number;
+    id: number;
+    /** A popover's change, else a modal dialog's opening. */
+    change?: Change;
+  }
+  const toggles: Toggle[] = [];
+  const scrolls: { at: number; id: number; x: number; y: number }[] = [];
+  const dialogs = (node: any, at: number) => {
+    const { tagName, attributes, id } = node;
+    if (tagName === "dialog" && typeof attributes?.open === "string" && attributes.rr_open_mode === "modal")
+      toggles.push({ at, id });
+    for (const child of node.childNodes ?? []) dialogs(child, at);
+  };
+  for (const event of events) {
+    const at = event.timestamp - start;
+    if (event.type === 2) dialogs(event.data.node, at);
+    else if (event.type === 3 && event.data.source === 3) {
+      const { id, x, y } = event.data;
+      scrolls.push({ at, id, x, y });
+    } else if (event.type === 3 && event.data.source === 0) {
+      for (const { node } of event.data.adds) dialogs(node, at);
+      // rrweb adds rr_open_mode when `open` changes.
+      for (const { id, attributes } of event.data.attributes)
+        if (typeof attributes.open === "string" && attributes.rr_open_mode === "modal")
+          toggles.push({ at, id });
+    } else if (event.type === 5 && event.data.tag === "popover") {
+      const change: Change = event.data.payload;
+      toggles.push({ at, id: change.id, change });
+    }
+  }
+  toggles.sort((a, b) => a.at - b.at);
+  scrolls.sort((a, b) => a.at - b.at);
+  const set = ({ id, open, source }: Change) => {
     const mirror = replayer.getMirror();
     const node = mirror.getNode(id) as HTMLElement | null;
     if (!node?.isConnected || !node.hasAttribute("popover")) return;
     try {
-      const shown = node.matches(":popover-open");
       // Shown again: to the top of the top layer, as in the app.
-      if (shown && (!open || raise)) node.hidePopover();
-      if (open && (!shown || raise)) {
+      if (node.matches(":popover-open")) node.hidePopover();
+      if (open) {
         const invoker = source === undefined ? null : mirror.getNode(source);
         (node.showPopover as (options?: { source?: Node }) => void).call(
           node,
@@ -108,22 +143,45 @@ export function replayPopovers(replayer: Replayer, events: any[]) {
       // Not a popover in this browser, or moved meanwhile.
     }
   };
-  // Seeks cast earlier events before their nodes reach the DOM, so the state
-  // at the replay's time is applied once it has flushed it, in the order
-  // popovers were last toggled.
+  const raiseDialog = (id: number) => {
+    const node = replayer.getMirror().getNode(id) as HTMLDialogElement | null;
+    try {
+      // rrweb may remove `open` without closing, which leaves it `:modal`.
+      if (!node?.isConnected || !node.open || !node.matches(":modal")) return;
+      // Both at once, so nothing restarts its transition.
+      node.close();
+      node.showModal();
+    } catch {
+      // Not a dialog in this browser, or moved meanwhile.
+    }
+  };
+  // Seeks cast earlier events before their nodes reach the DOM, so this runs
+  // once the replay has flushed it.
   const sync = () => {
     const time = replayer.getCurrentTime();
-    const state = new Map<number, Change>();
-    for (const change of changes) {
-      if (change.at > time) break;
-      state.delete(change.id);
-      state.set(change.id, change);
+    const last = new Map<number, Toggle>();
+    for (const toggle of toggles) {
+      if (toggle.at > time) break;
+      last.delete(toggle.id);
+      last.set(toggle.id, toggle);
     }
-    for (const change of state.values()) set(change, false);
+    for (const { id, change } of last.values())
+      if (change) set(change);
+      else raiseDialog(id);
+    const scrolled = new Map<number, { x: number; y: number }>();
+    for (const scroll of scrolls) {
+      if (scroll.at > time) break;
+      scrolled.set(scroll.id, scroll);
+    }
+    for (const [id, { x, y }] of scrolled) {
+      const node = replayer.getMirror().getNode(id) as Element | null;
+      if (node?.closest?.("dialog:modal"))
+        node.scrollTo({ left: x, top: y, behavior: "instant" });
+    }
   };
   replayer.on("custom-event", (event) => {
     const { tag, payload } = event.data;
-    if (tag === "popover") set(payload, true);
+    if (tag === "popover") set(payload);
   });
   replayer.on("start", sync);
   replayer.on("pause", sync);
