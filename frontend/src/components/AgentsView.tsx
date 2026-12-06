@@ -580,8 +580,8 @@ export function AgentsView({ route, send, request }: Props) {
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
     if (layerTakesEscape(e)) return;
-    // Keys from dialogs over the view are theirs.
-    if (!e.currentTarget.contains(e.target as Node)) return;
+    // Keys from dialogs over the view are theirs, as are a task's terminal's and chat's.
+    if (!e.currentTarget.contains(e.target as Node) || (e.target as Element).closest('[data-task-agent]')) return;
     const n = entries.length;
     // The session menu keeps its keys.
     if ((e.target as Element).closest('[role="combobox"], [role="listbox"]')) return;
@@ -1122,6 +1122,7 @@ export function AgentsView({ route, send, request }: Props) {
             {view === 'tasks' && open && (
               <VStack id="agents-tasks" data-tab-panel role="region" aria-label="Tasks" className="h-full">
                 <TasksView
+                  send={send}
                   request={request}
                   onGoToPane={goToPane}
                   keys={tasksKeys}

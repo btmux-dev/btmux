@@ -352,7 +352,8 @@ pane instead of in its terminal interface. The task runs as it would
 otherwise: follow-ups, such as a fix or the implementer's own review, are
 sent to the chat as messages, and a permission request or question in the
 chat makes the task wait for you, as does a turn that fails or an agent that
-ends. Answer in the chat; **Go to pane** shows it.
+ends. Answer in the chat, which the task's details show; **Open in Panes**
+shows it over its pane.
 
 Chat agents take the task's [approval mode](#approval-mode), as chat
 permissions (see [chat permissions](chat.md#permissions)), and `[chat]`'s
@@ -424,15 +425,24 @@ task is paused until you retry. The task needs you in these cases:
 | Pull request closed   | The pull request was closed without merging                       |
 | Error                 | Setup, a push, or the forge's CLI failed; the message says what   |
 
-Beside a task's details is a live preview of the pane it most wants you to
-see: the current step's agent, or the one waiting for you. Click it, or
-choose **Go to pane**, to answer in the agent's pane. The task carries on by
-itself once the agent works again.
+Under a task's actions is the agent it most wants you to see, the current
+step's or the one waiting for you, in a terminal you can use: click it and
+type to answer or steer the agent there. Above it are the agent and its role
+(planner, implementer, reviewer), where it runs (session › window › pane),
+and **Open in Panes**, which shows that pane in its window. The task carries
+on by itself once the agent works again. When the step changes, the terminal
+follows the next step's agent; a finished task shows none.
 
-While shown in the focused client, the preview sizes the pane to its box so
-the agent draws for that shape. When it closes, the previous client takes
-the size back. Another client showing the pane can take the size back with
-**Fit to this screen**, a click, or typing.
+While the terminal has focus, keys and the mouse wheel go to the agent as
+in a pane, so the task list's keys don't apply; before you click in, the
+wheel scrolls the task's details; the prefix still works, and `<prefix> +
+<prefix>` sends it to the agent. A click elsewhere in the view gives the
+keys back.
+
+The terminal is one more client of the pane: it takes the pane's size if
+it's the first, or once you type, paste, or click in it. While another
+client has the size, **Fit to this screen** takes it. A task whose agents
+run as chats shows the chat instead.
 
 Other actions:
 

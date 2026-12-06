@@ -128,82 +128,38 @@ const watchSize = async (pane: string) => {
   };
 };
 
-/** The grid the preview's box should give its pane. */
-const previewGrid = (page: Page, pane: string) =>
-  page.evaluate((pane) => {
-    const preview = document.querySelector<HTMLElement>(`[data-task-preview="${pane}"]`)!;
-    // The mirror fills the gutter's inset area, not the whole box.
-    const box = preview.firstElementChild as HTMLElement;
-    const style = getComputedStyle(box.querySelector('.btm-wterm')!);
-    const width = parseFloat(style.getPropertyValue('--term-cell-width'));
-    const height = parseFloat(style.getPropertyValue('--term-row-height'));
-    const scale = Math.min(1, box.clientWidth / (80 * width), box.clientHeight / (24 * height));
-    const cols = Math.min(500, Math.max(80, Math.floor(box.clientWidth / (width * scale))));
-    const rows = Math.min(200, Math.max(24, Math.floor(box.clientHeight / (height * scale))));
-    return `${cols}x${rows}`;
-  }, pane);
-
-/** The preview's replay is shown, after which it claims the size 300 ms later. */
-const previewShown = (page: Page, pane: string) =>
+/** The grid the task's terminal fits in its box, once it shows. */
+const terminalGrid = (page: Page, pane: string) =>
   waitForAsync(
     page,
-    (pane) => {
-      const term = document.querySelector(`[data-task-preview="${pane}"] .btm-wterm`);
-      return !!term && getComputedStyle(term.parentElement!).visibility === 'visible';
+    async (pane) => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      const box = document.querySelector(`[data-task-terminal="${pane}"]`);
+      if (!box || getComputedStyle(box).visibility !== 'visible') return null;
+      for (const term of useStore.getState().terminals.values()) {
+        if (!box.contains(term.element)) continue;
+        const fit = term.proposeDimensions();
+        return fit ? `${fit.cols}x${fit.rows}` : null;
+      }
+      return null;
     },
     pane,
-  );
+  ) as Promise<string>;
+
+/** The pane's output so far, as the server renders it. */
+const paneOutput = async (pane: string) => {
+  const output = await fetch(`${url}/api/panes/${pane}/output`, { headers: { Authorization: `Bearer ${token}` } });
+  assert(output.ok);
+  return output.text();
+};
 
 const browser = await chromium.launch({ headless: true, channel: process.env.BTMUX_TEST_BROWSER });
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-await context.addInitScript(() => {
-  const previews: { socket: WebSocket; ready: boolean; owner: boolean }[] = [];
-  (window as any).__previews = previews;
-  (window as any).WebSocket = new Proxy(window.WebSocket, {
-    construct(target, args) {
-      const socket: WebSocket = new (target as any)(...args);
-      if (new URL(socket.url).searchParams.get('preview') === '1') {
-        const preview = { socket, ready: false, owner: false };
-        previews.push(preview);
-        socket.addEventListener('message', ({ data }) => {
-          if (typeof data !== 'string') return;
-          const msg = JSON.parse(data);
-          if (msg.type === 'ready') preview.ready = true;
-          if (msg.type === 'owner') preview.owner = msg.owner;
-        });
-      }
-      return socket;
-    },
-  });
-});
 const page = await context.newPage();
 const headers = { Authorization: `Bearer ${token}` };
-/** The page's replayed preview sockets, closing them if asked. */
-const previewSockets = (options: { close?: boolean; owner?: boolean } = {}) =>
-  page.evaluate(({ close, owner }) => {
-    const previews = (window as any).__previews as { socket: WebSocket; ready: boolean; owner: boolean }[];
-    const matches = previews.filter(
-      (p) => p.ready && p.socket.readyState === WebSocket.OPEN && (owner === undefined || p.owner === owner),
-    );
-    if (close) for (const { socket } of matches) socket.close();
-    return matches.length;
-  }, options);
 try {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  const sessions = await (await fetch(`${url}/api/sessions`, { headers })).json();
-  const initial = await (await fetch(`${url}/api/sessions/${sessions[0].id}`, { headers })).json();
-  const firstPane = initial.windows[0].panes[0].id;
-  let firstSize = '';
-  const firstPreview = await connect(firstPane, 'mirror=1&preview=1&cols=120&rows=40', (event) => {
-    if (typeof event.data !== 'string') return;
-    const msg = JSON.parse(event.data);
-    if (msg.type === 'current_size') firstSize = `${msg.cols}x${msg.rows}`;
-  });
-  await until(() => firstSize !== '', 'the preview did not report the initial size');
-  firstPreview.close();
-  assert.equal(firstSize, '80x24', 'an unclaimed preview spawns the pane at its default size');
-
   await page.goto(`${url}/s/0`);
   await page.getByLabel('Access token').fill(token);
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
@@ -295,98 +251,70 @@ try {
   const reviewer = readFileSync(path.join(agents, 'reviewer-pane'), 'utf8').trim();
   const detail = page.locator('[data-task-detail="1"]');
   await detail.getByText('Which greeting?').first().waitFor();
-  // A live preview of the waiting reviewer's pane.
-  const preview = detail.locator(`[data-task-preview="${reviewer}"]`);
-  await preview.getByText('Which greeting?').waitFor();
-  // Beside the details, at half the width.
-  const [detailBox, previewBox] = [(await detail.boundingBox())!, (await preview.boundingBox())!];
-  assert(previewBox.x > detailBox.x + detailBox.width / 3, 'the preview is beside the details');
-  assert(previewBox.width < detailBox.width * 0.6, 'the preview takes about half the width');
-  // The pane takes the grid of the preview's box, whose shape is fixed.
-  assert(Math.abs(previewBox.width / previewBox.height - 1.6) < 0.02, 'the box is 16:10');
+  // The waiting reviewer's terminal, under the actions, at the detail's full width.
+  const panel = detail.locator(`[data-task-agent-panel="${reviewer}"]`);
+  const agentBox = detail.locator(`[data-task-agent="${reviewer}"]`);
+  await agentBox.getByText('Which greeting?').waitFor();
+  const [detailBox, terminalBox] = [(await detail.boundingBox())!, (await agentBox.boundingBox())!];
+  assert(Math.abs(terminalBox.width - detailBox.width) < 1, 'the terminal takes the full width');
+  const factsBox = (await detail.getByText('Repository', { exact: true }).boundingBox())!;
+  assert(terminalBox.y < factsBox.y, 'the terminal is above the facts');
+  // Its header names the agent, its role, and where it runs.
+  assert.equal(await panel.locator('[data-task-agent-role]').innerText(), 'Reviewer');
+  await panel.getByText(/^Codex · fake-gpt-mini/).waitFor();
+  assert.match(await panel.locator('[data-task-agent-place]').innerText(), /^hello-repo › 1-hello › pane \d+$/);
+  assert.equal(await detail.getByRole('button', { name: 'Go to pane' }).count(), 0, 'the header opens the pane');
+  // The first viewer, it sizes the pane to its box.
   const pty = await watchSize(reviewer);
-  await pty.until(await previewGrid(page, reviewer), 'the preview sizes the pane');
-  // Sized to the area inside the gutter, the terminal fills it without clipping, clear of the box's edge.
-  await waitForAsync(
-    page,
-    (pane) => {
-      const box = document.querySelector<HTMLElement>(`[data-task-preview="${pane}"]`)!;
-      const area = (box.firstElementChild as HTMLElement).getBoundingClientRect();
-      const outer = box.getBoundingClientRect();
-      const shown = box.querySelector('.btm-wterm')!.getBoundingClientRect();
-      return (
-        Math.abs(area.left - outer.left - 12) < 0.5 &&
-        Math.abs(area.top - outer.top - 12) < 0.5 &&
-        shown.left === area.left &&
-        shown.top === area.top &&
-        shown.width <= area.width + 1 &&
-        shown.height <= area.height + 1 &&
-        (Math.abs(shown.width - area.width) < 1 || Math.abs(shown.height - area.height) < 1)
-      );
-    },
-    reviewer,
-  );
-  const resized = (await preview.boundingBox())!;
-  assert.deepEqual([resized.width, resized.height], [previewBox.width, previewBox.height]);
-  // A new cell measurement changes the grid even when the box stays put.
-  const originalGrid = await previewGrid(page, reviewer);
-  const terminal = preview.locator('.btm-wterm');
-  const [originalFontSize, originalCellWidth] = await terminal.evaluate((el) => {
-    const style = el.style;
-    const size = style.getPropertyValue('--term-font-size');
-    const cellWidth = parseFloat(getComputedStyle(el).getPropertyValue('--term-cell-width'));
-    style.setProperty('--term-font-size', `${parseFloat(size) * 1.5}px`);
-    return [size, cellWidth] as const;
-  });
-  await waitForAsync(
-    page,
-    ({ pane, cellWidth }) => {
-      const box = document.querySelector<HTMLElement>(`[data-task-preview="${pane}"]`)!;
-      return (
-        parseFloat(getComputedStyle(box.querySelector('.btm-wterm')!).getPropertyValue('--term-cell-width')) > cellWidth
-      );
-    },
-    { pane: reviewer, cellWidth: originalCellWidth },
-  );
-  const newFontGrid = await previewGrid(page, reviewer);
-  assert.notEqual(newFontGrid, originalGrid);
-  await pty.until(newFontGrid, 'the preview follows font measurements');
-  await terminal.evaluate((el, size) => el.style.setProperty('--term-font-size', size), originalFontSize);
-  await pty.until(originalGrid, 'the preview follows font measurements back');
+  const boxGrid = await terminalGrid(page, reviewer);
+  await pty.until(boxGrid, 'the terminal sizes the pane');
+  const fitButton = page.getByRole('button', { name: 'Fit to this screen' });
+  assert.equal(await fitButton.count(), 0, 'nothing to fit');
 
-  // A box resize is followed.
-  const setPreviewMaxHeight = (height: string) =>
-    preview.evaluate((el, height) => (el.style.maxHeight = height), height);
-  await setPreviewMaxHeight('150px');
-  const shortGrid = await previewGrid(page, reviewer);
-  assert.notEqual(shortGrid, originalGrid);
-  await pty.until(shortGrid, 'the preview follows its box');
-  await setPreviewMaxHeight('');
-  await pty.until(originalGrid, 'the preview follows its box back');
-
-  // A preview socket never writes to the PTY, whose terminal would echo it.
-  const replies: string[] = [];
-  const typist = await connect(reviewer, 'mirror=1&preview=1', (event) => {
-    if (typeof event.data !== 'string') return;
-    const msg = JSON.parse(event.data);
-    if (msg.type !== 'owner' || msg.owner) replies.push(msg.type);
+  // The wheel reaches the terminal only once it has focus; until then it scrolls the details.
+  await agentBox.locator('[data-pane-terminal]').evaluate((el) => {
+    (window as any).__terminalWheels = 0;
+    el.addEventListener('wheel', () => (window as any).__terminalWheels++, true);
   });
-  const [cols, rows] = pty.size().split('x').map(Number);
-  typist.send(JSON.stringify({ type: 'resize', cols, rows }));
-  typist.send(JSON.stringify({ type: 'claim' }));
-  await until(() => replies.includes('owner'), 'the input test preview never owned the size');
-  typist.send(JSON.stringify({ type: 'watch_input', on: true }));
-  typist.send(new TextEncoder().encode('typed-in-preview'));
-  typist.send(JSON.stringify({ type: 'ping' }));
-  await until(() => replies.includes('pong'), 'the input test preview did not pong');
-  await page.waitForTimeout(300);
-  const output = await fetch(`${url}/api/panes/${reviewer}/output`, { headers });
-  assert(output.ok);
-  const outputText = await output.text();
-  assert.match(outputText, /Which greeting/);
-  assert.doesNotMatch(outputText, /typed-in-preview/);
-  assert(!replies.includes('input_mode'));
-  typist.close();
+  const terminalWheels = () => page.evaluate(() => (window as any).__terminalWheels as number);
+  await agentBox.hover();
+  await page.mouse.wheel(0, 120);
+  await page.waitForTimeout(100);
+  assert.equal(await terminalWheels(), 0, 'an unfocused terminal took the wheel');
+
+  // Typing goes to the agent's pane, which echoes it, and the view stays.
+  await agentBox.locator('[data-pane-terminal]').click();
+  await waitForAsync(page, (pane) => !!document.activeElement?.closest(`[data-task-agent="${pane}"]`), reviewer);
+  const agentsUrl = page.url();
+  await page.keyboard.type('typed-in-task');
+  await page.mouse.wheel(0, -120);
+  await until(async () => (await terminalWheels()) > 0, 'the focused terminal never took the wheel');
+  await until(async () => (await paneOutput(reviewer)).includes('typed-in-task'), 'typing never reached the pane');
+  // The prefix twice sends it there too, staying in the Agents view.
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('Control+a');
+  await until(async () => (await paneOutput(reviewer)).includes('typed-in-task^A'), 'the prefix never reached the pane');
+  assert.equal(page.url(), agentsUrl);
+  // Ctrl+U clears the line, so the agent never reads it.
+  await page.keyboard.press('Control+u');
+
+  // Another viewer's claim leaves it a follower, which can fit the pane again.
+  const other = await connect(reviewer, 'cols=100&rows=30');
+  other.send(JSON.stringify({ type: 'claim' }));
+  await pty.until('100x30', 'another viewer claims');
+  await panel.getByRole('button', { name: 'Fit to this screen' }).click();
+  await pty.until(boxGrid, 'Fit to this screen claims the size');
+  await fitButton.waitFor({ state: 'detached' });
+  // Focus stays on the terminal.
+  await waitForAsync(page, (pane) => !!document.activeElement?.closest(`[data-task-agent="${pane}"]`), reviewer);
+  // So does a key.
+  other.send(JSON.stringify({ type: 'claim' }));
+  await pty.until('100x30', 'another viewer claims again');
+  await fitButton.waitFor();
+  await page.keyboard.press('Shift');
+  await pty.until(boxGrid, 'a key claims the size');
+  await fitButton.waitFor({ state: 'detached' });
+  other.close();
 
   // The description comes first, under the title.
   const description = (await detail.locator('[data-task-description]').boundingBox())!;
@@ -402,8 +330,8 @@ try {
   await page.locator('[data-task-group="attention"] [data-task-row="1"]').waitFor();
   await page.locator('[data-tab-strip]').getByRole('link', { name: /Tasks/ }).getByText('1').waitFor();
 
-  // A click on the preview, like Go to pane, shows the reviewer in the task's window, in the repo's session.
-  await detail.locator(`[data-task-preview="${reviewer}"]`).click();
+  // Open in Panes shows the reviewer in the task's window, in the repo's session.
+  await panel.getByRole('button', { name: 'Open in Panes' }).click();
   await page.waitForURL((u) => u.pathname.startsWith('/s/hello-repo/w/'));
   const shown = await waitForAsync(
     page,
@@ -420,7 +348,6 @@ try {
   assert.equal(shown, '1-hello', 'the window follows the branch the implementer named');
 
   // Its own terminal sizes the pane again, with nothing left to fit.
-  const fitButton = page.getByRole('button', { name: 'Fit to this screen' });
   const restored = async (what: string) => {
     const grids = await waitForAsync(
       page,
@@ -436,7 +363,7 @@ try {
     await fitButton.waitFor({ state: 'detached' });
     return grids!;
   };
-  const splitGrid = await restored('a click on the preview restores the split');
+  const splitGrid = await restored('Open in Panes restores the split');
 
   // A task's notification shows the task, closing what covers the view.
   await page.evaluate(async () => {
@@ -458,102 +385,19 @@ try {
     }),
     false,
   );
-  await setOpen(page, false);
 
-  // Now with the pane's own terminal mounted, hidden, beside the Agents view.
-  await setOpen(page, true);
-  await previewShown(page, reviewer);
-  const boxGrid = await previewGrid(page, reviewer);
-  assert.notEqual(boxGrid, splitGrid);
-  await pty.until(boxGrid, 'the preview takes the size from the split');
-  await detail.getByRole('button', { name: 'Go to pane' }).click();
+  // With the pane's own terminal mounted, hidden, beside the Agents view, the task's
+  // terminal is a follower until it claims.
+  await terminalGrid(page, reviewer);
+  await panel.getByRole('button', { name: 'Fit to this screen' }).waitFor();
+  await page.waitForTimeout(500);
+  assert.equal(pty.size(), splitGrid, 'showing the terminal leaves the size');
+  await agentBox.locator('[data-pane-terminal]').click();
+  await pty.until(boxGrid, 'a click claims the size');
+  // Each has its own emulator; capture-pane and the key overlay find the pane's again once it goes.
+  await panel.getByRole('button', { name: 'Open in Panes' }).click();
   await detail.waitFor({ state: 'hidden' });
-  assert.equal(await restored('Go to pane restores the split'), splitGrid);
-
-  // A dropped connection that owned the size takes it back; another tab of the Agents view gives it up.
-  await setOpen(page, true);
-  await pty.until(boxGrid, 'the preview takes the size again');
-  const before = pty.history.length;
-  await until(
-    async () => (await previewSockets({ close: true, owner: true })) === 1,
-    'the preview never owned the size',
-  );
-  await until(
-    () => pty.history.slice(before).join() === [splitGrid, boxGrid].join(),
-    () => `after a reconnect the sizes were ${pty.history.slice(before)}`,
-  );
-
-  // A reconnect can finish while the box cannot be measured.
-  await preview.evaluate((el) => (el.style.display = 'none'));
-  await until(
-    async () => (await previewSockets({ close: true, owner: true })) === 1,
-    'the preview never owned the size',
-  );
-  await pty.until(splitGrid, 'the split owns the size after the socket closes');
-  await until(async () => (await previewSockets()) === 1, 'the preview did not reconnect');
-  await previewShown(page, reviewer);
-  await preview.evaluate((el) => (el.style.display = ''));
-  await pty.until(boxGrid, 'the preview reclaims the size once the box can be measured');
-
-  await page.locator('[data-tab-strip]').getByRole('link', { name: 'Usage' }).click();
-  await pty.until(splitGrid, 'another tab of the Agents view restores the split');
-  await page.locator('[data-tab-strip]').getByRole('link', { name: /Tasks/ }).click();
-  await pty.until(boxGrid, 'the preview takes the size back in its tab');
-
-  // Another viewer's claim wins, through box resizes and a reconnect.
-  const other = await connect(reviewer, 'cols=100&rows=30');
-  other.send(JSON.stringify({ type: 'claim' }));
-  await pty.until('100x30', 'another viewer claims');
-  const beforeOther = pty.history.length;
-  await setPreviewMaxHeight('150px');
-  await page.waitForTimeout(700);
-  await setPreviewMaxHeight('');
-  await page.waitForTimeout(700);
-  // The preview scales the other viewer's grid into its box.
-  await waitForAsync(
-    page,
-    (pane) => {
-      const box = document.querySelector<HTMLElement>(`[data-task-preview="${pane}"]`)!;
-      const scaler = box.querySelector('.btm-wterm')!.getBoundingClientRect();
-      const outer = (box.firstElementChild as HTMLElement).getBoundingClientRect();
-      return scaler.width <= outer.width + 1 && scaler.height <= outer.height + 1;
-    },
-    reviewer,
-  );
-  await until(
-    async () => (await previewSockets({ close: true, owner: false })) === 1,
-    'the preview never yielded the size',
-  );
-  await until(async () => (await previewSockets()) === 1, 'the preview did not reconnect');
-  await previewShown(page, reviewer);
-  await page.waitForTimeout(700);
-  assert.deepEqual(pty.history.slice(beforeOther), [], "the preview doesn't take the size back");
-  other.close();
-  await pty.until(splitGrid, 'the split gets the size, as the preview owned none');
-  await setOpen(page, false);
-  await detail.waitFor({ state: 'hidden' });
-
-  // A preview opened without focus stays passive.
-  const beforeUnfocused = pty.history.length;
-  await page.evaluate(() => {
-    document.hasFocus = () => false;
-  });
-  await setOpen(page, true);
-  await previewShown(page, reviewer);
-  await page.waitForTimeout(700);
-  await page.evaluate(() => {
-    delete (document as any).hasFocus;
-  });
-  await setPreviewMaxHeight('150px');
-  await page.waitForTimeout(700);
-  await setPreviewMaxHeight('');
-  await page.waitForTimeout(700);
-  const passive = pty.history.slice(beforeUnfocused);
-  assert.deepEqual(passive, [], 'an unfocused preview never changes the size');
-  // The split's terminal is hidden under the Agents view; back in the panes it has its size.
-  await setOpen(page, false);
-  await detail.waitFor({ state: 'hidden' });
-  assert.equal(await restored('a preview without focus leaves the split its size'), splitGrid);
+  assert.equal(await restored('Open in Panes restores the split'), splitGrid);
   pty.ws.close();
 
   const cli = (args: string[], input?: string) =>
@@ -617,6 +461,10 @@ try {
     90_000,
   );
   await detail.getByText('Done; no pull request').first().waitFor();
+  // The terminal followed the steps to the implementer's pane.
+  const implementerPane = ((await tasks(page))[0] as unknown as { implementer_pane: string }).implementer_pane;
+  await detail.locator(`[data-task-agent="${implementerPane}"] [data-pane-terminal]`).waitFor();
+  assert.equal(await detail.locator('[data-task-agent-role]').innerText(), 'Implementer');
   for (const step of ['Implement', 'Review 1', 'Fix review 1', 'Review 2', 'Review 3']) {
     await detail.getByText(step, { exact: true }).waitFor();
   }
@@ -738,6 +586,7 @@ try {
   await detail.getByRole('button', { name: 'Clean up' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Remove worktree' }).click();
   await page.locator('[data-task-group="finished"] [data-task-row="1"]').waitFor();
+  assert.equal(await detail.locator('[data-task-agent]').count(), 0, 'a finished task shows no terminal');
   assert(!existsSync(task.worktree), 'the worktree is gone');
   assert.equal(git('branch', '--list', '1-hello'), '1-hello');
   const windows = await page.evaluate(async () => {
@@ -934,6 +783,15 @@ try {
   await waitForAsync(page, async () => !!document.activeElement?.closest('[data-task-row="2"]'));
   await page.keyboard.press('k');
   await detailShown(3);
+  // In the task's terminal, they go to its agent.
+  // The planner implemented in its pane, so its agent is the implementer now.
+  await planned.locator('[data-task-agent-role]').getByText('Implementer', { exact: true }).waitFor();
+  await planned.locator('[data-task-agent] [data-pane-terminal]').click();
+  await waitForAsync(page, async () => !!document.activeElement?.closest('[data-task-agent]'));
+  await page.keyboard.press('j');
+  await page.waitForTimeout(300);
+  assert.match(page.url(), /\/agents\/tasks\/3$/);
+  await page.locator('[data-task-row="3"]').click();
 
   // Profiles: saved with the CLI, applied and saved again in the form, deleted there.
   const savedProfile = cli(['profile', 'save', 'Quick', '--repo', repo, '--review=self', '--auto-merge']);
@@ -1227,6 +1085,20 @@ try {
     events: { type: string; text?: string }[];
   };
   assert(transcript.events.some((event) => event.type === 'assistant_message'));
+  // Its details show the chat, whose terminal the tab can show instead.
+  await page.evaluate(async (id) => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    useStore.getState().navigateFn(`/agents/tasks/${id}`);
+  }, chatTaskId);
+  const chatAgent = page.locator(`[data-task-detail="${chatTaskId}"] [data-task-agent="${implemented.pane_id}"]`);
+  await chatAgent.locator(`[data-chat-pane="${implemented.pane_id}"]`).waitFor();
+  assert.equal(await chatAgent.locator('[data-pane-terminal]').count(), 0);
+  await chatAgent.getByRole('button', { name: 'Show the terminal' }).click();
+  await chatAgent.locator('[data-pane-terminal]').waitFor();
+  const chatPanel = page.locator(`[data-task-agent-panel="${implemented.pane_id}"]`);
+  assert.equal(await chatPanel.locator('[data-task-agent-role]').innerText(), 'Implementer');
+  await chatPanel.getByRole('button', { name: 'Show the chat' }).click();
+  await chatAgent.locator(`[data-chat-pane="${implemented.pane_id}"]`).waitFor();
 
   assert.deepEqual(errors, []);
 } finally {

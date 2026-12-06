@@ -106,6 +106,7 @@ export function ChatSurface({
   config,
   send,
   onActivate,
+  onOpenFile,
 }: {
   paneId: string;
   chat: PaneChat;
@@ -118,6 +119,8 @@ export function ChatSurface({
   config: ClientConfig | null;
   send: (msg: ClientMessage) => void;
   onActivate: () => void;
+  /** After a file link opened its file in the pane's editor, which the chat no longer covers. */
+  onOpenFile?: () => void;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   usePaneMotion(rootRef, rect);
@@ -145,6 +148,7 @@ export function ChatSurface({
     const absolute = path.startsWith('/') || !root ? path : `${root.replace(/\/$/, '')}/${path}`;
     send({ type: 'editor_view', pane_id: paneId, op: { kind: 'open', path: absolute, line } });
     useStore.getState().toggleChat(paneId, false);
+    onOpenFile?.();
   };
 
   const { effort, efforts } = useEfforts(view);

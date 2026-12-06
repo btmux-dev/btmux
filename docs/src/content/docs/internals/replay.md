@@ -41,9 +41,9 @@ have been folded into a checkpoint.
   that claims the size from an idle phone keeps it until the next claim.
 - Thumbnails in the overview and Agents view follow the pane's size and
   send no input.
-- The focused client's Tasks preview takes over the size while shown. When
-  it closes, the previous client takes the size back. With no other client
-  attached, the pane keeps its size.
+- A task's terminal in the Agents view is an ordinary client of its pane:
+  it takes the size only by being first, or by a claim (typing, a click,
+  **Fit to this screen**). When it closes, the next client takes the size.
 
 Resizing never clears history: resizes are part of the journal, so a replay
 walks through them in order.
