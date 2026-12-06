@@ -18,9 +18,10 @@ interface Span {
 
 interface Replayer {
   config: { speed: number };
+  iframe: HTMLIFrameElement;
   getCurrentTime(): number;
   getMetaData(): { startTime: number };
-  getMirror(): { getNode(id: number): Node | null };
+  getMirror(): { getNode(id: number): Node | null; getId(node: Node): number };
   on(event: string, handler: (event?: any) => void): unknown;
 }
 
@@ -74,25 +75,59 @@ export function replayAnimations(replayer: Replayer, events: any[]) {
   replayer.on("pause", () => sync(false));
 }
 
-// Popovers (menus, tooltips, toasts) are recorded as `popover` custom events,
-// since rrweb never opens them. This shows and hides them on the replayed
-// nodes: live as they are cast, and after every start, seek, or pause, as
-// they were at the replay's time.
+// Popovers (menus, tooltips, toasts, the key overlay) are recorded as
+// `popover` custom events, since rrweb never opens them. This shows and hides
+// them on the replayed nodes: live as they are cast, and after every start,
+// seek, or pause, as they were at the replay's time.
 export function replayPopovers(replayer: Replayer, events: any[]) {
   const start = replayer.getMetaData().startTime;
   const changes = events
     .filter((event) => event.type === 5 && event.data.tag === "popover")
     .map((event) => ({ at: event.timestamp - start, ...event.data.payload }));
   interface Change {
+    at: number;
     id: number;
     open: boolean;
     /** The invoker, which nests an auto popover in another. */
     source?: number;
   }
+  // When each dialog was opened modal (rrweb's `rr_open_mode`), by node id.
+  const modal = new Map<number, number[]>();
+  const opened = (node: any, at: number) => {
+    if (node.attributes?.rr_open_mode === "modal")
+      modal.set(node.id, [...(modal.get(node.id) ?? []), at]);
+    for (const child of node.childNodes ?? []) opened(child, at);
+  };
+  for (const event of events) {
+    const at = event.timestamp - start;
+    if (event.type === 2) opened(event.data.node, at);
+    if (event.type !== 3 || event.data.source !== 0) continue;
+    for (const add of event.data.adds) opened(add.node, at);
+    for (const change of event.data.attributes) opened(change, at);
+  }
+  // Modal dialogs the replay opened since this last applied popovers: a
+  // seek's rrweb opens them before `start`, above popovers already shown.
+  const observer = new MutationObserver(() => {});
+  const reopened = () => {
+    const doc = replayer.iframe.contentDocument;
+    if (doc)
+      observer.observe(doc, {
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["open"],
+      });
+    const dialogs = new Set<HTMLDialogElement>();
+    for (const { target } of observer.takeRecords())
+      // The replay's own realm: no `instanceof`.
+      if (target.nodeName === "DIALOG" && (target as Element).matches(":modal"))
+        dialogs.add(target as HTMLDialogElement);
+    return dialogs;
+  };
+  // Shows or hides one, true if it entered the top layer.
   const set = ({ id, open, source }: Change, raise: boolean) => {
     const mirror = replayer.getMirror();
     const node = mirror.getNode(id) as HTMLElement | null;
-    if (!node?.isConnected || !node.hasAttribute("popover")) return;
+    if (!node?.isConnected || !node.hasAttribute("popover")) return false;
     try {
       const shown = node.matches(":popover-open");
       // Shown again: to the top of the top layer, as in the app.
@@ -103,14 +138,19 @@ export function replayPopovers(replayer: Replayer, events: any[]) {
           node,
           invoker ? { source: invoker } : undefined,
         );
+        return true;
       }
     } catch {
       // Not a popover in this browser, or moved meanwhile.
     }
+    return false;
   };
   // Seeks cast earlier events before their nodes reach the DOM, so the state
   // at the replay's time is applied once it has flushed it, in the order
-  // popovers were last toggled.
+  // popovers were last toggled. A modal dialog the replay just opened is on
+  // top, so popovers last toggled after it opened are raised above it again,
+  // as is every popover after one that entered the top layer. One shown only
+  // now goes above every dialog, even one that opened after it.
   const sync = () => {
     const time = replayer.getCurrentTime();
     const state = new Map<number, Change>();
@@ -119,11 +159,21 @@ export function replayPopovers(replayer: Replayer, events: any[]) {
       state.delete(change.id);
       state.set(change.id, change);
     }
-    for (const change of state.values()) set(change, false);
+    const mirror = replayer.getMirror();
+    const opens = [...reopened()].flatMap((dialog) =>
+      (modal.get(mirror.getId(dialog)) ?? []).filter((at) => at <= time),
+    );
+    const below = opens.length ? Math.max(...opens) : Infinity;
+    let raise = false;
+    for (const change of state.values())
+      if (set(change, raise || (change.open && change.at >= below))) raise = true;
   };
   replayer.on("custom-event", (event) => {
     const { tag, payload } = event.data;
-    if (tag === "popover") set(payload, true);
+    if (tag !== "popover") return;
+    // Dialogs it was recorded above are open already.
+    reopened();
+    set(payload, true);
   });
   replayer.on("start", sync);
   replayer.on("pause", sync);
