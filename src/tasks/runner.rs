@@ -1087,15 +1087,15 @@ async fn attend(state: &AppState, seen: &Task, need: Need) {
         _ => NotificationLevel::Attention,
     };
     let title = format!("Task #{id} needs you: {title}");
-    // Marked like an agent's alert: a click goes to the pane, and no toast
-    // shows while it's in view.
+    // Marked like an agent's alert, so no toast shows while its pane is in
+    // view; a click shows the task.
     if let Some(pane_id) = pane_id {
         let alert = PaneAlert {
             level,
             title: Some(title.clone()),
             body: body.clone(),
         };
-        if crate::server::alert_pane(&mut mgr, pane_id, "TaskAttention".into(), alert) {
+        if crate::server::alert_pane(&mut mgr, pane_id, "TaskAttention".into(), alert, Some(id)) {
             return;
         }
     }
@@ -1104,6 +1104,7 @@ async fn attend(state: &AppState, seen: &Task, need: Need) {
         title,
         body,
         os_client: mgr.alert_client(),
+        task_id: Some(id),
     };
     let _ = mgr.events().send(serde_json::to_string(&msg).unwrap());
 }

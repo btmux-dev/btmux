@@ -4,7 +4,21 @@ import { AppShell } from '@astryxdesign/core/AppShell';
 import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from '@astryxdesign/core/SideNav';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
-import { Command, Plus, Search, Settings2, Keyboard, Info, Grid2X2, Zap, ZapOff } from 'lucide-react';
+import { Badge } from '@astryxdesign/core/Badge';
+import { Icon } from '@astryxdesign/core/Icon';
+import {
+  Bot,
+  Command,
+  Plus,
+  Search,
+  Settings2,
+  Keyboard,
+  Info,
+  Grid2X2,
+  SquareTerminal,
+  Zap,
+  ZapOff,
+} from 'lucide-react';
 import { useStore } from '../state/store';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
 import { PHONE_QUERY } from '../lib/touch';
@@ -12,7 +26,9 @@ import { sortSessions, SESSION_MRU_EVENT } from '../state/sessionMru';
 import { sortWindows, WINDOW_MRU_EVENT } from '../state/windowMru';
 import { getAnimations, getSessionSort, getWindowSort } from '../state/configDefaults';
 import { SessionNavItem } from './SessionNavItem';
-import { AgentNavItem } from './AgentNavItem';
+import { RouterLink } from './RouterLink';
+import { useNeedsYou } from '../hooks/useNeedsYou';
+import { isAgentsPath, lastAgentsPath, panesPath } from '../lib/views';
 import { APPEARANCES } from '../lib/appearance';
 import type { ClientMessage } from '../protocol/messages';
 
@@ -31,7 +47,6 @@ export function WorkspaceShell({ children, send }: { children: ReactNode; send: 
   const setSettingsOpen = useStore((state) => state.setSettingsOpen);
   const setSwitcherOpen = useStore((state) => state.setSwitcherOpen);
   const setWindowGridOpen = useStore((state) => state.setWindowGridOpen);
-  const setAgentGridOpen = useStore((state) => state.setAgentGridOpen);
   const mobileNavOpen = useStore((state) => state.mobileNavOpen);
   const phone = useMediaQuery(PHONE_QUERY);
   const setMobileNavOpen = useStore((state) => state.setMobileNavOpen);
@@ -63,7 +78,6 @@ export function WorkspaceShell({ children, send }: { children: ReactNode; send: 
     state.setSettingsOpen(false);
     state.setSwitcherOpen(false);
     state.setWindowGridOpen(false);
-    state.setAgentGridOpen(false);
     state.setFileBrowserOpen(false);
     state.setMobileNavOpen(false);
   };
@@ -97,8 +111,47 @@ export function WorkspaceShell({ children, send }: { children: ReactNode; send: 
     observer.observe(workspaceEl);
     return () => observer.disconnect();
   }, [scroller, workspaceEl, pinWorkspace]);
+  const agentsShown = isAgentsPath(location.pathname);
+  const needsYou = useNeedsYou();
+  const needsYouLabel = `${needsYou} need${needsYou === 1 ? 's' : ''} you`;
   const workspace = (
     <div ref={setWorkspaceEl}>
+      <SideNavSection title="Views">
+        <SideNavItem
+          label="Panes"
+          icon={SquareTerminal}
+          href={panesPath(sessions)}
+          as={RouterLink}
+          isSelected={!agentsShown}
+          onClick={closeSurfaces}
+        />
+        <SideNavItem
+          // The collapsed rail's tooltip shows the label, so it carries the count.
+          label={collapsed && needsYou ? `Agents · ${needsYouLabel}` : 'Agents'}
+          aria-label={needsYou ? `Agents, ${needsYouLabel}` : undefined}
+          icon={
+            // The collapsed rail clips endContent, so the count rides on the icon.
+            <span className="relative inline-flex">
+              <Icon icon={Bot} size="sm" color="secondary" />
+              {collapsed && needsYou > 0 && (
+                <Badge
+                  variant="warning"
+                  label={needsYou}
+                  data-needs-you
+                  className="pointer-events-none absolute -end-2.5 -top-2"
+                />
+              )}
+            </span>
+          }
+          endContent={
+            !collapsed && needsYou > 0 ? <Badge variant="warning" label={needsYou} data-needs-you /> : undefined
+          }
+          href={lastAgentsPath()}
+          as={RouterLink}
+          isSelected={agentsShown}
+          onClick={closeSurfaces}
+        />
+      </SideNavSection>
       <SideNavSection title="Workspace">
         <SideNavItem
           label="Switch session"
@@ -118,13 +171,6 @@ export function WorkspaceShell({ children, send }: { children: ReactNode; send: 
             }}
           />
         )}
-        <AgentNavItem
-          collapsed={collapsed}
-          onClick={() => {
-            closeSurfaces();
-            setAgentGridOpen(true);
-          }}
-        />
         <SideNavItem
           label="Commands"
           icon={Command}

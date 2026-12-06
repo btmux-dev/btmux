@@ -586,6 +586,18 @@ pub enum SessionSort {
     Alphabetical,
 }
 
+/// The view `/` opens.
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "kebab-case")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub enum StartView {
+    /// The last session's panes (default).
+    #[default]
+    Panes,
+    /// The Agents view.
+    Agents,
+}
+
 /// Sort order for a session's window list (status bar, choose-tree, switcher).
 /// Purely a display order: the backend still stores windows in creation order,
 /// but the frontend renders — and renumbers — them per this setting.
@@ -903,7 +915,7 @@ impl Default for ForgeConfig {
     }
 }
 
-/// `[tasks]`: tasks in agent view, carried out by coding agents in their own
+/// `[tasks]`: tasks in the Agents view, carried out by coding agents in their own
 /// worktree and reviewed in stages.
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
@@ -1251,6 +1263,9 @@ pub struct FileConfig {
     /// Sort order for the window list (status bar, choose-tree, switcher).
     #[serde(rename = "window-sort", default)]
     pub window_sort: WindowSort,
+    /// The view `/` opens.
+    #[serde(rename = "start-view", default)]
+    pub start_view: StartView,
     /// The editor `prefix + e`, `prefix + [`, the file browser, and Git mode open.
     pub editor: Option<Editor>,
     /// VS Code's server and what it shares with desktop VS Code.
@@ -1265,7 +1280,7 @@ pub struct FileConfig {
     pub gitlab: ForgeConfig,
     /// Pull request and CI status on panes in Gitea repos.
     pub gitea: ForgeConfig,
-    /// Tasks in agent view.
+    /// Tasks in the Agents view.
     pub tasks: TasksConfig,
     /// Agents as chats.
     pub chat: ChatConfig,
@@ -1354,6 +1369,7 @@ impl Default for FileConfig {
             pane_switch_border_speed: Some(DEFAULT_PANE_SWITCH_BORDER_SPEED),
             session_sort: SessionSort::default(),
             window_sort: WindowSort::default(),
+            start_view: StartView::default(),
             editor: None,
             vscode: VscodeConfig::default(),
             browser: BrowserConfig::default(),
@@ -1872,6 +1888,8 @@ pub struct ClientConfig {
     pub session_sort: SessionSort,
     /// Sort order for the window list (status bar, choose-tree, switcher).
     pub window_sort: WindowSort,
+    /// The view `/` opens.
+    pub start_view: StartView,
     /// Where the file browser and Git mode open files.
     pub editor: Editor,
     /// The built-in editors the server can run, for the toolbar and palette.
@@ -1985,7 +2003,7 @@ const DEFAULT_BINDS: &[(&str, &str)] = &[
     ("C", "new-session"),
     ("s", "choose-session"),
     ("w", "window-grid"),
-    ("a", "agent-grid"),
+    ("a", "agents"),
     (")", "next-session"),
     ("(", "prev-session"),
     ("$", "rename-session"),
@@ -2424,6 +2442,10 @@ pub fn generate_config_toml() -> String {
 # "alphabetical" = sorted by name.
 # window-sort = "created"
 
+# The view a bare address (/) opens: "panes" = the last session's panes
+# (default), "agents" = the Agents view (tasks, live panes, usage).
+# start-view = "panes"
+
 # The editor prefix + e, prefix + [, the file browser, and Git mode open.
 # "native" = btmux's own editor (default),
 # "neovim" = your Neovim in btmux's GUI (needs Neovim 0.12+),
@@ -2530,7 +2552,7 @@ pub fn generate_config_toml() -> String {
 # enabled = true
 # hosts = ["gitea.example.com"]   # self-hosted Gitea to ask besides gitea.com
 
-# Tasks in the agent view: an implementer agent carries out a task in its own Git
+# Tasks in the Agents view: an implementer agent carries out a task in its own Git
 # worktree, review stages check the work, and it ends in a pull request (through
 # `gh`, `glab`, or `gt`). Agent arguments come before the approval mode, model,
 # effort, and prompt, and can't set the approval mode themselves.
@@ -2904,6 +2926,7 @@ pub fn resolve_binds(file: &FileConfig, system: ColorMode) -> ClientConfig {
         pane_switch_border_speed,
         session_sort: file.session_sort.clone(),
         window_sort: file.window_sort.clone(),
+        start_view: file.start_view,
         editor: file.editor.unwrap_or(Editor::Native),
         format_on_save: file.native_editor.format_on_save,
         vim_mode: file.native_editor.vim,
@@ -2976,6 +2999,7 @@ pub struct ConfigUpdate {
     pub keys: Option<BTreeMap<String, String>>,
     pub session_sort: Option<SessionSort>,
     pub window_sort: Option<WindowSort>,
+    pub start_view: Option<StartView>,
     pub editor: Option<Editor>,
     /// `[native-editor] vim`.
     pub vim_mode: Option<bool>,
@@ -3060,6 +3084,9 @@ impl ConfigUpdate {
         }
         if other.window_sort.is_some() {
             self.window_sort = other.window_sort.clone();
+        }
+        if other.start_view.is_some() {
+            self.start_view = other.start_view;
         }
         if other.editor.is_some() {
             self.editor = other.editor;
@@ -3235,6 +3262,9 @@ pub fn resolve_with_overrides(
     }
     if let Some(window_sort) = &overrides.window_sort {
         file.window_sort = window_sort.clone();
+    }
+    if let Some(start_view) = overrides.start_view {
+        file.start_view = start_view;
     }
     if let Some(editor) = &overrides.editor {
         file.editor = Some(*editor);
@@ -3624,7 +3654,7 @@ palette:
         assert!(resolved
             .binds
             .iter()
-            .any(|bind| bind.key == "a" && bind.action == "agent-grid"));
+            .any(|bind| bind.key == "a" && bind.action == "agents"));
         assert!(resolved
             .binds
             .iter()
@@ -3662,6 +3692,7 @@ palette:
         assert_eq!(resolved.toolbar_saturate, 1.0);
         assert_eq!(resolved.window_grid_count, 4);
         assert_eq!(resolved.window_sort, WindowSort::Created);
+        assert_eq!(resolved.start_view, StartView::Panes);
         assert_eq!(resolved.session_sort, SessionSort::Mru);
         assert_eq!(resolved.editor, Editor::Native);
         assert_eq!(resolved.pane_switch_border.as_deref(), Some("wipe"));
@@ -4006,6 +4037,7 @@ palette:
                 keys: Some(keys),
                 session_sort: Some(SessionSort::Alphabetical),
                 window_sort: Some(WindowSort::Alphabetical),
+                start_view: Some(StartView::Agents),
                 editor: Some(Editor::Pane),
                 vim_mode: Some(true),
                 virtual_text: Some(true),
@@ -4037,6 +4069,7 @@ palette:
         );
         assert_eq!(resolved.session_sort, SessionSort::Alphabetical);
         assert_eq!(resolved.window_sort, WindowSort::Alphabetical);
+        assert_eq!(resolved.start_view, StartView::Agents);
         assert_eq!(resolved.editor, Editor::Pane);
         assert!(resolved.vim_mode);
         assert!(resolved.virtual_text);

@@ -5,6 +5,8 @@ export interface Notification {
   level: NotificationLevel;
   body?: string;
   paneId?: string;
+  /** The task it is about, which it links to instead of the pane. */
+  taskId?: number;
   /** Stays until dismissed. */
   persistent?: boolean;
   /** Replaces a shown notification with the same id; `dismissNotification` removes it. */

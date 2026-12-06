@@ -58,7 +58,6 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
   const containerRef = useRef<HTMLDivElement>(null);
   const overlay = useStore((s) => s.overlay);
   const windowGridOpen = useStore((s) => s.windowGridOpen);
-  const agentGridOpen = useStore((s) => s.agentGridOpen);
   const switcherOpen = useStore((s) => s.switcherOpen);
   const settingsOpen = useStore((s) => s.settingsOpen);
   const paneNumbersVisible = useStore((s) => s.paneNumbersVisible);
@@ -141,10 +140,10 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
   // A config update also rebuilds every Terminal (see TerminalPane's termOptions
   // effect), so re-run for it even when activePaneId is unchanged.
   // While a modal is open it owns the keyboard, so don't focus a pane. The
-  // window grid, agent grid, and switcher dialogs stay mounted and close in
+  // window grid and switcher dialogs stay mounted and close in
   // their own effect, which keeps the pane inert here and then restores focus
   // to <body> (TerminalPane blurred before they opened), so focus after it.
-  const dialogOpen = windowGridOpen || agentGridOpen || switcherOpen;
+  const dialogOpen = windowGridOpen || switcherOpen;
   const prevDialogOpen = useRef(dialogOpen);
   useEffect(() => {
     const dialogClosed = prevDialogOpen.current && !dialogOpen;
@@ -162,7 +161,6 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
       settingsOpen ||
       overlay ||
       windowGridOpen ||
-      agentGridOpen ||
       switcherOpen ||
       browserOwnsActivePane ||
       nvimOwnsActivePane ||
@@ -186,7 +184,6 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
     zoomedPaneId,
     overlay,
     windowGridOpen,
-    agentGridOpen,
     switcherOpen,
     fileBrowserOpen,
     fileBrowserPaneId,

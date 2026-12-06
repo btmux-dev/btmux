@@ -37,7 +37,7 @@ pub struct PaneChat {
 }
 
 /// How full a pane's chat's context window is, for tabs not following the
-/// chat (agent view's tiles).
+/// chat (the Agents view's tiles).
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct PaneContext {

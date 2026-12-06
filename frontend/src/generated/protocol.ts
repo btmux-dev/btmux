@@ -438,6 +438,9 @@ export type SessionSort = "created" | "mru" | "alphabetical";
 export type WindowSort = "created" | "mru" | "alphabetical";
 
 // prettier-ignore
+export type StartView = "panes" | "agents";
+
+// prettier-ignore
 export type Editor = "native" | "pane" | "neovim" | "vscode";
 
 // prettier-ignore
@@ -740,6 +743,10 @@ session_sort: SessionSort,
  * Sort order for the window list (status bar, choose-tree, switcher).
  */
 window_sort: WindowSort,
+/**
+ * The view `/` opens.
+ */
+start_view: StartView,
 /**
  * Where the file browser and Git mode open files.
  */
@@ -1501,7 +1508,7 @@ export type TaskAction = { "type": "cancel" } | { "type": "retry" } | { "type": 
 expected_stages: Array<ReviewStage> | null, } | { "type": "clean_up", keep_branch: boolean, } | { "type": "delete" } | { "type": "update_draft", request: TaskRequest, } | { "type": "start", request?: TaskRequest, };
 
 // prettier-ignore
-export type ConfigUpdate = { prefix?: string, shell?: string, show_pane_titles?: boolean, keys?: { [key in string]: string }, session_sort?: SessionSort, window_sort?: WindowSort, editor?: Editor,
+export type ConfigUpdate = { prefix?: string, shell?: string, show_pane_titles?: boolean, keys?: { [key in string]: string }, session_sort?: SessionSort, window_sort?: WindowSort, start_view?: StartView, editor?: Editor,
 /**
  * `[native-editor] vim`.
  */
@@ -1551,11 +1558,19 @@ persistent: boolean, } | { "type": "pane_notification", pane_id: string, event: 
 /**
  * The client that should show an OS notification; `None` lets every client decide.
  */
-os_client: number | null, } | { "type": "notification", level: NotificationLevel, title: string, body: string | null,
+os_client: number | null,
+/**
+ * The task it is about, which a click shows.
+ */
+task_id: number | null, } | { "type": "notification", level: NotificationLevel, title: string, body: string | null,
 /**
  * The client that should show an OS notification; `None` lets every client decide.
  */
-os_client: number | null, } | { "type": "client", id: number, } | { "type": "open_file_browser", pane_id: string, path: string, mode: FileBrowserMode, focus_file: string | null, } | { "type": "focus_pane", pane_id: string, } | { "type": "editor_reveal", pane_id: string, path: string, line: number, } | { "type": "open_nvim", pane_id: string, } | { "type": "open_vscode", pane_id: string, path: string | null, line: number | null, explicit: boolean, } | { "type": "editor_shut_down", editor: Editor, id: string | null, replay: boolean, } | { "type": "tailscale", status: TailscaleStatus, } | { "type": "update", status: UpdateStatus | null, } | { "type": "connect", status: ConnectStatus, } | { "type": "chat_contexts", contexts: Array<PaneContext>, replace: boolean, } | { "type": "widgets", widgets: Array<WidgetSummary>, } | { "type": "popups", popups: Array<PopupSummary>, } | { "type": "sandbox", health: SandboxHealth | null, } | { "type": "forge", statuses: Array<ForgeStatus>, } | { "type": "tasks", tasks: Array<Task>, } | { "type": "task_profiles", profiles: Array<TaskProfile>, };
+os_client: number | null,
+/**
+ * The task it is about, which a click shows.
+ */
+task_id: number | null, } | { "type": "client", id: number, } | { "type": "open_file_browser", pane_id: string, path: string, mode: FileBrowserMode, focus_file: string | null, } | { "type": "focus_pane", pane_id: string, } | { "type": "editor_reveal", pane_id: string, path: string, line: number, } | { "type": "open_nvim", pane_id: string, } | { "type": "open_vscode", pane_id: string, path: string | null, line: number | null, explicit: boolean, } | { "type": "editor_shut_down", editor: Editor, id: string | null, replay: boolean, } | { "type": "tailscale", status: TailscaleStatus, } | { "type": "update", status: UpdateStatus | null, } | { "type": "connect", status: ConnectStatus, } | { "type": "chat_contexts", contexts: Array<PaneContext>, replace: boolean, } | { "type": "widgets", widgets: Array<WidgetSummary>, } | { "type": "popups", popups: Array<PopupSummary>, } | { "type": "sandbox", health: SandboxHealth | null, } | { "type": "forge", statuses: Array<ForgeStatus>, } | { "type": "tasks", tasks: Array<Task>, } | { "type": "task_profiles", profiles: Array<TaskProfile>, };
 
 // prettier-ignore
 export type FileBrowserMode = "files" | "git" | "process";

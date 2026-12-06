@@ -10,7 +10,7 @@ export function ChatContext({
   className,
 }: {
   context: ContextUsage;
-  /** Supporting text, as on agent view's tiles. */
+  /** Supporting text, as on the Agents view's tiles. */
   supporting?: boolean;
   className?: string;
 }) {

@@ -108,7 +108,7 @@ try {
   assert(args.includes('--input-format') && args.includes('--session-id'), args.join(' '));
   assert.equal(args[args.indexOf('--permission-mode') + 1], 'auto', 'auto mode by default');
 
-  // The context window's use is in the header, and on the chat's tile in agent view.
+  // The context window's use is in the header, and on the chat's tile in the Agents view.
   const contextText = (scope: Locator) => scope.locator('[data-chat-context]').first();
   await until('the context in the header', async () => (await contextText(surface(page, claude)).textContent()) === '42k / 1M · 4%');
   await contextText(surface(page, claude)).hover();
@@ -116,15 +116,17 @@ try {
   await page.mouse.move(0, 0);
   await page.evaluate(async () => {
     const { useStore } = await import('/src/state/store.tsx' as string);
-    useStore.getState().setAgentGridOpen(true);
+    useStore.getState().navigateFn('/agents/live');
   });
   await page.locator(`[data-agent-row="${claude}"]`).getByRole('button', { name: 'Show live pane', exact: true }).click();
   const tile = page.locator(`[data-agent-tile="${claude}"]`);
   await until('the context on the tile', async () => (await contextText(tile).textContent()) === '42k / 1M · 4%');
   await page.evaluate(async () => {
     const { useStore } = await import('/src/state/store.tsx' as string);
-    useStore.getState().setAgentGridOpen(false);
+    const { panesPath } = await import('/src/lib/views.ts' as string);
+    useStore.getState().navigateFn(panesPath(useStore.getState().allSessions));
   });
+  await page.locator('[data-agents-view]').waitFor({ state: 'detached' });
 
   // Its effort is in the header, with the efforts its model takes.
   await surface(page, claude).getByRole('button', { name: 'max effort', exact: true }).click();

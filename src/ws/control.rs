@@ -1300,6 +1300,9 @@ pub enum ServerMessage {
         body: Option<String>,
         /// The client that should show an OS notification; `None` lets every client decide.
         os_client: Option<u32>,
+        /// The task it is about, which a click shows.
+        #[cfg_attr(test, ts(type = "number | null"))]
+        task_id: Option<crate::tasks::TaskId>,
     },
     /// A notification for every client, not tied to a pane.
     Notification {
@@ -1308,6 +1311,9 @@ pub enum ServerMessage {
         body: Option<String>,
         /// The client that should show an OS notification; `None` lets every client decide.
         os_client: Option<u32>,
+        /// The task it is about, which a click shows.
+        #[cfg_attr(test, ts(type = "number | null"))]
+        task_id: Option<crate::tasks::TaskId>,
     },
     /// Sent first on every control connection: this socket's client id.
     Client {

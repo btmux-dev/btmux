@@ -8,6 +8,7 @@ import { Link } from '@astryxdesign/core/Link';
 import { subscribeNotifications } from '../lib/notifications';
 import { findUrls } from '../lib/urlDetect';
 import { useStore } from '../state/store';
+import { taskPath } from '../lib/views';
 
 /** Text with its HTTP(S) URLs as links. */
 function linkify(text: string): ReactNode {
@@ -35,7 +36,7 @@ export function NotificationToasts() {
     const byId = new Map<string, () => void>();
     return subscribeNotifications({
       dismiss: (id) => byId.get(id)?.(),
-      show: ({ message, level, body, paneId, persistent, id, action }) => {
+      show: ({ message, level, body, paneId, taskId, persistent, id, action }) => {
         const dismiss: () => void = toast({
           type: level === 'error' ? 'error' : 'info',
           ...(persistent && { isAutoHide: false }),
@@ -62,6 +63,15 @@ export function NotificationToasts() {
           ),
           endContent: action ? (
             <Button label={action.label} variant="ghost" onClick={() => action.run(dismiss)} />
+          ) : taskId != null ? (
+            <Button
+              label="View task"
+              variant="ghost"
+              onClick={() => {
+                dismiss();
+                useStore.getState().navigateFn?.(taskPath(taskId));
+              }}
+            />
           ) : paneId ? (
             <Button
               label="View pane"

@@ -57,11 +57,16 @@ const tasks = (page: Page) =>
     return useStore.getState().tasks as Task[];
   });
 
-const setOpen = (page: Page, open: boolean) =>
-  page.evaluate(async (open) => {
+/** Shows the Agents view, at the tab and task shown last, or goes back to the panes. */
+const setOpen = async (page: Page, open: boolean) => {
+  await page.evaluate(async (open) => {
     const { useStore } = await import('/src/state/store.tsx' as string);
-    useStore.getState().setAgentGridOpen(open);
+    const { panesPath } = await import('/src/lib/views.ts' as string);
+    const state = useStore.getState();
+    state.navigateFn(open ? '/agents' : panesPath(state.allSessions));
   }, open);
+  await page.locator('[data-agents-view]').waitFor({ state: open ? 'visible' : 'detached', timeout: 5000 });
+};
 
 const until = async (check: () => boolean | Promise<boolean>, message: string | (() => string)) => {
   const deadline = Date.now() + 15_000;
@@ -202,8 +207,10 @@ try {
     return useStore.getState().allSessions.length > 0;
   });
 
+  // Tasks is the Agents view's first tab, and /agents opens it.
   await setOpen(page, true);
-  await page.getByRole('tab', { name: 'Tasks' }).click();
+  await page.waitForURL(/\/agents\/tasks$/);
+  assert.equal(await page.locator('[data-agents-view] [role="tab"][aria-selected="true"]').innerText(), 'Tasks');
   await page.getByRole('heading', { name: 'No tasks yet' }).waitFor();
 
   // A task with three review stages: the implementer fixes the first one's findings,
@@ -386,7 +393,7 @@ try {
   await tip.waitFor();
   await page.keyboard.press('Escape');
   await tip.waitFor({ state: 'hidden' });
-  assert(await detail.isVisible(), 'Escape on a pinned tip closed agent view');
+  assert(await detail.isVisible(), 'Escape on a pinned tip closed the Agents view');
   await page.locator('[data-task-group="attention"] [data-task-row="1"]').waitFor();
   await page.getByRole('tab', { name: /Tasks/ }).getByText('1').waitFor();
 
@@ -398,7 +405,7 @@ try {
     async (pane) => {
       const { useStore } = await import('/src/state/store.tsx' as string);
       const state = useStore.getState();
-      if (state.agentGridOpen) return null;
+      if (location.pathname.startsWith('/agents')) return null;
       const session = state.allSessions.find((s: any) => s.name === 'hello-repo');
       const window = session?.windows[session.active_window];
       return window?.panes[window.active_pane]?.id === pane ? window.name : null;
@@ -426,7 +433,7 @@ try {
   };
   const splitGrid = await restored('a click on the preview restores the split');
 
-  // Now with the pane's own terminal mounted under agent view.
+  // Now with the pane's own terminal mounted, hidden, beside the Agents view.
   await setOpen(page, true);
   await previewShown(page, reviewer);
   const boxGrid = await previewGrid(page, reviewer);
@@ -436,7 +443,7 @@ try {
   await detail.waitFor({ state: 'hidden' });
   assert.equal(await restored('Go to pane restores the split'), splitGrid);
 
-  // A dropped connection that owned the size takes it back; another tab of agent view gives it up.
+  // A dropped connection that owned the size takes it back; another tab of the Agents view gives it up.
   await setOpen(page, true);
   await pty.until(boxGrid, 'the preview takes the size again');
   const before = pty.history.length;
@@ -462,7 +469,7 @@ try {
   await pty.until(boxGrid, 'the preview reclaims the size once the box can be measured');
 
   await page.getByRole('tab', { name: 'Usage' }).click();
-  await pty.until(splitGrid, 'another tab of agent view restores the split');
+  await pty.until(splitGrid, 'another tab of the Agents view restores the split');
   await page.getByRole('tab', { name: /Tasks/ }).click();
   await pty.until(boxGrid, 'the preview takes the size back in its tab');
 
@@ -513,11 +520,13 @@ try {
   await setPreviewMaxHeight('150px');
   await page.waitForTimeout(700);
   await setPreviewMaxHeight('');
-  assert.equal(await restored('a preview without focus leaves the split its size'), splitGrid);
+  await page.waitForTimeout(700);
   const passive = pty.history.slice(beforeUnfocused);
   assert.deepEqual(passive, [], 'an unfocused preview never changes the size');
+  // The split's terminal is hidden under the Agents view; back in the panes it has its size.
   await setOpen(page, false);
   await detail.waitFor({ state: 'hidden' });
+  assert.equal(await restored('a preview without focus leaves the split its size'), splitGrid);
   pty.ws.close();
 
   const cli = (args: string[], input?: string) =>
@@ -693,11 +702,11 @@ try {
     const { useStore } = await import('/src/state/store.tsx' as string);
     const state = useStore.getState();
     if (state.tasks.length === 0) return false;
-    state.setAgentGridOpen(true);
+    state.navigateFn('/agents/tasks');
     return true;
   });
-  await phone.getByRole('tab', { name: /Tasks/ }).click();
   await phone.locator('[data-task-row="1"]').click();
+  await phone.waitForURL(/\/agents\/tasks\/1$/);
   const phoneDetail = phone.locator('[data-task-detail="1"]');
   assert.equal(await phone.locator('[data-task-row="1"]').count(), 0, 'the list gives way to the task');
   assert((await phoneDetail.boundingBox())!.width > 300, 'the task takes the width');
@@ -733,8 +742,18 @@ try {
   const settled = cli(['wait', id, '--timeout', '0']);
   assert.equal(settled.status, 0, settled.stderr);
   assert.equal(JSON.parse(settled.stdout).task.phase, 'canceled');
-  // A long description starts collapsed to its first line.
+  // Selecting a task is a step in history, which a reload keeps.
   await page.locator('[data-task-row="2"]').click();
+  await page.waitForURL(/\/agents\/tasks\/2$/);
+  await page.getByRole('tab', { name: 'Usage' }).click();
+  await page.waitForURL(/\/agents\/usage$/);
+  await page.goBack();
+  await page.waitForURL(/\/agents\/tasks\/2$/);
+  await page.locator('[data-task-detail="2"]').waitFor();
+  await page.reload();
+  await page.locator('[data-task-detail="2"]').waitFor({ timeout: 15_000 });
+  assert.match(page.url(), /\/agents\/tasks\/2$/);
+  // A long description starts collapsed to its first line.
   const canceledDetail = page.locator('[data-task-detail="2"]');
   const longDescription = canceledDetail.locator('[data-task-description]');
   assert.equal(await longDescription.innerText(), 'Description from stdin.');
@@ -845,8 +864,8 @@ try {
   // Left expanded, the description collapses again once another task is shown.
   await moreDescription.click();
   await until(async () => (await longDescription.innerText()) === body, 'the description did not expand');
-  // From the dialog's background too.
-  await page.getByRole('dialog').first().focus();
+  // From the view's background too.
+  await page.locator('[data-agents-view]').focus();
   await page.keyboard.press('k');
   await detailShown(3);
   // Focus moves into the list, so Tab reaches the tab's controls.

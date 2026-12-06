@@ -126,7 +126,7 @@ export function VscodeSurface({
   const onActivateRef = useRef(onActivate);
   onActivateRef.current = onActivate;
   const modalOpen = useStore(
-    (s) => !!s.overlay || s.settingsOpen || s.fileBrowserOpen || s.switcherOpen || s.windowGridOpen || s.agentGridOpen,
+    (s) => !!s.overlay || s.settingsOpen || s.fileBrowserOpen || s.switcherOpen || s.windowGridOpen,
   );
   const theme = config?.theme ?? STARTUP_THEME;
 

@@ -86,7 +86,7 @@ export function BrowserSurface({
   /** Resolves the running copy with the selected text. */
   const pendingCopy = useRef<((text: string) => void) | null>(null);
   const modalOpen = useStore(
-    (s) => !!s.overlay || s.settingsOpen || s.fileBrowserOpen || s.switcherOpen || s.windowGridOpen || s.agentGridOpen,
+    (s) => !!s.overlay || s.settingsOpen || s.fileBrowserOpen || s.switcherOpen || s.windowGridOpen,
   );
 
   /** Typed while the socket connects, which starts Chromium. */

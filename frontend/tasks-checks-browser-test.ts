@@ -72,10 +72,9 @@ try {
     const { useStore } = await import('/src/state/store.tsx' as string);
     const state = useStore.getState();
     if (state.allSessions.length === 0) return false;
-    state.setAgentGridOpen(true);
+    state.navigateFn('/agents/tasks');
     return true;
   });
-  await page.getByRole('tab', { name: 'Tasks' }).click();
 
   const create = async (title: string, merge: 'Merge once checks pass' | 'I merge the pull request') => {
     await page.getByRole('button', { name: 'New task' }).first().click();

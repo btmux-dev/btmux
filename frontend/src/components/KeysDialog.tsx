@@ -19,6 +19,10 @@ import { cycleTabs, enterTabPanel } from '../lib/tabKeys';
 /** Ordered keybinding-help sections, each matching a set of action names. */
 export const KEY_SECTIONS: { title: string; actions: string[] }[] = [
   {
+    title: 'Views',
+    actions: ['agents', 'panes'],
+  },
+  {
     title: 'Panes',
     actions: [
       'split-horizontal',
@@ -73,7 +77,6 @@ export const KEY_SECTIONS: { title: string; actions: string[] }[] = [
       'last-window',
       'rename-window',
       'window-grid',
-      'agent-grid',
       'kill-window',
       'new-worktree',
       'remove-worktree',

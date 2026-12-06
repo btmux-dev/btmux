@@ -21,7 +21,7 @@ export interface BroadcastTarget {
 interface Props {
   isOpen: boolean;
   targets: BroadcastTarget[];
-  /** Which agents `targets` lists (agent view's session filter); a change ticks every eligible one at the next opening. */
+  /** Which agents `targets` lists (the Agents view's session filter); a change ticks every eligible one at the next opening. */
   scope: string | null;
   onClose: () => void;
 }

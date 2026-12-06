@@ -144,6 +144,9 @@ fn apply(doc: &mut DocumentMut, u: &ConfigUpdate) {
     if let Some(v) = &u.window_sort {
         push(&mut root, "window-sort", name(v));
     }
+    if let Some(v) = &u.start_view {
+        push(&mut root, "start-view", name(v));
+    }
     if let Some(v) = &u.editor {
         push(&mut root, "editor", name(v));
     }

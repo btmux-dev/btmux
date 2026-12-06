@@ -419,18 +419,50 @@ try {
     document.activeElement?.closest('[data-pane-id]')?.getAttribute('data-pane-id'),
   );
   assert(activePane);
-  for (const key of ['s', 'w', 'a']) {
+  const paneFocused = () =>
+    page.waitForFunction(
+      (pane) => document.activeElement?.closest('[data-pane-id]')?.getAttribute('data-pane-id') === pane,
+      activePane,
+    );
+  for (const key of ['s', 'w']) {
     await page.keyboard.press('Control+a');
     await page.keyboard.press(key);
     await page.waitForFunction(() => document.activeElement?.closest('dialog[open]'));
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.querySelector('dialog[open]'));
-    await page.waitForFunction(
-      (pane) => document.activeElement?.closest('[data-pane-id]')?.getAttribute('data-pane-id') === pane,
-      activePane,
-    );
+    await paneFocused();
   }
-  console.log('PASS session switcher, window grid, and agent grid return focus to the active pane');
+  console.log('PASS session switcher and window grid return focus to the active pane');
+
+  // prefix + a toggles the Agents view, which takes the keys, and back to the same pane.
+  const panesUrl = new URL(page.url()).pathname;
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('a');
+  await page.waitForURL(/\/agents\/tasks$/);
+  await page.waitForFunction(() => document.activeElement?.closest('[data-agents-view]'));
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('a');
+  await page.waitForURL((url) => url.pathname === panesUrl);
+  await paneFocused();
+  // A pane action from the Agents view goes back to the panes first, then runs.
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('a');
+  await page.waitForURL(/\/agents\//);
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('"');
+  await page.waitForURL((url) => url.pathname === panesUrl);
+  await page.waitForFunction(() => document.querySelectorAll('[data-pane-id]').length === 3);
+  // The command palette opens over either view.
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('a');
+  await page.waitForURL(/\/agents\//);
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press(':');
+  await page.waitForFunction(() => document.querySelector('dialog[open]'));
+  assert.match(new URL(page.url()).pathname, /^\/agents\//);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  console.log('PASS prefix + a toggles the Agents view, and pane actions return to the panes');
 } finally {
   await browser.close();
 }

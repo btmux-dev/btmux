@@ -678,7 +678,7 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete }: Pro
       maxHeight="90dvh"
       onKeyDown={(e: React.KeyboardEvent) => {
         if (layerTakesEscape(e)) return;
-        // React bubbles portal events to agent view's handler.
+        // React bubbles portal events to the Agents view's handler.
         e.stopPropagation();
         if (e.key === 'Escape') {
           e.preventDefault();

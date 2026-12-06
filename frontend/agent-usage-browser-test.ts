@@ -115,9 +115,8 @@ const prepare = async (page: Page) => {
   });
   await page.evaluate(async () => {
     const { useStore } = await import('/src/state/store.tsx' as string);
-    useStore.getState().setAgentGridOpen(true);
+    useStore.getState().navigateFn('/agents/usage');
   });
-  await page.getByRole('tab', { name: 'Usage', exact: true }).click();
 };
 
 try {
@@ -252,15 +251,15 @@ try {
   assert.equal(await page.locator('[data-usage-total="Tokens"]').textContent(), '73.9K');
   assert.match((await page.locator('[data-usage-total="Reported cost"]').textContent()) ?? '', /0\.25/);
   // Tab moves on from a Usage control, while the Tab hint still changes the view.
-  const selectedView = () => page.locator('dialog[open] [role="tab"][aria-selected="true"]').innerText();
+  const selectedView = () => page.locator('[data-agents-view] [role="tab"][aria-selected="true"]').innerText();
   await page.getByRole('radio', { checked: true }).first().click();
   await page.keyboard.press('Tab');
   assert.equal(await selectedView(), 'Usage');
   await page.getByRole('radio', { checked: true }).first().click();
   await page.getByText('next tab', { exact: true }).click();
-  assert.equal(await selectedView(), 'Live panes');
-  await page.getByText('next tab', { exact: true }).click();
   assert.equal(await selectedView(), 'Tasks');
+  await page.getByText('next tab', { exact: true }).click();
+  assert.equal(await selectedView(), 'Live panes');
   await page.getByText('next tab', { exact: true }).click();
   assert.equal(await selectedView(), 'Usage');
   await page.getByRole('table', { name: 'Agent usage by pane' }).waitFor();

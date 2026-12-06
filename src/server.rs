@@ -912,7 +912,7 @@ pub(crate) async fn api_pane_notify(
         Some((event, alert))
     };
     if let Some((event, alert)) = alert {
-        alert_pane(&mut mgr, pane_id, event, alert);
+        alert_pane(&mut mgr, pane_id, event, alert, None);
     } else {
         tracing::debug!(pane_id = %pane_id, "alert held for background work");
     }
@@ -930,15 +930,17 @@ pub(crate) fn deliver_pane_alert(
         tracing::debug!(pane_id = %pane_id, "alert left to the task runner");
         return;
     }
-    alert_pane(mgr, pane_id, event, alert);
+    alert_pane(mgr, pane_id, event, alert, None);
 }
 
-/// Marks the pane and notifies every client. Returns whether the pane exists.
+/// Marks the pane and notifies every client, of `task_id` if it's a task's.
+/// Returns whether the pane exists.
 pub(crate) fn alert_pane(
     mgr: &mut crate::session::manager::SessionManager,
     pane_id: Uuid,
     event: String,
     alert: PaneAlert,
+    task_id: Option<crate::tasks::TaskId>,
 ) -> bool {
     let Some(pane) = mgr.find_pane_mut(pane_id) else {
         return false;
@@ -952,6 +954,7 @@ pub(crate) fn alert_pane(
         title: alert.title,
         body: alert.body,
         os_client: mgr.alert_client(),
+        task_id,
     };
     let _ = mgr.events().send(serde_json::to_string(&msg).unwrap());
     true
@@ -993,6 +996,7 @@ pub(crate) async fn api_notify(
         title,
         body: cap_text(body.body, 1000),
         os_client: mgr.alert_client(),
+        task_id: None,
     };
     let _ = mgr.events().send(serde_json::to_string(&msg).unwrap());
     StatusCode::NO_CONTENT.into_response()

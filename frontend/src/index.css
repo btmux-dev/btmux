@@ -285,7 +285,7 @@
   }
 }
 
-/* ── Agents nav indicators (components/AgentNavItem.tsx) ──────────────────── */
+/* ── Agent state dots ──────────────────────────────────────────────────────── */
 [data-agent-state='blocked'] {
   --btm-agent: var(--color-warning);
 }

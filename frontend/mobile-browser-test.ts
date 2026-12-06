@@ -908,6 +908,27 @@ try {
   await drawer.getByRole('button', { name: 'Close navigation' }).tap();
   await page.locator('dialog.btm-side-nav').waitFor({ state: 'hidden' });
 
+  // The dock and the drawer switch views; the Agents view is fullscreen, with no keys.
+  const panesUrl = new URL(page.url()).pathname;
+  const quick = page.getByRole('toolbar', { name: 'Quick actions' });
+  await quick.getByRole('button', { name: /^Agents/ }).tap();
+  await page.waitForURL(/\/agents\/tasks$/);
+  const agentsView = page.locator('[data-agents-view]');
+  const viewBox = (await agentsView.boundingBox())!;
+  assert(viewBox.width >= (await page.evaluate(() => innerWidth)) - 16, 'the Agents view takes the width');
+  assert.equal(await quick.getByRole('button', { name: 'Keys' }).count(), 0, 'no keys in the Agents view');
+  await quick.getByRole('button', { name: 'Panes', exact: true }).tap();
+  await page.waitForURL((u) => u.pathname === panesUrl);
+  await agentsView.waitFor({ state: 'detached' });
+  await keys('Menu').tap();
+  await drawer.getByRole('link', { name: /^Agents/ }).tap();
+  await page.waitForURL(/\/agents\/tasks$/);
+  await page.locator('dialog.btm-side-nav').waitFor({ state: 'hidden' });
+  await keys('Menu').tap();
+  await drawer.getByRole('link', { name: 'Panes', exact: true }).tap();
+  await page.waitForURL((u) => u.pathname === panesUrl);
+  await page.locator('dialog.btm-side-nav').waitFor({ state: 'hidden' });
+
   // `btmux pick` fits the screen and takes taps and the key bar's keys.
   const pickPane = await page.evaluate(async () => {
     const { useStore } = await import('/src/state/store.tsx' as string);

@@ -103,6 +103,7 @@ type Draft = {
   showPaneTitles: boolean;
   sessionSort: ClientConfig['session_sort'];
   windowSort: ClientConfig['window_sort'];
+  startView: ClientConfig['start_view'];
   editor: ClientConfig['editor'];
   vimMode: boolean;
   chatAgent: ClientConfig['chat_default_agent'];
@@ -171,6 +172,7 @@ function initialDraft(config: ClientConfig): Draft {
     showPaneTitles: getShowPaneTitles(config),
     sessionSort: config.session_sort,
     windowSort: config.window_sort,
+    startView: config.start_view,
     editor: config.editor,
     vimMode: config.vim_mode,
     chatAgent: config.chat_default_agent,
@@ -230,6 +232,7 @@ function toConfigUpdate(draft: Draft, dirty: Set<DraftKey>): ConfigUpdate {
   if (dirty.has('showPaneTitles')) update.show_pane_titles = draft.showPaneTitles;
   if (dirty.has('sessionSort')) update.session_sort = draft.sessionSort;
   if (dirty.has('windowSort')) update.window_sort = draft.windowSort;
+  if (dirty.has('startView')) update.start_view = draft.startView;
   if (dirty.has('editor')) update.editor = draft.editor;
   if (dirty.has('vimMode')) update.vim_mode = draft.vimMode;
   if (dirty.has('chatAgent')) update.chat_default_agent = draft.chatAgent;
@@ -352,6 +355,7 @@ const OPTION_NAMES: Record<DraftKey, string> = {
   showPaneTitles: 'show-pane-titles',
   sessionSort: 'session-sort',
   windowSort: 'window-sort',
+  startView: 'start-view',
   editor: 'editor',
   vimMode: 'vim native-editor',
   chatAgent: 'default-agent chat',
@@ -881,6 +885,15 @@ export function ConfigPage({ config, send, request }: Props) {
         'Pane switch borders, panes growing and shrinking as they split and close, and shader wallpapers.',
       ),
       toggle('showPaneTitles', 'Show pane titles', 'Title bar with command, directory, and size above each pane.'),
+      choose(
+        'startView',
+        'Start view',
+        [
+          { value: 'panes', label: 'Panes', description: "The last session's panes." },
+          { value: 'agents', label: 'Agents', description: 'Tasks, live panes, and usage.' },
+        ],
+        'What opens when the address names no session or view.',
+      ),
       choose('sessionSort', 'Session sort', ordering, 'The order of the session list.'),
       choose(
         'windowSort',

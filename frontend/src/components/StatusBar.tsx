@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { TabList, Tab } from '@astryxdesign/core/TabList';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Button } from '@astryxdesign/core/Button';
@@ -28,6 +28,7 @@ import { newChat } from '../lib/chat/agents';
 import type { AgentCli } from '../generated/protocol';
 import { ReconnectingIndicator } from './ConnectionBanner';
 import type { AgentState } from '../state/types';
+import { isAgentsPath, showPanes } from '../lib/views';
 
 /** A window shows its most urgent agent; a result to read outranks one that resumes by itself. */
 const AGENT_ORDER: readonly AgentState[] = ['blocked', 'working', 'done', 'waiting', 'idle', 'unknown'];
@@ -41,6 +42,8 @@ export function StatusBar({ sessionId, send }: { sessionId: string; send: (messa
   const prefixActive = useStore((state) => state.prefixActive);
   const keyOverlay = useStore((state) => state.keyOverlay);
   const navigate = useNavigate();
+  // In the Agents view no window is shown; a window's tab goes back to the panes.
+  const agentsShown = isAgentsPath(useLocation().pathname);
   const narrow = useMediaQuery(NARROW_QUERY);
   useSyncExternalStore(
     (callback) => {
@@ -60,11 +63,11 @@ export function StatusBar({ sessionId, send }: { sessionId: string; send: (messa
     state().setSettingsOpen(false);
     state().setSwitcherOpen(false);
     state().setWindowGridOpen(false);
-    state().setAgentGridOpen(false);
   };
   const openFiles = (mode: FileBrowserMode) => {
     if (!pane) return;
     closeModals();
+    showPanes(navigate, sessions);
     if (mode === 'files') void openFileBrowserFiles(pane.id, pane.cwd ?? null);
     else state().setFileBrowserOpen(true, pane.cwd ?? null, pane.id, mode);
   };
@@ -90,6 +93,7 @@ export function StatusBar({ sessionId, send }: { sessionId: string; send: (messa
     onNew: (agent: AgentCli) => {
       closeModals();
       state().setFileBrowserOpen(false);
+      showPanes(navigate, sessions);
       newChat(session.id, agent);
     },
   };
@@ -119,7 +123,7 @@ export function StatusBar({ sessionId, send }: { sessionId: string; send: (messa
         }}
       />
       <TabList
-        value={activeWindow?.id ?? ''}
+        value={agentsShown ? '' : (activeWindow?.id ?? '')}
         onChange={(id) => {
           const index = session.windows.findIndex((item) => item.id === id);
           if (index < 0) return;
