@@ -596,6 +596,8 @@ mod tests {
             marked_ready: Some(false),
             merge_in_flight: false,
             attention: None,
+            waits: Vec::new(),
+            usage: None,
             cleaned_up: false,
             check_rounds: Vec::new(),
             request: None,

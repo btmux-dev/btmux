@@ -740,6 +740,7 @@ async fn main() {
         let (snapshots, commands) = {
             let mgr = state.write().await;
             mgr.chats.save_all();
+            mgr.tasks.flush();
             (mgr.all_snapshots(), mgr.command_panes())
         };
         if let Err(error) = persistence::save(&path, &snapshots, &commands) {

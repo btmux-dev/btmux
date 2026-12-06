@@ -77,13 +77,19 @@ done
 if [ "$name" = codex ]; then
   model="${model:-fake-gpt}"
   record='{"key":"event.name","value":{"stringValue":"codex.sse_event"}},{"key":"event.kind","value":{"stringValue":"response.completed"}},{"key":"input_token_count","value":{"intValue":"1000"}}'
+  tool='codex.tool_result'
 else
   model="${model:-fake-opus}-1"
   record='{"key":"event.name","value":{"stringValue":"claude_code.api_request"}}'
+  tool='claude_code.tool_result'
 fi
+# A request and a tool call.
 telemetry() {
+  local now turn
+  now=$(bun -e 'process.stdout.write(String(BigInt(Date.now()) * 1_000_000n))')
+  turn="{\"key\":\"turn\",\"value\":{\"stringValue\":\"$$-$RANDOM\"}}"
   curl -sS --fail -X POST -H "Authorization: Bearer $BTMUX_AUTH_TOKEN" -H 'Content-Type: application/json' \
-    --data-binary "{\"resourceLogs\":[{\"scopeLogs\":[{\"logRecords\":[{\"timeUnixNano\":\"$(bun -e 'process.stdout.write(String(BigInt(Date.now()) * 1_000_000n))')\",\"attributes\":[$record,{\"key\":\"model\",\"value\":{\"stringValue\":\"$model\"}},{\"key\":\"turn\",\"value\":{\"stringValue\":\"$$-$RANDOM\"}}]}]}]}]}" \
+    --data-binary "{\"resourceLogs\":[{\"scopeLogs\":[{\"logRecords\":[{\"timeUnixNano\":\"$now\",\"attributes\":[$record,{\"key\":\"model\",\"value\":{\"stringValue\":\"$model\"}},$turn]},{\"timeUnixNano\":\"$now\",\"attributes\":[{\"key\":\"event.name\",\"value\":{\"stringValue\":\"$tool\"}},$turn]}]}]}]}" \
     "$BTMUX_API_URL/api/panes/$BTMUX_PANE_ID/telemetry/v1/logs" >/dev/null || true
 }
 

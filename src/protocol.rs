@@ -165,6 +165,8 @@ fn generated_protocol_is_current() {
         crate::tasks::Report::decl(&config),
         crate::tasks::Step::decl(&config),
         crate::tasks::ModelWindow::decl(&config),
+        crate::tasks::Attempt::decl(&config),
+        crate::tasks::Wait::decl(&config),
         crate::tasks::AttentionReason::decl(&config),
         crate::tasks::Attention::decl(&config),
         crate::tasks::PrStatus::decl(&config),

@@ -33,7 +33,7 @@ const MAX_MODELS: usize = 32;
 const HISTORY_SECONDS: u64 = 24 * 3600;
 const MAX_VALUE: f64 = 1e15;
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Debug)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[cfg_attr(test, derive(utoipa::ToSchema))]
 pub struct AgentUsage {
@@ -51,7 +51,7 @@ pub struct AgentUsage {
 }
 
 impl AgentUsage {
-    fn add(&mut self, other: &Self) {
+    pub(crate) fn add(&mut self, other: &Self) {
         self.input_tokens = (self.input_tokens + other.input_tokens).min(MAX_VALUE);
         self.output_tokens = (self.output_tokens + other.output_tokens).min(MAX_VALUE);
         self.cached_tokens = (self.cached_tokens + other.cached_tokens).min(MAX_VALUE);
@@ -65,6 +65,33 @@ impl AgentUsage {
             self.cost_usd = Some((self.cost_usd.unwrap_or_default() + cost).min(MAX_VALUE));
         }
     }
+
+    /// What's left after taking away `other`, a part of it.
+    pub(crate) fn without(&self, other: &Self) -> Self {
+        let less = |a: f64, b: f64| (a - b).max(0.0);
+        Self {
+            input_tokens: less(self.input_tokens, other.input_tokens),
+            output_tokens: less(self.output_tokens, other.output_tokens),
+            cached_tokens: less(self.cached_tokens, other.cached_tokens),
+            cache_write_tokens: less(self.cache_write_tokens, other.cache_write_tokens),
+            reasoning_tokens: less(self.reasoning_tokens, other.reasoning_tokens),
+            requests: less(self.requests, other.requests),
+            tool_calls: less(self.tool_calls, other.tool_calls),
+            duration_ms: less(self.duration_ms, other.duration_ms),
+            cost_usd: self
+                .cost_usd
+                .map(|cost| less(cost, other.cost_usd.unwrap_or_default())),
+        }
+    }
+}
+
+/// A sample counted for the first time, for attributing to a task step.
+pub(crate) struct Accepted {
+    pub agent: &'static str,
+    /// When it happened, in Unix milliseconds: a log record's time, or a
+    /// delta point's end, though its usage may have begun before.
+    pub at: u64,
+    pub usage: AgentUsage,
 }
 
 #[derive(Clone, Serialize)]
@@ -194,20 +221,26 @@ impl TelemetryStore {
         panes
     }
 
+    #[cfg(test)]
     fn ingest(&mut self, pane_id: Uuid, samples: Vec<Sample>, now: u64) -> bool {
+        !self.accept(pane_id, samples, now).is_empty()
+    }
+
+    /// Counts the samples not counted before, and returns them.
+    fn accept(&mut self, pane_id: Uuid, samples: Vec<Sample>, now: u64) -> Vec<Accepted> {
         if samples.is_empty() {
-            return false;
+            return Vec::new();
         }
         self.panes
             .retain(|_, pane| pane.updated_at + HISTORY_SECONDS > now);
         let mut pane = self.panes.remove(&pane_id).unwrap_or_default();
-        let mut changed = false;
-        for sample in samples {
-            changed |= pane.ingest(sample, now);
-        }
+        let accepted: Vec<_> = samples
+            .into_iter()
+            .filter_map(|sample| pane.ingest(sample, now))
+            .collect();
         // A new pane with no accepted samples must not displace another.
         if pane.updated_at == 0 {
-            return false;
+            return accepted;
         }
         for series in &mut pane.series {
             series
@@ -226,7 +259,7 @@ impl TelemetryStore {
             }
         }
         self.panes.insert(pane_id, pane);
-        changed
+        accepted
     }
 }
 
@@ -310,24 +343,24 @@ impl PaneTelemetry {
         &mut self.series[index]
     }
 
-    fn ingest(&mut self, mut sample: Sample, now: u64) -> bool {
+    fn ingest(&mut self, mut sample: Sample, now: u64) -> Option<Accepted> {
         let seconds = if sample.timestamp == 0 {
             now
         } else {
             sample.timestamp / 1_000_000_000
         };
         if seconds < now.saturating_sub(HISTORY_SECONDS) || seconds > now + 300 {
-            return false;
+            return None;
         }
         if let Some((start, delta)) = sample.delta {
             if !delta.is_finite() || !(0.0..=MAX_VALUE).contains(&delta) || sample.timestamp == 0 {
-                return false;
+                return None;
             }
             // Each point stands alone, so a late retry still counts once.
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             (sample.identity, start, sample.timestamp).hash(&mut hasher);
             if !self.remember(hasher.finish()) {
-                return false;
+                return None;
             }
             sample.usage.input_tokens *= delta;
             sample.usage.output_tokens *= delta;
@@ -335,7 +368,7 @@ impl PaneTelemetry {
             sample.usage.cache_write_tokens *= delta;
             sample.usage.cost_usd = sample.usage.cost_usd.map(|cost| cost * delta);
         } else if !self.remember(sample.identity) {
-            return false;
+            return None;
         }
         self.updated_at = now;
         let minute = seconds / 60 * 60;
@@ -345,7 +378,15 @@ impl PaneTelemetry {
             .or_default()
             .add(&sample.usage);
         self.dirty.insert(minute);
-        true
+        Some(Accepted {
+            agent: sample.agent,
+            at: if sample.timestamp == 0 {
+                now * 1000
+            } else {
+                sample.timestamp / 1_000_000
+            },
+            usage: sample.usage,
+        })
     }
 
     /// False if `identity` was already seen.
@@ -502,7 +543,9 @@ async fn collect(
         .collect();
     mgr.tasks.record_models(id, &requests);
     let previous: Vec<_> = mgr.telemetry.panes.keys().copied().collect();
-    let changed = mgr.telemetry.ingest(id, samples, now);
+    let accepted = mgr.telemetry.accept(id, samples, now);
+    mgr.tasks.record_usage(id, &accepted);
+    let changed = !accepted.is_empty();
     let removed_panes: Vec<_> = previous
         .into_iter()
         .filter(|id| !mgr.telemetry.panes.contains_key(id))
@@ -1394,6 +1437,68 @@ mod tests {
         assert_eq!(snapshots(&*state.read().await)[0].totals.requests, 1.0);
         let serialized = serde_json::to_string(&snapshots(&*state.read().await)).unwrap();
         assert!(!serialized.contains("event.name"));
+    }
+
+    #[tokio::test]
+    async fn task_steps_count_retried_exports_once() {
+        use crate::tasks::{AgentCli, StepKind};
+        let (app, state, pane) = app().await;
+        let other = Uuid::new_v4();
+        let now = now_seconds();
+        let since = (now - 60) * 1000;
+        {
+            let mut mgr = state.write().await;
+            mgr.telemetry.pane_closed(other, false);
+            let id = crate::tasks::create(&mgr, crate::tasks::tests::spec()).unwrap();
+            mgr.tasks.update(id, |task| {
+                task.steps = vec![
+                    crate::tasks::tests::launched(
+                        StepKind::Implement,
+                        AgentCli::Codex,
+                        pane,
+                        since,
+                        None,
+                    ),
+                    crate::tasks::tests::launched(
+                        StepKind::Review,
+                        AgentCli::Claude,
+                        other,
+                        since,
+                        None,
+                    ),
+                ];
+            });
+        }
+        let log = serde_json::to_vec(&completion(now)).unwrap();
+        let delta = metric(123.0, now, now - 10, 1, "input").encode_to_vec();
+        for _ in 0..2 {
+            let response = app
+                .clone()
+                .oneshot(request(pane, "logs", "application/json", log.clone()))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let response = app
+                .clone()
+                .oneshot(request(
+                    other,
+                    "metrics",
+                    "application/x-protobuf",
+                    delta.clone(),
+                ))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+        }
+        let task = state.read().await.tasks.list().pop().unwrap();
+        let implement = task.steps[0].usage.clone().unwrap();
+        assert_eq!(
+            (implement.input_tokens, implement.cached_tokens),
+            (1000.0, 800.0)
+        );
+        assert_eq!(implement.requests, 1.0);
+        assert_eq!(task.steps[1].usage.clone().unwrap().input_tokens, 123.0);
+        assert_eq!(task.usage.unwrap().input_tokens, 1123.0);
     }
 
     #[tokio::test]

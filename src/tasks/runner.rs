@@ -54,16 +54,21 @@ pub fn spawn(state: AppState) {
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut runner = Runner::default();
         loop {
-            tokio::select! {
-                _ = tick.tick() => {}
-                _ = wake.notified() => {}
+            let ticked = tokio::select! {
+                _ = tick.tick() => true,
+                _ = wake.notified() => false,
                 event = statuses.recv() => {
                     if let Err(broadcast::error::RecvError::Closed) = event {
                         return;
                     }
+                    false
                 }
-            }
+            };
             runner.pass(&state).await;
+            // Usage arrives with every export, so it goes out on the tick.
+            if ticked {
+                state.read().await.tasks.flush();
+            }
         }
     });
 }
@@ -102,14 +107,7 @@ pub(super) async fn resume_interrupted(state: &AppState) {
                 task.planner_pane = None;
             }
             if let Some(step) = task.current_step_mut() {
-                step.pane_id = None;
-                step.launched = false;
-                step.started_at = now();
-                step.restarted = true;
-                step.reminded = false;
-                step.models.clear();
-                step.model_requests.clear();
-                step.model_window = None;
+                step.restart();
             }
         });
     }
@@ -1944,6 +1942,8 @@ mod tests {
             marked_ready: Some(false),
             merge_in_flight: false,
             attention: None,
+            waits: Vec::new(),
+            usage: None,
             cleaned_up: false,
             check_rounds: Vec::new(),
             request: None,
