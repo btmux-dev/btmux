@@ -917,7 +917,7 @@ try {
   const viewBox = (await agentsView.boundingBox())!;
   assert(viewBox.width >= (await page.evaluate(() => innerWidth)) - 16, 'the Agents view takes the width');
   assert.equal(await quick.getByRole('button', { name: 'Keys' }).count(), 0, 'no keys in the Agents view');
-  // The task timeline scrolls sideways, its labels kept at the left; a tap on a row opens its task.
+  // The task timeline stacks each title over a full-width track, with no sideways scrolling; a tap on a row opens its task.
   await page.evaluate(async () => {
     const { useStore } = await import('/src/state/store.tsx' as string);
     const now = Math.floor(Date.now() / 1000);
@@ -927,29 +927,89 @@ try {
       reported_at: null, head: null, restarted: false, reminded: false, models: [], chat: null, usage: null,
       attempts: [], waits: [], model_window: null,
     });
-    useStore.setState({
-      tasks: [{
-        id: 1, title: 'A task with a title too long for a phone', body: '', repo: '/r', repo_root: '/r', repo_name: 'r',
+    // Four days of tasks, a few a day with idle gaps between them; #1 is the newest.
+    const tasks = [];
+    for (let i = 0; i < 16; i++) {
+      const end = now - 60 - Math.floor(i / 4) * 86400 - (i % 4) * 2 * 3600;
+      tasks.push({
+        id: i + 1, title: `A task with a title too long for a phone ${i + 1}`, body: '', repo: '/r', repo_root: '/r', repo_name: 'r',
         base: 'main', base_commit: null, plan: null, implementer: agent, planner_implements: false, stages: [],
         merge: 'manual', planner_questions: 'ask', implementer_questions: 'ask', reviewer_questions: 'decide',
-        interface: 'tui', permissions: 'auto', created_at: now - 3600, finished_at: now, phase: 'done',
-        steps: [step('implement', now - 3500, now - 1800), step('review', now - 1800, now - 60)],
+        interface: 'tui', permissions: 'auto', created_at: end - 3600, finished_at: end, phase: 'done',
+        steps: [step('implement', end - 3500, end - 1800), step('review', end - 1800, end - 60)],
         session_id: null, window_id: null, shell_pane: null, planner_pane: null, implementer_pane: null,
         worktree: null, branch: null, created_session: false, pr: null, merge_requested_at: null,
         merge_duration: null, merge_armed: false, marked_ready: null, attention: null, waits: [], usage: null,
         cleaned_up: false, check_rounds: [], request: null, dependencies: [], cancel_reason: null,
-      }],
-    });
+      });
+    }
+    // One waited on you across three nights, so breaks show on its row, behind its wait.
+    const long = structuredClone(tasks[1]);
+    const begin = now - 3 * 86400 - 3600;
+    Object.assign(long, { id: 17, title: 'A task waiting for days', created_at: begin, finished_at: now - 600 });
+    long.steps = [step('implement', begin, now - 1200)];
+    Object.assign(long.steps[0], { waits: [{ since: begin + 1800, until: now - 3000, reason: 'question' }] });
+    tasks.push(long);
+    useStore.setState({ tasks });
   });
   await page.getByRole('radio', { name: 'Timeline', exact: true }).tap();
   const timelineLabel = page.locator('[data-timeline-row="1"]').getByRole('button', { name: /^#1 / });
   await timelineLabel.waitFor();
-  const scroller = page.locator('[data-task-timeline-all] .overflow-auto').first();
-  assert(await scroller.evaluate((el) => el.scrollWidth > el.clientWidth), 'the timeline scrolls sideways');
-  const labelLeft = (await timelineLabel.boundingBox())!.x;
-  await scroller.evaluate((el) => (el.scrollLeft = el.scrollWidth));
-  await waitForAsync(page, async () => document.querySelector('[data-task-timeline-all] .overflow-auto')!.scrollLeft > 0);
-  assert.equal((await timelineLabel.boundingBox())!.x, labelLeft, 'labels stay at the left');
+  const checkTimeline = async (what: string) => {
+    const problems = await page.evaluate(() => {
+      const out: string[] = [];
+      const scroller = document.querySelector('[data-task-timeline-all] [data-timeline-scroller]')!;
+      if (scroller.scrollWidth > scroller.clientWidth) out.push(`scrolls sideways: ${scroller.scrollWidth} > ${scroller.clientWidth}`);
+      // Labels don't overlap.
+      const labels = [...document.querySelectorAll('[data-task-timeline-all] [data-timeline-tick]')]
+        .map((el) => el.getBoundingClientRect())
+        .sort((a, b) => a.left - b.left);
+      if (labels.length < 2) out.push(`${labels.length} tick labels`);
+      labels.slice(1).forEach((r, i) => {
+        if (r.left < labels[i].right) out.push(`tick labels overlap at ${r.left}`);
+      });
+      // Titles sit above their tracks, which take the width.
+      for (const row of document.querySelectorAll('[data-task-timeline-all] [data-timeline-row]')) {
+        const title = row.querySelector('button')!.getBoundingClientRect();
+        const track = row.querySelector('[data-timeline-track]')?.getBoundingClientRect();
+        if (track && track.top < title.bottom - 1) out.push('a title beside its track');
+        if (track && track.width < scroller.clientWidth - 2) out.push(`a track ${track.width}px wide`);
+      }
+      // Nothing covers a bar's center, not even a break hit-tested, and breaks stay in their track.
+      const breaks = [...document.querySelectorAll<HTMLElement>('[data-task-timeline-all] [data-timeline-break]')];
+      for (const b of breaks) {
+        b.style.pointerEvents = 'auto';
+        const box = b.getBoundingClientRect();
+        const track = b.closest('[data-timeline-track]')!.getBoundingClientRect();
+        if (box.top < track.top || box.bottom > track.bottom) out.push('a break leaks out of its track');
+      }
+      for (const seg of document.querySelectorAll('[data-task-timeline-all] [data-timeline-segment]:not([data-timeline-segment="setup"])')) {
+        const r = seg.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        if (r.width < 2) out.push(`a bar ${r.width}px wide`);
+        const view = scroller.getBoundingClientRect();
+        // Below the sticky axis.
+        const top = Math.max(view.top, document.querySelector('[data-task-timeline-all] [data-timeline-axis]')!.getBoundingClientRect().bottom);
+        const shown = r.top + r.height / 2 > top && r.top + r.height / 2 < Math.min(view.bottom, innerHeight);
+        if (shown && !hit?.closest('[data-timeline-segment]')) out.push(`a bar's center is covered by ${hit?.outerHTML.slice(0, 80)}`);
+      }
+      for (const b of breaks) b.style.pointerEvents = '';
+      return out;
+    });
+    assert.deepEqual(problems, [], what);
+  };
+  // The last day's tasks show first; older ones on request.
+  assert.equal(await page.locator('[data-task-timeline-all] [data-timeline-row]').count(), 6);
+  await checkTimeline('recent tasks');
+  await page.getByRole('button', { name: 'Show 11 older tasks', exact: true }).tap();
+  await page.locator('[data-timeline-row="16"]').waitFor();
+  await checkTimeline('all tasks');
+  const breakCount = await page.locator('[data-task-timeline-all] [data-timeline-break]').count();
+  assert(breakCount > 0 && breakCount <= 8, `${breakCount} breaks`);
+  assert.equal(await page.locator('[data-timeline-track="17"] [data-timeline-break]').count(), breakCount, 'only the long task spans breaks');
+  await page.getByRole('radio', { name: 'Wall clock', exact: true }).tap();
+  await checkTimeline('wall clock');
+  await page.getByRole('radio', { name: 'Active time', exact: true }).tap();
   await timelineLabel.tap();
   await page.waitForURL(/\/agents\/tasks\/1$/);
   await page.locator('[data-task-timeline="1"] [data-timeline-track="1"]').waitFor();
