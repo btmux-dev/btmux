@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import { dialogSize } from '../lib/dialogSize';
 import { Layout, LayoutContent, LayoutFooter, HStack, VStack } from '@astryxdesign/core/Layout';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { CheckboxList, CheckboxListItem } from '@astryxdesign/core/CheckboxList';
@@ -156,7 +157,7 @@ export function AgentBroadcastDialog({ isOpen, targets, scope, onClose }: Props)
         if (!value) onClose();
       }}
       purpose="form"
-      width={560}
+      {...dialogSize('M')}
       onKeyDown={(e: React.KeyboardEvent) => {
         // React bubbles portal events to the grid's handler.
         e.stopPropagation();

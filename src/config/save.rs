@@ -32,7 +32,7 @@ pub fn render(path: &Path, update: &ConfigUpdate) -> Result<Saved, String> {
     })
 }
 
-/// What Settings' Show TOML shows: the file `render` would write, also as
+/// What Settings' Config file tab shows: the file `render` would write, also as
 /// Home Manager Nix.
 #[derive(Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -106,7 +106,7 @@ fn read_only(path: &Path, target: &Path) -> String {
         ""
     };
     format!(
-        "{} is read-only{managed}. Copy the file from Show TOML (or its Home Manager Nix) instead.",
+        "{} is read-only{managed}. Copy the file from Settings' Config file tab (or its Home Manager Nix) instead.",
         path.display()
     )
 }
@@ -586,7 +586,7 @@ mod tests {
         std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o444)).unwrap();
         let error = render(&link, &update).err().unwrap();
         assert!(error.contains("read-only"), "{error}");
-        // Show TOML still previews it.
+        // The Config file tab still previews it.
         let update = ConfigUpdate {
             prefix: Some("C-b".into()),
             ..ConfigUpdate::default()

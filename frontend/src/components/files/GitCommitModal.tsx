@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import { dialogSize } from '../../lib/dialogSize';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { TextArea } from '@astryxdesign/core/TextArea';
@@ -69,7 +70,7 @@ export function GitCommitModal({ open, onOpenChange, onCommit }: GitCommitModalP
       isOpen={open}
       onOpenChange={handleOpenChange}
       purpose="form"
-      width={640}
+      {...dialogSize('S')}
       onMouseDown={(event) => event.stopPropagation()}
       onKeyDownCapture={(event) => {
         if (event.key === 'Enter' && event.ctrlKey && !event.nativeEvent.isComposing && !committing) {

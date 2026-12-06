@@ -743,7 +743,7 @@ try {
   await page.keyboard.press('Shift+Tab');
   assert.equal(await settingsTab(), firstTab, 'Shift+Tab selects the previous tab');
   await page.keyboard.press('Shift+Tab');
-  assert.equal(await settingsTab(), 'Connect', 'Shift+Tab wraps to the last tab');
+  assert.equal(await settingsTab(), 'Config file', 'Shift+Tab wraps to the last tab');
   await page.keyboard.press('Tab');
   // ArrowDown enters the panel, where Tab moves between its controls.
   await page.keyboard.press('ArrowDown');
@@ -779,7 +779,7 @@ try {
   await page.mouse.move(0, 0);
   await dialog.getByLabel('File level', { exact: true }).focus();
   const footer: (string | undefined)[] = [];
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 4; i++) {
     await page.keyboard.press('Tab');
     footer.push(
       await page.evaluate(() => {
@@ -788,7 +788,7 @@ try {
       }),
     );
   }
-  assert.deepEqual(footer, ['Reset', 'Show TOML', 'Close', 'Apply', 'Save']);
+  assert.deepEqual(footer, ['Reset', 'Close', 'Apply', 'Save']);
   assert.equal(await settingsTab(), 'Logging', 'Tab in the footer keeps the tab');
   // Typing outside a field searches every tab.
   const search = dialog.getByRole('textbox', { name: 'Search settings', exact: true });
@@ -871,8 +871,10 @@ try {
     bindLabel,
     'the edited binding keeps focus',
   );
+  // The config file is a tab, and the dialog keeps its size.
+  const settingsBox = (await dialog.boundingBox())!;
+  await dialog.getByRole('tab', { name: 'Config file', exact: true }).click();
   // ArrowDown stays in the generated TOML.
-  await dialog.getByRole('switch', { name: 'Show TOML', exact: true }).click();
   await dialog.getByRole('textbox', { name: 'Generated TOML', exact: true }).focus();
   await page.keyboard.press('ArrowDown');
   assert.equal(await page.evaluate(() => document.activeElement?.tagName), 'TEXTAREA');
@@ -887,7 +889,7 @@ try {
   assert(nixText.includes('\nprograms.btmux.settings = {\n'), nixText);
   assert.match(nixText.slice(nixText.indexOf('\n  keys = {\n')), /^ {4}[\w-]+ = "F9";$/m);
   await dialog.getByRole('radio', { name: 'config.toml', exact: true }).click();
-  await dialog.getByRole('switch', { name: 'Show TOML', exact: true }).click();
+  assert.deepEqual(await dialog.boundingBox(), settingsBox, 'the config file tab keeps the size');
   await page.keyboard.press('Escape');
   if (await dialog.count()) await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'hidden' });
