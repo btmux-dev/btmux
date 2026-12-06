@@ -204,7 +204,7 @@ export class KeyCaster {
   }
 
   /**
-   * A keydown to `terminal` (a pane or popup id, or null), committed by
+   * A keydown to `terminal` (its `inputKey`, or null), committed by
    * `flush` once `note` had its say. A synthetic key right after a real one
    * replaces it, as the mobile key bar's copies do.
    */

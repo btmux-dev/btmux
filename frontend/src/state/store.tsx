@@ -290,6 +290,14 @@ function initialKeyOverlay(): boolean {
 // Terminals of a pane that a later one replaced in `terminals`, oldest first.
 const replacedTerminals = new Map<string, Terminal[]>();
 
+/** The registered terminal rendered into `element`, whichever `terminals` lists for its pane. */
+export function terminalAt(element: Element | null | undefined): Terminal | undefined {
+  if (!element) return undefined;
+  for (const term of useStore.getState().terminals.values()) if (term.element === element) return term;
+  for (const list of replacedTerminals.values()) for (const term of list) if (term.element === element) return term;
+  return undefined;
+}
+
 export const useStore = create<AppStore>((set, get) => ({
   sessions: [],
   allSessions: [],

@@ -4,7 +4,7 @@ import { useStore } from '../state/store';
 import { announceWallpaperKeyboardCursor } from '../lib/wallpaperInteraction';
 import { clipboardImage, pasteImage } from '../lib/pasteImage';
 import { paneMessageHandler } from '../lib/paneSocket';
-import { terminalInput, type InputSocket } from '../lib/terminalInput';
+import { inputKey, terminalInput, type InputSocket } from '../lib/terminalInput';
 import type { ConnectionState } from '../lib/connectionState';
 import { onWake, PING, resuming, watchSocket } from '../lib/liveness';
 import { windowAttended } from '../lib/windowAttention';
@@ -106,7 +106,7 @@ export function usePaneTerminal({
       let ready = false;
       let input: InputSocket | null = null;
       const detachInput = () => {
-        if (input) terminalInput.detach(paneId, input);
+        if (input) terminalInput.detach(inputKey(term), input);
         input = null;
       };
 
@@ -206,7 +206,7 @@ export function usePaneTerminal({
                 ready = true;
                 attempts = 0;
                 detachInput();
-                input = terminalInput.attach(paneId, (on) => {
+                input = terminalInput.attach(inputKey(term), (on) => {
                   if (ws === socket && socket.readyState === WebSocket.OPEN)
                     socket.send(JSON.stringify({ type: 'watch_input', on }));
                 });

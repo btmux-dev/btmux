@@ -17,6 +17,7 @@ import {
   formatTimeSpent,
   groupTasks,
   needsYouCount,
+  paneRole,
   plannedSteps,
   profileOf,
   rowTiming,
@@ -569,4 +570,32 @@ test('a cancellation carries along cancel links, as the server settles it', () =
   expect(cancelEffects(tasks[0], tasks)).toEqual({ canceled: [2, 3, 6], drafts: [5], unblocked: [4] });
   const merged = task(1, { phase: 'merged', pr: mergedPr('merged') });
   expect(cancelEffects(merged, [merged, ...tasks.slice(1)])).toEqual({ canceled: [], drafts: [], unblocked: [] });
+});
+
+test('names the agent in a pane by its last step there', () => {
+  const plan = { planner: agy, review: null };
+  const at = (kind: Task['steps'][number]['kind'], pane: string) => ({ ...step(kind), pane_id: pane });
+  // The planner implements in its own pane, so the pane is both.
+  const both = { plan, planner_implements: true, planner_pane: 'p', implementer_pane: 'p' };
+  expect(paneRole(task(1, { ...both, steps: [at('plan', 'p')] }), 'p').role).toBe('Planner');
+  for (const kind of ['implement', 'self_review', 'fix', 'fix_checks', 'resolve_conflicts'] as const) {
+    expect(paneRole(task(1, { ...both, steps: [at('plan', 'p'), at(kind, 'p')] }), 'p').role).toBe('Implementer');
+  }
+  expect(paneRole(task(1, { ...both, steps: [at('plan', 'p'), at('revise', 'p')] }), 'p').role).toBe('Planner');
+  expect(paneRole(task(1, { steps: [at('plan_review', 'r')] }), 'r').role).toBe('Plan reviewer');
+  expect(paneRole(task(1, { steps: [at('review', 'r')] }), 'r')).toEqual({
+    role: 'Reviewer',
+    agent: agentLabel(codex, [], true),
+  });
+  // Without a step there: the implementer's pane first, with the planner's agent if it implements.
+  expect(paneRole(task(1, { ...both, phase: 'ready' }), 'p')).toEqual({
+    role: 'Implementer',
+    agent: agentLabel(agy),
+  });
+  expect(paneRole(task(1, { plan, planner_pane: 'p' }), 'p')).toEqual({ role: 'Planner', agent: agentLabel(agy) });
+  expect(paneRole(task(1, { implementer_pane: 'i' }), 'i')).toEqual({
+    role: 'Implementer',
+    agent: agentLabel(emptySpec().implementer!),
+  });
+  expect(paneRole(task(1), 'shell')).toEqual({ role: 'Shell', agent: null });
 });

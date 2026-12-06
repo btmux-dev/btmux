@@ -98,9 +98,10 @@ function sendPrefixToTaskAgent(target: EventTarget | null, p: ParsedKey, send: (
   const surface = target instanceof Element ? target.closest<HTMLElement>('[data-task-agent]') : null;
   const paneId = surface?.dataset.taskAgent;
   if (!surface || !paneId) return false;
-  const chat = surface.querySelector('[data-chat-pane] [contenteditable="true"], [data-chat-pane] textarea');
-  if (chat) {
-    dispatchKey(chat, p.key, { ctrlKey: p.ctrl, altKey: p.alt });
+  // The terminal under a chat is its host's, so it never gets the prefix.
+  if (surface.querySelector('[data-chat-pane]')) {
+    const input = surface.querySelector('[data-chat-pane] [contenteditable="true"], [data-chat-pane] textarea');
+    if (input) dispatchKey(input, p.key, { ctrlKey: p.ctrl, altKey: p.alt });
     return true;
   }
   const session = useStore

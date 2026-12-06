@@ -293,12 +293,12 @@ try {
   await panel.getByRole('button', { name: 'Fit to this screen' }).click();
   await pty.until(boxGrid, 'Fit to this screen claims the size');
   await fitButton.waitFor({ state: 'detached' });
+  // Focus stays on the terminal.
+  await waitForAsync(page, (pane) => !!document.activeElement?.closest(`[data-task-agent="${pane}"]`), reviewer);
   // So does a key.
   other.send(JSON.stringify({ type: 'claim' }));
   await pty.until('100x30', 'another viewer claims again');
   await fitButton.waitFor();
-  // The Fit button took focus, and went.
-  await agentBox.getByLabel('Terminal').focus();
   await page.keyboard.press('Shift');
   await pty.until(boxGrid, 'a key claims the size');
   await fitButton.waitFor({ state: 'detached' });
@@ -772,7 +772,8 @@ try {
   await page.keyboard.press('k');
   await detailShown(3);
   // In the task's terminal, they go to its agent.
-  await planned.locator('[data-task-agent-role]').getByText('Planner', { exact: true }).waitFor();
+  // The planner implemented in its pane, so its agent is the implementer now.
+  await planned.locator('[data-task-agent-role]').getByText('Implementer', { exact: true }).waitFor();
   await planned.locator('[data-task-agent] [data-pane-terminal]').click();
   await waitForAsync(page, async () => !!document.activeElement?.closest('[data-task-agent]'));
   await page.keyboard.press('j');

@@ -362,9 +362,11 @@ A task's detail shows the pane `focusPane` picks, unless the task is finished
 (`TaskAgent.tsx`): its chat if it has one, else a terminal through
 `usePaneTerminal`, an ordinary viewer of the pane (no automatic claim). The
 Agents view's keys skip `[data-task-agent]`, and `<prefix> <prefix>` there
-goes to its pane without leaving the view. The pool may hold another terminal
-of the same pane, so the store's `terminals` and `terminalInput` give a pane's
-entry back to the earlier one as the later goes.
+goes to its pane without leaving the view (a chat's composer, never its host's
+PTY). The pool may hold another terminal of the same pane: the store's
+`terminals` gives a pane's entry back to the earlier one as the later goes,
+`terminalAt` finds a terminal by its element (the key overlay, `MobileKeyBar`),
+and `terminalInput` keys sockets by terminal (`inputKey`), not pane.
 `frontend/test-bin/claude` (also `codex`) is a fake agent that carries out
 steps for `tasks-browser-test.ts` and lists fake models.
 A task's `interface` (`[tasks] interface`, default `tui`) set to `chat` runs

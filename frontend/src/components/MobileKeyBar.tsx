@@ -4,7 +4,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CornerDownLeft, KeyboardOff, PanelBottomClose } from 'lucide-react';
-import { chatInput, chatOver, nativeEditorInput, nativeEditorOver, useStore } from '../state/store';
+import { chatInput, chatOver, nativeEditorInput, nativeEditorOver, terminalAt, useStore } from '../state/store';
 import { CONFIG_DEFAULTS, getPrefix } from '../state/configDefaults';
 import { parsePrefix } from '../lib/prefixKey';
 import { dispatchKey, type KeyModifiers } from '../lib/paneTerminal';
@@ -88,7 +88,8 @@ export function MobileKeyBar({
       return dispatchKey(focused, key, modifiers);
     }
     const pane = focused?.closest('[data-pane-terminal]');
-    for (const term of state.terminals.values()) if (term.element === pane) return term.pressKey(key, modifiers);
+    const term = terminalAt(pane);
+    if (term) return term.pressKey(key, modifiers);
     if (state.popupShown) return state.terminals.get(state.popupShown.id)?.pressKey(key, modifiers);
     const paneId = state.getActivePaneId(sessionId);
     if (!paneId) return;

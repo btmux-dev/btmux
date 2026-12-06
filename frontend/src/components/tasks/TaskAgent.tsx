@@ -3,7 +3,7 @@ import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Button } from '@astryxdesign/core/Button';
 import { Text } from '@astryxdesign/core/Text';
 import clsx from 'clsx';
-import type { Step, Task } from '../../generated/protocol';
+import type { Task } from '../../generated/protocol';
 import type { ClientMessage } from '../../protocol/messages';
 import { useStore } from '../../state/store';
 import { paneIdsInOrder } from '../../state/layout';
@@ -13,32 +13,9 @@ import type { LayoutRect, PaneState, SessionState } from '../../state/types';
 import { usePaneTerminal } from '../../hooks/usePaneTerminal';
 import { CONNECTION_STATE_LABEL } from '../../lib/connectionState';
 import { workspaceFolder } from '../../lib/vscodeFolder';
-import { agentLabel } from '../../lib/tasks';
+import { paneRole } from '../../lib/tasks';
 import { terminalTransparency, useTerminalOptions } from '../TerminalPane';
 import { ChatSurface } from '../ChatSurface';
-
-/** The agent in `paneId` and what it does for the task. */
-export function paneRole(task: Task, paneId: string): { role: string; agent: string | null } {
-  const step = [...task.steps].reverse().find((s) => s.pane_id === paneId);
-  const agent = step ? agentLabel(step.agent, step.models, step.launched) : null;
-  if (paneId === task.shell_pane) return { role: 'Shell', agent: null };
-  const role = step ? stepRole(task, step) : paneId === task.planner_pane ? 'Planner' : 'Implementer';
-  return { role, agent: agent ?? (role === 'Implementer' ? agentLabel(task.implementer) : null) };
-}
-
-function stepRole(task: Task, step: Step): string {
-  switch (step.kind) {
-    case 'plan_review':
-      return 'Plan reviewer';
-    case 'review':
-      return 'Reviewer';
-    case 'plan':
-    case 'revise':
-      return 'Planner';
-    default:
-      return step.pane_id === task.planner_pane ? 'Planner' : 'Implementer';
-  }
-}
 
 /** Session › window › pane, the pane numbered as its badge is. */
 function panePlace(sessions: SessionState[], paneId: string) {
@@ -124,7 +101,14 @@ export function TaskAgent({ task, paneId, send, onGoToPane }: Props) {
         style={{ background, aspectRatio: '16 / 10' }}
       >
         {showChat ? (
-          <TaskChat paneId={paneId} chat={chat} root={workspaceFolder(place?.pane)} send={send} />
+          <TaskChat
+            paneId={paneId}
+            chat={chat}
+            root={workspaceFolder(place?.pane)}
+            send={send}
+            // The editor opens over the pane, in the Panes view.
+            onOpenFile={() => onGoToPane(paneId)}
+          />
         ) : (
           <TaskTerminal paneId={paneId} onClaim={setClaim} />
         )}
@@ -146,7 +130,7 @@ function TaskTerminal({
   const termOptions = useTerminalOptions(config);
   const containerRef = useRef<HTMLDivElement>(null);
   const visibleRef = useRef(true);
-  const { term, claimRef, owns, connection, connectionError, initialReplayRendered } = usePaneTerminal({
+  const { term, termRef, claimRef, owns, connection, connectionError, initialReplayRendered } = usePaneTerminal({
     containerRef,
     paneId,
     termOptions,
@@ -163,23 +147,17 @@ function TaskTerminal({
 
   const offer = connection === 'connected' && !owns;
   useEffect(() => {
-    onClaim(offer ? { fit: () => claimRef.current?.() } : null);
+    // Focus stays on the terminal, not the button that goes.
+    const fit = () => {
+      claimRef.current?.();
+      termRef.current?.focus();
+    };
+    onClaim(offer ? { fit } : null);
     return () => onClaim(null);
-  }, [offer, onClaim, claimRef]);
+  }, [offer, onClaim, claimRef, termRef]);
 
   return (
     <>
-      {connection !== 'connected' && (
-        <div
-          role="status"
-          className={clsx(
-            'absolute inset-0 flex items-center justify-center text-sm text-secondary',
-            getAnimations(config) && 'animate-pulse',
-          )}
-        >
-          {connectionError ?? CONNECTION_STATE_LABEL[connection]}
-        </div>
-      )}
       {/* A gutter in the terminal's color, as panes have. */}
       <div
         ref={containerRef}
@@ -188,6 +166,19 @@ function TaskTerminal({
         // `visibility` keeps layout, so the grid is sized while the replay stays hidden.
         style={{ visibility: initialReplayRendered ? 'visible' : 'hidden' }}
       />
+      {connection !== 'connected' && (
+        <div
+          role="status"
+          // Over the terminal, which shows its last screen while it reconnects.
+          style={{ zIndex: 1 }}
+          className={clsx(
+            'absolute inset-0 flex items-center justify-center text-sm text-secondary',
+            getAnimations(config) && 'animate-pulse',
+          )}
+        >
+          {connectionError ?? CONNECTION_STATE_LABEL[connection]}
+        </div>
+      )}
     </>
   );
 }
@@ -198,11 +189,13 @@ function TaskChat({
   chat,
   root,
   send,
+  onOpenFile,
 }: {
   paneId: string;
   chat: NonNullable<PaneState['chat']>;
   root: string | null;
   send: (msg: ClientMessage) => void;
+  onOpenFile: () => void;
 }) {
   const config = useStore((s) => s.config);
   const [focused, setFocused] = useState(false);
@@ -224,6 +217,7 @@ function TaskChat({
         config={config}
         send={send}
         onActivate={() => setFocused(true)}
+        onOpenFile={onOpenFile}
       />
     </div>
   );
