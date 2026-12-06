@@ -171,10 +171,11 @@ export function replayPopovers(replayer: Replayer, events: any[]) {
   replayer.on("custom-event", (event) => {
     const { tag, payload } = event.data;
     if (tag !== "popover") return;
-    // Dialogs it was recorded above are open already.
+    // Dialogs opened so far are below it once shown again.
     reopened();
     set(payload, true);
   });
   replayer.on("start", sync);
   replayer.on("pause", sync);
+  replayer.on("destroy", () => observer.disconnect());
 }
