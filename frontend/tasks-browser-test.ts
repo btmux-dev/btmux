@@ -1079,7 +1079,7 @@ try {
   await page.locator(`[data-task-row="${upstream}"]`).click();
   const upstreamForm = page.getByRole('dialog', { name: `Draft #${upstream}` });
   await upstreamForm.getByRole('button', { name: 'Delete', exact: true }).click();
-  await confirmation.getByText(`#${downstream}, waiting for it, is canceled too.`).waitFor();
+  await confirmation.getByText(`#${downstream} is canceled too, as it waits for it.`).waitFor();
   await confirmation.getByRole('button', { name: 'Delete', exact: true }).click();
   const canceledRow = page.locator(`[data-task-group="finished"] [data-task-row="${downstream}"]`);
   await canceledRow.getByText(`Canceled because #${upstream} was deleted`).waitFor();

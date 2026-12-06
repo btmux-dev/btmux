@@ -5,7 +5,8 @@ import { Text } from '@astryxdesign/core/Text';
 import { Badge } from '@astryxdesign/core/Badge';
 import { X } from 'lucide-react';
 import type { Dependency, OnCancel, Task } from '../../generated/protocol';
-import { dependencyCandidates, dependencyLinks, type DependencyLink } from '../../lib/tasks';
+import { useState } from 'react';
+import { dependencyCandidates, dependencyLinks, endedUnmerged, type DependencyLink } from '../../lib/tasks';
 
 const ON_CANCEL: { value: OnCancel; label: string }[] = [
   { value: 'cancel', label: 'If canceled: cancel too' },
@@ -14,8 +15,7 @@ const ON_CANCEL: { value: OnCancel; label: string }[] = [
 
 function linkBadge({ task, state }: DependencyLink) {
   if (!task) return <Badge label="Deleted" variant="red" />;
-  if (state === 'met')
-    return <Badge label={task.phase === 'canceled' || task.phase === 'done' ? 'Ended' : 'Merged'} variant="green" />;
+  if (state === 'met') return <Badge label={endedUnmerged(task) ? 'Ended' : 'Merged'} variant="green" />;
   if (state === 'dead') return <Badge label="Canceled" variant="red" />;
   if (task.phase === 'draft') return <Badge label="Not started" variant="purple" />;
   return null;
@@ -35,6 +35,8 @@ export function DependencyPicker({
   self: number | null;
 }) {
   const links = dependencyLinks({ dependencies: value }, tasks);
+  // Remounts the add menu empty after each pick, even one the server refuses.
+  const [picks, setPicks] = useState(0);
   const candidates = dependencyCandidates(tasks, self).filter((t) => !value.some((d) => d.task === t.id));
   return (
     <VStack gap={2} data-task-dependencies>
@@ -79,9 +81,9 @@ export function DependencyPicker({
         emptyText="No unfinished tasks"
         width={320}
         options={candidates.map((t) => ({ value: String(t.id), label: `#${t.id} ${t.title}` }))}
-        // Remounted empty after each pick.
-        key={value.length}
+        key={picks}
         onChange={(id) => {
+          setPicks((n) => n + 1);
           if (id) onChange([...value, { task: Number(id), on_cancel: 'cancel' }]);
         }}
       />

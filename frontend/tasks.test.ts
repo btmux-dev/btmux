@@ -4,8 +4,11 @@ import type { Task } from './src/generated/protocol';
 import {
   agentLabel,
   applyProfile,
+  cancelEffects,
   canChangeStages,
   checksSummary,
+  dependents,
+  dependencyLinks,
   emptySpec,
   focusPane,
   followsUp,
@@ -23,6 +26,7 @@ import {
   taskIsActive,
   taskRows,
   taskStatus,
+  waitingSummary,
 } from './src/lib/tasks';
 
 function task(id: number, change: Partial<Task> = {}): Task {
@@ -63,6 +67,9 @@ function task(id: number, change: Partial<Task> = {}): Task {
     attention: null,
     cleaned_up: false,
     check_rounds: [],
+    request: null,
+    dependencies: [],
+    cancel_reason: null,
     ...change,
   };
 }
@@ -362,9 +369,9 @@ test('rows take the time from launch, checks, or a merge request until they end'
   // Planned steps and checks have none; a requested merge counts while it waits.
   const checks = { ...round(1, 'running'), started_at: 30, ended_at: null };
   expect(times(task(1, { steps: [launched] }))).toEqual([{ seconds: 15 }, null]);
-  expect(
-    times(task(1, { phase: 'ready', stages: [], steps: [launched], pr: openPr, check_rounds: [checks] })),
-  ).toEqual([{ seconds: 15 }, { startedAt: 30 }, null]);
+  expect(times(task(1, { phase: 'ready', stages: [], steps: [launched], pr: openPr, check_rounds: [checks] }))).toEqual(
+    [{ seconds: 15 }, { startedAt: 30 }, null],
+  );
   expect(
     times(task(1, { phase: 'ready', stages: [], steps: [launched], pr: openPr, merge_requested_at: 40 })).at(-1),
   ).toEqual({ startedAt: 40 });
@@ -404,7 +411,8 @@ test('review stages change only where they have not started, until the task ends
     2,
   );
   expect(canChangeStages(task(1, { phase: 'ready' }))).toBe(true);
-  for (const phase of ['merged', 'done', 'canceled'] as const) expect(canChangeStages(task(1, { phase }))).toBe(false);
+  for (const phase of ['draft', 'blocked', 'merged', 'done', 'canceled'] as const)
+    expect(canChangeStages(task(1, { phase }))).toBe(false);
 });
 
 test('profiles keep settings, and a repository only when asked', () => {
@@ -432,4 +440,71 @@ test('profiles keep settings, and a repository only when asked', () => {
     repo: '/mine',
     base: 'dev',
   });
+});
+
+const mergedPr = (status: 'merged' | 'open') => ({
+  forge: 'github' as const,
+  number: 1,
+  url: '',
+  status,
+  checks: null,
+  failed: [],
+  head: null,
+  auto_merge: false,
+  conflicts: false,
+  base: null,
+  checks_done: 0,
+  checks_total: 0,
+});
+
+const after = (id: number, on_cancel: 'cancel' | 'unblock' = 'cancel') => ({ task: id, on_cancel });
+
+test('dependencies are met once merged, and dead once canceled unless they unblock', () => {
+  const tasks = [
+    task(1, { phase: 'done', pr: mergedPr('merged') }),
+    task(2, { phase: 'done' }),
+    task(3, { phase: 'canceled' }),
+    task(4, { phase: 'draft' }),
+  ];
+  const states = (deps: { task: number; on_cancel: 'cancel' | 'unblock' }[]) =>
+    dependencyLinks({ dependencies: deps }, tasks).map((link) => link.state);
+  expect(states([after(1), after(2), after(3, 'unblock'), after(4), after(9)])).toEqual([
+    'met',
+    'dead',
+    'met',
+    'waiting',
+    'dead',
+  ]);
+  const blocked = task(5, { phase: 'blocked', dependencies: [after(4), after(1)] });
+  expect(waitingSummary(blocked, [...tasks, blocked])).toBe('Blocked by #4 (#4 not started)');
+  expect(taskGroup(blocked)).toBe('blocked');
+  const dead = task(6, { phase: 'draft', dependencies: [after(9)] });
+  expect(waitingSummary(dead, tasks)).toBe('#9 deleted: remove it to start');
+  expect(waitingSummary(task(7), tasks)).toBeNull();
+});
+
+test('only pending tasks block others', () => {
+  const draft = task(2, { phase: 'draft', dependencies: [after(1)] });
+  for (const upstream of [
+    task(1, { phase: 'merged', pr: mergedPr('merged') }),
+    task(1, { phase: 'done', pr: mergedPr('merged') }),
+    task(1, { phase: 'canceled' }),
+  ])
+    expect(dependents(upstream, [upstream, draft])).toEqual([]);
+  const running = task(1);
+  expect(dependents(running, [running, draft]).map((t) => t.id)).toEqual([2]);
+});
+
+test('a cancellation carries along cancel links, as the server settles it', () => {
+  const tasks = [
+    task(1),
+    task(2, { phase: 'blocked', dependencies: [after(1)] }),
+    task(3, { phase: 'blocked', dependencies: [after(2)] }),
+    task(4, { phase: 'blocked', dependencies: [after(2, 'unblock')] }),
+    task(5, { phase: 'draft', dependencies: [after(3)] }),
+    task(6, { phase: 'blocked', dependencies: [after(1, 'unblock'), after(3)] }),
+  ];
+  expect(cancelEffects(tasks[0], tasks)).toEqual({ canceled: [2, 3, 6], drafts: [5], unblocked: [4] });
+  const merged = task(1, { phase: 'merged', pr: mergedPr('merged') });
+  expect(cancelEffects(merged, [merged, ...tasks.slice(1)])).toEqual({ canceled: [], drafts: [], unblocked: [] });
 });

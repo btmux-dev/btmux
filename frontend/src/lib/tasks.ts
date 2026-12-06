@@ -265,6 +265,7 @@ export const stagesStarted = (task: Pick<Task, 'steps'>) =>
 /** Whether review stages may be added to the task, or removed from it, now. */
 export const canChangeStages = (task: Task) =>
   task.phase !== 'draft' &&
+  task.phase !== 'blocked' &&
   task.phase !== 'merged' &&
   task.phase !== 'done' &&
   task.phase !== 'canceled' &&
@@ -491,9 +492,43 @@ export function dependencyLinks(task: Pick<Task, 'dependencies'>, tasks: Task[])
   });
 }
 
-/** Drafts and blocked tasks waiting for this one. */
+/** Neither merged nor ended without a merge, so tasks depending on it still wait. */
+export const pending = (task: Task) => !merged(task) && !endedUnmerged(task);
+
+/** Drafts and blocked tasks waiting for this one, while it is pending. */
 export const dependents = (task: Task, tasks: Task[]) =>
-  tasks.filter((t) => (t.phase === 'draft' || t.phase === 'blocked') && t.dependencies.some((d) => d.task === task.id));
+  pending(task)
+    ? tasks.filter(
+        (t) => (t.phase === 'draft' || t.phase === 'blocked') && t.dependencies.some((d) => d.task === task.id),
+      )
+    : [];
+
+/** What ending `task` without a merge does, as the server settles it: along `cancel` links, transitively. */
+export function cancelEffects(
+  task: Task,
+  tasks: Task[],
+): { canceled: number[]; drafts: number[]; unblocked: number[] } {
+  const canceled: number[] = [];
+  const drafts = new Set<number>();
+  const unblocked = new Set<number>();
+  const dead = new Set([task.id]);
+  const queue = pending(task) ? [task.id] : [];
+  for (let i = 0; i < queue.length; i++) {
+    for (const t of tasks) {
+      if (t.phase !== 'draft' && t.phase !== 'blocked') continue;
+      const link = t.dependencies.find((d) => d.task === queue[i]);
+      if (!link) continue;
+      if (link.on_cancel === 'unblock') unblocked.add(t.id);
+      else if (t.phase === 'draft') drafts.add(t.id);
+      else if (!dead.has(t.id)) {
+        dead.add(t.id);
+        canceled.push(t.id);
+        queue.push(t.id);
+      }
+    }
+  }
+  return { canceled, drafts: [...drafts], unblocked: [...unblocked].filter((id) => !dead.has(id)) };
+}
 
 /** "#3, #5" */
 export const taskRefs = (ids: number[]) => ids.map((id) => `#${id}`).join(', ');

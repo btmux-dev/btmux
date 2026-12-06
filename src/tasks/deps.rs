@@ -139,7 +139,13 @@ pub fn check(
         if dependencies[..index].iter().any(|d| d.task == other) {
             return Err(format!("#{other} is listed twice"));
         }
-        if old.contains(dependency) {
+        // A link it has may stay, or switch to unblock, whatever became of its task.
+        let kept = old.iter().any(|d| {
+            d.task == other
+                && (d.on_cancel == dependency.on_cancel
+                    || dependency.on_cancel == OnCancel::Unblock)
+        });
+        if kept {
             continue;
         }
         let Some(found) = tasks.iter().find(|t| t.id == other) else {
@@ -323,8 +329,15 @@ mod tests {
             on_cancel: OnCancel::Unblock,
         };
         assert!(check(4, &[unblock], &[], &tasks).is_ok());
-        // One it already has may stay, as may one to a deleted task.
+        // One it already has may stay, as may one to a deleted task, or
+        // switch to unblock.
         assert!(check(4, &[dep(1), dep(8)], &[dep(1), dep(8)], &tasks).is_ok());
+        let deleted = Dependency {
+            task: 8,
+            on_cancel: OnCancel::Unblock,
+        };
+        assert!(check(4, &[deleted], &[dep(8)], &tasks).is_ok());
+        assert!(check(4, &[dep(8)], &[deleted], &tasks).is_err());
         let links: Vec<Link> = [dep(1), unblock, dep(2), dep(3), dep(8)]
             .iter()
             .map(|d| link(d, &tasks))

@@ -32,6 +32,7 @@ import {
   agentLabel,
   canChangeStages,
   checksSummary,
+  cancelEffects,
   dependencyLinks,
   dependents,
   endedUnmerged,
@@ -341,21 +342,13 @@ export function TasksView({ request, onGoToPane, keys }: Props) {
 
 /** What a cancellation or deletion of `task` does to the tasks waiting for it. */
 function dependentsNote(task: Task, tasks: Task[]): string {
-  const waiting = dependents(task, tasks);
-  const ids = (on: 'cancel' | 'unblock', phase: Task['phase'] | null) =>
-    waiting
-      .filter(
-        (t) =>
-          (phase === null || t.phase === phase) && t.dependencies.some((d) => d.task === task.id && d.on_cancel === on),
-      )
-      .map((t) => t.id);
-  const canceled = ids('cancel', 'blocked');
-  const drafts = ids('cancel', 'draft');
-  const unblocked = ids('unblock', null);
+  const { canceled, drafts, unblocked } = cancelEffects(task, tasks);
+  const ended = canceled.length ? 'the canceled tasks' : 'it';
   return [
-    canceled.length && ` ${taskRefs(canceled)}, waiting for it, ${canceled.length > 1 ? 'are' : 'is'} canceled too.`,
-    drafts.length && ` Drafts ${taskRefs(drafts)} can't start until they no longer wait for it.`,
-    unblocked.length && ` ${taskRefs(unblocked)} no longer ${unblocked.length > 1 ? 'wait' : 'waits'} for it.`,
+    canceled.length &&
+      ` ${taskRefs(canceled)} ${canceled.length > 1 ? 'are' : 'is'} canceled too, as ${canceled.length > 1 ? 'they wait' : 'it waits'} for it.`,
+    drafts.length && ` Drafts ${taskRefs(drafts)} can't start until they no longer wait for ${ended}.`,
+    unblocked.length && ` ${taskRefs(unblocked)} no longer ${unblocked.length > 1 ? 'wait' : 'waits'} for ${ended}.`,
   ]
     .filter(Boolean)
     .join('');
@@ -398,7 +391,7 @@ function TaskRow({
   const animate = useAnimate(task);
   const stage = currentStage(task);
   const waiting = waitingSummary(task, tasks);
-  const blocks = task.phase === 'done' || task.phase === 'canceled' ? [] : dependents(task, tasks);
+  const blocks = dependents(task, tasks);
   return (
     <ListItem
       data-task-row={task.id}
@@ -652,7 +645,10 @@ function TaskDetail({
           onClick={() =>
             confirm({
               title: 'Remove the worktree?',
-              description: `Removes ${task.worktree}, its window, and uncommitted changes in it. The branch ${task.branch ?? ''} stays.`,
+              description:
+                `Removes ${task.worktree}, its window, and uncommitted changes in it. The branch ${task.branch ?? ''} stays.` +
+                // Unmerged, the task ends as if canceled.
+                (task.phase === 'ready' && task.pr?.status !== 'merged' ? dependentsNote(task, tasks) : ''),
               actionLabel: 'Remove worktree',
               action: { type: 'clean_up', keep_branch: true },
             })
