@@ -142,7 +142,7 @@ export function TerminalPane({
   const storeConfig = useStore((s) => s.config);
   const config = previewConfig ?? storeConfig;
   const overlay = useStore((s) => s.overlay);
-  const overviewOpen = useStore(overviewCovers);
+  const overviewCovered = useStore(overviewCovers);
   const switcherOpen = useStore((s) => s.switcherOpen);
   const settingsOpen = useStore((s) => s.settingsOpen);
   // A popup over this pane's window owns the keyboard.
@@ -276,7 +276,7 @@ export function TerminalPane({
     const keyboardOwnedElsewhere =
       settingsOpen ||
       overlay ||
-      overviewOpen ||
+      overviewCovered ||
       switcherOpen ||
       fileBrowserOpen ||
       popupShown ||
@@ -303,7 +303,7 @@ export function TerminalPane({
     isActive,
     settingsOpen,
     overlay,
-    overviewOpen,
+    overviewCovered,
     switcherOpen,
     fileBrowserOpen,
     popupShown,
