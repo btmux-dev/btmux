@@ -59,7 +59,7 @@ const pageHtml = `<!doctype html>
 <script src="/replay.js"></script>
 </head><body></body></html>`;
 
-// The docs player's replay of pane motion and popovers, for the page to import.
+// The docs player's replay of pane motion and the top layer, for the page to import.
 const built = await Bun.build({ entrypoints: [path.join(root, 'docs', 'src', 'scripts', 'demo-animations.ts')] });
 assert(built.success, 'building demo-animations.ts failed');
 const animations = await built.outputs[0].text();
@@ -88,7 +88,7 @@ try {
   const durations = await page.evaluate(
     async ({ segments, origin, speed }) => {
       const { Replayer } = (window as any).rrwebReplay;
-      const { replayAnimations, replayPopovers } = await import(`${origin}/animations.js`);
+      const { replayAnimations, replayTopLayer } = await import(`${origin}/animations.js`);
       const load = async (file: string) => {
         const response = await fetch(`${origin}/demos/${file}`);
         const stream = response.body!.pipeThrough(new DecompressionStream('gzip'));
@@ -121,7 +121,7 @@ try {
             speed,
           });
           replayAnimations(replayer, events);
-          replayPopovers(replayer, events);
+          replayTopLayer(replayer, events);
           players.push({ replayer, stage });
         }
         // Recordings that wait on agents drift apart, so the second starts
