@@ -110,7 +110,10 @@ try {
 
   // The context window's use is in the header, and on the chat's tile in the Agents view.
   const contextText = (scope: Locator) => scope.locator('[data-chat-context]').first();
-  await until('the context in the header', async () => (await contextText(surface(page, claude)).textContent()) === '42k / 1M · 4%');
+  await until(
+    'the context in the header',
+    async () => (await contextText(surface(page, claude)).textContent()) === '42k / 1M · 4%',
+  );
   await contextText(surface(page, claude)).hover();
   await page.getByText('42,000 of 1,000,000 tokens in context (4% used)', { exact: true }).waitFor();
   await page.mouse.move(0, 0);
@@ -118,7 +121,10 @@ try {
     const { useStore } = await import('/src/state/store.tsx' as string);
     useStore.getState().navigateFn('/agents/live');
   });
-  await page.locator(`[data-agent-row="${claude}"]`).getByRole('button', { name: 'Show live pane', exact: true }).click();
+  await page
+    .locator(`[data-agent-row="${claude}"]`)
+    .getByRole('button', { name: 'Show live pane', exact: true })
+    .click();
   const tile = page.locator(`[data-agent-tile="${claude}"]`);
   await until('the context on the tile', async () => (await contextText(tile).textContent()) === '42k / 1M · 4%');
   await page.evaluate(async () => {
@@ -134,7 +140,9 @@ try {
   await surface(page, claude).getByRole('button', { name: 'low effort', exact: true }).waitFor();
   assert(
     chatLog('claude').some(
-      (e) => (e.control as { subtype?: string; settings?: { effortLevel?: string } } | undefined)?.settings?.effortLevel === 'low',
+      (e) =>
+        (e.control as { subtype?: string; settings?: { effortLevel?: string } } | undefined)?.settings?.effortLevel ===
+        'low',
     ),
   );
 
@@ -155,7 +163,9 @@ try {
   await waitState(page, claude, 'done');
   assert(await composer(page, claude).evaluate((input) => input === document.activeElement), 'the input lost focus');
   // So does a popup over the chat's pane, once it closes.
-  const popup = await page.request.post(`${url}/api/panes/${claude}/popup`, { data: { command: { shell: 'sleep 1' } } });
+  const popup = await page.request.post(`${url}/api/panes/${claude}/popup`, {
+    data: { command: { shell: 'sleep 1' } },
+  });
   assert(popup.ok(), await popup.text());
   await page.waitForSelector('dialog[open] [data-popup]');
   await page.waitForSelector('dialog[open] [data-popup]', { state: 'detached' });
@@ -229,15 +239,21 @@ try {
   assert.equal(await surface(page, claude).locator('.katex-display').count(), 1);
   // A formula too wide for the pane scrolls within the message.
   const wide = await surface(page, claude).evaluate((root) => {
-    const span = [...root.querySelectorAll<HTMLElement>('[data-chat-math-inline]')].find((s) => s.textContent?.includes('a30'))!;
-    return { right: span.getBoundingClientRect().right, edge: root.getBoundingClientRect().right, scrolls: span.scrollWidth > span.clientWidth };
+    const span = [...root.querySelectorAll<HTMLElement>('[data-chat-math-inline]')].find((s) =>
+      s.textContent?.includes('a30'),
+    )!;
+    return {
+      right: span.getBoundingClientRect().right,
+      edge: root.getBoundingClientRect().right,
+      scrolls: span.scrollWidth > span.clientWidth,
+    };
   });
   assert(wide.right <= wide.edge && wide.scrolls, JSON.stringify(wide));
-  // In narrow panes the toggle and actions stay inside.
+  // In narrow panes the header wraps, keeping its controls inside.
   const viewport = page.viewportSize()!;
   for (const width of [320, 280]) {
     await page.setViewportSize({ width, height: viewport.height });
-    for (const name of ['Render LaTeX', 'Chat actions']) {
+    for (const name of ['Render LaTeX', 'Chat actions', 'low effort']) {
       const button = surface(page, claude).getByRole('button', { name, exact: true });
       await until(`${name} inside the pane at ${width}px`, () =>
         button.evaluate((button) => {
@@ -249,16 +265,15 @@ try {
     }
     assert(!(await surface(page, claude).locator('[data-chat-context]').isVisible()), `context hidden at ${width}px`);
   }
-  // There the actions menu has the effort, which the header clips.
-  await surface(page, claude).getByRole('button', { name: 'Chat actions', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Effort: low', exact: true }).click();
+  // There the effort is still picked from the header.
+  await surface(page, claude).getByRole('button', { name: 'low effort', exact: true }).click();
   await page.getByRole('menuitem', { name: 'max', exact: true }).click();
-  await until('max effort from the actions menu', () =>
-    chatLog('claude').some((e) => (e.control as { settings?: { effortLevel?: string } } | undefined)?.settings?.effortLevel === 'max'),
+  await until('max effort from a narrow header', () =>
+    chatLog('claude').some(
+      (e) => (e.control as { settings?: { effortLevel?: string } } | undefined)?.settings?.effortLevel === 'max',
+    ),
   );
-  await surface(page, claude).getByRole('button', { name: 'Chat actions', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Effort: max', exact: true }).waitFor();
-  await page.keyboard.press('Escape');
+  await surface(page, claude).getByRole('button', { name: 'max effort', exact: true }).waitFor();
   await mathToggle.click();
   await until('math source shown', async () => (await katex()) === 0);
   await page.setViewportSize(viewport);
@@ -276,8 +291,9 @@ try {
   await offline.getByRole('button', { name: 'Dismiss notification' }).click();
   await offline.locator('.astryx-toast').waitFor({ state: 'detached' });
   await offlineToggle.click();
-  await until('math rendered after a retry', async () =>
-    (await surface(offline, claude).evaluate((root) => root.querySelectorAll('.katex').length)) === 3,
+  await until(
+    'math rendered after a retry',
+    async () => (await surface(offline, claude).evaluate((root) => root.querySelectorAll('.katex').length)) === 3,
   );
   await offline.close();
 
@@ -435,7 +451,11 @@ try {
   const switched = chatLog('codex').findLast((e) => e.mode)?.mode as Record<string, unknown>;
   assert.equal(switched.approvalPolicy, 'untrusted');
   assert.equal(switched.approvalsReviewer, 'user');
-  assert.deepEqual(switched.sandboxPolicy, { type: 'workspaceWrite', writableRoots: ['/fake-root'], networkAccess: true });
+  assert.deepEqual(switched.sandboxPolicy, {
+    type: 'workspaceWrite',
+    writableRoots: ['/fake-root'],
+    networkAccess: true,
+  });
   // A nearly full context shows as a warning.
   await say(page, codex, 'full context');
   const codexContext = surface(page, codex).locator('[data-chat-context]');
@@ -443,7 +463,12 @@ try {
   assert.match((await codexContext.getAttribute('class')) ?? '', /\btext-warning\b/);
 
   // A model without efforts, named as it resolves, offers none.
-  const haiku = await createChat(page, { pane_id: first, agent: 'claude', model: 'fake-haiku-1', prompt: 'hello haiku' });
+  const haiku = await createChat(page, {
+    pane_id: first,
+    agent: 'claude',
+    model: 'fake-haiku-1',
+    prompt: 'hello haiku',
+  });
   await shows(page, haiku, 'You said: hello haiku');
   await until('the model read as taking no effort', async () => {
     const read = (await (await page.request.get(`${url}/api/panes/${haiku}/chat`)).json()) as {
@@ -451,7 +476,12 @@ try {
     };
     return read.events.some((e) => e.type === 'session_info' && e.info?.efforts?.length === 0);
   });
-  assert.equal(await surface(page, haiku).getByRole('button', { name: /effort$/ }).count(), 0);
+  assert.equal(
+    await surface(page, haiku)
+      .getByRole('button', { name: /effort$/ })
+      .count(),
+    0,
+  );
   await surface(page, haiku).getByRole('button', { name: 'Chat actions', exact: true }).click();
   assert.equal(await page.getByRole('menuitem', { name: /^Effort/ }).count(), 0);
   await page.getByRole('menuitem', { name: 'End the chat and close the pane', exact: true }).click();
@@ -586,7 +616,10 @@ try {
   // Antigravity CLI over ACP, ending the chat.
   const agy = await createChat(page, { pane_id: first, agent: 'agy', prompt: 'hello agy' });
   await shows(page, agy, 'You said: hello agy');
-  await until('the context over ACP', async () => (await surface(page, agy).locator('[data-chat-context]').textContent()) === '42k / 1M · 4%');
+  await until(
+    'the context over ACP',
+    async () => (await surface(page, agy).locator('[data-chat-context]').textContent()) === '42k / 1M · 4%',
+  );
   await surface(page, agy).getByRole('button', { name: 'Chat actions', exact: true }).click();
   await page.getByRole('menuitem', { name: 'End the chat and close the pane', exact: true }).click();
   await surface(page, agy).waitFor({ state: 'detached', timeout: 20_000 });
@@ -705,7 +738,10 @@ try {
   await page.locator(`[data-pane-id="${first}"] [data-pane-terminal]`).click();
   await chatButton.waitFor({ state: 'hidden' });
   await prefixA();
-  await page.getByRole('region', { name: 'Notifications' }).getByText(/No chat agent is installed/).waitFor();
+  await page
+    .getByRole('region', { name: 'Notifications' })
+    .getByText(/No chat agent is installed/)
+    .waitFor();
   assert.equal(await picker.count(), 0);
 
   assert.deepEqual(errors, []);

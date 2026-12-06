@@ -8,6 +8,12 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Changed
+
+- A chat's header wraps onto more rows instead of cutting off the model,
+  effort, and mode menus, and the actions menu no longer repeats the effort.
+  ([PR 291](https://github.com/btmux-dev/btmux/pull/291))
+
 ### Fixed
 
 - A chat's message input keeps focus when the agent's turn ends, so you can

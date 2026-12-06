@@ -196,9 +196,9 @@ export function ChatSurface({
         color: theme.foreground,
       }}
     >
-      <HStack gap={2} vAlign="center" className="shrink-0 px-2 py-1" data-chat-header>
-        {/* Clipped before the actions, which must stay reachable in narrow panes. */}
-        <HStack gap={2} vAlign="center" className="min-w-0 overflow-x-clip">
+      <HStack gap={2} vAlign="start" className="shrink-0 px-2 py-1" data-chat-header>
+        {/* Wraps rather than truncating; the actions stay top right. */}
+        <HStack gap={2} vAlign="center" wrap="wrap" className="min-w-0 flex-1 gap-y-1 [&>*]:max-w-full [&>*]:shrink-0">
           {meta && <Icon icon={meta.logo} size="sm" label={agentName(agent)} />}
           <Text weight="semibold" maxLines={1} className="@max-sm:hidden">
             {agentName(agent)}
@@ -231,11 +231,9 @@ export function ChatSurface({
             />
           )}
           <StateToken view={view} connected={connected} />
-        </HStack>
-        <HStack gap={1} vAlign="center" className="ml-auto min-w-0 shrink-0">
           {/* Apart from each other, as each has its own " · ". */}
           {view && (view.context || view.totals.input + view.totals.output > 0) && (
-            <HStack gap={3} vAlign="center" className="mr-1 @max-md:hidden">
+            <HStack gap={3} vAlign="center" wrap="wrap" className="ml-auto mr-1 gap-y-1 @max-sm:hidden">
               {view.context && <ChatContext context={view.context} />}
               {view.totals.input + view.totals.output > 0 && (
                 <Text size="sm" color="secondary" hasTabularNumbers maxLines={1} data-chat-usage>
@@ -245,6 +243,8 @@ export function ChatSurface({
               )}
             </HStack>
           )}
+        </HStack>
+        <HStack gap={1} vAlign="center" className="shrink-0">
           <ToggleButton
             label="Render LaTeX"
             tooltip="Render LaTeX"
@@ -276,10 +276,6 @@ export function ChatSurface({
               />
             )}
             items={[
-              // The header's menu is clipped first in narrow panes.
-              ...(efforts.length > 0 && canSend
-                ? [{ label: `Effort: ${effort ?? 'default'}`, items: effortItems(effort, efforts, pickEffort) }]
-                : []),
               {
                 label: taskAgent ? 'Continue in the TUI (after its task)' : 'Continue in the TUI',
                 isDisabled: !canSend || !view?.sessionId || taskAgent,
