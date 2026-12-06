@@ -4,7 +4,7 @@ import { useStore } from '../state/store';
 import { announceWallpaperKeyboardCursor } from '../lib/wallpaperInteraction';
 import { clipboardImage, pasteImage } from '../lib/pasteImage';
 import { paneMessageHandler } from '../lib/paneSocket';
-import { terminalInput, type InputSocket } from '../lib/terminalInput';
+import { inputKey, terminalInput, type InputSocket } from '../lib/terminalInput';
 import type { ConnectionState } from '../lib/connectionState';
 import { onWake, PING, resuming, watchSocket } from '../lib/liveness';
 import { windowAttended } from '../lib/windowAttention';
@@ -63,6 +63,8 @@ export function usePaneTerminal({
   const [dims, setDims] = useState<{ cols: number; rows: number } | null>(null);
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [connection, setConnection] = useState<ConnectionState>('connecting');
+  // Whether this viewer's size drives the PTY, as the server last said.
+  const [owns, setOwns] = useState(false);
   // Keep a newly-created emulator hidden while the server streams its initial
   // checkpoint + journal. Parsing writes is synchronous, but paints happen on
   // animation frames; revealing only after the frame queued by `ready` avoids
@@ -104,7 +106,7 @@ export function usePaneTerminal({
       let ready = false;
       let input: InputSocket | null = null;
       const detachInput = () => {
-        if (input) terminalInput.detach(paneId, input);
+        if (input) terminalInput.detach(inputKey(term), input);
         input = null;
       };
 
@@ -204,7 +206,7 @@ export function usePaneTerminal({
                 ready = true;
                 attempts = 0;
                 detachInput();
-                input = terminalInput.attach(paneId, (on) => {
+                input = terminalInput.attach(inputKey(term), (on) => {
                   if (ws === socket && socket.readyState === WebSocket.OPEN)
                     socket.send(JSON.stringify({ type: 'watch_input', on }));
                 });
@@ -231,6 +233,7 @@ export function usePaneTerminal({
               }
               if (msg.type === 'owner') {
                 owner = msg.owner;
+                setOwns(owner);
                 if (owner) fit();
                 else adoptServerSize();
               }
@@ -249,6 +252,7 @@ export function usePaneTerminal({
           const resumed = ready && resuming();
           ws = null;
           ready = false;
+          setOwns(false);
           claimShownRef.current = null;
           detachInput();
           setConnection('reconnecting');
@@ -345,6 +349,7 @@ export function usePaneTerminal({
         // A rebuild's new socket attaches behind the other viewers.
         if (ready && owner) claimPendingRef.current = true;
         setClipped(false);
+        setOwns(false);
       };
     };
 
@@ -364,5 +369,16 @@ export function usePaneTerminal({
     claimShownRef.current?.();
   }, [autoClaim]);
 
-  return { term, termRef, fitRef, claimRef, clipped, dims, connection, connectionError, initialReplayRendered };
+  return {
+    term,
+    termRef,
+    fitRef,
+    claimRef,
+    clipped,
+    owns,
+    dims,
+    connection,
+    connectionError,
+    initialReplayRendered,
+  };
 }

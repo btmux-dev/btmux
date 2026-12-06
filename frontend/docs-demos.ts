@@ -553,9 +553,9 @@ const scripts: Record<Demo, () => Promise<void>> = {
   },
 
   // A task from the new task form to its merge: the plan and the
-  // implementation in the live preview, the implementer's question answered
-  // in its pane, a review that fixes what it finds, and the pull request's
-  // checks, after which btmux merges it.
+  // implementation in the task's terminal, the implementer's question answered
+  // there, a review that fixes what it finds, and the pull request's checks,
+  // after which btmux merges it.
   async tasks() {
     await prefix('a');
     await pace(1.5);
@@ -581,22 +581,18 @@ const scripts: Record<Demo, () => Promise<void>> = {
     await click(page.getByRole('option', { name: 'Merge once checks pass' }));
     await pace(1.5);
     await click(form.getByRole('button', { name: 'Create task' }));
-    // The plan, in the live preview.
+    // The plan, in the task's terminal.
     await waitFor('claude-step-1', 60);
     await pace(2);
-    // The implementer asks: the task needs the user, who answers in its pane.
+    // The implementer asks: the task needs the user, who answers in its terminal.
     await waitForTask('waiting for the user', (task) => task.attention?.reason === 'blocked', 60);
     await calm(3);
-    await click(page.getByRole('button', { name: 'Go to pane' }));
+    await click(page.locator('[data-task-agent] [data-pane-terminal]'));
     await pace(1.5);
     await line('Cap it at 100');
     await waitFor('claude-step-2', 60);
-    // The reviewer starts below it.
+    // The reviewer takes over the terminal.
     await pace(4);
-    await prefix('a');
-    await pace(1);
-    if ((await page.locator('[data-tab-strip]').getByRole('link', { name: 'Tasks' }).getAttribute('aria-current')) !== 'true')
-      await press('Tab', 1, 1);
     // Down to the review, and later the pull request's steps.
     const steps = page.locator('[data-task-detail="1"]');
     await pace(1);

@@ -623,6 +623,32 @@ export function taskAgentPane(tasks: Task[], paneId: string): boolean {
   );
 }
 
+/** The agent in `paneId` and what it does for the task, as of its last step there. */
+export function paneRole(task: Task, paneId: string): { role: string; agent: string | null } {
+  if (paneId === task.shell_pane) return { role: 'Shell', agent: null };
+  const step = [...task.steps].reverse().find((s) => s.pane_id === paneId);
+  if (step) return { role: STEP_ROLES[step.kind], agent: agentLabel(step.agent, step.models, step.launched) };
+  // The planner's pane is the implementer's too when the planner implements.
+  if (paneId === task.implementer_pane) {
+    const agent = task.planner_implements && task.plan ? task.plan.planner : task.implementer;
+    return { role: 'Implementer', agent: agentLabel(agent) };
+  }
+  if (paneId === task.planner_pane) return { role: 'Planner', agent: task.plan ? agentLabel(task.plan.planner) : null };
+  return { role: 'Agent', agent: null };
+}
+
+const STEP_ROLES: Record<Step['kind'], string> = {
+  plan: 'Planner',
+  revise: 'Planner',
+  plan_review: 'Plan reviewer',
+  review: 'Reviewer',
+  implement: 'Implementer',
+  self_review: 'Implementer',
+  fix: 'Implementer',
+  fix_checks: 'Implementer',
+  resolve_conflicts: 'Implementer',
+};
+
 /** The pane the task most wants the user to see. */
 export function focusPane(task: Task): string | null {
   if (task.attention?.pane_id) return task.attention.pane_id;

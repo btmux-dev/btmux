@@ -4,9 +4,9 @@ import { Lock } from 'lucide-react';
 import { clsx } from 'clsx';
 import type { KeyOverlayPosition } from '../generated/protocol';
 import { ENTRY_MS, keyCaster, type Cap, type Entry, type KeyInfo } from '../lib/keyCast';
-import { terminalInput } from '../lib/terminalInput';
+import { inputKey, terminalInput } from '../lib/terminalInput';
 import { getAnimations } from '../state/configDefaults';
-import { useStore } from '../state/store';
+import { terminalAt, useStore } from '../state/store';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
 import { PHONE_QUERY } from '../lib/touch';
 
@@ -19,12 +19,12 @@ const POSITIONS: Record<KeyOverlayPosition, string> = {
   'top-right': 'top-4 right-4 items-end',
 };
 
-/** The pane or popup whose terminal input goes to; '' for one btmux doesn't know. */
+/** The `inputKey` of the terminal input goes to; '' for one btmux doesn't know. */
 function terminalOf(target: EventTarget | null): string | null {
   const element = target instanceof Element ? target.closest('[data-pane-terminal]') : null;
   if (!element) return null;
-  for (const [id, term] of useStore.getState().terminals) if (term.element === element) return id;
-  return '';
+  const term = terminalAt(element);
+  return term ? inputKey(term) : '';
 }
 
 function keyInfo(e: KeyboardEvent): KeyInfo {

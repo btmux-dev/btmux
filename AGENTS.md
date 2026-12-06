@@ -136,7 +136,7 @@ derived from each browser tab's URL, so session navigation is per-tab.
 
 2. **`/ws/pane/{pane_id}?cols=&rows=`** (`src/ws/pane_io.rs`) — one socket **per visible pane**, carrying raw terminal bytes. Binary frames = PTY I/O; a JSON text frame `{type:"resize",cols,rows}` reports the viewer's size, `{type:"claim"}` makes it the size owner, and `{type:"watch_input",on}` asks for `input_mode` reports (see *Key overlay*); other text frames are ignored. The server sends `{type:"owner",owner}` before the replay and whenever ownership changes. On connect, a checkpoint and journal are replayed, followed by `ready`. The browser accepts input only after this initial replay completes. Runs of output go out merged, up to 1 MiB per frame (`coalesce`). On relayed sockets (btmux connect), output is compressed: a `{type:"compression",format:"deflate-raw"}` frame comes first, then each binary frame is a u32 uncompressed length plus the next sync-flushed piece of one deflate stream (`connect::PaneDeflater`), which `lib/paneSocket.ts` inflates in order with the text frames.
 
-   `?mirror=1` creates a read-only attachment for overview and Agents view thumbnails. Mirrors receive output and ordered size frames but never resize or write to the PTY. A `{type:"current_size",cols,rows}` frame precedes the replay, whose `size` frames walk the pane's resize history; the Agents view lays out tiles from that frame and `size` frames after `ready`. `&preview=1` (the Tasks preview only) lets a mirror size the pane: it accepts `resize` and `claim`, is no viewer until its first claim with a valid size, then gets `owner` frames, and still never writes to the PTY.
+   `?mirror=1` creates a read-only attachment for overview and Agents view thumbnails. Mirrors receive output and ordered size frames but never resize or write to the PTY. A `{type:"current_size",cols,rows}` frame precedes the replay, whose `size` frames walk the pane's resize history; the Agents view lays out tiles from that frame and `size` frames after `ready`.
 
 3. **`/ws/files`** (`src/ws/files.rs`) — correlated JSON request/response messages for the file browser. It supports directory/file metadata, tree and content search, rich previews, Git status/diff/stage/unstage/discard, rename, copy, move, trash, and delete. Commit and file diffs (`git_commit_diff`, `git_diff`) cap the lines and bytes they send, commit diffs also the files, with exact totals; `DiffRows` draws row chunks as they near the viewport. `search_files` (`file_search.rs`) fuzzy-matches paths with nucleo over a `FileIndex`: `fd` (else `find`) lists for up to 4 roots, least recently searched dropped first, and roots not searched for 10 minutes. A search of a list older than 5 s, or four times as long as listing it took, serves it while the root is listed again in the background and says so (`refreshing`); clients repeat it with `fresh` (`searchFiles` in `file-messages.ts`), which waits for that listing. An empty query only starts a first listing. Replies name the root searched with symlinks resolved, which result paths start with; results carry nucleo's score plus any `boost` the request gives their path, and matched code point indices (nucleo's own haystack counts graphemes, or bytes). Opening a binary file (NUL or invalid UTF-8 in its first 8 KiB) runs `open`/`xdg-open` on the server host (`open_if_binary`) instead of the editor. `prefix + f` opens file mode; `prefix + g` opens Git mode. Git mode's magit-style popups (`b` branch, `f` fetch, `F` pull, `P` push, `z` stash, `%` worktree) send `git_refs`/`git_run`; `file_git_ops.rs` maps a structured op to `git` CLI arguments (so credentials and hooks apply) and rejects option-like values. The worktree popup lists `git_refs`' worktrees and sends `git_worktree` (`worktree::Op`: add, open, remove, lock, unlock, prune), which reaches the `SessionManager` through `FilesState` to open windows and close panes as `prefix + W`/`X` do; visiting a worktree with panes navigates to one instead. Keep filesystem access behind the authenticated route and preserve path validation in `fs_ops.rs`. HTML previews load in an iframe from `/api/preview/<path>`, a path URL so relative assets resolve; `v` shows the source instead. They keep the app's origin so assets get the auth cookie, which is safe only because the iframe's `sandbox` and the route's CSP allow no scripts, forms, `<a ping>`, or requests to other origins. Preview keys are replayed to the file browser, as in `VscodeSurface`, from when the frame takes focus, not just once it loads; WebKit runs no listeners on a sandboxed document, so there the frame gives up focus instead, as it does everywhere when a nested frame takes it or a link is followed (the new page would take keys until it loads). The UTF-8 charset header is decided from the file's first 1 MiB.
 
@@ -358,11 +358,16 @@ Claude Code's `initialize` control request, Codex's `model/list`, `agy
 models` (only if `agy --help` lists it, as older ones would take it as a
 prompt), and `grok models` (text: `Default model:` and an indented list);
 lists are kept 10 minutes.
-The live preview (`MirrorPane`'s `sizesPane`) claims its pane's size for its
-box, a fixed shape, since one that followed the pane's grid would feed back. It
-claims 300 ms after the replay, once, and only if the document has focus; it
-never claims back from another viewer, and after a reconnect only if it owned
-the size when the socket dropped.
+A task's detail shows the pane `focusPane` picks, unless the task is finished
+(`TaskAgent.tsx`): its chat if it has one, else a terminal through
+`usePaneTerminal`, an ordinary viewer of the pane (no automatic claim), which
+takes the wheel only while focused, as alternate-screen agents take it as
+arrow keys. The Agents view's keys skip `[data-task-agent]`, and `<prefix> <prefix>` there
+goes to its pane without leaving the view (a chat's composer, never its host's
+PTY). The pool may hold another terminal of the same pane: the store's
+`terminals` gives a pane's entry back to the earlier one as the later goes,
+`terminalAt` finds a terminal by its element (the key overlay, `MobileKeyBar`),
+and `terminalInput` keys sockets by terminal (`inputKey`), not pane.
 `frontend/test-bin/claude` (also `codex`) is a fake agent that carries out
 steps for `tasks-browser-test.ts` and lists fake models.
 A task's `interface` (`[tasks] interface`, default `tui`) set to `chat` runs
@@ -438,11 +443,10 @@ keyed by pane and chat) for the Agents view's tiles. The fake agents
   dimensions until it disconnects or another viewer claims them (the browser
   claims on keydown, paste, or pointerdown, which covers swipes). Followers and
   mirrors keep the ordered server sizes instead of fitting locally: a local
-  resize reflows and clears the prompt, which the shell never redraws. The
-  Tasks preview attaches as a viewer only when it claims, since the first viewer
-  owns the size at once; its detach returns the size to the previous owner. A
+  resize reflows and clears the prompt, which the shell never redraws. A
   follower too small for the server's grid is clipped. In split layouts,
-  `TerminalPane` offers "Fit to this screen", which claims. In one-pane mode
+  `TerminalPane` offers "Fit to this screen", which claims, as does a task's
+  terminal in the Agents view whenever it doesn't own the size. In one-pane mode
   (`SessionPane`'s `onePane`), the shown terminal claims (`autoClaim` in
   `usePaneTerminal`) after its first replay, when shown, or when the document
   becomes both visible and focused again (`useWindowAttended`), each once.

@@ -21,7 +21,17 @@ export interface InputSocket {
 
 const MAX_REPORTS = 256;
 
+// By terminal (`inputKey`), not pane: the Tasks tab can show a pane the pool also has.
 const sockets = new Map<string, InputSocket>();
+const keys = new WeakMap<object, string>();
+let nextKey = 0;
+
+/** The id a terminal's sockets attach under, unique to the emulator instance. */
+export function inputKey(terminal: object): string {
+  let key = keys.get(terminal);
+  if (!key) keys.set(terminal, (key = `terminal-${++nextKey}`));
+  return key;
+}
 const listeners = new Set<() => void>();
 let watching = false;
 
