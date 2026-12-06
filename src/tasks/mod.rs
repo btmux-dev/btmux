@@ -3547,8 +3547,9 @@ esac
             reviewer: None,
             fixer: Fixer::Implementer,
         };
+        let root = std::env::temp_dir().join("repo-root").display().to_string();
         state.read().await.tasks.update(original, |t| {
-            t.repo_root = Some("/repo/root".into());
+            t.repo_root = Some(root.clone());
             t.base = Some("develop".into());
             t.stages.push(stage.clone());
             t.phase = Phase::Canceled;
@@ -3563,7 +3564,7 @@ esac
         let Some(TaskRequest::Explicit(spec)) = copy.request else {
             panic!("not spelled out");
         };
-        assert_eq!(spec.repo, "/repo/root");
+        assert_eq!(spec.repo, root);
         assert_eq!(spec.base.as_deref(), Some("develop"));
         assert_eq!(spec.stages.last(), Some(&stage));
         assert_eq!(spec.interface, Some(Interface::Tui));
