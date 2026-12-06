@@ -580,9 +580,9 @@ its input with Ctrl+U in the pane, or submit it."
                 if current.status == PrStatus::Merged {
                     task.end_checks();
                     task.phase = Phase::Merged;
+                    // The request stays, so the timeline can place the merge queue.
                     task.merge_duration = task
                         .merge_requested_at
-                        .take()
                         .map(|start| at.saturating_sub(start));
                     task.attention = None;
                 }

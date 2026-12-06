@@ -188,6 +188,9 @@ try {
   assert.equal(git(origin, 'branch', '--list', '1-hello'), '', 'the merged branch is deleted');
   await detail.locator('[data-task-step="merge"]').getByText('Merged', { exact: true }).waitFor();
   assert.equal(await mergeTime.textContent(), mergedTime, 'cleanup keeps the completed merge duration');
+  // The merge queue stays on the timeline once merged.
+  await detail.locator('[data-task-timeline="1"] [data-timeline-track] [data-timeline-segment="merge"]').waitFor();
+  assert.notEqual((await taskOf(page, 1))!.merge_requested_at, null);
   rmSync(path.join(gh, 'pr', 'queue'));
 
   // A fix that changes nothing leaves the failure to the user, who can ask again.
@@ -201,7 +204,7 @@ try {
   assert.equal(task.phase, 'ready');
   const failedCheck = second.getByRole('link', { name: 'CI / test' }).first();
   assert.equal(await failedCheck.getAttribute('href'), 'https://github.com/test/repo/actions/runs/1');
-  await second.getByRole('button', { name: 'Fix checks' }).click();
+  await second.getByRole('button', { name: 'Fix checks', exact: true }).click();
   await waitForAsync(page, async () => {
     const { useStore } = await import('/src/state/store.tsx' as string);
     const task = useStore.getState().tasks.find((t: Task) => t.id === 2);
@@ -209,7 +212,7 @@ try {
   }, undefined, 60_000);
 
   // A closed pull request can't be fixed or merged.
-  await second.getByRole('button', { name: 'Merge' }).waitFor();
+  await second.getByRole('button', { name: 'Merge', exact: true }).waitFor();
   await page.evaluate(async () => {
     const { useStore } = await import('/src/state/store.tsx' as string);
     const tasks = useStore.getState().tasks.map((t: { id: number; pr: object | null }) =>
@@ -217,8 +220,8 @@ try {
     );
     useStore.setState({ tasks });
   });
-  await second.getByRole('button', { name: 'Merge' }).waitFor({ state: 'detached' });
-  assert.equal(await second.getByRole('button', { name: 'Fix checks' }).count(), 0);
+  await second.getByRole('button', { name: 'Merge', exact: true }).waitFor({ state: 'detached' });
+  assert.equal(await second.getByRole('button', { name: 'Fix checks', exact: true }).count(), 0);
   // The fake serves one pull request, which task 3 takes over.
   const cancel = await fetch(`${backend}/api/tasks/2/action`, {
     method: 'POST',
@@ -249,7 +252,7 @@ try {
   await readyToMerge.click({ timeout: 120_000 });
   const merge = async () => {
     await third.getByRole('button', { name: 'Merge', exact: true }).click();
-    await page.getByRole('alertdialog', { name: 'Merge pull request #7?' }).getByRole('button', { name: 'Merge' }).click();
+    await page.getByRole('alertdialog', { name: 'Merge pull request #7?' }).getByRole('button', { name: 'Merge', exact: true }).click();
   };
   await merge();
   await waitForTask(3, (task) => task.steps.length === 2);
@@ -286,8 +289,8 @@ try {
   await waitForTask(4, (task) => task.phase === 'ready' && task.marked_ready);
   await page.locator('[data-task-row="4"]').click();
   const fourth = page.locator('[data-task-detail="4"]');
-  await fourth.getByRole('button', { name: 'Merge' }).click();
-  await page.getByRole('alertdialog').getByRole('button', { name: 'Merge' }).click();
+  await fourth.getByRole('button', { name: 'Merge', exact: true }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Merge', exact: true }).click();
   await waitForTask(4, (task) => task.merge_requested_at != null);
   assert(existsSync(path.join(gh, 'pr', 'automerge')), 'GitHub merges it by itself');
   // Switched to automatic, then back to merging by hand: btmux turns off the
@@ -304,8 +307,8 @@ try {
   const withdrawn = await waitForTask(4, (task) => task.merge === 'manual' && task.merge_requested_at == null);
   assert.equal(withdrawn.phase, 'ready');
   assert(!existsSync(path.join(gh, 'pr', 'automerge')), 'auto-merge is off');
-  await fourth.getByRole('button', { name: 'Merge' }).click();
-  await page.getByRole('alertdialog').getByRole('button', { name: 'Merge' }).click();
+  await fourth.getByRole('button', { name: 'Merge', exact: true }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Merge', exact: true }).click();
   await waitForTask(4, (task) => task.merge_requested_at != null);
   assert(existsSync(path.join(gh, 'pr', 'automerge')));
   const reopened = readFileSync(path.join(gh, 'log'), 'utf8').length;
