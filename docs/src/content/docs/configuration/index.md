@@ -60,12 +60,12 @@ and About marks the version with an arrow (a check when it is up to date). See [
 
 ## Where things are set
 
-| To change                        | See                                               |
-| -------------------------------- | ------------------------------------------------- |
-| The prefix and key bindings      | [Key bindings](keybindings.md)                    |
-| Colors, fonts, wallpapers        | [Appearance](../features/appearance.md)           |
-| What `<prefix> + e` opens        | [Editors](../features/editors.md)                 |
-| The sandbox VM                   | [Sandboxed sessions](../features/sandbox.md)      |
-| Notifications                    | [Coding agents](../agents/index.md#notifications) |
-| Separate servers and saved state | [Profiles](profiles.md)                           |
-| Server flags and every command   | [All commands](commands.md)                       |
+| To change                         | See                                          |
+| --------------------------------- | -------------------------------------------- |
+| The prefix and key bindings       | [Key bindings](keybindings.md)               |
+| Colors, fonts, wallpapers         | [Appearance](../features/appearance.md)      |
+| What `<prefix> + e` opens         | [Editors](../features/editors.md)            |
+| The sandbox VM                    | [Sandboxed sessions](../features/sandbox.md) |
+| Notifications                     | [Coding agents](../agents/index.md#notifications) |
+| Separate servers and saved state  | [Profiles](profiles.md)                      |
+| Server flags and every command    | [All commands](commands.md)                  |
