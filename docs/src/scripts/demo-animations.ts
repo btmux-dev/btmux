@@ -83,14 +83,27 @@ export function replayPopovers(replayer: Replayer, events: any[]) {
   const changes = events
     .filter((event) => event.type === 5 && event.data.tag === "popover")
     .map((event) => ({ at: event.timestamp - start, ...event.data.payload }));
-  const set = (id: number, open: boolean, raise: boolean) => {
-    const node = replayer.getMirror().getNode(id) as HTMLElement | null;
+  interface Change {
+    id: number;
+    open: boolean;
+    /** The invoker, which nests an auto popover in another. */
+    source?: number;
+  }
+  const set = ({ id, open, source }: Change, raise: boolean) => {
+    const mirror = replayer.getMirror();
+    const node = mirror.getNode(id) as HTMLElement | null;
     if (!node?.isConnected || !node.hasAttribute("popover")) return;
     try {
       const shown = node.matches(":popover-open");
       // Shown again: to the top of the top layer, as in the app.
       if (shown && (!open || raise)) node.hidePopover();
-      if (open && (!shown || raise)) node.showPopover();
+      if (open && (!shown || raise)) {
+        const invoker = source === undefined ? null : mirror.getNode(source);
+        (node.showPopover as (options?: { source?: Node }) => void).call(
+          node,
+          invoker ? { source: invoker } : undefined,
+        );
+      }
     } catch {
       // Not a popover in this browser, or moved meanwhile.
     }
@@ -100,17 +113,17 @@ export function replayPopovers(replayer: Replayer, events: any[]) {
   // popovers were last toggled.
   const sync = () => {
     const time = replayer.getCurrentTime();
-    const state = new Map<number, boolean>();
+    const state = new Map<number, Change>();
     for (const change of changes) {
       if (change.at > time) break;
       state.delete(change.id);
-      state.set(change.id, change.open);
+      state.set(change.id, change);
     }
-    for (const [id, open] of state) set(id, open, false);
+    for (const change of state.values()) set(change, false);
   };
   replayer.on("custom-event", (event) => {
     const { tag, payload } = event.data;
-    if (tag === "popover") set(payload.id, payload.open, true);
+    if (tag === "popover") set(payload, true);
   });
   replayer.on("start", sync);
   replayer.on("pause", sync);

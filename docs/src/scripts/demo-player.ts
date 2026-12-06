@@ -44,6 +44,8 @@ class BtmuxDemo extends HTMLElement {
   private visible = false;
   private playing = false;
   private restart = 0;
+  /** The earliest time a paused seek shows: just past the first snapshot. */
+  private first = 0;
   private frame!: HTMLDivElement;
   private stage!: HTMLDivElement;
   private button!: HTMLButtonElement;
@@ -75,7 +77,7 @@ class BtmuxDemo extends HTMLElement {
     );
     this.seek.addEventListener("input", () => {
       clearTimeout(this.restart);
-      this.replayer?.pause(Number(this.seek.value));
+      this.pausedAt(Number(this.seek.value));
       this.showTime();
     });
     this.seek.addEventListener(
@@ -158,6 +160,10 @@ class BtmuxDemo extends HTMLElement {
       showWarning: false,
     });
     this.replayer = replayer;
+    const snapshot = events.find((event) => event.type === 2);
+    this.first = snapshot
+      ? snapshot.timestamp - replayer.getMetaData().startTime + 1
+      : 0;
     replayAnimations(replayer, events);
     replayPopovers(replayer, events);
     const total = replayer.getMetaData().totalTime;
@@ -172,7 +178,7 @@ class BtmuxDemo extends HTMLElement {
     this.fit();
     if (this.playing || (at === 0 && !reducedMotion.matches))
       this.play(Math.min(at, total));
-    else replayer.pause(Math.min(at, total));
+    else this.pausedAt(Math.min(at, total));
     this.showTime();
   }
 
@@ -184,6 +190,13 @@ class BtmuxDemo extends HTMLElement {
     this.button.setAttribute("aria-label", "Pause");
     this.classList.add("demo-playing");
     this.tick();
+  }
+
+  // rrweb applies only events before a seek's time, and a seek back first
+  // empties its node mirror, so a paused seek to 0 would keep the old page
+  // with nothing to update it (or its popovers) by.
+  private pausedAt(at: number) {
+    this.replayer?.pause(Math.max(at, this.first));
   }
 
   private pause() {

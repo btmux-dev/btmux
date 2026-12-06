@@ -204,21 +204,39 @@ await page.evaluate(
       return animation;
     };
     // rrweb never opens popovers (Astryx menus, tooltips, toasts), so each
-    // toggle becomes a `popover` event, which the players apply. The key
-    // overlay is no popover in recordings (`keyOverlayOnTop`).
-    const popover = (element: Element, open: boolean) => {
+    // toggle becomes a `popover` event, which the players apply, with the
+    // invoker (`source`) that nests an auto popover in another. Toggles
+    // report the state when they fire, as a removal since may have closed it.
+    // Removing an open popover (a move) closes it without a toggle, so
+    // mutations recheck the open ones. The key overlay is no popover in
+    // recordings (`keyOverlayOnTop`).
+    const open = new Map<Element, number>();
+    const popover = (element: Element, source?: Element | null) => {
+      if (element.hasAttribute('data-key-overlay')) return;
       const id = record.mirror.getId(element);
-      if (id >= 0 && !element.hasAttribute('data-key-overlay')) record.addCustomEvent('popover', { id, open });
+      if (element.matches(':popover-open')) {
+        if (id < 0) return;
+        open.set(element, id);
+        const invoker = source ? record.mirror.getId(source) : -1;
+        record.addCustomEvent('popover', invoker >= 0 ? { id, open: true, source: invoker } : { id, open: true });
+      } else if (open.has(element)) {
+        record.addCustomEvent('popover', { id: open.get(element), open: false });
+        open.delete(element);
+      }
     };
     document.addEventListener(
       'toggle',
       (event) => {
         const target = event.target as Element;
-        if (target.hasAttribute?.('popover')) popover(target, (event as ToggleEvent).newState === 'open');
+        const { source } = event as ToggleEvent & { source?: Element | null };
+        if (target.hasAttribute?.('popover')) popover(target, source);
       },
       true,
     );
-    for (const element of document.querySelectorAll(':popover-open')) popover(element, true);
+    new MutationObserver(() => {
+      for (const element of open.keys()) if (!element.matches(':popover-open')) popover(element);
+    }).observe(document, { childList: true, subtree: true });
+    for (const element of document.querySelectorAll(':popover-open')) popover(element);
   },
   {
     home: homedir(),
