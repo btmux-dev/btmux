@@ -8,6 +8,14 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Fixed
+
+- The Tasks timeline is readable on phones: each task's title sits above a
+  full-width bar, with no sideways scrolling. Active time collapses only as
+  many idle spans as the width has room for, draws a break only on tasks that
+  ran across it, and keeps time labels from overlapping. The timeline shows
+  the last day's tasks first, with a button for older ones.
+
 ## [0.0.239] - 2026-12-06
 
 ### Added

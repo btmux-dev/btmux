@@ -488,16 +488,13 @@
 .btm-timeline-seg[data-faded] {
   opacity: 0.4;
 }
+/* An idle span collapsed in active time: a faint band within its row, under the bars. */
 .btm-timeline-break {
   position: absolute;
-  top: -2px;
-  bottom: -2px;
-  width: 6px;
-  margin-left: -3px;
-  z-index: 2;
-  border-inline: 1.5px solid var(--color-text-secondary);
-  background: var(--color-background-surface);
-  transform: skewX(-20deg);
+  top: 0;
+  bottom: 0;
+  border-inline: 1px dashed color-mix(in oklab, var(--color-text-secondary) 60%, transparent);
+  background: color-mix(in oklab, var(--color-text-secondary) 10%, transparent);
   pointer-events: none;
 }
 @media (forced-colors: active) {

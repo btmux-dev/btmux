@@ -2,7 +2,21 @@
 import { expect, test } from 'bun:test';
 import type { Step, Task } from './src/generated/protocol';
 import { emptySpec, matchesTaskFilter } from './src/lib/tasks';
-import { BREAK_THRESHOLD, segmentName, taskSegments, ticks, timeScale } from './src/lib/taskTimeline';
+import {
+  BREAK_PX,
+  BREAK_THRESHOLD,
+  DEFAULT_WIDTH,
+  MIN_RUN_PX,
+  RECENT_SPAN,
+  isRecent,
+  labelExtent,
+  maxBreaks,
+  segmentName,
+  spansBreak,
+  taskSegments,
+  ticks,
+  timeScale,
+} from './src/lib/taskTimeline';
 
 function step(change: Partial<Step>): Step {
   return {
@@ -175,8 +189,8 @@ test('active time collapses idle spans over the threshold into breaks', () => {
   expect(night + 400 - (night + 100)).toBe(BREAK_THRESHOLD);
   expect(active.x(0)).toBe(0);
   expect(active.x(night + 400)).toBeCloseTo(1);
-  // The first step takes its share of the 500 s kept, less the break's 3%.
-  expect(active.x(100)).toBeCloseTo(0.194);
+  // The first step takes its share of the 500 s kept, less the break's width.
+  expect(active.x(100)).toBeCloseTo((100 / 500) * (1 - BREAK_PX / DEFAULT_WIDTH));
   expect(active.x(night) - active.x(100)).toBeLessThan(0.05);
   // Monotonic through the break.
   expect(active.x(night / 2)).toBeGreaterThan(active.x(100));
@@ -218,7 +232,7 @@ test('a long merge queue keeps a break of its own', () => {
     [100, 10_000],
     [10_000, 20_000],
   ]);
-  expect(scale.x(20_000) - scale.x(10_000)).toBeGreaterThan(0.02);
+  expect(scale.x(20_000) - scale.x(10_000)).toBeCloseTo(BREAK_PX / DEFAULT_WIDTH);
 });
 
 test('a merged task keeps its request; one saved before that ends its queue when it finished', () => {
@@ -281,4 +295,141 @@ test("a restarted step's attempt without telemetry has no usage, and an open rou
   expect(segments.find((s) => s.step?.kind === 'fix_checks' && !s.faded)?.usage).toBeNull();
   const ci = segments.find((s) => s.role === 'ci');
   expect([ci?.start, ci?.end]).toEqual([10, 40]);
+});
+
+/** Tasks over `days` days, a few a day, each an hour's work with idle gaps between them. */
+function manyDays(days: number) {
+  const start = new Date(2026, 11, 1, 9).getTime() / 1000;
+  const tasks: Task[] = [];
+  for (let d = 0; d < days; d++) {
+    for (let i = 0; i < 4; i++) {
+      const at = start + d * 86400 + i * 2 * 3600;
+      tasks.push(
+        task({
+          id: tasks.length + 1,
+          created_at: at,
+          phase: 'done',
+          finished_at: at + 3600,
+          steps: [step({ started_at: at, ended_at: at + 1800 }), step({ kind: 'review', stage: 0, started_at: at + 1800, ended_at: at + 3600 })],
+        }),
+      );
+    }
+  }
+  return tasks;
+}
+
+test('breaks are limited by width, and each run of work keeps a minimum width', () => {
+  const tasks = manyDays(4);
+  const segments = tasks.flatMap((t) => taskSegments(t, 0));
+  for (const width of [320, 351, 1000]) {
+    const scale = timeScale(segments, 'active', width);
+    expect(scale.breaks.length).toBeLessThanOrEqual(maxBreaks(width));
+    expect(maxBreaks(351)).toBeLessThanOrEqual(8);
+    // The longest gaps, the nights, are kept first.
+    expect(scale.breaks.filter((b) => b.end - b.start > 12 * 3600).length).toBe(3);
+    // Every task's work is at least MIN_RUN_PX wide where it ran in its own run.
+    const runs = [scale.start, ...scale.breaks.flatMap((b) => [b.start, b.end]), scale.end];
+    for (let i = 0; i < runs.length; i += 2) {
+      if (runs[i + 1] > runs[i]) expect((scale.x(runs[i + 1]) - scale.x(runs[i])) * width).toBeGreaterThanOrEqual(MIN_RUN_PX - 0.01);
+    }
+    // Breaks never fall on work.
+    for (const b of scale.breaks) {
+      for (const s of segments.filter((s) => s.role !== 'setup')) expect(s.end <= b.start || s.start >= b.end).toBe(true);
+    }
+    // Monotonic, from 0 to 1.
+    expect(scale.x(scale.start)).toBe(0);
+    expect(scale.x(scale.end)).toBeCloseTo(1);
+    const times = segments.flatMap((s) => [s.start, s.end]).sort((a, b) => a - b);
+    times.slice(1).forEach((t, i) => expect(scale.x(t)).toBeGreaterThanOrEqual(scale.x(times[i])));
+  }
+});
+
+test("a short gap in a long run isn't collapsed: it takes less room than a break", () => {
+  const t = task({
+    phase: 'done',
+    finished_at: 10 * 3600,
+    steps: [step({ started_at: 0, ended_at: 5 * 3600 }), step({ kind: 'review', stage: 0, started_at: 5 * 3600 + 400, ended_at: 10 * 3600 })],
+  });
+  expect(timeScale(taskSegments(t, 0), 'active', 351).breaks).toEqual([]);
+});
+
+test('a break shows on rows whose task ran across it', () => {
+  const tasks = manyDays(2);
+  const scale = timeScale(
+    tasks.flatMap((t) => taskSegments(t, 0)),
+    'active',
+    351,
+  );
+  const night = scale.breaks.find((b) => b.end - b.start > 12 * 3600)!;
+  expect(tasks.filter((t) => spansBreak(taskSegments(t, 0), night))).toEqual([]);
+  const long = task({ created_at: night.start - 60, phase: 'done', finished_at: night.end + 60, steps: [step({ started_at: night.start - 60, ended_at: night.end + 60 })] });
+  expect(spansBreak(taskSegments(long, 0), night)).toBe(true);
+});
+
+test("tick labels don't overlap, and carry the date only where the day changes", () => {
+  const segments = manyDays(4).flatMap((t) => taskSegments(t, 0));
+  for (const mode of ['active', 'wall'] as const) {
+    for (const width of [320, 351, 800]) {
+      const marks = ticks(timeScale(segments, mode, width), width);
+      expect(marks.length).toBeGreaterThanOrEqual(2);
+      const extents = marks.map((m) => labelExtent(m.at, m.label, width)).sort((a, b) => a[0] - b[0]);
+      extents.slice(1).forEach((e, i) => expect(e[0]).toBeGreaterThanOrEqual(extents[i][1]));
+      if (mode === 'active') {
+        const days = marks.map((m) => new Date(m.time * 1000).toDateString());
+        marks.forEach((m, i) => expect(m.label.includes(' ') && /[A-Za-z]{3}/.test(m.label)).toBe(i === 0 || days[i] !== days[i - 1]));
+      }
+    }
+  }
+});
+
+test('the recent window keeps tasks at work in the last day of activity, and those without time', () => {
+  const tasks = manyDays(3);
+  const rows = tasks.map((t) => taskSegments(t, 0));
+  const latest = Math.max(...rows.flat().map((s) => s.end));
+  const recent = rows.filter((r) => isRecent(r, latest));
+  // The last day's four, and the day before's last, which ended exactly a day before.
+  expect(recent.length).toBe(5);
+  expect(recent.every((r) => Math.max(...r.map((s) => s.end)) >= latest - RECENT_SPAN)).toBe(true);
+  expect(isRecent([], latest)).toBe(true);
+});
+
+test('with no work at all, active time is linear rather than all breaks', () => {
+  // Stuck in setup for 20 minutes.
+  const setup = task({ phase: 'setup', created_at: 0 });
+  const scale = timeScale(taskSegments(setup, 1200), 'active', 351);
+  expect(scale.breaks).toEqual([]);
+  expect(scale.x(scale.end)).toBe(1);
+  expect(scale.x(600)).toBeCloseTo(0.5);
+  // A step waited on for its whole length.
+  const waited = task({
+    steps: [step({ started_at: 0, ended_at: 3600, waits: [{ since: 0, until: 3600, reason: 'question' }] })],
+  });
+  const waitScale = timeScale(taskSegments(waited, 3600), 'active', 351);
+  expect(waitScale.breaks).toEqual([]);
+  expect(waitScale.x(waitScale.end)).toBe(1);
+});
+
+test('tick labels stay inside the track', () => {
+  const start = new Date(2026, 11, 1, 0, 25).getTime() / 1000;
+  const spans = [6 * 3600, 40 * 3600, 79 * 3600, 3 * 86400];
+  for (const span of spans) {
+    const t = task({ created_at: start, phase: 'done', finished_at: start + span, steps: [step({ started_at: start, ended_at: start + span })] });
+    for (const mode of ['active', 'wall'] as const) {
+      for (const width of [320, 351, 800]) {
+        for (const m of ticks(timeScale(taskSegments(t, 0), mode, width), width)) {
+          const [a, b] = labelExtent(m.at, m.label, width);
+          expect(a).toBeGreaterThanOrEqual(0);
+          expect(b).toBeLessThanOrEqual(width + 1e-9);
+        }
+      }
+    }
+  }
+});
+
+test('a wall-clock span crossing one midnight keeps round times on a phone', () => {
+  const start = new Date(2026, 11, 1, 0, 25).getTime() / 1000;
+  const t = task({ created_at: start, phase: 'done', finished_at: start + 40 * 3600, steps: [step({ started_at: start, ended_at: start + 40 * 3600 })] });
+  const marks = ticks(timeScale(taskSegments(t, 0), 'wall', 351), 351);
+  expect(marks.filter((m) => m.day).length).toBe(1);
+  expect(marks.filter((m) => !m.day).length).toBeGreaterThanOrEqual(1);
 });

@@ -233,15 +233,25 @@ function merge(spans: [number, number][]): [number, number][] {
 
 export type TimeMode = 'active' | 'wall';
 
-/** Idle spans longer than this collapse in active time. */
+/** Idle spans no longer than this never collapse in active time. */
 export const BREAK_THRESHOLD = 5 * 60;
+/** A break's width on the track, in pixels. */
+export const BREAK_PX = 10;
+/** The narrowest a run of work between breaks is drawn, in pixels. */
+export const MIN_RUN_PX = 24;
+/** The track width assumed until it is measured. */
+export const DEFAULT_WIDTH = 600;
+
+/** At most this many breaks: one per this many pixels of track, from 1 to 10. */
+export const maxBreaks = (width: number) => Math.min(10, Math.max(1, Math.floor(width / 48)));
 
 export interface Break {
   /** Unix seconds of the idle span. */
   start: number;
   end: number;
-  /** Where it's drawn, 0 to 1. */
+  /** Where it's drawn, 0 to 1: its center and width. */
   at: number;
+  width: number;
 }
 
 /** Maps time onto 0–1 along the track; in active time, long idle spans are collapsed to break marks. */
@@ -253,11 +263,48 @@ export interface TimeScale {
   breaks: Break[];
 }
 
-/** A scale covering every segment given, from its first start to its last end. */
-export function timeScale(segments: Segment[], mode: TimeMode): TimeScale {
+/** Piecewise linear: `knots` are [time, position] pairs, both increasing. */
+function piecewise(knots: [number, number][]): (time: number) => number {
+  return (t) => {
+    if (t <= knots[0][0]) return knots[0][1];
+    for (let i = 1; i < knots.length; i++) {
+      const [t1, x1] = knots[i];
+      if (t <= t1) {
+        const [t0, x0] = knots[i - 1];
+        return t1 === t0 ? x1 : x0 + ((t - t0) / (t1 - t0)) * (x1 - x0);
+      }
+    }
+    return knots[knots.length - 1][1];
+  };
+}
+
+/** Widths for `durations` summing to `total`, proportional but none nonzero below `min` (water-filling). */
+function fillWidths(durations: number[], total: number, min: number): number[] {
+  const live = durations.filter((d) => d > 0).length;
+  if (!live) return durations.map(() => 0);
+  if (live * min >= total) return durations.map((d) => (d > 0 ? total / live : 0));
+  const pinned = new Set<number>();
+  for (;;) {
+    const free = durations.reduce((sum, d, i) => sum + (pinned.has(i) ? 0 : d), 0);
+    const room = total - pinned.size * min;
+    const next = durations.findIndex((d, i) => d > 0 && !pinned.has(i) && (d / free) * room < min);
+    if (next < 0) return durations.map((d, i) => (pinned.has(i) ? min : d > 0 ? (d / free) * room : 0));
+    pinned.add(next);
+  }
+}
+
+/**
+ * A scale covering every segment given, from its first start to its last end,
+ * for a track `width` pixels wide. In active time, the longest idle spans
+ * collapse to breaks, as many as the width has room for, and only those that
+ * would otherwise take more room than a break; each run of work between them
+ * keeps a minimum width.
+ */
+export function timeScale(segments: Segment[], mode: TimeMode, width = DEFAULT_WIDTH): TimeScale {
   const start = segments.length ? Math.min(...segments.map((s) => s.start)) : 0;
   const end = Math.max(start + 1, ...segments.map((s) => s.end));
   if (mode === 'wall') return { mode, start, end, x: (t) => (t - start) / (end - start), breaks: [] };
+  width = Math.max(width, 1);
   // Idle spans: what no busy span covers, inside [start, end].
   const busy = busySpans(segments);
   const idle: [number, number][] = [];
@@ -274,21 +321,57 @@ export function timeScale(segments: Segment[], mode: TimeMode): TimeScale {
     const bounds = [a, ...inside, b];
     return bounds.slice(1).map((t, i): [number, number] => [bounds[i], t]);
   });
-  const long = pieces.filter(([a, b]) => b - a > BREAK_THRESHOLD);
-  const kept = end - start - long.reduce((sum, [a, b]) => sum + (b - a), 0);
-  // Each break takes 3% of the track, all of them at most half.
-  const share = Math.min(0.5, long.length * 0.03);
-  const gap = long.length ? (Math.max(kept, 1) * share) / (1 - share) / long.length : 0;
-  const total = kept + long.length * gap;
-  const x = (t: number) => {
-    let pos = Math.min(Math.max(t, start), end) - start;
-    for (const [a, b] of long) {
-      if (t >= b) pos += gap - (b - a);
-      else if (t > a) pos += ((t - a) / (b - a)) * gap - (t - a);
+  const breakFrac = BREAK_PX / width;
+  // The longest, as many as fit.
+  let long = pieces
+    .filter(([a, b]) => b - a > BREAK_THRESHOLD)
+    .sort((p, q) => q[1] - q[0] - (p[1] - p[0]))
+    .slice(0, maxBreaks(width));
+  // Drop those that would take less room uncollapsed than collapsed; each dropped one shrinks the rest.
+  for (;;) {
+    const kept = end - start - long.reduce((sum, [a, b]) => sum + (b - a), 0);
+    const shortest = long[long.length - 1];
+    if (!shortest) break;
+    const g = shortest[1] - shortest[0];
+    // Uncollapsed, it shares the room its own break frees.
+    const room = 1 - (long.length - 1) * breakFrac;
+    if (kept > 0 && (g / (kept + g)) * room > breakFrac) break;
+    long = long.slice(0, -1);
+  }
+  long.sort((p, q) => p[0] - q[0]);
+  // Runs of time between breaks, each at least MIN_RUN_PX wide.
+  const bounds = [start, ...long.flat(), end];
+  const runs: [number, number][] = [];
+  for (let i = 0; i < bounds.length; i += 2) runs.push([bounds[i], bounds[i + 1]]);
+  const widths = fillWidths(
+    runs.map(([a, b]) => b - a),
+    1 - long.length * breakFrac,
+    MIN_RUN_PX / width,
+  );
+  const knots: [number, number][] = [[start, 0]];
+  let pos = 0;
+  runs.forEach(([, b], i) => {
+    pos += widths[i];
+    knots.push([b, pos]);
+    const gap = long[i];
+    if (gap) {
+      pos += breakFrac;
+      knots.push([gap[1], pos]);
     }
-    return pos / total;
+  });
+  const x = piecewise(knots);
+  return {
+    mode,
+    start,
+    end,
+    x,
+    breaks: long.map(([a, b]) => ({ start: a, end: b, at: (x(a) + x(b)) / 2, width: x(b) - x(a) })),
   };
-  return { mode, start, end, x, breaks: long.map(([a, b]) => ({ start: a, end: b, at: (x(a) + x(b)) / 2 })) };
+}
+
+/** Whether the segments run across `b`, so the break belongs on their row. */
+export function spansBreak(segments: Segment[], b: Break): boolean {
+  return segments.some((s) => s.start <= b.start) && segments.some((s) => s.end >= b.end);
 }
 
 export interface Tick {
@@ -297,7 +380,13 @@ export interface Tick {
   label: string;
   /** A day boundary rather than a time of day. */
   day: boolean;
+  /** How the label sits on its tick, so it stays inside the track. */
+  align: LabelAlign;
 }
+
+export type LabelAlign = 'start' | 'center' | 'end';
+
+type Mark = Omit<Tick, 'align'>;
 
 const TICK_STEPS = [60, 300, 900, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 86400, 2 * 86400, 7 * 86400];
 
@@ -316,43 +405,110 @@ export function dayBoundaries(start: number, end: number): number[] {
   return out;
 }
 
-/** Axis ticks: in wall-clock time, round times and day boundaries; in active time, the start, each run after a break, and the end. */
-export function ticks(scale: TimeScale, count = 6): Tick[] {
+/** A label's width in pixels, at about the width of a tabular digit, for the supporting text size. */
+export const CHAR_PX = 7.5;
+/** Space kept between labels, in pixels. */
+const LABEL_GAP = 12;
+
+/** Centered on its tick, unless that would cross an edge of the track: then from or to it. */
+export function labelAlign(at: number, label: string, width: number): LabelAlign {
+  const w = label.length * CHAR_PX;
+  const px = at * width;
+  if (px - w / 2 < 0) return 'start';
+  if (px + w / 2 > width) return 'end';
+  return 'center';
+}
+
+/** A label's extent in pixels, as `Axis` places it. */
+export function labelExtent(at: number, label: string, width: number): [number, number] {
+  const w = label.length * CHAR_PX;
+  const px = at * width;
+  const align = labelAlign(at, label, width);
+  if (align === 'start') return [px, px + w];
+  if (align === 'end') return [px - w, px];
+  return [px - w / 2, px + w / 2];
+}
+
+const collides = (a: [number, number], b: [number, number]) => a[0] < b[1] + LABEL_GAP && b[0] < a[1] + LABEL_GAP;
+
+/**
+ * Axis ticks for a track `width` pixels wide, with no two labels overlapping.
+ * In wall-clock time: day boundaries, then round times between them. In
+ * active time: the start, each run after a break, and the end; a label has the
+ * date where the day differs from the label before it.
+ */
+export function ticks(scale: TimeScale, width = DEFAULT_WIDTH): Tick[] {
   const span = scale.end - scale.start;
-  const label = (time: number) => (span > 86400 || time === scale.start ? `${date(time)} ${clock(time)}` : clock(time));
+  const extent = (t: Mark) => labelExtent(t.at, t.label, width);
+  const aligned = (marks: Mark[]): Tick[] => marks.map((t) => ({ ...t, align: labelAlign(t.at, t.label, width) }));
   if (scale.mode === 'active') {
-    const out: Tick[] = [];
-    for (const time of [scale.start, ...scale.breaks.map((b) => b.end), scale.end]) {
-      const tick = { at: scale.x(time), time, label: label(time), day: false };
+    const label = (time: number, prev: Mark | undefined) =>
+      prev
+        ? date(time) === date(prev.time)
+          ? clock(time)
+          : `${date(time)} ${clock(time)}`
+        : `${date(time)} ${clock(time)}`;
+    const times = [...new Set([scale.start, ...scale.breaks.map((b) => b.end), scale.end])];
+    const out: Mark[] = [];
+    times.forEach((time, i) => {
+      const make = () => ({ at: scale.x(time), time, label: label(time, out[out.length - 1]), day: false });
+      let tick = make();
+      const isEnd = i === times.length - 1 && i > 0;
+      // The end replaces a run's start close to it, but not the first tick.
+      while (isEnd && out.length > 1 && collides(extent(out[out.length - 1]), extent(tick))) {
+        out.pop();
+        tick = make();
+      }
       const last = out[out.length - 1];
-      // Keep labels apart; the end replaces a run's start close to it, but not the first tick.
-      if (!last || tick.at - last.at >= 0.12) out.push(tick);
-      else if (time === scale.end && out.length > 1) out[out.length - 1] = tick;
-    }
-    return out;
+      if (!last || !collides(extent(last), extent(tick))) out.push(tick);
+    });
+    return aligned(out);
   }
+  // Candidates by priority: day boundaries, then round times at a step leaving room for their labels.
+  const count = Math.max(2, Math.floor(width / 90));
   const step = TICK_STEPS.find((s) => span / s <= count) ?? TICK_STEPS[TICK_STEPS.length - 1];
   const allDays = dayBoundaries(scale.start, scale.end);
   // Every few days when there are more than fit.
   const every = Math.ceil(allDays.length / count);
   const days = allDays.filter((_, i) => i % every === 0);
-  const out: Tick[] = days.map((time) => ({ at: scale.x(time), time, label: date(time), day: true }));
-  if (step < 86400) {
+  const candidates: Mark[] = days.map((time) => ({ at: scale.x(time), time, label: date(time), day: true }));
+  // With a day boundary or none, round times still fit: twice a day at most.
+  const clockStep = step < 86400 ? step : days.length < 2 ? 12 * 3600 : null;
+  if (clockStep != null) {
+    const step = clockStep;
     // Round to the step in local time.
     const offset = new Date(scale.start * 1000).getTimezoneOffset() * 60;
     let time = Math.ceil((scale.start - offset) / step) * step + offset;
     for (; time <= scale.end; time += step) {
       if (days.includes(time)) continue;
-      out.push({ at: scale.x(time), time, label: clock(time), day: false });
+      candidates.push({ at: scale.x(time), time, label: clock(time), day: false });
     }
   }
   // Too short for a round time: its start and end.
-  if (!out.length) {
+  if (!candidates.length) {
+    const label = (time: number) =>
+      span > 86400 || time === scale.start ? `${date(time)} ${clock(time)}` : clock(time);
     for (const time of [scale.start, scale.end]) {
-      if (out[0]?.label !== label(time)) out.push({ at: scale.x(time), time, label: label(time), day: false });
+      if (candidates[0]?.label !== label(time))
+        candidates.push({ at: scale.x(time), time, label: label(time), day: false });
     }
   }
-  return out.sort((a, b) => a.at - b.at);
+  const out: Mark[] = [];
+  for (const tick of candidates) {
+    if (!out.some((kept) => collides(extent(kept), extent(tick)))) out.push(tick);
+  }
+  return aligned(out.sort((a, b) => a.at - b.at));
+}
+
+/** How far back from the latest activity the all-tasks timeline shows by default. */
+export const RECENT_SPAN = 86400;
+
+/**
+ * Whether a task belongs in the recent window: it has no time to show yet,
+ * or it was at work within RECENT_SPAN of `latest`, the newest activity.
+ */
+export function isRecent(segments: Segment[], latest: number): boolean {
+  return !segments.length || Math.max(...segments.map((s) => s.end)) >= latest - RECENT_SPAN;
 }
 
 /** "14:05", or "Dec 5 14:05" when not today. */

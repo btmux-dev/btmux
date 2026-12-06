@@ -1,16 +1,22 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode, type Ref } from 'react';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { InfoTip } from '@astryxdesign/core/InfoTip';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
+import { Button } from '@astryxdesign/core/Button';
+import { useMediaQuery } from '@astryxdesign/core/hooks';
 import type { Task } from '../../generated/protocol';
+import { PHONE_QUERY } from '../../lib/touch';
 import { agentLabel, checksSummary, formatDuration, formatStepUsage, stepLabel, taskStatus } from '../../lib/tasks';
 import {
   ROLES,
   ROLE_LABELS,
+  DEFAULT_WIDTH,
   formatMoment,
   isLive,
+  isRecent,
+  spansBreak,
   segmentName,
   taskSegments,
   ticks,
@@ -47,6 +53,25 @@ export function useTimeMode(place: 'all' | 'task', fallback: TimeMode) {
   return [mode, set] as const;
 }
 
+/** An element's width in pixels, kept current with a ResizeObserver; pass `ref` to the element. */
+function useWidth() {
+  const [el, ref] = useState<HTMLElement | null>(null);
+  const [width, setWidth] = useState(DEFAULT_WIDTH);
+  // Before paint, so a phone never shows the default width's ticks and breaks.
+  useLayoutEffect(() => {
+    if (!el) return;
+    const measure = () => {
+      const w = el.getBoundingClientRect().width;
+      if (w > 0) setWidth(Math.round(w));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [el]);
+  return [ref, width] as const;
+}
+
 /** The time in Unix seconds, every 5 s while `live`. */
 function useLiveNow(live: boolean, now: number) {
   const [tick, setTick] = useState(now);
@@ -60,7 +85,7 @@ function useLiveNow(live: boolean, now: number) {
 }
 
 const TIMELINE_TIP =
-  'Each bar is a step’s agent at work, colored by its role; a faded bar is an attempt stopped by restarting the step. Hatched spans are time spent waiting on you, outlined ones the pull request’s checks, and muted ones the merge queue. Active time collapses idle spans over 5 minutes into a break mark; wall clock shows real time, with day boundaries.';
+  'Each bar is a step’s agent at work, colored by its role; a faded bar is an attempt stopped by restarting the step. Hatched spans are time spent waiting on you, outlined ones the pull request’s checks, and muted ones the merge queue. Active time collapses the longest idle spans into break marks, as many as the width has room for; wall clock shows real time, with day boundaries.';
 
 export function ModeSwitch({ mode, onChange }: { mode: TimeMode; onChange: (mode: TimeMode) => void }) {
   return (
@@ -197,7 +222,7 @@ function SegmentBar({
   );
 }
 
-/** Every segment of a task drawn along `scale`, with the axis's gridlines and break marks. */
+/** Every segment of a task drawn along `scale`, with the axis's gridlines and the breaks the task ran across. */
 export function TimelineTrack({
   task,
   segments,
@@ -222,41 +247,45 @@ export function TimelineTrack({
       aria-label={`Task #${task.id} timeline`}
       data-timeline-track={task.id}
     >
+      {/* First, so bars paint over them. */}
+      {scale.breaks
+        .filter((b) => spansBreak(segments, b))
+        .map((b) => (
+          <span
+            key={b.start}
+            className="btm-timeline-break"
+            aria-hidden="true"
+            data-timeline-break
+            style={{ left: `${(b.at - b.width / 2) * 100}%`, width: `${b.width * 100}%` }}
+          />
+        ))}
       {gridlines.map((tick) => (
         <span
           key={`${tick.day}-${tick.time}`}
           aria-hidden="true"
           className={`absolute top-0 bottom-0 w-px ${tick.day ? 'bg-[var(--color-border-emphasized)]' : 'bg-[var(--color-border)]'}`}
-          style={{ left: `${tick.at * 100}%` }}
+          style={{ left: `min(calc(100% - 1px), ${tick.at * 100}%)` }}
         />
       ))}
       {ordered.map((segment, index) => (
         <SegmentBar key={index} segment={segment} scale={scale} now={now} onSegment={onSegment} />
-      ))}
-      {scale.breaks.map((b) => (
-        <span
-          key={b.start}
-          className="btm-timeline-break"
-          aria-hidden="true"
-          data-timeline-break
-          style={{ left: `${b.at * 100}%` }}
-        />
       ))}
     </div>
   );
 }
 
 /** Tick labels above the tracks. */
-function Axis({ marks }: { marks: Tick[] }) {
+function Axis({ marks, ref }: { marks: Tick[]; ref?: Ref<HTMLDivElement> }) {
   return (
-    <div className="relative h-5 w-full" aria-hidden="true">
+    <div ref={ref} className="relative h-5 w-full" aria-hidden="true" data-timeline-axis>
       {marks.map((tick) => (
         <Text
           key={`${tick.day}-${tick.time}`}
           type="supporting"
           color="secondary"
           hasTabularNumbers
-          className={`absolute top-0 whitespace-nowrap ${tick.at < 0.05 ? '' : tick.at > 0.95 ? '-translate-x-full' : '-translate-x-1/2'}`}
+          data-timeline-tick
+          className={`absolute top-0 whitespace-nowrap ${tick.align === 'start' ? '' : tick.align === 'end' ? '-translate-x-full' : '-translate-x-1/2'}`}
           style={{ left: `${tick.at * 100}%` }}
         >
           {tick.label}
@@ -281,9 +310,10 @@ export function TaskTimelineRow({
   const now = useLiveNow(isLive(task), baseNow);
   const [mode, setMode] = useTimeMode('task', 'wall');
   const segments = useMemo(() => taskSegments(task, now), [task, now]);
+  const [axisRef, width] = useWidth();
   if (!segments.length) return null;
-  const scale = timeScale(segments, mode);
-  const marks = ticks(scale, 4);
+  const scale = timeScale(segments, mode, width);
+  const marks = ticks(scale, width);
   return (
     <VStack gap={1} data-task-timeline={task.id}>
       <HStack gap={2} vAlign="center" wrap="wrap">
@@ -292,7 +322,7 @@ export function TaskTimelineRow({
           <ModeSwitch mode={mode} onChange={setMode} />
         </span>
       </HStack>
-      <Axis marks={marks} />
+      <Axis marks={marks} ref={axisRef} />
       <TimelineTrack
         task={task}
         segments={segments}
@@ -306,7 +336,14 @@ export function TaskTimelineRow({
   );
 }
 
-/** Every task as a row on one time axis, newest first; a click on a row opens its task. */
+/** Phones and narrow windows stack each row: its title above a full-width track. */
+const NARROW_TIMELINE_QUERY = '(max-width: 639px)';
+
+/**
+ * Every task as a row on one time axis, newest first; a click on a row opens
+ * its task. Only tasks at work within the last day of activity show at
+ * first, so new tasks aren't squeezed against old ones.
+ */
 export function TaskTimeline({
   tasks,
   now: baseNow,
@@ -318,36 +355,46 @@ export function TaskTimeline({
 }) {
   const now = useLiveNow(tasks.some(isLive), baseNow);
   const [mode, setMode] = useTimeMode('all', 'active');
-  const rows = useMemo(
+  const [showOlder, setShowOlder] = useState(false);
+  const phone = useMediaQuery(PHONE_QUERY);
+  const narrow = useMediaQuery(NARROW_TIMELINE_QUERY);
+  const stacked = phone || narrow;
+  const [axisRef, width] = useWidth();
+  const allRows = useMemo(
     () =>
       [...tasks]
         .sort((a, b) => b.created_at - a.created_at || b.id - a.id)
         .map((task) => ({ task, segments: taskSegments(task, now) })),
     [tasks, now],
   );
+  const latest = Math.max(0, ...allRows.flatMap((r) => r.segments.map((s) => s.end)));
+  const recent = allRows.filter((r) => isRecent(r.segments, latest));
+  const older = allRows.length - recent.length;
+  const rows = showOlder ? allRows : recent;
   const all = rows.flatMap((r) => r.segments);
-  const scale = timeScale(all, mode);
-  const marks = ticks(scale);
+  const scale = timeScale(all, mode, width);
+  const marks = ticks(scale, width);
   return (
     <VStack gap={2} className="min-h-0" data-task-timeline-all>
       <HStack gap={3} vAlign="center" wrap="wrap" className="gap-y-2">
         <ModeSwitch mode={mode} onChange={setMode} />
         <TimelineLegend roles={rolesOf(all)} restarted={all.some((s) => s.faded)} />
       </HStack>
-      {/* Phones scroll the tracks sideways, with the labels kept at the left. */}
-      <div className="min-h-0 overflow-auto">
-        <div className="grid min-w-[36rem] grid-cols-[8rem_1fr] sm:grid-cols-[14rem_1fr] items-center gap-x-3 gap-y-1">
-          <span className="bg-surface sticky top-0 left-0 z-10 self-stretch" />
+      <div className="min-h-0 overflow-x-hidden overflow-y-auto" data-timeline-scroller>
+        <div
+          className={`grid items-center gap-x-3 ${stacked ? 'grid-cols-1 gap-y-0.5' : 'grid-cols-[14rem_1fr] gap-y-1'}`}
+        >
+          {!stacked && <span className="bg-surface sticky top-0 z-10 self-stretch" />}
           <span className="bg-surface sticky top-0 z-[5]">
             {/* Drafts alone have no time to show. */}
-            {all.length > 0 && <Axis marks={marks} />}
+            {all.length > 0 && <Axis marks={marks} ref={axisRef} />}
           </span>
           {rows.map(({ task, segments }) => (
             // Contents: the label and track are grid cells, and clicks on either bubble here.
             <div key={task.id} className="contents" data-timeline-row={task.id} onClick={() => onSelect(task.id)}>
               <button
                 type="button"
-                className="bg-surface sticky left-0 z-10 min-w-0 cursor-pointer self-stretch py-0.5 text-start"
+                className={`min-w-0 cursor-pointer self-stretch text-start ${stacked ? 'pt-1.5' : 'py-0.5'}`}
                 aria-label={`#${task.id} ${task.title}: ${taskStatus(task)}`}
               >
                 <Text maxLines={1} type="supporting">
@@ -367,6 +414,16 @@ export function TaskTimeline({
             </div>
           ))}
         </div>
+        {older > 0 && (
+          <div className="pt-2">
+            <Button
+              size="sm"
+              variant="ghost"
+              label={showOlder ? 'Show the last day only' : `Show ${older} older ${older === 1 ? 'task' : 'tasks'}`}
+              onClick={() => setShowOlder(!showOlder)}
+            />
+          </div>
+        )}
       </div>
     </VStack>
   );
