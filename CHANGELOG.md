@@ -8,6 +8,12 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Changed
+
+- The Agents view's title, tabs, and, on the Tasks tab, the List/Timeline
+  switch and New task button share one header row, leaving more room for
+  tasks. New task keeps one size in both layouts.
+
 ## [0.0.241] - 2026-12-06
 
 ### Changed

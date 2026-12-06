@@ -101,6 +101,13 @@ interface Props {
   selectedId: number | null;
   /** Selects a task, or none; `replace` replaces the history entry. */
   onSelect: (id: number | null, replace?: boolean) => void;
+  /** The list or the timeline, from `useTasksLayout`. */
+  layout: TasksLayout;
+  /** Switches the layout; the timeline clears the selection. */
+  onLayoutChange: (layout: TasksLayout) => void;
+  /** Whether the New task dialog is open. */
+  creating: boolean;
+  onCreatingChange: (creating: boolean) => void;
 }
 
 export interface TasksKeys {
@@ -134,11 +141,11 @@ const FOLLOW_UPS: Partial<Record<Step['kind'], [string, string]>> = {
   resolve_conflicts: ['request to resolve conflicts', 'implementer'],
 };
 
-type TasksLayout = 'list' | 'timeline';
+export type TasksLayout = 'list' | 'timeline';
 const LAYOUT_KEY = 'btmux.tasks.layout';
 
 /** The list or the timeline, remembered per browser tab. */
-function useTasksLayout() {
+export function useTasksLayout() {
   const [layout, setLayout] = useState<TasksLayout>(() => {
     try {
       return sessionStorage.getItem(LAYOUT_KEY) === 'timeline' ? 'timeline' : 'list';
@@ -155,6 +162,27 @@ function useTasksLayout() {
     }
   };
   return [layout, set] as const;
+}
+
+/** Switches between the list and the timeline. */
+export function TasksLayoutSwitch({
+  layout,
+  onChange,
+}: {
+  layout: TasksLayout;
+  onChange: (layout: TasksLayout) => void;
+}) {
+  return (
+    <SegmentedControl
+      label="Tasks layout"
+      value={layout}
+      onChange={(value) => onChange(value as TasksLayout)}
+      size="sm"
+    >
+      <SegmentedControlItem value="list" label="List" />
+      <SegmentedControlItem value="timeline" label="Timeline" />
+    </SegmentedControl>
+  );
 }
 
 /** Set on what moves while agents work, unless animations are off. */
@@ -184,7 +212,18 @@ function useNow(intervalMs: number | null) {
 }
 
 /** Tasks in the Agents view: what each is doing, what it waits on, and its steps. */
-export function TasksView({ send, request, onGoToPane, keys, selectedId, onSelect: setSelectedId }: Props) {
+export function TasksView({
+  send,
+  request,
+  onGoToPane,
+  keys,
+  selectedId,
+  onSelect: setSelectedId,
+  layout,
+  onLayoutChange,
+  creating,
+  onCreatingChange: setCreating,
+}: Props) {
   const stored = useStore((s) => s.tasks);
   const profiles = useStore((s) => s.taskProfiles);
   // Drafts with their profiles' settings, as they would start.
@@ -196,7 +235,6 @@ export function TasksView({ send, request, onGoToPane, keys, selectedId, onSelec
   const allSessions = useStore((s) => s.allSessions);
   const now = useNow(15_000);
   const [filter, setFilter] = useState('');
-  const [layout, setLayout] = useTasksLayout();
   const timelineKeys = useRef<TimelineKeys>(null);
   const timeline = layout === 'timeline';
   const shown = useMemo(() => tasks.filter((task) => matchesTaskFilter(task, filter)), [tasks, filter]);
@@ -222,7 +260,6 @@ export function TasksView({ send, request, onGoToPane, keys, selectedId, onSelec
         : groups.flatMap(([, members]) => members),
     [groups, shown, timeline],
   );
-  const [creating, setCreating] = useState(false);
   // The draft being amended, while it's still one.
   const [editingId, setEditingId] = useState<number | null>(null);
   const editing = tasks.find((task) => task.id === editingId && task.phase === 'draft') ?? null;
@@ -238,7 +275,7 @@ export function TasksView({ send, request, onGoToPane, keys, selectedId, onSelec
   // The timeline shows a task only once one is chosen; the list on wide screens, the first.
   const selected = tasks.find((task) => task.id === selectedId) ?? (narrow || timeline ? undefined : ordered[0]);
   const showList = !timeline && (!narrow || (!selected && tasks.length > 0));
-  // The timeline keeps its toolbar with no tasks, so the layout can be switched back.
+  // The timeline keeps its toolbar with no tasks: narrow screens switch the layout back there.
   const showTimeline = timeline && !selected;
   const showDetail = timeline ? !!selected : !narrow || !!selected || tasks.length === 0;
 
@@ -314,45 +351,29 @@ export function TasksView({ send, request, onGoToPane, keys, selectedId, onSelec
 
   const toolbar = (
     <VStack gap={2} className={timeline ? 'shrink-0' : undefined}>
-      <HStack gap={2} vAlign="center" wrap="wrap">
-        <Button
-          label="New task"
-          icon={<Plus />}
-          variant="primary"
-          className={timeline ? undefined : 'flex-1'}
-          onClick={() => setCreating(true)}
-        />
-        <SegmentedControl
-          label="Tasks layout"
-          value={layout}
-          onChange={(value) => {
-            setLayout(value as TasksLayout);
-            // The timeline shows all tasks until one is chosen.
-            if (value === 'timeline' && selectedId !== null) setSelectedId(null);
-          }}
-          size="sm"
-        >
-          <SegmentedControlItem value="list" label="List" />
-          <SegmentedControlItem value="timeline" label="Timeline" />
-        </SegmentedControl>
+      {/* Wider screens switch the layout in the Agents view's header. */}
+      <HStack gap={2} vAlign="center">
+        <div className="min-w-0 flex-1">
+          <TextInput
+            type="search"
+            label="Filter tasks"
+            isLabelHidden
+            placeholder="Filter by title, #number, repository, or branch"
+            size="sm"
+            startIcon="search"
+            hasClear
+            value={filter}
+            onChange={setFilter}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && filter) {
+                e.stopPropagation();
+                setFilter('');
+              }
+            }}
+          />
+        </div>
+        {narrow && <TasksLayoutSwitch layout={layout} onChange={onLayoutChange} />}
       </HStack>
-      <TextInput
-        type="search"
-        label="Filter tasks"
-        isLabelHidden
-        placeholder="Filter by title, #number, repository, or branch"
-        size="sm"
-        startIcon="search"
-        hasClear
-        value={filter}
-        onChange={setFilter}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape' && filter) {
-            e.stopPropagation();
-            setFilter('');
-          }
-        }}
-      />
       {shown.length === 0 && tasks.length > 0 && (
         <Text type="supporting" color="secondary">
           No tasks match the filter.

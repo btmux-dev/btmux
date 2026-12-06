@@ -25,7 +25,7 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Selector, SelectorOption, type SelectorOptionData } from '@astryxdesign/core/Selector';
-import { Bot, Eye, EyeOff, MessagesSquare, RotateCcw, X } from 'lucide-react';
+import { Bot, Eye, EyeOff, MessagesSquare, Plus, RotateCcw, X } from 'lucide-react';
 import { forgeKey, useStore } from '../state/store';
 import { ClientMessage } from '../protocol/messages';
 import type { AgentStatus, PaneGit } from '../state/types';
@@ -39,7 +39,7 @@ import { KeyHint } from './KeyHint';
 import { usePressHint } from '../hooks/usePressHint';
 import { chromePalette } from '../lib/chrome-colors';
 import { AgentUsageView } from './AgentUsageView';
-import { TasksView, type TasksKeys } from './tasks/TasksView';
+import { TasksLayoutSwitch, TasksView, useTasksLayout, type TasksKeys, type TasksLayout } from './tasks/TasksView';
 import { layerTakesEscape } from '../lib/layerEscape';
 import { needsYouCount } from '../lib/tasks';
 import { Badge } from '@astryxdesign/core/Badge';
@@ -448,6 +448,11 @@ export function AgentsView({ route, send, request }: Props) {
   const focusDialog = useCallback(() => dialogRef.current?.focus(), []);
   const pressHint = usePressHint(dialogRef, focusDialog);
   const tasksKeys = useRef<TasksKeys>(null);
+  // The header shows these on the Tasks tab.
+  const [tasksLayout, setTasksLayout] = useTasksLayout();
+  const [creatingTask, setCreatingTask] = useState(false);
+  // Leaving the tab unmounts the dialog: don't reopen it on return.
+  if (creatingTask && (!open || view !== 'tasks')) setCreatingTask(false);
   const wasOpen = useRef(false);
 
   // Closing a modal over the view gives the keyboard back to it. The switcher
@@ -577,6 +582,17 @@ export function AgentsView({ route, send, request }: Props) {
     },
     [taskId, navigate],
   );
+
+  const changeTasksLayout = (layout: TasksLayout) => {
+    setTasksLayout(layout);
+    // The timeline shows all tasks until one is chosen.
+    if (layout === 'timeline') selectTask(null);
+  };
+  const createTask = () => {
+    // Focus the view first, so closing the dialog gives the keyboard back to it.
+    focusDialog();
+    setCreatingTask(true);
+  };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
     if (layerTakesEscape(e)) return;
@@ -1054,9 +1070,12 @@ export function AgentsView({ route, send, request }: Props) {
       />
       <Layout
         header={
-          <LayoutHeader padding={3} paddingBlockEnd={0}>
-            <VStack gap={2}>
-              <Heading level={2}>Agents</Heading>
+          <LayoutHeader padding={3} paddingBlockEnd={0} hasDivider>
+            {/* One row: the tabs dock on the header's divider. */}
+            <HStack gap={3} vAlign="center">
+              <Heading level={4} accessibilityLevel={2} className="shrink-0">
+                Agents
+              </Heading>
               {/* Route links: RouterLink navigates, and leaves modified clicks to the browser. */}
               <TabList
                 value={view}
@@ -1064,8 +1083,7 @@ export function AgentsView({ route, send, request }: Props) {
                 onChange={focusDialog}
                 aria-label="Agents tabs"
                 data-tab-strip
-                hasDivider
-                isFullBleed
+                className="min-w-0 flex-1 self-end"
               >
                 <Tab
                   value="tasks"
@@ -1077,7 +1095,34 @@ export function AgentsView({ route, send, request }: Props) {
                 <Tab value="live" label="Live panes" href={tabPath('live')} as={RouterLink} />
                 <Tab value="usage" label="Usage" href={tabPath('usage')} as={RouterLink} />
               </TabList>
-            </VStack>
+              {view === 'tasks' && (
+                <HStack gap={2} vAlign="center" className="shrink-0">
+                  {/* Narrow screens switch the layout in the filter row. */}
+                  {!isNarrow && (
+                    <TasksLayoutSwitch
+                      layout={tasksLayout}
+                      onChange={(layout) => {
+                        changeTasksLayout(layout);
+                        // A focused control in the header would take the view's keys.
+                        focusDialog();
+                      }}
+                    />
+                  )}
+                  {isNarrow ? (
+                    <IconButton
+                      label="New task"
+                      tooltip="New task"
+                      icon={<Plus />}
+                      variant="primary"
+                      size="sm"
+                      onClick={createTask}
+                    />
+                  ) : (
+                    <Button label="New task" icon={<Plus />} variant="primary" size="sm" onClick={createTask} />
+                  )}
+                </HStack>
+              )}
+            </HStack>
           </LayoutHeader>
         }
         start={
@@ -1128,6 +1173,10 @@ export function AgentsView({ route, send, request }: Props) {
                   keys={tasksKeys}
                   selectedId={taskId}
                   onSelect={selectTask}
+                  layout={tasksLayout}
+                  onLayoutChange={changeTasksLayout}
+                  creating={creatingTask}
+                  onCreatingChange={setCreatingTask}
                 />
               </VStack>
             )}
