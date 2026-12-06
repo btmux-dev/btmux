@@ -145,14 +145,19 @@ export function replayTopLayer(replayer: Replayer, events: any[]) {
   };
   const raiseDialog = (id: number) => {
     const node = replayer.getMirror().getNode(id) as HTMLDialogElement | null;
+    // rrweb may remove `open` without closing, which leaves it `:modal`.
+    if (!node?.isConnected || !node.open || !node.matches?.(":modal")) return;
+    // Inert, so showModal() focuses nothing: the page's focus would move to it.
+    const inert = node.inert;
+    node.inert = true;
     try {
-      // rrweb may remove `open` without closing, which leaves it `:modal`.
-      if (!node?.isConnected || !node.open || !node.matches(":modal")) return;
       // Both at once, so nothing restarts its transition.
       node.close();
       node.showModal();
     } catch {
-      // Not a dialog in this browser, or moved meanwhile.
+      // Moved meanwhile.
+    } finally {
+      node.inert = inert;
     }
   };
   // Seeks cast earlier events before their nodes reach the DOM, so this runs
