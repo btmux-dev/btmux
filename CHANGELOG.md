@@ -17,6 +17,9 @@ actions, saved state, and API types can change in any release.
   them at full height, and only the details scroll. Narrower, the wheel over
   a task's chat scrolls the details until you click into it, as it already
   did over its terminal.
+- The Tasks list renders finished tasks 20 at a time, adding more as you
+  scroll, move past the last, or click Show more, so a long history no
+  longer slows it down.
 
 ### Fixed
 

@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useId,
   useImperativeHandle,
@@ -37,12 +38,14 @@ import type { ClientMessage } from '../../protocol/messages';
 import { useStore } from '../../state/store';
 import { formatSince } from '../../lib/agentGroups';
 import {
+  FINISHED_BATCH,
   PERMISSIONS_TIP,
   STAGE_COLORS,
   STAGE_LABELS,
   TASK_GROUP_LABELS,
   agentLabel,
   canChangeStages,
+  capFinished,
   checksSummary,
   cancelEffects,
   dependencyLinks,
@@ -196,7 +199,20 @@ export function TasksView({ send, request, onGoToPane, keys, selectedId, onSelec
   const [layout, setLayout] = useTasksLayout();
   const timeline = layout === 'timeline';
   const shown = useMemo(() => tasks.filter((task) => matchesTaskFilter(task, filter)), [tasks, filter]);
-  const groups = useMemo(() => groupTasks(shown), [shown]);
+  const allGroups = useMemo(() => groupTasks(shown), [shown]);
+  // The finished group grows without bound: the list renders it a batch at a time.
+  const [finishedLimit, setFinishedLimit] = useState(FINISHED_BATCH);
+  const capped = useMemo(
+    () => capFinished(allGroups, finishedLimit, selectedId),
+    [allGroups, finishedLimit, selectedId],
+  );
+  const { groups, hidden: hiddenFinished } = capped;
+  // A selected task past the limit stays shown once the selection moves on.
+  // Not from the timeline, whose selection the list doesn't show.
+  useEffect(() => {
+    if (!timeline && capped.limit > finishedLimit) setFinishedLimit(capped.limit);
+  }, [capped.limit, finishedLimit, timeline]);
+  const showMoreFinished = useCallback(() => setFinishedLimit((limit) => limit + FINISHED_BATCH), []);
   // In the order shown: by group in the list, newest first in the timeline.
   const ordered = useMemo(
     () =>
@@ -241,7 +257,13 @@ export function TasksView({ send, request, onGoToPane, keys, selectedId, onSelec
         if (target.closest(OWN_KEYS)) return false;
         e.preventDefault();
         const index = selected ? ordered.indexOf(selected) : -1;
-        const next = index < 0 ? ordered[down ? 0 : ordered.length - 1] : ordered[index + (down ? 1 : -1)];
+        let next = index < 0 ? ordered[down ? 0 : ordered.length - 1] : ordered[index + (down ? 1 : -1)];
+        // Down from the last finished task shown renders the next batch.
+        if (!next && down && !timeline && index >= 0 && hiddenFinished > 0) {
+          const finished = allGroups.find(([group]) => group === 'finished')?.[1] ?? [];
+          next = finished[finished.indexOf(selected!) + 1];
+          if (next) showMoreFinished();
+        }
         if (!next) return true;
         setSelectedId(next.id, true);
         const dialog = e.currentTarget;
@@ -257,7 +279,7 @@ export function TasksView({ send, request, onGoToPane, keys, selectedId, onSelec
         return true;
       },
     }),
-    [ordered, selected, setSelectedId, timeline],
+    [allGroups, hiddenFinished, ordered, selected, setSelectedId, showMoreFinished, timeline],
   );
 
   const paneExists = (paneId: string | null) =>
@@ -351,8 +373,8 @@ export function TasksView({ send, request, onGoToPane, keys, selectedId, onSelec
             <HStack gap={2} vAlign="center">
               <StatusDot variant={GROUP_DOT[group]} label={TASK_GROUP_LABELS[group]} />
               <Text type="label">{TASK_GROUP_LABELS[group]}</Text>
-              <Text type="supporting" color="secondary" hasTabularNumbers>
-                {members.length}
+              <Text type="supporting" color="secondary" hasTabularNumbers data-task-group-count={group}>
+                {members.length + (group === 'finished' ? hiddenFinished : 0)}
               </Text>
             </HStack>
           }
@@ -369,6 +391,7 @@ export function TasksView({ send, request, onGoToPane, keys, selectedId, onSelec
           ))}
         </List>
       ))}
+      {hiddenFinished > 0 && <ShowMoreFinished hidden={hiddenFinished} onShow={showMoreFinished} />}
     </VStack>
   );
 
@@ -412,7 +435,11 @@ export function TasksView({ send, request, onGoToPane, keys, selectedId, onSelec
         }
       />
       {showList && (
-        <VStack className={narrow ? 'min-w-0 flex-1 overflow-auto' : 'w-80 shrink-0 overflow-auto'} gap={3}>
+        <VStack
+          className={narrow ? 'min-w-0 flex-1 overflow-auto' : 'w-80 shrink-0 overflow-auto'}
+          gap={3}
+          data-task-list
+        >
           {list}
         </VStack>
       )}
@@ -461,6 +488,29 @@ export function TasksView({ send, request, onGoToPane, keys, selectedId, onSelec
         </div>
       )}
     </HStack>
+  );
+}
+
+/** Renders more finished tasks when clicked, or once it nears the bottom of the list's scroll container. */
+function ShowMoreFinished({ hidden, onShow }: { hidden: number; onShow: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  // A new observer after each batch reports at once, so batches follow while it stays near.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) onShow();
+      },
+      { root: el.closest('[data-task-list]'), rootMargin: '0px 0px 400px 0px' },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hidden, onShow]);
+  return (
+    <div ref={ref} data-task-show-more>
+      <Button label={`Show more (${hidden} hidden)`} variant="ghost" size="sm" onClick={onShow} />
+    </div>
   );
 }
 
