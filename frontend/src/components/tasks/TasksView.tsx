@@ -12,7 +12,7 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Stepper, Step as StepperStep } from '@astryxdesign/core/Stepper';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
-import { DIALOG_WIDTHS } from '../../lib/dialogSize';
+import { useAlertWidth } from '../../lib/dialogSize';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Selector } from '@astryxdesign/core/Selector';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
@@ -152,6 +152,7 @@ export function TasksView({ request, onGoToPane, keys }: Props) {
   const [confirm, setConfirm] = useState<(Confirm & { id: number }) | null>(null);
   // Narrow screens show the list or one task, full width.
   const narrow = useMediaQuery(NARROW_QUERY);
+  const alertWidth = useAlertWidth();
   const selected = ordered.find((task) => task.id === selectedId) ?? (narrow ? undefined : ordered[0]);
   const showList = !narrow || (!selected && ordered.length > 0);
   const showDetail = !narrow || !!selected || ordered.length === 0;
@@ -250,7 +251,7 @@ export function TasksView({ request, onGoToPane, keys }: Props) {
         onOpenChange={(open) => {
           if (!open) setConfirm(null);
         }}
-        width={DIALOG_WIDTHS.S}
+        width={alertWidth}
         title={confirm?.title ?? ''}
         description={confirm?.description ?? ''}
         actionLabel={confirm?.actionLabel ?? ''}

@@ -1,3 +1,6 @@
+import { useMediaQuery } from '@astryxdesign/core/hooks';
+import { TOUCH_QUERY } from './touch';
+
 /**
  * Fixed dialog size classes, so no dialog fills a desktop viewport:
  * S for prompts, M for small forms and info, L for lists and settings,
@@ -5,8 +8,7 @@
  */
 export type DialogSize = 'S' | 'M' | 'L' | 'XL';
 
-/** Widths, also for `AlertDialog`, which takes no other size. */
-export const DIALOG_WIDTHS: Record<DialogSize, string> = {
+const WIDTHS: Record<DialogSize, string> = {
   S: '420px',
   M: '640px',
   L: '960px',
@@ -47,8 +49,16 @@ export function dialogSize(size: DialogSize, { fixed = false, fullscreen = false
     } as const;
   }
   return {
-    width: DIALOG_WIDTHS[size],
+    width: WIDTHS[size],
     maxHeight: DIALOG_MAX_HEIGHT,
     ...((fixed || size === 'XL') && { style: { height: FIXED_HEIGHTS[size] } }),
   } as const;
+}
+
+/** Where `AlertDialog` takes iOS's 320px alert width, as Astryx decides. */
+const COMPACT_TOUCH_QUERY = `${TOUCH_QUERY} and (max-width: 640px)`;
+
+/** `AlertDialog`'s width: S, but its own on touch phones. */
+export function useAlertWidth(): string | undefined {
+  return useMediaQuery(COMPACT_TOUCH_QUERY) ? undefined : WIDTHS.S;
 }

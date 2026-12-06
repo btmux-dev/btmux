@@ -1,7 +1,7 @@
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
-import { DIALOG_WIDTHS, dialogSize } from '../lib/dialogSize';
+import { dialogSize, useAlertWidth } from '../lib/dialogSize';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import {
   CommandPalette,
@@ -135,6 +135,7 @@ function TopHighlightedInput() {
 }
 
 export function Overlay({ sessionId, send, config }: Props) {
+  const alertWidth = useAlertWidth();
   const overlay = useStore((state) => state.overlay);
   const setOverlay = useStore((state) => state.setOverlay);
   const navigate = useNavigate();
@@ -198,7 +199,7 @@ export function Overlay({ sessionId, send, config }: Props) {
       <AlertDialog
         isOpen
         onOpenChange={changeOpen}
-        width={DIALOG_WIDTHS.S}
+        width={alertWidth}
         title="Confirm action"
         description={overlay.title}
         actionLabel="Confirm"
