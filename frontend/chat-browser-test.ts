@@ -233,11 +233,17 @@ try {
     return { right: span.getBoundingClientRect().right, edge: root.getBoundingClientRect().right, scrolls: span.scrollWidth > span.clientWidth };
   });
   assert(wide.right <= wide.edge && wide.scrolls, JSON.stringify(wide));
-  // In narrow panes the toggle and actions stay inside.
+  // In narrow panes the header wraps, keeping its controls inside.
   const viewport = page.viewportSize()!;
-  for (const width of [320, 280]) {
+  for (const width of [viewport.width, 320, 280]) {
     await page.setViewportSize({ width, height: viewport.height });
-    for (const name of ['Render LaTeX', 'Chat actions']) {
+    // Its menus wrap rather than truncate.
+    await until(`header menus untruncated at ${width}px`, () =>
+      surface(page, claude).evaluate((root) =>
+        [...root.querySelectorAll<HTMLElement>('[data-chat-header] button *')].every((el) => el.scrollWidth <= el.clientWidth),
+      ),
+    );
+    for (const name of ['Render LaTeX', 'Chat actions', 'low effort']) {
       const button = surface(page, claude).getByRole('button', { name, exact: true });
       await until(`${name} inside the pane at ${width}px`, () =>
         button.evaluate((button) => {
@@ -247,18 +253,16 @@ try {
         }),
       );
     }
-    assert(!(await surface(page, claude).locator('[data-chat-context]').isVisible()), `context hidden at ${width}px`);
+    if (width < viewport.width)
+      assert(!(await surface(page, claude).locator('[data-chat-context]').isVisible()), `context hidden at ${width}px`);
   }
-  // There the actions menu has the effort, which the header clips.
-  await surface(page, claude).getByRole('button', { name: 'Chat actions', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Effort: low', exact: true }).click();
+  // There the effort is still picked from the header.
+  await surface(page, claude).getByRole('button', { name: 'low effort', exact: true }).click();
   await page.getByRole('menuitem', { name: 'max', exact: true }).click();
-  await until('max effort from the actions menu', () =>
+  await until('max effort from a narrow header', () =>
     chatLog('claude').some((e) => (e.control as { settings?: { effortLevel?: string } } | undefined)?.settings?.effortLevel === 'max'),
   );
-  await surface(page, claude).getByRole('button', { name: 'Chat actions', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Effort: max', exact: true }).waitFor();
-  await page.keyboard.press('Escape');
+  await surface(page, claude).getByRole('button', { name: 'max effort', exact: true }).waitFor();
   await mathToggle.click();
   await until('math source shown', async () => (await katex()) === 0);
   await page.setViewportSize(viewport);
