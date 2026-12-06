@@ -524,10 +524,11 @@ function inDay(start: number, end: number, day: number): boolean {
   return start < nextDay(day) && (end > day || start >= day);
 }
 
-/** The starts of the days the span from `start` to `end` falls in (at most about ten years' worth). */
+/** The starts of the days the span from `start` to `end` falls in. */
 export function spanDays(start: number, end: number): number[] {
   const out = [dayStart(start)];
-  for (let day = nextDay(out[0]); day < end && out.length < 4000; day = nextDay(day)) out.push(day);
+  if (!Number.isFinite(end)) return out;
+  for (let day = nextDay(out[0]); day < end; day = nextDay(day)) out.push(day);
   return out;
 }
 
@@ -591,11 +592,12 @@ export function dayIndex(rows: Segment[][]): DayIndex {
   return { tasks, fixed: [...fixed].sort((a, b) => a - b), openFrom };
 }
 
-/** The days with at least one task at `now`, ascending. */
+/** The days with at least one task at `now`, ascending; running segments reach the day `now` is in, so any time in it gives the same. */
 export function indexDays(index: DayIndex, now: number): number[] {
   if (index.openFrom == null) return index.fixed;
   const days = new Set(index.fixed);
-  for (const day of spanDays(index.openFrom, Math.max(index.openFrom, now))) days.add(day);
+  const last = dayStart(Math.max(index.openFrom, now));
+  for (let day = dayStart(index.openFrom); day <= last; day = nextDay(day)) days.add(day);
   return [...days].sort((a, b) => a - b);
 }
 

@@ -552,3 +552,21 @@ test('a wall-clock span crossing one midnight keeps round times on a phone', () 
   expect(marks.filter((m) => m.day).length).toBe(1);
   expect(marks.filter((m) => !m.day).length).toBeGreaterThanOrEqual(1);
 });
+
+test('a span of more than 4,000 days keeps its newest days, finished or running', () => {
+  inZone('UTC', () => {
+    const start = Date.UTC(2015, 0, 1) / 1000;
+    const end = Date.UTC(2026, 11, 6, 12) / 1000;
+    const last = Date.UTC(2026, 11, 6) / 1000;
+    const done = task({ created_at: start, phase: 'done', finished_at: end, steps: [step({ started_at: start, ended_at: end })] });
+    const finished = indexDays(dayIndex([taskSegments(done, end)]), end);
+    expect(finished.length).toBeGreaterThan(4000);
+    expect(finished[finished.length - 1]).toBe(last);
+    const running = task({ created_at: start, phase: 'implementing', steps: [step({ started_at: start })] });
+    const index = dayIndex([taskSegments(running, start + 60)]);
+    const days = indexDays(index, end);
+    expect(days[days.length - 1]).toBe(last);
+    // Any time in the day gives the same days.
+    expect(indexDays(index, last)).toEqual(days);
+  });
+});

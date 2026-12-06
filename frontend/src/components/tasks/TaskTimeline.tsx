@@ -1,4 +1,13 @@
-import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useState, type ReactNode, type Ref } from 'react';
+import {
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref,
+} from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
@@ -21,6 +30,7 @@ import {
   continuesBefore,
   dayIndex,
   dayLabel,
+  dayStart,
   formatMoment,
   indexDays,
   isLive,
@@ -402,15 +412,32 @@ export function TaskTimeline({
     const at = Date.now() / 1000;
     return dayIndex(sorted.map((task) => taskSegments(task, at)));
   }, [sorted]);
-  const days = useMemo(() => indexDays(index, now), [index, now]);
+  // Running segments add days only as the clock reaches them.
+  const today = dayStart(now);
+  const days = useMemo(() => indexDays(index, today), [index, today]);
   const latest = days.length ? days[days.length - 1] : null;
   const day = (wanted != null ? nearestDay(days, wanted) : null) ?? latest;
-  const goTo = (next: number | null) => {
-    if (next != null) setWanted(next === latest ? null : next);
+  const root = useRef<HTMLDivElement>(null);
+  // The direction paged while focus was in the timeline, so it stays there if its control goes.
+  const refocus = useRef<-1 | 1 | null>(null);
+  const goTo = (next: number | null, direction: -1 | 1) => {
+    if (next == null) return;
+    if (root.current?.contains(document.activeElement)) refocus.current = direction;
+    setWanted(next === latest ? null : next);
   };
+  useLayoutEffect(() => {
+    const direction = refocus.current;
+    refocus.current = null;
+    const el = root.current;
+    if (direction == null || !el || el.contains(document.activeElement)) return;
+    const button = (label: string) =>
+      el.querySelector<HTMLElement>(`button[aria-label="${label}"]:not([disabled]):not([aria-disabled="true"])`);
+    const [ahead, behind] = direction < 0 ? ['Previous day', 'Next day'] : ['Next day', 'Previous day'];
+    (button(ahead) ?? button(behind) ?? el.querySelector<HTMLElement>('[data-timeline-day-label]'))?.focus();
+  }, [day]);
   const previous = day != null ? adjacentDay(days, day, -1) : null;
   const next = day != null ? adjacentDay(days, day, 1) : null;
-  useImperativeHandle(keys, () => ({ page: (direction) => goTo(direction < 0 ? previous : next) }));
+  useImperativeHandle(keys, () => ({ page: (direction) => goTo(direction < 0 ? previous : next, direction) }));
   const rows = useMemo(
     () =>
       sorted.flatMap((task, i) => {
@@ -427,70 +454,72 @@ export function TaskTimeline({
   const scale = timeScale(all, mode, width);
   const marks = ticks(scale, width);
   return (
-    <VStack gap={2} className="min-h-0" data-task-timeline-all>
-      <HStack gap={3} vAlign="center" wrap="wrap" className="gap-y-2">
-        {day != null && (
-          <HStack gap={1} vAlign="center" data-timeline-day={day}>
-            <IconButton
-              label="Previous day"
-              icon={<ChevronLeft />}
-              variant="ghost"
-              size="sm"
-              isDisabled={previous == null}
-              onClick={() => goTo(previous)}
-            />
-            <Text type="label" className="min-w-24 text-center" data-timeline-day-label>
-              {dayLabel(day, now)}
-            </Text>
-            <IconButton
-              label="Next day"
-              icon={<ChevronRight />}
-              variant="ghost"
-              size="sm"
-              isDisabled={next == null}
-              onClick={() => goTo(next)}
-            />
-            {day !== latest && <Button label="Latest" variant="ghost" size="sm" onClick={() => setWanted(null)} />}
-          </HStack>
-        )}
-        <ModeSwitch mode={mode} onChange={setMode} />
-        <TimelineLegend roles={rolesOf(all)} restarted={all.some((s) => s.faded)} />
-      </HStack>
-      <div className="min-h-0 overflow-x-hidden overflow-y-auto" data-timeline-scroller>
-        <div
-          className={`grid items-center gap-x-3 ${stacked ? 'grid-cols-1 gap-y-0.5' : 'grid-cols-[14rem_1fr] gap-y-1'}`}
-        >
-          {!stacked && <span className="bg-surface sticky top-0 z-10 self-stretch" />}
-          <span className="bg-surface sticky top-0 z-[5]">
-            {/* Drafts alone have no time to show. */}
-            {all.length > 0 && <Axis marks={marks} ref={axisRef} />}
-          </span>
-          {rows.map(({ task, segments }) => (
-            // Contents: the label and track are grid cells, and clicks on either bubble here.
-            <div key={task.id} className="contents" data-timeline-row={task.id} onClick={() => onSelect(task.id)}>
-              <button
-                type="button"
-                className={`min-w-0 cursor-pointer self-stretch text-start ${stacked ? 'pt-1.5' : 'py-0.5'}`}
-                aria-label={`#${task.id} ${task.title}: ${taskStatus(task)}`}
-              >
-                <Text maxLines={1} type="supporting">
-                  <Text type="inherit" color="secondary" hasTabularNumbers>
-                    #{task.id}
-                  </Text>{' '}
-                  {task.title}
-                </Text>
-              </button>
-              {segments.length ? (
-                <TimelineTrack task={task} segments={segments} scale={scale} gridlines={marks} now={now} />
-              ) : (
-                <Text type="supporting" color="secondary">
-                  {taskStatus(task)}
-                </Text>
-              )}
-            </div>
-          ))}
+    <div ref={root} className="contents">
+      <VStack gap={2} className="min-h-0" data-task-timeline-all>
+        <HStack gap={3} vAlign="center" wrap="wrap" className="gap-y-2">
+          {day != null && (
+            <HStack gap={1} vAlign="center" data-timeline-day={day}>
+              <IconButton
+                label="Previous day"
+                icon={<ChevronLeft />}
+                variant="ghost"
+                size="sm"
+                isDisabled={previous == null}
+                onClick={() => goTo(previous, -1)}
+              />
+              <Text type="label" className="min-w-24 text-center" tabIndex={-1} data-timeline-day-label>
+                {dayLabel(day, now)}
+              </Text>
+              <IconButton
+                label="Next day"
+                icon={<ChevronRight />}
+                variant="ghost"
+                size="sm"
+                isDisabled={next == null}
+                onClick={() => goTo(next, 1)}
+              />
+              {day !== latest && <Button label="Latest" variant="ghost" size="sm" onClick={() => goTo(latest, 1)} />}
+            </HStack>
+          )}
+          <ModeSwitch mode={mode} onChange={setMode} />
+          <TimelineLegend roles={rolesOf(all)} restarted={all.some((s) => s.faded)} />
+        </HStack>
+        <div className="min-h-0 overflow-x-hidden overflow-y-auto" data-timeline-scroller>
+          <div
+            className={`grid items-center gap-x-3 ${stacked ? 'grid-cols-1 gap-y-0.5' : 'grid-cols-[14rem_1fr] gap-y-1'}`}
+          >
+            {!stacked && <span className="bg-surface sticky top-0 z-10 self-stretch" />}
+            <span className="bg-surface sticky top-0 z-[5]">
+              {/* Drafts alone have no time to show. */}
+              {all.length > 0 && <Axis marks={marks} ref={axisRef} />}
+            </span>
+            {rows.map(({ task, segments }) => (
+              // Contents: the label and track are grid cells, and clicks on either bubble here.
+              <div key={task.id} className="contents" data-timeline-row={task.id} onClick={() => onSelect(task.id)}>
+                <button
+                  type="button"
+                  className={`min-w-0 cursor-pointer self-stretch text-start ${stacked ? 'pt-1.5' : 'py-0.5'}`}
+                  aria-label={`#${task.id} ${task.title}: ${taskStatus(task)}`}
+                >
+                  <Text maxLines={1} type="supporting">
+                    <Text type="inherit" color="secondary" hasTabularNumbers>
+                      #{task.id}
+                    </Text>{' '}
+                    {task.title}
+                  </Text>
+                </button>
+                {segments.length ? (
+                  <TimelineTrack task={task} segments={segments} scale={scale} gridlines={marks} now={now} />
+                ) : (
+                  <Text type="supporting" color="secondary">
+                    {taskStatus(task)}
+                  </Text>
+                )}
+              </div>
+            ))}
+          </div>
         </div>
-      </div>
-    </VStack>
+      </VStack>
+    </div>
   );
 }

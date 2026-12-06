@@ -1038,7 +1038,19 @@ try {
   await page.locator('[data-timeline-row="1"]').waitFor();
   assert.equal(await dayLabel.textContent(), 'Yesterday');
   assert.equal(await timelineAll.getByRole('button', { name: 'Latest', exact: true }).count(), 0);
-  await timelineAll.getByRole('button', { name: 'Previous day', exact: true }).tap();
+  // Focus stays in the timeline when paging removes the focused row or Latest, so the keys go on paging.
+  const focusedIn = () => page.evaluate(() => !!document.activeElement?.closest('[data-task-timeline-all]'));
+  await page.locator('[data-timeline-row="1"]').getByRole('button', { name: /^#1 / }).focus();
+  await page.keyboard.press('ArrowLeft');
+  await page.locator('[data-timeline-row="5"]').waitFor();
+  assert(await focusedIn(), 'focus after paging from a row');
+  await page.keyboard.press('ArrowLeft');
+  await page.locator('[data-timeline-row="9"]').waitFor();
+  await timelineAll.getByRole('button', { name: 'Latest', exact: true }).focus();
+  await page.keyboard.press('Enter');
+  await page.locator('[data-timeline-row="1"]').waitFor();
+  assert(await focusedIn(), 'focus after Latest');
+  await page.keyboard.press('ArrowLeft');
   await page.locator('[data-timeline-row="5"]').waitFor();
   const breakCount = await page.locator('[data-task-timeline-all] [data-timeline-break]').count();
   assert(breakCount > 0 && breakCount <= 8, `${breakCount} breaks`);
