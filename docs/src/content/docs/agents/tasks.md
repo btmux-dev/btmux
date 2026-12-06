@@ -19,6 +19,7 @@ The list groups tasks by what they wait for:
 | ----------------- | -------------------------------------------------------------------------------- |
 | Needs you         | Waiting for [your answer or decision](#when-a-task-needs-you)                    |
 | Drafts            | [Saved, not started](#drafts)                                                    |
+| Blocked           | Started, waiting for [tasks they depend on](#dependencies) to be merged          |
 | Running           | Setting up or working on a step                                                  |
 | Running checks    | Waiting for the pull request's checks                                            |
 | Merging           | Ready to merge automatically, awaiting the forge, or cleaning up after the merge |
@@ -89,6 +90,44 @@ profile meanwhile apply. In the form, the profile stays linked while you
 leave its settings as they are. Once you change them, the draft keeps yours.
 If the profile is deleted, choose another profile or **Use current settings**
 to keep the settings from when the draft was last saved.
+
+## Dependencies
+
+A task can wait for other tasks, so it starts only once their changes are
+merged: for a change that builds on another, or work that would conflict
+with it. In the new task form, or a draft's, pick tasks under **Wait for**.
+A task can wait for drafts and for tasks in other repositories: a
+dependency only orders tasks.
+
+Started, a task with dependencies that aren't merged yet goes to
+**Blocked** rather than setting up. Its worktree and branch are made when it
+unblocks, from the base branch as it is then, so they include the merged
+work. A dependency counts once its pull request is merged; a task that ends
+without a merge (canceled, or cleaned up before merging) counts as
+canceled. Each row in **Wait for** says what that does:
+
+| If canceled     | Then this task                                                             |
+| --------------- | -------------------------------------------------------------------------- |
+| Cancel too      | Is canceled as well, saying why; the default. Its own dependents follow suit |
+| Start anyway    | Counts the dependency as met                                               |
+
+A draft isn't canceled this way: it shows the canceled dependency and can't
+start until you remove it or switch it to **Start anyway**. Deleting a draft
+that others wait for counts as canceling it, and the confirmation lists the
+tasks it affects.
+
+The list shows what each task waits for ("Blocked by #3, #5", noting ones
+that haven't started) and the tasks it blocks. A blocked task's details let
+you change its dependencies; removing the last one that isn't merged starts
+it. **Back to draft** makes it a draft again, and **Cancel task** cancels it.
+btmux refuses a dependency on the task itself, one that would form a cycle
+("#3 → #5 → #3"), and a new **Cancel too** dependency on a task that was
+already canceled.
+
+**Duplicate**, on a finished task, saves a new draft with its title,
+description, and settings as it ran, including review stages added along
+the way. It waits for the same tasks, except those whose cancellation would
+cancel it.
 
 ## Profiles
 
@@ -393,7 +432,9 @@ Other actions:
 | Fix checks         | Has the implementer fix the failed checks once more, or before the rest end |
 | Resolve conflicts  | Has the implementer merge the base and resolve conflicts once more        |
 | Cancel task        | Stops its agents and any auto-merge btmux turned on, keeping the rest     |
+| Back to draft      | Makes a blocked task a draft again                                        |
 | Clean up           | Removes the worktree, discarding changes in it, and its window            |
+| Duplicate          | Saves a new draft like a finished task; see [Dependencies](#dependencies) |
 | Delete             | Removes a finished task from the list                                     |
 
 ### Trusting a repository
@@ -451,11 +492,26 @@ btmux task start "$id"
 the same arguments `create` takes; without `--repo`, the draft keeps its
 repository.
 
+`--after TASK` makes a task wait for another until it is merged, and is
+repeatable; `--after TASK:unblock` lets it start anyway if that task is
+canceled. `btmux task deps ID TASK…` replaces a draft's or blocked task's
+[dependencies](#dependencies) (none clears them), `btmux task back-to-draft`
+turns a blocked task back into a draft, and `btmux task duplicate ID` saves a
+new draft like a finished task and prints its number:
+
+```sh
+first=$(btmux task create 'Add the settings API' --draft)
+btmux task create 'Use the settings API in the UI' --after "$first" --after 12:unblock
+btmux task deps 14 "$first"
+```
+
 | Shell                                    | MCP tool        | REST                          | Does                                          |
 | ---------------------------------------- | --------------- | ----------------------------- | --------------------------------------------- |
 | `btmux task create`                      | `create_task`   | `POST /api/tasks`             | Creates a task, or a draft with `draft`       |
 | `btmux task edit`                        | `task_action`   | `POST /api/tasks/<id>/action` | Replaces a draft's request (`update_draft`)   |
 | `btmux task start`                       | `task_action`   | `POST /api/tasks/<id>/action` | Starts a draft (`start`)                      |
+| `btmux task deps`                        | `task_action`   | `POST /api/tasks/<id>/action` | Replaces dependencies (`set_dependencies`)    |
+| `btmux task duplicate`                   | `task_action`   | `POST /api/tasks/<id>/action` | Saves a draft like a finished task (`duplicate`) |
 | `btmux task list`                        | `list_tasks`    | `GET /api/tasks`              | Lists tasks, without descriptions and reports |
 | `btmux task show`                        | `get_task`      | `GET /api/tasks/<id>`         | Returns one with everything                   |
 | `btmux task wait`                        | `wait_for_task` | `GET /api/tasks/<id>/wait`    | Waits until the task is in one of some states |
@@ -471,6 +527,7 @@ A listed task has a `state`:
 | State       | The task                                                                          |
 | ----------- | --------------------------------------------------------------------------------- |
 | `draft`     | Is a draft, waiting for someone to start it                                       |
+| `blocked`   | Is started and waits for its dependencies to be merged                            |
 | `running`   | Is setting up, being worked on, or merging                                        |
 | `attention` | Waits for you. Its `attention` says [why](#when-a-task-needs-you) and names the pane |
 | `ready`     | Agent steps are done and the task waits for a manual merge or cleanup             |
@@ -484,11 +541,15 @@ agent works again.
 
 Actions are `cancel`, `retry`, `restart-step`, `mark-done`, `nudge` (remind to
 report), `fix-checks`, `resolve-conflicts`, `merge`, `set-merge`, `clean-up`,
-`delete` (of a finished task or a draft), and, for drafts, `start` and
-`update_draft`. Over REST the body is `{"type": "cancel"}`, with underscores
+`delete` (of a finished task or a draft), `duplicate` (of a finished task),
+`back_to_draft` (of a blocked task), `set_dependencies` (of a draft or
+blocked task), and, for drafts, `start` and `update_draft`. Over REST the body is `{"type": "cancel"}`, with underscores
 (`restart_step`); `mark_done` takes a `summary`, `set_merge` a `merge`
-(`auto` or `manual`), and `update_draft` a `request` with the fields
-`POST /api/tasks` takes, without `draft`. REST and MCP also accept an optional
+(`auto` or `manual`), `set_dependencies` a `dependencies` list as
+`POST /api/tasks` takes it (`[{"task": 3, "on_cancel": "unblock"}]`;
+`on_cancel` defaults to `cancel`), and `update_draft` a `request` with the
+fields `POST /api/tasks` takes, without `draft` and `dependencies`.
+`duplicate` replies with the new draft. REST and MCP also accept an optional
 `request` with `start` to apply edits and start the draft together. For
 `clean_up`, REST takes `keep_branch`. The CLI and MCP keep
 the branch by default. `--delete-branch` or `delete_branch` deletes the
@@ -504,7 +565,8 @@ from 1. Over REST and MCP, `add_stages` takes `stages` as in a new task, and
 ### Tasks can't create tasks
 
 A task's agents can't create more tasks, so one can't multiply. btmux refuses
-to create or start a task from a pane of an unfinished task: those its agents
+to create or start a task, or change a blocked task's dependencies, from a
+pane of an unfinished task: those its agents
 run in, any other in its window, and any in its worktree. They can create,
 amend, and delete drafts, which run nothing until you start them. The CLI names its pane, and
 for other local connections, such as from an MCP client or `curl`, btmux

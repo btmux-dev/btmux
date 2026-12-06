@@ -698,7 +698,15 @@ try {
   assert.match(codex[0][2], /^otel\.exporter=.*\/telemetry\/v1\/logs/);
   // The second stage copied the first's agent.
   for (const args of codex)
-    assert.deepEqual(args.slice(3, 10), ['-a', 'on-request', '-s', 'workspace-write', '--model', 'fake-gpt-mini', '--']);
+    assert.deepEqual(args.slice(3, 10), [
+      '-a',
+      'on-request',
+      '-s',
+      'workspace-write',
+      '--model',
+      'fake-gpt-mini',
+      '--',
+    ]);
 
   // Cleaning up removes the worktree and its window, keeping the branch.
   await detail.getByRole('button', { name: 'Clean up' }).click();
@@ -1068,6 +1076,74 @@ try {
   await page.locator(`[data-task-detail="${draftId}"]`).getByRole('button', { name: 'Retry' }).waitFor();
   assert.equal(cli(['cancel', draftId]).status, 0);
 
+  // Dependencies: a task started after a draft waits, blocked, and deleting the draft cancels it.
+  const upstreamCreated = cli(['create', 'Upstream', 'First.', '--repo', './missing-upstream', '--draft']);
+  assert.equal(upstreamCreated.status, 0, upstreamCreated.stderr);
+  const upstream = Number(upstreamCreated.stdout.trim());
+  await page.getByRole('button', { name: 'New task' }).first().click();
+  await form.getByRole('textbox', { name: 'Title' }).fill('Downstream');
+  await form.getByRole('textbox', { name: 'Repository' }).fill(path.join(parent, 'missing-downstream'));
+  await form.getByRole('combobox', { name: 'Wait for' }).click();
+  await page.getByRole('option', { name: `#${upstream} Upstream` }).click();
+  const link = form.locator(`[data-task-dependency="${upstream}"]`);
+  await link.getByText('Not started').waitFor();
+  await link
+    .getByRole('combobox', { name: `If #${upstream} is canceled` })
+    .getByText('If canceled: cancel too')
+    .waitFor();
+  await form.getByRole('button', { name: 'Create task' }).click();
+  await form.waitFor({ state: 'hidden' });
+  const downstream = (await tasks(page)).find((t) => t.title === 'Downstream')!.id;
+  const downstreamOf = () => JSON.parse(cli(['show', String(downstream)]).stdout);
+  assert.equal(downstreamOf().phase, 'blocked');
+  assert.deepEqual(downstreamOf().dependencies, [{ task: upstream, on_cancel: 'cancel' }]);
+  const blockedRow = page.locator(`[data-task-group="blocked"] [data-task-row="${downstream}"]`);
+  await blockedRow.getByText(`Blocked by #${upstream} (#${upstream} not started)`).waitFor();
+  await page.locator(`[data-task-row="${upstream}"]`).getByText(`Blocks #${downstream}`).waitFor();
+  const blockedWait = JSON.parse(cli(['wait', String(downstream), '--state', 'blocked']).stdout);
+  assert.equal(blockedWait.task.state, 'blocked');
+  // Cycles are refused, naming them; rules change while blocked.
+  const cycle = cli(['deps', String(upstream), String(downstream)]);
+  assert.notEqual(cycle.status, 0);
+  assert.match(cycle.stderr, new RegExp(`#${upstream} → #${downstream} → #${upstream}`));
+  assert.equal(cli(['deps', String(downstream), `${upstream}:unblock`]).status, 0);
+  assert.equal(downstreamOf().dependencies[0].on_cancel, 'unblock');
+  assert.equal(cli(['deps', String(downstream), String(upstream)]).status, 0);
+  // Back to a draft, and started again.
+  await blockedRow.click();
+  const blockedDetail = page.locator(`[data-task-detail="${downstream}"]`);
+  await blockedDetail.getByRole('button', { name: 'Back to draft' }).click();
+  await page.locator(`[data-task-group="draft"] [data-task-row="${downstream}"]`).waitFor();
+  assert.equal(cli(['start', String(downstream)]).status, 0);
+  await blockedRow.waitFor();
+  // Deleting the draft it waits for cancels it, after a confirmation naming it.
+  await page.locator(`[data-task-row="${upstream}"]`).click();
+  const upstreamForm = page.getByRole('dialog', { name: `Draft #${upstream}` });
+  await upstreamForm.getByRole('button', { name: 'Delete', exact: true }).click();
+  await confirmation.getByText(`#${downstream} is canceled too, as it waits for it.`).waitFor();
+  await confirmation.getByRole('button', { name: 'Delete', exact: true }).click();
+  const canceledRow = page.locator(`[data-task-group="finished"] [data-task-row="${downstream}"]`);
+  await canceledRow.getByText(`Canceled because #${upstream} was deleted`).waitFor();
+  assert.equal(downstreamOf().phase, 'canceled');
+  // Duplicated as it ran, without the link that canceled it.
+  await canceledRow.click();
+  await page.locator(`[data-task-detail="${downstream}"]`).getByRole('button', { name: 'Duplicate' }).click();
+  await until(
+    async () => (await tasks(page)).filter((t) => t.title === 'Downstream').length === 2,
+    'the duplicate never appeared',
+  );
+  const copy = (await tasks(page)).find((t) => t.title === 'Downstream' && t.phase === 'draft')!;
+  const copyOf = JSON.parse(cli(['show', String(copy.id)]).stdout);
+  assert.deepEqual(copyOf.dependencies, []);
+  assert.equal(copyOf.request.repo, path.join(parent, 'missing-downstream'));
+  assert.equal(copyOf.request.permissions, downstreamOf().permissions, 'settings are spelled out');
+  const duplicated = cli(['duplicate', String(downstream)]);
+  assert.equal(duplicated.status, 0, duplicated.stderr);
+  assert.match(duplicated.stdout.trim(), /^\d+$/);
+  for (const id of [copy.id, Number(duplicated.stdout.trim()), downstream]) {
+    assert.equal(cli(['delete', String(id)]).status, 0);
+  }
+
   // Agents as chats: the self review is a prompt to the implementer's chat, with the task's approval mode.
   const chatCreated = cli(
     ['create', 'Chat task', '--repo', repo, '--interface', 'chat', '--review', 'self', '--permissions', 'accept-edits'],
@@ -1108,10 +1184,13 @@ try {
   assert.equal(chatArgs[chatArgs.indexOf('--permission-mode') + 1], 'acceptEdits', chatArgs.join(' '));
   const chatPrompts = chatLog.slice(chatStart).flatMap((entry) => (entry.prompt ? [entry.prompt] : []));
   assert(chatPrompts[0].includes('You are the implementer'), chatPrompts[0]);
-  assert(chatPrompts.some((prompt) => prompt.includes('As its implementer, review the work')), chatPrompts.join('\n'));
-  const transcript = (await (
-    await page.request.get(`${url}/api/panes/${implemented.pane_id}/chat`)
-  ).json()) as { events: { type: string; text?: string }[] };
+  assert(
+    chatPrompts.some((prompt) => prompt.includes('As its implementer, review the work')),
+    chatPrompts.join('\n'),
+  );
+  const transcript = (await (await page.request.get(`${url}/api/panes/${implemented.pane_id}/chat`)).json()) as {
+    events: { type: string; text?: string }[];
+  };
   assert(transcript.events.some((event) => event.type === 'assistant_message'));
 
   assert.deepEqual(errors, []);

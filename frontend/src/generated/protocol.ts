@@ -1295,7 +1295,7 @@ interface: Interface | null,
 permissions: Permissions | null, };
 
 // prettier-ignore
-export type Phase = "draft" | "setup" | "running" | "ready" | "merged" | "done" | "canceled";
+export type Phase = "draft" | "blocked" | "setup" | "running" | "ready" | "merged" | "done" | "canceled";
 
 // prettier-ignore
 export type StepKind = "plan" | "plan_review" | "revise" | "implement" | "review" | "self_review" | "fix" | "fix_checks" | "resolve_conflicts";
@@ -1422,6 +1422,21 @@ head: string | null, started_at: number, ended_at: number | null, state: ChecksS
 done: number, total: number, failed: Array<FailedCheck>, };
 
 // prettier-ignore
+export type OnCancel = "unblock" | "cancel";
+
+// prettier-ignore
+export type Dependency = {
+/**
+ * The task's number.
+ */
+task: number,
+/**
+ * Cancel (default) or unblock this task if that one is canceled, ends
+ * without a merge, or is deleted.
+ */
+on_cancel: OnCancel, };
+
+// prettier-ignore
 export type Task = { id: number, title: string, body: string,
 /**
  * As submitted; `repo_root` once resolved.
@@ -1495,17 +1510,26 @@ cleaned_up: boolean,
  */
 check_rounds: Array<ChecksRound>,
 /**
- * A draft's request as given, resolved again when it starts; `None`
- * once started. Its other fields are as resolved when it was saved.
+ * A draft's request as given, resolved again when it starts; kept
+ * while blocked, for going back to a draft, then `None`. Its other
+ * fields are as resolved when it was saved or started.
  */
-request: TaskRequest | null, };
+request: TaskRequest | null,
+/**
+ * Tasks to wait for: it starts once they are merged.
+ */
+dependencies: Array<Dependency>,
+/**
+ * Why btmux canceled it, as when a task it depends on was.
+ */
+cancel_reason: string | null, };
 
 // prettier-ignore
 export type TaskAction = { "type": "cancel" } | { "type": "retry" } | { "type": "restart_step" } | { "type": "mark_done", summary: string | null, } | { "type": "nudge" } | { "type": "fix_checks" } | { "type": "resolve_conflicts" } | { "type": "merge" } | { "type": "set_merge", merge: MergeMode, } | { "type": "add_stages", stages: Array<ReviewStage>, } | { "type": "remove_stage", index: number,
 /**
  * The stage list the caller selected from, if it has one.
  */
-expected_stages: Array<ReviewStage> | null, } | { "type": "clean_up", keep_branch: boolean, } | { "type": "delete" } | { "type": "update_draft", request: TaskRequest, } | { "type": "start", request?: TaskRequest, };
+expected_stages: Array<ReviewStage> | null, } | { "type": "clean_up", keep_branch: boolean, } | { "type": "delete" } | { "type": "update_draft", request: TaskRequest, } | { "type": "start", request?: TaskRequest, } | { "type": "set_dependencies", dependencies: Array<Dependency>, } | { "type": "back_to_draft" } | { "type": "duplicate" };
 
 // prettier-ignore
 export type ConfigUpdate = { prefix?: string, shell?: string, show_pane_titles?: boolean, keys?: { [key in string]: string }, session_sort?: SessionSort, window_sort?: WindowSort, start_view?: StartView, editor?: Editor,
@@ -1547,7 +1571,11 @@ folder: string | null, } | { "type": "kill_agent", pane_id: string, agent_id: nu
 /**
  * The workspace of the window to open it in; all windows without one.
  */
-folder: string | null, } | { "type": "editor_view", pane_id: string, op: EditorViewOp, } | { "type": "shut_down_editor", editor: Editor, } | { "type": "run_command", command: string, session_id: string, } | { "type": "create_worktree", pane_id: string, branch: string, } | { "type": "remove_worktree", pane_id: string, } | { "type": "create_task", task: TaskRequest, draft: boolean, } | { "type": "task_action", id: number, action: TaskAction, } | { "type": "save_task_profile", profile: TaskProfile, } | { "type": "delete_task_profile", name: string, } | { "type": "update_config", update: ConfigUpdate, } | { "type": "save_config", update: ConfigUpdate, } | { "type": "reset_config" };
+folder: string | null, } | { "type": "editor_view", pane_id: string, op: EditorViewOp, } | { "type": "shut_down_editor", editor: Editor, } | { "type": "run_command", command: string, session_id: string, } | { "type": "create_worktree", pane_id: string, branch: string, } | { "type": "remove_worktree", pane_id: string, } | { "type": "create_task", task: TaskRequest, draft: boolean,
+/**
+ * Tasks it waits for once started.
+ */
+dependencies?: Array<Dependency>, } | { "type": "task_action", id: number, action: TaskAction, } | { "type": "save_task_profile", profile: TaskProfile, } | { "type": "delete_task_profile", name: string, } | { "type": "update_config", update: ConfigUpdate, } | { "type": "save_config", update: ConfigUpdate, } | { "type": "reset_config" };
 
 // prettier-ignore
 export type ServerMessage = { "type": "agent_telemetry", panes: Array<AgentTelemetry>, removed_panes: Array<string>, replace: boolean, } | { "type": "command_result", request_id: string | null, error: string | null, } | { "type": "state", sessions: Array<SessionSummary>, all_sessions: Array<SessionSnapshot>, agent_panes: Array<string>, } | { "type": "config", config: ClientConfig, } | { "type": "toast", message: string, level: NotificationLevel,

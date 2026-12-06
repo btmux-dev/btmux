@@ -7,6 +7,8 @@
 pub mod api;
 pub mod cli;
 pub mod control;
+mod deps;
+pub use deps::{Dependency, OnCancel};
 mod git;
 pub(crate) use git::merge_conflicts;
 pub mod profiles;
@@ -355,6 +357,8 @@ impl TaskRequest {
 pub enum Phase {
     /// Saved, not started: nothing runs until the user starts it.
     Draft,
+    /// Started, waiting for the tasks it depends on to be merged.
+    Blocked,
     /// Creating the worktree and window.
     Setup,
     /// Agents are working through the steps.
@@ -748,10 +752,17 @@ pub struct Task {
     /// The pull request's checks each time the task was ready, oldest first.
     #[serde(default)]
     pub check_rounds: Vec<ChecksRound>,
-    /// A draft's request as given, resolved again when it starts; `None`
-    /// once started. Its other fields are as resolved when it was saved.
+    /// A draft's request as given, resolved again when it starts; kept
+    /// while blocked, for going back to a draft, then `None`. Its other
+    /// fields are as resolved when it was saved or started.
     #[serde(default)]
     pub request: Option<TaskRequest>,
+    /// Tasks to wait for: it starts once they are merged.
+    #[serde(default)]
+    pub dependencies: Vec<Dependency>,
+    /// Why btmux canceled it, as when a task it depends on was.
+    #[serde(default)]
+    pub cancel_reason: Option<String>,
 }
 
 impl Task {
@@ -925,12 +936,20 @@ pub enum TaskAction {
     /// Replace a draft's request.
     UpdateDraft { request: Box<TaskRequest> },
     /// Start a draft, keeping its number. An optional request replaces its
-    /// settings as part of the same action.
+    /// settings as part of the same action. With dependencies not yet
+    /// merged, it waits, blocked, until they are.
     Start {
         #[serde(default)]
         #[cfg_attr(test, ts(optional))]
         request: Option<Box<TaskRequest>>,
     },
+    /// Replace the tasks a draft or blocked task waits for.
+    SetDependencies { dependencies: Vec<Dependency> },
+    /// Turn a blocked task back into a draft.
+    BackToDraft,
+    /// Save a new draft with a finished task's title, description, and
+    /// settings as it ran, and its dependencies but those that would cancel it.
+    Duplicate,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -1050,35 +1069,76 @@ impl Tasks {
         Some(result)
     }
 
-    fn insert(&self, make: impl FnOnce(TaskId) -> Task) -> TaskId {
+    /// Changes every task under one lock, so checks across tasks hold when
+    /// written, then saves and broadcasts if `f` says it changed them.
+    fn update_all<R>(&self, f: impl FnOnce(&mut Vec<Task>) -> (R, bool)) -> R {
         let mut inner = self.inner.lock().unwrap();
-        inner.saved.next_id = inner.saved.next_id.max(1);
-        let id = inner.saved.next_id;
-        inner.saved.next_id += 1;
-        inner.saved.tasks.push(make(id));
+        let (result, changed) = f(&mut inner.saved.tasks);
+        if changed {
+            Self::save(&inner);
+            drop(inner);
+            self.publish();
+        }
+        result
+    }
+
+    /// Adds the task `make` returns, given its number and the other tasks.
+    fn insert(
+        &self,
+        make: impl FnOnce(TaskId, &[Task]) -> Result<Task, String>,
+    ) -> Result<TaskId, String> {
+        let mut inner = self.inner.lock().unwrap();
+        let id = inner.saved.next_id.max(1);
+        let task = make(id, &inner.saved.tasks)?;
+        inner.saved.next_id = id + 1;
+        inner.saved.tasks.push(task);
         Self::save(&inner);
         drop(inner);
         self.publish();
         self.wake();
-        id
+        Ok(id)
     }
 
+    /// Deletes a finished task or a draft. Tasks depending on it take it
+    /// as canceled, unless it was merged.
     fn remove(&self, id: TaskId) -> Result<(), String> {
-        let mut inner = self.inner.lock().unwrap();
-        let tasks = &mut inner.saved.tasks;
-        let index = tasks
-            .iter()
-            .position(|task| task.id == id)
-            .ok_or_else(|| format!("No task #{id}"))?;
-        let phase = tasks[index].phase;
-        if !phase.finished() && phase != Phase::Draft {
-            return Err("Cancel the task first".into());
-        }
-        tasks.remove(index);
-        Self::save(&inner);
-        drop(inner);
-        self.publish();
-        Ok(())
+        let remove = |tasks: &mut Vec<Task>| {
+            let index = tasks
+                .iter()
+                .position(|task| task.id == id)
+                .ok_or_else(|| format!("No task #{id}"))?;
+            let phase = tasks[index].phase;
+            if !phase.finished() && phase != Phase::Draft {
+                return Err("Cancel the task first".into());
+            }
+            deps::forget(id, tasks);
+            tasks.remove(index);
+            Ok(())
+        };
+        let removed = self.try_update_all(remove);
+        self.wake();
+        removed
+    }
+
+    /// `update_all` with a change that succeeds or changes nothing.
+    fn try_update_all<R>(
+        &self,
+        f: impl FnOnce(&mut Vec<Task>) -> Result<R, String>,
+    ) -> Result<R, String> {
+        self.update_all(|tasks| {
+            let result = f(tasks);
+            let changed = result.is_ok();
+            (result, changed)
+        })
+    }
+
+    /// Unblocks tasks whose dependencies were merged and cancels those whose
+    /// dependencies were canceled. Returns whether any changed.
+    pub fn settle_dependencies(&self) -> bool {
+        self.update_all(|tasks| {
+            let changed = deps::settle(tasks);
+            (changed, changed)
+        })
     }
 
     /// The task whose current step runs in `pane_id`, and that step.
@@ -1386,7 +1446,28 @@ fn checked(spec: TaskSpec, config: &crate::config::TasksConfig) -> Result<Task, 
         cleaned_up: false,
         check_rounds: Vec::new(),
         request: None,
+        dependencies: Vec::new(),
+        cancel_reason: None,
     })
+}
+
+/// A task's settings as it ran, spelled out, for a new draft like it.
+fn spec_of(task: &Task) -> TaskSpec {
+    TaskSpec {
+        title: task.title.clone(),
+        body: task.body.clone(),
+        repo: task.repo_root.clone().unwrap_or_else(|| task.repo.clone()),
+        base: task.base.clone(),
+        plan: task.plan.clone(),
+        implementer: (!task.planner_implements).then(|| task.implementer.clone()),
+        stages: task.stages.clone(),
+        merge: task.merge,
+        planner_questions: task.planner_questions,
+        implementer_questions: task.implementer_questions,
+        reviewer_questions: task.reviewer_questions,
+        interface: Some(task.interface),
+        permissions: Some(task.permissions),
+    }
 }
 
 /// A draft of `request`, checked as a task would be.
@@ -1448,21 +1529,69 @@ pub(crate) fn close_agent_pane(
 }
 
 /// Checks a submitted task and queues it.
+#[cfg(test)]
 pub fn create(
     state: &crate::session::manager::SessionManager,
     spec: TaskSpec,
 ) -> Result<TaskId, String> {
-    let task = checked(spec, state.tasks_config())?;
-    Ok(state.tasks.insert(|id| Task { id, ..task }))
+    submit(state, TaskRequest::Explicit(spec), &[], false)
 }
 
 /// Checks a request and saves it as a draft.
+#[cfg(test)]
 pub fn create_draft(
     state: &crate::session::manager::SessionManager,
     request: TaskRequest,
 ) -> Result<TaskId, String> {
-    let task = draft_of(&state.tasks.profiles, request, state.tasks_config())?;
-    Ok(state.tasks.insert(|id| Task { id, ..task }))
+    submit(state, request, &[], true)
+}
+
+/// Checks a request and its dependencies, and queues it, or saves it as a
+/// draft.
+pub fn submit(
+    state: &crate::session::manager::SessionManager,
+    request: TaskRequest,
+    dependencies: &[Dependency],
+    draft: bool,
+) -> Result<TaskId, String> {
+    let profiles = &state.tasks.profiles;
+    let config = state.tasks_config();
+    let task = if draft {
+        draft_of(profiles, request.clone(), config)?
+    } else {
+        checked(request.clone().resolve(profiles)?, config)?
+    };
+    state.tasks.insert(|id, tasks| {
+        let dependencies = deps::check(id, dependencies, &[], tasks)?;
+        let mut task = Task {
+            id,
+            dependencies,
+            ..task
+        };
+        if !draft {
+            begin(&mut task, request, tasks)?;
+        }
+        Ok(task)
+    })
+}
+
+/// Moves a task being started on to setup, or to blocked while its
+/// dependencies aren't merged, keeping `request` for going back to a draft.
+fn begin(task: &mut Task, request: TaskRequest, tasks: &[Task]) -> Result<(), String> {
+    if let Some(reason) = deps::dead(task, tasks) {
+        return Err(format!(
+            "{reason}, which would cancel this task: remove that dependency, or make it unblock \
+this task"
+        ));
+    }
+    if deps::met(task, tasks) {
+        task.phase = Phase::Setup;
+        task.request = None;
+    } else {
+        task.phase = Phase::Blocked;
+        task.request = Some(request);
+    }
+    Ok(())
 }
 
 /// How long an action waits for a prompt being submitted.
@@ -1489,8 +1618,12 @@ async fn submitted(
 const MERGING: &str =
     "btmux is asking the forge to merge the pull request, or not to; try again in a moment";
 
-/// Runs a user action on a task.
-pub async fn act(state: &AppState, id: TaskId, action: TaskAction) -> Result<(), String> {
+/// Runs a user action on a task. Returns the task it created, if any.
+pub async fn act(
+    state: &AppState,
+    id: TaskId,
+    action: TaskAction,
+) -> Result<Option<TaskId>, String> {
     // A disconnected client must not interrupt a task mutation halfway through.
     let state = state.clone();
     tokio::spawn(async move { act_inner(&state, id, action).await })
@@ -1498,14 +1631,18 @@ pub async fn act(state: &AppState, id: TaskId, action: TaskAction) -> Result<(),
         .map_err(|error| format!("Task action failed: {error}"))?
 }
 
-async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(), String> {
+async fn act_inner(
+    state: &AppState,
+    id: TaskId,
+    action: TaskAction,
+) -> Result<Option<TaskId>, String> {
     let task = state
         .read()
         .await
         .tasks
         .get(id)
         .ok_or_else(|| format!("No task #{id}"))?;
-    match action {
+    let done: Result<(), String> = match action {
         TaskAction::Cancel => {
             let (task, requested) = {
                 let mut mgr = state.write().await;
@@ -1529,6 +1666,7 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
                     task.attention = None;
                     task.finished_at = Some(now());
                     task.merge_requested_at = None;
+                    task.request = None;
                     Ok((task.clone(), asked))
                 });
                 let (task, asked) = canceled.ok_or_else(|| format!("No task #{id}"))??;
@@ -1538,6 +1676,8 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
                     }
                 }
                 crate::ws::control::broadcast_state(&mgr);
+                // Its dependents.
+                mgr.tasks.wake();
                 let requested = task.pr.clone().filter(|_| asked);
                 (task, requested)
             };
@@ -1778,6 +1918,9 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
                 if task.phase == Phase::Draft {
                     return Err("Edit the draft instead");
                 }
+                if task.phase == Phase::Blocked {
+                    return Err(BLOCKED);
+                }
                 if task.phase.finished() || task.phase == Phase::Merged || task.cleaned_up {
                     return Err("The task has finished");
                 }
@@ -1802,7 +1945,7 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
             mgr.tasks.wake();
             drop(mgr);
             let Some(task) = claimed else {
-                return Ok(());
+                return Ok(None);
             };
             let withdrawn = runner::withdraw_merge(state, &task).await;
             let mgr = state.read().await;
@@ -1863,6 +2006,7 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
                 *task = Task {
                     id,
                     created_at: task.created_at,
+                    dependencies: std::mem::take(&mut task.dependencies),
                     ..draft
                 };
                 Ok(())
@@ -1874,7 +2018,12 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
             let mgr = state.read().await;
             let profiles = &mgr.tasks.profiles;
             let config = mgr.tasks_config();
-            let started = mgr.tasks.update(id, |task| {
+            mgr.tasks.try_update_all(|tasks| {
+                let index = tasks
+                    .iter()
+                    .position(|t| t.id == id)
+                    .ok_or_else(|| format!("No task #{id}"))?;
+                let task = &tasks[index];
                 if task.phase != Phase::Draft {
                     return Err(NOT_DRAFT.to_string());
                 }
@@ -1883,23 +2032,103 @@ async fn act_inner(state: &AppState, id: TaskId, action: TaskAction) -> Result<(
                     .or_else(|| task.request.clone())
                     .ok_or_else(|| "The draft has no request".to_string())?;
                 // Profiles may have changed since it was saved.
-                let started = checked(request.resolve(profiles)?, config)?;
-                *task = Task { id, ..started };
+                let started = checked(request.clone().resolve(profiles)?, config)?;
+                let mut started = Task {
+                    id,
+                    dependencies: task.dependencies.clone(),
+                    ..started
+                };
+                begin(&mut started, request, tasks)?;
+                tasks[index] = started;
                 Ok(())
-            });
-            started.ok_or_else(|| format!("No task #{id}"))??;
+            })?;
             mgr.tasks.wake();
             Ok(())
         }
-    }
+        TaskAction::SetDependencies { dependencies } => {
+            let mgr = state.read().await;
+            mgr.tasks.try_update_all(|tasks| {
+                let task = tasks
+                    .iter()
+                    .find(|t| t.id == id)
+                    .ok_or_else(|| format!("No task #{id}"))?;
+                if !matches!(task.phase, Phase::Draft | Phase::Blocked) {
+                    return Err("Only a draft's or a blocked task's dependencies can change".into());
+                }
+                let checked = deps::check(id, &dependencies, &task.dependencies, tasks)?;
+                if let Some(task) = tasks.iter_mut().find(|t| t.id == id) {
+                    task.dependencies = checked;
+                }
+                Ok(())
+            })?;
+            // A blocked task may be free to start.
+            mgr.tasks.wake();
+            Ok(())
+        }
+        TaskAction::BackToDraft => {
+            let mgr = state.read().await;
+            let moved = mgr.tasks.update(id, |task| {
+                if task.phase != Phase::Blocked {
+                    return Err("Only a blocked task can go back to a draft");
+                }
+                task.phase = Phase::Draft;
+                if task.request.is_none() {
+                    task.request = Some(TaskRequest::Explicit(spec_of(task)));
+                }
+                Ok(())
+            });
+            moved.ok_or_else(|| format!("No task #{id}"))??;
+            Ok(())
+        }
+        TaskAction::Duplicate => {
+            let mgr = state.read().await;
+            return duplicate(&mgr, id).map(Some);
+        }
+    };
+    done.map(|()| None)
+}
+
+/// Saves a draft like finished task `id`, as it ran, depending on what it
+/// did but for links that would cancel it.
+fn duplicate(mgr: &crate::session::manager::SessionManager, id: TaskId) -> Result<TaskId, String> {
+    let profiles = &mgr.tasks.profiles;
+    let config = mgr.tasks_config();
+    mgr.tasks.insert(|new, tasks| {
+        let task = tasks
+            .iter()
+            .find(|t| t.id == id)
+            .ok_or_else(|| format!("No task #{id}"))?;
+        if !task.phase.finished() {
+            return Err("Only a finished task can be duplicated".into());
+        }
+        let draft = draft_of(profiles, TaskRequest::Explicit(spec_of(task)), config)?;
+        let dependencies = task
+            .dependencies
+            .iter()
+            .filter(|d| {
+                tasks.iter().any(|t| t.id == d.task)
+                    && !matches!(deps::link(d, tasks), deps::Link::Dead(_))
+            })
+            .copied()
+            .collect();
+        Ok(Task {
+            id: new,
+            dependencies,
+            ..draft
+        })
+    })
 }
 
 const NOT_DRAFT: &str = "The task isn't a draft";
+const BLOCKED: &str = "The task hasn't started: move it back to a draft to change it";
 
 /// Whether a task's review stages may change now.
 fn changing_stages(task: &Task) -> Result<(), String> {
     if task.phase == Phase::Draft {
         return Err("Edit the draft instead".into());
+    }
+    if task.phase == Phase::Blocked {
+        return Err(BLOCKED.into());
     }
     if task.phase.finished() || task.phase == Phase::Merged {
         return Err("The task has finished".into());
@@ -3096,6 +3325,272 @@ esac
         )
         .await;
         assert!(refused.unwrap_err().contains("already started"));
+    }
+
+    fn after(task: TaskId, on_cancel: OnCancel) -> Dependency {
+        Dependency { task, on_cancel }
+    }
+
+    fn explicit() -> TaskRequest {
+        TaskRequest::Explicit(spec())
+    }
+
+    async fn phase(state: &AppState, id: TaskId) -> Phase {
+        state.read().await.tasks.get(id).unwrap().phase
+    }
+
+    #[tokio::test]
+    async fn dependencies_block_a_start_until_merged() {
+        let mgr = manager();
+        let first = submit(&mgr, explicit(), &[], true).unwrap();
+        let second = submit(&mgr, explicit(), &[after(first, OnCancel::Cancel)], true).unwrap();
+        let refused = submit(&mgr, explicit(), &[after(99, OnCancel::Cancel)], true);
+        assert!(refused.unwrap_err().contains("#99"));
+        let state: AppState = Arc::new(tokio::sync::RwLock::new(mgr));
+        let set = |deps: Vec<Dependency>| TaskAction::SetDependencies { dependencies: deps };
+
+        // Cycles and self-dependencies are refused.
+        let cycle = act(&state, first, set(vec![after(second, OnCancel::Cancel)]))
+            .await
+            .unwrap_err();
+        assert!(cycle.ends_with("#1 → #2 → #1"), "{cycle}");
+        assert!(
+            act(&state, first, set(vec![after(first, OnCancel::Cancel)]))
+                .await
+                .is_err()
+        );
+
+        // Started, it waits for the draft.
+        act(&state, second, TaskAction::Start { request: None })
+            .await
+            .unwrap();
+        assert_eq!(phase(&state, second).await, Phase::Blocked);
+        assert!(!state.read().await.tasks.settle_dependencies());
+        let blocked = state.read().await.tasks.get(second).unwrap();
+        assert_eq!(blocked.request, Some(explicit()));
+        for action in [
+            TaskAction::SetMerge {
+                merge: MergeMode::Auto,
+            },
+            TaskAction::AddStages { stages: Vec::new() },
+            TaskAction::UpdateDraft {
+                request: Box::new(explicit()),
+            },
+            TaskAction::Duplicate,
+        ] {
+            assert!(act(&state, second, action).await.is_err());
+        }
+        act(&state, second, TaskAction::BackToDraft).await.unwrap();
+        let draft = state.read().await.tasks.get(second).unwrap();
+        assert_eq!(draft.phase, Phase::Draft);
+        assert_eq!(draft.request, Some(explicit()));
+        // Amending a draft keeps its dependencies.
+        act(
+            &state,
+            second,
+            TaskAction::UpdateDraft {
+                request: Box::new(explicit()),
+            },
+        )
+        .await
+        .unwrap();
+        let draft = state.read().await.tasks.get(second).unwrap();
+        assert_eq!(draft.dependencies, [after(first, OnCancel::Cancel)]);
+        act(&state, second, TaskAction::Start { request: None })
+            .await
+            .unwrap();
+
+        // Merged, it starts.
+        state.read().await.tasks.update(first, |task| {
+            task.phase = Phase::Merged;
+        });
+        assert!(state.read().await.tasks.settle_dependencies());
+        let started = state.read().await.tasks.get(second).unwrap();
+        assert_eq!(started.phase, Phase::Setup);
+        assert_eq!(started.request, None);
+        // Its dependencies are fixed from now on.
+        assert!(act(&state, second, set(Vec::new())).await.is_err());
+        assert!(act(&state, second, TaskAction::BackToDraft).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn removing_the_last_unmet_dependency_unblocks() {
+        let mgr = manager();
+        let first = submit(&mgr, explicit(), &[], true).unwrap();
+        let second = submit(&mgr, explicit(), &[after(first, OnCancel::Cancel)], false).unwrap();
+        let state: AppState = Arc::new(tokio::sync::RwLock::new(mgr));
+        assert_eq!(phase(&state, second).await, Phase::Blocked);
+        let none = TaskAction::SetDependencies {
+            dependencies: Vec::new(),
+        };
+        act(&state, second, none).await.unwrap();
+        assert_eq!(phase(&state, second).await, Phase::Blocked);
+        assert!(state.read().await.tasks.settle_dependencies());
+        assert_eq!(phase(&state, second).await, Phase::Setup);
+    }
+
+    #[tokio::test]
+    async fn cancels_propagate_and_drafts_show_them() {
+        let mgr = manager();
+        let first = submit(&mgr, explicit(), &[], false).unwrap();
+        let second = submit(&mgr, explicit(), &[after(first, OnCancel::Cancel)], false).unwrap();
+        let third = submit(&mgr, explicit(), &[after(second, OnCancel::Cancel)], false).unwrap();
+        let fourth = submit(&mgr, explicit(), &[after(second, OnCancel::Unblock)], false).unwrap();
+        let draft = submit(&mgr, explicit(), &[after(first, OnCancel::Cancel)], true).unwrap();
+        let state: AppState = Arc::new(tokio::sync::RwLock::new(mgr));
+        assert_eq!(phase(&state, first).await, Phase::Setup);
+        // A blocked task can be canceled; this one is the first's.
+        act(&state, first, TaskAction::Cancel).await.unwrap();
+        assert!(state.read().await.tasks.settle_dependencies());
+        let tasks = state.read().await.tasks.list();
+        let get = |id: TaskId| tasks.iter().find(|t| t.id == id).unwrap();
+        assert_eq!(get(second).phase, Phase::Canceled);
+        assert_eq!(get(third).phase, Phase::Canceled);
+        assert_eq!(
+            get(third).cancel_reason.as_deref(),
+            Some("Canceled because #2 was canceled")
+        );
+        assert_eq!(get(fourth).phase, Phase::Setup);
+        assert_eq!(get(draft).phase, Phase::Draft);
+        let refused = act(&state, draft, TaskAction::Start { request: None })
+            .await
+            .unwrap_err();
+        assert!(refused.starts_with("#1 was canceled"), "{refused}");
+        // Nor can such a link be added.
+        let set = |on_cancel| TaskAction::SetDependencies {
+            dependencies: vec![after(first, OnCancel::Cancel), after(second, on_cancel)],
+        };
+        assert!(act(&state, draft, set(OnCancel::Cancel)).await.is_err());
+        act(&state, draft, set(OnCancel::Unblock)).await.unwrap();
+        let unblocked = TaskAction::SetDependencies {
+            dependencies: vec![after(first, OnCancel::Unblock)],
+        };
+        act(&state, draft, unblocked).await.unwrap();
+        act(&state, draft, TaskAction::Start { request: None })
+            .await
+            .unwrap();
+        assert_eq!(phase(&state, draft).await, Phase::Setup);
+    }
+
+    #[tokio::test]
+    async fn deleting_a_draft_cancels_whats_waiting_for_it() {
+        let mgr = manager();
+        let draft = submit(&mgr, explicit(), &[], true).unwrap();
+        let canceled = submit(&mgr, explicit(), &[after(draft, OnCancel::Cancel)], false).unwrap();
+        let started = submit(&mgr, explicit(), &[after(draft, OnCancel::Unblock)], false).unwrap();
+        let state: AppState = Arc::new(tokio::sync::RwLock::new(mgr));
+        act(&state, draft, TaskAction::Delete).await.unwrap();
+        assert!(state.read().await.tasks.settle_dependencies());
+        let task = state.read().await.tasks.get(canceled).unwrap();
+        assert_eq!(task.phase, Phase::Canceled);
+        assert_eq!(
+            task.cancel_reason.as_deref(),
+            Some("Canceled because #1 was deleted")
+        );
+        assert_eq!(phase(&state, started).await, Phase::Setup);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_edits_cannot_form_a_cycle() {
+        let mgr = manager();
+        let ids: Vec<TaskId> = (0..2)
+            .map(|_| submit(&mgr, explicit(), &[], true).unwrap())
+            .collect();
+        let state: AppState = Arc::new(tokio::sync::RwLock::new(mgr));
+        for _ in 0..50 {
+            let edit = |id: TaskId, other: TaskId| {
+                let state = state.clone();
+                tokio::spawn(async move {
+                    let deps = vec![after(other, OnCancel::Cancel)];
+                    act(
+                        &state,
+                        id,
+                        TaskAction::SetDependencies { dependencies: deps },
+                    )
+                    .await
+                })
+            };
+            let (a, b) = tokio::join!(edit(ids[0], ids[1]), edit(ids[1], ids[0]));
+            assert!(a.unwrap().is_ok() != b.unwrap().is_ok());
+            for id in &ids {
+                let clear = TaskAction::SetDependencies {
+                    dependencies: Vec::new(),
+                };
+                act(&state, *id, clear).await.unwrap();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn duplicates_run_as_their_original_did() {
+        let mgr = manager();
+        let canceled = submit(&mgr, explicit(), &[], false).unwrap();
+        let merged = submit(&mgr, explicit(), &[], false).unwrap();
+        let original = submit(
+            &mgr,
+            explicit(),
+            &[
+                after(merged, OnCancel::Cancel),
+                after(canceled, OnCancel::Unblock),
+            ],
+            false,
+        )
+        .unwrap();
+        let state: AppState = Arc::new(tokio::sync::RwLock::new(mgr));
+        assert!(act(&state, original, TaskAction::Duplicate).await.is_err());
+        act(&state, canceled, TaskAction::Cancel).await.unwrap();
+        state.read().await.tasks.update(merged, |t| {
+            t.phase = Phase::Merged;
+        });
+        state.read().await.tasks.settle_dependencies();
+        let stage = ReviewStage {
+            reviewer: None,
+            fixer: Fixer::Implementer,
+        };
+        state.read().await.tasks.update(original, |t| {
+            t.repo_root = Some("/repo/root".into());
+            t.base = Some("develop".into());
+            t.stages.push(stage.clone());
+            t.phase = Phase::Canceled;
+        });
+        let copy = act(&state, original, TaskAction::Duplicate)
+            .await
+            .unwrap()
+            .unwrap();
+        let copy = state.read().await.tasks.get(copy).unwrap();
+        assert_eq!(copy.phase, Phase::Draft);
+        assert_eq!(copy.title, "Fix it");
+        let Some(TaskRequest::Explicit(spec)) = copy.request else {
+            panic!("not spelled out");
+        };
+        assert_eq!(spec.repo, "/repo/root");
+        assert_eq!(spec.base.as_deref(), Some("develop"));
+        assert_eq!(spec.stages.last(), Some(&stage));
+        assert_eq!(spec.interface, Some(Interface::Tui));
+        assert!(spec.permissions.is_some());
+        assert_eq!(
+            copy.dependencies,
+            [
+                after(merged, OnCancel::Cancel),
+                after(canceled, OnCancel::Unblock)
+            ]
+        );
+        // But for links that would cancel it.
+        state.read().await.tasks.update(original, |t| {
+            t.dependencies = vec![after(canceled, OnCancel::Cancel)];
+        });
+        let copy = act(&state, original, TaskAction::Duplicate)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(state
+            .read()
+            .await
+            .tasks
+            .get(copy)
+            .unwrap()
+            .dependencies
+            .is_empty());
     }
 
     #[test]

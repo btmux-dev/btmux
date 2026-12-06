@@ -10,6 +10,12 @@ actions, saved state, and API types can change in any release.
 
 ### Added
 
+- Tasks can wait for other tasks: one with dependencies starts, from the
+  base branch as it is then, once they are merged, and is listed as blocked
+  until then. Each dependency says whether its cancellation cancels the task
+  too or lets it start anyway. Pick them in the new task form, or use
+  `btmux task create --after` and `btmux task deps`. Finished tasks have a
+  **Duplicate** action that saves a new draft with their settings as they ran.
 - Chats mark where the agent's context was cleared or compacted (Claude
   Code's `/clear` and `/compact`, or compaction when the context fills up)
   with a divider, and fade the messages above it, which the agent no longer

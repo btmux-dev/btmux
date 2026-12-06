@@ -3,6 +3,7 @@ import type {
   AgentSpec,
   AttentionReason,
   ChecksRound,
+  Dependency,
   Forge,
   Permissions,
   ProfileTaskSpec,
@@ -17,11 +18,13 @@ import type {
 
 const FORGE_NAMES: Record<Forge, string> = { github: 'GitHub', gitlab: 'GitLab', gitea: 'Gitea' };
 
-export type TaskGroup = 'attention' | 'draft' | 'running' | 'checks' | 'merging' | 'ready' | 'cleanup' | 'finished';
+export type TaskGroup =
+  'attention' | 'draft' | 'blocked' | 'running' | 'checks' | 'merging' | 'ready' | 'cleanup' | 'finished';
 
 export const TASK_GROUP_LABELS: Record<TaskGroup, string> = {
   attention: 'Needs you',
   draft: 'Drafts',
+  blocked: 'Blocked',
   running: 'Running',
   checks: 'Running checks',
   merging: 'Merging',
@@ -30,7 +33,17 @@ export const TASK_GROUP_LABELS: Record<TaskGroup, string> = {
   finished: 'Finished',
 };
 
-const GROUP_ORDER: TaskGroup[] = ['attention', 'draft', 'running', 'checks', 'merging', 'ready', 'cleanup', 'finished'];
+const GROUP_ORDER: TaskGroup[] = [
+  'attention',
+  'draft',
+  'blocked',
+  'running',
+  'checks',
+  'merging',
+  'ready',
+  'cleanup',
+  'finished',
+];
 
 /** The round of checks since the last step, as the server judges it. */
 export function currentRound(task: Pick<Task, 'check_rounds' | 'steps'>): ChecksRound | null {
@@ -53,6 +66,8 @@ export function taskGroup(task: Task): TaskGroup {
   switch (task.phase) {
     case 'draft':
       return 'draft';
+    case 'blocked':
+      return 'blocked';
     case 'setup':
     case 'running':
       return 'running';
@@ -250,6 +265,7 @@ export const stagesStarted = (task: Pick<Task, 'steps'>) =>
 /** Whether review stages may be added to the task, or removed from it, now. */
 export const canChangeStages = (task: Task) =>
   task.phase !== 'draft' &&
+  task.phase !== 'blocked' &&
   task.phase !== 'merged' &&
   task.phase !== 'done' &&
   task.phase !== 'canceled' &&
@@ -412,6 +428,8 @@ export function taskStatus(task: Task): string {
   switch (task.phase) {
     case 'draft':
       return 'Not started';
+    case 'blocked':
+      return 'Waiting for its dependencies';
     case 'setup':
       return 'Setting up';
     case 'running': {
@@ -439,9 +457,101 @@ export function taskStatus(task: Task): string {
     case 'done':
       return task.pr?.status === 'merged' ? 'Merged' : 'Done';
     case 'canceled':
-      return 'Canceled';
+      return task.cancel_reason ?? 'Canceled';
   }
 }
+
+/** How a dependency stands, as the server judges it: met once merged, dead when a cancellation cancels its dependent. */
+export type LinkState = 'met' | 'waiting' | 'dead';
+
+export interface DependencyLink {
+  dependency: Dependency;
+  /** Null once deleted. */
+  task: Task | null;
+  state: LinkState;
+}
+
+/** Whether the task's change landed. */
+const merged = (task: Task) =>
+  task.phase === 'merged' || ((task.phase === 'done' || task.phase === 'canceled') && task.pr?.status === 'merged');
+
+/** Whether the task ended without its change landing: canceled, or done without a merge. */
+export const endedUnmerged = (task: Task) => (task.phase === 'done' || task.phase === 'canceled') && !merged(task);
+
+export function linkState(dependency: Dependency, upstream: Task | null): LinkState {
+  if (upstream && merged(upstream)) return 'met';
+  if (upstream && !endedUnmerged(upstream)) return 'waiting';
+  return dependency.on_cancel === 'unblock' ? 'met' : 'dead';
+}
+
+/** The task's dependencies with the tasks they name. */
+export function dependencyLinks(task: Pick<Task, 'dependencies'>, tasks: Task[]): DependencyLink[] {
+  return task.dependencies.map((dependency) => {
+    const upstream = tasks.find((t) => t.id === dependency.task) ?? null;
+    return { dependency, task: upstream, state: linkState(dependency, upstream) };
+  });
+}
+
+/** Neither merged nor ended without a merge, so tasks depending on it still wait. */
+export const pending = (task: Task) => !merged(task) && !endedUnmerged(task);
+
+/** Drafts and blocked tasks waiting for this one, while it is pending. */
+export const dependents = (task: Task, tasks: Task[]) =>
+  pending(task)
+    ? tasks.filter(
+        (t) => (t.phase === 'draft' || t.phase === 'blocked') && t.dependencies.some((d) => d.task === task.id),
+      )
+    : [];
+
+/** What ending `task` without a merge does, as the server settles it: along `cancel` links, transitively. */
+export function cancelEffects(
+  task: Task,
+  tasks: Task[],
+): { canceled: number[]; drafts: number[]; unblocked: number[] } {
+  const canceled: number[] = [];
+  const drafts = new Set<number>();
+  const unblocked = new Set<number>();
+  const dead = new Set([task.id]);
+  const queue = pending(task) ? [task.id] : [];
+  for (let i = 0; i < queue.length; i++) {
+    for (const t of tasks) {
+      if (t.phase !== 'draft' && t.phase !== 'blocked') continue;
+      const link = t.dependencies.find((d) => d.task === queue[i]);
+      if (!link) continue;
+      if (link.on_cancel === 'unblock') unblocked.add(t.id);
+      else if (t.phase === 'draft') drafts.add(t.id);
+      else if (!dead.has(t.id)) {
+        dead.add(t.id);
+        canceled.push(t.id);
+        queue.push(t.id);
+      }
+    }
+  }
+  return { canceled, drafts: [...drafts], unblocked: [...unblocked].filter((id) => !dead.has(id)) };
+}
+
+/** "#3, #5" */
+export const taskRefs = (ids: number[]) => ids.map((id) => `#${id}`).join(', ');
+
+/** What a draft or blocked task waits for, in a few words, or null for nothing. */
+export function waitingSummary(task: Task, tasks: Task[]): string | null {
+  if (task.phase !== 'draft' && task.phase !== 'blocked') return null;
+  const links = dependencyLinks(task, tasks);
+  const dead = links.filter((l) => l.state === 'dead');
+  if (dead.length) {
+    const what = dead[0].task ? 'canceled' : 'deleted';
+    return `${taskRefs(dead.map((l) => l.dependency.task))} ${what}: remove it, or start anyway, to start`;
+  }
+  const waiting = links.filter((l) => l.state === 'waiting');
+  if (!waiting.length) return null;
+  const drafts = waiting.filter((l) => l.task?.phase === 'draft').map((l) => l.dependency.task);
+  const unstarted = drafts.length ? ` (${taskRefs(drafts)} not started)` : '';
+  return `Blocked by ${taskRefs(waiting.map((l) => l.dependency.task))}${unstarted}`;
+}
+
+/** Tasks worth waiting for: unfinished ones but `self`, newest first. */
+export const dependencyCandidates = (tasks: Task[], self: number | null) =>
+  tasks.filter((t) => t.id !== self && t.phase !== 'done' && t.phase !== 'canceled').sort((a, b) => b.id - a.id);
 
 /** Whether an unfinished task's agent runs in the pane, which stays a chat until the task ends. */
 export function taskAgentPane(tasks: Task[], paneId: string): boolean {

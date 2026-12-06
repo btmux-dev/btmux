@@ -599,6 +599,8 @@ mod tests {
             cleaned_up: false,
             check_rounds: Vec::new(),
             request: None,
+            dependencies: Vec::new(),
+            cancel_reason: None,
         }
     }
 

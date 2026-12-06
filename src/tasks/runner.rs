@@ -45,9 +45,13 @@ const RESOLUTIONS: usize = 3;
 
 pub fn spawn(state: AppState) {
     tokio::spawn(async move {
-        let (wake, mut statuses) = {
+        let (wake, mut statuses, mut changes) = {
             let mgr = state.read().await;
-            (mgr.tasks.waker(), mgr.statuses().subscribe())
+            (
+                mgr.tasks.waker(),
+                mgr.statuses().subscribe(),
+                mgr.tasks.changes(),
+            )
         };
         resume_interrupted(&state).await;
         let mut tick = tokio::time::interval(TICK);
@@ -60,6 +64,16 @@ pub fn spawn(state: AppState) {
                 event = statuses.recv() => {
                     if let Err(broadcast::error::RecvError::Closed) = event {
                         return;
+                    }
+                }
+                // Changes settle blocked tasks at once; a full pass follows
+                // only if any moved.
+                changed = changes.changed() => {
+                    if changed.is_err() {
+                        return;
+                    }
+                    if !state.read().await.tasks.settle_dependencies() {
+                        continue;
                     }
                 }
             }
@@ -188,7 +202,11 @@ type Need = Option<(AttentionReason, Option<String>, Option<Uuid>)>;
 
 impl Runner {
     async fn pass(&mut self, state: &AppState) {
-        let tasks = state.read().await.tasks.list();
+        let tasks = {
+            let mgr = state.read().await;
+            mgr.tasks.settle_dependencies();
+            mgr.tasks.list()
+        };
         self.watches.retain(|(id, index), _| {
             tasks
                 .iter()
@@ -197,7 +215,7 @@ impl Runner {
         self.polled
             .retain(|id, _| tasks.iter().any(|t| t.id == *id && t.phase == Phase::Ready));
         for task in tasks {
-            if task.phase == Phase::Draft {
+            if matches!(task.phase, Phase::Draft | Phase::Blocked) {
                 continue;
             }
             if task.phase.finished() || task.attention.as_ref().is_some_and(|a| a.reason.holds()) {
@@ -250,7 +268,7 @@ resolved, or choose Clean up to discard the worktree's changes."
                 });
                 Ok(())
             }
-            Phase::Draft | Phase::Done | Phase::Canceled => Ok(()),
+            Phase::Draft | Phase::Blocked | Phase::Done | Phase::Canceled => Ok(()),
         }
     }
 
@@ -1141,7 +1159,9 @@ async fn setup(state: &AppState, task: &Task) -> Result<(), String> {
     let (base_commit, branch) = match (&task.base_commit, &task.branch) {
         (Some(commit), Some(branch)) => (commit.clone(), branch.clone()),
         _ => {
-            let start = git::start_point(&root, &base).await?;
+            // A task that waited for others needs their merged work.
+            let fetched = !task.dependencies.is_empty();
+            let start = git::start_point(&root, &base, fetched).await?;
             let commit = git::git(&root, &["rev-parse", &format!("{start}^{{commit}}")]).await?;
             let branch = git::create_branch(&root, task.id, &commit).await?;
             (commit, branch)
@@ -1947,6 +1967,8 @@ mod tests {
             cleaned_up: false,
             check_rounds: Vec::new(),
             request: None,
+            dependencies: Vec::new(),
+            cancel_reason: None,
         }
     }
 
@@ -2792,6 +2814,41 @@ mod tests {
         assert!(draft.worktree.is_none() && draft.branch.is_none());
         assert!(get(&state, task).await.attention.is_some());
         assert_eq!(state.read().await.sessions.len(), sessions);
+    }
+
+    #[tokio::test]
+    async fn blocked_tasks_wait_then_set_up() {
+        use crate::tasks::{Dependency, OnCancel, TaskRequest};
+        let mgr = crate::tasks::tests::manager();
+        let mut spec = crate::tasks::tests::spec();
+        // Setup would fail here, asking for attention.
+        spec.repo = std::env::temp_dir()
+            .join(format!("btmux-missing-{}", Uuid::new_v4()))
+            .to_string_lossy()
+            .into_owned();
+        let request = TaskRequest::Explicit(spec.clone());
+        let first = crate::tasks::create_draft(&mgr, request.clone()).unwrap();
+        let after = [Dependency {
+            task: first,
+            on_cancel: OnCancel::Cancel,
+        }];
+        let blocked = crate::tasks::submit(&mgr, request, &after, false).unwrap();
+        let state = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
+        let mut runner = Runner::default();
+        runner.pass(&state).await;
+        let task = get(&state, blocked).await;
+        assert_eq!(task.phase, Phase::Blocked);
+        assert!(task.attention.is_none());
+        state
+            .read()
+            .await
+            .tasks
+            .update(first, |t| t.phase = Phase::Merged);
+        runner.pass(&state).await;
+        let task = get(&state, blocked).await;
+        // Unblocked in the same pass, and set up.
+        assert_eq!(task.phase, Phase::Setup);
+        assert!(task.attention.is_some());
     }
 
     #[tokio::test]
