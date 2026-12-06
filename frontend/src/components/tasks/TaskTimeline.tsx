@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode, type Ref } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode, type Ref } from 'react';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
@@ -57,7 +57,8 @@ export function useTimeMode(place: 'all' | 'task', fallback: TimeMode) {
 function useWidth() {
   const [el, ref] = useState<HTMLElement | null>(null);
   const [width, setWidth] = useState(DEFAULT_WIDTH);
-  useEffect(() => {
+  // Before paint, so a phone never shows the default width's ticks and breaks.
+  useLayoutEffect(() => {
     if (!el) return;
     const measure = () => {
       const w = el.getBoundingClientRect().width;

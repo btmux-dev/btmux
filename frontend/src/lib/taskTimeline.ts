@@ -288,7 +288,7 @@ function fillWidths(durations: number[], total: number, min: number): number[] {
     const free = durations.reduce((sum, d, i) => sum + (pinned.has(i) ? 0 : d), 0);
     const room = total - pinned.size * min;
     const next = durations.findIndex((d, i) => d > 0 && !pinned.has(i) && (d / free) * room < min);
-    if (next < 0) return durations.map((d, i) => (pinned.has(i) ? min : (d / free) * room));
+    if (next < 0) return durations.map((d, i) => (pinned.has(i) ? min : d > 0 ? (d / free) * room : 0));
     pinned.add(next);
   }
 }

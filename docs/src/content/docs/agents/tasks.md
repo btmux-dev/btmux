@@ -430,7 +430,7 @@ room for, and keeps every run of work wide enough to see. A task's row shows
 a break only if the task ran across it. **Wall clock** shows real time, with
 day boundaries.
 
-The timeline first shows the tasks at work in the last day; **Show older
+The timeline first shows the tasks at work in the last day; **Show _N_ older
 tasks** adds the rest. On a phone, each task's name sits above its bar.
 
 ## When a task needs you
