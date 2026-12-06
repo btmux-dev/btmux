@@ -8,6 +8,8 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+## [0.0.241] - 2026-12-06
+
 ### Changed
 
 - A chat's header wraps onto more rows instead of cutting off the model,
