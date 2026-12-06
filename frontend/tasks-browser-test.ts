@@ -1013,9 +1013,10 @@ try {
     await page.locator(`[data-task-detail="${id}"]`).getByRole('button', { name: 'Edit draft' }).click();
   };
   await draftRow.click();
-  await page.locator(`[data-task-detail="${draftId}"]`).getByRole('button', { name: 'Edit draft' }).waitFor();
+  const editButton = page.locator(`[data-task-detail="${draftId}"]`).getByRole('button', { name: 'Edit draft' });
+  await editButton.waitFor();
   assert.equal(await page.getByRole('dialog').count(), 0, 'selecting a draft opens no dialog');
-  await editDraft(draftId);
+  await editButton.click();
   const draftForm = page.getByRole('dialog', { name: `Draft #${draftId}` });
   const draftTitle = draftForm.getByRole('textbox', { name: 'Title' });
   assert.equal(await draftTitle.inputValue(), 'Draft hello');
