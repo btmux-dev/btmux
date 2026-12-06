@@ -139,9 +139,7 @@ function AppInner({
   }, [location.pathname]);
   // Mounted on first show and kept, hidden, like the session pool.
   const [agentsMounted, setAgentsMounted] = useState(agentsRoute !== null);
-  useEffect(() => {
-    if (agentsRoute) setAgentsMounted(true);
-  }, [agentsRoute !== null]);
+  if (agentsRoute && !agentsMounted) setAgentsMounted(true);
 
   const currentSessionNameMatch = location.pathname.match(/^\/s\/([^/]+)/);
   const currentSessionName = currentSessionNameMatch ? decodeURIComponent(currentSessionNameMatch[1]) : null;
