@@ -250,10 +250,7 @@ export function TasksView({ request, onGoToPane, keys, selectedId, onSelect: set
               tasks={tasks}
               now={now}
               isSelected={task === selected}
-              onSelect={() => {
-                setSelectedId(task.id);
-                if (task.phase === 'draft') setEditingId(task.id);
-              }}
+              onSelect={() => setSelectedId(task.id)}
             />
           ))}
         </List>
