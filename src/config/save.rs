@@ -485,6 +485,18 @@ mod tests {
     }
 
     #[test]
+    fn writes_start_view() {
+        let text = saved(
+            "",
+            ConfigUpdate {
+                start_view: Some(crate::config::StartView::Agents),
+                ..ConfigUpdate::default()
+            },
+        );
+        assert!(text.contains("start-view = \"agents\"\n"), "{text}");
+    }
+
+    #[test]
     fn writes_vim_mode_into_native_editor() {
         let text = saved(
             "[native-editor]\nformat-on-save = true\n",

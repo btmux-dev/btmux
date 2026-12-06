@@ -2532,6 +2532,8 @@ mod tests {
         assert_eq!(event["pane_id"], pane.to_string());
         assert_eq!(event["level"], "attention");
         assert_eq!(event["body"], "Which one?");
+        // A click shows the task.
+        assert_eq!(event["task_id"], task.id);
         assert!(event["title"]
             .as_str()
             .unwrap()
@@ -2550,6 +2552,7 @@ mod tests {
         assert_eq!(event["type"], "notification");
         assert_eq!(event["level"], "attention");
         assert_eq!(event["body"], "CI failed");
+        assert_eq!(event["task_id"], task.id);
     }
 
     #[cfg(unix)]
