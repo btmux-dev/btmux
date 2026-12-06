@@ -203,6 +203,22 @@ await page.evaluate(
       animation.addEventListener('cancel', () => emitted && record.addCustomEvent('animate-cancel', { key }));
       return animation;
     };
+    // rrweb never opens popovers (Astryx menus, tooltips, toasts), so each
+    // toggle becomes a `popover` event, which the players apply. The key
+    // overlay is no popover in recordings (`keyOverlayOnTop`).
+    const popover = (element: Element, open: boolean) => {
+      const id = record.mirror.getId(element);
+      if (id >= 0 && !element.hasAttribute('data-key-overlay')) record.addCustomEvent('popover', { id, open });
+    };
+    document.addEventListener(
+      'toggle',
+      (event) => {
+        const target = event.target as Element;
+        if (target.hasAttribute?.('popover')) popover(target, (event as ToggleEvent).newState === 'open');
+      },
+      true,
+    );
+    for (const element of document.querySelectorAll(':popover-open')) popover(element, true);
   },
   {
     home: homedir(),
