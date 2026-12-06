@@ -91,7 +91,9 @@ export function AgentBroadcastDialog({ isOpen, targets, scope, onClose }: Props)
   }
 
   useEffect(() => {
-    if (isOpen) requestAnimationFrame(() => promptRef.current?.focus());
+    if (!isOpen) return;
+    const frame = requestAnimationFrame(() => promptRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
   }, [isOpen]);
 
   const byKey = new Map(targets.map((t) => [keyOf(t), t]));

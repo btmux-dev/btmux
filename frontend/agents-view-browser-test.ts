@@ -740,7 +740,7 @@ try {
     undefined,
     // Its own process group, so the agent doesn't end at a prompt. Raw mode
     // counts each Ctrl-C byte, as agents read them; SIGINTs can merge under load.
-    String.raw`sh -c 'stty raw -echo; n=0; x=$(printf "\003"); while c=$(dd bs=1 count=1 2>/dev/null); do if [ "$c" = "$x" ]; then n=$((n+1)); echo int-$n; fi; done'`,
+    String.raw`sh -c 'stty raw -echo opost; n=0; x=$(printf "\003"); while c=$(dd bs=1 count=1 2>/dev/null); [ -n "$c" ]; do if [ "$c" = "$x" ]; then n=$((n+1)); echo int-$n; fi; done'`,
   );
   agents.push(victim);
   await eye(victim.id).click();
