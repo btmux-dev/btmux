@@ -5375,6 +5375,57 @@
           "args": {}
         }
       },
+      "Attempt": {
+        "type": "object",
+        "description": "A step's earlier attempt, stopped by restarting the step.",
+        "required": [
+          "started_at",
+          "ended_at"
+        ],
+        "properties": {
+          "started_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds.",
+            "minimum": 0
+          },
+          "ended_at": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "pane_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The pane its agent ran in."
+          },
+          "usage": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentUsage",
+                "description": "Also counted in the step's."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model_window": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ModelWindow",
+                "description": "For usage it reports after it was stopped."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "Attention": {
         "type": "object",
         "description": "Why a task waits for the user.",
@@ -9699,6 +9750,42 @@
               }
             ]
           },
+          "usage": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentUsage",
+                "description": "What the step's agents used, earlier attempts included, from their\ntelemetry; `None` if none reported any."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attempt_usage": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentUsage",
+                "description": "The current attempt's share of `usage`, which a restart keeps."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attempts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Attempt"
+            },
+            "description": "Earlier attempts, stopped by restarting the step, oldest first."
+          },
+          "waits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Wait"
+            },
+            "description": "When the task waited for the user during the step, oldest first."
+          },
           "model_window": {
             "oneOf": [
               {
@@ -10127,6 +10214,24 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/Attention"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Wait"
+            },
+            "description": "When the task waited for the user outside its steps, as when its\npull request's checks failed, oldest first."
+          },
+          "usage": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentUsage",
+                "description": "The sum of its steps' usage; `None` if none reported any."
               },
               {
                 "type": "null"
@@ -10905,6 +11010,17 @@
             ],
             "format": "int64",
             "minimum": 0
+          },
+          "usage": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentUsage",
+                "description": "What its agents used, summed over its steps; `None` without telemetry."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -11035,6 +11151,34 @@
           },
           "usage": {
             "$ref": "#/components/schemas/AgentUsage"
+          }
+        }
+      },
+      "Wait": {
+        "type": "object",
+        "description": "A time the task waited for the user.",
+        "required": [
+          "since",
+          "reason"
+        ],
+        "properties": {
+          "since": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds.",
+            "minimum": 0
+          },
+          "until": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`None` while it waits.",
+            "minimum": 0
+          },
+          "reason": {
+            "$ref": "#/components/schemas/AttentionReason"
           }
         }
       },

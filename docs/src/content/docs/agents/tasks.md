@@ -371,6 +371,13 @@ the request until btmux sees that it merged. A step's report shows its
 summary's first line until you select **Show more** to see the whole summary
 and any findings.
 
+Each step also shows its time, split into active and waiting for you, and
+what its agents used, from their [telemetry](usage.md): tokens in and out,
+cost when the agent reports it (Claude Code), and tool calls. A restarted
+step counts its earlier attempts too. The task's **Usage** sums its steps.
+Antigravity CLI reports no telemetry, so its steps show "—". Unlike the Usage
+tab, which keeps a day, the task keeps these numbers.
+
 Once the task has a pull request, the **Pull request** stage ends with
 **Checks** and **Merge**. Each round of checks follows the step whose commit
 it checks, so a task whose checks failed shows that round, with links to the

@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, watch, Notify};
 use uuid::Uuid;
 
+use crate::telemetry::{Accepted, AgentUsage};
 use crate::AppState;
 
 pub use crate::chat::drivers::Permissions;
@@ -37,6 +38,12 @@ const MAX_BODY: usize = 64 * 1024;
 /// Report summaries and findings longer than this are cut.
 pub(crate) const MAX_REPORT: usize = 64 * 1024;
 const MAX_STAGES: usize = 8;
+/// Waits kept per step, and per task outside steps; past it, the two
+/// closest merge.
+const MAX_WAITS: usize = 64;
+/// Milliseconds after a step's report in which its agent's usage still
+/// counts for it, as it finishes its last turn.
+const WIND_DOWN_MS: u64 = 60_000;
 const MARKED_DONE: &str = "Marked done by the user.";
 
 #[derive(
@@ -445,7 +452,7 @@ pub struct Report {
     pub by_user: bool,
 }
 
-#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 pub struct Step {
     pub kind: StepKind,
@@ -479,6 +486,20 @@ pub struct Step {
     /// The chat the step's agent ran in, with `interface: chat`.
     #[serde(default)]
     pub chat: Option<crate::chat::store::PaneChat>,
+    /// What the step's agents used, earlier attempts included, from their
+    /// telemetry; `None` if none reported any.
+    #[serde(default)]
+    pub usage: Option<AgentUsage>,
+    /// The current attempt's share of `usage`, which a restart keeps.
+    #[serde(default)]
+    #[cfg_attr(test, ts(skip))]
+    attempt_usage: Option<AgentUsage>,
+    /// Earlier attempts, stopped by restarting the step, oldest first.
+    #[serde(default)]
+    pub attempts: Vec<Attempt>,
+    /// When the task waited for the user during the step, oldest first.
+    #[serde(default)]
+    pub waits: Vec<Wait>,
     /// The time range for attributing requests in a reused pane.
     #[serde(default)]
     model_window: Option<ModelWindow>,
@@ -506,6 +527,10 @@ impl Step {
             reminded: false,
             models: Vec::new(),
             chat: None,
+            usage: None,
+            attempt_usage: None,
+            attempts: Vec::new(),
+            waits: Vec::new(),
             model_window: None,
             model_requests: HashMap::new(),
         }
@@ -516,6 +541,84 @@ impl Step {
             window.until.get_or_insert_with(now_millis);
         }
     }
+
+    /// Starts afresh, keeping a launched attempt as an earlier one, with its
+    /// usage.
+    fn restart(&mut self) {
+        self.restart_from(None);
+    }
+
+    /// As `restart`, for an attempt that ended at `ended`, if not now.
+    fn restart_from(&mut self, ended: Option<u64>) {
+        self.stop_model_window();
+        let started_at = self.started_at;
+        self.started_at = now().max(started_at);
+        if self.launched {
+            self.attempts.push(Attempt {
+                started_at,
+                ended_at: ended.map_or(self.started_at, |ended| {
+                    ended.clamp(started_at, self.started_at)
+                }),
+                pane_id: self.pane_id,
+                usage: self.attempt_usage.take(),
+                model_window: self.model_window.take(),
+            });
+        }
+        self.attempt_usage = None;
+        self.model_window = None;
+        self.pane_id = None;
+        self.launched = false;
+        self.restarted = true;
+        self.reminded = false;
+        self.models.clear();
+        self.model_requests.clear();
+    }
+}
+
+/// A step's earlier attempt, stopped by restarting the step.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
+pub struct Attempt {
+    /// Unix seconds.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub started_at: u64,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub ended_at: u64,
+    /// The pane its agent ran in.
+    pub pane_id: Option<Uuid>,
+    /// Also counted in the step's.
+    #[serde(default)]
+    pub usage: Option<AgentUsage>,
+    /// For usage it reports after it was stopped.
+    #[serde(default)]
+    model_window: Option<ModelWindow>,
+}
+
+/// A time the task waited for the user.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
+pub struct Wait {
+    /// Unix seconds.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub since: u64,
+    /// `None` while it waits.
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub until: Option<u64>,
+    pub reason: AttentionReason,
+}
+
+/// Merges the two waits with the shortest time between them, counting that
+/// time as waiting, so no wait goes unrecorded.
+fn merge_closest(waits: &mut Vec<Wait>) {
+    let gap = |i: usize| {
+        let end = waits[i].until.unwrap_or(waits[i].since);
+        waits[i + 1].since.saturating_sub(end)
+    };
+    let Some(i) = (0..waits.len().saturating_sub(1)).min_by_key(|&i| gap(i)) else {
+        return;
+    };
+    let next = waits.remove(i + 1);
+    waits[i].until = next.until;
 }
 
 /// A step's launch and report times in Unix milliseconds.
@@ -667,7 +770,7 @@ pub struct ChecksRound {
     pub failed: Vec<FailedCheck>,
 }
 
-#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 pub struct Task {
     #[cfg_attr(test, ts(type = "number"))]
@@ -747,6 +850,13 @@ pub struct Task {
     #[cfg_attr(test, ts(skip))]
     pub merge_in_flight: bool,
     pub attention: Option<Attention>,
+    /// When the task waited for the user outside its steps, as when its
+    /// pull request's checks failed, oldest first.
+    #[serde(default)]
+    pub waits: Vec<Wait>,
+    /// The sum of its steps' usage; `None` if none reported any.
+    #[serde(default)]
+    pub usage: Option<AgentUsage>,
     /// The worktree and window were removed.
     pub cleaned_up: bool,
     /// The pull request's checks each time the task was ready, oldest first.
@@ -884,6 +994,104 @@ impl Task {
         }
     }
 
+    /// Records what it waits for: closes the open wait when its attention
+    /// cleared or changed, or the step it was in ended, and opens one for a
+    /// new attention, in the current step or, outside one, the task.
+    fn sync_waits(&mut self, before: Option<&Attention>) {
+        let attention = self.attention.clone().filter(|_| !self.phase.finished());
+        let owner =
+            (self.phase == Phase::Running && !self.steps.is_empty()).then(|| self.steps.len() - 1);
+        let open = std::iter::once((None, &self.waits))
+            .chain(
+                self.steps
+                    .iter()
+                    .enumerate()
+                    .map(|(i, s)| (Some(i), &s.waits)),
+            )
+            .find(|(_, waits)| waits.last().is_some_and(|w| w.until.is_none()))
+            .map(|(owner, _)| owner);
+        let key = |a: &Attention| (a.reason, a.since);
+        let changed = before.map(key) != attention.as_ref().map(key);
+        let keep = match (open, &attention) {
+            (Some(open), Some(_)) => !changed && open == owner,
+            (None, None) => true,
+            _ => false,
+        };
+        if keep {
+            return;
+        }
+        let now = now();
+        if let Some(open) = open {
+            let waits = match open {
+                Some(index) => &mut self.steps[index].waits,
+                None => &mut self.waits,
+            };
+            if let Some(wait) = waits.last_mut() {
+                wait.until = Some(now.max(wait.since));
+            }
+        }
+        let Some(attention) = attention else { return };
+        let waits = match owner {
+            Some(index) => &mut self.steps[index].waits,
+            None => &mut self.waits,
+        };
+        waits.push(Wait {
+            // Still the same attention, in the next step.
+            since: if changed || open.is_none() {
+                attention.since
+            } else {
+                now
+            },
+            until: None,
+            reason: attention.reason,
+        });
+        if waits.len() > MAX_WAITS {
+            merge_closest(waits);
+        }
+    }
+
+    /// Adds usage reported at `at` (Unix ms) by `agent` in `pane` to the
+    /// step, or earlier attempt, whose agent ran there then: the latest
+    /// launched since, unless it ended more than `WIND_DOWN_MS` before. A
+    /// delta metric point goes by its end, so one spanning a step boundary
+    /// counts wholly for the later step.
+    fn record_usage(&mut self, pane: Uuid, agent: &str, at: u64, usage: &AgentUsage) -> bool {
+        let mut best: Option<(u64, usize, Option<usize>)> = None;
+        for (index, step) in self.steps.iter().enumerate() {
+            if step.agent.cli.program() != agent {
+                continue;
+            }
+            let current = step
+                .model_window
+                .as_ref()
+                .filter(|_| step.launched && step.pane_id == Some(pane))
+                .map(|window| (window, None));
+            let earlier = step.attempts.iter().enumerate().filter_map(|(i, attempt)| {
+                let window = attempt.model_window.as_ref()?;
+                (attempt.pane_id == Some(pane)).then_some((window, Some(i)))
+            });
+            for (window, attempt) in current.into_iter().chain(earlier) {
+                let open = window.until.is_none_or(|until| at < until + WIND_DOWN_MS);
+                if window.since <= at && open && best.is_none_or(|(since, ..)| window.since > since)
+                {
+                    best = Some((window.since, index, attempt));
+                }
+            }
+        }
+        let Some((_, index, attempt)) = best else {
+            return false;
+        };
+        let step = &mut self.steps[index];
+        match attempt {
+            Some(attempt) => step.attempts[attempt].usage.get_or_insert_default(),
+            None => step.attempt_usage.get_or_insert_default(),
+        }
+        .add(usage);
+        step.usage.get_or_insert_default().add(usage);
+        self.usage.get_or_insert_default().add(usage);
+        true
+    }
+
     /// Panes running this task's agents.
     fn agent_panes(&self) -> Vec<Uuid> {
         let mut panes: Vec<Uuid> = self.steps.iter().filter_map(|s| s.pane_id).collect();
@@ -958,12 +1166,20 @@ struct Saved {
     next_id: TaskId,
     #[serde(default)]
     tasks: Vec<Task>,
+    /// Unix seconds when the server last shut down, which ends the attempts
+    /// it stopped; cleared once loaded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stopped_at: Option<u64>,
 }
 
 #[derive(Default)]
 struct Inner {
     saved: Saved,
     path: Option<PathBuf>,
+    /// Usage was recorded since the last save, which `flush` saves and sends.
+    unsaved: bool,
+    /// When the previous server shut down, if it did so cleanly.
+    stopped_at: Option<u64>,
 }
 
 /// Every task, saved to `tasks.json` beside the state file on each change
@@ -1006,6 +1222,7 @@ impl Tasks {
         self.profiles.load(path.with_file_name(profiles::FILE_NAME));
         let mut inner = self.inner.lock().unwrap();
         inner.saved = saved;
+        inner.stopped_at = inner.saved.stopped_at.take();
         for task in &mut inner.saved.tasks {
             if task.repo_name.is_none() {
                 task.repo_name = repo_name(task.repo_root.as_ref().unwrap_or(&task.repo));
@@ -1056,13 +1273,14 @@ impl Tasks {
         let task = inner.saved.tasks.iter_mut().find(|t| t.id == id)?;
         let before = task.clone();
         let result = f(task);
+        task.sync_waits(before.attention.as_ref());
         // Neither saved nor sent.
         let changed = Task {
             merge_in_flight: task.merge_in_flight,
             ..before
         } != *task;
         if changed {
-            Self::save(&inner);
+            Self::save(&mut inner);
             drop(inner);
             self.publish();
         }
@@ -1073,9 +1291,20 @@ impl Tasks {
     /// written, then saves and broadcasts if `f` says it changed them.
     fn update_all<R>(&self, f: impl FnOnce(&mut Vec<Task>) -> (R, bool)) -> R {
         let mut inner = self.inner.lock().unwrap();
+        let before: Vec<_> = inner
+            .saved
+            .tasks
+            .iter()
+            .map(|task| (task.id, task.attention.clone()))
+            .collect();
         let (result, changed) = f(&mut inner.saved.tasks);
+        for task in &mut inner.saved.tasks {
+            if let Some((_, attention)) = before.iter().find(|(id, _)| *id == task.id) {
+                task.sync_waits(attention.as_ref());
+            }
+        }
         if changed {
-            Self::save(&inner);
+            Self::save(&mut inner);
             drop(inner);
             self.publish();
         }
@@ -1092,7 +1321,7 @@ impl Tasks {
         let task = make(id, &inner.saved.tasks)?;
         inner.saved.next_id = id + 1;
         inner.saved.tasks.push(task);
-        Self::save(&inner);
+        Self::save(&mut inner);
         drop(inner);
         self.publish();
         self.wake();
@@ -1213,10 +1442,52 @@ impl Tasks {
             changed |= step.models != before;
         }
         if changed {
-            Self::save(&inner);
+            Self::save(&mut inner);
             drop(inner);
             self.publish();
         }
+    }
+
+    /// Adds newly counted usage from a pane's OTLP export to the steps that
+    /// used it. Saved and sent by `flush`, or with the next change.
+    pub(crate) fn record_usage(&self, pane: Uuid, accepted: &[Accepted]) {
+        if accepted.is_empty() {
+            return;
+        }
+        let mut inner = self.inner.lock().unwrap();
+        let mut recorded = false;
+        for sample in accepted {
+            recorded |= inner
+                .saved
+                .tasks
+                .iter_mut()
+                .any(|task| task.record_usage(pane, sample.agent, sample.at, &sample.usage));
+        }
+        inner.unsaved |= recorded;
+    }
+
+    /// Saves and sends usage recorded since the last save.
+    pub fn flush(&self) {
+        let mut inner = self.inner.lock().unwrap();
+        if !inner.unsaved {
+            return;
+        }
+        Self::save(&mut inner);
+        drop(inner);
+        // Not a change the runner or waiters need.
+        let _ = self.events.send(self.message());
+    }
+
+    /// Saves, noting the time, as the server shuts down.
+    pub fn stop(&self) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.saved.stopped_at = Some(now());
+        Self::save(&mut inner);
+    }
+
+    /// When the previous server shut down, if it did so cleanly.
+    fn stopped_at(&self) -> Option<u64> {
+        self.inner.lock().unwrap().stopped_at
     }
 
     /// Wakes the runner.
@@ -1243,7 +1514,8 @@ impl Tasks {
         let _ = self.events.send(self.message());
     }
 
-    fn save(inner: &Inner) {
+    fn save(inner: &mut Inner) {
+        inner.unsaved = false;
         let Some(path) = &inner.path else { return };
         let json = serde_json::to_vec_pretty(&inner.saved).unwrap();
         let tmp = path.with_extension("json.tmp");
@@ -1443,6 +1715,8 @@ fn checked(spec: TaskSpec, config: &crate::config::TasksConfig) -> Result<Task, 
         marked_ready: Some(false),
         merge_in_flight: false,
         attention: None,
+        waits: Vec::new(),
+        usage: None,
         cleaned_up: false,
         check_rounds: Vec::new(),
         request: None,
@@ -1740,16 +2014,9 @@ async fn act_inner(
                     task.planner_pane = None;
                 }
                 if let Some(step) = task.current_step_mut() {
-                    step.pane_id = None;
-                    step.launched = false;
+                    step.restart();
                     step.report = None;
                     step.reported_at = None;
-                    step.started_at = now();
-                    step.restarted = true;
-                    step.reminded = false;
-                    step.models.clear();
-                    step.model_requests.clear();
-                    step.model_window = None;
                 }
                 task.attention = None;
             });
@@ -2350,6 +2617,339 @@ pub(crate) mod tests {
         assert_eq!(task.phase, Phase::Setup);
         let message: serde_json::Value = serde_json::from_str(&events.try_recv().unwrap()).unwrap();
         assert_eq!(message["type"], "tasks");
+    }
+
+    /// A step of `cli` whose agent ran in `pane` from `since` until `until` (Unix ms).
+    pub(crate) fn launched(
+        kind: StepKind,
+        cli: AgentCli,
+        pane: Uuid,
+        since: u64,
+        until: Option<u64>,
+    ) -> Step {
+        let mut step = Step::new(
+            kind,
+            None,
+            AgentSpec {
+                cli,
+                model: None,
+                effort: None,
+            },
+        );
+        step.pane_id = Some(pane);
+        step.launched = true;
+        step.model_window = Some(ModelWindow { since, until });
+        step
+    }
+
+    fn tokens(input: f64, output: f64) -> AgentUsage {
+        AgentUsage {
+            input_tokens: input,
+            output_tokens: output,
+            requests: 1.0,
+            ..AgentUsage::default()
+        }
+    }
+
+    fn sample(agent: &'static str, at: u64, usage: AgentUsage) -> Accepted {
+        Accepted { agent, at, usage }
+    }
+
+    #[test]
+    fn usage_goes_to_the_step_whose_agent_used_it() {
+        let mgr = manager();
+        let id = create(&mgr, spec()).unwrap();
+        let pane = Uuid::new_v4();
+        mgr.tasks.update(id, |task| {
+            let claude = AgentCli::Claude;
+            task.steps = vec![
+                launched(StepKind::Implement, claude, pane, 10_000, Some(20_000)),
+                launched(
+                    StepKind::Review,
+                    AgentCli::Codex,
+                    Uuid::new_v4(),
+                    20_000,
+                    None,
+                ),
+                launched(StepKind::Fix, claude, pane, 30_000, None),
+            ];
+        });
+        let accepted = [
+            sample("claude", 15_000, tokens(100.0, 10.0)),
+            // Its last turn, after it reported.
+            sample("claude", 25_000, tokens(5.0, 1.0)),
+            // Exported late, after the fix began.
+            sample("claude", 19_000, tokens(20.0, 2.0)),
+            sample("claude", 31_000, tokens(1000.0, 100.0)),
+            sample("claude", 9_000, tokens(7.0, 7.0)),
+            sample("codex", 31_000, tokens(7.0, 7.0)),
+        ];
+        mgr.tasks.record_usage(pane, &accepted);
+        let task = mgr.tasks.get(id).unwrap();
+        let usage = |i: usize| task.steps[i].usage.clone();
+        assert_eq!(usage(0).unwrap().input_tokens, 125.0);
+        assert_eq!(usage(0).unwrap().requests, 3.0);
+        assert_eq!(usage(1), None, "another pane");
+        assert_eq!(usage(2).unwrap().output_tokens, 100.0);
+        assert_eq!(task.usage.clone().unwrap().input_tokens, 1125.0);
+        assert_eq!(task.usage.unwrap().cost_usd, None);
+
+        // Long after the step ended, nothing claims it.
+        mgr.tasks.update(id, |task| task.steps.truncate(1));
+        let late = [sample("claude", 20_000 + WIND_DOWN_MS, tokens(1.0, 1.0))];
+        mgr.tasks.record_usage(pane, &late);
+        let task = mgr.tasks.get(id).unwrap();
+        assert_eq!(task.steps[0].usage.as_ref().unwrap().requests, 3.0);
+    }
+
+    #[test]
+    fn usage_is_saved_on_flush() {
+        let dir = std::env::temp_dir().join(format!("btmux-tasks-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("tasks.json");
+        let mgr = manager();
+        mgr.tasks.load(path.clone());
+        let id = create(&mgr, spec()).unwrap();
+        let pane = Uuid::new_v4();
+        mgr.tasks.update(id, |task| {
+            task.steps = vec![launched(
+                StepKind::Implement,
+                AgentCli::Claude,
+                pane,
+                10_000,
+                None,
+            )];
+        });
+        let mut events = mgr.events().subscribe();
+        let accepted = [sample("claude", 15_000, tokens(100.0, 10.0))];
+        mgr.tasks.record_usage(pane, &accepted);
+        let saved = || {
+            let other = manager();
+            other.tasks.load(path.clone());
+            other.tasks.get(id).unwrap().usage
+        };
+        assert_eq!(saved(), None, "not on every export");
+        assert!(events.try_recv().is_err());
+        mgr.tasks.flush();
+        assert_eq!(saved().unwrap().input_tokens, 100.0);
+        assert!(events.try_recv().unwrap().contains("\"tasks\""));
+        mgr.tasks.flush();
+        assert!(events.try_recv().is_err(), "only once");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn restarting_a_step_keeps_the_stopped_attempt() {
+        let mgr = manager();
+        let id = create(&mgr, spec()).unwrap();
+        let (old, new) = (Uuid::new_v4(), Uuid::new_v4());
+        mgr.tasks.update(id, |task| {
+            task.phase = Phase::Running;
+            let mut step = launched(StepKind::Implement, AgentCli::Claude, old, 10_000, None);
+            step.started_at = 10;
+            step.models = vec!["opus".into()];
+            task.steps = vec![step];
+        });
+        let costly = AgentUsage {
+            cost_usd: Some(0.25),
+            ..tokens(100.0, 10.0)
+        };
+        mgr.tasks
+            .record_usage(old, &[sample("claude", 11_000, costly)]);
+        mgr.tasks.update(id, |task| {
+            let step = task.current_step_mut().unwrap();
+            step.restart();
+            assert!(step.models.is_empty() && !step.launched && step.pane_id.is_none());
+            step.pane_id = Some(new);
+            step.launched = true;
+            step.model_window = Some(ModelWindow {
+                since: now_millis(),
+                until: None,
+            });
+        });
+        mgr.tasks.record_usage(
+            new,
+            &[sample("claude", now_millis(), tokens(1000.0, 100.0))],
+        );
+        // The stopped agent's last export.
+        mgr.tasks
+            .record_usage(old, &[sample("claude", 12_000, tokens(20.0, 2.0))]);
+        let task = mgr.tasks.get(id).unwrap();
+        let step = &task.steps[0];
+        assert!(step.restarted);
+        assert_eq!(step.attempts.len(), 1);
+        let attempt = &step.attempts[0];
+        assert_eq!(attempt.started_at, 10);
+        assert_eq!(attempt.ended_at, step.started_at);
+        assert_eq!(attempt.pane_id, Some(old));
+        assert_eq!(attempt.usage.as_ref().unwrap().input_tokens, 120.0);
+        assert_eq!(step.usage.as_ref().unwrap().input_tokens, 1120.0);
+        assert_eq!(task.usage.unwrap().requests, 3.0);
+
+        assert_eq!(attempt.usage.as_ref().unwrap().cost_usd, Some(0.25));
+
+        // Again: the second attempt's usage is its own, with no cost reported.
+        mgr.tasks.update(id, |task| task.steps[0].restart());
+        let step = &mgr.tasks.get(id).unwrap().steps[0];
+        assert_eq!(step.attempts.len(), 2);
+        let second = step.attempts[1].usage.clone().unwrap();
+        assert_eq!((second.input_tokens, second.cost_usd), (1000.0, None));
+        assert_eq!(step.usage.as_ref().unwrap().input_tokens, 1120.0);
+
+        // A restart before the new attempt launched keeps no attempt.
+        mgr.tasks.update(id, |task| task.steps[0].restart());
+        assert_eq!(mgr.tasks.get(id).unwrap().steps[0].attempts.len(), 2);
+
+        // One that launched and reported nothing has no usage.
+        mgr.tasks.update(id, |task| {
+            let step = &mut task.steps[0];
+            step.pane_id = Some(new);
+            step.launched = true;
+            step.restart();
+        });
+        let step = &mgr.tasks.get(id).unwrap().steps[0];
+        assert_eq!(step.attempts.len(), 3);
+        assert_eq!(step.attempts[2].usage, None);
+        assert_eq!(step.usage.as_ref().unwrap().cost_usd, Some(0.25));
+    }
+
+    #[test]
+    fn attempts_a_shutdown_stopped_end_then() {
+        let dir = std::env::temp_dir().join(format!("btmux-tasks-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("tasks.json");
+        let mgr = manager();
+        mgr.tasks.load(path.clone());
+        mgr.tasks.stop();
+        let started = now() - 100;
+        let mut step = launched(
+            StepKind::Implement,
+            AgentCli::Claude,
+            Uuid::new_v4(),
+            0,
+            None,
+        );
+        step.started_at = started;
+        let other = manager();
+        other.tasks.load(path.clone());
+        let stopped = other.tasks.stopped_at().unwrap();
+        assert!(stopped >= started);
+        step.restart_from(Some(stopped));
+        assert_eq!(step.attempts[0].ended_at, stopped);
+        // Not once loaded again, as the server may not stop cleanly next time.
+        other.tasks.flush();
+        create(&other, spec()).unwrap();
+        let again = manager();
+        again.tasks.load(path);
+        assert_eq!(again.tasks.stopped_at(), None);
+        // Never before the attempt started.
+        let mut step = launched(
+            StepKind::Implement,
+            AgentCli::Claude,
+            Uuid::new_v4(),
+            0,
+            None,
+        );
+        step.started_at = started;
+        step.restart_from(Some(started - 50));
+        assert_eq!(step.attempts[0].ended_at, started);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn waits_open_and_close_with_attention() {
+        let mgr = manager();
+        let id = create(&mgr, spec()).unwrap();
+        let attention = |reason, since| {
+            Some(Attention {
+                reason,
+                message: None,
+                pane_id: None,
+                since,
+            })
+        };
+        mgr.tasks.update(id, |task| {
+            task.phase = Phase::Running;
+            task.steps = vec![Step::new(StepKind::Implement, None, agent())];
+            task.attention = attention(AttentionReason::Question, 100);
+        });
+        let task = mgr.tasks.get(id).unwrap();
+        let wait = &task.steps[0].waits[0];
+        assert_eq!((wait.since, wait.until), (100, None));
+        assert_eq!(wait.reason, AttentionReason::Question);
+
+        // A new message for the same attention is the same wait.
+        mgr.tasks.update(id, |task| {
+            task.attention.as_mut().unwrap().message = Some("still".into());
+        });
+        assert_eq!(mgr.tasks.get(id).unwrap().steps[0].waits.len(), 1);
+
+        // Another reason is another wait.
+        mgr.tasks.update(id, |task| {
+            task.attention = attention(AttentionReason::Blocked, 200);
+        });
+        mgr.tasks.update(id, |task| task.attention = None);
+        let task = mgr.tasks.get(id).unwrap();
+        let waits = &task.steps[0].waits;
+        assert_eq!(waits.len(), 2);
+        assert!(waits[0].until.is_some_and(|until| until >= 100));
+        assert_eq!(waits[1].reason, AttentionReason::Blocked);
+        assert!(waits[1].until.is_some());
+        assert!(task.waits.is_empty());
+
+        // Outside a step, the task waits.
+        mgr.tasks.update(id, |task| {
+            task.steps[0].ended_at = Some(300);
+            task.phase = Phase::Ready;
+            task.attention = attention(AttentionReason::ChecksFailed, 300);
+        });
+        let task = mgr.tasks.get(id).unwrap();
+        assert_eq!(task.steps[0].waits.len(), 2);
+        assert_eq!(task.waits.len(), 1);
+        assert_eq!(task.waits[0].until, None);
+
+        // A step starting while it still waits moves the wait there.
+        mgr.tasks.update(id, |task| {
+            task.phase = Phase::Running;
+            task.steps
+                .push(Step::new(StepKind::FixChecks, None, agent()));
+        });
+        let task = mgr.tasks.get(id).unwrap();
+        assert!(task.waits[0].until.is_some());
+        assert_eq!(task.steps[1].waits.len(), 1);
+        assert_eq!(task.steps[1].waits[0].until, None);
+
+        // Ending the task ends its wait.
+        mgr.tasks.update(id, |task| task.phase = Phase::Canceled);
+        let task = mgr.tasks.get(id).unwrap();
+        assert!(task.steps[1].waits[0].until.is_some());
+
+        // Bounded, merging the closest waits rather than dropping later ones.
+        let mut waits = (0..MAX_WAITS as u64)
+            .map(|i| Wait {
+                since: i * 100,
+                until: Some(i * 100 + 10 + u64::from(i == 7) * 85),
+                reason: AttentionReason::Blocked,
+            })
+            .collect::<Vec<_>>();
+        waits.push(Wait {
+            since: 100_000,
+            until: None,
+            reason: AttentionReason::Question,
+        });
+        merge_closest(&mut waits);
+        assert_eq!(waits.len(), MAX_WAITS);
+        assert_eq!((waits[7].since, waits[7].until), (700, Some(810)));
+        assert_eq!(waits.last().unwrap().until, None);
+        mgr.tasks.update(id, |task| task.phase = Phase::Running);
+        for since in 0..2 * MAX_WAITS as u64 {
+            mgr.tasks.update(id, |task| {
+                task.attention = attention(AttentionReason::Question, 1000 + since);
+            });
+        }
+        let waits = &mgr.tasks.get(id).unwrap().steps[1].waits;
+        assert_eq!(waits.len(), MAX_WAITS);
+        assert_eq!(waits.last().unwrap().until, None, "the latest still waits");
     }
 
     #[test]

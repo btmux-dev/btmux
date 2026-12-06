@@ -1,5 +1,6 @@
 import type {
   AgentCli,
+  AgentUsage,
   AgentSpec,
   AttentionReason,
   ChecksRound,
@@ -14,7 +15,9 @@ import type {
   TaskProfile,
   TaskRequest,
   TaskSpec,
+  Wait,
 } from '../generated/protocol';
+import { formatCost, formatTokens } from './agentUsage';
 
 const FORGE_NAMES: Record<Forge, string> = { github: 'GitHub', gitlab: 'GitLab', gitea: 'Gitea' };
 
@@ -378,6 +381,62 @@ export function rowTiming(task: Task, row: TaskRow): RowTiming | null {
       if (task.merge_duration != null) return { seconds: task.merge_duration };
       return task.merge_requested_at != null && task.phase === 'ready' ? { startedAt: task.merge_requested_at } : null;
   }
+}
+
+/** Seconds spent, and the part of them waiting for the user. */
+export interface TimeSpent {
+  total: number;
+  waiting: number;
+}
+
+/** Seconds `waits` took within [start, end]. */
+function waited(waits: Wait[], start: number, end: number): number {
+  return waits.reduce((sum, w) => sum + Math.max(0, Math.min(w.until ?? end, end) - Math.max(w.since, start)), 0);
+}
+
+/**
+ * A step's time over all its attempts, until it ended (or the task did, or `now`); null before it started.
+ * Waits between attempts, before a restarted step launched again, count as time too.
+ */
+export function stepTime(task: Task, step: Step, now: number): TimeSpent | null {
+  const end = step.ended_at ?? task.finished_at ?? now;
+  const spans = step.attempts.map((a): [number, number] => [a.started_at, a.ended_at]);
+  if (step.launched) spans.push([step.started_at, end]);
+  if (!spans.length) return null;
+  let total = 0;
+  let waiting = 0;
+  for (const [start, stop] of spans) {
+    total += Math.max(0, stop - start);
+    waiting += Math.min(Math.max(0, stop - start), waited(step.waits, start, stop));
+  }
+  const gaps = Math.max(0, waited(step.waits, spans[0][0], end) - waiting);
+  return { total: total + gaps, waiting: waiting + gaps };
+}
+
+/** The task's time in its steps, plus its waits outside them. */
+export function taskTime(task: Task, now: number): TimeSpent | null {
+  const times = task.steps.map((step) => stepTime(task, step, now)).filter((t) => t !== null);
+  if (!times.length) return null;
+  const outside = waited(task.waits, task.created_at, task.finished_at ?? now);
+  return {
+    total: times.reduce((sum, t) => sum + t.total, 0) + outside,
+    waiting: times.reduce((sum, t) => sum + t.waiting, 0) + outside,
+  };
+}
+
+/** "12m 5s active · 3m 0s waiting", leaving out no waiting. */
+export function formatTimeSpent({ total, waiting }: TimeSpent): string {
+  const active = `${formatDuration(total - waiting)} active`;
+  return waiting >= 1 ? `${active} · ${formatDuration(waiting)} waiting` : active;
+}
+
+/** "1.2M in / 45K out · $1.20 · 23 tool calls"; "—" without telemetry, and no cost unless reported. */
+export function formatStepUsage(usage: AgentUsage | null): string {
+  if (!usage) return '—';
+  const parts = [`${formatTokens(usage.input_tokens)} in / ${formatTokens(usage.output_tokens)} out`];
+  if (usage.cost_usd !== null) parts.push(formatCost(usage.cost_usd, 2));
+  parts.push(`${formatTokens(usage.tool_calls)} tool ${usage.tool_calls === 1 ? 'call' : 'calls'}`);
+  return parts.join(' · ');
 }
 
 /** A duration, to the second under an hour: "45s", "12m 5s", "1h 5m", "2d 3h". */

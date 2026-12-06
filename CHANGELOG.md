@@ -25,6 +25,10 @@ actions, saved state, and API types can change in any release.
   closes its pane. Ctrl+D in an empty box closes it too.
 - Chats show how full the agent's context window is, as tokens and percent
   used, in their header and on their tile in agent view.
+- Tasks keep what each step used: its time, active and waiting for you, and
+  its agents' tokens, cost, and tool calls from telemetry, restarted attempts
+  included. The task's details show them per step and in total, and `btmux
+  task show` and the API return them.
 
 ### Changed
 

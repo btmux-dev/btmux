@@ -49,7 +49,12 @@ type Task = {
   phase: string;
   attention: { reason: string } | null;
   worktree: string | null;
-  steps: { reminded: boolean }[];
+  steps: {
+    reminded: boolean;
+    usage: { requests: number; tool_calls: number } | null;
+    waits: { reason: string; until: number | null }[];
+  }[];
+  usage: { tool_calls: number } | null;
 };
 const tasks = (page: Page) =>
   page.evaluate(async () => {
@@ -647,6 +652,27 @@ try {
     .first()
     .getByText(/^Codex · fake-gpt-mini/)
     .waitFor();
+  // Each step shows its time and its agents' usage from telemetry, and the task their sum.
+  await detail
+    .locator('[data-task-step="review"]')
+    .first()
+    .locator('[data-task-usage]')
+    .getByText(/active · .*1K in \/ 0 out · \d+ tool calls?$/)
+    .waitFor();
+  await detail.locator('[data-task-step="implement"] [data-task-usage]').getByText(/0 in \/ 0 out/).waitFor();
+  await detail.locator('[data-task-total-usage]').getByText(/K in \/ 0 out · \d+ tool calls · .* active/).waitFor();
+  const usage = (await tasks(page))[0];
+  assert(usage.steps.every((step) => step.usage && step.usage.requests >= 1 && step.usage.tool_calls >= 1));
+  assert.equal(
+    usage.usage?.tool_calls,
+    usage.steps.reduce((sum, step) => sum + (step.usage?.tool_calls ?? 0), 0),
+  );
+  // The reviewer's question was a wait in its step, closed once answered.
+  assert.deepEqual(
+    usage.steps[1].waits.map((wait) => [wait.reason, wait.until !== null]),
+    [['blocked', true]],
+  );
+  assert(usage.steps.every((step) => step.waits.every((wait) => wait.until !== null)));
   assert.equal((await tasks(page))[0].attention, null);
   assert.deepEqual(
     (await tasks(page))[0].steps.map((step) => step.reminded),

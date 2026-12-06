@@ -1346,12 +1346,55 @@ models: Array<string>,
  */
 chat: PaneChat | null,
 /**
+ * What the step's agents used, earlier attempts included, from their
+ * telemetry; `None` if none reported any.
+ */
+usage: AgentUsage | null,
+/**
+ * Earlier attempts, stopped by restarting the step, oldest first.
+ */
+attempts: Array<Attempt>,
+/**
+ * When the task waited for the user during the step, oldest first.
+ */
+waits: Array<Wait>,
+/**
  * The time range for attributing requests in a reused pane.
  */
 model_window: ModelWindow | null, };
 
 // prettier-ignore
 export type ModelWindow = { since: number, until: number | null, };
+
+// prettier-ignore
+export type Attempt = {
+/**
+ * Unix seconds.
+ */
+started_at: number, ended_at: number,
+/**
+ * The pane its agent ran in.
+ */
+pane_id: string | null,
+/**
+ * Also counted in the step's.
+ */
+usage: AgentUsage | null,
+/**
+ * For usage it reports after it was stopped.
+ */
+model_window: ModelWindow | null, };
+
+// prettier-ignore
+export type Wait = {
+/**
+ * Unix seconds.
+ */
+since: number,
+/**
+ * `None` while it waits.
+ */
+until: number | null, reason: AttentionReason, };
 
 // prettier-ignore
 export type AttentionReason = "question" | "agent_error" | "blocked" | "agent_exited" | "pane_closed" | "error" | "checks_failed" | "conflicts" | "forge_unreachable" | "pr_closed";
@@ -1501,6 +1544,15 @@ merge_armed: boolean,
  * didn't record this.
  */
 marked_ready: boolean | null, attention: Attention | null,
+/**
+ * When the task waited for the user outside its steps, as when its
+ * pull request's checks failed, oldest first.
+ */
+waits: Array<Wait>,
+/**
+ * The sum of its steps' usage; `None` if none reported any.
+ */
+usage: AgentUsage | null,
 /**
  * The worktree and window were removed.
  */

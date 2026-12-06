@@ -451,6 +451,7 @@ async fn execute_frozen(
             return error;
         }
     };
+    manager.tasks.flush();
     if let Some(path) = &context.state_file {
         if let Err(error) = crate::persistence::save(path, &sessions, &manager.command_panes()) {
             tracing::warn!("failed to persist state to {}: {}", path.display(), error);

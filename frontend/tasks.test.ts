@@ -13,6 +13,8 @@ import {
   focusPane,
   followsUp,
   formatDuration,
+  formatStepUsage,
+  formatTimeSpent,
   groupTasks,
   needsYouCount,
   plannedSteps,
@@ -21,11 +23,13 @@ import {
   stepAgent,
   stepRows,
   stepStage,
+  stepTime,
   stagesStarted,
   taskGroup,
   taskIsActive,
   taskRows,
   taskStatus,
+  taskTime,
   waitingSummary,
 } from './src/lib/tasks';
 
@@ -65,6 +69,8 @@ function task(id: number, change: Partial<Task> = {}): Task {
     merge_armed: false,
     marked_ready: false,
     attention: null,
+    waits: [],
+    usage: null,
     cleaned_up: false,
     check_rounds: [],
     request: null,
@@ -175,6 +181,10 @@ function step(kind: Task['steps'][number]['kind'], ended = true): Task['steps'][
     reminded: false,
     models: [],
     model_window: null,
+    chat: null,
+    usage: null,
+    attempts: [],
+    waits: [],
   };
 }
 
@@ -440,6 +450,58 @@ test('profiles keep settings, and a repository only when asked', () => {
     repo: '/mine',
     base: 'dev',
   });
+});
+
+test('step time counts every attempt and splits off waiting', () => {
+  const usage = (input: number, cost: number | null = null) => ({
+    input_tokens: input,
+    output_tokens: 10,
+    cached_tokens: 0,
+    cache_write_tokens: 0,
+    reasoning_tokens: 0,
+    requests: 1,
+    tool_calls: 2,
+    duration_ms: 0,
+    cost_usd: cost,
+  });
+  const restarted = {
+    ...step('implement'),
+    started_at: 100,
+    ended_at: 200,
+    attempts: [{ started_at: 10, ended_at: 70, pane_id: null, usage: usage(5), model_window: null }],
+    waits: [
+      { since: 40, until: 60, reason: 'question' as const },
+      { since: 150, until: null, reason: 'blocked' as const },
+    ],
+    usage: usage(1500, 0.5),
+  };
+  const t = task(1, { steps: [restarted], waits: [{ since: 300, until: 330, reason: 'checks_failed' }] });
+  // 60s + 100s, of which 20s and 50s (to the step's end) waiting.
+  expect(stepTime(t, restarted, 1000)).toEqual({ total: 160, waiting: 70 });
+  expect(formatTimeSpent({ total: 160, waiting: 70 })).toBe('1m 30s active · 1m 10s waiting');
+  expect(formatTimeSpent({ total: 5, waiting: 0 })).toBe('5s active');
+  expect(taskTime(t, 1000)).toEqual({ total: 190, waiting: 100 });
+  expect(stepTime(t, { ...step('review'), launched: false }, 1000)).toBeNull();
+  // A running step counts to now.
+  const running = { ...restarted, attempts: [], waits: [], ended_at: null };
+  expect(stepTime(task(1, { steps: [running] }), running, 130)).toEqual({ total: 30, waiting: 0 });
+
+  // A wait between attempts, before the next launched, is time spent waiting.
+  const relaunched = { ...restarted, waits: [...restarted.waits, { since: 80, until: 90, reason: 'error' as const }] };
+  expect(stepTime(t, relaunched, 1000)).toEqual({ total: 170, waiting: 80 });
+  // Canceled after a restart, before the new attempt launched.
+  const stopped = {
+    ...restarted,
+    launched: false,
+    ended_at: null,
+    waits: [{ since: 75, until: 95, reason: 'agent_exited' as const }],
+  };
+  const canceled = task(1, { phase: 'canceled', finished_at: 120, steps: [stopped] });
+  expect(stepTime(canceled, stopped, 1000)).toEqual({ total: 80, waiting: 20 });
+
+  expect(formatStepUsage(null)).toBe('—');
+  expect(formatStepUsage(usage(1500, 0.5))).toMatch(/^1\.5K in \/ 10 out · \$0\.50 · 2 tool calls$/);
+  expect(formatStepUsage(usage(1500))).not.toContain('$');
 });
 
 const mergedPr = (status: 'merged' | 'open') => ({

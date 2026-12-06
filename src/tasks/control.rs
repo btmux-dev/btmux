@@ -111,6 +111,8 @@ pub struct TaskSummary {
     /// Unix seconds.
     pub created_at: u64,
     pub finished_at: Option<u64>,
+    /// What its agents used, summed over its steps; `None` without telemetry.
+    pub usage: Option<crate::telemetry::AgentUsage>,
 }
 
 impl From<&Task> for TaskSummary {
@@ -139,6 +141,7 @@ impl From<&Task> for TaskSummary {
             cancel_reason: task.cancel_reason.clone(),
             created_at: task.created_at,
             finished_at: task.finished_at,
+            usage: task.usage.clone(),
         }
     }
 }

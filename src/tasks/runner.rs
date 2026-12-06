@@ -58,13 +58,14 @@ pub fn spawn(state: AppState) {
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut runner = Runner::default();
         loop {
-            tokio::select! {
-                _ = tick.tick() => {}
-                _ = wake.notified() => {}
+            let ticked = tokio::select! {
+                _ = tick.tick() => true,
+                _ = wake.notified() => false,
                 event = statuses.recv() => {
                     if let Err(broadcast::error::RecvError::Closed) = event {
                         return;
                     }
+                    false
                 }
                 // Changes settle blocked tasks at once; a full pass follows
                 // only if any moved.
@@ -75,9 +76,14 @@ pub fn spawn(state: AppState) {
                     if !state.read().await.tasks.settle_dependencies() {
                         continue;
                     }
+                    false
                 }
-            }
+            };
             runner.pass(&state).await;
+            // Usage arrives with every export, so it goes out on the tick.
+            if ticked {
+                state.read().await.tasks.flush();
+            }
         }
     });
 }
@@ -86,7 +92,10 @@ pub fn spawn(state: AppState) {
 /// panes come back with a fresh shell, or none until a tab attaches. After
 /// `btmux upgrade` agents still run, and their steps go on.
 pub(super) async fn resume_interrupted(state: &AppState) {
-    let tasks = state.read().await.tasks.list();
+    let (tasks, stopped) = {
+        let mgr = state.read().await;
+        (mgr.tasks.list(), mgr.tasks.stopped_at())
+    };
     let mut mgr = state.write().await;
     let mut killed = false;
     for task in tasks {
@@ -116,14 +125,8 @@ pub(super) async fn resume_interrupted(state: &AppState) {
                 task.planner_pane = None;
             }
             if let Some(step) = task.current_step_mut() {
-                step.pane_id = None;
-                step.launched = false;
-                step.started_at = now();
-                step.restarted = true;
-                step.reminded = false;
-                step.models.clear();
-                step.model_requests.clear();
-                step.model_window = None;
+                // The agent stopped with the server, if it stopped cleanly.
+                step.restart_from(stopped);
             }
         });
     }
@@ -1964,6 +1967,8 @@ mod tests {
             marked_ready: Some(false),
             merge_in_flight: false,
             attention: None,
+            waits: Vec::new(),
+            usage: None,
             cleaned_up: false,
             check_rounds: Vec::new(),
             request: None,

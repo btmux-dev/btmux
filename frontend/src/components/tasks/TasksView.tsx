@@ -40,6 +40,8 @@ import {
   focusPane,
   followsUp,
   formatDuration,
+  formatStepUsage,
+  formatTimeSpent,
   groupTasks,
   mergeSummary,
   permissionsLabel,
@@ -48,11 +50,13 @@ import {
   stepAgent,
   stepLabel,
   stepStage,
+  stepTime,
   stagesStarted,
   taskIsActive,
   taskRows,
   taskRefs,
   taskStatus,
+  taskTime,
   waitingSummary,
   type LinkState,
   type RowProgress,
@@ -711,7 +715,7 @@ function TaskDetail({
           />
         )}
         {actions}
-        <TaskFacts task={task} act={act} isBusy={isBusy} />
+        <TaskFacts task={task} now={now} act={act} isBusy={isBusy} />
         <TaskDependencies task={task} tasks={tasks} act={act} isBusy={isBusy} />
         <TaskSteps
           task={task}
@@ -848,7 +852,11 @@ const MERGE_LABELS: Record<MergeMode, string> = {
   manual: 'By you',
 };
 
-function TaskFacts({ task, act, isBusy }: { task: Task } & Pick<DetailProps, 'act' | 'isBusy'>) {
+const USAGE_TIP =
+  'Tokens in and out, cost when the agent reports it, and tool calls, from the agents’ telemetry, summed over the task’s steps, restarted attempts included. Active time leaves out the time the task waited for you. “—” means no telemetry: Antigravity reports none.';
+
+function TaskFacts({ task, now, act, isBusy }: { task: Task; now: number } & Pick<DetailProps, 'act' | 'isBusy'>) {
+  const time = taskTime(task, now);
   const switchable = !['draft', 'blocked', 'merged', 'done', 'canceled'].includes(task.phase) && !task.cleaned_up;
   const profile = task.request && 'profile' in task.request ? task.request.profile.trim() : null;
   const facts: [string, React.ReactNode][] = [
@@ -873,6 +881,18 @@ function TaskFacts({ task, act, isBusy }: { task: Task } & Pick<DetailProps, 'ac
       ),
     ],
     ['Failed checks', !!task.pr?.failed.length && <FailedChecks checks={task.pr.failed} />],
+    [
+      'Usage',
+      task.phase !== 'draft' && (
+        <HStack key="usage" gap={1} vAlign="center" data-task-total-usage="">
+          <Text hasTabularNumbers>
+            {formatStepUsage(task.usage)}
+            {time && ` · ${formatTimeSpent(time)}`}
+          </Text>
+          <InfoTip label="About usage" content={USAGE_TIP} />
+        </HStack>
+      ),
+    ],
     [
       'Merging',
       switchable ? (
@@ -960,7 +980,12 @@ function rowView(task: Task, row: TaskRow, progress: RowProgress) {
         label,
         description: [agent && agentLabel(agent, real?.models, real?.launched), state].filter(Boolean).join(' · '),
         status: attention ?? (progress === 'done' ? ('success' as const) : undefined),
-        details: real?.report && <StepReport report={real.report} step={label} />,
+        details: real && (real.launched || real.attempts.length > 0 || real.report) && (
+          <VStack gap={0.5}>
+            <StepStats task={task} step={real} />
+            {real.report && <StepReport report={real.report} step={label} />}
+          </VStack>
+        ),
       };
     }
     case 'checks': {
@@ -980,6 +1005,22 @@ function rowView(task: Task, row: TaskRow, progress: RowProgress) {
         details: undefined,
       };
   }
+}
+
+/** A step's time, active and waiting, and what its agents used. */
+function StepStats({ task, step }: { task: Task; step: Step }) {
+  const running = step.ended_at == null && task.finished_at == null;
+  const now = useNow(running ? 15_000 : null);
+  const time = stepTime(task, step, now);
+  if (!time) return null;
+  const count = step.attempts.length + (step.launched ? 1 : 0);
+  const attempts = count > 1 ? ` · ${count} attempts` : '';
+  return (
+    <Text type="supporting" color="secondary" hasTabularNumbers data-task-usage="">
+      {formatTimeSpent(time)}
+      {attempts} · {formatStepUsage(step.usage)}
+    </Text>
+  );
 }
 
 /** A step's report, its summary's first line until expanded. */
