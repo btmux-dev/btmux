@@ -8,6 +8,8 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+## [0.0.240] - 2026-12-06
+
 ### Changed
 
 - The Tasks timeline shows one calendar day at a time, opening on the latest
