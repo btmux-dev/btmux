@@ -220,3 +220,65 @@ test('a long merge queue keeps a break of its own', () => {
   ]);
   expect(scale.x(20_000) - scale.x(10_000)).toBeGreaterThan(0.02);
 });
+
+test('a merged task keeps its request; one saved before that ends its queue when it finished', () => {
+  const steps = [step({ started_at: 0, ended_at: 100 })];
+  const kept = task({ phase: 'merged', steps, merge_requested_at: 200, merge_duration: 50 });
+  expect(taskSegments(kept, 1000).filter((s) => s.role === 'merge').map((s) => [s.start, s.end])).toEqual([[200, 250]]);
+  const saved = task({ phase: 'done', finished_at: 400, steps, merge_requested_at: null, merge_duration: 50 });
+  expect(taskSegments(saved, 1000).filter((s) => s.role === 'merge').map((s) => [s.start, s.end])).toEqual([[350, 400]]);
+  // Never before the work it follows.
+  const long = task({ phase: 'done', finished_at: 400, steps, merge_requested_at: null, merge_duration: 1000 });
+  expect(taskSegments(long, 1000).filter((s) => s.role === 'merge').map((s) => [s.start, s.end])).toEqual([[100, 400]]);
+});
+
+test("a task's wait doesn't collapse another task's work, and a long setup collapses", () => {
+  const hour = 3600;
+  const waiting = task({
+    id: 1,
+    steps: [step({ started_at: 0, ended_at: 2 * hour, waits: [{ since: 100, until: 2 * hour - 100, reason: 'question' }] })],
+  });
+  const working = task({ id: 2, created_at: 0, steps: [step({ started_at: 50, ended_at: 2 * hour })] });
+  const scale = timeScale([...taskSegments(waiting, 3 * hour), ...taskSegments(working, 3 * hour)], 'active');
+  expect(scale.breaks).toEqual([]);
+  // A draft started a day after it was created.
+  const late = task({ created_at: 0, steps: [step({ started_at: 24 * hour, ended_at: 24 * hour + 600 })] });
+  const lateScale = timeScale(taskSegments(late, 25 * hour), 'active');
+  expect(lateScale.breaks.map((b) => [b.start, b.end])).toEqual([[0, 24 * hour]]);
+});
+
+test('ticks: active time ends at the end; short spans get their start; many days are thinned', () => {
+  const plain = timeScale(taskSegments(task({ steps: [step({ started_at: 0, ended_at: 600 })] }), 600), 'active');
+  expect(ticks(plain).map((t) => t.at)).toEqual([0, 1]);
+  const start = new Date(2026, 11, 5, 12, 0, 10).getTime() / 1000;
+  const short = timeScale(taskSegments(task({ created_at: start, steps: [step({ started_at: start + 5 })] }), start + 30), 'wall');
+  expect(ticks(short).length).toBeGreaterThanOrEqual(1);
+  const month = timeScale(
+    taskSegments(task({ created_at: start, steps: [step({ started_at: start + 60 })] }), start + 90 * 86400),
+    'wall',
+  );
+  const days = ticks(month).filter((t) => t.day);
+  expect(days.length).toBeLessThanOrEqual(6);
+  expect(days[days.length - 1].time).toBeGreaterThan(start + 60 * 86400);
+});
+
+test("a restarted step's attempt without telemetry has no usage, and an open round stops at the next step's first attempt", () => {
+  const restarted = task({
+    steps: [
+      step({ started_at: 0, ended_at: 10 }),
+      step({
+        kind: 'fix_checks',
+        started_at: 80,
+        usage: usage(100),
+        attempts: [{ started_at: 40, ended_at: 70, pane_id: null, usage: usage(100), model_window: null }],
+      }),
+    ],
+    check_rounds: [
+      { after: 1, head: null, started_at: 10, ended_at: null, state: 'failed', done: 1, total: 1, failed: [] },
+    ],
+  });
+  const segments = taskSegments(restarted, 100);
+  expect(segments.find((s) => s.step?.kind === 'fix_checks' && !s.faded)?.usage).toBeNull();
+  const ci = segments.find((s) => s.role === 'ci');
+  expect([ci?.start, ci?.end]).toEqual([10, 40]);
+});

@@ -496,7 +496,7 @@
   margin-left: -3px;
   z-index: 2;
   border-inline: 1.5px solid var(--color-text-secondary);
-  background: var(--color-background-body);
+  background: var(--color-background-surface);
   transform: skewX(-20deg);
   pointer-events: none;
 }

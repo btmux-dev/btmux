@@ -281,7 +281,11 @@ export function TasksView({ request, onGoToPane, keys, selectedId, onSelect: set
         <SegmentedControl
           label="Tasks layout"
           value={layout}
-          onChange={(value) => setLayout(value as TasksLayout)}
+          onChange={(value) => {
+            setLayout(value as TasksLayout);
+            // The timeline shows all tasks until one is chosen.
+            if (value === 'timeline' && selectedId !== null) setSelectedId(null);
+          }}
           size="sm"
         >
           <SegmentedControlItem value="list" label="List" />
@@ -396,7 +400,7 @@ export function TasksView({ request, onGoToPane, keys, selectedId, onSelect: set
       {showTimeline && (
         <VStack className="min-w-0 flex-1" gap={3}>
           {toolbar}
-          <TaskTimeline tasks={shown} now={now} onSelect={(id) => setSelectedId(id)} />
+          {shown.length > 0 && <TaskTimeline tasks={shown} now={now} onSelect={(id) => setSelectedId(id)} />}
         </VStack>
       )}
       {showDetail && (
@@ -426,14 +430,16 @@ export function TasksView({ request, onGoToPane, keys, selectedId, onSelect: set
               paneExists={paneExists}
             />
           ) : (
-            <VStack hAlign="center" vAlign="center" className="h-full">
-              <EmptyState
-                icon={<Icon icon={ListTodo} size="lg" color="secondary" />}
-                title="No tasks yet"
-                description="A task is carried out by an implementer agent in its own worktree, checked by review stages, and ends in a pull request."
-                actions={<Button label="New task" icon={<Plus />} onClick={() => setCreating(true)} />}
-              />
-            </VStack>
+            tasks.length === 0 && (
+              <VStack hAlign="center" vAlign="center" className="h-full">
+                <EmptyState
+                  icon={<Icon icon={ListTodo} size="lg" color="secondary" />}
+                  title="No tasks yet"
+                  description="A task is carried out by an implementer agent in its own worktree, checked by review stages, and ends in a pull request."
+                  actions={<Button label="New task" icon={<Plus />} onClick={() => setCreating(true)} />}
+                />
+              </VStack>
+            )
           )}
         </VStack>
       )}

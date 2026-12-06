@@ -685,11 +685,9 @@ try {
   await ownRow.locator('[data-timeline-track] [data-timeline-segment="waiting"]').click();
   await waitForAsync(page, async () => document.activeElement?.getAttribute('data-task-step-index') === '1');
   // All tasks' timeline, filtered like the list; clicking a row opens its task.
-  await page.evaluate(async () => {
-    const { useStore } = await import('/src/state/store.tsx' as string);
-    useStore.getState().navigateFn('/agents/tasks');
-  });
+  // Switching to it leaves the task shown.
   await page.getByRole('radio', { name: 'Timeline', exact: true }).click();
+  await page.waitForURL(/\/agents\/tasks$/);
   const timelineRow = page.locator('[data-task-timeline-all] [data-timeline-track="1"]');
   await timelineRow.waitFor();
   assert.equal(await timelineRow.locator('[data-timeline-segment="waiting"]').count(), 1);

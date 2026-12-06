@@ -37,6 +37,8 @@ export function stepRole(kind: Step['kind']): SegmentRole {
 }
 
 export interface Segment {
+  /** The task's number. */
+  task: number;
   role: SegmentRole;
   /** Unix seconds; `end` is `now` for what still runs. */
   start: number;
@@ -59,6 +61,7 @@ export interface Segment {
 }
 
 const segment = (role: SegmentRole, start: number, end: number | null, now: number, extra: Partial<Segment> = {}) => ({
+  task: 0,
   role,
   start,
   end: Math.max(start, end ?? now),
@@ -81,7 +84,7 @@ function subtractUsage(a: AgentUsage | null, b: (AgentUsage | null)[]): AgentUsa
   const minus = (key: Exclude<keyof AgentUsage, 'cost_usd'>) =>
     Math.max(0, a[key] - rest.reduce((sum, u) => sum + u[key], 0));
   const costs = rest.map((u) => u.cost_usd);
-  return {
+  const left: AgentUsage = {
     input_tokens: minus('input_tokens'),
     output_tokens: minus('output_tokens'),
     cached_tokens: minus('cached_tokens'),
@@ -95,6 +98,9 @@ function subtractUsage(a: AgentUsage | null, b: (AgentUsage | null)[]): AgentUsa
         ? null
         : Math.max(0, a.cost_usd - costs.reduce<number>((sum, c) => sum + (c ?? 0), 0)),
   };
+  // Nothing reported since the restart reads as no telemetry, not as zeros.
+  const { cost_usd, ...counts } = left;
+  return Object.values(counts).every((v) => v === 0) && !cost_usd ? null : left;
 }
 
 /** When the task stops moving: when it finished, else now. */
@@ -148,18 +154,24 @@ export function taskSegments(task: Task, now: number): Segment[] {
   for (const round of task.check_rounds) {
     // A round left open by a later step ends where that step starts.
     const next = task.steps[round.after];
-    const stop = round.ended_at ?? (next ? Math.max(round.started_at, next.started_at) : fin);
+    const nextStart = next && Math.min(next.started_at, ...next.attempts.map((a) => a.started_at));
+    const stop = round.ended_at ?? (next ? Math.max(round.started_at, nextStart!) : fin);
     segments.push(segment('ci', round.started_at, stop, now, { round }));
   }
   if (task.merge_requested_at != null) {
     const stop = task.merge_duration != null ? task.merge_requested_at + task.merge_duration : fin;
     segments.push(segment('merge', task.merge_requested_at, stop, now));
+  } else if (task.merge_duration != null && fin != null) {
+    // Saved before merges kept their request: placed to end when the task did, after everything else.
+    const prior = Math.max(task.created_at, ...segments.map((s) => s.end));
+    segments.push(segment('merge', Math.min(fin, Math.max(prior, fin - task.merge_duration)), fin, now));
   }
   for (const wait of task.waits) {
     segments.push(segment('waiting', wait.since, wait.until ?? fin, now, { overlay: true, wait }));
   }
-  // Nothing runs past the task's end.
   for (const s of segments) {
+    s.task = task.id;
+    // Nothing runs past the task's end.
     if (s.end > end) s.end = Math.max(s.start, end);
   }
   return segments;
@@ -175,12 +187,16 @@ export function segmentName(segment: Segment): string {
 /** Why the task waited, for a wait segment. */
 export const waitReason = (wait: Wait) => ATTENTION_LABELS[wait.reason];
 
-/** Time spans [start, end] where agents or checks were at work. */
+/**
+ * Time spans [start, end] where agents or checks were at work. A wait cuts
+ * out only its own task's work. Setup isn't work: a task's `created_at` may
+ * be from long before it started, as a draft or blocked.
+ */
 function busySpans(segments: Segment[]): [number, number][] {
   const busy: [number, number][] = [];
-  const waits = segments.filter((s) => s.role === 'waiting');
   for (const s of segments) {
-    if (s.role === 'waiting' || s.role === 'merge') continue;
+    if (s.role === 'waiting' || s.role === 'merge' || s.role === 'setup') continue;
+    const waits = segments.filter((w) => w.role === 'waiting' && w.task === s.task);
     // Cut out the waits.
     let pieces: [number, number][] = [[s.start, s.end]];
     for (const w of waits) {
@@ -281,12 +297,12 @@ const TICK_STEPS = [60, 300, 900, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 864
 const clock = (time: number) => new Date(time * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 const date = (time: number) => new Date(time * 1000).toLocaleDateString([], { month: 'short', day: 'numeric' });
 
-/** Local midnights after `start` up to `end`, in Unix seconds. */
+/** Local midnights after `start` up to `end`, in Unix seconds (at most about ten years' worth). */
 export function dayBoundaries(start: number, end: number): number[] {
   const out: number[] = [];
   const day = new Date(start * 1000);
   day.setHours(24, 0, 0, 0);
-  while (day.getTime() / 1000 <= end && out.length < 60) {
+  while (day.getTime() / 1000 <= end && out.length < 4000) {
     out.push(day.getTime() / 1000);
     day.setDate(day.getDate() + 1);
   }
@@ -296,24 +312,23 @@ export function dayBoundaries(start: number, end: number): number[] {
 /** Axis ticks: in wall-clock time, round times and day boundaries; in active time, the start, each run after a break, and the end. */
 export function ticks(scale: TimeScale, count = 6): Tick[] {
   const span = scale.end - scale.start;
+  const label = (time: number) => (span > 86400 || time === scale.start ? `${date(time)} ${clock(time)}` : clock(time));
   if (scale.mode === 'active') {
-    const times = [scale.start, ...scale.breaks.map((b) => b.end)];
     const out: Tick[] = [];
-    for (const time of times) {
-      const at = scale.x(time);
-      // Keep labels apart.
-      if (out.length && at - out[out.length - 1].at < 0.12) continue;
-      out.push({
-        at,
-        time,
-        label: span > 86400 || time === scale.start ? `${date(time)} ${clock(time)}` : clock(time),
-        day: false,
-      });
+    for (const time of [scale.start, ...scale.breaks.map((b) => b.end), scale.end]) {
+      const tick = { at: scale.x(time), time, label: label(time), day: false };
+      const last = out[out.length - 1];
+      // Keep labels apart; the end replaces a run's start close to it, but not the first tick.
+      if (!last || tick.at - last.at >= 0.12) out.push(tick);
+      else if (time === scale.end && out.length > 1) out[out.length - 1] = tick;
     }
     return out;
   }
   const step = TICK_STEPS.find((s) => span / s <= count) ?? TICK_STEPS[TICK_STEPS.length - 1];
-  const days = dayBoundaries(scale.start, scale.end);
+  const allDays = dayBoundaries(scale.start, scale.end);
+  // Every few days when there are more than fit.
+  const every = Math.ceil(allDays.length / count);
+  const days = allDays.filter((_, i) => i % every === 0);
   const out: Tick[] = days.map((time) => ({ at: scale.x(time), time, label: date(time), day: true }));
   if (step < 86400) {
     // Round to the step in local time.
@@ -322,6 +337,12 @@ export function ticks(scale: TimeScale, count = 6): Tick[] {
     for (; time <= scale.end; time += step) {
       if (days.includes(time)) continue;
       out.push({ at: scale.x(time), time, label: clock(time), day: false });
+    }
+  }
+  // Too short for a round time: its start and end.
+  if (!out.length) {
+    for (const time of [scale.start, scale.end]) {
+      if (out[0]?.label !== label(time)) out.push({ at: scale.x(time), time, label: label(time), day: false });
     }
   }
   return out.sort((a, b) => a.at - b.at);

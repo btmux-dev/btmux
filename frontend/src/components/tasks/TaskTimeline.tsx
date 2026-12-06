@@ -79,7 +79,7 @@ function Swatch({ role }: { role: SegmentRole }) {
 }
 
 /** What each color and pattern means, for the roles shown. */
-export function TimelineLegend({ roles }: { roles: Set<SegmentRole> }) {
+export function TimelineLegend({ roles, restarted }: { roles: Set<SegmentRole>; restarted: boolean }) {
   return (
     <HStack gap={3} wrap="wrap" vAlign="center" className="gap-y-1" data-timeline-legend>
       {ROLES.filter((role) => roles.has(role)).map((role) => (
@@ -90,18 +90,20 @@ export function TimelineLegend({ roles }: { roles: Set<SegmentRole> }) {
           </Text>
         </HStack>
       ))}
-      <HStack gap={1} vAlign="center">
-        <span className="relative inline-block h-3.5 w-3 shrink-0" aria-hidden="true">
-          <span
-            className="btm-timeline-seg opacity-40"
-            data-timeline-segment="implement"
-            style={{ left: 0, right: 0 }}
-          />
-        </span>
-        <Text type="supporting" color="secondary">
-          Restarted
-        </Text>
-      </HStack>
+      {restarted && (
+        <HStack gap={1} vAlign="center">
+          <span className="relative inline-block h-3.5 w-3 shrink-0" aria-hidden="true">
+            <span
+              className="btm-timeline-seg opacity-40"
+              data-timeline-segment="implement"
+              style={{ left: 0, right: 0 }}
+            />
+          </span>
+          <Text type="supporting" color="secondary">
+            Restarted
+          </Text>
+        </HStack>
+      )}
       <InfoTip label="About the timeline" content={TIMELINE_TIP} />
     </HStack>
   );
@@ -113,8 +115,9 @@ function SegmentDetails({ segment, now }: { segment: Segment; now: number }) {
   const { step, wait, round } = segment;
   const kind = ROLE_LABELS[segment.role];
   if (wait) lines.push(waitReason(wait));
-  else lines.push(step?.stage != null ? `${kind} · stage ${step.stage + 1}` : kind);
-  if (step && !wait) lines.push(agentLabel(step.agent, step.models, true));
+  else if (step) lines.push(step.stage != null ? `${kind} · stage ${step.stage + 1}` : kind);
+  // A step's models are its current attempt's.
+  if (step && !wait) lines.push(agentLabel(step.agent, segment.faded ? [] : step.models, true));
   lines.push(
     `${formatMoment(segment.start, now)} – ${segment.open ? 'now' : formatMoment(segment.end, now)} · ${formatDuration(segment.end - segment.start)}`,
   );
@@ -178,7 +181,10 @@ function SegmentBar({
         data-timeline-step={segment.stepIndex ?? undefined}
         data-faded={segment.faded || undefined}
         aria-label={segmentLabel(segment, now)}
-        style={{ left: `calc(${left}% + ${inset}px)`, width: `max(2px, calc(${width}% - ${inset * 2}px))` }}
+        style={{
+          left: `min(calc(100% - 2px), calc(${left}% + ${inset}px))`,
+          width: `max(2px, calc(${width}% - ${inset * 2}px))`,
+        }}
         onClick={onSegment && (() => onSegment(segment))}
       />
     </Tooltip>
@@ -238,13 +244,13 @@ export function TimelineTrack({
 function Axis({ marks }: { marks: Tick[] }) {
   return (
     <div className="relative h-5 w-full" aria-hidden="true">
-      {marks.map((tick, i) => (
+      {marks.map((tick) => (
         <Text
           key={`${tick.day}-${tick.time}`}
           type="supporting"
           color="secondary"
           hasTabularNumbers
-          className={`absolute top-0 whitespace-nowrap ${i === 0 && tick.at < 0.05 ? '' : '-translate-x-1/2'} ${tick.at > 0.95 ? '-translate-x-full' : ''}`}
+          className={`absolute top-0 whitespace-nowrap ${tick.at < 0.05 ? '' : tick.at > 0.95 ? '-translate-x-full' : '-translate-x-1/2'}`}
           style={{ left: `${tick.at * 100}%` }}
         >
           {tick.label}
@@ -289,7 +295,7 @@ export function TaskTimelineRow({
         now={now}
         onSegment={onSegment}
       />
-      <TimelineLegend roles={rolesOf(segments)} />
+      <TimelineLegend roles={rolesOf(segments)} restarted={segments.some((s) => s.faded)} />
     </VStack>
   );
 }
@@ -323,14 +329,15 @@ export function TaskTimeline({
     <VStack gap={2} className="min-h-0" data-task-timeline-all>
       <HStack gap={3} vAlign="center" wrap="wrap" className="gap-y-2">
         <ModeSwitch mode={mode} onChange={setMode} />
-        <TimelineLegend roles={rolesOf(all)} />
+        <TimelineLegend roles={rolesOf(all)} restarted={all.some((s) => s.faded)} />
       </HStack>
       {/* Phones scroll the tracks sideways, with the labels kept at the left. */}
       <div className="min-h-0 overflow-auto">
         <div className="grid min-w-[36rem] grid-cols-[8rem_1fr] sm:grid-cols-[14rem_1fr] items-center gap-x-3 gap-y-1">
           <span className="bg-surface sticky top-0 left-0 z-10 self-stretch" />
           <span className="bg-surface sticky top-0 z-[5]">
-            <Axis marks={marks} />
+            {/* Drafts alone have no time to show. */}
+            {all.length > 0 && <Axis marks={marks} />}
           </span>
           {rows.map(({ task, segments }) => (
             // Contents: the label and track are grid cells, and clicks on either bubble here.
