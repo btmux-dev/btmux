@@ -65,24 +65,6 @@ impl AgentUsage {
             self.cost_usd = Some((self.cost_usd.unwrap_or_default() + cost).min(MAX_VALUE));
         }
     }
-
-    /// What's left after taking away `other`, a part of it.
-    pub(crate) fn without(&self, other: &Self) -> Self {
-        let less = |a: f64, b: f64| (a - b).max(0.0);
-        Self {
-            input_tokens: less(self.input_tokens, other.input_tokens),
-            output_tokens: less(self.output_tokens, other.output_tokens),
-            cached_tokens: less(self.cached_tokens, other.cached_tokens),
-            cache_write_tokens: less(self.cache_write_tokens, other.cache_write_tokens),
-            reasoning_tokens: less(self.reasoning_tokens, other.reasoning_tokens),
-            requests: less(self.requests, other.requests),
-            tool_calls: less(self.tool_calls, other.tool_calls),
-            duration_ms: less(self.duration_ms, other.duration_ms),
-            cost_usd: self
-                .cost_usd
-                .map(|cost| less(cost, other.cost_usd.unwrap_or_default())),
-        }
-    }
 }
 
 /// A sample counted for the first time, for attributing to a task step.

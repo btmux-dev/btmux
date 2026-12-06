@@ -9678,6 +9678,17 @@
               }
             ]
           },
+          "attempt_usage": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentUsage",
+                "description": "The current attempt's share of `usage`, which a restart keeps."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "attempts": {
             "type": "array",
             "items": {

@@ -485,6 +485,10 @@ pub struct Step {
     /// telemetry; `None` if none reported any.
     #[serde(default)]
     pub usage: Option<AgentUsage>,
+    /// The current attempt's share of `usage`, which a restart keeps.
+    #[serde(default)]
+    #[cfg_attr(test, ts(skip))]
+    attempt_usage: Option<AgentUsage>,
     /// Earlier attempts, stopped by restarting the step, oldest first.
     #[serde(default)]
     pub attempts: Vec<Attempt>,
@@ -519,6 +523,7 @@ impl Step {
             models: Vec::new(),
             chat: None,
             usage: None,
+            attempt_usage: None,
             attempts: Vec::new(),
             waits: Vec::new(),
             model_window: None,
@@ -532,25 +537,23 @@ impl Step {
         }
     }
 
-    /// Keeps the current attempt as an earlier one and starts afresh, keeping
-    /// its usage.
+    /// Starts afresh, keeping a launched attempt as an earlier one, with its
+    /// usage.
     fn restart(&mut self) {
         self.stop_model_window();
-        let mut earlier = AgentUsage::default();
-        for attempt in &self.attempts {
-            if let Some(usage) = &attempt.usage {
-                earlier.add(usage);
-            }
-        }
         let started_at = self.started_at;
-        self.started_at = now();
-        self.attempts.push(Attempt {
-            started_at,
-            ended_at: self.started_at,
-            pane_id: self.pane_id.filter(|_| self.launched),
-            usage: self.usage.as_ref().map(|usage| usage.without(&earlier)),
-            model_window: self.model_window.take(),
-        });
+        self.started_at = now().max(started_at);
+        if self.launched {
+            self.attempts.push(Attempt {
+                started_at,
+                ended_at: self.started_at,
+                pane_id: self.pane_id,
+                usage: self.attempt_usage.take(),
+                model_window: self.model_window.take(),
+            });
+        }
+        self.attempt_usage = None;
+        self.model_window = None;
         self.pane_id = None;
         self.launched = false;
         self.restarted = true;
@@ -1045,12 +1048,11 @@ impl Task {
             return false;
         };
         let step = &mut self.steps[index];
-        if let Some(attempt) = attempt {
-            step.attempts[attempt]
-                .usage
-                .get_or_insert_default()
-                .add(usage);
+        match attempt {
+            Some(attempt) => step.attempts[attempt].usage.get_or_insert_default(),
+            None => step.attempt_usage.get_or_insert_default(),
         }
+        .add(usage);
         step.usage.get_or_insert_default().add(usage);
         self.usage.get_or_insert_default().add(usage);
         true
@@ -2466,8 +2468,12 @@ pub(crate) mod tests {
             step.models = vec!["opus".into()];
             task.steps = vec![step];
         });
+        let costly = AgentUsage {
+            cost_usd: Some(0.25),
+            ..tokens(100.0, 10.0)
+        };
         mgr.tasks
-            .record_usage(old, &[sample("claude", 11_000, tokens(100.0, 10.0))]);
+            .record_usage(old, &[sample("claude", 11_000, costly)]);
         mgr.tasks.update(id, |task| {
             let step = task.current_step_mut().unwrap();
             step.restart();
@@ -2498,15 +2504,31 @@ pub(crate) mod tests {
         assert_eq!(step.usage.as_ref().unwrap().input_tokens, 1120.0);
         assert_eq!(task.usage.unwrap().requests, 3.0);
 
-        // Again: the second attempt's usage is its own.
+        assert_eq!(attempt.usage.as_ref().unwrap().cost_usd, Some(0.25));
+
+        // Again: the second attempt's usage is its own, with no cost reported.
         mgr.tasks.update(id, |task| task.steps[0].restart());
         let step = &mgr.tasks.get(id).unwrap().steps[0];
         assert_eq!(step.attempts.len(), 2);
-        assert_eq!(
-            step.attempts[1].usage.as_ref().unwrap().input_tokens,
-            1000.0
-        );
+        let second = step.attempts[1].usage.clone().unwrap();
+        assert_eq!((second.input_tokens, second.cost_usd), (1000.0, None));
         assert_eq!(step.usage.as_ref().unwrap().input_tokens, 1120.0);
+
+        // A restart before the new attempt launched keeps no attempt.
+        mgr.tasks.update(id, |task| task.steps[0].restart());
+        assert_eq!(mgr.tasks.get(id).unwrap().steps[0].attempts.len(), 2);
+
+        // One that launched and reported nothing has no usage.
+        mgr.tasks.update(id, |task| {
+            let step = &mut task.steps[0];
+            step.pane_id = Some(new);
+            step.launched = true;
+            step.restart();
+        });
+        let step = &mgr.tasks.get(id).unwrap().steps[0];
+        assert_eq!(step.attempts.len(), 3);
+        assert_eq!(step.attempts[2].usage, None);
+        assert_eq!(step.usage.as_ref().unwrap().cost_usd, Some(0.25));
     }
 
     #[test]
