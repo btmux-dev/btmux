@@ -447,7 +447,7 @@ export function TasksView({ send, request, onGoToPane, keys, selectedId, onSelec
                     icon={<ArrowLeft />}
                     variant="ghost"
                     size="sm"
-                    className="self-start"
+                    className="justify-self-start"
                     onClick={() => setSelectedId(null)}
                   />
                 )

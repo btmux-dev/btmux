@@ -148,7 +148,8 @@ function useWheelToDetails(ref: RefObject<HTMLElement | null>, focused: () => bo
     const el = ref.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
-      if (focusedRef.current()) return;
+      // Ctrl is the browser's zoom (and a trackpad's pinch).
+      if (e.ctrlKey || focusedRef.current()) return;
       const details = detailsScroller(el);
       if (!details) return;
       e.preventDefault();
@@ -273,7 +274,7 @@ function TaskChat({
   const ref = useRef<HTMLDivElement>(null);
   const focusedRef = useRef(focused);
   focusedRef.current = focused;
-  useWheelToDetails(ref, () => focusedRef.current);
+  useWheelToDetails(ref, () => focusedRef.current || !!ref.current?.contains(document.activeElement));
   return (
     <div
       ref={ref}
