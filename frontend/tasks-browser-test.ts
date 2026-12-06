@@ -673,6 +673,41 @@ try {
     [['blocked', true]],
   );
   assert(usage.steps.every((step) => step.waits.every((wait) => wait.until !== null)));
+
+  // The task's timeline: a segment per step, the reviewer's wait over its step, and a click goes to the step.
+  const ownRow = detail.locator('[data-task-timeline="1"]');
+  assert.equal(await ownRow.locator('[data-timeline-segment][data-timeline-step]:not([data-timeline-segment="waiting"])').count(), 5);
+  assert.match(
+    (await ownRow.locator('[data-timeline-track] [data-timeline-segment="waiting"]').getAttribute('aria-label')) ?? '',
+    /^Waiting on you, Waiting for a decision, /,
+  );
+  // The wait is the widest segment: the fake agents are quick.
+  await ownRow.locator('[data-timeline-track] [data-timeline-segment="waiting"]').click();
+  await waitForAsync(page, async () => document.activeElement?.getAttribute('data-task-step-index') === '1');
+  // All tasks' timeline, filtered like the list; clicking a row opens its task.
+  await page.evaluate(async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    useStore.getState().navigateFn('/agents/tasks');
+  });
+  await page.getByRole('radio', { name: 'Timeline', exact: true }).click();
+  const timelineRow = page.locator('[data-task-timeline-all] [data-timeline-track="1"]');
+  await timelineRow.waitFor();
+  assert.equal(await timelineRow.locator('[data-timeline-segment="waiting"]').count(), 1);
+  assert.equal(await timelineRow.locator('[data-timeline-segment="implement"]').count(), 1);
+  assert.equal(await timelineRow.locator('[data-timeline-segment="review"]').count(), 3);
+  const filterTasks = page.getByRole('searchbox', { name: 'Filter tasks' });
+  await filterTasks.fill('no such task');
+  await page.getByText('No tasks match the filter.').waitFor();
+  await timelineRow.waitFor({ state: 'detached' });
+  await filterTasks.fill('#1');
+  await page.locator('[data-timeline-row="1"]').getByRole('button', { name: /^#1 / }).click();
+  await page.waitForURL(/\/agents\/tasks\/1$/);
+  await detail.waitFor();
+  await page.getByRole('button', { name: 'Timeline', exact: true }).click();
+  await timelineRow.waitFor();
+  await filterTasks.fill('');
+  await page.getByRole('radio', { name: 'List', exact: true }).click();
+  await page.locator('[data-task-row="1"]').waitFor();
   assert.equal((await tasks(page))[0].attention, null);
   assert.deepEqual(
     (await tasks(page))[0].steps.map((step) => step.reminded),
@@ -878,9 +913,9 @@ try {
     plannedTask.steps.map((step) => step.kind),
     ['plan', 'plan_review', 'revise', 'implement'],
   );
-  // Steps are grouped by stage, with the revised plan.
+  // Steps are grouped by stage, with the revised plan; the timeline's legend names roles too.
   for (const text of ['Planning', 'Implementation', 'Review plan', 'Revise plan']) {
-    await planned.getByText(text, { exact: true }).waitFor();
+    await planned.locator('[data-task-stage]').getByText(text, { exact: true }).waitFor();
   }
   await planned.locator('[data-task-step="plan_review"]').getByRole('button', { name: 'Show more' }).click();
   await planned.getByText('1. Greet the world, not nobody.', { exact: true }).waitFor();

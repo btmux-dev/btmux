@@ -1,0 +1,363 @@
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { HStack, VStack } from '@astryxdesign/core/Layout';
+import { Text } from '@astryxdesign/core/Text';
+import { Tooltip } from '@astryxdesign/core/Tooltip';
+import { InfoTip } from '@astryxdesign/core/InfoTip';
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
+import type { Task } from '../../generated/protocol';
+import { agentLabel, checksSummary, formatDuration, formatStepUsage, taskStatus } from '../../lib/tasks';
+import {
+  ROLES,
+  ROLE_LABELS,
+  formatMoment,
+  segmentName,
+  taskSegments,
+  ticks,
+  timeScale,
+  waitReason,
+  type Segment,
+  type SegmentRole,
+  type Tick,
+  type TimeMode,
+  type TimeScale,
+} from '../../lib/taskTimeline';
+
+const MODE_KEY = 'btmux.tasks.timeline-mode';
+
+/** The time mode, remembered per browser tab and per place (`all` or `task`). */
+export function useTimeMode(place: 'all' | 'task', fallback: TimeMode) {
+  const key = `${MODE_KEY}.${place}`;
+  const [mode, setMode] = useState<TimeMode>(() => {
+    try {
+      const stored = sessionStorage.getItem(key);
+      return stored === 'active' || stored === 'wall' ? stored : fallback;
+    } catch {
+      return fallback;
+    }
+  });
+  const set = (next: TimeMode) => {
+    setMode(next);
+    try {
+      sessionStorage.setItem(key, next);
+    } catch {
+      // Storage may be unavailable; the mode still applies here.
+    }
+  };
+  return [mode, set] as const;
+}
+
+/** The time in Unix seconds, every 5 s while `live`. */
+function useLiveNow(live: boolean, now: number) {
+  const [tick, setTick] = useState(now);
+  useEffect(() => {
+    if (!live) return;
+    setTick(Date.now() / 1000);
+    const timer = window.setInterval(() => setTick(Date.now() / 1000), 5_000);
+    return () => window.clearInterval(timer);
+  }, [live]);
+  return live ? Math.max(tick, now) : now;
+}
+
+const TIMELINE_TIP =
+  'Each bar is a step’s agent at work, colored by its role; a faded bar is an attempt stopped by restarting the step. Hatched spans are time spent waiting on you, outlined ones the pull request’s checks, and muted ones the merge queue. Active time collapses idle spans over 5 minutes into a break mark; wall clock shows real time, with day boundaries.';
+
+export function ModeSwitch({ mode, onChange }: { mode: TimeMode; onChange: (mode: TimeMode) => void }) {
+  return (
+    <SegmentedControl label="Time scale" value={mode} onChange={(v) => onChange(v as TimeMode)} size="sm">
+      <SegmentedControlItem value="active" label="Active time" />
+      <SegmentedControlItem value="wall" label="Wall clock" />
+    </SegmentedControl>
+  );
+}
+
+function Swatch({ role }: { role: SegmentRole }) {
+  return (
+    <span className="relative inline-block h-3.5 w-5 shrink-0" aria-hidden="true">
+      <span className="btm-timeline-seg" data-timeline-segment={role} style={{ left: 0, right: 0 }} />
+    </span>
+  );
+}
+
+/** What each color and pattern means, for the roles shown. */
+export function TimelineLegend({ roles }: { roles: Set<SegmentRole> }) {
+  return (
+    <HStack gap={3} wrap="wrap" vAlign="center" className="gap-y-1" data-timeline-legend>
+      {ROLES.filter((role) => roles.has(role)).map((role) => (
+        <HStack key={role} gap={1} vAlign="center">
+          <Swatch role={role} />
+          <Text type="supporting" color="secondary">
+            {ROLE_LABELS[role]}
+          </Text>
+        </HStack>
+      ))}
+      <HStack gap={1} vAlign="center">
+        <span className="relative inline-block h-3.5 w-3 shrink-0" aria-hidden="true">
+          <span
+            className="btm-timeline-seg opacity-40"
+            data-timeline-segment="implement"
+            style={{ left: 0, right: 0 }}
+          />
+        </span>
+        <Text type="supporting" color="secondary">
+          Restarted
+        </Text>
+      </HStack>
+      <InfoTip label="About the timeline" content={TIMELINE_TIP} />
+    </HStack>
+  );
+}
+
+/** The segment's details, for its tooltip. */
+function SegmentDetails({ segment, now }: { segment: Segment; now: number }) {
+  const lines: ReactNode[] = [];
+  const { step, wait, round } = segment;
+  const kind = ROLE_LABELS[segment.role];
+  if (wait) lines.push(waitReason(wait));
+  else lines.push(step?.stage != null ? `${kind} · stage ${step.stage + 1}` : kind);
+  if (step && !wait) lines.push(agentLabel(step.agent, step.models, true));
+  lines.push(
+    `${formatMoment(segment.start, now)} – ${segment.open ? 'now' : formatMoment(segment.end, now)} · ${formatDuration(segment.end - segment.start)}`,
+  );
+  if (step && !wait) lines.push(formatStepUsage(segment.usage));
+  if (round) lines.push(checksSummary(round));
+  const summary = step && !wait && !segment.faded ? step.report?.summary.split('\n', 1)[0] : null;
+  return (
+    <VStack gap={0.5} className="max-w-80">
+      <Text type="inherit" color="inherit" display="block" weight="semibold">
+        {segmentName(segment)}
+      </Text>
+      {lines.map((line, i) => (
+        <Text key={i} type="inherit" color="inherit" display="block" hasTabularNumbers>
+          {line}
+        </Text>
+      ))}
+      {summary && (
+        <Text type="inherit" color="inherit" display="block" maxLines={2}>
+          {summary}
+        </Text>
+      )}
+    </VStack>
+  );
+}
+
+/** A plain-text label for screen readers, as the tooltip only shows on hover and focus. */
+function segmentLabel(segment: Segment, now: number): string {
+  const parts = [segmentName(segment)];
+  if (segment.wait) parts.push(waitReason(segment.wait));
+  parts.push(formatDuration(segment.end - segment.start));
+  parts.push(`from ${formatMoment(segment.start, now)} to ${segment.open ? 'now' : formatMoment(segment.end, now)}`);
+  return parts.join(', ');
+}
+
+function SegmentBar({
+  segment,
+  scale,
+  now,
+  onSegment,
+}: {
+  segment: Segment;
+  scale: TimeScale;
+  now: number;
+  onSegment?: (segment: Segment) => void;
+}) {
+  // Details render only while shown: a long timeline would hold thousands of hidden lines.
+  const [open, setOpen] = useState(false);
+  const left = scale.x(segment.start) * 100;
+  const width = Math.max(0, scale.x(segment.end) * 100 - left);
+  const inset = segment.overlay ? 0 : 1;
+  return (
+    <Tooltip
+      content={open ? <SegmentDetails segment={segment} now={now} /> : segmentLabel(segment, now)}
+      onOpenChange={setOpen}
+      hasHoverIndication={false}
+    >
+      <button
+        type="button"
+        className="btm-timeline-seg"
+        data-timeline-segment={segment.role}
+        data-timeline-step={segment.stepIndex ?? undefined}
+        data-faded={segment.faded || undefined}
+        aria-label={segmentLabel(segment, now)}
+        style={{ left: `calc(${left}% + ${inset}px)`, width: `max(2px, calc(${width}% - ${inset * 2}px))` }}
+        onClick={onSegment && (() => onSegment(segment))}
+      />
+    </Tooltip>
+  );
+}
+
+/** Every segment of a task drawn along `scale`, with the axis's gridlines and break marks. */
+export function TimelineTrack({
+  task,
+  segments,
+  scale,
+  gridlines,
+  now,
+  onSegment,
+}: {
+  task: Task;
+  segments: Segment[];
+  scale: TimeScale;
+  gridlines: Tick[];
+  now: number;
+  onSegment?: (segment: Segment) => void;
+}) {
+  // Waits last, so they sit over the step they happened in.
+  const ordered = [...segments].sort((a, b) => Number(a.overlay) - Number(b.overlay));
+  return (
+    <div
+      className="relative h-6 w-full"
+      role="group"
+      aria-label={`Task #${task.id} timeline`}
+      data-timeline-track={task.id}
+    >
+      {gridlines.map((tick) => (
+        <span
+          key={`${tick.day}-${tick.time}`}
+          aria-hidden="true"
+          className={`absolute top-0 bottom-0 w-px ${tick.day ? 'bg-[var(--color-border-emphasized)]' : 'bg-[var(--color-border)]'}`}
+          style={{ left: `${tick.at * 100}%` }}
+        />
+      ))}
+      {ordered.map((segment, index) => (
+        <SegmentBar key={index} segment={segment} scale={scale} now={now} onSegment={onSegment} />
+      ))}
+      {scale.breaks.map((b) => (
+        <span
+          key={b.start}
+          className="btm-timeline-break"
+          aria-hidden="true"
+          data-timeline-break
+          style={{ left: `${b.at * 100}%` }}
+        />
+      ))}
+    </div>
+  );
+}
+
+/** Tick labels above the tracks. */
+function Axis({ marks }: { marks: Tick[] }) {
+  return (
+    <div className="relative h-5 w-full" aria-hidden="true">
+      {marks.map((tick, i) => (
+        <Text
+          key={`${tick.day}-${tick.time}`}
+          type="supporting"
+          color="secondary"
+          hasTabularNumbers
+          className={`absolute top-0 whitespace-nowrap ${i === 0 && tick.at < 0.05 ? '' : '-translate-x-1/2'} ${tick.at > 0.95 ? '-translate-x-full' : ''}`}
+          style={{ left: `${tick.at * 100}%` }}
+        >
+          {tick.label}
+        </Text>
+      ))}
+    </div>
+  );
+}
+
+const rolesOf = (segments: Segment[]) => new Set(segments.map((s) => s.role));
+
+/** One task's row in its details, on its own time scale; a click on a segment goes to it in the steps. */
+export function TaskTimelineRow({
+  task,
+  now: baseNow,
+  onSegment,
+}: {
+  task: Task;
+  now: number;
+  onSegment?: (segment: Segment) => void;
+}) {
+  const now = useLiveNow(task.finished_at == null, baseNow);
+  const [mode, setMode] = useTimeMode('task', 'wall');
+  const segments = useMemo(() => taskSegments(task, now), [task, now]);
+  if (!segments.length) return null;
+  const scale = timeScale(segments, mode);
+  const marks = ticks(scale, 4);
+  return (
+    <VStack gap={1} data-task-timeline={task.id}>
+      <HStack gap={2} vAlign="center" wrap="wrap">
+        <Text type="label">Timeline</Text>
+        <span className="ms-auto">
+          <ModeSwitch mode={mode} onChange={setMode} />
+        </span>
+      </HStack>
+      <Axis marks={marks} />
+      <TimelineTrack
+        task={task}
+        segments={segments}
+        scale={scale}
+        gridlines={marks.filter((m) => m.day)}
+        now={now}
+        onSegment={onSegment}
+      />
+      <TimelineLegend roles={rolesOf(segments)} />
+    </VStack>
+  );
+}
+
+/** Every task as a row on one time axis, newest first; a click on a row opens its task. */
+export function TaskTimeline({
+  tasks,
+  now: baseNow,
+  onSelect,
+}: {
+  tasks: Task[];
+  now: number;
+  onSelect: (id: number) => void;
+}) {
+  const now = useLiveNow(
+    tasks.some((t) => t.finished_at == null),
+    baseNow,
+  );
+  const [mode, setMode] = useTimeMode('all', 'active');
+  const rows = useMemo(
+    () =>
+      [...tasks]
+        .sort((a, b) => b.created_at - a.created_at || b.id - a.id)
+        .map((task) => ({ task, segments: taskSegments(task, now) })),
+    [tasks, now],
+  );
+  const all = rows.flatMap((r) => r.segments);
+  const scale = timeScale(all, mode);
+  const marks = ticks(scale);
+  return (
+    <VStack gap={2} className="min-h-0" data-task-timeline-all>
+      <HStack gap={3} vAlign="center" wrap="wrap" className="gap-y-2">
+        <ModeSwitch mode={mode} onChange={setMode} />
+        <TimelineLegend roles={rolesOf(all)} />
+      </HStack>
+      {/* Phones scroll the tracks sideways, with the labels kept at the left. */}
+      <div className="min-h-0 overflow-auto">
+        <div className="grid min-w-[36rem] grid-cols-[8rem_1fr] sm:grid-cols-[14rem_1fr] items-center gap-x-3 gap-y-1">
+          <span className="bg-surface sticky top-0 left-0 z-10 self-stretch" />
+          <span className="bg-surface sticky top-0 z-[5]">
+            <Axis marks={marks} />
+          </span>
+          {rows.map(({ task, segments }) => (
+            // Contents: the label and track are grid cells, and clicks on either bubble here.
+            <div key={task.id} className="contents" data-timeline-row={task.id} onClick={() => onSelect(task.id)}>
+              <button
+                type="button"
+                className="bg-surface sticky left-0 z-10 min-w-0 cursor-pointer self-stretch py-0.5 text-start"
+                aria-label={`#${task.id} ${task.title}: ${taskStatus(task)}`}
+              >
+                <Text maxLines={1} type="supporting">
+                  <Text type="inherit" color="secondary" hasTabularNumbers>
+                    #{task.id}
+                  </Text>{' '}
+                  {task.title}
+                </Text>
+              </button>
+              {segments.length ? (
+                <TimelineTrack task={task} segments={segments} scale={scale} gridlines={marks} now={now} />
+              ) : (
+                <Text type="supporting" color="secondary">
+                  {taskStatus(task)}
+                </Text>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+    </VStack>
+  );
+}

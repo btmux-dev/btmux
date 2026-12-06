@@ -1,0 +1,222 @@
+// Run with `just test-frontend` (bun test).
+import { expect, test } from 'bun:test';
+import type { Step, Task } from './src/generated/protocol';
+import { emptySpec, matchesTaskFilter } from './src/lib/tasks';
+import { BREAK_THRESHOLD, segmentName, taskSegments, ticks, timeScale } from './src/lib/taskTimeline';
+
+function step(change: Partial<Step>): Step {
+  return {
+    kind: 'implement',
+    stage: null,
+    agent: emptySpec().implementer!,
+    pane_id: null,
+    launched: true,
+    started_at: 0,
+    ended_at: null,
+    report: null,
+    reported_at: null,
+    head: null,
+    restarted: false,
+    reminded: false,
+    models: [],
+    chat: null,
+    usage: null,
+    attempts: [],
+    waits: [],
+    model_window: null,
+    ...change,
+  };
+}
+
+function task(change: Partial<Task> = {}): Task {
+  const spec = emptySpec();
+  return {
+    id: 1,
+    title: 'Add a timeline',
+    body: '',
+    repo: '/r',
+    repo_root: '/r',
+    repo_name: 'btmux',
+    base: 'main',
+    base_commit: null,
+    plan: null,
+    implementer: spec.implementer!,
+    planner_implements: false,
+    stages: spec.stages,
+    merge: 'manual',
+    planner_questions: spec.planner_questions,
+    implementer_questions: spec.implementer_questions,
+    reviewer_questions: spec.reviewer_questions,
+    interface: 'tui',
+    permissions: 'auto',
+    created_at: 0,
+    finished_at: null,
+    phase: 'running',
+    steps: [],
+    session_id: null,
+    window_id: null,
+    shell_pane: null,
+    planner_pane: null,
+    implementer_pane: null,
+    worktree: null,
+    branch: '50-task-timeline',
+    created_session: false,
+    pr: null,
+    merge_requested_at: null,
+    merge_duration: null,
+    merge_armed: false,
+    marked_ready: null,
+    attention: null,
+    waits: [],
+    usage: null,
+    cleaned_up: false,
+    check_rounds: [],
+    request: null,
+    dependencies: [],
+    cancel_reason: null,
+    ...change,
+  } as Task;
+}
+
+const usage = (input: number, cost: number | null = null) => ({
+  input_tokens: input,
+  output_tokens: 0,
+  cached_tokens: 0,
+  cache_write_tokens: 0,
+  reasoning_tokens: 0,
+  requests: 1,
+  tool_calls: 1,
+  duration_ms: 0,
+  cost_usd: cost,
+});
+
+test('a merged task: setup, attempts, waits, checks, and the merge queue', () => {
+  const merged = task({
+    phase: 'done',
+    finished_at: 1000,
+    steps: [
+      step({
+        started_at: 20,
+        ended_at: 200,
+        usage: usage(300, 3),
+        attempts: [{ started_at: 10, ended_at: 15, pane_id: null, usage: usage(100, 1), model_window: null }],
+      }),
+      step({
+        kind: 'review',
+        stage: 0,
+        started_at: 200,
+        ended_at: 400,
+        waits: [{ since: 250, until: 300, reason: 'blocked' }],
+      }),
+    ],
+    check_rounds: [
+      { after: 2, head: null, started_at: 400, ended_at: 500, state: 'passed', done: 1, total: 1, failed: [] },
+    ],
+    merge_requested_at: 600,
+    merge_duration: 300,
+  });
+  const segments = taskSegments(merged, 5000);
+  expect(segments.map((s) => [s.role, s.start, s.end, s.faded, s.overlay])).toEqual([
+    ['setup', 0, 10, false, false],
+    ['implement', 10, 15, true, false],
+    ['implement', 20, 200, false, false],
+    ['review', 200, 400, false, false],
+    ['waiting', 250, 300, false, true],
+    ['ci', 400, 500, false, false],
+    ['merge', 600, 900, false, false],
+  ]);
+  // The current attempt's usage leaves out the restarted one's.
+  expect(segments[2].usage?.input_tokens).toBe(200);
+  expect(segments[2].usage?.cost_usd).toBe(2);
+  expect(segmentName(segments[1])).toBe('Implement · restarted attempt 1');
+  expect(segmentName(segments[3])).toBe('Review 1');
+  expect(segmentName(segments[4])).toBe('Waiting on you');
+});
+
+test('a running task extends to now; drafts have no segments', () => {
+  const running = task({ steps: [step({ started_at: 10, waits: [{ since: 50, until: null, reason: 'question' }] })] });
+  const segments = taskSegments(running, 100);
+  expect(segments.filter((s) => s.open).map((s) => [s.role, s.end])).toEqual([
+    ['implement', 100],
+    ['waiting', 100],
+  ]);
+  expect(taskSegments(task({ phase: 'draft' }), 100)).toEqual([]);
+  expect(taskSegments(task({ phase: 'setup' }), 100).map((s) => [s.role, s.end])).toEqual([['setup', 100]]);
+});
+
+test('a round of checks left open ends where the next step starts', () => {
+  const t = task({
+    steps: [step({ started_at: 0, ended_at: 10 }), step({ kind: 'fix_checks', started_at: 50 })],
+    check_rounds: [
+      { after: 1, head: null, started_at: 10, ended_at: null, state: 'failed', done: 1, total: 1, failed: [] },
+    ],
+  });
+  const ci = taskSegments(t, 100).find((s) => s.role === 'ci');
+  expect([ci?.start, ci?.end]).toEqual([10, 50]);
+  expect(taskSegments(t, 100).find((s) => s.step?.kind === 'fix_checks')?.role).toBe('fix');
+});
+
+test('active time collapses idle spans over the threshold into breaks', () => {
+  const night = 12 * 3600;
+  const t = task({
+    phase: 'done',
+    finished_at: night + 400,
+    steps: [step({ started_at: 0, ended_at: 100 }), step({ kind: 'review', stage: 0, started_at: night, ended_at: night + 100 })],
+    merge_requested_at: night + 100,
+    merge_duration: 300,
+  });
+  const segments = taskSegments(t, night + 1000);
+  const wall = timeScale(segments, 'wall');
+  expect(wall.breaks).toEqual([]);
+  expect(wall.x(night)).toBeCloseTo(night / (night + 400));
+  const active = timeScale(segments, 'active');
+  // The night; the merge queue's 5 minutes don't pass the threshold.
+  expect(active.breaks.map((b) => [b.start, b.end])).toEqual([[100, night]]);
+  expect(night + 400 - (night + 100)).toBe(BREAK_THRESHOLD);
+  expect(active.x(0)).toBe(0);
+  expect(active.x(night + 400)).toBeCloseTo(1);
+  // The first step takes its share of the 500 s kept, less the break's 3%.
+  expect(active.x(100)).toBeCloseTo(0.194);
+  expect(active.x(night) - active.x(100)).toBeLessThan(0.05);
+  // Monotonic through the break.
+  expect(active.x(night / 2)).toBeGreaterThan(active.x(100));
+  expect(active.x(night / 2)).toBeLessThan(active.x(night));
+  expect(ticks(active).length).toBeGreaterThanOrEqual(1);
+});
+
+test('wall-clock ticks mark day boundaries', () => {
+  const start = new Date(2026, 11, 5, 20).getTime() / 1000;
+  const scale = timeScale(
+    taskSegments(task({ created_at: start, steps: [step({ started_at: start + 60 })] }), start + 8 * 3600),
+    'wall',
+  );
+  const days = ticks(scale).filter((t) => t.day);
+  expect(days.map((t) => t.time)).toEqual([new Date(2026, 11, 6).getTime() / 1000]);
+});
+
+test('filters by number, title, repository, and branch', () => {
+  const t = task({ id: 12 });
+  expect(matchesTaskFilter(t, '')).toBe(true);
+  expect(matchesTaskFilter(t, '#12')).toBe(true);
+  expect(matchesTaskFilter(t, '12')).toBe(true);
+  expect(matchesTaskFilter(t, '1')).toBe(false);
+  expect(matchesTaskFilter(t, 'timeline btmux')).toBe(true);
+  expect(matchesTaskFilter(t, '50-task')).toBe(true);
+  expect(matchesTaskFilter(t, 'login')).toBe(false);
+});
+
+test('a long merge queue keeps a break of its own', () => {
+  const t = task({
+    phase: 'done',
+    finished_at: 20_000,
+    steps: [step({ started_at: 0, ended_at: 100 })],
+    merge_requested_at: 10_000,
+    merge_duration: 10_000,
+  });
+  const scale = timeScale(taskSegments(t, 30_000), 'active');
+  expect(scale.breaks.map((b) => [b.start, b.end])).toEqual([
+    [100, 10_000],
+    [10_000, 20_000],
+  ]);
+  expect(scale.x(20_000) - scale.x(10_000)).toBeGreaterThan(0.02);
+});

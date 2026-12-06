@@ -10,6 +10,11 @@ actions, saved state, and API types can change in any release.
 
 ### Added
 
+- The Tasks tab has a timeline: every task is a row of bars along one time
+  axis, colored by role (planning, implementing, reviewing, fixing, checks,
+  waiting for you, the merge queue), so you see where time went and how tasks
+  overlap. Active time collapses idle spans; wall clock shows days. A task's
+  details show its own row. The list and timeline also have a filter.
 - Tasks can wait for other tasks: one with dependencies starts, from the
   base branch as it is then, once they are merged, and is listed as blocked
   until then. Each dependency says whether its cancellation cancels the task

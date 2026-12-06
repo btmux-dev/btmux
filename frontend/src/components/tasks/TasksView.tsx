@@ -16,6 +16,8 @@ import { useAlertWidth } from '../../lib/dialogSize';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Selector } from '@astryxdesign/core/Selector';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
+import { TextInput } from '@astryxdesign/core/TextInput';
 import { ArrowLeft, ChevronDown, ChevronUp, ListTodo, Plus, X } from 'lucide-react';
 import clsx from 'clsx';
 import { NARROW_QUERY } from '../../lib/touch';
@@ -43,6 +45,7 @@ import {
   formatStepUsage,
   formatTimeSpent,
   groupTasks,
+  matchesTaskFilter,
   mergeSummary,
   permissionsLabel,
   rowStage,
@@ -69,6 +72,8 @@ import { MAX_STAGES, NewTaskDialog } from './NewTaskDialog';
 import { AddReviewDialog } from './AddReviewDialog';
 import { DependencyPicker } from './DependencyPicker';
 import { STAGE_ICONS } from './stageIcons';
+import { TaskTimeline, TaskTimelineRow } from './TaskTimeline';
+import type { Segment } from '../../lib/taskTimeline';
 import { MirrorPane } from '../MirrorPane';
 import { FORGES, changeRef } from '../ForgeBadge';
 import { STARTUP_THEME } from '../../state/startupTheme';
@@ -116,6 +121,29 @@ const FOLLOW_UPS: Partial<Record<Step['kind'], [string, string]>> = {
   resolve_conflicts: ['request to resolve conflicts', 'implementer'],
 };
 
+type TasksLayout = 'list' | 'timeline';
+const LAYOUT_KEY = 'btmux.tasks.layout';
+
+/** The list or the timeline, remembered per browser tab. */
+function useTasksLayout() {
+  const [layout, setLayout] = useState<TasksLayout>(() => {
+    try {
+      return sessionStorage.getItem(LAYOUT_KEY) === 'timeline' ? 'timeline' : 'list';
+    } catch {
+      return 'list';
+    }
+  });
+  const set = (next: TasksLayout) => {
+    setLayout(next);
+    try {
+      sessionStorage.setItem(LAYOUT_KEY, next);
+    } catch {
+      // Storage may be unavailable; the layout still applies here.
+    }
+  };
+  return [layout, set] as const;
+}
+
 /** Set on what moves while agents work, unless animations are off. */
 function useAnimate(task: Task) {
   const animations = useStore((s) => getAnimations(s.config));
@@ -154,8 +182,19 @@ export function TasksView({ request, onGoToPane, keys, selectedId, onSelect: set
   );
   const allSessions = useStore((s) => s.allSessions);
   const now = useNow(15_000);
-  const groups = useMemo(() => groupTasks(tasks), [tasks]);
-  const ordered = useMemo(() => groups.flatMap(([, members]) => members), [groups]);
+  const [filter, setFilter] = useState('');
+  const [layout, setLayout] = useTasksLayout();
+  const timeline = layout === 'timeline';
+  const shown = useMemo(() => tasks.filter((task) => matchesTaskFilter(task, filter)), [tasks, filter]);
+  const groups = useMemo(() => groupTasks(shown), [shown]);
+  // In the order shown: by group in the list, newest first in the timeline.
+  const ordered = useMemo(
+    () =>
+      timeline
+        ? [...shown].sort((a, b) => b.created_at - a.created_at || b.id - a.id)
+        : groups.flatMap(([, members]) => members),
+    [groups, shown, timeline],
+  );
   const [creating, setCreating] = useState(false);
   // The draft being amended, while it's still one.
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -169,9 +208,11 @@ export function TasksView({ request, onGoToPane, keys, selectedId, onSelect: set
   // Narrow screens show the list or one task, full width.
   const narrow = useMediaQuery(NARROW_QUERY);
   const alertWidth = useAlertWidth();
-  const selected = ordered.find((task) => task.id === selectedId) ?? (narrow ? undefined : ordered[0]);
-  const showList = !narrow || (!selected && ordered.length > 0);
-  const showDetail = !narrow || !!selected || ordered.length === 0;
+  // The timeline shows a task only once one is chosen; the list on wide screens, the first.
+  const selected = tasks.find((task) => task.id === selectedId) ?? (narrow || timeline ? undefined : ordered[0]);
+  const showList = !timeline && (!narrow || (!selected && tasks.length > 0));
+  const showTimeline = timeline && !selected && tasks.length > 0;
+  const showDetail = timeline ? !showTimeline : !narrow || !!selected || tasks.length === 0;
 
   useImperativeHandle(
     keys,
@@ -181,6 +222,8 @@ export function TasksView({ request, onGoToPane, keys, selectedId, onSelect: set
         const down = e.key === 'ArrowDown' || e.key === 'j';
         const up = e.key === 'ArrowUp' || e.key === 'k';
         if (!down && !up) return false;
+        // The timeline's rows are buttons, which Tab moves between.
+        if (timeline && !selected) return false;
         const target = e.target as Element;
         // Dialogs over the tab and fields keep their keys.
         if (target !== e.currentTarget && !target.closest('[data-task-view]')) return false;
@@ -203,7 +246,7 @@ export function TasksView({ request, onGoToPane, keys, selectedId, onSelect: set
         return true;
       },
     }),
-    [ordered, selected, setSelectedId],
+    [ordered, selected, setSelectedId, timeline],
   );
 
   const paneExists = (paneId: string | null) =>
@@ -225,9 +268,54 @@ export function TasksView({ request, onGoToPane, keys, selectedId, onSelect: set
     }
   };
 
+  const toolbar = (
+    <VStack gap={2} className={timeline ? 'shrink-0' : undefined}>
+      <HStack gap={2} vAlign="center" wrap="wrap">
+        <Button
+          label="New task"
+          icon={<Plus />}
+          variant="primary"
+          className={timeline ? undefined : 'flex-1'}
+          onClick={() => setCreating(true)}
+        />
+        <SegmentedControl
+          label="Tasks layout"
+          value={layout}
+          onChange={(value) => setLayout(value as TasksLayout)}
+          size="sm"
+        >
+          <SegmentedControlItem value="list" label="List" />
+          <SegmentedControlItem value="timeline" label="Timeline" />
+        </SegmentedControl>
+      </HStack>
+      <TextInput
+        type="search"
+        label="Filter tasks"
+        isLabelHidden
+        placeholder="Filter by title, #number, repository, or branch"
+        size="sm"
+        startIcon="search"
+        hasClear
+        value={filter}
+        onChange={setFilter}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && filter) {
+            e.stopPropagation();
+            setFilter('');
+          }
+        }}
+      />
+      {shown.length === 0 && (
+        <Text type="supporting" color="secondary">
+          No tasks match the filter.
+        </Text>
+      )}
+    </VStack>
+  );
+
   const list = (
     <VStack gap={3}>
-      <Button label="New task" icon={<Plus />} variant="primary" onClick={() => setCreating(true)} />
+      {toolbar}
       {groups.map(([group, members]) => (
         <List
           key={group}
@@ -305,11 +393,17 @@ export function TasksView({ request, onGoToPane, keys, selectedId, onSelect: set
           {list}
         </VStack>
       )}
+      {showTimeline && (
+        <VStack className="min-w-0 flex-1" gap={3}>
+          {toolbar}
+          <TaskTimeline tasks={shown} now={now} onSelect={(id) => setSelectedId(id)} />
+        </VStack>
+      )}
       {showDetail && (
         <VStack className="min-w-0 flex-1 overflow-auto" gap={4}>
-          {narrow && selected && (
+          {(narrow || timeline) && selected && (
             <Button
-              label="All tasks"
+              label={timeline ? 'Timeline' : 'All tasks'}
               icon={<ArrowLeft />}
               variant="ghost"
               size="sm"
@@ -482,6 +576,7 @@ function TaskDetail({
   paneExists,
 }: DetailProps) {
   const animate = useAnimate(task);
+  const animations = useStore((s) => getAnimations(s.config));
   const isDraft = task.phase === 'draft';
   const finished = task.phase === 'done' || task.phase === 'canceled';
   const current = task.phase === 'running' ? task.steps[task.steps.length - 1] : undefined;
@@ -717,6 +812,7 @@ function TaskDetail({
         {actions}
         <TaskFacts task={task} now={now} act={act} isBusy={isBusy} />
         <TaskDependencies task={task} tasks={tasks} act={act} isBusy={isBusy} />
+        <TaskTimelineRow task={task} now={now} onSegment={(segment) => revealRow(task, segment, animations)} />
         <TaskSteps
           task={task}
           animate={animate}
@@ -734,6 +830,19 @@ function TaskDetail({
       )}
     </div>
   );
+}
+
+/** Scrolls the Steps row a timeline segment stands for into view: its step, round of checks, or the merge. */
+function revealRow(task: Task, segment: Segment, animations: boolean) {
+  let selector: string | null = null;
+  if (segment.stepIndex != null) selector = `[data-task-step-index="${segment.stepIndex}"]`;
+  else if (segment.round) selector = `[data-task-round="${task.check_rounds.indexOf(segment.round)}"]`;
+  else if (segment.role === 'merge') selector = '[data-task-step="merge"]';
+  const row = selector && document.querySelector<HTMLElement>(`[data-task-detail="${task.id}"] ${selector}`);
+  if (!row) return;
+  row.scrollIntoView({ block: 'center', behavior: animations ? 'smooth' : 'auto' });
+  if (!row.hasAttribute('tabindex')) row.tabIndex = -1;
+  row.focus({ preventScroll: true });
 }
 
 /**
@@ -1177,6 +1286,12 @@ function TaskSteps({
                       description={view.description}
                       status={view.status}
                       data-task-step={row.type === 'step' ? row.step.kind : row.type}
+                      data-task-step-index={
+                        row.type === 'step' && 'agent' in row.step ? task.steps.indexOf(row.step) : undefined
+                      }
+                      data-task-round={
+                        row.type === 'checks' && row.round ? task.check_rounds.indexOf(row.round) : undefined
+                      }
                       endContent={
                         stage != null ? (
                           <IconButton
