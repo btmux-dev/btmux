@@ -8,6 +8,12 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Fixed
+
+- A chat's message input keeps focus when the agent's turn ends, so you can
+  type the next message without clicking it first.
+  ([PR 290](https://github.com/btmux-dev/btmux/pull/290))
+
 ## [0.0.240] - 2026-12-06
 
 ### Changed
