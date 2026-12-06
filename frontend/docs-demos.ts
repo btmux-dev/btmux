@@ -203,16 +203,16 @@ await page.evaluate(
       animation.addEventListener('cancel', () => emitted && record.addCustomEvent('animate-cancel', { key }));
       return animation;
     };
-    // rrweb never opens popovers (Astryx menus, tooltips, toasts), so each
-    // toggle becomes a `popover` event, which the players apply, with the
-    // invoker (`source`) that nests an auto popover in another. Toggles
-    // report the state when they fire, as a removal since may have closed it.
-    // Removing an open popover (a move) closes it without a toggle, so
-    // mutations recheck the open ones. The key overlay is no popover in
-    // recordings (`keyOverlayOnTop`).
+    // rrweb never opens popovers (Astryx menus, tooltips, toasts, the key
+    // overlay), so each toggle becomes a `popover` event, which the players
+    // apply, with the invoker (`source`) that nests an auto popover in
+    // another. Toggles report the state when they fire, as a removal since
+    // may have closed it. Removing an open popover (a move) closes it without
+    // a toggle, so mutations recheck the open ones. Hiding and showing one in
+    // a task (raising it above a modal dialog) fires one toggle, open to
+    // open, recorded as an open, which players apply by showing it again.
     const open = new Map<Element, number>();
     const popover = (element: Element, source?: Element | null) => {
-      if (element.hasAttribute('data-key-overlay')) return;
       const id = record.mirror.getId(element);
       if (element.matches(':popover-open')) {
         if (id < 0) return;
@@ -782,31 +782,6 @@ function cutGaps(events: any[]) {
 }
 events = cutGaps(events);
 
-// Replays never open popovers, so the key overlay (a manual popover) would
-// stay hidden: it becomes a plain fixed element above everything but modal
-// dialogs instead.
-function keyOverlayOnTop(events: any[]) {
-  const hosts = new Set<number>();
-  const visit = (node: any) => {
-    if (node.attributes && 'data-key-overlay' in node.attributes) {
-      hosts.add(node.id);
-      delete node.attributes.popover;
-      node.attributes.style = `${node.attributes.style ?? ''};z-index:2147483647`;
-    }
-    for (const child of node.childNodes ?? []) visit(child);
-  };
-  for (const event of events) {
-    if (event.type === 2) visit(event.data.node);
-    if (event.type !== 3 || event.data.source !== 0) continue;
-    for (const add of event.data.adds) visit(add.node);
-    for (const change of event.data.attributes) {
-      if (!hosts.has(change.id)) continue;
-      delete change.attributes.popover;
-      if (typeof change.attributes.style === 'string') change.attributes.style += ';z-index:2147483647';
-    }
-  }
-}
-keyOverlayOnTop(events);
 let json = JSON.stringify(events);
 
 // Fonts and images the page loaded from the stack become files beside the
