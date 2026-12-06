@@ -382,14 +382,6 @@ try {
       const { useStore } = await import('/src/state/store.tsx' as string);
       return ids.every((id, i) => useStore.getState().terminals.get(id) === (window as any).__terms[i]);
     }, zoomed.panes);
-  {
-    const other = (zoomed.index + 1) % 2;
-    await switchWindow(zoomed.sessionId, other === zoomed.index ? 0 : other);
-    await page.waitForTimeout(800);
-    await switchWindow(zoomed.sessionId, zoomed.index);
-    await page.waitForTimeout(800);
-      for (const id of zoomed.panes) await countResizes(id);
-  }
   const socketsBefore = paneSockets;
   const fullStage = (await stage.boundingBox())!;
   /** The stage's widths over `ms`, from the next frame. */
@@ -438,6 +430,8 @@ try {
   await settled();
   assert.equal(await stage.getAttribute('inert'), null);
   assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+  // The picked window's pane takes focus once it shows.
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Terminal');
   // Back with a digit, from the key binding.
   await page.keyboard.press('Control+a');
   await page.keyboard.press('w');
@@ -468,6 +462,73 @@ try {
   assert.equal(paneSockets, socketsBefore, 'no pane reconnects');
   for (const id of zoomed.panes) assert.equal(await resizes(id), 0, 'no terminal resizes');
   console.log('PASS the overview zooms windows out and in, keeping their terminals');
+
+  // With focus in the side nav or status bar, Esc and prefix + w still close it.
+  const terminalFocused = () =>
+    page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Terminal');
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('w');
+  await overview.waitFor();
+  await settled();
+  await page.getByRole('navigation').getByRole('button', { name: 'Key bindings' }).focus();
+  // The first Esc dismisses the button's tooltip.
+  await page.locator('[role="tooltip"]:popover-open').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('[role="tooltip"]:popover-open').waitFor({ state: 'detached' });
+  await page.keyboard.press('Escape');
+  await overview.waitFor({ state: 'detached' });
+  await terminalFocused();
+  await toggle.click();
+  await overview.waitFor();
+  await settled();
+  await toggle.focus();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('w');
+  await overview.waitFor({ state: 'detached' });
+  await terminalFocused();
+  await settled();
+  console.log('PASS Esc and prefix + w close the overview from the side nav and status bar');
+
+  // The file browser closes as the overview opens; its modal would make the overview inert.
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('f');
+  await page.locator('dialog[open]').waitFor();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('w');
+  await overview.waitFor();
+  await page.locator('dialog[open]').waitFor({ state: 'detached' });
+  await page.waitForFunction(() => document.activeElement?.closest('[data-overview]'));
+  await page.keyboard.press('Escape');
+  await overview.waitFor({ state: 'detached' });
+  await terminalFocused();
+  await settled();
+  console.log('PASS opening the overview closes the file browser');
+
+  // animations = false opens and closes it at once.
+  const setAnimations = (on: boolean) =>
+    page.evaluate(async (on) => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      useStore.getState().controlSendFn({ type: 'update_config', update: { animations: on } });
+    }, on);
+  await setAnimations(false);
+  await waitForAsync(page, async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    return useStore.getState().config.animations === false;
+  });
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('w');
+  await overview.waitFor();
+  assert.equal(await stage.getAttribute('inert'), '');
+  assert.equal(await page.evaluate(() => document.getAnimations().filter((a) => a.id === 'overview-zoom').length), 0);
+  await page.keyboard.press('Escape');
+  await overview.waitFor({ state: 'detached' });
+  assert.equal(await stage.getAttribute('inert'), null);
+  await setAnimations(true);
+  await waitForAsync(page, async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    return useStore.getState().config.animations !== false;
+  });
+  console.log('PASS animations = false opens and closes the overview at once');
 
   // Reduced motion changes the layout at once.
   await page.emulateMedia({ reducedMotion: 'reduce' });

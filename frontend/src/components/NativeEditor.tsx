@@ -144,6 +144,7 @@ export function NativeEditor({
   const [editor, setEditor] = useState<PaneEditor | null>(null);
   const [, changed] = useReducer((n: number) => n + 1, 0);
   const [closing, setClosing] = useState<string | null>(null);
+  const overviewOpen = useStore((s) => s.overviewOpen);
   const [search, setSearch] = useState<SearchPanelHandle | null>(null);
   const [buffers, setBuffers] = useState<BufferSummary[]>([]);
   useEffect(() => editorConnection.subscribeBuffers(setBuffers), []);
@@ -609,7 +610,8 @@ export function NativeEditor({
       )}
       {search && createPortal(<EditorSearch handle={search} />, search.dom)}
       <Dialog
-        isOpen={closing !== null}
+        // Modal, it would make the overview inert.
+        isOpen={closing !== null && !overviewOpen}
         onOpenChange={(open) => !open && setClosing(null)}
         {...dialogSize('S')}
         padding={4}

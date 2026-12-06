@@ -199,11 +199,11 @@ export function animateZoom(
   done: () => void,
 ): () => void {
   const m = motion(el);
-  if (!m) {
+  const area = el.getBoundingClientRect();
+  if (!m || !(area.width > 0 && area.height > 0 && box.width > 0 && box.height > 0)) {
     done();
     return noop;
   }
-  const area = el.getBoundingClientRect();
   // Uniform, as terminals unscale their measurements by one factor; centered in `box`.
   const scale = Math.min(box.width / area.width, box.height / area.height);
   const left = box.left + (box.width - area.width * scale) / 2 - area.left;

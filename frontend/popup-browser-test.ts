@@ -110,6 +110,29 @@ try {
   await popupShows('waiting');
   await page.reload();
   await popupShows('waiting');
+  // The overview closes its modal, which would make the overview inert, and
+  // keeps its terminal, showing it again once closed.
+  await page.waitForFunction(() => document.activeElement?.closest('[data-popup] [data-pane-terminal]') != null);
+  const popupTerminal = await page.evaluate(async (id) => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    return ((window as any).__popupTerm = useStore.getState().terminals.get(id)) !== undefined;
+  }, (await popup.getAttribute('data-popup'))!);
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('w');
+  await page.waitForFunction(() => document.activeElement?.closest('[data-overview]'));
+  await page.waitForSelector('dialog[open]', { state: 'detached' });
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('[data-overview]', { state: 'detached' });
+  await page.waitForSelector('dialog[open] [data-popup]');
+  await popupShows('waiting');
+  assert(popupTerminal);
+  assert(
+    await page.evaluate(async () => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      return [...useStore.getState().terminals.values()].includes((window as any).__popupTerm);
+    }),
+    'the popup keeps its terminal',
+  );
   await popup.getByRole('button', { name: 'Close popup' }).click();
   await closed();
   await waitForOutput('rc=129');

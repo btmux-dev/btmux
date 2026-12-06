@@ -121,8 +121,18 @@ export function Overview({ ref, shown, shownWindowId, send }: Props) {
   const cols = narrow ? Math.min(2, entries.length) : Math.ceil(Math.sqrt(entries.length));
   const rows = Math.ceil(entries.length / cols);
 
+  // A modal closing as it opens (a popup's) keeps focus from it until gone.
   useEffect(() => {
-    if (open) rootRef.current?.focus();
+    if (!open) return;
+    let tries = 30;
+    let id = 0;
+    const focus = () => {
+      const root = rootRef.current;
+      root?.focus();
+      if (root && !root.contains(document.activeElement) && --tries > 0) id = requestAnimationFrame(focus);
+    };
+    focus();
+    return () => cancelAnimationFrame(id);
   }, [open]);
 
   const clampedIdx = Math.min(selectedIdx, Math.max(0, entries.length - 1));

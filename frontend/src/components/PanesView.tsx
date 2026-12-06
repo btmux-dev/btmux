@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useStore } from '../state/store';
 import { animateZoom } from '../lib/paneMotion';
 import type { ClientMessage } from '../protocol/messages';
@@ -47,6 +47,8 @@ export function PanesView({
   const waiting = zoom?.direction === 'in' && zoom.windowId !== shownWindowId;
   const stageHidden = (open && zoom?.direction !== 'out') || waiting;
   const overviewShown = shown && (open || zoom?.direction === 'in');
+  // Panes focus once shown, which may be after the overview closes.
+  useEffect(() => useStore.getState().setPanesHidden(stageHidden), [stageHidden]);
 
   useLayoutEffect(() => {
     if (!zoom) return;

@@ -9,6 +9,7 @@ import {
   useStore,
 } from '../state/store';
 import { dispatchKey } from '../lib/paneTerminal';
+import { layerTakesEscape } from '../lib/layerEscape';
 import {
   EDITOR_COMMANDS,
   LSP_COMMANDS,
@@ -267,9 +268,31 @@ export function useKeybindings(
       if (inAgentsDialog(e)) return;
       // The search bar owns the keyboard while open.
       if (searchOpenRef.current) return;
-      // While the overview or the session switcher is open it owns the keyboard
-      // (arrows/enter/esc/digits navigate it); don't let pane binds fire.
-      if (overviewOpenRef.current || switcherOpenRef.current) return;
+      // While the session switcher is open it owns the keyboard (arrows/enter/
+      // esc/digits navigate it); don't let pane binds fire.
+      if (switcherOpenRef.current) return;
+      // So does the overview, but the side nav and status bar stay usable: from
+      // them, Esc closes it, and the prefix runs only its binding, as from it.
+      if (overviewOpenRef.current) {
+        const target = e.target instanceof Element ? e.target : null;
+        if (target?.closest('dialog[open]')) return;
+        if (!prefixActiveRef.current) {
+          if (e.key === 'Escape' && !target?.closest('[data-overview]') && !layerTakesEscape(e)) {
+            e.preventDefault();
+            e.stopPropagation();
+            useStore.getState().setOverviewOpen(false);
+            return;
+          }
+          if (!matchesPrefix(e, prefixRef.current)) return;
+        } else if (!MODIFIER_KEYS.has(e.key) && bindFor(e, bindsRef.current) !== 'overview') {
+          e.preventDefault();
+          e.stopPropagation();
+          clearTimeout(timeoutRef.current);
+          setPrefixActive(false);
+          prefixActiveRef.current = false;
+          return;
+        }
+      }
 
       // While display-panes (prefix + q) numbers are showing, the keyboard is
       // captured: a digit selects the pane with that index, any other key just
@@ -398,6 +421,8 @@ function dispatch(
   runAction(action, sessionId, send, onSwitchToSession);
   return action;
 }
+
+const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta']);
 
 /** Actions that run in either view; the rest act on panes, so they show the Panes view first. */
 const EITHER_VIEW = new Set([

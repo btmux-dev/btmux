@@ -56,7 +56,8 @@ interface Props {
 export function SessionPane({ sessionId, isActiveSession, previewConfig, send, request }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const overlay = useStore((s) => s.overlay);
-  const overviewOpen = useStore((s) => s.overviewOpen);
+  // The overview owns the keyboard from opening until the panes show again.
+  const overviewCovers = useStore((s) => s.overviewOpen || s.panesHidden);
   const switcherOpen = useStore((s) => s.switcherOpen);
   const settingsOpen = useStore((s) => s.settingsOpen);
   const paneNumbersVisible = useStore((s) => s.paneNumbersVisible);
@@ -138,10 +139,11 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
   // A config update also rebuilds every Terminal (see TerminalPane's termOptions
   // effect), so re-run for it even when activePaneId is unchanged.
   // While a modal or the overview is open it owns the keyboard, so don't focus
-  // a pane. The switcher dialog stays mounted and closes in its own effect,
-  // which restores focus to <body> (TerminalPane blurred before it opened), so
-  // focus after it.
-  const dialogOpen = overviewOpen || switcherOpen;
+  // a pane or mark it seen; the overview hides the panes until the picked
+  // window shows. The switcher dialog stays mounted and closes in its own
+  // effect, which restores focus to <body> (TerminalPane blurred before it
+  // opened), so focus after it.
+  const dialogOpen = overviewCovers || switcherOpen;
   const prevDialogOpen = useRef(dialogOpen);
   useEffect(() => {
     const dialogClosed = prevDialogOpen.current && !dialogOpen;
@@ -158,7 +160,7 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
     if (
       settingsOpen ||
       overlay ||
-      overviewOpen ||
+      overviewCovers ||
       switcherOpen ||
       browserOwnsActivePane ||
       nvimOwnsActivePane ||
@@ -181,7 +183,7 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
     activePaneId,
     zoomedPaneId,
     overlay,
-    overviewOpen,
+    overviewCovers,
     switcherOpen,
     fileBrowserOpen,
     fileBrowserPaneId,

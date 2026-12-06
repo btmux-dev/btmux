@@ -43,6 +43,8 @@ interface AppStore {
   overviewMounted: boolean;
   /** The window the overview zooms into as it closes; the shown one if null. */
   overviewTarget: string | null;
+  /** Whether the overview hides the panes, which then can't take focus. */
+  panesHidden: boolean;
   /** Panes whose agent hooks report a running session. */
   agentPanes: Set<string>;
   /** Whether this client shows pressed keys. Local UI state. */
@@ -154,6 +156,7 @@ interface AppStore {
   setPrefixActive: (active: boolean) => void;
   setOverlay: (overlay: Overlay | null) => void;
   setOverviewOpen: (open: boolean, target?: string) => void;
+  setPanesHidden: (hidden: boolean) => void;
   setAgentPanes: (paneIds: string[]) => void;
   setWidgets: (widgets: WidgetSummary[]) => void;
   setPopups: (popups: PopupSummary[]) => void;
@@ -292,6 +295,7 @@ export const useStore = create<AppStore>((set, get) => ({
   overviewOpen: false,
   overviewMounted: false,
   overviewTarget: null,
+  panesHidden: false,
   agentPanes: new Set(),
   keyOverlay: initialKeyOverlay(),
   setKeyOverlay: (keyOverlay) => {
@@ -408,10 +412,17 @@ export const useStore = create<AppStore>((set, get) => ({
     }),
   setOverviewOpen: (open, target) =>
     set((state) =>
-      state.overviewOpen === open && !target
+      state.overviewOpen === open
         ? state
-        : { overviewOpen: open, overviewMounted: state.overviewMounted || open, overviewTarget: target ?? null },
+        : {
+            overviewOpen: open,
+            overviewMounted: state.overviewMounted || open,
+            overviewTarget: target ?? null,
+            // Its dialog would cover the overview, hidden with the panes.
+            ...(open && { fileBrowserOpen: false }),
+          },
     ),
+  setPanesHidden: (panesHidden) => set((state) => (state.panesHidden === panesHidden ? state : { panesHidden })),
   setAgentPanes: (paneIds) => set({ agentPanes: new Set(paneIds) }),
   setWidgets: (widgets) => set({ widgets }),
   setPopups: (popups) => set({ popups }),

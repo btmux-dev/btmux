@@ -97,9 +97,11 @@ function OpenPopupDialog({ popup, sessionId, send }: Props) {
   }, [term, initialReplayRendered, coveredByAnother, searchOpen, widgetId]);
 
   const background = config?.theme?.background ?? STARTUP_THEME.background;
+  // Modal, it would make the overview inert; closed, its terminal stays.
+  const overviewOpen = useStore((s) => s.overviewOpen);
   return (
     <Dialog
-      isOpen
+      isOpen={!overviewOpen}
       onOpenChange={() => {}}
       purpose="required"
       aria-label={popup.title}

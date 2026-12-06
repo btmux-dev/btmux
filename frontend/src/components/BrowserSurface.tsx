@@ -105,10 +105,11 @@ export function BrowserSurface({
   }, []);
   const close = () => useStore.getState().setBrowserOpen(false);
 
+  // Layout size, which the overview's zoom doesn't scale.
   const reportSize = () => {
-    const box = canvasRef.current?.getBoundingClientRect();
-    if (box && box.width > 0 && box.height > 0) {
-      send({ type: 'resize', width: Math.round(box.width), height: Math.round(box.height) });
+    const canvas = canvasRef.current;
+    if (canvas && canvas.clientWidth > 0 && canvas.clientHeight > 0) {
+      send({ type: 'resize', width: canvas.clientWidth, height: canvas.clientHeight });
     }
   };
 
