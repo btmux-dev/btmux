@@ -8,6 +8,13 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Changed
+
+- On wide screens, a task's details show the agent's terminal or chat beside
+  them at full height, and only the details scroll. Narrower, the wheel over
+  a task's chat scrolls the details until you click into it, as it already
+  did over its terminal.
+
 ### Fixed
 
 - The Tasks timeline is readable on phones: each task's title sits above a

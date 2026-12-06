@@ -255,8 +255,9 @@ try {
   const panel = detail.locator(`[data-task-agent-panel="${reviewer}"]`);
   const agentBox = detail.locator(`[data-task-agent="${reviewer}"]`);
   await agentBox.getByText('Which greeting?').waitFor();
-  const [detailBox, terminalBox] = [(await detail.boundingBox())!, (await agentBox.boundingBox())!];
-  assert(Math.abs(terminalBox.width - detailBox.width) < 1, 'the terminal takes the full width');
+  const terminalBox = (await agentBox.boundingBox())!;
+  const detailWidth = await detail.evaluate((el) => el.clientWidth);
+  assert(Math.abs(terminalBox.width - detailWidth) < 1, 'the terminal takes the full width');
   const factsBox = (await detail.getByText('Repository', { exact: true }).boundingBox())!;
   assert(terminalBox.y < factsBox.y, 'the terminal is above the facts');
   // Its header names the agent, its role, and where it runs.
@@ -281,6 +282,8 @@ try {
   await page.mouse.wheel(0, 120);
   await page.waitForTimeout(100);
   assert.equal(await terminalWheels(), 0, 'an unfocused terminal took the wheel');
+  assert(await detail.evaluate((el) => el.scrollTop > 0), 'the wheel over the terminal never scrolled the details');
+  await detail.evaluate((el) => (el.scrollTop = 0));
 
   // Typing goes to the agent's pane, which echoes it, and the view stays.
   await agentBox.locator('[data-pane-terminal]').click();
@@ -315,6 +318,42 @@ try {
   await pty.until(boxGrid, 'a key claims the size');
   await fitButton.waitFor({ state: 'detached' });
   other.close();
+
+  // Wide enough, the agent sits beside the details, at full height, and only the details scroll.
+  const paneSockets: string[] = [];
+  page.on('websocket', (ws) => ws.url().includes(`/ws/pane/${reviewer}`) && paneSockets.push(ws.url()));
+  await agentBox.locator('[data-pane-terminal]').evaluate((el) => ((el as any).__kept = true));
+  const details = detail.locator('[data-task-details]');
+  const isSplit = () => details.evaluate((el) => getComputedStyle(el).display !== 'contents');
+  await page.setViewportSize({ width: 2400, height: 1100 });
+  await until(isSplit, 'the details never split');
+  const [splitDetail, splitDetails, splitAgent] = [
+    (await detail.boundingBox())!,
+    (await details.boundingBox())!,
+    (await agentBox.boundingBox())!,
+  ];
+  assert(splitAgent.x >= splitDetails.x + splitDetails.width, 'the agent is right of the details');
+  assert(splitAgent.width > splitDetails.width * 1.3, 'the agent is wider than the details');
+  assert(splitAgent.y + splitAgent.height > splitDetail.y + splitDetail.height - 2, 'the agent reaches the bottom');
+  assert.equal(await detail.evaluate((el) => getComputedStyle(el).overflowY), 'hidden', 'only the details scroll');
+  assert.equal(await details.evaluate((el) => getComputedStyle(el).overflowY), 'auto');
+  // It fits an 80-column agent.
+  const wideGrid = await terminalGrid(page, reviewer);
+  assert(Number(wideGrid.split('x')[0]) >= 80, `the split terminal fits ${wideGrid}`);
+  await pty.until(wideGrid, 'the split terminal sizes the pane');
+  // Unfocused, the wheel over it scrolls it, not the details.
+  await detail.getByText('Repository', { exact: true }).click();
+  await waitForAsync(page, (pane) => !document.activeElement?.closest(`[data-task-agent="${pane}"]`), reviewer);
+  const wheelsBefore = await terminalWheels();
+  await agentBox.hover();
+  await page.mouse.wheel(0, 120);
+  await until(async () => (await terminalWheels()) > wheelsBefore, 'the wheel never reached the split terminal');
+  // Narrower, stacked again, with the same terminal and socket.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await until(async () => !(await isSplit()), 'the details never stacked again');
+  await pty.until(boxGrid, 'the stacked terminal sizes the pane');
+  assert(await agentBox.locator('[data-pane-terminal]').evaluate((el) => (el as any).__kept === true), 'remounted');
+  assert.deepEqual(paneSockets, [], 'the terminal reconnected');
 
   // The description comes first, under the title.
   const description = (await detail.locator('[data-task-description]').boundingBox())!;
@@ -1129,6 +1168,24 @@ try {
   const chatAgent = page.locator(`[data-task-detail="${chatTaskId}"] [data-task-agent="${implemented.pane_id}"]`);
   await chatAgent.locator(`[data-chat-pane="${implemented.pane_id}"]`).waitFor();
   assert.equal(await chatAgent.locator('[data-pane-terminal]').count(), 0);
+  // Stacked, the wheel over the chat scrolls the details until it has focus.
+  const chatDetail = page.locator(`[data-task-detail="${chatTaskId}"]`);
+  const chatPane = chatAgent.locator(`[data-chat-pane="${implemented.pane_id}"]`);
+  await chatPane.evaluate((el) => {
+    (window as any).__chatWheels = 0;
+    el.addEventListener('wheel', () => (window as any).__chatWheels++, true);
+  });
+  const chatWheels = () => page.evaluate(() => (window as any).__chatWheels as number);
+  await chatDetail.evaluate((el) => (el.scrollTop = 0));
+  await chatAgent.hover();
+  await page.mouse.wheel(0, 120);
+  await until(() => chatDetail.evaluate((el) => el.scrollTop > 0), 'the wheel over the chat never scrolled the details');
+  assert.equal(await chatWheels(), 0, 'an unfocused chat took the wheel');
+  await chatAgent.hover();
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.mouse.wheel(0, 120);
+  await until(async () => (await chatWheels()) > 0, 'the focused chat never took the wheel');
   await chatAgent.getByRole('button', { name: 'Show the terminal' }).click();
   await chatAgent.locator('[data-pane-terminal]').waitFor();
   const chatPanel = page.locator(`[data-task-agent-panel="${implemented.pane_id}"]`);

@@ -1,4 +1,14 @@
-import { useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type Ref } from 'react';
+import {
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type Ref,
+} from 'react';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Button } from '@astryxdesign/core/Button';
@@ -414,17 +424,8 @@ export function TasksView({ send, request, onGoToPane, keys, selectedId, onSelec
         </VStack>
       )}
       {showDetail && (
-        <VStack className="min-w-0 flex-1 overflow-auto" gap={4}>
-          {(narrow || timeline) && selected && (
-            <Button
-              label={timeline ? 'Timeline' : 'All tasks'}
-              icon={<ArrowLeft />}
-              variant="ghost"
-              size="sm"
-              className="self-start"
-              onClick={() => setSelectedId(null)}
-            />
-          )}
+        // The container the detail's split measures: the list or timeline may take part of the width.
+        <div className="@container/detail flex min-h-0 min-w-0 flex-1 flex-col">
           {selected ? (
             <TaskDetail
               key={selected.id}
@@ -439,11 +440,25 @@ export function TasksView({ send, request, onGoToPane, keys, selectedId, onSelec
               onGoToPane={onGoToPane}
               paneExists={paneExists}
               send={send}
+              back={
+                (narrow || timeline) && (
+                  <Button
+                    label={timeline ? 'Timeline' : 'All tasks'}
+                    icon={<ArrowLeft />}
+                    variant="ghost"
+                    size="sm"
+                    className="self-start"
+                    onClick={() => setSelectedId(null)}
+                  />
+                )
+              }
             />
           ) : (
-            tasks.length === 0 && empty
+            <VStack className="min-h-0 flex-1 overflow-auto" gap={4}>
+              {tasks.length === 0 && empty}
+            </VStack>
           )}
-        </VStack>
+        </div>
       )}
     </HStack>
   );
@@ -570,6 +585,8 @@ interface DetailProps {
   onGoToPane: (paneId: string) => void;
   paneExists: (paneId: string | null) => boolean;
   send: (msg: ClientMessage) => void;
+  /** Leads back to the list or timeline, where they don't show beside it. */
+  back: ReactNode;
 }
 
 function TaskDetail({
@@ -584,6 +601,7 @@ function TaskDetail({
   onGoToPane,
   paneExists,
   send,
+  back,
 }: DetailProps) {
   const animate = useAnimate(task);
   const animations = useStore((s) => getAnimations(s.config));
@@ -788,52 +806,80 @@ function TaskDetail({
     </HStack>
   );
 
+  // From 95rem, where the agent's 3/5 fits about 80 columns at the default font, it sits beside the details at
+  // full height and only the details scroll; narrower, between the actions and the facts. One tree for both,
+  // so the agent's terminal and socket stay.
   return (
-    <VStack gap={4} data-task-detail={task.id} className="min-w-0">
-      <VStack gap={1}>
-        <HStack gap={2} vAlign="center">
-          <Text type="large" hasTabularNumbers>
-            #{task.id} {task.title}
+    <div
+      data-task-detail={task.id}
+      className={clsx(
+        'grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)] content-start gap-4 overflow-auto',
+        agentPane &&
+          '@min-[95rem]/detail:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] @min-[95rem]/detail:grid-rows-[minmax(0,1fr)] @min-[95rem]/detail:content-stretch @min-[95rem]/detail:gap-6 @min-[95rem]/detail:overflow-hidden',
+      )}
+    >
+      {/* Its children are the stack's rows until split, when it is the column that scrolls. */}
+      <div
+        data-task-details
+        className={clsx(
+          'contents',
+          agentPane &&
+            '@min-[95rem]/detail:grid @min-[95rem]/detail:min-h-0 @min-[95rem]/detail:grid-cols-[minmax(0,1fr)] @min-[95rem]/detail:content-start @min-[95rem]/detail:gap-4 @min-[95rem]/detail:overflow-auto',
+        )}
+      >
+        {back}
+        <VStack gap={1}>
+          <HStack gap={2} vAlign="center">
+            <Text type="large" hasTabularNumbers>
+              #{task.id} {task.title}
+            </Text>
+            {isDraft && <Badge label="Draft" variant="purple" />}
+            {task.phase === 'blocked' && <Badge label="Blocked" variant="neutral" />}
+          </HStack>
+          <Text type="supporting" color="secondary">
+            <Text type="inherit" className={clsx(animate && 'btm-task-shimmer')}>
+              {taskStatus(task)}
+            </Text>{' '}
+            · created {formatSince(task.created_at, now)} ago
           </Text>
-          {isDraft && <Badge label="Draft" variant="purple" />}
-          {task.phase === 'blocked' && <Badge label="Blocked" variant="neutral" />}
-        </HStack>
-        <Text type="supporting" color="secondary">
-          <Text type="inherit" className={clsx(animate && 'btm-task-shimmer')}>
-            {taskStatus(task)}
-          </Text>{' '}
-          · created {formatSince(task.created_at, now)} ago
-        </Text>
-      </VStack>
-      {task.body && (
-        // TaskDetail is keyed by task, so another task starts collapsed.
-        <CollapsibleText text={task.body} data-task-description />
+        </VStack>
+        {task.body && (
+          // TaskDetail is keyed by task, so another task starts collapsed.
+          <CollapsibleText text={task.body} data-task-description />
+        )}
+        {attention && (
+          <Banner
+            status={
+              ['error', 'agent_error', 'checks_failed', 'conflicts'].includes(attention.reason) ? 'error' : 'warning'
+            }
+            title={attentionTitle(task)}
+            description={attention.message ?? undefined}
+          />
+        )}
+        {actions}
+        {/* After the agent while stacked. */}
+        <div className="order-2 grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
+          <TaskFacts task={task} now={now} act={act} isBusy={isBusy} />
+          <TaskDependencies task={task} tasks={tasks} act={act} isBusy={isBusy} />
+          <TaskTimelineRow task={task} now={now} onSegment={(segment) => revealRow(task, segment, animations)} />
+          <TaskSteps
+            task={task}
+            animate={animate}
+            onRemoveStage={
+              canChangeStages(task) && !isBusy('remove_stage')
+                ? (index) => void act({ type: 'remove_stage', index, expected_stages: task.stages })
+                : undefined
+            }
+          />
+        </div>
+      </div>
+      {/* Under what it may be asking while stacked, so it has the width to draw; keyed, so another step's pane gets its own. */}
+      {agentPane && (
+        <div className="order-1 flex min-w-0 flex-col">
+          <TaskAgent key={agentPane} task={task} paneId={agentPane} send={send} onGoToPane={onGoToPane} />
+        </div>
       )}
-      {attention && (
-        <Banner
-          status={
-            ['error', 'agent_error', 'checks_failed', 'conflicts'].includes(attention.reason) ? 'error' : 'warning'
-          }
-          title={attentionTitle(task)}
-          description={attention.message ?? undefined}
-        />
-      )}
-      {actions}
-      {/* Full width, under what it may be asking, so the agent has room to draw; keyed, so another step's pane gets its own. */}
-      {agentPane && <TaskAgent key={agentPane} task={task} paneId={agentPane} send={send} onGoToPane={onGoToPane} />}
-      <TaskFacts task={task} now={now} act={act} isBusy={isBusy} />
-      <TaskDependencies task={task} tasks={tasks} act={act} isBusy={isBusy} />
-      <TaskTimelineRow task={task} now={now} onSegment={(segment) => revealRow(task, segment, animations)} />
-      <TaskSteps
-        task={task}
-        animate={animate}
-        onRemoveStage={
-          canChangeStages(task) && !isBusy('remove_stage')
-            ? (index) => void act({ type: 'remove_stage', index, expected_stages: task.stages })
-            : undefined
-        }
-      />
-    </VStack>
+    </div>
   );
 }
 
