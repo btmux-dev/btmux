@@ -189,8 +189,8 @@ test('active time collapses idle spans over the threshold into breaks', () => {
   expect(night + 400 - (night + 100)).toBe(BREAK_THRESHOLD);
   expect(active.x(0)).toBe(0);
   expect(active.x(night + 400)).toBeCloseTo(1);
-  // The first step takes its share of the 500 s kept, less the break's 3%.
-  expect(active.x(100)).toBeCloseTo(0.194);
+  // The first step takes its share of the 500 s kept, less the break's width.
+  expect(active.x(100)).toBeCloseTo((100 / 500) * (1 - BREAK_PX / DEFAULT_WIDTH));
   expect(active.x(night) - active.x(100)).toBeLessThan(0.05);
   // Monotonic through the break.
   expect(active.x(night / 2)).toBeGreaterThan(active.x(100));
@@ -391,4 +391,45 @@ test('the recent window keeps tasks at work in the last day of activity, and tho
   expect(recent.length).toBe(5);
   expect(recent.every((r) => Math.max(...r.map((s) => s.end)) >= latest - RECENT_SPAN)).toBe(true);
   expect(isRecent([], latest)).toBe(true);
+});
+
+test('with no work at all, active time is linear rather than all breaks', () => {
+  // Stuck in setup for 20 minutes.
+  const setup = task({ phase: 'setup', created_at: 0 });
+  const scale = timeScale(taskSegments(setup, 1200), 'active', 351);
+  expect(scale.breaks).toEqual([]);
+  expect(scale.x(scale.end)).toBe(1);
+  expect(scale.x(600)).toBeCloseTo(0.5);
+  // A step waited on for its whole length.
+  const waited = task({
+    steps: [step({ started_at: 0, ended_at: 3600, waits: [{ since: 0, until: 3600, reason: 'question' }] })],
+  });
+  const waitScale = timeScale(taskSegments(waited, 3600), 'active', 351);
+  expect(waitScale.breaks).toEqual([]);
+  expect(waitScale.x(waitScale.end)).toBe(1);
+});
+
+test('tick labels stay inside the track', () => {
+  const start = new Date(2026, 11, 1, 0, 25).getTime() / 1000;
+  const spans = [6 * 3600, 40 * 3600, 79 * 3600, 3 * 86400];
+  for (const span of spans) {
+    const t = task({ created_at: start, phase: 'done', finished_at: start + span, steps: [step({ started_at: start, ended_at: start + span })] });
+    for (const mode of ['active', 'wall'] as const) {
+      for (const width of [320, 351, 800]) {
+        for (const m of ticks(timeScale(taskSegments(t, 0), mode, width), width)) {
+          const [a, b] = labelExtent(m.at, m.label, width);
+          expect(a).toBeGreaterThanOrEqual(0);
+          expect(b).toBeLessThanOrEqual(width + 1e-9);
+        }
+      }
+    }
+  }
+});
+
+test('a wall-clock span crossing one midnight keeps round times on a phone', () => {
+  const start = new Date(2026, 11, 1, 0, 25).getTime() / 1000;
+  const t = task({ created_at: start, phase: 'done', finished_at: start + 40 * 3600, steps: [step({ started_at: start, ended_at: start + 40 * 3600 })] });
+  const marks = ticks(timeScale(taskSegments(t, 0), 'wall', 351), 351);
+  expect(marks.filter((m) => m.day).length).toBe(1);
+  expect(marks.filter((m) => !m.day).length).toBeGreaterThanOrEqual(1);
 });

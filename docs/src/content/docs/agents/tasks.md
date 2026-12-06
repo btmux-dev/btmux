@@ -425,9 +425,13 @@ report.
 
 Idle time can hide the work: a task that waited overnight for its merge would
 squash its steps into a sliver. **Active time**, the default for all tasks,
-collapses idle spans over 5 minutes into a break mark. **Wall clock** shows
-real time, with day boundaries. On a phone, the rows scroll sideways while the
-task names stay put.
+collapses the longest idle spans into break marks, as many as the width has
+room for, and keeps every run of work wide enough to see. A task's row shows
+a break only if the task ran across it. **Wall clock** shows real time, with
+day boundaries.
+
+The timeline first shows the tasks at work in the last day; **Show older
+tasks** adds the rest. On a phone, each task's name sits above its bar.
 
 ## When a task needs you
 

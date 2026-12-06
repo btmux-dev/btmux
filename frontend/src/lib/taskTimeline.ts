@@ -330,9 +330,12 @@ export function timeScale(segments: Segment[], mode: TimeMode, width = DEFAULT_W
   // Drop those that would take less room uncollapsed than collapsed; each dropped one shrinks the rest.
   for (;;) {
     const kept = end - start - long.reduce((sum, [a, b]) => sum + (b - a), 0);
-    const room = 1 - long.length * breakFrac;
     const shortest = long[long.length - 1];
-    if (!shortest || ((shortest[1] - shortest[0]) / (kept + shortest[1] - shortest[0])) * room > breakFrac) break;
+    if (!shortest) break;
+    const g = shortest[1] - shortest[0];
+    // Uncollapsed, it shares the room its own break frees.
+    const room = 1 - (long.length - 1) * breakFrac;
+    if (kept > 0 && (g / (kept + g)) * room > breakFrac) break;
     long = long.slice(0, -1);
   }
   long.sort((p, q) => p[0] - q[0]);
@@ -377,7 +380,13 @@ export interface Tick {
   label: string;
   /** A day boundary rather than a time of day. */
   day: boolean;
+  /** How the label sits on its tick, so it stays inside the track. */
+  align: LabelAlign;
 }
+
+export type LabelAlign = 'start' | 'center' | 'end';
+
+type Mark = Omit<Tick, 'align'>;
 
 const TICK_STEPS = [60, 300, 900, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 86400, 2 * 86400, 7 * 86400];
 
@@ -401,12 +410,22 @@ export const CHAR_PX = 7.5;
 /** Space kept between labels, in pixels. */
 const LABEL_GAP = 12;
 
-/** A label's extent in pixels, as `Axis` places it: from the left edge, centered, or to the right edge. */
+/** Centered on its tick, unless that would cross an edge of the track: then from or to it. */
+export function labelAlign(at: number, label: string, width: number): LabelAlign {
+  const w = label.length * CHAR_PX;
+  const px = at * width;
+  if (px - w / 2 < 0) return 'start';
+  if (px + w / 2 > width) return 'end';
+  return 'center';
+}
+
+/** A label's extent in pixels, as `Axis` places it. */
 export function labelExtent(at: number, label: string, width: number): [number, number] {
   const w = label.length * CHAR_PX;
   const px = at * width;
-  if (at < 0.05) return [px, px + w];
-  if (at > 0.95) return [px - w, px];
+  const align = labelAlign(at, label, width);
+  if (align === 'start') return [px, px + w];
+  if (align === 'end') return [px - w, px];
   return [px - w / 2, px + w / 2];
 }
 
@@ -420,16 +439,17 @@ const collides = (a: [number, number], b: [number, number]) => a[0] < b[1] + LAB
  */
 export function ticks(scale: TimeScale, width = DEFAULT_WIDTH): Tick[] {
   const span = scale.end - scale.start;
-  const extent = (t: Tick) => labelExtent(t.at, t.label, width);
+  const extent = (t: Mark) => labelExtent(t.at, t.label, width);
+  const aligned = (marks: Mark[]): Tick[] => marks.map((t) => ({ ...t, align: labelAlign(t.at, t.label, width) }));
   if (scale.mode === 'active') {
-    const label = (time: number, prev: Tick | undefined) =>
+    const label = (time: number, prev: Mark | undefined) =>
       prev
         ? date(time) === date(prev.time)
           ? clock(time)
           : `${date(time)} ${clock(time)}`
         : `${date(time)} ${clock(time)}`;
     const times = [...new Set([scale.start, ...scale.breaks.map((b) => b.end), scale.end])];
-    const out: Tick[] = [];
+    const out: Mark[] = [];
     times.forEach((time, i) => {
       const make = () => ({ at: scale.x(time), time, label: label(time, out[out.length - 1]), day: false });
       let tick = make();
@@ -442,7 +462,7 @@ export function ticks(scale: TimeScale, width = DEFAULT_WIDTH): Tick[] {
       const last = out[out.length - 1];
       if (!last || !collides(extent(last), extent(tick))) out.push(tick);
     });
-    return out;
+    return aligned(out);
   }
   // Candidates by priority: day boundaries, then round times at a step leaving room for their labels.
   const count = Math.max(2, Math.floor(width / 90));
@@ -451,8 +471,11 @@ export function ticks(scale: TimeScale, width = DEFAULT_WIDTH): Tick[] {
   // Every few days when there are more than fit.
   const every = Math.ceil(allDays.length / count);
   const days = allDays.filter((_, i) => i % every === 0);
-  const candidates: Tick[] = days.map((time) => ({ at: scale.x(time), time, label: date(time), day: true }));
-  if (step < 86400) {
+  const candidates: Mark[] = days.map((time) => ({ at: scale.x(time), time, label: date(time), day: true }));
+  // With a day boundary or none, round times still fit: twice a day at most.
+  const clockStep = step < 86400 ? step : days.length < 2 ? 12 * 3600 : null;
+  if (clockStep != null) {
+    const step = clockStep;
     // Round to the step in local time.
     const offset = new Date(scale.start * 1000).getTimezoneOffset() * 60;
     let time = Math.ceil((scale.start - offset) / step) * step + offset;
@@ -470,11 +493,11 @@ export function ticks(scale: TimeScale, width = DEFAULT_WIDTH): Tick[] {
         candidates.push({ at: scale.x(time), time, label: label(time), day: false });
     }
   }
-  const out: Tick[] = [];
+  const out: Mark[] = [];
   for (const tick of candidates) {
     if (!out.some((kept) => collides(extent(kept), extent(tick)))) out.push(tick);
   }
-  return out.sort((a, b) => a.at - b.at);
+  return aligned(out.sort((a, b) => a.at - b.at));
 }
 
 /** How far back from the latest activity the all-tasks timeline shows by default. */

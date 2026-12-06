@@ -965,6 +965,10 @@ try {
         .map((el) => el.getBoundingClientRect())
         .sort((a, b) => a.left - b.left);
       if (labels.length < 2) out.push(`${labels.length} tick labels`);
+      const axis = document.querySelector('[data-task-timeline-all] [data-timeline-axis]')!.getBoundingClientRect();
+      for (const r of labels) {
+        if (r.left < axis.left - 0.5 || r.right > axis.right + 0.5) out.push(`a tick label outside the axis: ${r.left}–${r.right}`);
+      }
       labels.slice(1).forEach((r, i) => {
         if (r.left < labels[i].right) out.push(`tick labels overlap at ${r.left}`);
       });

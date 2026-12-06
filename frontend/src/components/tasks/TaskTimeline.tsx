@@ -284,7 +284,7 @@ function Axis({ marks, ref }: { marks: Tick[]; ref?: Ref<HTMLDivElement> }) {
           color="secondary"
           hasTabularNumbers
           data-timeline-tick
-          className={`absolute top-0 whitespace-nowrap ${tick.at < 0.05 ? '' : tick.at > 0.95 ? '-translate-x-full' : '-translate-x-1/2'}`}
+          className={`absolute top-0 whitespace-nowrap ${tick.align === 'start' ? '' : tick.align === 'end' ? '-translate-x-full' : '-translate-x-1/2'}`}
           style={{ left: `${tick.at * 100}%` }}
         >
           {tick.label}
