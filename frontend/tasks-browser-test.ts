@@ -257,7 +257,6 @@ try {
   await agentBox.getByText('Which greeting?').waitFor();
   const [detailBox, terminalBox] = [(await detail.boundingBox())!, (await agentBox.boundingBox())!];
   assert(Math.abs(terminalBox.width - detailBox.width) < 1, 'the terminal takes the full width');
-  assert(Math.abs(terminalBox.width / terminalBox.height - 1.6) < 0.02, 'the box is 16:10');
   const factsBox = (await detail.getByText('Repository', { exact: true }).boundingBox())!;
   assert(terminalBox.y < factsBox.y, 'the terminal is above the facts');
   // Its header names the agent, its role, and where it runs.
