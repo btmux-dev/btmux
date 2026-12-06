@@ -241,7 +241,7 @@ OSC 7501, so it has no screen manifest.
 `popup.rs` implements `btmux popup` (alias `display-popup`): a program in a PTY
 outside the layout tree, owned by the pane it opened over (`Popups` in
 `SessionManager`), shown by tabs showing that pane's window in `PopupDialog`
-(the file browser's size, `lib/wideDialog.ts`), which attaches through
+(the file browser's size class, XL in `lib/dialogSize.ts`), which attaches through
 `/ws/pane/{popup id}` like a pane (`find_pty`), so spawning is lazy and replay,
 size ownership, and query interception are a pane's. Several arguments exec;
 one is a shell command line (`PopupCommand`). The CLI sends its cwd and whole
@@ -631,6 +631,9 @@ Follow `frontend/AGENTS.md` and inspect component docs with `cd frontend && npx
 astryx component <Name>`. `BtmuxTheme.tsx` derives the Astryx theme from the
 resolved terminal palette and font family, including settings previews; semantic
 colors and contrast belong in `lib/astryx-theme.ts`.
+Dialogs take a size class from `lib/dialogSize.ts` (S 420px, M 640px, L 960px,
+XL `min(1440px, 94vw)` × 88dvh; `fixed` keeps tabbed ones one height), and
+fill the screen on narrow ones.
 Loading indicators use `components/Spinner.tsx` (the app mark's wave), not
 Astryx's `Spinner`; Astryx `Button`/`IconButton` `isLoading` still draw its ring.
 

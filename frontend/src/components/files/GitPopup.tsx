@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import { dialogSize } from '../../lib/dialogSize';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Layout, LayoutContent, LayoutFooter, HStack, Section, VStack } from '@astryxdesign/core/Layout';
 import { List, ListItem } from '@astryxdesign/core/List';
@@ -952,7 +953,7 @@ function GitPopupDialog({
       ref={dialogRef}
       isOpen
       onOpenChange={(open) => !open && close()}
-      width={kind === 'branch' ? 1040 : isListKind(kind) ? 760 : 520}
+      {...dialogSize(kind === 'branch' ? 'L' : isListKind(kind) ? 'M' : 'S')}
       onMouseDown={(event) => event.stopPropagation()}
       onKeyDown={onKeyDown}
     >

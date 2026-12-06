@@ -616,7 +616,7 @@ try {
   assert(await addLayer.isDisabled(), 'the stack must stop at 8 layers');
 
   const layers = await preview();
-  await dialog.getByRole('switch', { name: 'Show TOML', exact: true }).click();
+  await dialog.getByRole('tab', { name: 'Config file', exact: true }).click();
   await dialog.getByRole('button', { name: 'Copy TOML', exact: true }).click();
   const toml = await page.evaluate(() => navigator.clipboard.readText());
   const exported = (Bun.TOML.parse(toml) as any)['wallpaper-shader'].map((entry: any) => layer(entry.shader, entry));

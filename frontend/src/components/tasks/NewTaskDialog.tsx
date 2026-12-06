@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import { dialogSize } from '../../lib/dialogSize';
 import { Layout, LayoutContent, LayoutFooter, HStack, VStack } from '@astryxdesign/core/Layout';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { TextArea } from '@astryxdesign/core/TextArea';
@@ -674,8 +675,7 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete }: Pro
         if (!value) close();
       }}
       purpose="form"
-      width={860}
-      maxHeight="90dvh"
+      {...dialogSize('L')}
       onKeyDown={(e: React.KeyboardEvent) => {
         if (layerTakesEscape(e)) return;
         // React bubbles portal events to agent view's handler.

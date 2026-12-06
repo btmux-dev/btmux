@@ -2966,7 +2966,7 @@ async fn api_wallpaper_check(
     Json(crate::wallpaper::check(&query.source).await)
 }
 
-/// Settings' Show TOML: config.toml as saving the overrides plus the body
+/// Settings' Config file tab: config.toml as saving the overrides plus the body
 /// would write it, and as Nix. Errors are plain text.
 async fn api_config_preview(
     State(state): State<AppState>,

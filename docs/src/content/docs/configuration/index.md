@@ -39,9 +39,9 @@ full message.
 Press `<prefix> + :` and choose `config: open settings` for live previews.
 **Apply** changes the running server until it restarts or reloads
 `config.toml`. **Save** edits the file and preserves comments and other
-settings. **Show TOML** shows the file Save would write, to copy when the
-file is read-only. Switch it to **Home Manager** for the same settings as Nix,
-to replace your
+settings. The **Config file** tab shows the file Save would write, to copy
+when the file is read-only; a failed Save opens it. Switch it to **Home
+Manager** for the same settings as Nix, to replace your
 [`programs.btmux.settings`](../start/installation.mdx#nix).
 To find a setting, type its name: the search field above the tabs lists
 matches from every tab.
@@ -60,12 +60,12 @@ and About marks the version with an arrow (a check when it is up to date). See [
 
 ## Where things are set
 
-| To change                         | See                                          |
-| --------------------------------- | -------------------------------------------- |
-| The prefix and key bindings       | [Key bindings](keybindings.md)               |
-| Colors, fonts, wallpapers         | [Appearance](../features/appearance.md)      |
-| What `<prefix> + e` opens         | [Editors](../features/editors.md)            |
-| The sandbox VM                    | [Sandboxed sessions](../features/sandbox.md) |
-| Notifications                     | [Coding agents](../agents/index.md#notifications) |
-| Separate servers and saved state  | [Profiles](profiles.md)                      |
-| Server flags and every command    | [All commands](commands.md)                  |
+| To change                        | See                                               |
+| -------------------------------- | ------------------------------------------------- |
+| The prefix and key bindings      | [Key bindings](keybindings.md)                    |
+| Colors, fonts, wallpapers        | [Appearance](../features/appearance.md)           |
+| What `<prefix> + e` opens        | [Editors](../features/editors.md)                 |
+| The sandbox VM                   | [Sandboxed sessions](../features/sandbox.md)      |
+| Notifications                    | [Coding agents](../agents/index.md#notifications) |
+| Separate servers and saved state | [Profiles](profiles.md)                           |
+| Server flags and every command   | [All commands](commands.md)                       |

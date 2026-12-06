@@ -12,6 +12,7 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Stepper, Step as StepperStep } from '@astryxdesign/core/Stepper';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
+import { DIALOG_WIDTHS } from '../../lib/dialogSize';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Selector } from '@astryxdesign/core/Selector';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
@@ -249,6 +250,7 @@ export function TasksView({ request, onGoToPane, keys }: Props) {
         onOpenChange={(open) => {
           if (!open) setConfirm(null);
         }}
+        width={DIALOG_WIDTHS.S}
         title={confirm?.title ?? ''}
         description={confirm?.description ?? ''}
         actionLabel={confirm?.actionLabel ?? ''}

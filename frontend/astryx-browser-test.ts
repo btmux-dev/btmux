@@ -178,7 +178,10 @@ try {
   await dot.waitFor();
   const aboutButton = page.getByRole('button', { name: `About btmux (${updateLabel})`, exact: true });
   await aboutButton.hover();
-  await page.getByRole('tooltip').filter({ hasText: `About btmux: ${updateLabel}` }).waitFor();
+  await page
+    .getByRole('tooltip')
+    .filter({ hasText: `About btmux: ${updateLabel}` })
+    .waitFor();
   await aboutButton.click();
   await about.locator('[data-update-state="available"]').waitFor();
   await about.getByText(updateLabel).waitFor();
@@ -271,9 +274,11 @@ try {
     assert.equal(await tcpRow.count(), 1, 'listener and connections share one port/PID row');
     assert.equal(await tcpRow.locator('td').nth(3).innerText(), 'LISTEN');
     // Short columns fit their values; addresses and names truncate inside theirs.
-    const clippedPorts = await viewer.locator('tr[data-port-focused] > td').evaluateAll((cells) =>
-      cells.filter((cell) => cell.scrollWidth > cell.clientWidth).map((cell) => cell.textContent),
-    );
+    const clippedPorts = await viewer
+      .locator('tr[data-port-focused] > td')
+      .evaluateAll((cells) =>
+        cells.filter((cell) => cell.scrollWidth > cell.clientWidth).map((cell) => cell.textContent),
+      );
     assert.deepEqual(clippedPorts, []);
     const details = viewer.getByRole('table', { name: `Connections for port ${tcpPort}, PID ${process.pid}` });
     assert.equal(await details.count(), 0, 'connection details are collapsed initially');
@@ -283,7 +288,10 @@ try {
     await details.waitFor();
     assert.equal(await details.getByRole('row').count(), 4, 'listener plus two accepted connections');
     assert.equal(
-      await details.locator('td').first().evaluate((cell) => getComputedStyle(cell).whiteSpace),
+      await details
+        .locator('td')
+        .first()
+        .evaluate((cell) => getComputedStyle(cell).whiteSpace),
       'normal',
       "an expanded row's sockets wrap",
     );
@@ -345,8 +353,7 @@ try {
       return !!list && list.scrollWidth > list.clientWidth;
     });
     const scrollLeft = () => portList.evaluate((list) => list.scrollLeft);
-    const focusedExpanded = () =>
-      viewer.locator('tr[data-port-focused="true"]').getAttribute('aria-expanded');
+    const focusedExpanded = () => viewer.locator('tr[data-port-focused="true"]').getAttribute('aria-expanded');
     await page.keyboard.press('ArrowRight');
     await waitForAsync(page, async () => document.querySelector('[data-port-list]')!.scrollLeft > 0);
     assert.equal(await focusedExpanded(), 'false', 'ArrowRight scrolls instead of unfolding');
@@ -478,7 +485,10 @@ try {
     assert.equal(await selectedKind(), 'pane');
     await page.keyboard.press('h');
     await portRow.waitFor({ state: 'detached' });
-    await usage.locator('[aria-selected="true"]').getByRole('button', { name: /^Unfold / }).click();
+    await usage
+      .locator('[aria-selected="true"]')
+      .getByRole('button', { name: /^Unfold / })
+      .click();
     await portRow.waitFor();
     await page.keyboard.press('h');
     await portRow.waitFor({ state: 'detached' });
@@ -500,13 +510,14 @@ try {
     await page.keyboard.press('l');
     await portRow.waitFor();
     // Every column has room for its value.
-    const clipped = await usage.locator('[data-usage-kind="session"] td').evaluateAll((cells) =>
-      cells.filter((cell) => cell.scrollWidth > cell.clientWidth).map((cell) => cell.textContent),
-    );
+    const clipped = await usage
+      .locator('[data-usage-kind="session"] td')
+      .evaluateAll((cells) =>
+        cells.filter((cell) => cell.scrollWidth > cell.clientWidth).map((cell) => cell.textContent),
+      );
     assert.deepEqual(clipped, []);
     // Snapshots leave the scroll position alone; moving focus reveals the row.
-    const countReveals = () =>
-      page.evaluate(() => (window as unknown as { usageReveals: number }).usageReveals);
+    const countReveals = () => page.evaluate(() => (window as unknown as { usageReveals: number }).usageReveals);
     await page.evaluate(() => {
       const state = window as unknown as { usageReveals: number };
       state.usageReveals = 0;
@@ -552,7 +563,10 @@ try {
     assert(scopedRows.length > 0 && scopedRows.every((id) => id === pane), 'a port row scopes to its pane');
     await page.keyboard.press('Tab');
     await viewer.getByRole('button', { name: 'esc: show all', exact: true }).waitFor();
-    assert((await listedPanes()).every((id) => id === pane), 'the scope survives leaving pane usage');
+    assert(
+      (await listedPanes()).every((id) => id === pane),
+      'the scope survives leaving pane usage',
+    );
     await page.keyboard.press('p');
     await viewer.getByText(String(usagePort), { exact: true }).first().waitFor();
     await page.keyboard.press('p');
@@ -743,7 +757,7 @@ try {
   await page.keyboard.press('Shift+Tab');
   assert.equal(await settingsTab(), firstTab, 'Shift+Tab selects the previous tab');
   await page.keyboard.press('Shift+Tab');
-  assert.equal(await settingsTab(), 'Connect', 'Shift+Tab wraps to the last tab');
+  assert.equal(await settingsTab(), 'Config file', 'Shift+Tab wraps to the last tab');
   await page.keyboard.press('Tab');
   // ArrowDown enters the panel, where Tab moves between its controls.
   await page.keyboard.press('ArrowDown');
@@ -779,7 +793,7 @@ try {
   await page.mouse.move(0, 0);
   await dialog.getByLabel('File level', { exact: true }).focus();
   const footer: (string | undefined)[] = [];
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 4; i++) {
     await page.keyboard.press('Tab');
     footer.push(
       await page.evaluate(() => {
@@ -788,7 +802,7 @@ try {
       }),
     );
   }
-  assert.deepEqual(footer, ['Reset', 'Show TOML', 'Close', 'Apply', 'Save']);
+  assert.deepEqual(footer, ['Reset', 'Close', 'Apply', 'Save']);
   assert.equal(await settingsTab(), 'Logging', 'Tab in the footer keeps the tab');
   // Typing outside a field searches every tab.
   const search = dialog.getByRole('textbox', { name: 'Search settings', exact: true });
@@ -871,8 +885,10 @@ try {
     bindLabel,
     'the edited binding keeps focus',
   );
+  // The config file is a tab, and the dialog keeps its size.
+  const settingsBox = (await dialog.boundingBox())!;
+  await dialog.getByRole('tab', { name: 'Config file', exact: true }).click();
   // ArrowDown stays in the generated TOML.
-  await dialog.getByRole('switch', { name: 'Show TOML', exact: true }).click();
   await dialog.getByRole('textbox', { name: 'Generated TOML', exact: true }).focus();
   await page.keyboard.press('ArrowDown');
   assert.equal(await page.evaluate(() => document.activeElement?.tagName), 'TEXTAREA');
@@ -887,7 +903,7 @@ try {
   assert(nixText.includes('\nprograms.btmux.settings = {\n'), nixText);
   assert.match(nixText.slice(nixText.indexOf('\n  keys = {\n')), /^ {4}[\w-]+ = "F9";$/m);
   await dialog.getByRole('radio', { name: 'config.toml', exact: true }).click();
-  await dialog.getByRole('switch', { name: 'Show TOML', exact: true }).click();
+  assert.deepEqual(await dialog.boundingBox(), settingsBox, 'the config file tab keeps the size');
   await page.keyboard.press('Escape');
   if (await dialog.count()) await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'hidden' });
@@ -1027,11 +1043,7 @@ try {
     page.waitForFunction(() => {
       const options = document.querySelectorAll('dialog[open] [role="option"]');
       const active = document.querySelector('dialog[open] input')?.getAttribute('aria-activedescendant');
-      return (
-        options.length === 3 &&
-        options[0].getAttribute('data-value') === 'about' &&
-        options[0].id === active
-      );
+      return options.length === 3 && options[0].getAttribute('data-value') === 'about' && options[0].id === active;
     });
   await page.keyboard.type('ab');
   await aboutHighlighted();
@@ -1074,7 +1086,10 @@ try {
   await health.getByText('ripgrep', { exact: true }).waitFor();
   // Results stream in after the list of checks.
   await page.waitForFunction(() => !document.querySelector('[data-health-checking]'));
-  await health.getByText('No problems found').or(health.getByText(/^Needs attention/)).waitFor();
+  await health
+    .getByText('No problems found')
+    .or(health.getByText(/^Needs attention/))
+    .waitFor();
   await health.getByText('This browser', { exact: true }).waitFor();
   await health.getByText('WebGPU', { exact: true }).waitFor();
   await health.getByText("Allow clipboard access in the browser's site settings.").waitFor();

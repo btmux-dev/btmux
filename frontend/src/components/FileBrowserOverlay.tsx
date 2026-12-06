@@ -1630,7 +1630,7 @@ export function FileBrowserOverlay({ cwd, sessionId, paneId, send, onClose }: Fi
   // Popup keys only work once status confirms a repository.
   const repoHints = gitStatus?.is_repo ? allHints : allHints.filter((hint) => !GIT_POPUP_HINTS.includes(hint));
   // Narrow screens already fill the screen.
-  const hints = narrow ? repoHints.filter((hint) => hint !== FULLSCREEN_HINT) : repoHints;
+  const hints = narrow ? repoHints.filter((hint) => hint !== MAXIMIZE_HINT) : repoHints;
 
   return (
     <VStack
@@ -1860,7 +1860,7 @@ function nextDiffContext(key: string, lines: number): number {
 
 const GIT_POPUP_HINTS: Hint[] = Object.entries(GIT_POPUP_KEYS).map(([key, kind]) => ({ keys: [key], label: kind }));
 
-const FULLSCREEN_HINT: Hint = { keys: ['m'], label: 'fullscreen' };
+const MAXIMIZE_HINT: Hint = { keys: ['m'], label: 'maximize' };
 
 const GIT_EXIT_HINTS: Hint[] = [{ keys: ['esc', 'q'], label: 'exit git' }];
 
@@ -1873,7 +1873,7 @@ const GIT_LOG_HINTS: Hint[] = [
   { keys: ['j', 'k'], label: 'navigate commits' },
   { keys: ['g', 'G'], label: 'top/bottom' },
   { keys: ['ctrl+d', 'ctrl+u'], label: 'scroll diff' },
-  FULLSCREEN_HINT,
+  MAXIMIZE_HINT,
   { keys: ['/'], label: 'filter' },
   { keys: ['s'], label: 'status' },
 ];
@@ -1887,7 +1887,7 @@ const GIT_STATUS_HINTS: Hint[] = [
   { keys: ['h', 'l'], label: 'fold/unfold' },
   { keys: ['enter'], label: 'open' },
   { keys: ['ctrl+d', 'ctrl+u'], label: 'scroll diff' },
-  FULLSCREEN_HINT,
+  MAXIMIZE_HINT,
   { keys: ['s'], label: 'stage' },
   { keys: ['S'], label: 'stage all' },
   { keys: ['u'], label: 'unstage' },
@@ -1925,7 +1925,7 @@ const BROWSE_HINTS: Hint[] = [
   { keys: ['h'], label: 'up' },
   { keys: ['~'], label: 'home' },
   { keys: ['ctrl+d', 'ctrl+u'], label: 'scroll' },
-  FULLSCREEN_HINT,
+  MAXIMIZE_HINT,
   { keys: ['/'], label: 'filter' },
   { keys: ['f', 's'], label: 'search' },
   { keys: ['.'], label: 'dotfiles' },

@@ -25,6 +25,11 @@ actions, saved state, and API types can change in any release.
 - A task's description starts collapsed to its first line in the Tasks tab,
   with **Show more** to read the rest, so its steps stay in view.
   ([PR 270](https://github.com/btmux-dev/btmux/pull/270))
+- Dialogs come in four fixed sizes, so none fills a desktop screen: the file
+  browser, Git mode, process viewer, and popups are the largest, and tabbed
+  dialogs keep their height when you switch tabs. The file browser's `m`
+  fills the dialog with the preview rather than the screen, and Settings
+  shows config.toml in a **Config file** tab instead of widening.
 
 ## [0.0.238] - 2026-12-05
 
@@ -134,7 +139,7 @@ actions, saved state, and API types can change in any release.
 
 - Draft tasks: saved and listed, but not run until you start them, and
   editable until then. Create one with **Save as draft**, `btmux task create
-  --draft`, or `draft` over REST and MCP; agents in a task's panes may create
+--draft`, or `draft` over REST and MCP; agents in a task's panes may create
   drafts.
   ([#252](https://github.com/btmux-dev/btmux/pull/252))
 - The native editor supports C# with Roslyn (`roslyn-ls`) when it is on

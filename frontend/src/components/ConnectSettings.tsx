@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Trash2 } from 'lucide-react';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
+import { DIALOG_WIDTHS } from '../lib/dialogSize';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
@@ -316,6 +317,7 @@ export function ConnectSettings({ status }: { status: ConnectStatus }) {
       <AlertDialog
         isOpen={removing !== null}
         onOpenChange={(open) => !open && setRemoving(null)}
+        width={DIALOG_WIDTHS.S}
         title="Remove this passkey?"
         description={`${removing?.label ?? 'It'} can no longer sign in, and browsers signed in with it are signed out.${thisBrowser}`}
         actionLabel="Remove passkey"
@@ -325,6 +327,7 @@ export function ConnectSettings({ status }: { status: ConnectStatus }) {
       <AlertDialog
         isOpen={signingOut}
         onOpenChange={setSigningOut}
+        width={DIALOG_WIDTHS.S}
         title="Sign out everywhere?"
         description={`Every browser signed in through the relay is signed out and its terminals close.${relayed ? ' This browser too.' : ''} Passkeys stay enrolled.`}
         actionLabel="Sign out everywhere"

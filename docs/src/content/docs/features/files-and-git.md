@@ -16,26 +16,26 @@ footer lists the available keys.
 ![The file browser with a rendered Markdown preview](../../../assets/screenshots/file-browser-dark.png)
 ![The file browser with a rendered Markdown preview](../../../assets/screenshots/file-browser-light.png)
 
-| Key                         | Action                                                 |
-| --------------------------- | ------------------------------------------------------ |
-| `j` / `k`, arrows           | Move                                                   |
-| `g` / `G`                   | First / last entry                                     |
-| `l`, Right                  | Enter a directory                                      |
-| `h`, Left, Backspace        | Parent directory                                       |
-| `~`                         | Home                                                   |
-| `Enter`                     | Open a file in the [editor](editors.md), or `cd` the pane to a directory |
-| `Ctrl+Enter`                | Type the path into the pane                            |
-| `/`                         | Filter this directory by name                          |
-| `f` / `s`                   | Search file names / file contents below this directory |
-| `.` / `i`                   | Show dotfiles / gitignored files                       |
-| `Space`                     | Select several entries                                 |
-| `y` / `x` / `p`             | Copy / cut / paste                                     |
-| `a`                         | New file or folder (end the name with `/` for a folder) |
-| `r`                         | Rename                                                 |
-| `d` / `D`                   | Move to trash / delete permanently (asks first)        |
-| `Ctrl+D` / `Ctrl+U`         | Scroll the preview                                     |
-| `m`, `w`                    | Preview fullscreen, wrap lines                         |
-| `q`, `Esc`                  | Close                                                  |
+| Key                  | Action                                                                   |
+| -------------------- | ------------------------------------------------------------------------ |
+| `j` / `k`, arrows    | Move                                                                     |
+| `g` / `G`            | First / last entry                                                       |
+| `l`, Right           | Enter a directory                                                        |
+| `h`, Left, Backspace | Parent directory                                                         |
+| `~`                  | Home                                                                     |
+| `Enter`              | Open a file in the [editor](editors.md), or `cd` the pane to a directory |
+| `Ctrl+Enter`         | Type the path into the pane                                              |
+| `/`                  | Filter this directory by name                                            |
+| `f` / `s`            | Search file names / file contents below this directory                   |
+| `.` / `i`            | Show dotfiles / gitignored files                                         |
+| `Space`              | Select several entries                                                   |
+| `y` / `x` / `p`      | Copy / cut / paste                                                       |
+| `a`                  | New file or folder (end the name with `/` for a folder)                  |
+| `r`                  | Rename                                                                   |
+| `d` / `D`            | Move to trash / delete permanently (asks first)                          |
+| `Ctrl+D` / `Ctrl+U`  | Scroll the preview                                                       |
+| `m`, `w`             | Preview fills the dialog, wrap lines                                     |
+| `q`, `Esc`           | Close                                                                    |
 
 Previews cover code with syntax highlighting, Markdown, JSON, CSV, images,
 PDF, video, audio, and HTML (rendered without scripts; `v` shows the source).
@@ -54,33 +54,33 @@ uppercase letter.
 ![Git mode: staged, unstaged, and untracked files beside a diff](../../../assets/screenshots/git-mode-dark.png)
 ![Git mode: staged, unstaged, and untracked files beside a diff](../../../assets/screenshots/git-mode-light.png)
 
-| Key                 | Action                                              |
-| ------------------- | --------------------------------------------------- |
-| `s` / `u`           | Stage / unstage the file (on a header: the section) |
-| `S` / `U`           | Stage / unstage everything                          |
-| `d` / `D`           | Discard the file's changes / all unstaged changes (asks first) |
-| `c`                 | Commit: subject and body, `Ctrl+Enter` to confirm   |
-| `Enter`             | Open the file in the editor, at the first change    |
-| `o`                 | Log: the latest 200 commits with their diffs; `s` returns |
-| `w`                 | Ignore whitespace in diffs                          |
-| `+` / `-` / `0`     | More / fewer / default context lines                |
-| `/`                 | Filter files, or commits in the log                 |
-| `Tab`, `h` / `l`    | Fold and unfold sections                            |
-| `q`, `Esc`          | Close                                               |
+| Key              | Action                                                         |
+| ---------------- | -------------------------------------------------------------- |
+| `s` / `u`        | Stage / unstage the file (on a header: the section)            |
+| `S` / `U`        | Stage / unstage everything                                     |
+| `d` / `D`        | Discard the file's changes / all unstaged changes (asks first) |
+| `c`              | Commit: subject and body, `Ctrl+Enter` to confirm              |
+| `Enter`          | Open the file in the editor, at the first change               |
+| `o`              | Log: the latest 200 commits with their diffs; `s` returns      |
+| `w`              | Ignore whitespace in diffs                                     |
+| `+` / `-` / `0`  | More / fewer / default context lines                           |
+| `/`              | Filter files, or commits in the log                            |
+| `Tab`, `h` / `l` | Fold and unfold sections                                       |
+| `q`, `Esc`       | Close                                                          |
 
 ### Branches, remotes, stashes
 
 As in Magit, one key opens a popup and a second runs an action. In the fetch,
 pull, push, and stash popups, `-` followed by a letter toggles a flag first.
 
-| Key | Popup    | Actions                                                                 | Flags |
-| --- | -------- | ----------------------------------------------------------------------- | ----- |
-| `b` | Branch   | `Enter` check out, `c` create and check out, `n` create, `m` rename, `d` delete, `D` force delete | |
-| `f` | Fetch    | `u` upstream, `e` another remote, `a` all remotes                        | `-p` prune, `-t` tags |
-| `F` | Pull     | `u` upstream, `e` another branch                                         | `-r` rebase, `-f` fast-forward only |
-| `P` | Push     | `u` upstream, `e` elsewhere, `t` tags                                    | `-f` force with lease, `-h` skip hooks, `-n` dry run |
-| `z` | Stash    | `z` stash, `i` index only, `a` apply, `p` pop, `d` drop                  | `-u` untracked, `-a` all |
-| `%` | Worktree | `Enter` visit, `c` create and visit, `n` create, `d` delete, `D` force delete, `l` lock, `p` prune | |
+| Key | Popup    | Actions                                                                                            | Flags                                                |
+| --- | -------- | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| `b` | Branch   | `Enter` check out, `c` create and check out, `n` create, `m` rename, `d` delete, `D` force delete  |                                                      |
+| `f` | Fetch    | `u` upstream, `e` another remote, `a` all remotes                                                  | `-p` prune, `-t` tags                                |
+| `F` | Pull     | `u` upstream, `e` another branch                                                                   | `-r` rebase, `-f` fast-forward only                  |
+| `P` | Push     | `u` upstream, `e` elsewhere, `t` tags                                                              | `-f` force with lease, `-h` skip hooks, `-n` dry run |
+| `z` | Stash    | `z` stash, `i` index only, `a` apply, `p` pop, `d` drop                                            | `-u` untracked, `-a` all                             |
+| `%` | Worktree | `Enter` visit, `c` create and visit, `n` create, `d` delete, `D` force delete, `l` lock, `p` prune |                                                      |
 
 These run the `git` command, so your credentials, hooks, and config apply.
 

@@ -1,4 +1,5 @@
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import { dialogSize } from '../lib/dialogSize';
 import type { CSSProperties } from 'react';
 import { Text } from '@astryxdesign/core/Text';
 import { useStore } from '../state/store';
@@ -11,7 +12,7 @@ export function ConnectionBanner() {
   const { blocking, lost } = useControlReconnect();
   if (!blocking || state === 'connected') return null;
   return (
-    <Dialog isOpen purpose="required" onOpenChange={() => {}}>
+    <Dialog isOpen purpose="required" onOpenChange={() => {}} {...dialogSize('S')}>
       {state === 'connecting' ? (
         <DialogHeader title="Connecting" subtitle={CONNECTION_STATE_LABEL.connecting} />
       ) : lost ? (

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import { dialogSize } from '../../lib/dialogSize';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { Banner } from '@astryxdesign/core/Banner';
@@ -50,7 +51,7 @@ export function CreateEntryModal({ open, onOpenChange, onCreate }: CreateEntryMo
       isOpen={open}
       onOpenChange={handleOpenChange}
       purpose="form"
-      width={480}
+      {...dialogSize('S')}
       onMouseDown={(event) => event.stopPropagation()}
       onKeyDownCapture={(event) => {
         if (event.key === 'Enter' && !event.nativeEvent.isComposing) {

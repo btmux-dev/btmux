@@ -1,6 +1,7 @@
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import { DIALOG_WIDTHS, dialogSize } from '../lib/dialogSize';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import {
   CommandPalette,
@@ -197,6 +198,7 @@ export function Overlay({ sessionId, send, config }: Props) {
       <AlertDialog
         isOpen
         onOpenChange={changeOpen}
+        width={DIALOG_WIDTHS.S}
         title="Confirm action"
         description={overlay.title}
         actionLabel="Confirm"
@@ -341,7 +343,7 @@ export function Overlay({ sessionId, send, config }: Props) {
       if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.preventDefault();
     };
     return (
-      <Dialog isOpen onOpenChange={changeOpen} purpose="form">
+      <Dialog isOpen onOpenChange={changeOpen} purpose="form" {...dialogSize('S')}>
         <Layout
           header={<DialogHeader title={overlay.title} onOpenChange={changeOpen} />}
           content={
@@ -434,7 +436,7 @@ export function Overlay({ sessionId, send, config }: Props) {
         ref={dialogRef}
         isOpen
         onOpenChange={changeOpen}
-        width={640}
+        {...dialogSize('M')}
         onKeyDown={(event) => {
           event.stopPropagation();
           const count = overlay.items.length;
