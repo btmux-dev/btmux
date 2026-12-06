@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Button } from '@astryxdesign/core/Button';
 import { Text } from '@astryxdesign/core/Text';
@@ -67,7 +67,12 @@ export function TaskAgent({ task, paneId, send, onGoToPane }: Props) {
   }, []);
 
   return (
-    <VStack ref={panelRef} gap={2} data-task-agent-panel={paneId}>
+    <VStack
+      ref={panelRef}
+      gap={2}
+      data-task-agent-panel={paneId}
+      className="@min-[95rem]/detail:min-h-0 @min-[95rem]/detail:flex-1"
+    >
       <HStack gap={2} vAlign="center" wrap="wrap">
         <VStack gap={0.5} className="min-w-0 flex-1">
           <HStack gap={2} vAlign="center" className="min-w-0">
@@ -110,8 +115,9 @@ export function TaskAgent({ task, paneId, send, onGoToPane }: Props) {
       <div
         data-task-agent={paneId}
         // Its own stacking context: the chat sets a z-index for the pane area.
-        className="rounded-card-inset-2 relative isolate max-h-[70vh] min-h-64 w-full overflow-hidden"
-        style={{ background, aspectRatio: '16 / 10' }}
+        // Beside the details (see TaskDetail), the rest of the view's height.
+        className="rounded-card-inset-2 relative isolate aspect-[16/10] max-h-[70vh] min-h-64 w-full overflow-hidden @min-[95rem]/detail:aspect-auto @min-[95rem]/detail:max-h-none @min-[95rem]/detail:min-h-0 @min-[95rem]/detail:flex-1"
+        style={{ background }}
       >
         {showChat ? (
           <TaskChat
@@ -128,6 +134,47 @@ export function TaskAgent({ task, paneId, send, onGoToPane }: Props) {
       </div>
     </VStack>
   );
+}
+
+/**
+ * Until the agent has focus, the wheel over it scrolls the task's details
+ * when it is stacked among them; beside them, in no scroller, it scrolls the
+ * agent.
+ */
+function useWheelToDetails(ref: RefObject<HTMLElement | null>, focused: () => boolean) {
+  const focusedRef = useRef(focused);
+  focusedRef.current = focused;
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      // Ctrl is the browser's zoom (and a trackpad's pinch).
+      if (e.ctrlKey || focusedRef.current()) return;
+      const details = detailsScroller(el);
+      if (!details) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const unit =
+        e.deltaMode === WheelEvent.DOM_DELTA_LINE
+          ? 16
+          : e.deltaMode === WheelEvent.DOM_DELTA_PAGE
+            ? details.clientHeight
+            : 1;
+      details.scrollBy({ top: e.deltaY * unit, left: e.deltaX * unit });
+    };
+    el.addEventListener('wheel', onWheel, { capture: true, passive: false });
+    return () => el.removeEventListener('wheel', onWheel, { capture: true });
+  }, [ref]);
+}
+
+/** The task detail's element that scrolls around `el`, if one does. */
+function detailsScroller(el: HTMLElement): HTMLElement | null {
+  const detail = el.closest<HTMLElement>('[data-task-detail]');
+  for (let node = el.parentElement; node && detail?.contains(node); node = node.parentElement) {
+    const overflow = getComputedStyle(node).overflowY;
+    if (overflow === 'auto' || overflow === 'scroll') return node;
+  }
+  return null;
 }
 
 /** The pane's terminal, a viewer like a pane's: input, and a claim, size it. */
@@ -158,17 +205,8 @@ function TaskTerminal({
     term?.setTransparent(transparent);
   }, [transparent, term]);
 
-  // Until the terminal has focus, the wheel scrolls the task's details: an
-  // agent's full-screen interface would take it as arrow keys.
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
-    const onWheel = (e: WheelEvent) => {
-      if (!container.contains(document.activeElement)) e.stopPropagation();
-    };
-    container.addEventListener('wheel', onWheel, { capture: true });
-    return () => container.removeEventListener('wheel', onWheel, { capture: true });
-  }, []);
+  // An agent's full-screen interface would take the wheel as arrow keys.
+  useWheelToDetails(containerRef, () => !!containerRef.current?.contains(document.activeElement));
 
   // A quick connect shows no label, which would only flash by.
   const [slow, setSlow] = useState(false);
@@ -233,8 +271,13 @@ function TaskChat({
 }) {
   const config = useStore((s) => s.config);
   const [focused, setFocused] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const focusedRef = useRef(focused);
+  focusedRef.current = focused;
+  useWheelToDetails(ref, () => focusedRef.current || !!ref.current?.contains(document.activeElement));
   return (
     <div
+      ref={ref}
       className="absolute inset-0"
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false);

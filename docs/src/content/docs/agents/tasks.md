@@ -464,13 +464,16 @@ type to answer or steer the agent there. Above it are the agent and its role
 (planner, implementer, reviewer), where it runs (session › window › pane),
 and **Open in Panes**, which shows that pane in its window. The task carries
 on by itself once the agent works again. When the step changes, the terminal
-follows the next step's agent; a finished task shows none.
+follows the next step's agent; a finished task shows none. When the details
+have room for it, the agent moves beside them instead, at the view's full
+height, and only the details scroll.
 
 While the terminal has focus, keys and the mouse wheel go to the agent as
-in a pane, so the task list's keys don't apply; before you click in, the
-wheel scrolls the task's details; the prefix still works, and `<prefix> +
-<prefix>` sends it to the agent. A click elsewhere in the view gives the
-keys back.
+in a pane, so the task list's keys don't apply; the prefix still works, and
+`<prefix> + <prefix>` sends it to the agent. A click elsewhere in the view
+gives the keys back. Under the actions, before you click in, the wheel over
+the terminal or chat scrolls the task's details; beside them, it scrolls the
+agent.
 
 The terminal is one more client of the pane: it takes the pane's size if
 it's the first, or once you type, paste, or click in it. While another
