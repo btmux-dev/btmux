@@ -13,6 +13,10 @@ actions, saved state, and API types can change in any release.
 - The Tasks timeline shows one calendar day at a time, opening on the latest
   day with tasks, with buttons and Left and Right to page between days that
   have tasks. It replaces **Show _N_ older tasks**.
+  ([PR 289](https://github.com/btmux-dev/btmux/pull/289))
+- The Overview button moved from the sidebar to the phone dock; desktops
+  keep the status bar's. The sidebar's items no longer shift when you switch
+  between Panes and Agents.
 - On wide screens, a task's details show the agent's terminal or chat beside
   them at full height, and only the details scroll. Narrower, the wheel over
   a task's chat scrolls the details until you click into it, as it already
@@ -23,8 +27,7 @@ actions, saved state, and API types can change in any release.
 - The Tasks timeline is readable on phones: each task's title sits above a
   full-width bar, with no sideways scrolling. Active time collapses only as
   many idle spans as the width has room for, draws a break only on tasks that
-  ran across it, and keeps time labels from overlapping. The timeline shows
-  the last day's tasks first, with a button for older ones.
+  ran across it, and keeps time labels from overlapping.
 
 ## [0.0.239] - 2026-12-06
 

@@ -6,19 +6,7 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Icon } from '@astryxdesign/core/Icon';
-import {
-  Bot,
-  Command,
-  Plus,
-  Search,
-  Settings2,
-  Keyboard,
-  Info,
-  Grid2X2,
-  SquareTerminal,
-  Zap,
-  ZapOff,
-} from 'lucide-react';
+import { Bot, Command, Plus, Search, Settings2, Keyboard, Info, SquareTerminal, Zap, ZapOff } from 'lucide-react';
 import { useStore } from '../state/store';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
 import { PHONE_QUERY } from '../lib/touch';
@@ -46,7 +34,6 @@ export function WorkspaceShell({ children, send }: { children: ReactNode; send: 
   const setOverlay = useStore((state) => state.setOverlay);
   const setSettingsOpen = useStore((state) => state.setSettingsOpen);
   const setSwitcherOpen = useStore((state) => state.setSwitcherOpen);
-  const overviewOpen = useStore((state) => state.overviewOpen);
   const mobileNavOpen = useStore((state) => state.mobileNavOpen);
   const phone = useMediaQuery(PHONE_QUERY);
   const setMobileNavOpen = useStore((state) => state.setMobileNavOpen);
@@ -136,17 +123,6 @@ export function WorkspaceShell({ children, send }: { children: ReactNode; send: 
             setSwitcherOpen(true);
           }}
         />
-        {active && (
-          <SideNavItem
-            label="Overview"
-            icon={Grid2X2}
-            isSelected={overviewOpen}
-            onClick={() => {
-              closeSurfaces();
-              if (!overviewOpen) useStore.getState().setOverviewOpen(true);
-            }}
-          />
-        )}
         <SideNavItem
           label="Commands"
           icon={Command}
