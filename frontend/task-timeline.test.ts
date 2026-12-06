@@ -7,8 +7,18 @@ import {
   BREAK_THRESHOLD,
   DEFAULT_WIDTH,
   MIN_RUN_PX,
-  RECENT_SPAN,
-  isRecent,
+  adjacentDay,
+  clipToDay,
+  continuesAfter,
+  continuesBefore,
+  dayIndex,
+  dayLabel,
+  dayStart,
+  indexDays,
+  nearestDay,
+  nextDay,
+  onDay,
+  spanDays,
   labelExtent,
   maxBreaks,
   segmentName,
@@ -382,15 +392,124 @@ test("tick labels don't overlap, and carry the date only where the day changes",
   }
 });
 
-test('the recent window keeps tasks at work in the last day of activity, and those without time', () => {
-  const tasks = manyDays(3);
-  const rows = tasks.map((t) => taskSegments(t, 0));
-  const latest = Math.max(...rows.flat().map((s) => s.end));
-  const recent = rows.filter((r) => isRecent(r, latest));
-  // The last day's four, and the day before's last, which ended exactly a day before.
-  expect(recent.length).toBe(5);
-  expect(recent.every((r) => Math.max(...r.map((s) => s.end)) >= latest - RECENT_SPAN)).toBe(true);
-  expect(isRecent([], latest)).toBe(true);
+/** Runs `f` with the local time zone set to `tz`. */
+function inZone(tz: string, f: () => void) {
+  const saved = process.env.TZ;
+  process.env.TZ = tz;
+  try {
+    f();
+  } finally {
+    if (saved === undefined) delete process.env.TZ;
+    else process.env.TZ = saved;
+  }
+}
+
+const local = (y: number, m: number, d: number, h = 0, min = 0) => new Date(y, m, d, h, min).getTime() / 1000;
+
+test('days are local calendar days, 23 or 25 hours long across DST changes', () => {
+  inZone('America/New_York', () => {
+    // Spring forward on Mar 8, 2026; fall back on Nov 1, 2026.
+    const spring = local(2026, 2, 8);
+    expect(nextDay(spring) - spring).toBe(23 * 3600);
+    const fall = local(2026, 10, 1);
+    expect(nextDay(fall) - fall).toBe(25 * 3600);
+    expect(dayStart(local(2026, 10, 1, 23, 30))).toBe(fall);
+    expect(dayStart(nextDay(fall))).toBe(nextDay(fall));
+    expect(spanDays(local(2026, 10, 1, 22), local(2026, 10, 3, 1))).toEqual([fall, nextDay(fall), nextDay(nextDay(fall))]);
+    // Ending exactly at midnight stays in its day; an instant at midnight is in the day it starts.
+    expect(spanDays(local(2026, 10, 1, 22), nextDay(fall))).toEqual([fall]);
+    expect(spanDays(nextDay(fall), nextDay(fall))).toEqual([nextDay(fall)]);
+  });
+  inZone('Europe/Berlin', () => {
+    const day = local(2026, 9, 25);
+    expect(nextDay(day) - day).toBe(25 * 3600);
+  });
+});
+
+test('a task across midnight is on both days, clipped to each, and marked where it continues', () => {
+  inZone('Europe/Berlin', () => {
+    // Over the night clocks go back, Oct 25, 2026.
+    const start = local(2026, 9, 24, 22);
+    const end = local(2026, 9, 25, 4);
+    const t = task({
+      created_at: start,
+      phase: 'done',
+      finished_at: end,
+      steps: [step({ started_at: start, ended_at: end })],
+    });
+    const segments = taskSegments(t, end);
+    const first = local(2026, 9, 24);
+    const second = nextDay(first);
+    const index = dayIndex([segments]);
+    expect(indexDays(index, end + 86400 * 5)).toEqual([first, second]);
+    expect(onDay(index.tasks[0], first, end)).toBe(true);
+    expect(onDay(index.tasks[0], second, end)).toBe(true);
+    expect(onDay(index.tasks[0], nextDay(second), end)).toBe(false);
+
+    const before = clipToDay(segments, first).find((s) => s.step)!;
+    expect(before.start).toBe(start);
+    expect(before.end).toBe(second);
+    expect(continuesBefore(before)).toBe(false);
+    expect(continuesAfter(before)).toBe(true);
+    expect(before.whole).toEqual({ start, end });
+    const after = clipToDay(segments, second).find((s) => s.step)!;
+    expect(after.start).toBe(second);
+    expect(after.end).toBe(end);
+    expect(continuesBefore(after)).toBe(true);
+    expect(continuesAfter(after)).toBe(false);
+    // Five hours to 4:00: the clock went back an hour at 3:00.
+    expect(after.end - after.start).toBe(5 * 3600);
+    // The axis fits the day's part.
+    const scale = timeScale(clipToDay(segments, second), 'wall');
+    expect(scale.start).toBe(second);
+    expect(scale.end).toBe(end);
+    // Within a day, nothing is cut.
+    expect(clipToDay(segments, first).every((s) => s.start >= first && s.end <= second)).toBe(true);
+    expect(clipToDay(segments, nextDay(second))).toEqual([]);
+  });
+});
+
+test("a running task's days follow the clock, and drafts are on no day", () => {
+  inZone('America/New_York', () => {
+    const start = local(2026, 11, 1, 20);
+    const running = task({ id: 2, created_at: start, phase: 'implementing', steps: [step({ started_at: start })] });
+    // Indexed once, an hour in.
+    const index = dayIndex([taskSegments(running, start + 3600), taskSegments(task({ phase: 'draft' }), start)]);
+    expect(index.tasks[1]).toEqual({ days: new Set(), openFrom: null });
+    expect(index.openFrom).toBe(start);
+    const later = local(2026, 11, 3, 9);
+    expect(indexDays(index, later)).toEqual([local(2026, 11, 1), local(2026, 11, 2), local(2026, 11, 3)]);
+    expect(onDay(index.tasks[0], local(2026, 11, 3), later)).toBe(true);
+    expect(onDay(index.tasks[0], local(2026, 11, 3), start + 3600)).toBe(false);
+  });
+});
+
+test('paging skips days without tasks and stops at either end', () => {
+  const days = manyDays(3)
+    .filter((_, i) => i < 4 || i >= 8)
+    .map((t) => taskSegments(t, 0));
+  const all = indexDays(dayIndex(days), 0);
+  const [d1, d3] = [dayStart(local(2026, 11, 1, 9)), dayStart(local(2026, 11, 3, 9))];
+  expect(all).toEqual([d1, d3]);
+  expect(adjacentDay(all, d3, -1)).toBe(d1);
+  expect(adjacentDay(all, d1, -1)).toBe(null);
+  expect(adjacentDay(all, d1, 1)).toBe(d3);
+  expect(adjacentDay(all, d3, 1)).toBe(null);
+  // A day the filter emptied gives way to the nearest, the earlier on a tie.
+  expect(nearestDay(all, d1)).toBe(d1);
+  expect(nearestDay(all, nextDay(d1))).toBe(d1);
+  expect(nearestDay(all, nextDay(d3))).toBe(d3);
+  expect(nearestDay([], d1)).toBe(null);
+});
+
+test('day labels', () => {
+  const now = local(2026, 11, 6, 15);
+  expect(dayLabel(local(2026, 11, 6), now)).toBe('Today');
+  expect(dayLabel(local(2026, 11, 5), now)).toBe('Yesterday');
+  const older = dayLabel(local(2026, 11, 3), now);
+  expect(older).toMatch(/Thu/);
+  expect(older).not.toMatch(/2026/);
+  expect(dayLabel(local(2025, 11, 3), now)).toMatch(/2025/);
 });
 
 test('with no work at all, active time is linear rather than all breaks', () => {

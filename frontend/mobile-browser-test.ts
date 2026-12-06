@@ -920,17 +920,23 @@ try {
   // The task timeline stacks each title over a full-width track, with no sideways scrolling; a tap on a row opens its task.
   await page.evaluate(async () => {
     const { useStore } = await import('/src/state/store.tsx' as string);
-    const now = Math.floor(Date.now() / 1000);
     const agent = { cli: 'claude', model: null, effort: null };
     const step = (kind: string, start: number, end: number) => ({
       kind, stage: null, agent, pane_id: null, launched: true, started_at: start, ended_at: end, report: null,
       reported_at: null, head: null, restarted: false, reminded: false, models: [], chat: null, usage: null,
       attempts: [], waits: [], model_window: null,
     });
-    // Four days of tasks, a few a day with idle gaps between them; #1 is the newest.
+    // Local midnight `days` days ago, plus `hours`.
+    const at = (days: number, hours: number) => {
+      const d = new Date();
+      d.setDate(d.getDate() - days);
+      d.setHours(0, 0, 0, 0);
+      return d.getTime() / 1000 + hours * 3600;
+    };
+    // Four tasks a day from yesterday back four days, with idle gaps between them; #1 is the newest.
     const tasks = [];
     for (let i = 0; i < 16; i++) {
-      const end = now - 60 - Math.floor(i / 4) * 86400 - (i % 4) * 2 * 3600;
+      const end = at(1 + Math.floor(i / 4), 16 - (i % 4) * 2);
       tasks.push({
         id: i + 1, title: `A task with a title too long for a phone ${i + 1}`, body: '', repo: '/r', repo_root: '/r', repo_name: 'r',
         base: 'main', base_commit: null, plan: null, implementer: agent, planner_implements: false, stages: [],
@@ -943,12 +949,13 @@ try {
         cleaned_up: false, check_rounds: [], request: null, dependencies: [], cancel_reason: null,
       });
     }
-    // One waited on you across three nights, so breaks show on its row, behind its wait.
+    // One waited on you across two nights, so it shows on three days and breaks show on its row, behind its wait.
     const long = structuredClone(tasks[1]);
-    const begin = now - 3 * 86400 - 3600;
-    Object.assign(long, { id: 17, title: 'A task waiting for days', created_at: begin, finished_at: now - 600 });
-    long.steps = [step('implement', begin, now - 1200)];
-    Object.assign(long.steps[0], { waits: [{ since: begin + 1800, until: now - 3000, reason: 'question' }] });
+    const begin = at(3, 22);
+    const finish = at(1, 20);
+    Object.assign(long, { id: 17, title: 'A task waiting for days', created_at: begin, finished_at: finish });
+    long.steps = [step('implement', begin, finish - 600)];
+    Object.assign(long.steps[0], { waits: [{ since: begin + 1800, until: finish - 3000, reason: 'question' }] });
     tasks.push(long);
     useStore.setState({ tasks });
   });
@@ -1002,18 +1009,44 @@ try {
     });
     assert.deepEqual(problems, [], what);
   };
-  // The last day's tasks show first; older ones on request.
-  assert.equal(await page.locator('[data-task-timeline-all] [data-timeline-row]').count(), 6);
-  await checkTimeline('recent tasks');
-  await page.getByRole('button', { name: 'Show 11 older tasks', exact: true }).tap();
-  await page.locator('[data-timeline-row="16"]').waitFor();
-  await checkTimeline('all tasks');
+  // One calendar day at a time, the latest with tasks first: yesterday's four, and the long one ending then.
+  const timelineAll = page.locator('[data-task-timeline-all]');
+  const dayLabel = timelineAll.locator('[data-timeline-day-label]');
+  const rowIds = () =>
+    timelineAll.locator('[data-timeline-row]').evaluateAll((rows) => rows.map((r) => Number(r.getAttribute('data-timeline-row'))));
+  assert.equal(await dayLabel.textContent(), 'Yesterday');
+  assert.deepEqual(await rowIds(), [1, 2, 3, 4, 17]);
+  assert(await timelineAll.getByRole('button', { name: 'Next day', exact: true }).isDisabled());
+  assert.equal(await page.locator('[data-timeline-track="17"] [data-timeline-continues]').getAttribute('data-timeline-continues'), 'before');
+  await checkTimeline('the latest day');
+  // A day the long task ran through: marked as going on at both edges.
+  await timelineAll.getByRole('button', { name: 'Previous day', exact: true }).tap();
+  await page.locator('[data-timeline-row="5"]').waitFor();
+  assert.deepEqual(await rowIds(), [5, 6, 7, 8, 17]);
+  assert.equal(await page.locator('[data-timeline-track="17"] [data-timeline-continues]').count(), 2);
+  await checkTimeline('a day before');
+  // Left and Right page too; at the first day, Previous is disabled.
+  await page.keyboard.press('ArrowLeft');
+  await page.locator('[data-timeline-row="9"]').waitFor();
+  await page.keyboard.press('ArrowLeft');
+  await page.locator('[data-timeline-row="13"]').waitFor();
+  assert.deepEqual(await rowIds(), [13, 14, 15, 16]);
+  assert(await timelineAll.getByRole('button', { name: 'Previous day', exact: true }).isDisabled());
+  await page.keyboard.press('ArrowRight');
+  await page.locator('[data-timeline-row="9"]').waitFor();
+  await timelineAll.getByRole('button', { name: 'Latest', exact: true }).tap();
+  await page.locator('[data-timeline-row="1"]').waitFor();
+  assert.equal(await dayLabel.textContent(), 'Yesterday');
+  assert.equal(await timelineAll.getByRole('button', { name: 'Latest', exact: true }).count(), 0);
+  await timelineAll.getByRole('button', { name: 'Previous day', exact: true }).tap();
+  await page.locator('[data-timeline-row="5"]').waitFor();
   const breakCount = await page.locator('[data-task-timeline-all] [data-timeline-break]').count();
   assert(breakCount > 0 && breakCount <= 8, `${breakCount} breaks`);
   assert.equal(await page.locator('[data-timeline-track="17"] [data-timeline-break]').count(), breakCount, 'only the long task spans breaks');
   await page.getByRole('radio', { name: 'Wall clock', exact: true }).tap();
   await checkTimeline('wall clock');
   await page.getByRole('radio', { name: 'Active time', exact: true }).tap();
+  await timelineAll.getByRole('button', { name: 'Next day', exact: true }).tap();
   await timelineLabel.tap();
   await page.waitForURL(/\/agents\/tasks\/1$/);
   await page.locator('[data-task-timeline="1"] [data-timeline-track="1"]').waitFor();

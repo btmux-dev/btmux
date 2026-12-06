@@ -10,6 +10,9 @@ actions, saved state, and API types can change in any release.
 
 ### Changed
 
+- The Tasks timeline shows one calendar day at a time, opening on the latest
+  day with tasks, with buttons and Left and Right to page between days that
+  have tasks. It replaces **Show _N_ older tasks**.
 - On wide screens, a task's details show the agent's terminal or chat beside
   them at full height, and only the details scroll. Narrower, the wheel over
   a task's chat scrolls the details until you click into it, as it already

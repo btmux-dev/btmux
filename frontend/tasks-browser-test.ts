@@ -583,6 +583,13 @@ try {
   assert.equal(await timelineRow.locator('[data-timeline-segment="waiting"]').count(), 1);
   assert.equal(await timelineRow.locator('[data-timeline-segment="implement"]').count(), 1);
   assert.equal(await timelineRow.locator('[data-timeline-segment="review"]').count(), 3);
+  // One day at a time: today's, the only one with tasks.
+  const timelineAll = page.locator('[data-task-timeline-all]');
+  assert.equal(await timelineAll.locator('[data-timeline-day-label]').textContent(), 'Today');
+  assert(await timelineAll.getByRole('button', { name: 'Previous day', exact: true }).isDisabled());
+  assert(await timelineAll.getByRole('button', { name: 'Next day', exact: true }).isDisabled());
+  assert.equal(await timelineAll.getByRole('button', { name: 'Latest', exact: true }).count(), 0);
+  assert.equal(await timelineAll.locator('[data-timeline-continues]').count(), 0);
   const filterTasks = page.getByRole('searchbox', { name: 'Filter tasks' });
   await filterTasks.fill('no such task');
   await page.getByText('No tasks match the filter.').waitFor();

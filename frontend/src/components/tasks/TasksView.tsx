@@ -82,7 +82,7 @@ import { MAX_STAGES, NewTaskDialog } from './NewTaskDialog';
 import { AddReviewDialog } from './AddReviewDialog';
 import { DependencyPicker } from './DependencyPicker';
 import { STAGE_ICONS } from './stageIcons';
-import { TaskTimeline, TaskTimelineRow } from './TaskTimeline';
+import { TaskTimeline, TaskTimelineRow, type TimelineKeys } from './TaskTimeline';
 import type { Segment } from '../../lib/taskTimeline';
 import { FORGES, changeRef } from '../ForgeBadge';
 import { TaskAgent } from './TaskAgent';
@@ -194,6 +194,7 @@ export function TasksView({ send, request, onGoToPane, keys, selectedId, onSelec
   const now = useNow(15_000);
   const [filter, setFilter] = useState('');
   const [layout, setLayout] = useTasksLayout();
+  const timelineKeys = useRef<TimelineKeys>(null);
   const timeline = layout === 'timeline';
   const shown = useMemo(() => tasks.filter((task) => matchesTaskFilter(task, filter)), [tasks, filter]);
   const groups = useMemo(() => groupTasks(shown), [shown]);
@@ -230,6 +231,16 @@ export function TasksView({ send, request, onGoToPane, keys, selectedId, onSelec
     () => ({
       keyDown(e) {
         if (e.metaKey || e.ctrlKey || e.altKey) return false;
+        if (timeline && !selected && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.shiftKey) {
+          // Left and Right page the timeline by day, unless a field or a radio group has them.
+          const target = e.target as Element;
+          if (target !== e.currentTarget && !target.closest('[data-task-view]')) return false;
+          if (target.closest(OWN_KEYS) || target.closest('[role="radiogroup"], [role="radio"]')) return false;
+          if (!timelineKeys.current) return false;
+          e.preventDefault();
+          timelineKeys.current.page(e.key === 'ArrowLeft' ? -1 : 1);
+          return true;
+        }
         const down = e.key === 'ArrowDown' || e.key === 'j';
         const up = e.key === 'ArrowUp' || e.key === 'k';
         if (!down && !up) return false;
@@ -419,7 +430,9 @@ export function TasksView({ send, request, onGoToPane, keys, selectedId, onSelec
       {showTimeline && (
         <VStack className="min-w-0 flex-1" gap={3}>
           {toolbar}
-          {shown.length > 0 && <TaskTimeline tasks={shown} now={now} onSelect={(id) => setSelectedId(id)} />}
+          {shown.length > 0 && (
+            <TaskTimeline tasks={shown} now={now} onSelect={(id) => setSelectedId(id)} keys={timelineKeys} />
+          )}
           {tasks.length === 0 && empty}
         </VStack>
       )}
