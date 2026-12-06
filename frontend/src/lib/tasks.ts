@@ -106,6 +106,28 @@ export function groupTasks(tasks: Task[]): [TaskGroup, Task[]][] {
   });
 }
 
+/** How many more finished tasks the list renders at a time. */
+export const FINISHED_BATCH = 20;
+
+/**
+ * `groups` with only the first `limit` finished tasks, more if `keep` comes later,
+ * so a selected task is always shown. `limit` is the one applied, `hidden` the rest.
+ */
+export function capFinished(
+  groups: [TaskGroup, Task[]][],
+  limit: number,
+  keep: number | null,
+): { groups: [TaskGroup, Task[]][]; limit: number; hidden: number } {
+  const finished = groups.find(([group]) => group === 'finished')?.[1] ?? [];
+  const kept = keep === null ? -1 : finished.findIndex((task) => task.id === keep);
+  const applied = Math.max(limit, kept + 1);
+  return {
+    groups: groups.map(([group, members]) => [group, group === 'finished' ? members.slice(0, applied) : members]),
+    limit: applied,
+    hidden: Math.max(0, finished.length - applied),
+  };
+}
+
 export const needsYouCount = (tasks: Task[]) => tasks.filter((task) => taskGroup(task) === 'attention').length;
 
 export const AGENT_CLIS: { value: AgentCli; label: string }[] = [

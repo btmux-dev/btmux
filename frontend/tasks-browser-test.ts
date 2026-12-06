@@ -1112,6 +1112,63 @@ try {
     assert.equal(cli(['delete', String(id)]).status, 0);
   }
 
+  // The list renders finished tasks 20 at a time, more as it scrolls or on Show more.
+  const holdCreated = cli(['create', 'Hold', 'Held.', '--repo', './missing-hold', '--draft']);
+  assert.equal(holdCreated.status, 0, holdCreated.stderr);
+  const hold = holdCreated.stdout.trim();
+  const manyIds: number[] = [];
+  for (let i = 0; i < 45; i++) {
+    const made = cli(['create', `Finished ${i}`, 'Done.', '--repo', './missing-many', '--after', hold]);
+    assert.equal(made.status, 0, made.stderr);
+    manyIds.push(Number(made.stdout.trim()));
+  }
+  assert.equal(cli(['delete', hold]).status, 0);
+  await until(
+    async () => (await tasks(page)).filter((t) => manyIds.includes(t.id) && t.phase === 'canceled').length === 45,
+    'the held tasks were never canceled',
+  );
+  const finishedTotal = (await tasks(page)).filter((t) => t.phase === 'done' || t.phase === 'canceled').length;
+  // Reopened, the view starts at 20 again.
+  await setOpen(page, false);
+  await page.evaluate(async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    useStore.getState().navigateFn('/agents/tasks');
+  });
+  const finishedGroup = page.locator('[data-task-group="finished"]');
+  const finishedRows = finishedGroup.locator('[data-task-row]');
+  await finishedRows.first().waitFor();
+  assert.equal(await finishedRows.count(), 20);
+  assert.equal(await page.locator('[data-task-group-count="finished"]').innerText(), String(finishedTotal));
+  const showMoreFinished = page.getByRole('button', { name: `Show more (${finishedTotal - 20} hidden)` });
+  await showMoreFinished.waitFor();
+  await page.locator('[data-task-list]').evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await until(async () => (await finishedRows.count()) >= 40, 'scrolling never rendered more finished tasks');
+  // Down from the last rendered finished task renders the next batch and moves into it.
+  const rendered = await finishedRows.count();
+  assert(rendered < finishedTotal, 'scrolling rendered every finished task');
+  {
+    const finishedIds = (await tasks(page))
+      .filter((t) => t.phase === 'done' || t.phase === 'canceled')
+      .map((t) => t.id)
+      .sort((a, b) => b - a);
+    await finishedRows.last().click();
+    await page.keyboard.press('j');
+    await until(async () => (await finishedRows.count()) > rendered, 'Down never rendered more finished tasks');
+    await waitForAsync(
+      page,
+      async (id) => !!document.activeElement?.closest(`[data-task-row="${id}"]`),
+      finishedIds[rendered],
+    );
+  }
+  // A selected task past the limit is rendered.
+  await setOpen(page, false);
+  await page.evaluate(async (id) => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    useStore.getState().navigateFn(`/agents/tasks/${id}`);
+  }, manyIds[0]);
+  await finishedGroup.locator(`[data-task-row="${manyIds[0]}"]`).waitFor();
+  for (const id of manyIds) assert.equal(cli(['delete', String(id)]).status, 0);
+
   // Agents as chats: the self review is a prompt to the implementer's chat, with the task's approval mode.
   const chatCreated = cli(
     ['create', 'Chat task', '--repo', repo, '--interface', 'chat', '--review', 'self', '--permissions', 'accept-edits'],

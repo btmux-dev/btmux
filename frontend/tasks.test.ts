@@ -5,6 +5,7 @@ import {
   agentLabel,
   applyProfile,
   cancelEffects,
+  capFinished,
   canChangeStages,
   checksSummary,
   dependents,
@@ -99,6 +100,34 @@ test('tasks needing the user come first, newest first in each group', () => {
     ['finished', [6, 1]],
   ]);
   expect(needsYouCount([task(1, { attention }), task(2), task(3, { phase: 'done', attention })])).toBe(1);
+});
+
+test('caps the finished group, keeping the selected task', () => {
+  const groups = groupTasks([
+    task(1),
+    ...Array.from({ length: 5 }, (_, i) => task(10 + i, { phase: i % 2 ? 'done' : 'canceled' })),
+  ]);
+  const ids = (capped: ReturnType<typeof capFinished>) =>
+    capped.groups.map(([group, members]) => [group, members.map((t) => t.id)]);
+  const first = capFinished(groups, 2, null);
+  expect(ids(first)).toEqual([
+    ['running', [1]],
+    ['finished', [14, 13]],
+  ]);
+  expect([first.limit, first.hidden]).toEqual([2, 3]);
+  // Active tasks are never capped, and a selected one changes nothing.
+  expect(ids(capFinished(groups, 0, 1))).toEqual([
+    ['running', [1]],
+    ['finished', []],
+  ]);
+  // A selected finished task past the limit grows it.
+  const kept = capFinished(groups, 2, 11);
+  expect(ids(kept)[1]).toEqual(['finished', [14, 13, 12, 11]]);
+  expect([kept.limit, kept.hidden]).toEqual([4, 1]);
+  const all = capFinished(groups, 20, null);
+  expect([all.limit, all.hidden]).toEqual([20, 0]);
+  expect(all.groups[1][1]).toHaveLength(5);
+  expect(capFinished(groupTasks([task(1)]), 2, 99).hidden).toBe(0);
 });
 
 test('plans a fix after each stage whose findings go to the implementer', () => {
