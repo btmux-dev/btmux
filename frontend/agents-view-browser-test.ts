@@ -701,7 +701,7 @@ try {
   // Meanwhile, a slow agent still joins at its own size, not the fallback.
   await watchLayouts(page);
   await baseline(page);
-  const slow = await startAgent('agent-slow', 70, 20, hold(600));
+  const slow = await startAgent('agent-slow', 70, 20, hold(300));
   agents.push(slow);
   await eye(slow.id).click();
   await tileCount(7);
@@ -738,8 +738,9 @@ try {
     100,
     30,
     undefined,
-    // Its own process group, so the agent doesn't end at a prompt.
-    'sh -c \'trap "n=\\$((n+1)); echo int-\\$n" INT; while :; do sleep 1; done\'',
+    // Its own process group, so the agent doesn't end at a prompt. Raw mode
+    // counts each Ctrl-C byte, as agents read them; SIGINTs can merge under load.
+    String.raw`sh -c 'stty raw -echo; n=0; x=$(printf "\003"); while c=$(dd bs=1 count=1 2>/dev/null); do if [ "$c" = "$x" ]; then n=$((n+1)); echo int-$n; fi; done'`,
   );
   agents.push(victim);
   await eye(victim.id).click();
@@ -752,7 +753,7 @@ try {
   await page.getByRole('tooltip').filter({ hasText: 'Kill agent session (x)' }).waitFor({ timeout: 5000 });
   const interrupts = async () => {
     const output = await (await fetch(`${url}/api/panes/${victim.id}/output`, { headers })).text();
-    // The echoed command has `int-\$n`; an interrupt may flush the last count.
+    // The echoed command has `int-$n`.
     return Math.max(0, ...[...output.matchAll(/int-(\d+)/g)].map((match) => Number(match[1])));
   };
   // It asks first; Escape and `n` cancel, leaving the grid open with its keys.
