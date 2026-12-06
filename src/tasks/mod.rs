@@ -36,7 +36,8 @@ const MAX_BODY: usize = 64 * 1024;
 /// Report summaries and findings longer than this are cut.
 pub(crate) const MAX_REPORT: usize = 64 * 1024;
 const MAX_STAGES: usize = 8;
-/// Waits kept per step, and per task outside steps; later ones aren't recorded.
+/// Waits kept per step, and per task outside steps; past it, the two
+/// closest merge.
 const MAX_WAITS: usize = 64;
 /// Milliseconds after a step's report in which its agent's usage still
 /// counts for it, as it finishes its last turn.
@@ -595,6 +596,20 @@ pub struct Wait {
     pub reason: AttentionReason,
 }
 
+/// Merges the two waits with the shortest time between them, counting that
+/// time as waiting, so no wait goes unrecorded.
+fn merge_closest(waits: &mut Vec<Wait>) {
+    let gap = |i: usize| {
+        let end = waits[i].until.unwrap_or(waits[i].since);
+        waits[i + 1].since.saturating_sub(end)
+    };
+    let Some(i) = (0..waits.len().saturating_sub(1)).min_by_key(|&i| gap(i)) else {
+        return;
+    };
+    let next = waits.remove(i + 1);
+    waits[i].until = next.until;
+}
+
 /// A step's launch and report times in Unix milliseconds.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
 #[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
@@ -1002,17 +1017,18 @@ impl Task {
             Some(index) => &mut self.steps[index].waits,
             None => &mut self.waits,
         };
-        if waits.len() < MAX_WAITS {
-            waits.push(Wait {
-                // Still the same attention, in the next step.
-                since: if changed || open.is_none() {
-                    attention.since
-                } else {
-                    now
-                },
-                until: None,
-                reason: attention.reason,
-            });
+        waits.push(Wait {
+            // Still the same attention, in the next step.
+            since: if changed || open.is_none() {
+                attention.since
+            } else {
+                now
+            },
+            until: None,
+            reason: attention.reason,
+        });
+        if waits.len() > MAX_WAITS {
+            merge_closest(waits);
         }
     }
 
@@ -2599,14 +2615,32 @@ pub(crate) mod tests {
         let task = mgr.tasks.get(id).unwrap();
         assert!(task.steps[1].waits[0].until.is_some());
 
-        // Bounded.
+        // Bounded, merging the closest waits rather than dropping later ones.
+        let mut waits = (0..MAX_WAITS as u64)
+            .map(|i| Wait {
+                since: i * 100,
+                until: Some(i * 100 + 10 + u64::from(i == 7) * 85),
+                reason: AttentionReason::Blocked,
+            })
+            .collect::<Vec<_>>();
+        waits.push(Wait {
+            since: 100_000,
+            until: None,
+            reason: AttentionReason::Question,
+        });
+        merge_closest(&mut waits);
+        assert_eq!(waits.len(), MAX_WAITS);
+        assert_eq!((waits[7].since, waits[7].until), (700, Some(810)));
+        assert_eq!(waits.last().unwrap().until, None);
         mgr.tasks.update(id, |task| task.phase = Phase::Running);
         for since in 0..2 * MAX_WAITS as u64 {
             mgr.tasks.update(id, |task| {
                 task.attention = attention(AttentionReason::Question, 1000 + since);
             });
         }
-        assert_eq!(mgr.tasks.get(id).unwrap().steps[1].waits.len(), MAX_WAITS);
+        let waits = &mgr.tasks.get(id).unwrap().steps[1].waits;
+        assert_eq!(waits.len(), MAX_WAITS);
+        assert_eq!(waits.last().unwrap().until, None, "the latest still waits");
     }
 
     #[test]
