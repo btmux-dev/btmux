@@ -5,11 +5,12 @@ import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { InfoTip } from '@astryxdesign/core/InfoTip';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import type { Task } from '../../generated/protocol';
-import { agentLabel, checksSummary, formatDuration, formatStepUsage, taskStatus } from '../../lib/tasks';
+import { agentLabel, checksSummary, formatDuration, formatStepUsage, stepLabel, taskStatus } from '../../lib/tasks';
 import {
   ROLES,
   ROLE_LABELS,
   formatMoment,
+  isLive,
   segmentName,
   taskSegments,
   ticks,
@@ -143,13 +144,18 @@ function SegmentDetails({ segment, now }: { segment: Segment; now: number }) {
   );
 }
 
-/** A plain-text label for screen readers, as the tooltip only shows on hover and focus. */
-function segmentLabel(segment: Segment, now: number): string {
-  const parts = [segmentName(segment)];
-  if (segment.wait) parts.push(waitReason(segment.wait));
-  parts.push(formatDuration(segment.end - segment.start));
-  parts.push(`from ${formatMoment(segment.start, now)} to ${segment.open ? 'now' : formatMoment(segment.end, now)}`);
-  return parts.join(', ');
+/** The segment's accessible name; its tooltip, the description, has the rest. */
+function segmentLabel(segment: Segment): string {
+  if (segment.wait) return `${segmentName(segment)}, ${waitReason(segment.wait)}`;
+  // Not just "Fix checks", the name of the action that starts that step.
+  if (segment.step)
+    return `${stepLabel(segment.step)} step${segment.attempt ? `, restarted attempt ${segment.attempt}` : ''}`;
+  return segmentName(segment);
+}
+
+/** When it ran, as the tooltip says until it first shows. */
+function segmentTime(segment: Segment, now: number): string {
+  return `${formatDuration(segment.end - segment.start)}, from ${formatMoment(segment.start, now)} to ${segment.open ? 'now' : formatMoment(segment.end, now)}`;
 }
 
 function SegmentBar({
@@ -170,7 +176,7 @@ function SegmentBar({
   const inset = segment.overlay ? 0 : 1;
   return (
     <Tooltip
-      content={open ? <SegmentDetails segment={segment} now={now} /> : segmentLabel(segment, now)}
+      content={open ? <SegmentDetails segment={segment} now={now} /> : segmentTime(segment, now)}
       onOpenChange={setOpen}
       hasHoverIndication={false}
     >
@@ -180,7 +186,7 @@ function SegmentBar({
         data-timeline-segment={segment.role}
         data-timeline-step={segment.stepIndex ?? undefined}
         data-faded={segment.faded || undefined}
-        aria-label={segmentLabel(segment, now)}
+        aria-label={segmentLabel(segment)}
         style={{
           left: `min(calc(100% - 2px), calc(${left}% + ${inset}px))`,
           width: `max(2px, calc(${width}% - ${inset * 2}px))`,
@@ -272,7 +278,7 @@ export function TaskTimelineRow({
   now: number;
   onSegment?: (segment: Segment) => void;
 }) {
-  const now = useLiveNow(task.finished_at == null, baseNow);
+  const now = useLiveNow(isLive(task), baseNow);
   const [mode, setMode] = useTimeMode('task', 'wall');
   const segments = useMemo(() => taskSegments(task, now), [task, now]);
   if (!segments.length) return null;
@@ -310,10 +316,7 @@ export function TaskTimeline({
   now: number;
   onSelect: (id: number) => void;
 }) {
-  const now = useLiveNow(
-    tasks.some((t) => t.finished_at == null),
-    baseNow,
-  );
+  const now = useLiveNow(tasks.some(isLive), baseNow);
   const [mode, setMode] = useTimeMode('all', 'active');
   const rows = useMemo(
     () =>

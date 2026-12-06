@@ -677,10 +677,13 @@ try {
   // The task's timeline: a segment per step, the reviewer's wait over its step, and a click goes to the step.
   const ownRow = detail.locator('[data-task-timeline="1"]');
   assert.equal(await ownRow.locator('[data-timeline-segment][data-timeline-step]:not([data-timeline-segment="waiting"])').count(), 5);
-  assert.match(
-    (await ownRow.locator('[data-timeline-track] [data-timeline-segment="waiting"]').getAttribute('aria-label')) ?? '',
-    /^Waiting on you, Waiting for a decision, /,
+  const waitBar = ownRow.locator('[data-timeline-track] [data-timeline-segment="waiting"]');
+  assert.equal(await waitBar.getAttribute('aria-label'), 'Waiting on you, Waiting for a decision');
+  // Its tooltip describes it: when, and how long.
+  const waitTip = await waitBar.evaluate(
+    (el) => document.getElementById(el.getAttribute('aria-describedby') ?? '')?.textContent ?? '',
   );
+  assert.match(waitTip, /^\d+s, from /);
   // The wait is the widest segment: the fake agents are quick.
   await ownRow.locator('[data-timeline-track] [data-timeline-segment="waiting"]').click();
   await waitForAsync(page, async () => document.activeElement?.getAttribute('data-task-step-index') === '1');

@@ -211,8 +211,9 @@ export function TasksView({ request, onGoToPane, keys, selectedId, onSelect: set
   // The timeline shows a task only once one is chosen; the list on wide screens, the first.
   const selected = tasks.find((task) => task.id === selectedId) ?? (narrow || timeline ? undefined : ordered[0]);
   const showList = !timeline && (!narrow || (!selected && tasks.length > 0));
-  const showTimeline = timeline && !selected && tasks.length > 0;
-  const showDetail = timeline ? !showTimeline : !narrow || !!selected || tasks.length === 0;
+  // The timeline keeps its toolbar with no tasks, so the layout can be switched back.
+  const showTimeline = timeline && !selected;
+  const showDetail = timeline ? !!selected : !narrow || !!selected || tasks.length === 0;
 
   useImperativeHandle(
     keys,
@@ -309,11 +310,22 @@ export function TasksView({ request, onGoToPane, keys, selectedId, onSelect: set
           }
         }}
       />
-      {shown.length === 0 && (
+      {shown.length === 0 && tasks.length > 0 && (
         <Text type="supporting" color="secondary">
           No tasks match the filter.
         </Text>
       )}
+    </VStack>
+  );
+
+  const empty = (
+    <VStack hAlign="center" vAlign="center" className="h-full">
+      <EmptyState
+        icon={<Icon icon={ListTodo} size="lg" color="secondary" />}
+        title="No tasks yet"
+        description="A task is carried out by an implementer agent in its own worktree, checked by review stages, and ends in a pull request."
+        actions={<Button label="New task" icon={<Plus />} onClick={() => setCreating(true)} />}
+      />
     </VStack>
   );
 
@@ -401,6 +413,7 @@ export function TasksView({ request, onGoToPane, keys, selectedId, onSelect: set
         <VStack className="min-w-0 flex-1" gap={3}>
           {toolbar}
           {shown.length > 0 && <TaskTimeline tasks={shown} now={now} onSelect={(id) => setSelectedId(id)} />}
+          {tasks.length === 0 && empty}
         </VStack>
       )}
       {showDetail && (
@@ -430,16 +443,7 @@ export function TasksView({ request, onGoToPane, keys, selectedId, onSelect: set
               paneExists={paneExists}
             />
           ) : (
-            tasks.length === 0 && (
-              <VStack hAlign="center" vAlign="center" className="h-full">
-                <EmptyState
-                  icon={<Icon icon={ListTodo} size="lg" color="secondary" />}
-                  title="No tasks yet"
-                  description="A task is carried out by an implementer agent in its own worktree, checked by review stages, and ends in a pull request."
-                  actions={<Button label="New task" icon={<Plus />} onClick={() => setCreating(true)} />}
-                />
-              </VStack>
-            )
+            tasks.length === 0 && empty
           )}
         </VStack>
       )}

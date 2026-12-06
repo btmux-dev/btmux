@@ -103,6 +103,9 @@ function subtractUsage(a: AgentUsage | null, b: (AgentUsage | null)[]): AgentUsa
   return Object.values(counts).every((v) => v === 0) && !cost_usd ? null : left;
 }
 
+/** Whether the task's row moves with the clock: it ran and hasn't finished. */
+export const isLive = (task: Task) => task.finished_at == null && task.phase !== 'draft' && task.phase !== 'blocked';
+
 /** When the task stops moving: when it finished, else now. */
 const taskEnd = (task: Task, now: number) => task.finished_at ?? now;
 
@@ -194,9 +197,13 @@ export const waitReason = (wait: Wait) => ATTENTION_LABELS[wait.reason];
  */
 function busySpans(segments: Segment[]): [number, number][] {
   const busy: [number, number][] = [];
+  const waitsOf = new Map<number, Segment[]>();
+  for (const w of segments) {
+    if (w.role === 'waiting') waitsOf.set(w.task, [...(waitsOf.get(w.task) ?? []), w]);
+  }
   for (const s of segments) {
     if (s.role === 'waiting' || s.role === 'merge' || s.role === 'setup') continue;
-    const waits = segments.filter((w) => w.role === 'waiting' && w.task === s.task);
+    const waits = waitsOf.get(s.task) ?? [];
     // Cut out the waits.
     let pieces: [number, number][] = [[s.start, s.end]];
     for (const w of waits) {
