@@ -8,6 +8,8 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+## [0.0.239] - 2026-12-06
+
 ### Added
 
 - The Tasks tab has a timeline: every task is a row of bars along one time
