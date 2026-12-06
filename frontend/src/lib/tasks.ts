@@ -790,3 +790,14 @@ export function draftView(task: Task, profiles: TaskProfile[], defaultPermission
     permissions: spec.permissions ?? defaultPermissions,
   };
 }
+
+/** Whether the task matches a filter: every word is in its number (`#12` or `12`), title, repository, or branch. */
+export function matchesTaskFilter(task: Task, query: string): boolean {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const text = [task.title, task.repo_name ?? '', task.repo, task.branch ?? ''].join('\n').toLowerCase();
+  return words.every((word) => {
+    const number = /^#?(\d+)$/.exec(word);
+    return (number && task.id === Number(number[1])) || (!word.startsWith('#') && text.includes(word));
+  });
+}

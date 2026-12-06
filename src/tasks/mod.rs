@@ -879,7 +879,12 @@ impl Task {
     /// btmux asked the forge to merge, which it may still do. Older tasks
     /// recorded only the request.
     pub fn merge_asked(&self) -> bool {
-        self.merge_armed || self.merge_requested_at.is_some()
+        // A merged pull request keeps its request, for the timeline.
+        let merged = self
+            .pr
+            .as_ref()
+            .is_some_and(|pr| pr.status == PrStatus::Merged);
+        !merged && (self.merge_armed || self.merge_requested_at.is_some())
     }
 
     pub fn current_step(&self) -> Option<&Step> {

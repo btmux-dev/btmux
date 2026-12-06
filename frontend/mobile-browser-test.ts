@@ -917,6 +917,48 @@ try {
   const viewBox = (await agentsView.boundingBox())!;
   assert(viewBox.width >= (await page.evaluate(() => innerWidth)) - 16, 'the Agents view takes the width');
   assert.equal(await quick.getByRole('button', { name: 'Keys' }).count(), 0, 'no keys in the Agents view');
+  // The task timeline scrolls sideways, its labels kept at the left; a tap on a row opens its task.
+  await page.evaluate(async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    const now = Math.floor(Date.now() / 1000);
+    const agent = { cli: 'claude', model: null, effort: null };
+    const step = (kind: string, start: number, end: number) => ({
+      kind, stage: null, agent, pane_id: null, launched: true, started_at: start, ended_at: end, report: null,
+      reported_at: null, head: null, restarted: false, reminded: false, models: [], chat: null, usage: null,
+      attempts: [], waits: [], model_window: null,
+    });
+    useStore.setState({
+      tasks: [{
+        id: 1, title: 'A task with a title too long for a phone', body: '', repo: '/r', repo_root: '/r', repo_name: 'r',
+        base: 'main', base_commit: null, plan: null, implementer: agent, planner_implements: false, stages: [],
+        merge: 'manual', planner_questions: 'ask', implementer_questions: 'ask', reviewer_questions: 'decide',
+        interface: 'tui', permissions: 'auto', created_at: now - 3600, finished_at: now, phase: 'done',
+        steps: [step('implement', now - 3500, now - 1800), step('review', now - 1800, now - 60)],
+        session_id: null, window_id: null, shell_pane: null, planner_pane: null, implementer_pane: null,
+        worktree: null, branch: null, created_session: false, pr: null, merge_requested_at: null,
+        merge_duration: null, merge_armed: false, marked_ready: null, attention: null, waits: [], usage: null,
+        cleaned_up: false, check_rounds: [], request: null, dependencies: [], cancel_reason: null,
+      }],
+    });
+  });
+  await page.getByRole('radio', { name: 'Timeline', exact: true }).tap();
+  const timelineLabel = page.locator('[data-timeline-row="1"]').getByRole('button', { name: /^#1 / });
+  await timelineLabel.waitFor();
+  const scroller = page.locator('[data-task-timeline-all] .overflow-auto').first();
+  assert(await scroller.evaluate((el) => el.scrollWidth > el.clientWidth), 'the timeline scrolls sideways');
+  const labelLeft = (await timelineLabel.boundingBox())!.x;
+  await scroller.evaluate((el) => (el.scrollLeft = el.scrollWidth));
+  await waitForAsync(page, async () => document.querySelector('[data-task-timeline-all] .overflow-auto')!.scrollLeft > 0);
+  assert.equal((await timelineLabel.boundingBox())!.x, labelLeft, 'labels stay at the left');
+  await timelineLabel.tap();
+  await page.waitForURL(/\/agents\/tasks\/1$/);
+  await page.locator('[data-task-timeline="1"] [data-timeline-track="1"]').waitFor();
+  await page.getByRole('button', { name: 'Timeline', exact: true }).tap();
+  await page.getByRole('radio', { name: 'List', exact: true }).tap();
+  await page.evaluate(async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    useStore.setState({ tasks: [] });
+  });
   await quick.getByRole('button', { name: 'Panes', exact: true }).tap();
   await page.waitForURL((u) => u.pathname === panesUrl);
   await agentsView.waitFor({ state: 'detached' });

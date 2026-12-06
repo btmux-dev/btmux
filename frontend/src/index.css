@@ -432,6 +432,80 @@
     animation: btm-agent-shimmer 2.4s ease-in-out infinite;
   }
 }
+/* Task timeline segments: color by role, and a pattern for what isn't agent work,
+   so nothing is told by color alone. */
+.btm-timeline-seg {
+  --btm-seg: var(--color-text-secondary);
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  min-width: 2px;
+  border-radius: 3px;
+  background: var(--btm-seg);
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+}
+.btm-timeline-seg:focus-visible {
+  outline: 2px solid var(--color-text-primary);
+  outline-offset: 1px;
+  z-index: 3;
+}
+.btm-timeline-seg[data-timeline-segment='plan'] {
+  --btm-seg: var(--color-data-categorical-purple);
+}
+.btm-timeline-seg[data-timeline-segment='implement'] {
+  --btm-seg: var(--color-data-categorical-blue);
+}
+.btm-timeline-seg[data-timeline-segment='review'] {
+  --btm-seg: var(--color-data-categorical-orange);
+}
+.btm-timeline-seg[data-timeline-segment='fix'] {
+  --btm-seg: var(--color-data-categorical-green);
+}
+.btm-timeline-seg[data-timeline-segment='setup'] {
+  top: 35%;
+  bottom: 35%;
+}
+.btm-timeline-seg[data-timeline-segment='ci'] {
+  --btm-seg: var(--color-data-categorical-cyan);
+  background: color-mix(in oklab, var(--btm-seg) 18%, transparent);
+  box-shadow: inset 0 0 0 2px var(--btm-seg);
+}
+.btm-timeline-seg[data-timeline-segment='merge'] {
+  background: color-mix(in oklab, var(--btm-seg) 35%, transparent);
+}
+.btm-timeline-seg[data-timeline-segment='waiting'] {
+  --btm-seg: var(--color-text-primary);
+  z-index: 1;
+  top: 0;
+  bottom: 0;
+  background:
+    repeating-linear-gradient(135deg, var(--btm-seg) 0 1.5px, transparent 1.5px 5px),
+    color-mix(in oklab, var(--btm-seg) 10%, var(--color-background-body));
+  box-shadow: inset 0 0 0 1px var(--btm-seg);
+}
+.btm-timeline-seg[data-faded] {
+  opacity: 0.4;
+}
+.btm-timeline-break {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 6px;
+  margin-left: -3px;
+  z-index: 2;
+  border-inline: 1.5px solid var(--color-text-secondary);
+  background: var(--color-background-surface);
+  transform: skewX(-20deg);
+  pointer-events: none;
+}
+@media (forced-colors: active) {
+  .btm-timeline-seg {
+    forced-color-adjust: none;
+    border: 1px solid CanvasText;
+  }
+}
 @keyframes btm-task-ripple {
   0% {
     box-shadow: 0 0 0 0 color-mix(in oklab, var(--btm-stage) 55%, transparent);

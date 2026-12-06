@@ -400,6 +400,35 @@ ring ripples and the task's status shimmers, in its details and in the list;
 a task waiting for you stays still. Turning `animations` off, or the system's
 reduced motion setting, stops this.
 
+## Timeline
+
+The timeline shows where a task's time went: agents working, reviews, checks,
+waiting for you, and the merge queue. Switch the Tasks tab from **List** to
+**Timeline** to see every task as a row on one time axis, newest first, so you
+also see how tasks overlap. The filter above applies to both. Select a row to
+open its task. The tab remembers your choice for each browser tab. A task's
+details show its own row above its steps; select a step's bar there to go to
+that step.
+
+| Bar | Meaning |
+| --- | --- |
+| Solid, in color | An agent at work: planning, implementing, reviewing, or fixing |
+| Faded | An attempt stopped by restarting the step |
+| Hatched | Waiting for you |
+| Outlined | The pull request's checks |
+| Muted | The merge queue, from the merge request until the merge |
+| Thin gray | Setup, before the first step |
+
+Hover over or focus a bar to see its step, agent and model, start and end,
+duration, tokens, cost when known, tool calls, and the first line of its
+report.
+
+Idle time can hide the work: a task that waited overnight for its merge would
+squash its steps into a sliver. **Active time**, the default for all tasks,
+collapses idle spans over 5 minutes into a break mark. **Wall clock** shows
+real time, with day boundaries. On a phone, the rows scroll sideways while the
+task names stay put.
+
 ## When a task needs you
 
 A task that waits for you moves to **Needs you** and sends a notification,
