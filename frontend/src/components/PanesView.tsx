@@ -70,7 +70,6 @@ export function PanesView({
 
   return (
     <>
-      {mounted && <Overview ref={overviewRef} shown={overviewShown} shownWindowId={shownWindowId} send={send} />}
       <div
         ref={stageRef}
         data-panes-stage
@@ -80,6 +79,8 @@ export function PanesView({
       >
         {children}
       </div>
+      {/* After the panes, so "the first terminal" is still a pane's; the zoom raises the stage over it. */}
+      {mounted && <Overview ref={overviewRef} shown={overviewShown} shownWindowId={shownWindowId} send={send} />}
     </>
   );
 }

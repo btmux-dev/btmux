@@ -463,6 +463,28 @@ try {
   for (const id of zoomed.panes) assert.equal(await resizes(id), 0, 'no terminal resizes');
   console.log('PASS the overview zooms windows out and in, keeping their terminals');
 
+  // Mid-zoom, the shrinking window is over the overview; after it, the first
+  // terminal in the page is still a pane's, not a thumbnail's.
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('w');
+  await waitForAsync(page, () => document.getAnimations().some((a) => a.id === 'overview-zoom'));
+  await pauseMotion(0.5);
+  assert(
+    await stage.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+    }),
+    'the window shows over the overview while it zooms',
+  );
+  await page.evaluate(() => document.getAnimations().forEach((a) => a.playState === 'paused' && a.play()));
+  await settled();
+  await page.waitForFunction(() => document.querySelector('[data-overview] [data-pane-terminal]'));
+  assert(await page.evaluate(() => !!document.querySelector('[data-pane-terminal]')?.closest('[data-panes-stage]')));
+  await page.keyboard.press('Escape');
+  await overview.waitFor({ state: 'detached' });
+  await settled();
+  console.log('PASS the zooming window shows over the overview, which comes after the panes');
+
   // With focus in the side nav or status bar, Esc and prefix + w still close it.
   const terminalFocused = () =>
     page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Terminal');

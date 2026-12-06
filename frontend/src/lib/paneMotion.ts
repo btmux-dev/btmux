@@ -208,8 +208,13 @@ export function animateZoom(
   const scale = Math.min(box.width / area.width, box.height / area.height);
   const left = box.left + (box.width - area.width * scale) / 2 - area.left;
   const top = box.top + (box.height - area.height * scale) / 2 - area.top;
-  const zoomed: Keyframe = { transformOrigin: '0 0', transform: `translate(${left}px, ${top}px) scale(${scale})` };
-  const full: Keyframe = { transformOrigin: '0 0', transform: 'none' };
+  // Raised over `behind` while it moves.
+  const zoomed: Keyframe = {
+    zIndex: 1,
+    transformOrigin: '0 0',
+    transform: `translate(${left}px, ${top}px) scale(${scale})`,
+  };
+  const full: Keyframe = { zIndex: 1, transformOrigin: '0 0', transform: 'none' };
   const out = direction === 'out';
   const options: KeyframeAnimationOptions = { ...m, fill: 'forwards', id: OVERVIEW_ZOOM };
   const animations = [
