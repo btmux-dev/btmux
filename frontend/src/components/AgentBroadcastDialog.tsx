@@ -72,27 +72,27 @@ export function AgentBroadcastDialog({ isOpen, targets, scope, onClose }: Props)
   const [unknown, setUnknown] = useState<ReadonlySet<string>>(new Set());
   const [sending, setSending] = useState(false);
   const promptRef = useRef<HTMLTextAreaElement>(null);
-  const wasOpen = useRef(false);
   const openRef = useRef(isOpen);
   openRef.current = isOpen;
 
-  useEffect(() => {
-    if (isOpen && !wasOpen.current) {
-      if (chosen === null) setChosen(pickAll(targets, unknown));
-      requestAnimationFrame(() => promptRef.current?.focus());
+  // Adjusted while rendering, so the dialog never shows before its ticks.
+  const [seen, setSeen] = useState({ isOpen: false, scope });
+  if (seen.isOpen !== isOpen || seen.scope !== scope) {
+    setSeen({ isOpen, scope });
+    let next = chosen;
+    if (seen.scope !== scope) {
+      // Ticks from another scope would name agents no longer listed; the draft's text stays.
+      // Open (the filtered session closed), only still-listed ticks stay, so recipients never widen unseen.
+      const listed = new Set(targets.map(keyOf));
+      next = seen.isOpen && isOpen ? (next ?? []).filter((key) => listed.has(key)) : null;
     }
-    wasOpen.current = isOpen;
-  }, [isOpen, targets, chosen, unknown]);
+    if (isOpen && !seen.isOpen && next === null) next = pickAll(targets, unknown);
+    if (next !== chosen) setChosen(next);
+  }
 
-  // Ticks from another scope would name agents no longer listed; the draft's text stays.
-  // Open (the filtered session closed), only still-listed ticks stay, so recipients never widen unseen.
-  const lastScope = useRef(scope);
   useEffect(() => {
-    if (lastScope.current === scope) return;
-    lastScope.current = scope;
-    const listed = new Set(targets.map(keyOf));
-    setChosen((prev) => (openRef.current ? (prev ?? []).filter((key) => listed.has(key)) : null));
-  }, [scope, targets]);
+    if (isOpen) requestAnimationFrame(() => promptRef.current?.focus());
+  }, [isOpen]);
 
   const byKey = new Map(targets.map((t) => [keyOf(t), t]));
   const recipients = (chosen ?? []).flatMap((key) => {
