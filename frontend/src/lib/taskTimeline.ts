@@ -58,6 +58,8 @@ export interface Segment {
   usage: AgentUsage | null;
   wait: Wait | null;
   round: ChecksRound | null;
+  /** Its span before clipping to a day, when it runs into the day before or after. */
+  whole: { start: number; end: number } | null;
 }
 
 const segment = (role: SegmentRole, start: number, end: number | null, now: number, extra: Partial<Segment> = {}) => ({
@@ -74,6 +76,7 @@ const segment = (role: SegmentRole, start: number, end: number | null, now: numb
   usage: null,
   wait: null,
   round: null,
+  whole: null,
   ...extra,
 });
 
@@ -500,15 +503,133 @@ export function ticks(scale: TimeScale, width = DEFAULT_WIDTH): Tick[] {
   return aligned(out.sort((a, b) => a.at - b.at));
 }
 
-/** How far back from the latest activity the all-tasks timeline shows by default. */
-export const RECENT_SPAN = 86400;
+/** Local midnight starting the day `time` falls in, in Unix seconds. */
+export function dayStart(time: number): number {
+  const day = new Date(time * 1000);
+  day.setHours(0, 0, 0, 0);
+  return day.getTime() / 1000;
+}
+
+/** The start of the day after the one starting at `day`: 23 or 25 hours on across DST changes. */
+export function nextDay(day: number): number {
+  const next = new Date(day * 1000);
+  next.setHours(12);
+  next.setDate(next.getDate() + 1);
+  next.setHours(0, 0, 0, 0);
+  return next.getTime() / 1000;
+}
+
+/** Whether the span from `start` to `end` falls in the day starting at `day`; an instant at midnight is in the day it starts. */
+function inDay(start: number, end: number, day: number): boolean {
+  return start < nextDay(day) && (end > day || start >= day);
+}
+
+/** The starts of the days the span from `start` to `end` falls in. */
+export function spanDays(start: number, end: number): number[] {
+  const out = [dayStart(start)];
+  if (!Number.isFinite(end)) return out;
+  for (let day = nextDay(out[0]); day < end; day = nextDay(day)) out.push(day);
+  return out;
+}
 
 /**
- * Whether a task belongs in the recent window: it has no time to show yet,
- * or it was at work within RECENT_SPAN of `latest`, the newest activity.
+ * The segments within the day starting at `day`, cut at its edges; a cut one
+ * keeps its `whole` span, so it shows where it continues.
  */
-export function isRecent(segments: Segment[], latest: number): boolean {
-  return !segments.length || Math.max(...segments.map((s) => s.end)) >= latest - RECENT_SPAN;
+export function clipToDay(segments: Segment[], day: number): Segment[] {
+  const end = nextDay(day);
+  return segments
+    .filter((s) => inDay(s.start, s.end, day))
+    .map((s) =>
+      s.start >= day && s.end <= end
+        ? s
+        : { ...s, start: Math.max(s.start, day), end: Math.min(s.end, end), whole: { start: s.start, end: s.end } },
+    );
+}
+
+/** Whether a clipped segment continues into the previous day, the next, or neither. */
+export const continuesBefore = (s: Segment) => s.whole != null && s.whole.start < s.start;
+export const continuesAfter = (s: Segment) => s.whole != null && s.whole.end > s.end;
+
+/** Which days a task's segments fall in: fixed ones' days, and where its still running segments start. */
+export interface TaskDays {
+  days: Set<number>;
+  /** The earliest start of a segment still running, whose end moves with the clock. */
+  openFrom: number | null;
+}
+
+export function taskDays(segments: Segment[]): TaskDays {
+  const days = new Set<number>();
+  let openFrom: number | null = null;
+  for (const s of segments) {
+    if (s.open) openFrom = Math.min(openFrom ?? s.start, s.start);
+    else for (const day of spanDays(s.start, s.end)) days.add(day);
+  }
+  return { days, openFrom };
+}
+
+/** Whether the task has anything to show on the day starting at `day`, at `now`. */
+export function onDay(task: TaskDays, day: number, now: number): boolean {
+  return task.days.has(day) || (task.openFrom != null && inDay(task.openFrom, Math.max(task.openFrom, now), day));
+}
+
+/** Every task's days, gathered once per change of the tasks rather than on each tick of the clock. */
+export interface DayIndex {
+  tasks: TaskDays[];
+  /** Days with fixed segments, ascending. */
+  fixed: number[];
+  openFrom: number | null;
+}
+
+export function dayIndex(rows: Segment[][]): DayIndex {
+  const tasks = rows.map(taskDays);
+  const fixed = new Set<number>();
+  let openFrom: number | null = null;
+  for (const t of tasks) {
+    for (const day of t.days) fixed.add(day);
+    if (t.openFrom != null) openFrom = Math.min(openFrom ?? t.openFrom, t.openFrom);
+  }
+  return { tasks, fixed: [...fixed].sort((a, b) => a - b), openFrom };
+}
+
+/** The days with at least one task at `now`, ascending; running segments reach the day `now` is in, so any time in it gives the same. */
+export function indexDays(index: DayIndex, now: number): number[] {
+  if (index.openFrom == null) return index.fixed;
+  const days = new Set(index.fixed);
+  const last = dayStart(Math.max(index.openFrom, now));
+  for (let day = dayStart(index.openFrom); day <= last; day = nextDay(day)) days.add(day);
+  return [...days].sort((a, b) => a - b);
+}
+
+/** `wanted` if it has tasks, else the nearest day that has, the earlier on a tie; null with no days. */
+export function nearestDay(days: number[], wanted: number): number | null {
+  let best: number | null = null;
+  for (const day of days) {
+    if (best == null || Math.abs(day - wanted) < Math.abs(best - wanted)) best = day;
+  }
+  return best;
+}
+
+/** The day with tasks before (`-1`) or after (`1`) `day`, if any. */
+export function adjacentDay(days: number[], day: number, direction: -1 | 1): number | null {
+  if (direction > 0) return days.find((d) => d > day) ?? null;
+  const before = days.filter((d) => d < day);
+  return before.length ? before[before.length - 1] : null;
+}
+
+/** "Today", "Yesterday", else "Thu, Dec 3", with the year when it isn't this one. */
+export function dayLabel(day: number, now: number): string {
+  const today = dayStart(now);
+  if (day === today) return 'Today';
+  if (nextDay(day) === today) return 'Yesterday';
+  const date = new Date(day * 1000);
+  const sameYear = date.getFullYear() === new Date(now * 1000).getFullYear();
+  return date.toLocaleDateString([], {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    ...(sameYear ? {} : { year: 'numeric' }),
+  });
 }
 
 /** "14:05", or "Dec 5 14:05" when not today. */

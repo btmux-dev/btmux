@@ -488,6 +488,31 @@
 .btm-timeline-seg[data-faded] {
   opacity: 0.4;
 }
+/* Cut at the day's edge: square there, with a mark pointing on into the next or previous day. */
+.btm-timeline-seg[data-continues-before] {
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}
+.btm-timeline-seg[data-continues-after] {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+.btm-timeline-cont {
+  position: absolute;
+  top: 50%;
+  z-index: 2;
+  translate: 0 -50%;
+  border-block: 5px solid transparent;
+  pointer-events: none;
+}
+.btm-timeline-cont[data-timeline-continues='before'] {
+  left: 1px;
+  border-inline-end: 5px solid var(--color-text-primary);
+}
+.btm-timeline-cont[data-timeline-continues='after'] {
+  right: 1px;
+  border-inline-start: 5px solid var(--color-text-primary);
+}
 /* An idle span collapsed in active time: a faint band within its row, under the bars. */
 .btm-timeline-break {
   position: absolute;

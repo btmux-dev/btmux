@@ -1,10 +1,21 @@
-import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode, type Ref } from 'react';
+import {
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref,
+} from 'react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { InfoTip } from '@astryxdesign/core/InfoTip';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Button } from '@astryxdesign/core/Button';
+import { IconButton } from '@astryxdesign/core/IconButton';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
 import type { Task } from '../../generated/protocol';
 import { PHONE_QUERY } from '../../lib/touch';
@@ -13,9 +24,18 @@ import {
   ROLES,
   ROLE_LABELS,
   DEFAULT_WIDTH,
+  adjacentDay,
+  clipToDay,
+  continuesAfter,
+  continuesBefore,
+  dayIndex,
+  dayLabel,
+  dayStart,
   formatMoment,
+  indexDays,
   isLive,
-  isRecent,
+  nearestDay,
+  onDay,
   spansBreak,
   segmentName,
   taskSegments,
@@ -144,8 +164,9 @@ function SegmentDetails({ segment, now }: { segment: Segment; now: number }) {
   else if (step) lines.push(step.stage != null ? `${kind} · stage ${step.stage + 1}` : kind);
   // A step's models are its current attempt's.
   if (step && !wait) lines.push(agentLabel(step.agent, segment.faded ? [] : step.models, true));
+  const { start, end } = segment.whole ?? segment;
   lines.push(
-    `${formatMoment(segment.start, now)} – ${segment.open ? 'now' : formatMoment(segment.end, now)} · ${formatDuration(segment.end - segment.start)}`,
+    `${formatMoment(start, now)} – ${segment.open ? 'now' : formatMoment(end, now)} · ${formatDuration(end - start)}`,
   );
   if (step && !wait) lines.push(formatStepUsage(segment.usage));
   if (round) lines.push(checksSummary(round));
@@ -171,16 +192,24 @@ function SegmentDetails({ segment, now }: { segment: Segment; now: number }) {
 
 /** The segment's accessible name; its tooltip, the description, has the rest. */
 function segmentLabel(segment: Segment): string {
-  if (segment.wait) return `${segmentName(segment)}, ${waitReason(segment.wait)}`;
+  const continues = [
+    continuesBefore(segment) && 'continues from the previous day',
+    continuesAfter(segment) && 'continues into the next day',
+  ]
+    .filter(Boolean)
+    .map((part) => `, ${part}`)
+    .join('');
+  if (segment.wait) return `${segmentName(segment)}, ${waitReason(segment.wait)}${continues}`;
   // Not just "Fix checks", the name of the action that starts that step.
   if (segment.step)
-    return `${stepLabel(segment.step)} step${segment.attempt ? `, restarted attempt ${segment.attempt}` : ''}`;
-  return segmentName(segment);
+    return `${stepLabel(segment.step)} step${segment.attempt ? `, restarted attempt ${segment.attempt}` : ''}${continues}`;
+  return segmentName(segment) + continues;
 }
 
 /** When it ran, as the tooltip says until it first shows. */
 function segmentTime(segment: Segment, now: number): string {
-  return `${formatDuration(segment.end - segment.start)}, from ${formatMoment(segment.start, now)} to ${segment.open ? 'now' : formatMoment(segment.end, now)}`;
+  const { start, end } = segment.whole ?? segment;
+  return `${formatDuration(end - start)}, from ${formatMoment(start, now)} to ${segment.open ? 'now' : formatMoment(end, now)}`;
 }
 
 function SegmentBar({
@@ -211,6 +240,8 @@ function SegmentBar({
         data-timeline-segment={segment.role}
         data-timeline-step={segment.stepIndex ?? undefined}
         data-faded={segment.faded || undefined}
+        data-continues-before={continuesBefore(segment) || undefined}
+        data-continues-after={continuesAfter(segment) || undefined}
         aria-label={segmentLabel(segment)}
         style={{
           left: `min(calc(100% - 2px), calc(${left}% + ${inset}px))`,
@@ -270,6 +301,13 @@ export function TimelineTrack({
       {ordered.map((segment, index) => (
         <SegmentBar key={index} segment={segment} scale={scale} now={now} onSegment={onSegment} />
       ))}
+      {/* Cut at the day's edges, which are the track's: the task goes on in the day before or after. */}
+      {segments.some(continuesBefore) && (
+        <span className="btm-timeline-cont" data-timeline-continues="before" aria-hidden="true" />
+      )}
+      {segments.some(continuesAfter) && (
+        <span className="btm-timeline-cont" data-timeline-continues="after" aria-hidden="true" />
+      )}
     </div>
   );
 }
@@ -339,92 +377,149 @@ export function TaskTimelineRow({
 /** Phones and narrow windows stack each row: its title above a full-width track. */
 const NARROW_TIMELINE_QUERY = '(max-width: 639px)';
 
+/** Pages the timeline by day from the keyboard. */
+export interface TimelineKeys {
+  page: (direction: -1 | 1) => void;
+}
+
 /**
- * Every task as a row on one time axis, newest first; a click on a row opens
- * its task. Only tasks at work within the last day of activity show at
- * first, so new tasks aren't squeezed against old ones.
+ * The tasks of one calendar day, in local time, as rows on one time axis,
+ * newest first; a click on a row opens its task. It opens on the latest day
+ * with tasks and pages to the days before and after that have any.
  */
 export function TaskTimeline({
   tasks,
   now: baseNow,
   onSelect,
+  keys,
 }: {
   tasks: Task[];
   now: number;
   onSelect: (id: number) => void;
+  keys?: Ref<TimelineKeys>;
 }) {
   const now = useLiveNow(tasks.some(isLive), baseNow);
   const [mode, setMode] = useTimeMode('all', 'active');
-  const [showOlder, setShowOlder] = useState(false);
+  // The day asked for; null follows the latest.
+  const [wanted, setWanted] = useState<number | null>(null);
   const phone = useMediaQuery(PHONE_QUERY);
   const narrow = useMediaQuery(NARROW_TIMELINE_QUERY);
   const stacked = phone || narrow;
   const [axisRef, width] = useWidth();
-  const allRows = useMemo(
+  const sorted = useMemo(() => [...tasks].sort((a, b) => b.created_at - a.created_at || b.id - a.id), [tasks]);
+  // Which days each task is on, once per change of the tasks: running segments are kept by where they start.
+  const index = useMemo(() => {
+    const at = Date.now() / 1000;
+    return dayIndex(sorted.map((task) => taskSegments(task, at)));
+  }, [sorted]);
+  // Running segments add days only as the clock reaches them.
+  const today = dayStart(now);
+  const days = useMemo(() => indexDays(index, today), [index, today]);
+  const latest = days.length ? days[days.length - 1] : null;
+  const day = (wanted != null ? nearestDay(days, wanted) : null) ?? latest;
+  const root = useRef<HTMLDivElement>(null);
+  // The direction paged while focus was in the timeline, so it stays there if its control goes.
+  const refocus = useRef<-1 | 1 | null>(null);
+  const goTo = (next: number | null, direction: -1 | 1) => {
+    if (next == null) return;
+    if (root.current?.contains(document.activeElement)) refocus.current = direction;
+    setWanted(next === latest ? null : next);
+  };
+  useLayoutEffect(() => {
+    const direction = refocus.current;
+    refocus.current = null;
+    const el = root.current;
+    if (direction == null || !el || el.contains(document.activeElement)) return;
+    const button = (label: string) =>
+      el.querySelector<HTMLElement>(`button[aria-label="${label}"]:not([disabled]):not([aria-disabled="true"])`);
+    const [ahead, behind] = direction < 0 ? ['Previous day', 'Next day'] : ['Next day', 'Previous day'];
+    (button(ahead) ?? button(behind) ?? el.querySelector<HTMLElement>('[data-timeline-day-label]'))?.focus();
+  }, [day]);
+  const previous = day != null ? adjacentDay(days, day, -1) : null;
+  const next = day != null ? adjacentDay(days, day, 1) : null;
+  useImperativeHandle(keys, () => ({ page: (direction) => goTo(direction < 0 ? previous : next, direction) }));
+  const rows = useMemo(
     () =>
-      [...tasks]
-        .sort((a, b) => b.created_at - a.created_at || b.id - a.id)
-        .map((task) => ({ task, segments: taskSegments(task, now) })),
-    [tasks, now],
+      sorted.flatMap((task, i) => {
+        const timed = index.tasks[i].days.size > 0 || index.tasks[i].openFrom != null;
+        // Drafts and blocked tasks have no time: they're listed with the latest day.
+        if (!timed) return day === latest ? [{ task, segments: [] as Segment[] }] : [];
+        if (day == null || !onDay(index.tasks[i], day, now)) return [];
+        const segments = clipToDay(taskSegments(task, now), day);
+        return segments.length ? [{ task, segments }] : [];
+      }),
+    [sorted, index, day, latest, now],
   );
-  const latest = Math.max(0, ...allRows.flatMap((r) => r.segments.map((s) => s.end)));
-  const recent = allRows.filter((r) => isRecent(r.segments, latest));
-  const older = allRows.length - recent.length;
-  const rows = showOlder ? allRows : recent;
   const all = rows.flatMap((r) => r.segments);
   const scale = timeScale(all, mode, width);
   const marks = ticks(scale, width);
   return (
-    <VStack gap={2} className="min-h-0" data-task-timeline-all>
-      <HStack gap={3} vAlign="center" wrap="wrap" className="gap-y-2">
-        <ModeSwitch mode={mode} onChange={setMode} />
-        <TimelineLegend roles={rolesOf(all)} restarted={all.some((s) => s.faded)} />
-      </HStack>
-      <div className="min-h-0 overflow-x-hidden overflow-y-auto" data-timeline-scroller>
-        <div
-          className={`grid items-center gap-x-3 ${stacked ? 'grid-cols-1 gap-y-0.5' : 'grid-cols-[14rem_1fr] gap-y-1'}`}
-        >
-          {!stacked && <span className="bg-surface sticky top-0 z-10 self-stretch" />}
-          <span className="bg-surface sticky top-0 z-[5]">
-            {/* Drafts alone have no time to show. */}
-            {all.length > 0 && <Axis marks={marks} ref={axisRef} />}
-          </span>
-          {rows.map(({ task, segments }) => (
-            // Contents: the label and track are grid cells, and clicks on either bubble here.
-            <div key={task.id} className="contents" data-timeline-row={task.id} onClick={() => onSelect(task.id)}>
-              <button
-                type="button"
-                className={`min-w-0 cursor-pointer self-stretch text-start ${stacked ? 'pt-1.5' : 'py-0.5'}`}
-                aria-label={`#${task.id} ${task.title}: ${taskStatus(task)}`}
-              >
-                <Text maxLines={1} type="supporting">
-                  <Text type="inherit" color="secondary" hasTabularNumbers>
-                    #{task.id}
-                  </Text>{' '}
-                  {task.title}
-                </Text>
-              </button>
-              {segments.length ? (
-                <TimelineTrack task={task} segments={segments} scale={scale} gridlines={marks} now={now} />
-              ) : (
-                <Text type="supporting" color="secondary">
-                  {taskStatus(task)}
-                </Text>
-              )}
-            </div>
-          ))}
-        </div>
-        {older > 0 && (
-          <div className="pt-2">
-            <Button
-              size="sm"
-              variant="ghost"
-              label={showOlder ? 'Show the last day only' : `Show ${older} older ${older === 1 ? 'task' : 'tasks'}`}
-              onClick={() => setShowOlder(!showOlder)}
-            />
+    <div ref={root} className="contents">
+      <VStack gap={2} className="min-h-0" data-task-timeline-all>
+        <HStack gap={3} vAlign="center" wrap="wrap" className="gap-y-2">
+          {day != null && (
+            <HStack gap={1} vAlign="center" data-timeline-day={day}>
+              <IconButton
+                label="Previous day"
+                icon={<ChevronLeft />}
+                variant="ghost"
+                size="sm"
+                isDisabled={previous == null}
+                onClick={() => goTo(previous, -1)}
+              />
+              <Text type="label" className="min-w-24 text-center" tabIndex={-1} data-timeline-day-label>
+                {dayLabel(day, now)}
+              </Text>
+              <IconButton
+                label="Next day"
+                icon={<ChevronRight />}
+                variant="ghost"
+                size="sm"
+                isDisabled={next == null}
+                onClick={() => goTo(next, 1)}
+              />
+              {day !== latest && <Button label="Latest" variant="ghost" size="sm" onClick={() => goTo(latest, 1)} />}
+            </HStack>
+          )}
+          <ModeSwitch mode={mode} onChange={setMode} />
+          <TimelineLegend roles={rolesOf(all)} restarted={all.some((s) => s.faded)} />
+        </HStack>
+        <div className="min-h-0 overflow-x-hidden overflow-y-auto" data-timeline-scroller>
+          <div
+            className={`grid items-center gap-x-3 ${stacked ? 'grid-cols-1 gap-y-0.5' : 'grid-cols-[14rem_1fr] gap-y-1'}`}
+          >
+            {!stacked && <span className="bg-surface sticky top-0 z-10 self-stretch" />}
+            <span className="bg-surface sticky top-0 z-[5]">
+              {/* Drafts alone have no time to show. */}
+              {all.length > 0 && <Axis marks={marks} ref={axisRef} />}
+            </span>
+            {rows.map(({ task, segments }) => (
+              // Contents: the label and track are grid cells, and clicks on either bubble here.
+              <div key={task.id} className="contents" data-timeline-row={task.id} onClick={() => onSelect(task.id)}>
+                <button
+                  type="button"
+                  className={`min-w-0 cursor-pointer self-stretch text-start ${stacked ? 'pt-1.5' : 'py-0.5'}`}
+                  aria-label={`#${task.id} ${task.title}: ${taskStatus(task)}`}
+                >
+                  <Text maxLines={1} type="supporting">
+                    <Text type="inherit" color="secondary" hasTabularNumbers>
+                      #{task.id}
+                    </Text>{' '}
+                    {task.title}
+                  </Text>
+                </button>
+                {segments.length ? (
+                  <TimelineTrack task={task} segments={segments} scale={scale} gridlines={marks} now={now} />
+                ) : (
+                  <Text type="supporting" color="secondary">
+                    {taskStatus(task)}
+                  </Text>
+                )}
+              </div>
+            ))}
           </div>
-        )}
-      </div>
-    </VStack>
+        </div>
+      </VStack>
+    </div>
   );
 }
