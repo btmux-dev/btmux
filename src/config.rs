@@ -1967,7 +1967,7 @@ pub struct ClientConfig {
 /// Canonical tmux-style default binds: (key, action). Actions map 1:1 to a
 /// frontend handler. Note `0-9` window-select is special-cased in the frontend
 /// and intentionally absent here, as are `kill-session`, `last-window`,
-/// `editor-native`, `editor-neovim`, `editor-vscode`, `shut-down-neovim`,
+/// `panes`, `editor-native`, `editor-neovim`, `editor-vscode`, `shut-down-neovim`,
 /// `shut-down-vscode`, `toggle-chat`, and the native editor's `editor-*` commands (quick
 /// open, language server, and Git commands; unbound by default).
 const DEFAULT_BINDS: &[(&str, &str)] = &[
