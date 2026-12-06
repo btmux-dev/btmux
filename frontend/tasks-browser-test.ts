@@ -1143,29 +1143,41 @@ try {
   await showMoreFinished.waitFor();
   await page.locator('[data-task-list]').evaluate((el) => (el.scrollTop = el.scrollHeight));
   await until(async () => (await finishedRows.count()) >= 40, 'scrolling never rendered more finished tasks');
+  assert((await finishedRows.count()) < finishedTotal, 'scrolling rendered every finished task');
+  const openTasks = async (route: string) => {
+    await setOpen(page, false);
+    await page.evaluate(async (route) => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      useStore.getState().navigateFn(route);
+    }, route);
+    await finishedRows.first().waitFor();
+  };
   // Down from the last rendered finished task renders the next batch and moves into it.
-  const rendered = await finishedRows.count();
-  assert(rendered < finishedTotal, 'scrolling rendered every finished task');
-  {
-    const finishedIds = (await tasks(page))
-      .filter((t) => t.phase === 'done' || t.phase === 'canceled')
-      .map((t) => t.id)
-      .sort((a, b) => b - a);
-    await finishedRows.last().click();
-    await page.keyboard.press('j');
-    await until(async () => (await finishedRows.count()) > rendered, 'Down never rendered more finished tasks');
-    await waitForAsync(
-      page,
-      async (id) => !!document.activeElement?.closest(`[data-task-row="${id}"]`),
-      finishedIds[rendered],
-    );
-  }
+  const finishedIds = (await tasks(page))
+    .filter((t) => t.phase === 'done' || t.phase === 'canceled')
+    .map((t) => t.id)
+    .sort((a, b) => b - a);
+  await openTasks(`/agents/tasks/${finishedIds[19]}`);
+  assert.equal(await finishedRows.count(), 20);
+  await page.locator('[data-agents-view]').focus();
+  await page.keyboard.press('j');
+  await until(async () => (await finishedRows.count()) >= 40, 'Down never rendered more finished tasks');
+  await waitForAsync(
+    page,
+    async (id) => !!document.activeElement?.closest(`[data-task-row="${id}"]`),
+    finishedIds[20],
+  );
+  // A task opened from the timeline leaves the list's limit alone.
+  await openTasks('/agents/tasks');
+  await page.getByRole('radio', { name: 'Timeline', exact: true }).click();
+  await page.locator(`[data-timeline-row="${manyIds[0]}"]`).getByRole('button', { name: /^#/ }).click();
+  await page.waitForURL(new RegExp(`/agents/tasks/${manyIds[0]}$`));
+  await page.getByRole('button', { name: 'Timeline', exact: true }).click();
+  await page.getByRole('radio', { name: 'List', exact: true }).click();
+  await finishedRows.first().waitFor();
+  assert.equal(await finishedRows.count(), 20, 'the timeline selection grew the list');
   // A selected task past the limit is rendered.
-  await setOpen(page, false);
-  await page.evaluate(async (id) => {
-    const { useStore } = await import('/src/state/store.tsx' as string);
-    useStore.getState().navigateFn(`/agents/tasks/${id}`);
-  }, manyIds[0]);
+  await openTasks(`/agents/tasks/${manyIds[0]}`);
   await finishedGroup.locator(`[data-task-row="${manyIds[0]}"]`).waitFor();
   for (const id of manyIds) assert.equal(cli(['delete', String(id)]).status, 0);
 

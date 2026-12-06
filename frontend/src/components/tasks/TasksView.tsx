@@ -208,9 +208,10 @@ export function TasksView({ send, request, onGoToPane, keys, selectedId, onSelec
   );
   const { groups, hidden: hiddenFinished } = capped;
   // A selected task past the limit stays shown once the selection moves on.
+  // Not from the timeline, whose selection the list doesn't show.
   useEffect(() => {
-    if (capped.limit > finishedLimit) setFinishedLimit(capped.limit);
-  }, [capped.limit, finishedLimit]);
+    if (!timeline && capped.limit > finishedLimit) setFinishedLimit(capped.limit);
+  }, [capped.limit, finishedLimit, timeline]);
   const showMoreFinished = useCallback(() => setFinishedLimit((limit) => limit + FINISHED_BATCH), []);
   // In the order shown: by group in the list, newest first in the timeline.
   const ordered = useMemo(
