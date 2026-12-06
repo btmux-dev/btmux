@@ -541,13 +541,20 @@ impl Step {
     /// Starts afresh, keeping a launched attempt as an earlier one, with its
     /// usage.
     fn restart(&mut self) {
+        self.restart_from(None);
+    }
+
+    /// As `restart`, for an attempt that ended at `ended`, if not now.
+    fn restart_from(&mut self, ended: Option<u64>) {
         self.stop_model_window();
         let started_at = self.started_at;
         self.started_at = now().max(started_at);
         if self.launched {
             self.attempts.push(Attempt {
                 started_at,
-                ended_at: self.started_at,
+                ended_at: ended.map_or(self.started_at, |ended| {
+                    ended.clamp(started_at, self.started_at)
+                }),
                 pane_id: self.pane_id,
                 usage: self.attempt_usage.take(),
                 model_window: self.model_window.take(),
@@ -1140,6 +1147,10 @@ struct Saved {
     next_id: TaskId,
     #[serde(default)]
     tasks: Vec<Task>,
+    /// Unix seconds when the server last shut down, which ends the attempts
+    /// it stopped; cleared once loaded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stopped_at: Option<u64>,
 }
 
 #[derive(Default)]
@@ -1148,6 +1159,8 @@ struct Inner {
     path: Option<PathBuf>,
     /// Usage was recorded since the last save, which `flush` saves and sends.
     unsaved: bool,
+    /// When the previous server shut down, if it did so cleanly.
+    stopped_at: Option<u64>,
 }
 
 /// Every task, saved to `tasks.json` beside the state file on each change
@@ -1190,6 +1203,7 @@ impl Tasks {
         self.profiles.load(path.with_file_name(profiles::FILE_NAME));
         let mut inner = self.inner.lock().unwrap();
         inner.saved = saved;
+        inner.stopped_at = inner.saved.stopped_at.take();
         for task in &mut inner.saved.tasks {
             if task.repo_name.is_none() {
                 task.repo_name = repo_name(task.repo_root.as_ref().unwrap_or(&task.repo));
@@ -1391,6 +1405,18 @@ impl Tasks {
         drop(inner);
         // Not a change the runner or waiters need.
         let _ = self.events.send(self.message());
+    }
+
+    /// Saves, noting the time, as the server shuts down.
+    pub fn stop(&self) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.saved.stopped_at = Some(now());
+        Self::save(&mut inner);
+    }
+
+    /// When the previous server shut down, if it did so cleanly.
+    fn stopped_at(&self) -> Option<u64> {
+        self.inner.lock().unwrap().stopped_at
     }
 
     /// Wakes the runner.
@@ -2545,6 +2571,49 @@ pub(crate) mod tests {
         assert_eq!(step.attempts.len(), 3);
         assert_eq!(step.attempts[2].usage, None);
         assert_eq!(step.usage.as_ref().unwrap().cost_usd, Some(0.25));
+    }
+
+    #[test]
+    fn attempts_a_shutdown_stopped_end_then() {
+        let dir = std::env::temp_dir().join(format!("btmux-tasks-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("tasks.json");
+        let mgr = manager();
+        mgr.tasks.load(path.clone());
+        mgr.tasks.stop();
+        let started = now() - 100;
+        let mut step = launched(
+            StepKind::Implement,
+            AgentCli::Claude,
+            Uuid::new_v4(),
+            0,
+            None,
+        );
+        step.started_at = started;
+        let other = manager();
+        other.tasks.load(path.clone());
+        let stopped = other.tasks.stopped_at().unwrap();
+        assert!(stopped >= started);
+        step.restart_from(Some(stopped));
+        assert_eq!(step.attempts[0].ended_at, stopped);
+        // Not once loaded again, as the server may not stop cleanly next time.
+        other.tasks.flush();
+        create(&other, spec()).unwrap();
+        let again = manager();
+        again.tasks.load(path);
+        assert_eq!(again.tasks.stopped_at(), None);
+        // Never before the attempt started.
+        let mut step = launched(
+            StepKind::Implement,
+            AgentCli::Claude,
+            Uuid::new_v4(),
+            0,
+            None,
+        );
+        step.started_at = started;
+        step.restart_from(Some(started - 50));
+        assert_eq!(step.attempts[0].ended_at, started);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

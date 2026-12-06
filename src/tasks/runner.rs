@@ -77,7 +77,10 @@ pub fn spawn(state: AppState) {
 /// panes come back with a fresh shell, or none until a tab attaches. After
 /// `btmux upgrade` agents still run, and their steps go on.
 pub(super) async fn resume_interrupted(state: &AppState) {
-    let tasks = state.read().await.tasks.list();
+    let (tasks, stopped) = {
+        let mgr = state.read().await;
+        (mgr.tasks.list(), mgr.tasks.stopped_at())
+    };
     let mut mgr = state.write().await;
     let mut killed = false;
     for task in tasks {
@@ -107,7 +110,8 @@ pub(super) async fn resume_interrupted(state: &AppState) {
                 task.planner_pane = None;
             }
             if let Some(step) = task.current_step_mut() {
-                step.restart();
+                // The agent stopped with the server, if it stopped cleanly.
+                step.restart_from(stopped);
             }
         });
     }
