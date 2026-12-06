@@ -425,8 +425,9 @@ and **Open in Panes**, which shows that pane in its window. The task carries
 on by itself once the agent works again. When the step changes, the terminal
 follows the next step's agent; a finished task shows none.
 
-While the terminal has focus, keys go to the agent as in a pane, so the
-task list's keys don't apply; the prefix still works, and `<prefix> +
+While the terminal has focus, keys and the mouse wheel go to the agent as
+in a pane, so the task list's keys don't apply; before you click in, the
+wheel scrolls the task's details; the prefix still works, and `<prefix> +
 <prefix>` sends it to the agent. A click elsewhere in the view gives the
 keys back.
 

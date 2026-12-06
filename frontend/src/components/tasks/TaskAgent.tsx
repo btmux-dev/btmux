@@ -52,7 +52,6 @@ export function TaskAgent({ task, paneId, send, onGoToPane }: Props) {
   const { role, agent } = paneRole(task, paneId);
   const background = useStore((s) => s.config?.theme?.background) ?? STARTUP_THEME.background;
   const [claim, setClaim] = useState<{ fit: () => void } | null>(null);
-
   return (
     <VStack gap={2} data-task-agent-panel={paneId}>
       <HStack gap={2} vAlign="center" wrap="wrap">
@@ -144,6 +143,18 @@ function TaskTerminal({
   useEffect(() => {
     term?.setTransparent(transparent);
   }, [transparent, term]);
+
+  // Until the terminal has focus, the wheel scrolls the task's details: an
+  // agent's full-screen interface would take it as arrow keys.
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!container.contains(document.activeElement)) e.stopPropagation();
+    };
+    container.addEventListener('wheel', onWheel, { capture: true });
+    return () => container.removeEventListener('wheel', onWheel, { capture: true });
+  }, []);
 
   const offer = connection === 'connected' && !owns;
   useEffect(() => {

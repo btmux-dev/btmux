@@ -257,9 +257,9 @@ try {
   await agentBox.getByText('Which greeting?').waitFor();
   const [detailBox, terminalBox] = [(await detail.boundingBox())!, (await agentBox.boundingBox())!];
   assert(Math.abs(terminalBox.width - detailBox.width) < 1, 'the terminal takes the full width');
+  assert(Math.abs(terminalBox.width / terminalBox.height - 1.6) < 0.02, 'the box is 16:10');
   const factsBox = (await detail.getByText('Repository', { exact: true }).boundingBox())!;
   assert(terminalBox.y < factsBox.y, 'the terminal is above the facts');
-  assert(Math.abs(terminalBox.width / terminalBox.height - 1.6) < 0.02, 'the box is 16:10');
   // Its header names the agent, its role, and where it runs.
   assert.equal(await panel.locator('[data-task-agent-role]').innerText(), 'Reviewer');
   await panel.getByText(/^Codex · fake-gpt-mini/).waitFor();
@@ -272,11 +272,24 @@ try {
   const fitButton = page.getByRole('button', { name: 'Fit to this screen' });
   assert.equal(await fitButton.count(), 0, 'nothing to fit');
 
+  // The wheel reaches the terminal only once it has focus; until then it scrolls the details.
+  await agentBox.locator('[data-pane-terminal]').evaluate((el) => {
+    (window as any).__terminalWheels = 0;
+    el.addEventListener('wheel', () => (window as any).__terminalWheels++, true);
+  });
+  const terminalWheels = () => page.evaluate(() => (window as any).__terminalWheels as number);
+  await agentBox.hover();
+  await page.mouse.wheel(0, 120);
+  await page.waitForTimeout(100);
+  assert.equal(await terminalWheels(), 0, 'an unfocused terminal took the wheel');
+
   // Typing goes to the agent's pane, which echoes it, and the view stays.
   await agentBox.locator('[data-pane-terminal]').click();
   await waitForAsync(page, (pane) => !!document.activeElement?.closest(`[data-task-agent="${pane}"]`), reviewer);
   const agentsUrl = page.url();
   await page.keyboard.type('typed-in-task');
+  await page.mouse.wheel(0, -120);
+  await until(async () => (await terminalWheels()) > 0, 'the focused terminal never took the wheel');
   await until(async () => (await paneOutput(reviewer)).includes('typed-in-task'), 'typing never reached the pane');
   // The prefix twice sends it there too, staying in the Agents view.
   await page.keyboard.press('Control+a');
