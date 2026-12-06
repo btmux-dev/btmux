@@ -479,7 +479,7 @@ test('dependencies are met once merged, and dead once canceled unless they unblo
   expect(waitingSummary(blocked, [...tasks, blocked])).toBe('Blocked by #4 (#4 not started)');
   expect(taskGroup(blocked)).toBe('blocked');
   const dead = task(6, { phase: 'draft', dependencies: [after(9)] });
-  expect(waitingSummary(dead, tasks)).toBe('#9 deleted: remove it to start');
+  expect(waitingSummary(dead, tasks)).toBe('#9 deleted: remove it, or start anyway, to start');
   expect(waitingSummary(task(7), tasks)).toBeNull();
 });
 

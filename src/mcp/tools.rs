@@ -167,7 +167,7 @@ struct TaskActionParams {
     stage_index: Option<usize>,
     /// For remove_stage: the stage list the caller selected from, if available.
     expected_stages: Option<Vec<tasks::ReviewStage>>,
-    /// For update_draft or start: the draft's new request, as in create_task without `draft`.
+    /// For update_draft or start: the draft's new request, as in create_task without `draft` and `dependencies`.
     request: Option<tasks::TaskRequest>,
     /// For set_merge: auto or manual.
     merge: Option<tasks::MergeMode>,

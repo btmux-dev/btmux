@@ -540,7 +540,7 @@ export function waitingSummary(task: Task, tasks: Task[]): string | null {
   const dead = links.filter((l) => l.state === 'dead');
   if (dead.length) {
     const what = dead[0].task ? 'canceled' : 'deleted';
-    return `${taskRefs(dead.map((l) => l.dependency.task))} ${what}: remove it to start`;
+    return `${taskRefs(dead.map((l) => l.dependency.task))} ${what}: remove it, or start anyway, to start`;
   }
   const waiting = links.filter((l) => l.state === 'waiting');
   if (!waiting.length) return null;
