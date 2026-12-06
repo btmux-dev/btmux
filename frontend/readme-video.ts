@@ -30,6 +30,7 @@ const segments = [
   { name: 'editor', from: 'dark' },
   { name: 'agents', from: 'light' },
   { name: 'latex', from: 'dark' },
+  { name: 'tasks', from: 'light' },
 ];
 for (const { name } of segments)
   for (const scheme of ['dark', 'light'])
