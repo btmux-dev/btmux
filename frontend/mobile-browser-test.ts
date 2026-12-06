@@ -827,6 +827,14 @@ try {
       })
     ).ok,
   );
+  // The dock's Overview button opens the overview and closes it again.
+  const overviewButton = page.getByRole('toolbar', { name: 'Quick actions' }).getByRole('button', { name: 'Overview' });
+  await overviewButton.tap();
+  await page.locator('[data-overview]').waitFor();
+  assert.equal(await overviewButton.getAttribute('aria-pressed'), 'true');
+  await overviewButton.tap();
+  await page.locator('[data-overview]').waitFor({ state: 'detached' });
+  assert.equal(await overviewButton.getAttribute('aria-pressed'), 'false');
   // Phones open it from the quick actions, opposite the minimap.
   await page.getByRole('toolbar', { name: 'Quick actions' }).getByRole('button', { name: 'Switch session' }).tap();
   const switcher = page.getByRole('dialog', { name: 'Sessions', exact: true });
