@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    Attention, MergeMode, Phase, StepKind, Task, TaskAction, TaskId, TaskPr, TaskRequest, Tasks,
+    Attention, Dependency, MergeMode, Phase, StepKind, Task, TaskAction, TaskId, TaskPr,
+    TaskRequest, Tasks,
 };
 use crate::session::manager::SessionManager;
 use crate::AppState;
@@ -24,6 +25,8 @@ use crate::AppState;
 pub enum TaskState {
     /// A draft: nothing runs until someone starts it.
     Draft,
+    /// Started, waiting for the tasks it depends on to be merged.
+    Blocked,
     /// Setting up, working, or merging; nothing to do but wait.
     Running,
     /// Waiting for the user; its `attention` says why.
@@ -43,6 +46,7 @@ impl TaskState {
             && (task.merge == MergeMode::Auto || task.merge_requested_at.is_some());
         match task.phase {
             Phase::Draft => Self::Draft,
+            Phase::Blocked => Self::Blocked,
             phase if phase.finished() => Self::Finished,
             _ if task.attention.is_some() => Self::Attention,
             Phase::Ready if !merging => Self::Ready,
@@ -100,6 +104,10 @@ pub struct TaskSummary {
     pub pr: Option<TaskPr>,
     /// Why it waits for the user.
     pub attention: Option<Attention>,
+    /// Tasks it starts after, once they are merged.
+    pub dependencies: Vec<Dependency>,
+    /// Why btmux canceled it, as when a task it depends on was.
+    pub cancel_reason: Option<String>,
     /// Unix seconds.
     pub created_at: u64,
     pub finished_at: Option<u64>,
@@ -127,6 +135,8 @@ impl From<&Task> for TaskSummary {
             merge: task.merge,
             pr: task.pr.clone(),
             attention: task.attention.clone(),
+            dependencies: task.dependencies.clone(),
+            cancel_reason: task.cancel_reason.clone(),
             created_at: task.created_at,
             finished_at: task.finished_at,
         }
@@ -147,11 +157,17 @@ pub struct NewTask {
     pub request: TaskRequest,
     #[serde(default)]
     pub draft: bool,
+    #[serde(default)]
+    pub dependencies: Vec<Dependency>,
 }
 
-const NEW_TASK: &str = "A task to create: its settings or a profile, and whether it's a draft.";
+const NEW_TASK: &str = "A task to create: its settings or a profile, whether it's a draft, and \
+the tasks it waits for.";
 const DRAFT: &str = "Save it without starting it, to amend and start later. Allowed from tasks' \
 panes, as a draft runs nothing.";
+const DEPENDENCIES: &str = "Tasks to wait for: once started, it stays blocked until each is \
+merged. `on_cancel` says what a cancellation of one does: `cancel` (default) cancels this task \
+too, `unblock` counts the dependency as met.";
 
 // Each kind of request with `draft` among its properties, as both deny
 // unknown fields.
@@ -161,6 +177,11 @@ impl schemars::JsonSchema for NewTask {
     }
 
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let mut dependencies = generator.subschema_for::<Vec<Dependency>>().to_value();
+        if let Some(object) = dependencies.as_object_mut() {
+            object.insert("default".into(), serde_json::json!([]));
+            object.insert("description".into(), DEPENDENCIES.into());
+        }
         let with_draft = |mut schema: schemars::Schema| {
             if let Some(properties) = schema
                 .get_mut("properties")
@@ -170,6 +191,7 @@ impl schemars::JsonSchema for NewTask {
                     "draft".into(),
                     serde_json::json!({"type": "boolean", "default": false, "description": DRAFT}),
                 );
+                properties.insert("dependencies".into(), dependencies.clone());
             }
             schema
         };
@@ -195,6 +217,13 @@ impl utoipa::PartialSchema for NewTask {
                     .default(Some(false.into()))
                     .description(Some(DRAFT));
                 object.properties.insert("draft".into(), draft.into());
+                let dependencies = utoipa::openapi::schema::ArrayBuilder::new()
+                    .items(<Dependency as utoipa::PartialSchema>::schema())
+                    .default(Some(serde_json::json!([])))
+                    .description(Some(DEPENDENCIES));
+                object
+                    .properties
+                    .insert("dependencies".into(), dependencies.into());
                 RefOr::T(Schema::Object(object))
             }
             other => other,
@@ -217,6 +246,7 @@ impl utoipa::ToSchema for NewTask {
     ) {
         <super::ProfileTaskSpec as utoipa::ToSchema>::schemas(schemas);
         <super::TaskSpec as utoipa::ToSchema>::schemas(schemas);
+        <Dependency as utoipa::ToSchema>::schemas(schemas);
     }
 }
 
@@ -238,6 +268,7 @@ pub async fn create(
     state: &AppState,
     caller: TaskCaller,
     request: TaskRequest,
+    dependencies: &[Dependency],
     draft: bool,
 ) -> Result<TaskSummary, CreateError> {
     if !draft {
@@ -246,14 +277,7 @@ pub async fn create(
             .map_err(CreateError::TaskPane)?;
     }
     let mgr = state.write().await;
-    let id = if draft {
-        super::create_draft(&mgr, request)
-    } else {
-        request
-            .resolve(&mgr.tasks.profiles)
-            .and_then(|spec| super::create(&mgr, spec))
-    }
-    .map_err(CreateError::Invalid)?;
+    let id = super::submit(&mgr, request, dependencies, draft).map_err(CreateError::Invalid)?;
     let task = mgr
         .tasks
         .get(id)
@@ -261,18 +285,33 @@ pub async fn create(
     Ok((&task).into())
 }
 
-/// Runs a user action on a task. A task's agents may amend and delete
-/// drafts, but not start them.
+/// Runs a user action on a task, returning the task it created, if any. A
+/// task's agents may amend and delete drafts, but not start them, nor free
+/// a blocked task to start.
 pub async fn act(
     state: &AppState,
     caller: TaskCaller,
     id: TaskId,
     action: TaskAction,
-) -> Result<(), String> {
-    if matches!(action, TaskAction::Start { .. }) {
+) -> Result<Option<TaskSummary>, String> {
+    let starts = match &action {
+        TaskAction::Start { .. } => true,
+        TaskAction::SetDependencies { .. } => state
+            .read()
+            .await
+            .tasks
+            .get(id)
+            .is_some_and(|task| task.phase == Phase::Blocked),
+        _ => false,
+    };
+    if starts {
         refuse_agents(state, caller).await?;
     }
-    super::act(state, id, action).await
+    let Some(created) = super::act(state, id, action).await? else {
+        return Ok(None);
+    };
+    let task = state.read().await.tasks.get(created);
+    Ok(task.map(|task| (&task).into()))
 }
 
 /// Waits until a task is in one of `states`, or is a draft, which nothing
@@ -579,7 +618,10 @@ mod tests {
     async fn drafts_are_saved_amended_started_and_deleted() {
         let (state, _, _) = app().await;
         let caller = TaskCaller::from_request(&HeaderMap::new(), None);
-        let draft = create(&state, caller, request(), true).await.ok().unwrap();
+        let draft = create(&state, caller, request(), &[], true)
+            .await
+            .ok()
+            .unwrap();
         assert_eq!(draft.state, TaskState::Draft);
         let id = draft.id;
         let task = state.read().await.tasks.get(id).unwrap();
@@ -591,7 +633,9 @@ mod tests {
         let mut invalid = super::super::tests::spec();
         invalid.title = " ".into();
         let invalid = TaskRequest::Explicit(invalid);
-        assert!(create(&state, caller, invalid.clone(), true).await.is_err());
+        assert!(create(&state, caller, invalid.clone(), &[], true)
+            .await
+            .is_err());
         let update = |request| TaskAction::UpdateDraft {
             request: Box::new(request),
         };
@@ -648,7 +692,10 @@ mod tests {
             assert!(act(&state, caller, id, action).await.is_err());
         }
 
-        let other = create(&state, caller, request(), true).await.ok().unwrap();
+        let other = create(&state, caller, request(), &[], true)
+            .await
+            .ok()
+            .unwrap();
         act(&state, caller, other.id, TaskAction::Delete)
             .await
             .unwrap();
@@ -668,10 +715,13 @@ mod tests {
         let caller = TaskCaller::from_request(&headers, None);
 
         assert!(matches!(
-            create(&state, caller, request(), false).await,
+            create(&state, caller, request(), &[], false).await,
             Err(CreateError::TaskPane(_))
         ));
-        let draft = create(&state, caller, request(), true).await.ok().unwrap();
+        let draft = create(&state, caller, request(), &[], true)
+            .await
+            .ok()
+            .unwrap();
         let update = TaskAction::UpdateDraft {
             request: Box::new(request()),
         };
@@ -692,7 +742,10 @@ mod tests {
             .unwrap();
 
         // Drafts don't make their creators' panes a task's.
-        let draft = create(&state, caller, request(), true).await.ok().unwrap();
+        let draft = create(&state, caller, request(), &[], true)
+            .await
+            .ok()
+            .unwrap();
         state
             .read()
             .await

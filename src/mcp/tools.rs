@@ -142,8 +142,14 @@ enum TaskActionName {
     Delete,
     /// Replace a draft's request with `request`, which takes create_task's fields.
     UpdateDraft,
-    /// Start a draft. Start one only when the user asked for it.
+    /// Start a draft. Start one only when the user asked for it. With dependencies not yet merged, it waits, blocked.
     Start,
+    /// Replace a draft's or blocked task's dependencies with `dependencies`.
+    SetDependencies,
+    /// Turn a blocked task back into a draft.
+    BackToDraft,
+    /// Save a new draft with a finished task's settings as it ran; returns it.
+    Duplicate,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -165,6 +171,8 @@ struct TaskActionParams {
     request: Option<tasks::TaskRequest>,
     /// For set_merge: auto or manual.
     merge: Option<tasks::MergeMode>,
+    /// For set_dependencies: every task to wait for, as in create_task; empty for none.
+    dependencies: Option<Vec<tasks::Dependency>>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -715,7 +723,7 @@ impl BtmuxMcpServer {
     }
 
     #[tool(
-        description = "Queue a task for agents to carry out: an optional planner plans it, an implementer agent works on it in a new worktree and window, review stages check it in order, and it ends in a pull request. With `profile`, the task takes a saved profile's settings (see list_task_profiles). You can supply repo and base to override the profile, or fallback_repo for profiles without a repository. With `draft: true`, it's saved without starting, for the user to review, amend, and start (task_action update_draft and start); prefer a draft unless the user clearly asked for the task to start. Returns the task, whose id the other task tools take. Follow a started task with wait_for_task. Refused from the panes of an unfinished task, except for drafts: a task's agents can't start tasks."
+        description = "Queue a task for agents to carry out: an optional planner plans it, an implementer agent works on it in a new worktree and window, review stages check it in order, and it ends in a pull request. With `profile`, the task takes a saved profile's settings (see list_task_profiles). You can supply repo and base to override the profile, or fallback_repo for profiles without a repository. With `draft: true`, it's saved without starting, for the user to review, amend, and start (task_action update_draft and start); prefer a draft unless the user clearly asked for the task to start. With `dependencies`, a started task stays blocked until those tasks are merged; each link's on_cancel says whether a cancellation of that task cancels this one too (cancel, default) or lets it start anyway (unblock). Returns the task, whose id the other task tools take. Follow a started task with wait_for_task. Refused from the panes of an unfinished task, except for drafts: a task's agents can't start tasks."
     )]
     async fn create_task(
         &self,
@@ -727,7 +735,15 @@ impl BtmuxMcpServer {
             .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
             .map(|peer| peer.0);
         let caller = control::TaskCaller::from_request(&request.headers, peer);
-        match control::create(&self.state, caller, task.request, task.draft).await {
+        match control::create(
+            &self.state,
+            caller,
+            task.request,
+            &task.dependencies,
+            task.draft,
+        )
+        .await
+        {
             Ok(task) => ok_json(task),
             Err(error) => tool_error(error.message()),
         }
@@ -765,7 +781,7 @@ impl BtmuxMcpServer {
     }
 
     #[tool(
-        description = "List tasks, without descriptions and step reports. state is draft (saved, not started), running, attention (waiting for the user; attention says why), ready (waiting for a merge or cleanup), or finished (done or canceled)."
+        description = "List tasks, without descriptions and step reports. state is draft (saved, not started), blocked (started, waiting for its dependencies to be merged), running, attention (waiting for the user; attention says why), ready (waiting for a merge or cleanup), or finished (done or canceled)."
     )]
     async fn list_tasks(&self) -> Result<CallToolResult, ErrorData> {
         let tasks = self.state.read().await.tasks.list();
@@ -813,7 +829,7 @@ impl BtmuxMcpServer {
     }
 
     #[tool(
-        description = "Cancel, retry, merge, or clean up a task, switch it between automatic and manual merging, add or remove review stages, act on its current step, or amend or start a draft. merge only asks the forge, which may queue it; wait_for_task tells when the task is finished. Merge, set_merge to auto, clean up, delete, or start only when the user asked for it."
+        description = "Cancel, retry, merge, or clean up a task, switch it between automatic and manual merging, add or remove review stages, act on its current step, amend or start a draft, change the tasks a draft or blocked task waits for, move a blocked task back to a draft, or duplicate a finished task as a new draft. merge only asks the forge, which may queue it; wait_for_task tells when the task is finished. Merge, set_merge to auto, clean up, delete, or start only when the user asked for it."
     )]
     async fn task_action(
         &self,
@@ -828,6 +844,7 @@ impl BtmuxMcpServer {
             expected_stages,
             request: draft,
             merge,
+            dependencies,
         }): Parameters<TaskActionParams>,
     ) -> Result<CallToolResult, ErrorData> {
         let action = match action {
@@ -865,6 +882,13 @@ impl BtmuxMcpServer {
             TaskActionName::Start => TaskAction::Start {
                 request: draft.map(Box::new),
             },
+            TaskActionName::SetDependencies => TaskAction::SetDependencies {
+                dependencies: dependencies.ok_or_else(|| {
+                    ErrorData::invalid_params("set_dependencies needs dependencies", None)
+                })?,
+            },
+            TaskActionName::BackToDraft => TaskAction::BackToDraft,
+            TaskActionName::Duplicate => TaskAction::Duplicate,
         };
         let peer = parts
             .extensions
@@ -872,7 +896,8 @@ impl BtmuxMcpServer {
             .map(|peer| peer.0);
         let caller = control::TaskCaller::from_request(&parts.headers, peer);
         match control::act(&self.state, caller, task_id, action).await {
-            Ok(()) => ok_text("ok"),
+            Ok(None) => ok_text("ok"),
+            Ok(Some(created)) => ok_json(created),
             Err(error) => tool_error(error),
         }
     }

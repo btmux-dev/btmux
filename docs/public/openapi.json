@@ -3431,7 +3431,7 @@
           "Tasks"
         ],
         "summary": "Create a task",
-        "description": "Queues a task for agents to carry out. Supply the settings or the name of a saved task profile. With `draft`, saves it without starting it: a draft keeps the request as given and resolves its profile when started, with the `start` action. Refused from the panes of an unfinished task, except for drafts, so a task's agents can't start more.",
+        "description": "Queues a task for agents to carry out. Supply the settings or the name of a saved task profile. With `draft`, saves it without starting it: a draft keeps the request as given and resolves its profile when started, with the `start` action. With `dependencies`, a started task stays blocked until those tasks are merged. Refused from the panes of an unfinished task, except for drafts, so a task's agents can't start more.",
         "operationId": "create-a-task",
         "requestBody": {
           "content": {
@@ -3682,7 +3682,7 @@
           "Tasks"
         ],
         "summary": "Act on a task",
-        "description": "Cancels, retries, or merges a task, adds or removes review stages, amends or starts a draft, or does anything else its buttons in the app do. Starting a draft is refused from the panes of an unfinished task.",
+        "description": "Cancels, retries, or merges a task, adds or removes review stages, amends or starts a draft, changes the tasks a draft or blocked task waits for, duplicates a finished task as a draft, or does anything else its buttons in the app do. Starting a draft, or changing a blocked task's dependencies, is refused from the panes of an unfinished task.",
         "operationId": "act-on-a-task",
         "parameters": [
           {
@@ -3708,6 +3708,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "description": "The draft `duplicate` created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskSummary"
+                }
+              }
+            }
+          },
           "204": {
             "description": "Done; a merge may only be queued"
           },
@@ -6356,6 +6366,24 @@
           }
         }
       },
+      "Dependency": {
+        "type": "object",
+        "description": "A task this one starts after, once its pull request is merged.",
+        "required": [
+          "task"
+        ],
+        "properties": {
+          "task": {
+            "$ref": "#/components/schemas/u64",
+            "description": "The task's number."
+          },
+          "on_cancel": {
+            "$ref": "#/components/schemas/OnCancel",
+            "description": "Cancel (default) or unblock this task if that one is canceled, ends\nwithout a merge, or is deleted."
+          }
+        },
+        "additionalProperties": false
+      },
       "DiskInfo": {
         "type": "object",
         "required": [
@@ -7752,6 +7780,29 @@
                 "type": "boolean",
                 "description": "Save it without starting it, to amend and start later. Allowed from tasks' panes, as a draft runs nothing.",
                 "default": false
+              },
+              "dependencies": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "description": "A task this one starts after, once its pull request is merged.",
+                  "required": [
+                    "task"
+                  ],
+                  "properties": {
+                    "task": {
+                      "$ref": "#/components/schemas/u64",
+                      "description": "The task's number."
+                    },
+                    "on_cancel": {
+                      "$ref": "#/components/schemas/OnCancel",
+                      "description": "Cancel (default) or unblock this task if that one is canceled, ends\nwithout a merge, or is deleted."
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "description": "Tasks to wait for: once started, it stays blocked until each is merged. `on_cancel` says what a cancellation of one does: `cancel` (default) cancels this task too, `unblock` counts the dependency as met.",
+                "default": []
               }
             },
             "additionalProperties": false
@@ -7849,12 +7900,35 @@
                 "type": "boolean",
                 "description": "Save it without starting it, to amend and start later. Allowed from tasks' panes, as a draft runs nothing.",
                 "default": false
+              },
+              "dependencies": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "description": "A task this one starts after, once its pull request is merged.",
+                  "required": [
+                    "task"
+                  ],
+                  "properties": {
+                    "task": {
+                      "$ref": "#/components/schemas/u64",
+                      "description": "The task's number."
+                    },
+                    "on_cancel": {
+                      "$ref": "#/components/schemas/OnCancel",
+                      "description": "Cancel (default) or unblock this task if that one is canceled, ends\nwithout a merge, or is deleted."
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "description": "Tasks to wait for: once started, it stays blocked until each is merged. `on_cancel` says what a cancellation of one does: `cancel` (default) cancels this task too, `unblock` counts the dependency as met.",
+                "default": []
               }
             },
             "additionalProperties": false
           }
         ],
-        "description": "A task to create: its settings or a profile, and whether it's a draft."
+        "description": "A task to create: its settings or a profile, whether it's a draft, and the tasks it waits for."
       },
       "NotificationLevel": {
         "type": "string",
@@ -7891,6 +7965,14 @@
             ]
           }
         }
+      },
+      "OnCancel": {
+        "type": "string",
+        "description": "What a cancellation of the task depended on does to the dependent.",
+        "enum": [
+          "unblock",
+          "cancel"
+        ]
       },
       "OpenEditorReply": {
         "type": "object",
@@ -8606,6 +8688,7 @@
         "type": "string",
         "enum": [
           "draft",
+          "blocked",
           "setup",
           "running",
           "ready",
@@ -10065,12 +10148,26 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/TaskRequest",
-                "description": "A draft's request as given, resolved again when it starts; `None`\nonce started. Its other fields are as resolved when it was saved."
+                "description": "A draft's request as given, resolved again when it starts; kept\nwhile blocked, for going back to a draft, then `None`. Its other\nfields are as resolved when it was saved or started."
               },
               {
                 "type": "null"
               }
             ]
+          },
+          "dependencies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Dependency"
+            },
+            "description": "Tasks to wait for: it starts once they are merged."
+          },
+          "cancel_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why btmux canceled it, as when a task it depends on was."
           }
         }
       },
@@ -10328,7 +10425,7 @@
           },
           {
             "type": "object",
-            "description": "Start a draft, keeping its number. An optional request replaces its\nsettings as part of the same action.",
+            "description": "Start a draft, keeping its number. An optional request replaces its\nsettings as part of the same action. With dependencies not yet\nmerged, it waits, blocked, until they are.",
             "required": [
               "type"
             ],
@@ -10347,6 +10444,58 @@
                 "type": "string",
                 "enum": [
                   "start"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Replace the tasks a draft or blocked task waits for.",
+            "required": [
+              "dependencies",
+              "type"
+            ],
+            "properties": {
+              "dependencies": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Dependency"
+                }
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "set_dependencies"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Turn a blocked task back into a draft.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "back_to_draft"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Save a new draft with a finished task's title, description, and\nsettings as it ran, and its dependencies but those that would cancel it.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "duplicate"
                 ]
               }
             }
@@ -10625,6 +10774,7 @@
         "description": "Where a task stands for someone waiting on it.",
         "enum": [
           "draft",
+          "blocked",
           "running",
           "attention",
           "ready",
@@ -10641,6 +10791,7 @@
           "phase",
           "repo",
           "merge",
+          "dependencies",
           "created_at"
         ],
         "properties": {
@@ -10726,6 +10877,20 @@
                 "type": "null"
               }
             ]
+          },
+          "dependencies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Dependency"
+            },
+            "description": "Tasks it starts after, once they are merged."
+          },
+          "cancel_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why btmux canceled it, as when a task it depends on was."
           },
           "created_at": {
             "type": "integer",

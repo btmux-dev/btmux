@@ -63,7 +63,7 @@ pub(crate) async fn list_tasks(State(state): State<AppState>) -> Response {
     tag = "Tasks",
     operation_id = "create-a-task",
     summary = "Create a task",
-    description = "Queues a task for agents to carry out. Supply the settings or the name of a saved task profile. With `draft`, saves it without starting it: a draft keeps the request as given and resolves its profile when started, with the `start` action. Refused from the panes of an unfinished task, except for drafts, so a task's agents can't start more.",
+    description = "Queues a task for agents to carry out. Supply the settings or the name of a saved task profile. With `draft`, saves it without starting it: a draft keeps the request as given and resolves its profile when started, with the `start` action. With `dependencies`, a started task stays blocked until those tasks are merged. Refused from the panes of an unfinished task, except for drafts, so a task's agents can't start more.",
     request_body = NewTask,
     responses(
         (status = 200, description = "The new task", body = TaskSummary),
@@ -81,7 +81,7 @@ pub(crate) async fn create_task(
         &headers,
         peer.map(|axum::Extension(ConnectInfo(addr))| addr),
     );
-    match control::create(&state, caller, task.request, task.draft).await {
+    match control::create(&state, caller, task.request, &task.dependencies, task.draft).await {
         Ok(task) => Json(task).into_response(),
         Err(CreateError::TaskPane(error)) => (StatusCode::CONFLICT, error).into_response(),
         Err(CreateError::Invalid(error)) => (StatusCode::BAD_REQUEST, error).into_response(),
@@ -158,11 +158,12 @@ pub(crate) async fn wait_for_task(
     tag = "Tasks",
     operation_id = "act-on-a-task",
     summary = "Act on a task",
-    description = "Cancels, retries, or merges a task, adds or removes review stages, amends or starts a draft, or does anything else its buttons in the app do. Starting a draft is refused from the panes of an unfinished task.",
+    description = "Cancels, retries, or merges a task, adds or removes review stages, amends or starts a draft, changes the tasks a draft or blocked task waits for, duplicates a finished task as a draft, or does anything else its buttons in the app do. Starting a draft, or changing a blocked task's dependencies, is refused from the panes of an unfinished task.",
     params(
         ("task_id" = u64, Path, description = "Task number"),
     ),
     responses(
+        (status = 200, description = "The draft `duplicate` created", body = TaskSummary),
         (status = 204, description = "Done; a merge may only be queued"),
         (status = 404, description = "No such task", body = String, content_type = "text/plain"),
         (status = 409, description = "The task's state doesn't allow it now, or Git or the forge failed", body = String, content_type = "text/plain"),
@@ -183,7 +184,8 @@ pub(crate) async fn task_action(
         peer.map(|axum::Extension(ConnectInfo(addr))| addr),
     );
     match control::act(&state, caller, id, action).await {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Ok(None) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Some(created)) => Json(created).into_response(),
         Err(error) => (StatusCode::CONFLICT, error).into_response(),
     }
 }

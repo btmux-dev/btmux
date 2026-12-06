@@ -9,8 +9,8 @@ use reqwest::Method;
 use super::api::AgentLaunch;
 use super::control::TaskState;
 use super::{
-    AgentCli, AgentSpec, Fixer, MergeMode, PlanReview, PlanStage, Questions, ReviewStage, Reviser,
-    Task, TaskAction, TaskId, TaskRequest,
+    AgentCli, AgentSpec, Dependency, Fixer, MergeMode, OnCancel, PlanReview, PlanStage, Questions,
+    ReviewStage, Reviser, Task, TaskAction, TaskId, TaskRequest,
 };
 use crate::api_client::request;
 
@@ -26,8 +26,24 @@ pub enum TaskCommand {
         #[command(flatten)]
         request: Box<RequestArgs>,
     },
-    /// Start a draft. Refused in the panes of an unfinished task.
+    /// Start a draft. Refused in the panes of an unfinished task. With
+    /// dependencies not yet merged, it waits, blocked, until they are.
     Start { id: TaskId },
+    /// Replace the tasks a draft or blocked task waits for; none clears
+    /// them. Refused for a blocked task in the panes of an unfinished task.
+    Deps {
+        id: TaskId,
+        /// TASK[:unblock]: a task to wait for until it's merged. If it's
+        /// canceled instead, this one is canceled too, or with `:unblock`
+        /// starts anyway.
+        #[arg(value_name = "TASK", value_parser = parse_dependency)]
+        dependencies: Vec<Dependency>,
+    },
+    /// Turn a blocked task back into a draft.
+    BackToDraft { id: TaskId },
+    /// Save a new draft with a finished task's title, description, and
+    /// settings as it ran, and print its number.
+    Duplicate { id: TaskId },
     /// Print every task as JSON, without descriptions and reports.
     List,
     /// Manage task profiles: saved settings that `create --profile` takes.
@@ -123,6 +139,11 @@ pub struct CreateArgs {
     /// takes the profile's settings when it starts.
     #[arg(long)]
     draft: bool,
+    /// TASK[:unblock]: start only once that task is merged. If it's canceled
+    /// instead, this one is canceled too, or with `:unblock` starts anyway.
+    /// Repeatable.
+    #[arg(long = "after", value_name = "TASK", value_parser = parse_dependency)]
+    after: Vec<Dependency>,
 }
 
 /// A task's title, description, repository, and settings.
@@ -301,6 +322,18 @@ fn parse_plan_review(spec: &str) -> Result<PlanReview, String> {
     Ok(PlanReview { reviewer, reviser })
 }
 
+/// `TASK[:unblock|:cancel]`, with or without a `#`.
+fn parse_dependency(spec: &str) -> Result<Dependency, String> {
+    let (task, rule) = spec.split_once(':').unwrap_or((spec, "cancel"));
+    let task = task
+        .trim_start_matches('#')
+        .parse()
+        .map_err(|_| format!("not a task number: {task:?}"))?;
+    let on_cancel = <OnCancel as clap::ValueEnum>::from_str(rule, false)
+        .map_err(|_| format!("unknown rule {rule:?}: use unblock or cancel"))?;
+    Ok(Dependency { task, on_cancel })
+}
+
 fn parse_stage(spec: &str) -> Result<ReviewStage, String> {
     if spec == "self" {
         return Ok(ReviewStage {
@@ -351,6 +384,12 @@ pub async fn run(profile: Option<&str>, command: &TaskCommand) -> i32 {
         TaskCommand::Create(args) => return create(profile, args).await,
         TaskCommand::Edit { id, request } => return edit(profile, *id, request).await,
         TaskCommand::Start { id } => (id, TaskAction::Start { request: None }),
+        TaskCommand::Deps { id, dependencies } => {
+            let dependencies = dependencies.clone();
+            (id, TaskAction::SetDependencies { dependencies })
+        }
+        TaskCommand::BackToDraft { id } => (id, TaskAction::BackToDraft),
+        TaskCommand::Duplicate { id } => (id, TaskAction::Duplicate),
         TaskCommand::List => return print(profile, "/api/tasks").await,
         TaskCommand::Profile { command } => return profile_command(profile, command).await,
         TaskCommand::Show { id } => return print(profile, &format!("/api/tasks/{id}")).await,
@@ -398,7 +437,16 @@ pub async fn run(profile: Option<&str>, command: &TaskCommand) -> i32 {
     let path = format!("/api/tasks/{id}/action");
     let body = serde_json::to_value(action).unwrap();
     match request(profile, Method::POST, &path, Some(body), timeout).await {
-        Ok(_) => 0,
+        // The task an action created.
+        Ok(reply) => {
+            if let Some(id) = serde_json::from_str::<serde_json::Value>(&reply)
+                .ok()
+                .and_then(|task| task["id"].as_u64())
+            {
+                println!("{id}");
+            }
+            0
+        }
         Err(error) => fail(&error),
     }
 }
@@ -525,6 +573,9 @@ async fn create(profile: Option<&str>, args: &CreateArgs) -> i32 {
     };
     if args.draft {
         spec.insert("draft".into(), true.into());
+    }
+    if !args.after.is_empty() {
+        spec.insert("dependencies".into(), serde_json::json!(args.after));
     }
     match request(
         profile,

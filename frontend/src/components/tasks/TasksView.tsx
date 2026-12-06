@@ -32,6 +32,9 @@ import {
   agentLabel,
   canChangeStages,
   checksSummary,
+  dependencyLinks,
+  dependents,
+  endedUnmerged,
   draftView,
   focusPane,
   followsUp,
@@ -47,7 +50,10 @@ import {
   stagesStarted,
   taskIsActive,
   taskRows,
+  taskRefs,
   taskStatus,
+  waitingSummary,
+  type LinkState,
   type RowProgress,
   type RowTiming,
   type TaskGroup,
@@ -56,6 +62,7 @@ import {
 } from '../../lib/tasks';
 import { MAX_STAGES, NewTaskDialog } from './NewTaskDialog';
 import { AddReviewDialog } from './AddReviewDialog';
+import { DependencyPicker } from './DependencyPicker';
 import { STAGE_ICONS } from './stageIcons';
 import { MirrorPane } from '../MirrorPane';
 import { FORGES, changeRef } from '../ForgeBadge';
@@ -81,6 +88,7 @@ const OWN_KEYS =
 const GROUP_DOT: Record<TaskGroup, 'warning' | 'accent' | 'success' | 'neutral'> = {
   attention: 'warning',
   draft: 'neutral',
+  blocked: 'neutral',
   running: 'accent',
   checks: 'accent',
   merging: 'accent',
@@ -231,6 +239,7 @@ export function TasksView({ request, onGoToPane, keys }: Props) {
             <TaskRow
               key={task.id}
               task={task}
+              tasks={tasks}
               now={now}
               isSelected={task === selected}
               onSelect={() => {
@@ -270,7 +279,7 @@ export function TasksView({ request, onGoToPane, keys }: Props) {
         }}
         onDelete={() => {
           if (!editing) return;
-          setConfirm({ ...deleteDraft(editing), id: editing.id });
+          setConfirm({ ...deleteDraft(editing, tasks), id: editing.id });
         }}
         request={request}
       />
@@ -304,6 +313,7 @@ export function TasksView({ request, onGoToPane, keys }: Props) {
             <TaskDetail
               key={selected.id}
               task={selected}
+              tasks={tasks}
               now={now}
               act={(action) => act(selected.id, action)}
               isBusy={(type) => busy.has(`${selected.id}:${type}`)}
@@ -329,10 +339,35 @@ export function TasksView({ request, onGoToPane, keys }: Props) {
   );
 }
 
-function deleteDraft(task: Task): Confirm {
+/** What a cancellation or deletion of `task` does to the tasks waiting for it. */
+function dependentsNote(task: Task, tasks: Task[]): string {
+  const waiting = dependents(task, tasks);
+  const ids = (on: 'cancel' | 'unblock', phase: Task['phase'] | null) =>
+    waiting
+      .filter(
+        (t) =>
+          (phase === null || t.phase === phase) && t.dependencies.some((d) => d.task === task.id && d.on_cancel === on),
+      )
+      .map((t) => t.id);
+  const canceled = ids('cancel', 'blocked');
+  const drafts = ids('cancel', 'draft');
+  const unblocked = ids('unblock', null);
+  return [
+    canceled.length && ` ${taskRefs(canceled)}, waiting for it, ${canceled.length > 1 ? 'are' : 'is'} canceled too.`,
+    drafts.length && ` Drafts ${taskRefs(drafts)} can't start until they no longer wait for it.`,
+    unblocked.length && ` ${taskRefs(unblocked)} no longer ${unblocked.length > 1 ? 'wait' : 'waits'} for it.`,
+  ]
+    .filter(Boolean)
+    .join('');
+}
+
+function deleteDraft(task: Task, tasks: Task[]): Confirm {
+  const note = dependentsNote(task, tasks);
   return {
     title: `Delete draft #${task.id}?`,
-    description: 'Removes it from the list. It never started, so nothing else changes.',
+    description: note
+      ? `Removes it from the list, as if it were canceled.${note}`
+      : 'Removes it from the list. It never started, so nothing else changes.',
     actionLabel: 'Delete',
     action: { type: 'delete' },
   };
@@ -349,17 +384,21 @@ function currentStage(task: Task): TaskStage | null {
 
 function TaskRow({
   task,
+  tasks,
   now,
   isSelected,
   onSelect,
 }: {
   task: Task;
+  tasks: Task[];
   now: number;
   isSelected: boolean;
   onSelect: () => void;
 }) {
   const animate = useAnimate(task);
   const stage = currentStage(task);
+  const waiting = waitingSummary(task, tasks);
+  const blocks = task.phase === 'done' || task.phase === 'canceled' ? [] : dependents(task, tasks);
   return (
     <ListItem
       data-task-row={task.id}
@@ -377,6 +416,7 @@ function TaskRow({
         <VStack gap={0.5}>
           <HStack gap={1.5} vAlign="center">
             {task.phase === 'draft' && <Badge label="Draft" variant="purple" />}
+            {task.phase === 'blocked' && <Badge label="Blocked" variant="neutral" />}
             {stage && !task.attention && (
               <Icon
                 icon={STAGE_ICONS[stage]}
@@ -387,9 +427,14 @@ function TaskRow({
               />
             )}
             <Text type="supporting" maxLines={2} className={clsx(animate && 'btm-task-shimmer')}>
-              {taskStatus(task)}
+              {waiting ?? taskStatus(task)}
             </Text>
           </HStack>
+          {blocks.length > 0 && (
+            <Text type="supporting" color="secondary" maxLines={1} data-task-blocks>
+              Blocks {taskRefs(blocks.map((t) => t.id))}
+            </Text>
+          )}
           <Text type="supporting" maxLines={1} className="btm-mono">
             {task.repo_name ?? task.repo}
             {task.branch && (
@@ -413,6 +458,7 @@ function TaskRow({
 
 interface DetailProps {
   task: Task;
+  tasks: Task[];
   now: number;
   act: (action: TaskAction) => Promise<void>;
   isBusy: (type: TaskAction['type']) => boolean;
@@ -423,7 +469,18 @@ interface DetailProps {
   paneExists: (paneId: string | null) => boolean;
 }
 
-function TaskDetail({ task, now, act, isBusy, confirm, onAddReview, onEdit, onGoToPane, paneExists }: DetailProps) {
+function TaskDetail({
+  task,
+  tasks,
+  now,
+  act,
+  isBusy,
+  confirm,
+  onAddReview,
+  onEdit,
+  onGoToPane,
+  paneExists,
+}: DetailProps) {
   const animate = useAnimate(task);
   const isDraft = task.phase === 'draft';
   const finished = task.phase === 'done' || task.phase === 'canceled';
@@ -447,7 +504,7 @@ function TaskDetail({ task, now, act, isBusy, confirm, onAddReview, onEdit, onGo
         size="sm"
         variant="ghost"
         isDisabled={isBusy('delete')}
-        onClick={() => confirm(deleteDraft(task))}
+        onClick={() => confirm(deleteDraft(task, tasks))}
       />
     </HStack>
   ) : (
@@ -547,6 +604,15 @@ function TaskDetail({ task, now, act, isBusy, confirm, onAddReview, onEdit, onGo
       {canChangeStages(task) && task.stages.length < MAX_STAGES && (
         <Button label="Add review" icon={<Plus />} size="sm" variant="secondary" onClick={onAddReview} />
       )}
+      {task.phase === 'blocked' && (
+        <Button
+          label="Back to draft"
+          size="sm"
+          variant="secondary"
+          isDisabled={isBusy('back_to_draft')}
+          onClick={() => void act({ type: 'back_to_draft' })}
+        />
+      )}
       {!finished && (
         <Button
           label="Cancel task"
@@ -556,11 +622,25 @@ function TaskDetail({ task, now, act, isBusy, confirm, onAddReview, onEdit, onGo
           onClick={() =>
             confirm({
               title: `Cancel task #${task.id}?`,
-              description: 'Stops its agents. The worktree, branch, and any pull request stay until you clean up.',
+              description:
+                (task.phase === 'blocked'
+                  ? 'It never started, so there is nothing to clean up.'
+                  : 'Stops its agents. The worktree, branch, and any pull request stay until you clean up.') +
+                dependentsNote(task, tasks),
               actionLabel: 'Cancel task',
               action: { type: 'cancel' },
             })
           }
+        />
+      )}
+      {finished && (
+        <Button
+          label="Duplicate"
+          size="sm"
+          variant="secondary"
+          tooltip="Saves a new draft with this task's title, description, and settings as it ran."
+          isDisabled={isBusy('duplicate')}
+          onClick={() => void act({ type: 'duplicate' })}
         />
       )}
       {(finished || task.phase === 'ready' || task.phase === 'merged') && !task.cleaned_up && task.worktree && (
@@ -609,6 +689,7 @@ function TaskDetail({ task, now, act, isBusy, confirm, onAddReview, onEdit, onGo
               #{task.id} {task.title}
             </Text>
             {isDraft && <Badge label="Draft" variant="purple" />}
+            {task.phase === 'blocked' && <Badge label="Blocked" variant="neutral" />}
           </HStack>
           <Text type="supporting" color="secondary">
             <Text type="inherit" className={clsx(animate && 'btm-task-shimmer')}>
@@ -632,6 +713,7 @@ function TaskDetail({ task, now, act, isBusy, confirm, onAddReview, onEdit, onGo
         )}
         {actions}
         <TaskFacts task={task} act={act} isBusy={isBusy} />
+        <TaskDependencies task={task} tasks={tasks} act={act} isBusy={isBusy} />
         <TaskSteps
           task={task}
           animate={animate}
@@ -678,6 +760,61 @@ function TaskPreview({ paneId, onGoToPane }: { paneId: string; onGoToPane: (pane
   );
 }
 
+function linkStatus(state: LinkState, upstream: Task | null): string {
+  if (!upstream) return 'deleted';
+  if (state === 'met') return endedUnmerged(upstream) ? 'ended without a merge' : 'merged';
+  if (state === 'dead') return 'canceled';
+  return taskStatus(upstream);
+}
+
+/** What the task waits for, editable while blocked, and the tasks waiting for it. */
+function TaskDependencies({
+  task,
+  tasks,
+  act,
+  isBusy,
+}: { task: Task; tasks: Task[] } & Pick<DetailProps, 'act' | 'isBusy'>) {
+  const links = dependencyLinks(task, tasks);
+  const waiting = dependents(task, tasks);
+  const summary = waitingSummary(task, tasks);
+  if (!links.length && !waiting.length && task.phase !== 'blocked') return null;
+  return (
+    <VStack gap={2} data-task-deps={task.id}>
+      <Text type="label">Dependencies</Text>
+      {summary && (
+        <Text type="supporting" color="secondary" data-task-waiting>
+          {summary}
+        </Text>
+      )}
+      {task.phase === 'blocked' ? (
+        <DependencyPicker
+          value={task.dependencies}
+          onChange={(dependencies) => {
+            if (!isBusy('set_dependencies')) void act({ type: 'set_dependencies', dependencies });
+          }}
+          tasks={tasks}
+          self={task.id}
+        />
+      ) : (
+        links.map(({ dependency, task: upstream, state }) => (
+          <Text key={dependency.task} type="supporting">
+            <Text type="inherit" color="secondary" hasTabularNumbers>
+              #{dependency.task}
+            </Text>{' '}
+            {upstream?.title ?? 'Deleted task'} · {linkStatus(state, upstream)} · if canceled:{' '}
+            {dependency.on_cancel === 'cancel' ? 'cancel too' : 'start anyway'}
+          </Text>
+        ))
+      )}
+      {waiting.length > 0 && (
+        <Text type="supporting" color="secondary" data-task-blocks>
+          Blocks {taskRefs(waiting.map((t) => t.id))}
+        </Text>
+      )}
+    </VStack>
+  );
+}
+
 function attentionTitle(task: Task): string {
   const step = task.phase === 'running' ? task.steps[task.steps.length - 1] : undefined;
   const where = step ? ` (${stepLabel(step)})` : '';
@@ -713,12 +850,12 @@ const MERGE_LABELS: Record<MergeMode, string> = {
 };
 
 function TaskFacts({ task, act, isBusy }: { task: Task } & Pick<DetailProps, 'act' | 'isBusy'>) {
-  const switchable = !['draft', 'merged', 'done', 'canceled'].includes(task.phase) && !task.cleaned_up;
+  const switchable = !['draft', 'blocked', 'merged', 'done', 'canceled'].includes(task.phase) && !task.cleaned_up;
   const profile = task.request && 'profile' in task.request ? task.request.profile.trim() : null;
   const facts: [string, React.ReactNode][] = [
     ['Profile', profile],
     ['Repository', task.repo_root ?? task.repo],
-    ['Base branch', task.phase === 'draft' && (task.base ?? 'The remote’s default')],
+    ['Base branch', (task.phase === 'draft' || task.phase === 'blocked') && (task.base ?? 'The remote’s default')],
     ['Branch', task.branch && `${task.branch}${task.base ? ` from ${task.base}` : ''}`],
     ['Worktree', !task.cleaned_up && task.worktree],
     [

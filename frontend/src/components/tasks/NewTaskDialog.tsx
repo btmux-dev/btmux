@@ -17,12 +17,14 @@ import clsx from 'clsx';
 import { layerTakesEscape } from '../../lib/layerEscape';
 import { Plus, Trash2, X } from 'lucide-react';
 import { STAGE_ICONS } from './stageIcons';
+import { DependencyPicker } from './DependencyPicker';
 import type {
   Interface,
   Permissions,
   AgentCli,
   AgentModels,
   AgentSpec,
+  Dependency,
   Fixer,
   ProfileTaskSpec,
   MergeMode,
@@ -487,6 +489,9 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete }: Pro
   const [profileName, setProfileName] = useState('');
   const profiles = useStore((s) => s.taskProfiles);
   const [link, setLink] = useState<ProfileLink | null>(null);
+  // The tasks it waits for.
+  const [dependencies, setDependencies] = useState<Dependency[]>([]);
+  const tasks = useStore((s) => s.tasks);
   // What the form was last opened for: a draft's number, or null for a new task.
   const shown = useRef<number | null>(null);
   const [submitting, setSubmitting] = useState<'start' | 'draft' | null>(null);
@@ -525,6 +530,7 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete }: Pro
         const opened = draftSpec(draft, profiles);
         const linked = draft.request && isProfileRequest(draft.request) ? draft.request : null;
         setSpec(opened);
+        setDependencies(draft.dependencies);
         setProfileName(linked?.profile.trim() ?? '');
         setLink(
           linked
@@ -540,6 +546,7 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete }: Pro
       } else if (shown.current !== null) {
         // A new task after a draft starts from the defaults.
         setSpec({ ...loadDefaults(), title: '', body: '' });
+        setDependencies([]);
         setProfileName('');
         setLink(null);
       }
@@ -585,15 +592,23 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete }: Pro
     setError(null);
     const task = { ...spec, base: spec.base?.trim() || null };
     const asked = requestOf(draft || mode === 'draft' ? spec : task);
-    let failure: string | null;
-    if (draft) {
+    const changedDependencies = !!draft && JSON.stringify(dependencies) !== JSON.stringify(draft.dependencies);
+    let failure = changedDependencies
+      ? await request({ type: 'task_action', id: draft.id, action: { type: 'set_dependencies', dependencies } })
+      : null;
+    if (!failure && draft) {
       failure = await request({
         type: 'task_action',
         id: draft.id,
         action: { type: mode === 'start' ? 'start' : 'update_draft', request: asked },
       });
-    } else {
-      failure = await request({ type: 'create_task', task: mode === 'draft' ? asked : task, draft: mode === 'draft' });
+    } else if (!failure) {
+      failure = await request({
+        type: 'create_task',
+        task: mode === 'draft' ? asked : task,
+        draft: mode === 'draft',
+        dependencies,
+      });
     }
     setSubmitting(null);
     if (failure) {
@@ -612,6 +627,7 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete }: Pro
     setProfileName('');
     setLink(null);
     setSpec({ ...loadDefaults(), title: '', body: '' });
+    setDependencies([]);
     shown.current = null;
     onClose();
   };
@@ -807,6 +823,12 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete }: Pro
                   onChange={(value) => update({ permissions: value as Permissions })}
                 />
               </HStack>
+              <DependencyPicker
+                value={dependencies}
+                onChange={setDependencies}
+                tasks={tasks}
+                self={draft?.id ?? null}
+              />
               {(spec.permissions ?? defaultPermissions) === 'bypass' && (
                 <Banner
                   status="warning"

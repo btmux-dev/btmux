@@ -287,7 +287,13 @@ takes the caller's pane from the CLI's `X-Btmux-Pane` header, else from the
 process at the other end of a local connection (`ConnectInfo`,
 `Snapshot::client_pane`), and refuses the panes of an unfinished task's agents,
 its window, and its worktree. If sockets can't be sampled, only the header
-counts. `runner.rs` is one loop (a 5 s tick, woken
+counts. `deps.rs` holds dependencies between tasks (`Task::dependencies`,
+each with `OnCancel`): a started task with unmerged ones is `Blocked`, keeping
+its request for `BackToDraft`; `settle` unblocks or cancels blocked tasks
+(transitively, never drafts) under one lock over all tasks (`update_all`),
+run on every task change and each pass, and cycle checks share that lock.
+A merged dependency is satisfied; one done without a merge, or deleted
+(`forget`), counts as canceled. `runner.rs` is one loop (a 5 s tick, woken
 by agent status broadcasts and changes) that reconciles each task from its
 saved state, so restarts and upgrades need no handoff: setup (clone,
 `worktree::create_in`, branch `task-N`), then steps (an optional `Plan`, its
