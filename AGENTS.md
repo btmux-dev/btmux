@@ -720,9 +720,11 @@ the shown window's tile with a transform (`animateZoom` in
 `lib/paneMotion.ts`), then hides it (`inert`, transparent), never
 unmounting it; closing grows the stage out of the picked window's tile once
 that window shows (`overviewTarget`). `proposeDimensions` divides out the
-transform, so terminals that fit meanwhile keep their size. Modal surfaces
-(`Overlay`, the session switcher, and file browser) and the overview own
-keyboard input while open.
+transform, so terminals that fit meanwhile keep their size. Until then the
+stage stays hidden (`panesHidden`), so what yields to the overview (focus,
+popups, modal prompts inside the stage, which would make it inert) checks
+`overviewCovers`, not `overviewOpen`. Modal surfaces (`Overlay`, the session
+switcher, and file browser) and the overview own keyboard input while open.
 
 `/agents/{tasks,live,usage}` (and `/agents/tasks/<id>`) show the Agents view
 (`AgentsView.tsx`, `lib/views.ts`) in place of the session pool, which stays

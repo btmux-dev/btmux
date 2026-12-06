@@ -60,8 +60,8 @@ Switch windows from the status bar or with these keys.
 The overview zooms out of the shown window to show recent windows side by
 side, above the status bar, whose **Overview** button turns it on and off
 too. Pick one with the arrow keys or its number and press Enter, or click it,
-to zoom back into it; Esc zooms back into the window you were in. Its
-terminals keep running meanwhile.
+to zoom back into it; Esc zooms back into the window you were in.
+Terminals keep running while the overview is open.
 
 ![The overview showing four windows as live thumbnails](../../../assets/screenshots/overview-dark.png)
 ![The overview showing four windows as live thumbnails](../../../assets/screenshots/overview-light.png)
