@@ -95,6 +95,7 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
       [...popups].reverse().find((popup) => activeWindow?.panes.some((pane) => pane.id === popup.pane_id)))
     : undefined;
   const popupOpen = shownPopup !== undefined;
+  const chatOverFocused = !!focusedPane?.chat && !chatHidden.has(focusedPane.id);
   const focusedAgentState = focusedPane?.agent_status.state ?? null;
   const focusedUnread = focusedPane?.unread != null;
   const attended = useWindowAttended();
@@ -151,12 +152,13 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
     const focusId = zoomedPaneId ?? activePaneId;
     // Don't steal focus into the terminal while the file browser occupies that pane.
     const browserOwnsActivePane = fileBrowserOpen && fileBrowserPaneId === focusId;
-    // Neovim takes focus itself when it covers the active pane.
+    // Surfaces over the active pane (Neovim, editors, a chat) take focus themselves.
     const nvimOwnsActivePane =
       nvimPaneId === focusId ||
       vscodePaneId === focusId ||
       browserPaneId === focusId ||
-      !!activeWindow?.panes.find((p) => p.id === focusId)?.editor.shown;
+      !!focusedPane?.editor.shown ||
+      chatOverFocused;
     if (
       settingsOpen ||
       overlay ||
@@ -191,6 +193,7 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
     vscodePaneId,
     browserPaneId,
     focusedPane?.editor.shown,
+    chatOverFocused,
     isActiveSession,
     settingsOpen,
     previewConfig,
@@ -320,7 +323,8 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
                 root={workspaceFolder(pane)}
                 rect={paneRect}
                 visible={visible && chatShown}
-                focused={isActive}
+                // A popup has the keyboard; its closing refocuses the input.
+                focused={isActive && !popupOpen}
                 zoomed={isZoomed}
                 config={config}
                 send={send}

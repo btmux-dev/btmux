@@ -149,6 +149,20 @@ try {
   assert(read.events.some((e) => e.type === 'assistant_message' && e.text === 'You said: hello there'));
   assert(!read.events.some((e) => e.type === 'assistant_delta'));
 
+  // The input keeps focus through a turn, so the next message needs no click.
+  await say(page, claude, 'keep focus');
+  await shows(page, claude, 'You said: keep focus');
+  await waitState(page, claude, 'done');
+  assert(await composer(page, claude).evaluate((input) => input === document.activeElement), 'the input lost focus');
+  // So does a popup over the chat's pane, once it closes.
+  const popup = await page.request.post(`${url}/api/panes/${claude}/popup`, { data: { command: { shell: 'sleep 1' } } });
+  assert(popup.ok(), await popup.text());
+  await page.waitForSelector('dialog[open] [data-popup]');
+  await page.waitForSelector('dialog[open] [data-popup]', { state: 'detached' });
+  await until('the input focused after the popup', () =>
+    composer(page, claude).evaluate((input) => input === document.activeElement),
+  );
+
   // A permission: the pane shows blocked until it's answered.
   await say(page, claude, 'ask permission');
   const card = surface(page, claude).locator('[data-chat-row="permission"]');
