@@ -724,19 +724,24 @@ try {
   assert(inputBox && dock && inputBox.y + inputBox.height <= dock.y + 1, JSON.stringify({ inputBox, dock }));
   const chatButton = page.getByRole('toolbar', { name: 'Quick actions' }).getByRole('button', { name: 'Chat' });
   const chatMenu = page.getByRole('dialog', { name: 'Chat', exact: true });
-  await chatButton.tap();
+  // A tap while the last sheet still slides out can leave the new one off-screen.
+  const openChatMenu = async () => {
+    await chatMenu.waitFor({ state: 'detached' });
+    await chatButton.tap();
+  };
+  await openChatMenu();
   await chatMenu.getByRole('button', { name: 'Hide chat', exact: true }).tap();
   await until(
     'the phone dock hid the chat',
     async () => (await surface(page, pane_id).getAttribute('aria-hidden')) === 'true',
   );
-  await chatButton.tap();
+  await openChatMenu();
   await chatMenu.getByRole('button', { name: 'Show chat', exact: true }).tap();
   await until(
     'the phone dock showed the chat',
     async () => (await surface(page, pane_id).getAttribute('aria-hidden')) !== 'true',
   );
-  await chatButton.tap();
+  await openChatMenu();
   const before = chatLog('codex').filter((entry) => entry.args).length;
   await chatMenu.getByRole('button', { name: 'Codex', exact: true }).tap();
   await until('a chat from the phone dock', () => chatLog('codex').filter((entry) => entry.args).length > before);
