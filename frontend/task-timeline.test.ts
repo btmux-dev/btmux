@@ -424,6 +424,15 @@ test('days are local calendar days, 23 or 25 hours long across DST changes', () 
     const day = local(2026, 9, 25);
     expect(nextDay(day) - day).toBe(25 * 3600);
   });
+  // Where clocks skip midnight, the day starts at 1:00, and paging still lands on day starts.
+  inZone('America/Santiago', () => {
+    const before = local(2026, 8, 5);
+    const skipped = nextDay(before);
+    expect(new Date(skipped * 1000).getHours()).toBe(1);
+    expect(dayStart(local(2026, 8, 6, 12))).toBe(skipped);
+    expect(nextDay(skipped) - skipped).toBe(23 * 3600);
+    expect(spanDays(before + 3600, nextDay(skipped) + 3600)).toEqual([before, skipped, nextDay(skipped)]);
+  });
 });
 
 test('a task across midnight is on both days, clipped to each, and marked where it continues', () => {
