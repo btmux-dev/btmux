@@ -32,6 +32,8 @@ actions, saved state, and API types can change in any release.
 
 ### Changed
 
+- Clicking a draft in the Tasks tab selects it, like any task, rather than
+  opening the form; its details' **Edit draft** button opens it.
 - Panes and Agents are top-level views, listed under **Views** in the side
   nav, where Agents counts the tasks and agents that need you. The Agents view
   replaces the agent view dialog, with Tasks as its first tab; its tabs and

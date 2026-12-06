@@ -1007,7 +1007,15 @@ try {
   assert.equal(resaved.status, 0, resaved.stderr);
   const draftRow = page.locator(`[data-task-row="${draftId}"]`);
   await page.locator('[data-task-group="draft"]').getByText('Draft', { exact: true }).first().waitFor();
+  // A click selects the draft, like any task; its details open the form.
+  const editDraft = async (id: number | string) => {
+    await page.locator(`[data-task-row="${id}"]`).click();
+    await page.locator(`[data-task-detail="${id}"]`).getByRole('button', { name: 'Edit draft' }).click();
+  };
   await draftRow.click();
+  await page.locator(`[data-task-detail="${draftId}"]`).getByRole('button', { name: 'Edit draft' }).waitFor();
+  assert.equal(await page.getByRole('dialog').count(), 0, 'selecting a draft opens no dialog');
+  await editDraft(draftId);
   const draftForm = page.getByRole('dialog', { name: `Draft #${draftId}` });
   const draftTitle = draftForm.getByRole('textbox', { name: 'Title' });
   assert.equal(await draftTitle.inputValue(), 'Draft hello');
@@ -1032,7 +1040,7 @@ try {
   assert.notEqual(notDraft.status, 0);
   assert.match(notDraft.stderr, /isn't a draft/);
   // Changed settings are saved with the draft instead.
-  await draftRow.click();
+  await editDraft(draftId);
   await draftTitle.waitFor();
   assert.equal(await draftTitle.inputValue(), 'Draft edited');
   await draftForm.getByRole('combobox', { name: 'Merging' }).click();
@@ -1062,7 +1070,7 @@ try {
   assert.equal(cli(['edit', String(second.id), 'Second draft', 'CLI edit', '--profile', 'Quick']).status, 0);
   assert.equal(secondOf().request.fallback_repo, null, 'edit keeps a missing fallback repository');
   assert.equal(cli(['profile', 'delete', 'Quick']).status, 0);
-  await page.locator(`[data-task-row="${second.id}"]`).click();
+  await editDraft(second.id);
   const secondForm = page.getByRole('dialog', { name: `Draft #${second.id}` });
   await secondForm.getByText('Profile Quick was deleted.').waitFor();
   const secondTitle = secondForm.getByRole('textbox', { name: 'Title' });
@@ -1083,14 +1091,14 @@ try {
   await secondForm.waitFor({ state: 'hidden' });
   assert.equal(secondOf().request.profile, undefined);
   assert.equal(secondOf().request.repo, repo);
-  await page.locator(`[data-task-row="${second.id}"]`).click();
+  await editDraft(second.id);
   await secondForm.getByRole('button', { name: 'Delete', exact: true }).click();
   await confirmation.getByRole('button', { name: 'Delete', exact: true }).click();
   await page.locator(`[data-task-row="${second.id}"]`).waitFor({ state: 'detached' });
 
   // Started from the form, it keeps its number and runs; here its repository is missing.
   assert.equal(cli(['edit', draftId, 'Draft edited', '--repo', './missing-draft']).status, 0);
-  await draftRow.click();
+  await editDraft(draftId);
   await draftTitle.fill('Started from the form');
   await draftForm.getByRole('button', { name: 'Start', exact: true }).click();
   await draftForm.waitFor({ state: 'hidden' });
@@ -1143,7 +1151,7 @@ try {
   assert.equal(cli(['start', String(downstream)]).status, 0);
   await blockedRow.waitFor();
   // Deleting the draft it waits for cancels it, after a confirmation naming it.
-  await page.locator(`[data-task-row="${upstream}"]`).click();
+  await editDraft(upstream);
   const upstreamForm = page.getByRole('dialog', { name: `Draft #${upstream}` });
   await upstreamForm.getByRole('button', { name: 'Delete', exact: true }).click();
   await confirmation.getByText(`#${downstream} is canceled too, as it waits for it.`).waitFor();
