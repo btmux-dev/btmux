@@ -472,6 +472,15 @@ try {
     await page.waitForFunction(() => !document.querySelector('dialog[open]'));
     await page.waitForFunction(() => document.activeElement?.closest('[data-agents-view]'));
   }
+  // A pane action from the palette goes back to the panes too.
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press(':');
+  await page.waitForFunction(() => document.querySelector('dialog[open]'));
+  await page.keyboard.type('Split vertical');
+  await page.getByRole('option', { name: /^Split vertical/ }).first().waitFor();
+  await page.keyboard.press('Enter');
+  await page.waitForURL((url) => url.pathname === panesUrl);
+  await page.waitForFunction(() => document.querySelectorAll('[data-pane-id]').length === 4);
   console.log('PASS prefix + a toggles the Agents view, and pane actions return to the panes');
 } finally {
   await browser.close();
