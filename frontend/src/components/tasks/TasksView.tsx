@@ -38,12 +38,14 @@ import type { ClientMessage } from '../../protocol/messages';
 import { useStore } from '../../state/store';
 import { formatSince } from '../../lib/agentGroups';
 import {
+  FINISHED_BATCH,
   PERMISSIONS_TIP,
   STAGE_COLORS,
   STAGE_LABELS,
   TASK_GROUP_LABELS,
   agentLabel,
   canChangeStages,
+  capFinished,
   checksSummary,
   cancelEffects,
   dependencyLinks,
@@ -55,8 +57,6 @@ import {
   formatDuration,
   formatStepUsage,
   formatTimeSpent,
-  capFinished,
-  FINISHED_BATCH,
   groupTasks,
   matchesTaskFilter,
   mergeSummary,
