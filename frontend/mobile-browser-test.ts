@@ -833,6 +833,41 @@ try {
   await overviewButton.tap();
   await page.locator('[data-overview]').waitFor({ state: 'detached' });
   assert.equal(await overviewButton.getAttribute('aria-pressed'), 'false');
+  // A dock menu's sheet keeps its own row size: the dock's button sizing stops at the sheet.
+  const chatButton = page.getByRole('toolbar', { name: 'Quick actions' }).getByRole('button', { name: 'Chat' });
+  const chatBox = (await chatButton.boundingBox())!;
+  assert.deepEqual([chatBox.width, chatBox.height], [44, 44], 'dock buttons are 44px');
+  await chatButton.tap();
+  const chatSheet = page.locator('[data-phone-dock] dialog[open]');
+  await chatSheet.getByRole('button', { name: 'Claude Code' }).waitFor();
+  // Each row is an icon beside its action button, which holds the label.
+  const rows = await chatSheet.evaluate((sheet) =>
+    [...sheet.querySelectorAll('button')]
+      .filter((button) => button.textContent?.trim())
+      .map((button) => {
+        let row: Element = button;
+        while (!row.querySelector('svg') && row.parentElement && row !== sheet) row = row.parentElement;
+        const icon = row.querySelector('svg')!.getBoundingClientRect();
+        const box = button.getBoundingClientRect();
+        const label = button.querySelector('span')!.getBoundingClientRect();
+        const middle = label.top + label.height / 2;
+        return {
+          name: button.textContent!.trim(),
+          size: [box.width, box.height],
+          // A forced 44px button keeps its label at the top.
+          inButton: Math.abs(middle - (box.top + box.height / 2)),
+          offIcon: Math.abs(middle - (icon.top + icon.height / 2)),
+        };
+      }),
+  );
+  assert(rows.length > 0, 'the sheet has rows');
+  for (const row of rows) {
+    assert.notDeepEqual(row.size, [44, 44], `${row.name}: the row has the dock's button size`);
+    assert(row.inButton <= 2, `${row.name}: the label is ${row.inButton}px off its button's center`);
+    assert(row.offIcon <= 2, `${row.name}: the label is ${row.offIcon}px off the icon's center`);
+  }
+  await page.keyboard.press('Escape');
+  await chatSheet.waitFor({ state: 'detached' });
   // Phones open it from the quick actions, opposite the minimap.
   await page.getByRole('toolbar', { name: 'Quick actions' }).getByRole('button', { name: 'Switch session' }).tap();
   const switcher = page.getByRole('dialog', { name: 'Sessions', exact: true });
