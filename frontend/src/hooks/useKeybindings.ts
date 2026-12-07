@@ -652,8 +652,11 @@ export function runAction(
       leaveAgents();
       break;
     case 'new-task':
-      // The Tasks tab opens the dialog once it shows (AgentsView).
-      if (parseAgentsPath(window.location.pathname)?.tab !== 'tasks') store.navigateFn?.(agentsTabPath('tasks'));
+      // The Tasks tab opens the dialog once it shows (AgentsView); a request it never shows would linger.
+      if (parseAgentsPath(window.location.pathname)?.tab !== 'tasks') {
+        if (!store.navigateFn) break;
+        store.navigateFn(agentsTabPath('tasks'));
+      }
       store.setNewTaskRequested(true);
       break;
     case 'rename-session':

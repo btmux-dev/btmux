@@ -174,13 +174,7 @@ try {
     return useStore.getState().allSessions.length > 0;
   });
 
-  // Tasks is the Agents view's first tab, and /agents opens it.
-  await setOpen(page, true);
-  await page.waitForURL(/\/agents\/tasks$/);
-  assert.equal(await page.locator('[data-agents-view] [data-tab-strip] [aria-current="true"]').innerText(), 'Tasks');
-  await page.getByRole('heading', { name: 'No tasks yet' }).waitFor();
-
-  // prefix + T opens New task from the panes, and closing it gives the keys to the view.
+  // prefix + T opens New task from the panes, before the Agents view first shows, and closing it gives the keys to the view.
   const newTaskForm = page.getByRole('dialog', { name: 'New task' });
   const closeToView = async () => {
     await newTaskForm.waitFor();
@@ -189,7 +183,6 @@ try {
     await newTaskForm.waitFor({ state: 'hidden' });
     await waitForAsync(page, () => !!document.activeElement?.closest('[data-agents-view]'));
   };
-  await setOpen(page, false);
   await page.locator('[data-pane-terminal]').first().click();
   await page.keyboard.press('Control+a');
   await page.keyboard.press('Shift+T');
@@ -202,6 +195,14 @@ try {
   await page.keyboard.type('New task');
   await page.keyboard.press('Enter');
   await closeToView();
+
+  await setOpen(page, false);
+
+  // Tasks is the Agents view's first tab, and /agents opens it.
+  await setOpen(page, true);
+  await page.waitForURL(/\/agents\/tasks$/);
+  assert.equal(await page.locator('[data-agents-view] [data-tab-strip] [aria-current="true"]').innerText(), 'Tasks');
+  await page.getByRole('heading', { name: 'No tasks yet' }).waitFor();
 
   // A task with three review stages: the implementer fixes the first one's findings,
   // the second reviewer fixes its own, and the implementer does the third.
