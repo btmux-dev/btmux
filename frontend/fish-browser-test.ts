@@ -3,8 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { chromium } from 'playwright';
-import { waitForAsync } from './browser-test-utils';
+import { launchBrowser, waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -26,7 +25,7 @@ ${enabled ? 'set -g btmux_pick_menus 1' : ''}
 `,
   );
 
-const browser = await chromium.launch({ headless: true, channel: process.env.BTMUX_TEST_BROWSER });
+const browser = await launchBrowser();
 try {
   const page = await browser.newPage({ viewport: { width: 1100, height: 700 } });
   const errors: string[] = [];

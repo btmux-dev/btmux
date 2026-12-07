@@ -12,8 +12,8 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { chromium, type BrowserContext, type Page } from 'playwright';
-import { waitForAsync } from './browser-test-utils';
+import type { BrowserContext, Page } from 'playwright';
+import { launchBrowser, waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -36,7 +36,7 @@ const session: { id: string; name: string } = await api('/api/sessions', 'POST',
   name: `native-editor-${Date.now()}`,
   cwd: dir,
 });
-const browser = await chromium.launch({ headless: true, channel: process.env.BTMUX_TEST_BROWSER });
+const browser = await launchBrowser();
 
 /** Every URL the pages asked for. */
 const requested: string[] = [];

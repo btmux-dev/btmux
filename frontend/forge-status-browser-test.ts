@@ -1,11 +1,10 @@
 /** Run with `bun browser-test-stack.ts forge-status-browser-test.ts`. */
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { waitForAsync } from './browser-test-utils';
+import { launchBrowser, waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -129,7 +128,7 @@ for (const [name, cwd] of [
   assert(created.ok);
 }
 
-const browser = await chromium.launch({ headless: true, channel: process.env.BTMUX_TEST_BROWSER });
+const browser = await launchBrowser();
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
 try {
   const errors: string[] = [];

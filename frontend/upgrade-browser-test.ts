@@ -3,8 +3,7 @@ import assert from 'node:assert/strict';
 import { chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { chromium } from 'playwright';
-import { waitForAsync } from './browser-test-utils';
+import { launchBrowser, waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -21,7 +20,7 @@ const api = async (path: string, body?: unknown) => {
 };
 const session = await api('/api/sessions', { name: `upgrade-${Date.now()}` });
 const pane = (await api(`/api/sessions/${session.id}`)).windows[0].panes[0].id;
-const browser = await chromium.launch({ headless: true, channel: process.env.BTMUX_TEST_BROWSER });
+const browser = await launchBrowser();
 try {
   const context = await browser.newContext({ viewport: { width: 1200, height: 800 } });
   await context.addInitScript(() => {

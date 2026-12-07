@@ -1,7 +1,7 @@
 /** Run with `bun browser-test-stack.ts agent-usage-browser-test.ts`. */
 import assert from 'node:assert/strict';
-import { chromium, type Page } from 'playwright';
-import { waitForAsync } from './browser-test-utils';
+import type { Page } from 'playwright';
+import { launchBrowser, waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -77,7 +77,7 @@ let limitsReply: unknown[] = [
     limits: [{ label: 'Weekly', percent: 8, resets_at: limitsNow + 1800, severity: 'normal' }],
   },
 ];
-const browser = await chromium.launch({ headless: true, channel: process.env.BTMUX_TEST_BROWSER });
+const browser = await launchBrowser();
 const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
 await context.route('**/api/agent-limits', async (route) => {
   limitReads += 1;

@@ -19,7 +19,8 @@ actions, saved state, and API types can change in any release.
   the chat's header, the pane's title, the Agents view, and `btmux agents`.
   Tasks no longer stop to ask whether such an agent is asking you something.
 - Grok Build chats show **waiting** too, while background shells, monitors,
-  and subagents run, and show the turn Grok starts once they end.
+  and subagents run, and show the turn Grok starts once they end
+  ([#306](https://github.com/btmux-dev/btmux/pull/306)).
 - A task waiting for an answer, or stopped on an agent error, can be
   dismissed (**Dismiss**, `btmux task dismiss`) when its agent isn't
   actually asking; the task asks again if the agent works and stops again
@@ -32,10 +33,15 @@ actions, saved state, and API types can change in any release.
 
 ### Fixed
 
+- Closing a chat no longer sometimes shows a "Pane no longer exists" error.
+- Long notification toasts, such as a task's report, no longer fill the
+  screen: they show at most 6 lines
+  ([#304](https://github.com/btmux-dev/btmux/pull/304)).
 - Grok Build chats no longer show a subagent's messages and tool calls as
-  the main agent's.
+  the main agent's ([#306](https://github.com/btmux-dev/btmux/pull/306)).
 - Antigravity chats show the reply agy sends once a daemon task (such as a
-  dev server) ends as a turn, rather than as output with no turn running.
+  dev server) ends as a turn, rather than as output with no turn running
+  ([#306](https://github.com/btmux-dev/btmux/pull/306)).
 
 ## [0.0.242] - 2026-12-07
 

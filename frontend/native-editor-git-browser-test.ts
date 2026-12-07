@@ -4,8 +4,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { chromium, type Page } from 'playwright';
-import { waitForAsync } from './browser-test-utils';
+import type { Page } from 'playwright';
+import { launchBrowser, waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -37,7 +37,7 @@ const session: { id: string; name: string } = await api('/api/sessions', 'POST',
   name: `gitsigns-${Date.now()}`,
   cwd: repo,
 });
-const browser = await chromium.launch({ headless: true, channel: process.env.BTMUX_TEST_BROWSER });
+const browser = await launchBrowser();
 
 /** `line:kind` for each sign, by 1-based line. */
 const signs = (page: Page) =>

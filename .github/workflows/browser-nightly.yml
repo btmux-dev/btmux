@@ -1,0 +1,75 @@
+name: Browser nightly
+
+# The whole browser suite, each file 5 times, to find flaky tests.
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: browser-nightly
+  cancel-in-progress: true
+
+jobs:
+  browser:
+    name: Browser repeat (${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/browser-test-setup
+
+      - name: Test
+        run: |
+          mkdir -p "$RUNNER_TEMP/browser-tests"
+          TMPDIR="$RUNNER_TEMP/browser-tests" just test-browser --repeat 5 --shard ${{ matrix.shard }}/4 \
+            --results "$RUNNER_TEMP/browser-results-${{ matrix.shard }}.json"
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-results-${{ matrix.shard }}
+          path: ${{ runner.temp }}/browser-results-${{ matrix.shard }}.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Upload failed stack logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-stack-logs-${{ matrix.shard }}
+          path: ${{ runner.temp }}/browser-tests/btmux-browser-test-*
+          retention-days: 7
+
+  summary:
+    name: Summary
+    needs: browser
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Bun
+        uses: oven-sh/setup-bun@v2
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: browser-results-*
+          path: results
+          merge-multiple: true
+
+      - name: Summarize
+        run: |
+          shopt -s nullglob
+          results=(results/*.json)
+          if [ ${#results[@]} -eq 0 ]; then
+            echo "No results; the test jobs failed before running." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          bun frontend/browser-test-summary.ts "${results[@]}" | tee -a "$GITHUB_STEP_SUMMARY"

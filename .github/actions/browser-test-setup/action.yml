@@ -1,0 +1,26 @@
+name: Browser test setup
+description: Install Rust, just, Bun, the built frontend, and Playwright's browsers.
+runs:
+  using: composite
+  steps:
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@1.99
+
+    - uses: Swatinem/rust-cache@v2
+
+    - uses: extractions/setup-just@v4
+
+    - name: Install Bun
+      uses: oven-sh/setup-bun@v2
+
+    - name: Build frontend
+      shell: bash
+      working-directory: frontend
+      run: |
+        bun install --frozen-lockfile
+        bun run build
+
+    - name: Install browser dependencies
+      shell: bash
+      working-directory: frontend
+      run: bunx playwright install --with-deps chromium webkit
