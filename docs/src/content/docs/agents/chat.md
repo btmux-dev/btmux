@@ -66,7 +66,7 @@ the agent ends. Every client following the chat sees the same one. Other
 agents don't make suggestions yet. Set `prompt-suggestions = false` (or turn
 off **Chat prompt suggestions** in Settings) and new chats don't ask the
 agent for them, so it spends no tokens on them; Claude Code's own
-`promptSuggestionEnabled` setting also turns them off.
+`promptSuggestionEnabled` setting and `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false` also turn them off.
 
 Ctrl+C in the message box does the least drastic thing that applies, as in
 the agents' terminal interfaces:
