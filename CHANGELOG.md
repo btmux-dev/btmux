@@ -28,6 +28,10 @@ actions, saved state, and API types can change in any release.
 - The task dots on **Agents** are smaller, and a task blocked on another
   shows as a hollow ring, listed after the running ones.
 
+### Fixed
+
+- Closing a chat no longer sometimes shows a "Pane no longer exists" error.
+
 ## [0.0.242] - 2026-12-07
 
 ### Added
