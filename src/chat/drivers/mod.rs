@@ -92,6 +92,12 @@ pub trait Driver: Send {
     fn receive(&mut self, message: Value, out: &mut Out);
     fn command(&mut self, command: HostCommand, out: &mut Out) -> Result<(), String>;
     fn running(&self) -> bool;
+    /// When the driver wants `wake` called, if ever.
+    fn deadline(&self) -> Option<std::time::Instant> {
+        None
+    }
+    /// The deadline passed.
+    fn wake(&mut self, _out: &mut Out) {}
     fn session_id(&self) -> Option<String>;
 }
 

@@ -47,12 +47,16 @@ or drop images to send them with the message. While the agent works:
   its choices and a box for another answer. The first answer from any client
   wins; the pane also takes a number.
 
-Work a Claude Code agent leaves running after its turn, such as a background
-shell, a monitor, or a background subagent, makes the chat **waiting** rather
-than done: the header shows `Waiting on 1 shell` (its tooltip lists the work),
-and the pane's badge and the Agents view show it as for agents in terminals.
-The agent starts a turn by itself when the work ends, or, for a monitor, on
-each event it reports. Interrupting a turn doesn't stop the work.
+Work a Claude Code or Grok Build agent leaves running after its turn, such
+as a background shell, a monitor, or a background subagent, makes the chat
+**waiting** rather than done: the header shows `Waiting on 1 shell` (its
+tooltip lists the work), and the pane's badge and the Agents view show it as
+for agents in terminals. The agent starts a turn by itself when the work
+ends, or, for a monitor, on each event it reports; a message you send
+meanwhile waits for that turn. Interrupting a turn doesn't stop the work.
+Antigravity CLI keeps its turn running until background commands end. Its
+daemon tasks, such as dev servers, don't make the chat wait, as they may
+never end; when one does, agy's reply shows as a turn.
 
 ### Prompt suggestions
 
@@ -236,6 +240,13 @@ context reset, or the host disconnecting clears it.
 
 Background work is a `background` chat event listing all of it each time it
 changes; Claude Code's driver takes it from the `background_tasks_changed`
-lines it sends. The chat's state keeps it as `background`, and a chat with
+lines it sends, and Grok Build's from its `_x.ai/task_backgrounded`,
+`_x.ai/task_completed`, `subagent_spawned`, and `subagent_finished`
+notifications. The chat's state keeps it as `background`, and a chat with
 work but no turn running reports `waiting`. A new host's agent has none, so
-resuming a chat clears it.
+resuming a chat clears it; a resumed Grok Build chat then asks Grok for the
+work still running, which Grok's own daemon keeps.
+
+agy marks neither the start nor the end of its reply to a daemon task
+ending, so the chat starts a turn at the reply's first message or tool call
+and ends it after 8 seconds without updates, or at your next message.
