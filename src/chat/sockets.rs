@@ -116,10 +116,12 @@ async fn host_socket(state: AppState, pane_id: Uuid, socket: WebSocket) {
         }
         broadcast_state(&mgr);
         let config = &mgr.file_config().chat;
+        // Settings' unsaved overrides count, as the resolved config has them.
+        let resolved = mgr.config();
         // A task's agent asks as tasks say.
         let permissions = match mgr.tasks.step_of_pane(pane_id) {
             Some((task, _)) => task.permissions,
-            None => config.permissions,
+            None => resolved.chat_permissions,
         };
         // A resumed chat goes on in the mode it was last in.
         let permissions = mgr
@@ -131,7 +133,7 @@ async fn host_socket(state: AppState, pane_id: Uuid, socket: WebSocket) {
         let settings = HostSettings {
             permissions,
             extra_args: config.args(agent).to_vec(),
-            prompt_suggestions: config.prompt_suggestions,
+            prompt_suggestions: resolved.chat_prompt_suggestions,
         };
         let interrupted = host_seq == 0
             && mgr
@@ -868,10 +870,21 @@ mod link_tests {
         };
         replay.send(Vec::new()).unwrap();
         assert_eq!(last_seq, 0);
+        let settings = settings.unwrap();
         assert_eq!(
-            settings.unwrap().permissions,
+            settings.permissions,
             crate::chat::drivers::Permissions::Auto
         );
+        assert!(settings.prompt_suggestions);
+        // Settings' unsaved overrides apply to hosts welcomed after them.
+        state
+            .write()
+            .await
+            .apply_config_override(&crate::config::ConfigUpdate {
+                chat_prompt_suggestions: Some(false),
+                chat_permissions: Some(crate::chat::drivers::Permissions::AcceptEdits),
+                ..Default::default()
+            });
         {
             let mgr = state.read().await;
             let chat = mgr.find_pane(pane).unwrap().chat.clone().unwrap();
@@ -945,11 +958,10 @@ mod link_tests {
             panic!("no second welcome")
         };
         assert_eq!(last_seq, 3);
+        let settings = settings.unwrap();
         // A host taking over goes on in the mode the chat was last in.
-        assert_eq!(
-            settings.unwrap().permissions,
-            crate::chat::drivers::Permissions::Ask
-        );
+        assert_eq!(settings.permissions, crate::chat::drivers::Permissions::Ask);
+        assert!(!settings.prompt_suggestions);
         let done = ChatEvent::TurnEnded {
             reason: crate::chat::event::TurnEnd::Done,
             usage: None,
