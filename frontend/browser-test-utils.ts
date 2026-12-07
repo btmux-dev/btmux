@@ -61,10 +61,17 @@ export async function launchBrowser(type: BrowserType = chromium, options: Launc
   if (!traceDir) return browser;
   mkdirSync(traceDir, { recursive: true });
   const open = new Set<BrowserContext>();
-  const save = async (context: BrowserContext) => {
-    if (!open.delete(context)) return;
-    const file = path.join(traceDir, `${traceName}-${type.name()}-${++traces}.zip`);
-    await context.tracing.stop({ path: file }).catch(() => {});
+  // One save per context; the browser waits for every save before it closes.
+  const saves = new Map<BrowserContext, Promise<void>>();
+  const save = (context: BrowserContext) => {
+    let saving = saves.get(context);
+    if (!saving) {
+      if (!open.delete(context)) return Promise.resolve();
+      const file = path.join(traceDir, `${traceName}-${type.name()}-${++traces}.zip`);
+      saving = context.tracing.stop({ path: file }).catch(() => {});
+      saves.set(context, saving);
+    }
+    return saving;
   };
   const newContext = browser.newContext.bind(browser);
   browser.newContext = async (...args) => {
@@ -80,16 +87,29 @@ export async function launchBrowser(type: BrowserType = chromium, options: Launc
     };
     return context;
   };
-  // Like Playwright's: the page owns its context.
+  // Like Playwright's: the page owns its context, and closing it closes the context.
   browser.newPage = async (...args) => {
     const context = await browser.newContext(...args);
-    const page = await context.newPage();
-    page.once('close', () => void context.close().catch(() => {}));
+    let page: Page;
+    try {
+      page = await context.newPage();
+    } catch (error) {
+      await context.close().catch(() => {});
+      throw error;
+    }
+    const closeContext = () => context.close().catch(() => {});
+    const closePage = page.close.bind(page);
+    page.close = async (...closeArgs) => {
+      await closePage(...closeArgs);
+      await closeContext();
+    };
+    // A page closing itself (`window.close()`).
+    page.once('close', () => void closeContext());
     return page;
   };
   const close = browser.close.bind(browser);
   browser.close = async (...args) => {
-    await Promise.all([...open].map(save));
+    await Promise.all([...[...open].map(save), ...saves.values()]);
     return close(...args);
   };
   return browser;
