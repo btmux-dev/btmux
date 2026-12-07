@@ -372,7 +372,7 @@
   }
 }
 
-/* Task dots (TaskDots.tsx): one per running task, in its stage's color; moving tasks breathe. */
+/* Task dots (TaskDots.tsx): one per started task, in its stage's color; moving tasks breathe, blocked ones are rings. */
 .btm-task-dot[data-task-stage='plan'] {
   --btm-task: var(--color-icon-purple);
 }

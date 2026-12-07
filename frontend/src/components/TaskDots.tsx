@@ -25,9 +25,9 @@ export function TaskDots({ dots }: { dots: TaskDot[] }) {
       style={{ gridTemplateColumns: `repeat(${Math.min(shown.length, DOTS_PER_ROW)}, auto)` }}
     >
       {shown.map((dot) => (
-        // Keyed by stage so each stage change replays the entrance.
+        // Keyed by stage and blocking so each change, unblocking included, replays the entrance.
         <span
-          key={`${dot.id}:${dot.stage}`}
+          key={`${dot.id}:${dot.stage}:${dot.blocked}`}
           className="btm-task-dot size-1 rounded-full"
           data-task-dot={dot.id}
           data-task-stage={dot.stage}
