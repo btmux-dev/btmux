@@ -55,6 +55,10 @@ returned Promise as truthy and doesn't wait.
 `just test-browser-surface`, also on demand, covers the browser surface and needs Chrome or Chromium.
 `just test-frontend` runs the frontend unit tests (`bun test`, the LaTeX detector and theme mapping).
 
+The CLI also accepts `--host`, `--port`, `--profile`, `--shell`, `--public-url`,
+`--tailscale`, and `--no-browser`; `install`, `uninstall`, and `restart` manage a per-user
+launchd/systemd service.
+
 ### Writing browser tests
 
 Open browsers with `launchBrowser` (`browser-test-utils.ts`), which records a
@@ -66,10 +70,6 @@ changed browser tests must pass `just test-browser-flaky FILE...` (each file
 only) before the PR. PR CI runs the test files a PR adds or changes 10 times
 (listed in the justfile's `browser_tests`), and a nightly workflow runs the
 whole suite 5 times and summarizes failures per file.
-
-The CLI also accepts `--host`, `--port`, `--profile`, `--shell`, `--public-url`,
-`--tailscale`, and `--no-browser`; `install`, `uninstall`, and `restart` manage a per-user
-launchd/systemd service.
 
 ## Style guide
 
