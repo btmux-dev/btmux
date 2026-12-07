@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Button } from '@astryxdesign/core/Button';
 import { Text } from '@astryxdesign/core/Text';
@@ -71,7 +71,7 @@ export function TaskAgent({ task, paneId, send, onGoToPane }: Props) {
       ref={panelRef}
       gap={2}
       data-task-agent-panel={paneId}
-      className="@min-[95rem]/detail:min-h-0 @min-[95rem]/detail:flex-1"
+      className="@min-[50rem]/detail:min-h-0 @min-[50rem]/detail:flex-1"
     >
       <HStack gap={2} vAlign="center" wrap="wrap">
         <VStack gap={0.5} className="min-w-0 flex-1">
@@ -116,7 +116,7 @@ export function TaskAgent({ task, paneId, send, onGoToPane }: Props) {
         data-task-agent={paneId}
         // Its own stacking context: the chat sets a z-index for the pane area.
         // Beside the details (see TaskDetail), the rest of the view's height.
-        className="rounded-card-inset-2 relative isolate aspect-[16/10] max-h-[70vh] min-h-64 w-full overflow-hidden @min-[95rem]/detail:aspect-auto @min-[95rem]/detail:max-h-none @min-[95rem]/detail:min-h-0 @min-[95rem]/detail:flex-1"
+        className="rounded-card-inset-2 relative isolate aspect-[16/10] max-h-[70vh] min-h-64 w-full overflow-hidden @min-[50rem]/detail:aspect-auto @min-[50rem]/detail:max-h-none @min-[50rem]/detail:min-h-0 @min-[50rem]/detail:flex-1"
         style={{ background }}
       >
         {showChat ? (
@@ -177,6 +177,12 @@ function detailsScroller(el: HTMLElement): HTMLElement | null {
   return null;
 }
 
+/**
+ * The task terminal's font size: a fixed share of panes', so more columns fit
+ * beside the details. A fixed factor, as a new size rebuilds the terminal.
+ */
+const taskFontSize = (size: number) => Math.max(10, Math.round(size * 0.8));
+
 /** The pane's terminal, a viewer like a pane's: input, and a claim, size it. */
 function TaskTerminal({
   paneId,
@@ -187,7 +193,11 @@ function TaskTerminal({
   onClaim: (claim: { fit: () => void } | null) => void;
 }) {
   const config = useStore((s) => s.config);
-  const termOptions = useTerminalOptions(config);
+  const paneOptions = useTerminalOptions(config);
+  const termOptions = useMemo(
+    () => paneOptions && { ...paneOptions, fontSize: taskFontSize(paneOptions.fontSize) },
+    [paneOptions],
+  );
   const containerRef = useRef<HTMLDivElement>(null);
   const visibleRef = useRef(true);
   const { term, termRef, claimRef, owns, connection, connectionError, initialReplayRendered } = usePaneTerminal({
