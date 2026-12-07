@@ -7,7 +7,9 @@
 // With $BTMUX_FAKE_AGENTS/no-models, Codex lists no models.
 // Claude with `--prompt-suggestions true` suggests a next prompt after a turn
 // whose prompt says "suggest", once the result is out, as Claude Code does.
-import { appendFileSync, existsSync, mkdirSync } from 'node:fs';
+// Claude's "background work" starts a background shell that runs until
+// $BTMUX_FAKE_AGENTS/background-done exists, then starts a turn by itself.
+import { appendFileSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { join } from 'node:path';
 
@@ -36,6 +38,7 @@ type Step =
   | { kind: 'plan'; entries: { content: string; status: 'pending' | 'in_progress' | 'completed' }[] }
   | { kind: 'question'; question: string; options: string[] }
   | { kind: 'wait' }
+  | { kind: 'background' }
   | { kind: 'fail'; message: string };
 
 /** What a prompt makes the agent do. */
@@ -72,6 +75,7 @@ function script(text: string): Step[] {
   // Streams for a few seconds.
   if (words.includes('long reply'))
     return [{ kind: 'say', text: Array.from({ length: 60 }, (_, i) => `Line ${i} of a long reply.`).join('\n\n') }];
+  if (words.includes('background work')) return [{ kind: 'background' }, { kind: 'say', text: 'Waiting for the background job.' }];
   if (words.includes('slow')) return [{ kind: 'say', text: 'Starting a long job…' }, { kind: 'wait' }];
   if (words.includes('fail')) return [{ kind: 'fail', message: 'The fake agent failed.' }];
   if (words.includes('markdown'))
@@ -277,6 +281,18 @@ async function claude() {
         case 'wait':
           await waitInterrupt();
           break;
+        case 'background': {
+          const tool = id('toolu_');
+          const input = { command: 'sleep 1000', description: 'Sleep until told', run_in_background: true };
+          send({ type: 'assistant', message: { id: message, model, content: [{ type: 'tool_use', id: tool, name: 'Bash', input }] }, session_id: session });
+          const task = id('bg');
+          const tasks = [{ task_id: task, task_type: 'local_bash', description: input.description, start_time: Date.now() }];
+          send({ type: 'system', subtype: 'background_tasks_changed', tasks, session_id: session });
+          send({ type: 'system', subtype: 'task_started', task_id: task, tool_use_id: tool, task_type: 'local_bash', is_backgrounded: true, session_id: session });
+          send({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: tool, content: `Command running in background with ID: ${task}.` }] }, session_id: session });
+          void backgroundEnds();
+          break;
+        }
         case 'fail':
           running = false;
           result('error_during_execution', true, step.message);
@@ -284,6 +300,26 @@ async function claude() {
       }
     }
     finish(text);
+  }
+  /** As Claude Code: the set empties, then a turn with no prompt starts. */
+  async function backgroundEnds() {
+    const done = join(dir ?? '.', 'background-done');
+    while (!existsSync(done) || running) await sleep(100);
+    rmSync(done, { force: true });
+    send({ type: 'system', subtype: 'background_tasks_changed', tasks: [], session_id: session });
+    await sleep(50);
+    running = true;
+    send({ type: 'system', subtype: 'init', session_id: session, model, permissionMode: mode, slash_commands: ['review', 'compact'] });
+    const message = id('msg_');
+    const text = 'The background job finished.';
+    stream({ type: 'message_start', message: { id: message, model } });
+    stream({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
+    stream({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } });
+    send({ type: 'assistant', message: { id: message, model, content: [{ type: 'text', text }] }, session_id: session });
+    stream({ type: 'content_block_stop', index: 0 });
+    running = false;
+    send({ type: 'result', subtype: 'success', is_error: false, result: text, origin: { kind: 'task-notification' }, session_id: session, total_cost_usd: 0.001, usage: { input_tokens: 10, output_tokens: 5 } });
+    next();
   }
   function finish(text?: string) {
     running = false;

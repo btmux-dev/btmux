@@ -5245,7 +5245,7 @@
               "string",
               "null"
             ],
-            "description": "Background work the agent's screen shows, such as \"2 shells, 1 monitor\"."
+            "description": "Background work the agent's screen or chat shows, such as \"2 shells, 1 monitor\"."
           }
         }
       },
@@ -5472,6 +5472,35 @@
           "forge_unreachable",
           "pr_closed"
         ]
+      },
+      "BackgroundKind": {
+        "type": "string",
+        "description": "What a piece of background work is.",
+        "enum": [
+          "shell",
+          "monitor",
+          "agent",
+          "other"
+        ]
+      },
+      "BackgroundTask": {
+        "type": "object",
+        "description": "Work the agent started that runs past its turn and resumes it once it\nends (or, for a monitor, on each event).",
+        "required": [
+          "id",
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/BackgroundKind"
+          },
+          "description": {
+            "type": "string"
+          }
+        }
       },
       "ChatEvent": {
         "oneOf": [
@@ -5913,6 +5942,28 @@
           },
           {
             "type": "object",
+            "description": "The agent's background work, whole each time it changes. Between\nturns, work in it means the agent is waiting, not done.",
+            "required": [
+              "tasks",
+              "type"
+            ],
+            "properties": {
+              "tasks": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/BackgroundTask"
+                }
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "background"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "The agent's guess at the user's next prompt, replacing the last.\nUser messages, turn starts, and context resets clear it.",
             "required": [
               "text",
@@ -6001,7 +6052,8 @@
           "running",
           "info",
           "pending",
-          "prompts"
+          "prompts",
+          "background"
         ],
         "properties": {
           "running": {
@@ -6050,6 +6102,13 @@
               "null"
             ],
             "description": "The agent's guess at the next prompt, until something makes it stale."
+          },
+          "background": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackgroundTask"
+            },
+            "description": "The agent's background work, as last reported; a new host's agent\nhas none."
           }
         }
       },

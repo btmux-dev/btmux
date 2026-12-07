@@ -129,6 +129,8 @@ export class ChatConnection {
           view.live = message.live;
           // The host that made it ended.
           if (!message.live) view.suggestion = null;
+          // A new host's agent runs none; one reconnecting restates its own.
+          view.background = [];
           view.version++;
           this.emit({ view });
         }

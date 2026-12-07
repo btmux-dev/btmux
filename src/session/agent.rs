@@ -500,7 +500,10 @@ impl AgentLifecycle {
         previous: Option<&Self>,
         now: Instant,
     ) -> Self {
+        // The host reports background work itself.
+        let background = status.background.clone();
         let mut lifecycle = Self::explicit(status, previous, now);
+        lifecycle.status.background = background;
         if let Some(previous) = previous.filter(|p| p.authority == Authority::Host && !p.ended) {
             lifecycle.incarnation = previous.incarnation;
         }
@@ -676,8 +679,8 @@ impl AgentLifecycle {
         let Some((state, since)) = &self.handed else {
             return;
         };
-        // Left to `settle_waiting`.
-        if *state == AgentState::Waiting {
+        // Left to `settle_waiting`, unless reported outright (a chat's host).
+        if *state == AgentState::Waiting && self.status.state != AgentState::Waiting {
             return;
         }
         if same_age(state, &self.status.state) {
@@ -805,9 +808,11 @@ impl AgentLifecycle {
         self.scans_screen() && !self.asserted()
     }
 
-    /// Whether a screen at `revision` could change this lifecycle.
+    /// Whether a screen at `revision` could change this lifecycle. A host's
+    /// pane shows its rendering of a chat, not the agent's screen.
     pub fn wants_screen(&self, revision: u64) -> bool {
         self.scans_screen()
+            && self.authority != Authority::Host
             && !self.screen_floor.is_some_and(|floor| revision <= floor)
             && (self.screen_revision != Some(revision)
                 || self.pending_screen.is_some()
@@ -817,9 +822,10 @@ impl AgentLifecycle {
     }
 
     /// A suspended or background agent's activity is unknown, and the screen
-    /// belongs to another program.
+    /// belongs to another program. Not a host's agent: it runs outside the
+    /// foreground group as the host's child, and the host reports its state.
     pub fn observe_background(&mut self, revision: u64) -> bool {
-        if !self.scans_screen() {
+        if !self.scans_screen() || self.authority == Authority::Host {
             return false;
         }
         self.screen_revision = None;
@@ -2071,6 +2077,42 @@ mod tests {
         );
         assert_eq!(done.incarnation, incarnation);
         assert_eq!(done.failure(), Some("rate limited"));
+    }
+
+    #[test]
+    fn hosts_report_their_background_work_and_waiting() {
+        let now = Instant::now();
+        let status = |state, background: Option<&str>| AgentStatus {
+            state,
+            agent: Some("claude".into()),
+            source: Some("chat".into()),
+            background: background.map(str::to_owned),
+            ..AgentStatus::default()
+        };
+        let working = AgentLifecycle::host(status(AgentState::Working, None), None, None, now);
+        let mut agent = AgentLifecycle::host(
+            status(AgentState::Waiting, Some("1 shell")),
+            None,
+            Some(&working),
+            now,
+        );
+        // The host's agent is its child, outside the pane's foreground group.
+        let process = AgentProcess {
+            pid: 1,
+            start_time: 1,
+        };
+        agent.observe_process(process, "claude", 1, now, |_| true);
+        assert!(!agent.observe_background(2));
+        assert!(!agent.wants_screen(3));
+        let shown = agent.shown();
+        assert_eq!(shown.state, AgentState::Waiting);
+        assert_eq!(shown.background.as_deref(), Some("1 shell"));
+        // An upgrade hands off how long it has waited.
+        agent.hand_off(AgentState::Waiting, 42);
+        assert_eq!(agent.shown_since(), 42);
+        let resumed =
+            AgentLifecycle::host(status(AgentState::Working, None), None, Some(&agent), now);
+        assert_eq!(resumed.shown().background, None);
     }
 
     #[test]

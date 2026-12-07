@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use serde::Serialize;
 
-use super::event::{ChatEvent, ContextUsage, SeqEvent, SessionInfo, TurnEnd};
+use super::event::{BackgroundTask, ChatEvent, ContextUsage, SeqEvent, SessionInfo, TurnEnd};
 
 /// What a transcript keeps before shortening the oldest tool output.
 pub const BUDGET: usize = 32 * 1024 * 1024;
@@ -15,6 +15,8 @@ const KEPT_OUTPUT: usize = 2 * 1024;
 pub const MAX_OUTPUT: usize = 256 * 1024;
 const MAX_PENDING: usize = 16;
 const MAX_SUGGESTION: usize = 4 * 1024;
+const MAX_BACKGROUND: usize = 64;
+const MAX_DESCRIPTION: usize = 1024;
 
 /// How the last turn ended.
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -42,6 +44,9 @@ pub struct ChatState {
     pub prompts: u64,
     /// The agent's guess at the next prompt, until something makes it stale.
     pub suggestion: Option<String>,
+    /// The agent's background work, as last reported; a new host's agent
+    /// has none.
+    pub background: Vec<BackgroundTask>,
 }
 
 impl ChatState {
@@ -73,6 +78,7 @@ impl ChatState {
                 self.suggestion = Some(text.trim_end().to_owned()).filter(|text| !text.is_empty());
             }
             ChatEvent::ContextReset { .. } => self.suggestion = None,
+            ChatEvent::Background { tasks } => self.background = tasks.clone(),
             ChatEvent::Permission { .. } | ChatEvent::Question { .. } => {
                 let id = request_id_of(event);
                 if let Some(pending) = self
@@ -141,6 +147,11 @@ impl Transcript {
         self.state.suggestion = None;
     }
 
+    /// A new host started: its agent runs none of the old one's work.
+    pub fn drop_background(&mut self) {
+        self.state.background.clear();
+    }
+
     pub fn prepare(&self, event: ChatEvent) -> ChatEvent {
         if let ChatEvent::Permission { request_id, .. } | ChatEvent::Question { request_id, .. } =
             &event
@@ -164,6 +175,14 @@ impl Transcript {
                     text: String::new(),
                 };
             }
+        }
+        if let ChatEvent::Background { mut tasks } = event {
+            tasks.truncate(MAX_BACKGROUND);
+            for task in &mut tasks {
+                super::event::truncate(&mut task.description, MAX_DESCRIPTION);
+                super::event::truncate(&mut task.id, MAX_DESCRIPTION);
+            }
+            return ChatEvent::Background { tasks };
         }
         super::event::bound_event(event)
     }

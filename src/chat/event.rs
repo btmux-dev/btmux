@@ -184,6 +184,62 @@ pub enum ResetKind {
     Compacted,
 }
 
+/// What a piece of background work is.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
+pub enum BackgroundKind {
+    Shell,
+    /// A command whose output lines each resume the agent (Claude's Monitor).
+    Monitor,
+    /// A subagent.
+    Agent,
+    Other,
+}
+
+impl BackgroundKind {
+    fn noun(self, count: usize) -> &'static str {
+        match (self, count) {
+            (Self::Shell, 1) => "shell",
+            (Self::Shell, _) => "shells",
+            (Self::Monitor, 1) => "monitor",
+            (Self::Monitor, _) => "monitors",
+            (Self::Agent, 1) => "agent",
+            (Self::Agent, _) => "agents",
+            (Self::Other, 1) => "task",
+            (Self::Other, _) => "tasks",
+        }
+    }
+}
+
+/// Work the agent started that runs past its turn and resumes it once it
+/// ends (or, for a monitor, on each event).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
+pub struct BackgroundTask {
+    pub id: String,
+    pub kind: BackgroundKind,
+    #[serde(default)]
+    pub description: String,
+}
+
+/// Counts by kind, as Claude Code's footer shows them: "2 shells, 1 monitor".
+pub fn background_summary(tasks: &[BackgroundTask]) -> Option<String> {
+    let parts: Vec<String> = [
+        BackgroundKind::Shell,
+        BackgroundKind::Monitor,
+        BackgroundKind::Agent,
+        BackgroundKind::Other,
+    ]
+    .into_iter()
+    .filter_map(|kind| {
+        let count = tasks.iter().filter(|task| task.kind == kind).count();
+        (count > 0).then(|| format!("{count} {}", kind.noun(count)))
+    })
+    .collect();
+    (!parts.is_empty()).then(|| parts.join(", "))
+}
+
 /// What the agent says about its session, whole each time.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
@@ -311,6 +367,11 @@ pub enum ChatEvent {
         /// What started it, as the agent says (Claude: `clear`, `manual`, `auto`).
         #[serde(default)]
         trigger: Option<String>,
+    },
+    /// The agent's background work, whole each time it changes. Between
+    /// turns, work in it means the agent is waiting, not done.
+    Background {
+        tasks: Vec<BackgroundTask>,
     },
     /// The agent's guess at the user's next prompt, replacing the last.
     /// User messages, turn starts, and context resets clear it.
