@@ -179,9 +179,9 @@ function detailsScroller(el: HTMLElement): HTMLElement | null {
 
 /**
  * The task terminal's font size: a fixed share of panes', so more columns fit
- * beside the details. A fixed factor, as a new size rebuilds the terminal.
+ * beside the details, but never above theirs, which may be under 10px. A fixed
+ * factor, as a new size rebuilds the terminal.
  */
-// Never larger than panes', which may be under 10px.
 const taskFontSize = (size: number) => Math.min(size, Math.max(10, Math.round(size * 0.8)));
 
 /** The pane's terminal, a viewer like a pane's: input, and a claim, size it. */

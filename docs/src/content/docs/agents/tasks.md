@@ -473,8 +473,8 @@ follows the next step's agent; a finished task shows none. When the details
 are at least 50rem wide (a 13" laptop with the sidebar and task list shown),
 the agent moves beside them instead, each taking half the width, at the view's
 full height, and only the details scroll. The terminal uses a smaller font
-than panes, 80% of `[terminal] font-size` (at least 10px), so more columns
-fit.
+than panes, 80% of `[terminal] font-size` (at least 10px, unless panes use
+less), so more columns fit.
 
 While the terminal has focus, keys and the mouse wheel go to the agent as
 in a pane, so the task list's keys don't apply; the prefix still works, and

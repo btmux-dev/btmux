@@ -17,8 +17,8 @@ actions, saved state, and API types can change in any release.
   for terminals.
 - A task's details and its agent sit side by side, at equal widths, from a 13"
   laptop's screen with the sidebar and task list shown.
-- A task's terminal uses a smaller font than panes (80%, at least 10px), so
-  more columns fit.
+- A task's terminal uses a smaller font than panes (80%, at least 10px unless
+  panes are smaller), so more columns fit.
 
 ### Fixed
 
