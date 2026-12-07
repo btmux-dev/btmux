@@ -166,8 +166,12 @@ const page = await context.newPage();
 const headers = { Authorization: `Bearer ${token}` };
 // New task is at the header's end, where toasts show: dismiss them first.
 const newTask = async () => {
-  for (const dismiss of await page.getByRole('button', { name: 'Dismiss notification' }).all())
-    await dismiss.click({ timeout: 2_000 }).catch(() => {}); // It may be leaving.
+  // One may show just after the last action (Draft saved); hovered, it stays.
+  const dismissals = page.getByRole('button', { name: 'Dismiss notification' });
+  for (let i = 0; i < 20 && (await dismissals.count()) > 0; i++) {
+    for (const dismiss of await dismissals.all()) await dismiss.click({ timeout: 2_000 }).catch(() => {}); // It may be leaving.
+    await page.waitForTimeout(100);
+  }
   await page.getByRole('button', { name: 'New task' }).first().click();
 };
 try {

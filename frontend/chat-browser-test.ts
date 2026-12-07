@@ -348,7 +348,7 @@ try {
   assert(!(await newMessages.isVisible()), 'New messages while following');
   await until('following the reply', atBottom);
   // Clicked while the reply streams, it reaches the bottom and follows it, as ChatLayout does.
-  await page.mouse.wheel(0, -2000);
+  await page.mouse.wheel(0, -100_000);
   // Settled, as scrolling up stops the button's scroll down.
   await until('scrolled up again', () => scroller.evaluate((el) => el.scrollTop === 0));
   const long = page.request.post(`${url}/api/panes/${claude}/prompt`, {
