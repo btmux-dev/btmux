@@ -43,7 +43,7 @@ test('the context comes from events and then from snapshots', () => {
   apply(v, [{ seq: 3, at: 0, type: 'context', used: 43_000, size: 1_000_000 }]);
   expect(v.context).toEqual({ used: 43_000, size: 1_000_000 });
   // A snapshot's state holds the context its events may no longer reach.
-  const state = { running: false, info: v.info, pending: [], last_turn: null, prompts: 0, context: { used: 9, size: 10 } };
+  const state = { running: false, info: v.info, pending: [], last_turn: null, prompts: 0, context: { used: 9, size: 10 }, suggestion: null };
   applySnapshot(v, { id: 'c', agent: 'claude', session_id: null, live: true, last_seq: 3, state, events: [], partial: true });
   expect(v.context).toEqual({ used: 9, size: 10 });
 });
@@ -72,4 +72,34 @@ test('a context reset is a row, with the rows before it kept', () => {
   ]);
   expect(v.rows.map((r) => r.kind)).toEqual(['user', 'reset']);
   expect(v.rows[1]).toMatchObject({ reset: 'cleared', trigger: 'clear' });
+});
+
+test('a suggestion lasts until something makes it stale', () => {
+  const v = view();
+  let seq = 1;
+  const add = (event: Record<string, unknown>) => apply(v, [{ seq: ++seq, at: 0, ...event } as never]);
+  const suggest = (text: string) => add({ type: 'prompt_suggestion', text });
+  suggest('run the tests\n');
+  expect(v.suggestion).toBe('run the tests');
+  suggest(' ');
+  expect(v.suggestion).toBeNull();
+  for (const stale of [
+    { type: 'user_message', text: 'hi', images: 0, queued: false, automated: false },
+    { type: 'context_reset', kind: 'cleared', trigger: null },
+    { type: 'turn_started' },
+  ]) {
+    suggest('next');
+    add(stale);
+    expect(v.suggestion).toBeNull();
+  }
+  // One arriving during a turn is for an earlier one.
+  suggest('late');
+  expect(v.suggestion).toBeNull();
+  add({ type: 'turn_ended', reason: 'done', usage: null, message: null });
+  suggest('next');
+  expect(v.suggestion).toBe('next');
+  // A snapshot's state is the truth.
+  const state = { running: false, info: v.info, pending: [], last_turn: null, prompts: 1, context: null, suggestion: 'other' };
+  applySnapshot(v, { id: 'c', agent: 'claude', session_id: null, live: true, last_seq: seq, state, events: [], partial: true });
+  expect(v.suggestion).toBe('other');
 });
