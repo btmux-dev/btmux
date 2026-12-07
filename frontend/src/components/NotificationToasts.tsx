@@ -57,7 +57,8 @@ export function NotificationToasts() {
                 </HStack>
                 <Text weight="semibold">{linkify(message)}</Text>
               </HStack>
-              {body && <Text>{linkify(body)}</Text>}
+              {/* Agent reports can run long; the task or pane has the rest. */}
+              {body && <Text maxLines={6}>{linkify(body)}</Text>}
             </VStack>
           ),
           endContent: action ? (
