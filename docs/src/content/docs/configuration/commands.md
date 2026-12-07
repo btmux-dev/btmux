@@ -858,6 +858,7 @@ Commands:
   restart-step       Start the current step again with a new agent
   mark-done          End the current step without its agent's report
   nudge              Remind the current step's agent to report
+  dismiss            Dismiss the notice that the agent stopped without reporting or on an error, until it works again
   fix-checks         Have the implementer fix the pull request's failed checks
   resolve-conflicts  Have the implementer resolve the pull request's conflicts with its base
   merge              Ask the forge to merge the pull request
@@ -1331,6 +1332,17 @@ Remind the current step's agent to report
 
 ```text
 Usage: btmux task nudge <ID>
+
+Arguments:
+  <ID>
+```
+
+#### `btmux task dismiss`
+
+Dismiss the notice that the agent stopped without reporting or on an error, until it works again
+
+```text
+Usage: btmux task dismiss <ID>
 
 Arguments:
   <ID>

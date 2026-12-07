@@ -431,7 +431,7 @@ its input with Ctrl+U in the pane, or submit it."
             ));
         }
         let Some(status) = status else {
-            if let Some(failure) = failure {
+            if let Some(failure) = failure.filter(|_| !task.steps[index].dismissed) {
                 return Some((AttentionReason::AgentError, Some(failure), Some(pane)));
             }
             if watch.seen_agent || watch.since.elapsed() > START_GRACE {
@@ -463,6 +463,15 @@ its input with Ctrl+U in the pane, or submit it."
                 watch.seen_working |= status.state == AgentState::Working;
                 watch.settled_since = None;
                 watch.unsent = None;
+                if status.state == AgentState::Working {
+                    // Its next stop asks again. Checked on the task itself, as
+                    // the user may have dismissed it since `task` was read.
+                    state.read().await.tasks.update(task.id, |task| {
+                        if let Some(step) = task.steps.get_mut(index) {
+                            step.dismissed = false;
+                        }
+                    });
+                }
                 None
             }
             AgentState::Blocked => Some((
@@ -472,6 +481,9 @@ its input with Ctrl+U in the pane, or submit it."
             )),
             AgentState::Idle | AgentState::Done => {
                 let since = *watch.settled_since.get_or_insert_with(Instant::now);
+                if task.steps[index].dismissed {
+                    return None;
+                }
                 let settled = watch.seen_working || since.elapsed() > SETTLE_GRACE;
                 if let Some(failure) = failure.filter(|_| settled) {
                     // Not reminded: the next turn would likely fail too.
@@ -1066,7 +1078,14 @@ async fn attend(state: &AppState, seen: &Task, need: Need) {
         if task.phase != seen.phase || task.steps.len() != seen.steps.len() {
             return Some(None);
         }
-        match (need.clone(), task.attention.as_mut()) {
+        // Dismissed since `seen`.
+        let dismissed = |reason: AttentionReason| {
+            reason.dismissible()
+                && task.phase == Phase::Running
+                && task.steps.last().is_some_and(|step| step.dismissed)
+        };
+        let need = need.clone().filter(|(reason, ..)| !dismissed(*reason));
+        match (need, task.attention.as_mut()) {
             (None, _) => task.attention = None,
             (Some((reason, message, pane_id)), Some(current)) if current.reason == reason => {
                 current.message = message;
@@ -2331,6 +2350,82 @@ mod tests {
         assert!(runner.remind(&state, &task, 0, need()).await.is_some());
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn dismissed_until_the_agent_works_again() {
+        let dismiss = crate::tasks::TaskAction::Dismiss;
+        let (mut runner, state, task, pane) = stalled().await;
+        state.read().await.tasks.update(task.id, |t| {
+            t.reviewer_questions = Questions::Ask;
+        });
+        let task = get(&state, task.id).await;
+        // Nothing to dismiss yet.
+        assert!(crate::tasks::act(&state, task.id, dismiss.clone())
+            .await
+            .is_err());
+        runner.step(&state, &task).await.unwrap();
+        let seen = get(&state, task.id).await;
+        assert_eq!(seen.attention.unwrap().reason, AttentionReason::Question);
+        crate::tasks::act(&state, task.id, dismiss.clone())
+            .await
+            .unwrap();
+        let seen = get(&state, task.id).await;
+        assert!(seen.attention.is_none() && seen.steps[0].dismissed);
+        // The wait it opened is closed.
+        assert!(seen.steps[0].waits.iter().all(|w| w.until.is_some()));
+        // A pass that saw it before the dismissal doesn't bring it back.
+        attend(
+            &state,
+            &task,
+            Some((AttentionReason::Question, None, Some(pane))),
+        )
+        .await;
+        assert!(get(&state, task.id).await.attention.is_none());
+        // Nor do later passes.
+        for _ in 0..2 {
+            runner
+                .step(&state, &get(&state, task.id).await)
+                .await
+                .unwrap();
+            assert!(get(&state, task.id).await.attention.is_none());
+        }
+        // Dismissed after a pass read the task, as the agent works again:
+        // still cleared.
+        set_state(&state, pane, AgentState::Working).await;
+        runner
+            .step(&state, &get(&state, task.id).await)
+            .await
+            .unwrap();
+        set_state(&state, pane, AgentState::Idle).await;
+        runner
+            .step(&state, &get(&state, task.id).await)
+            .await
+            .unwrap();
+        let stale = get(&state, task.id).await;
+        assert!(stale.attention.is_some() && !stale.steps[0].dismissed);
+        crate::tasks::act(&state, task.id, dismiss.clone())
+            .await
+            .unwrap();
+        set_state(&state, pane, AgentState::Working).await;
+        runner.step(&state, &stale).await.unwrap();
+        assert!(!get(&state, task.id).await.steps[0].dismissed);
+
+        // Another turn without a report asks again.
+        set_state(&state, pane, AgentState::Working).await;
+        runner
+            .step(&state, &get(&state, task.id).await)
+            .await
+            .unwrap();
+        assert!(!get(&state, task.id).await.steps[0].dismissed);
+        set_state(&state, pane, AgentState::Idle).await;
+        runner
+            .step(&state, &get(&state, task.id).await)
+            .await
+            .unwrap();
+        let seen = get(&state, task.id).await;
+        assert_eq!(seen.attention.unwrap().reason, AttentionReason::Question);
+    }
+
     /// `stalled`, with its agent in a chat whose host commands come out of
     /// the receiver.
     #[cfg(unix)]
@@ -2536,6 +2631,15 @@ mod tests {
             attention.message.as_deref(),
             Some("The agent stopped on an error: tests failed.")
         );
+
+        // Dismissed, the error doesn't come back while the agent stays stopped.
+        let dismiss = crate::tasks::TaskAction::Dismiss;
+        crate::tasks::act(&state, task.id, dismiss).await.unwrap();
+        runner
+            .step(&state, &get(&state, task.id).await)
+            .await
+            .unwrap();
+        assert!(get(&state, task.id).await.attention.is_none());
     }
 
     #[cfg(unix)]

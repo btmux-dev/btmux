@@ -739,6 +739,16 @@ function TaskDetail({
           onClick={() => void act({ type: 'nudge' })}
         />
       )}
+      {(attention?.reason === 'question' || attention?.reason === 'agent_error') && current && (
+        <Button
+          label="Dismiss"
+          size="sm"
+          variant="ghost"
+          tooltip="Hides this notice until the agent works again."
+          isDisabled={isBusy('dismiss')}
+          onClick={() => void act({ type: 'dismiss' })}
+        />
+      )}
       {current && !current.report && (
         <Button
           label="Mark step done"

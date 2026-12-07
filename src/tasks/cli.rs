@@ -80,6 +80,9 @@ pub enum TaskCommand {
     },
     /// Remind the current step's agent to report.
     Nudge { id: TaskId },
+    /// Dismiss the notice that the agent stopped without reporting or on an
+    /// error, until it works again.
+    Dismiss { id: TaskId },
     /// Have the implementer fix the pull request's failed checks.
     FixChecks { id: TaskId },
     /// Have the implementer resolve the pull request's conflicts with its base.
@@ -408,6 +411,7 @@ pub async fn run(profile: Option<&str>, command: &TaskCommand) -> i32 {
             (id, TaskAction::MarkDone { summary })
         }
         TaskCommand::Nudge { id } => (id, TaskAction::Nudge),
+        TaskCommand::Dismiss { id } => (id, TaskAction::Dismiss),
         TaskCommand::FixChecks { id } => (id, TaskAction::FixChecks),
         TaskCommand::ResolveConflicts { id } => (id, TaskAction::ResolveConflicts),
         TaskCommand::Merge { id } => (id, TaskAction::Merge),
