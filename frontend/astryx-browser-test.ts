@@ -325,6 +325,18 @@ try {
     await viewer.getByRole('button', { name: 'Sort by listeners first', exact: true }).click();
     await viewer.getByText('sort: listeners first', { exact: true }).waitFor();
     await assertListenersFirst();
+    // Without follow, focus keeps its index as sockets come and go.
+    const following = (on: boolean) =>
+      waitForAsync(
+        page,
+        async (on) => {
+          const { useProcessStore } = await import('/src/state/processStore.ts' as string);
+          return useProcessStore.getState().followFocus === on;
+        },
+        on,
+      );
+    await page.keyboard.press('F');
+    await following(true);
     await page.keyboard.press('/');
     await page.keyboard.type(String(udpPort));
     await ownPortRow(udpPort).click();
@@ -332,6 +344,8 @@ try {
     await page.keyboard.press('x');
     await viewer.getByText('Terminate', { exact: false }).waitFor();
     await page.keyboard.press('Escape');
+    await page.keyboard.press('F');
+    await following(false);
     await page.keyboard.press('p');
     await viewer.getByRole('list', { name: 'Processes', exact: true }).waitFor();
     await page.keyboard.press('p');

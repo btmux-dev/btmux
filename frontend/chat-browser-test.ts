@@ -676,7 +676,9 @@ try {
     page.evaluate(async (pane) => {
       const { useStore } = await import('/src/state/store.tsx' as string);
       useStore.setState({
-        tasks: pane ? [{ phase: 'running', steps: [], planner_pane: null, implementer_pane: pane }] : [],
+        tasks: pane
+          ? [{ id: 1, phase: 'running', stages: [], plan: null, steps: [], planner_pane: null, implementer_pane: pane }]
+          : [],
       });
     }, pane);
   await setTasks(owned);

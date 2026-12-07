@@ -1138,6 +1138,8 @@ try {
       connection.connect = connection.held;
       connection.connect();
     });
+    // Under load, the failed :wq can leave focus outside the editor.
+    await content.focus();
     // Saves made before the edits are sent again are refused, so retry.
     for (let i = 0; i < 40 && readFileSync(vimFile, 'utf8') !== 'topY\nhello alpha\nbeta\n'; i++) {
       await command('w');
