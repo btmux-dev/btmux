@@ -19,6 +19,12 @@ actions, saved state, and API types can change in any release.
   switch and New task button share one header row, leaving more room for
   tasks. New task keeps one size in both layouts.
 
+### Fixed
+
+- Closing the overview no longer leaves the keyboard on nothing after the
+  command palette, session switcher, or file browser was open
+  ([#296](https://github.com/btmux-dev/btmux/pull/296)).
+
 ## [0.0.241] - 2026-12-06
 
 ### Changed
