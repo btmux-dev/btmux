@@ -602,11 +602,16 @@ async fn handle_command(
             session_id,
             pane_id,
         } => mgr.select_pane(session_id, pane_id),
+        // A closed pane (one racing its acknowledgement) has nothing left.
         ClientMessage::AcknowledgePane { pane_id } => {
-            mgr.acknowledge_pane(pane_id);
+            if !mgr.acknowledge_pane(pane_id) {
+                return Ok(());
+            }
         }
         ClientMessage::ResetAgent { pane_id } => {
-            mgr.reset_agent(pane_id);
+            if !mgr.reset_agent(pane_id) {
+                return Ok(());
+            }
         }
         ClientMessage::CyclePane { session_id, delta } => mgr.cycle_pane(session_id, delta),
         ClientMessage::SwapPane { session_id, delta } => mgr.swap_pane(session_id, delta),
@@ -717,11 +722,6 @@ fn validate_command(
                 .any(|s| s.windows.iter().any(|w| w.id == *window_id)) =>
         {
             return Err("Window no longer exists".into())
-        }
-        AcknowledgePane { pane_id } | ResetAgent { pane_id }
-            if mgr.find_pane(*pane_id).is_none() =>
-        {
-            return Err("Pane no longer exists".into())
         }
         SwitchWindow { index, .. }
             if *index < -2
@@ -1600,5 +1600,19 @@ mod tests {
             &mgr
         )
         .is_err());
+        drop(mgr);
+        let mut events = state.read().await.events().subscribe();
+        for cmd in [
+            ClientMessage::AcknowledgePane {
+                pane_id: Uuid::new_v4(),
+            },
+            ClientMessage::ResetAgent {
+                pane_id: Uuid::new_v4(),
+            },
+        ] {
+            let caller = TaskCaller::from_request(&axum::http::HeaderMap::new(), None);
+            assert_eq!(handle_command(cmd, &state, caller).await, Ok(()));
+        }
+        assert!(events.try_recv().is_err());
     }
 }
