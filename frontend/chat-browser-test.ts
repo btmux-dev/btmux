@@ -314,6 +314,22 @@ try {
   assert(outcome.started, JSON.stringify(outcome));
   assert.equal(outcome.screen, 'You said: from automation');
 
+  // A reply while scrolled up shows New messages, which goes once scrolled back down.
+  const scroller = surface(page, claude).locator('[data-chat-scroller]');
+  const newMessages = surface(page, claude).getByRole('button', { name: 'New messages', exact: true });
+  await until('a scrollable chat', () => scroller.evaluate((el) => el.scrollHeight > el.clientHeight + 200));
+  await scroller.hover();
+  await page.mouse.wheel(0, -2000);
+  await until('scrolled up', () => scroller.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight > 200));
+  const away = await page.request.post(`${url}/api/panes/${claude}/prompt`, {
+    data: { prompt: 'while away', timeout_ms: 20_000 },
+  });
+  assert(away.ok(), await away.text());
+  await newMessages.waitFor();
+  await page.mouse.wheel(0, 100_000);
+  await newMessages.waitFor({ state: 'hidden' });
+  await until('following again', () => scroller.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 10));
+
   // The terminal under the chat shows the transcript too.
   await surface(page, claude).getByRole('button', { name: 'Show the terminal', exact: true }).click();
   await surface(page, claude).waitFor({ state: 'hidden' });

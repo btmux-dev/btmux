@@ -37,6 +37,7 @@ import { Token } from '@astryxdesign/core/Token';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { Check, CheckCircle2, Circle, CircleDot, Ellipsis, ImageIcon, Sigma, SquareTerminal } from 'lucide-react';
 import type { AgentCli, AgentModels, ChatImage, PaneChat } from '../generated/protocol';
+import { ChatScrollButton } from './ChatScrollButton';
 import { chatConnection, type ChatConnectionState } from '../lib/chat/connection';
 import { ChatContext } from './ChatContext';
 import { shortCount } from '../lib/chat/context';
@@ -482,8 +483,15 @@ function Transcript({
     (requestId: string, fields: AnswerFields) => connection.send({ type: 'answer', request_id: requestId, ...fields }),
     [connection],
   );
+  const scrollRef = useRef<HTMLDivElement>(null);
   return (
-    <ChatLayout density="compact" composer={composer}>
+    <ChatLayout
+      ref={scrollRef}
+      data-chat-scroller
+      density="compact"
+      composer={composer}
+      scrollButton={<ChatScrollButton scrollRef={scrollRef} />}
+    >
       <ChatMessageList
         density="compact"
         isStreaming={!!view?.running}
