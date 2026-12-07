@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { launchBrowser, waitForAsync } from './browser-test-utils';
+import { launchBrowser, waitForAsync, writeConfig } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -176,8 +176,7 @@ try {
   await page.screenshot({ path: path.join(tmpdir(), 'btmux-forge-status.png') });
   console.log('PASS a Gitea branch shows its pull request, review, and checks from both pages');
 
-  mkdirSync(path.join(configHome, 'btmux'), { recursive: true });
-  writeFileSync(path.join(configHome, 'btmux', 'config.toml'), '[gitea]\nenabled = false\n');
+  writeConfig('[gitea]\nenabled = false\n');
   await page.locator('.astryx-token', { hasText: '#4' }).waitFor({ state: 'detached', timeout: 15_000 });
   console.log('PASS [gitea] enabled = false hides it');
 

@@ -172,7 +172,8 @@ export function createBtmuxTheme(palette: Theme, fontFamily: string, animations:
       heading: { family: UI_SANS, fallbacks: SANS_FALLBACKS },
       code: { family: fontFamily, fallbacks: FONT_FALLBACKS },
     },
-    ...(animations ? {} : { motion: { fast: 0, medium: 0, ratio: 1 } }),
+    // 5 ms (Astryx rounds to 5), not 0: a 0s transition fires no `transitionend`, which its toasts wait for to leave.
+    ...(animations ? {} : { motion: { fast: 5, medium: 5, ratio: 1 } }),
     tokens,
     components: {
       kbd: { base: { fontFamily: 'var(--font-family-code)' } },

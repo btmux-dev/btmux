@@ -14,7 +14,7 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Page } from 'playwright';
-import { launchBrowser, waitForAsync } from './browser-test-utils';
+import { launchBrowser, poll, settled, waitForAsync, writeConfig } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -74,20 +74,11 @@ const setOpen = async (page: Page, open: boolean) => {
 };
 
 const until = async (check: () => boolean | Promise<boolean>, message: string | (() => string)) => {
-  const deadline = Date.now() + 15_000;
-  while (!(await check())) {
-    if (Date.now() >= deadline) assert.fail(typeof message === 'string' ? message : message());
-    await Bun.sleep(50);
-  }
+  await poll(check, { timeout: 15_000 }).catch(() => assert.fail(typeof message === 'string' ? message : message()));
 };
 
-const waitForFile = async (file: string, timeout = 60_000) => {
-  const deadline = Date.now() + timeout;
-  while (!existsSync(file)) {
-    assert(Date.now() < deadline, `${file} never appeared`);
-    await Bun.sleep(100);
-  }
-};
+const waitForFile = (file: string, timeout = 60_000) =>
+  poll(() => existsSync(file), { timeout, interval: 100, message: `${file} never appeared` });
 
 const connect = async (pane: string, query: string, onMessage?: (event: MessageEvent) => void) => {
   const ws = new WebSocket(`${url.replace(/^http/, 'ws')}/ws/pane/${pane}?${query}`, {
@@ -157,7 +148,7 @@ const paneOutput = async (pane: string) => {
 const configHome = process.env.BTMUX_TEST_CONFIG_HOME;
 assert(configHome, 'BTMUX_TEST_CONFIG_HOME is required');
 mkdirSync(path.join(configHome, 'btmux'), { recursive: true });
-writeFileSync(path.join(configHome, 'btmux', 'config.toml'), '[tasks]\ninterface = "tui"\n');
+writeConfig('[tasks]\ninterface = "tui"\n');
 
 const browser = await launchBrowser();
 // Too narrow to split the task detail (see the split below).
@@ -168,10 +159,13 @@ const headers = { Authorization: `Bearer ${token}` };
 const newTask = async () => {
   // One may show just after the last action (Draft saved); hovered, it stays.
   const dismissals = page.getByRole('button', { name: 'Dismiss notification' });
-  for (let i = 0; i < 20 && (await dismissals.count()) > 0; i++) {
-    for (const dismiss of await dismissals.all()) await dismiss.click({ timeout: 2_000 }).catch(() => {}); // It may be leaving.
-    await page.waitForTimeout(100);
-  }
+  await poll(
+    async () => {
+      for (const dismiss of await dismissals.all()) await dismiss.click({ timeout: 2_000 }).catch(() => {}); // It may be leaving.
+      return (await dismissals.count()) === 0;
+    },
+    { interval: 100, message: 'notifications stayed' },
+  );
   await page.getByRole('button', { name: 'New task' }).first().click();
 };
 try {
@@ -322,9 +316,9 @@ try {
   const terminalWheels = () => page.evaluate(() => (window as any).__terminalWheels as number);
   await agentBox.hover();
   await page.mouse.wheel(0, 120);
-  await page.waitForTimeout(100);
+  // The terminal's listener would have run before the details scrolled.
+  await page.waitForFunction((el) => el!.scrollTop > 0, await detail.elementHandle(), { timeout: 5000 });
   assert.equal(await terminalWheels(), 0, 'an unfocused terminal took the wheel');
-  assert(await detail.evaluate((el) => el.scrollTop > 0), 'the wheel over the terminal never scrolled the details');
   await detail.evaluate((el) => (el.scrollTop = 0));
 
   // Typing goes to the agent's pane, which echoes it, and the view stays.
@@ -369,9 +363,16 @@ try {
     const { useStore } = await import('/src/state/store.tsx' as string);
     const { getTerminalFontSize } = await import('/src/state/configDefaults.ts' as string);
     const el = document.querySelector<HTMLElement>(`[data-task-agent="${pane}"] .btm-wterm`)!;
-    return { pane: getTerminalFontSize(useStore.getState().config), task: parseFloat(el.style.getPropertyValue('--term-font-size')) };
+    return {
+      pane: getTerminalFontSize(useStore.getState().config),
+      task: parseFloat(el.style.getPropertyValue('--term-font-size')),
+    };
   }, reviewer);
-  assert.equal(fontSizes.task, Math.min(fontSizes.pane, Math.max(10, Math.round(fontSizes.pane * 0.8))), JSON.stringify(fontSizes));
+  assert.equal(
+    fontSizes.task,
+    Math.min(fontSizes.pane, Math.max(10, Math.round(fontSizes.pane * 0.8))),
+    JSON.stringify(fontSizes),
+  );
 
   // On a 13" laptop with the list shown, the agent sits beside the details, each half the width, at full
   // height, and only the details scroll.
@@ -518,6 +519,8 @@ try {
   // terminal is a follower until it claims.
   await terminalGrid(page, reviewer);
   await panel.getByRole('button', { name: 'Fit to this screen' }).waitFor();
+  await settled(page);
+  // absence: showing the terminal must not resize the pane.
   await page.waitForTimeout(500);
   assert.equal(pty.size(), splitGrid, 'showing the terminal leaves the size');
   await agentBox.locator('[data-pane-terminal]').click();
@@ -836,9 +839,9 @@ try {
   assert.equal(JSON.parse(timedOut.stdout).timed_out, true);
   const canceled = cli(['cancel', id]);
   assert.equal(canceled.status, 0, canceled.stderr);
-  const settled = cli(['wait', id, '--timeout', '0']);
-  assert.equal(settled.status, 0, settled.stderr);
-  assert.equal(JSON.parse(settled.stdout).task.phase, 'canceled');
+  const waited = cli(['wait', id, '--timeout', '0']);
+  assert.equal(waited.status, 0, waited.stderr);
+  assert.equal(JSON.parse(waited.stdout).task.phase, 'canceled');
   // Selecting a task is a step in history, which a reload keeps.
   await page.locator('[data-task-row="2"]').click();
   await page.waitForURL(/\/agents\/tasks\/2$/);
@@ -891,6 +894,16 @@ try {
   await form.waitFor({ state: 'hidden' });
   await page.locator('[data-task-row="3"]').click();
   const planned = page.locator('[data-task-detail="3"]');
+  // The working status's motion, which needs animations on.
+  const setAnimations = async (on: boolean) => {
+    writeConfig(`animations = ${on}\n[tasks]\ninterface = "tui"\n`);
+    await waitForAsync(
+      page,
+      async (on) => (await import('/src/state/store.tsx' as string)).useStore.getState().config?.animations === on,
+      on,
+    );
+  };
+  await setAnimations(true);
   const planStatus = planned.locator('.btm-task-shimmer').filter({ hasText: /^Plan: working$/ });
   const planRing = planned.locator('[data-task-stage="plan"] .astryx-step-indicator[data-progress="in-progress"]');
   await planStatus.waitFor();
@@ -904,6 +917,7 @@ try {
   assert.equal(await animation(planStatus), 'none');
   assert.equal(await animation(planRing), 'none');
   await page.emulateMedia({ forcedColors: null, reducedMotion: null });
+  await setAnimations(false);
   rmSync(holdPlan);
   await waitForAsync(
     page,
@@ -981,7 +995,8 @@ try {
   await planned.locator('[data-task-agent] [data-pane-terminal]').click();
   await waitForAsync(page, async () => !!document.activeElement?.closest('[data-task-agent]'));
   await page.keyboard.press('j');
-  await page.waitForTimeout(300);
+  // Moving to another task would be synchronous.
+  await settled(page);
   assert.match(page.url(), /\/agents\/tasks\/3$/);
   await page.locator('[data-task-row="3"]').click();
 
@@ -1302,8 +1317,7 @@ try {
   );
   assert.equal(stallCreated.status, 0, stallCreated.stderr);
   const stallId = stallCreated.stdout.trim();
-  const stallTask = () =>
-    JSON.parse(cli(['show', stallId]).stdout) as Task & { steps: { dismissed: boolean }[] };
+  const stallTask = () => JSON.parse(cli(['show', stallId]).stdout) as Task & { steps: { dismissed: boolean }[] };
   await openTasks(`/agents/tasks/${stallId}`);
   const stallDetail = page.locator(`[data-task-detail="${stallId}"]`);
   const dismiss = stallDetail.getByRole('button', { name: 'Dismiss', exact: true });
@@ -1336,11 +1350,9 @@ try {
       permissions: string;
       steps: ChatStep[];
     };
-  const chatDeadline = Date.now() + 60_000;
-  while (showChatTask().phase !== 'ready') {
-    assert(Date.now() < chatDeadline, `the chat task never got ready: ${JSON.stringify(showChatTask())}`);
-    await page.waitForTimeout(250);
-  }
+  await poll(() => showChatTask().phase === 'ready', { timeout: 60_000, interval: 250 }).catch(() =>
+    assert.fail(`the chat task never got ready: ${JSON.stringify(showChatTask())}`),
+  );
   const chatTask = showChatTask();
   assert.equal(chatTask.interface, 'chat');
   assert.equal(chatTask.permissions, 'accept-edits');

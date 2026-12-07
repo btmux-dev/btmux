@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from 'playwright';
-import { launchBrowser, waitForAsync } from './browser-test-utils';
+import { launchBrowser, poll, settled, waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -37,14 +37,10 @@ try {
     page.request.post(api(`/panes/${paneId}/input`), { data: { text: command, keys: ['Enter'] } });
   const screen = async () => (await page.request.get(api(`/panes/${paneId}/capture`))).text();
   const waitForOutput = async (text: string) => {
-    const deadline = Date.now() + 15_000;
     let last = '';
-    while (Date.now() < deadline) {
-      last = await screen();
-      if (last.includes(text)) return;
-      await page.waitForTimeout(50);
-    }
-    assert.fail(`never saw ${text} in:\n${last}`);
+    await poll(async () => (last = await screen()).includes(text), { timeout: 15_000 }).catch(() =>
+      assert.fail(`never saw ${text} in:\n${last}`),
+    );
   };
   const filter = (target: Page = page) => target.locator(`${PICKER} input`);
   const open = async (args = '') => {
@@ -168,7 +164,9 @@ try {
   assert(/^alpha$/m.test(await screen()));
 
   // Whole items: line breaks and tabs show on one row and print unchanged.
-  await run(`clear; printf 'a b\\nc\\td\\0other\\0' | "$BTMUX_BIN" pick --read0 --print0 | od -c | head -2; echo "rc=$?"`);
+  await run(
+    `clear; printf 'a b\\nc\\td\\0other\\0' | "$BTMUX_BIN" pick --read0 --print0 | od -c | head -2; echo "rc=$?"`,
+  );
   await page.waitForSelector(`${PICKER}:not(.opacity-0)`);
   assert((await page.locator(PICKER).innerText()).includes('a b␤c␉d'));
   await page.keyboard.press('Enter');
@@ -189,8 +187,9 @@ try {
   const waitForRc = (rc: number) => waitForOutput(`step${step} rc=${rc}`);
   const FZF_LIST = `printf 'one\\ttab\\ntwo\\n'`;
   await run(
-    rcOf(`out=$(${FZF_LIST} | "$BTMUX_BIN" fzf --height=40% --preview='cat {}' --layout=reverse --query one --prompt='Pick> ')`) +
-      `; printf '%s' "$out" | tr '\\t' '@'; echo`,
+    rcOf(
+      `out=$(${FZF_LIST} | "$BTMUX_BIN" fzf --height=40% --preview='cat {}' --layout=reverse --query one --prompt='Pick> ')`,
+    ) + `; printf '%s' "$out" | tr '\\t' '@'; echo`,
   );
   await page.waitForSelector(`${PICKER}:not(.opacity-0)`);
   assert.equal(await filter().getAttribute('placeholder'), 'Pick');
@@ -260,7 +259,10 @@ try {
 
   // Clicking the terminal doesn't take the keys from the menu.
   await open();
-  await page.locator('[data-pane-terminal]').first().click({ position: { x: 900, y: 500 } });
+  await page
+    .locator('[data-pane-terminal]')
+    .first()
+    .click({ position: { x: 900, y: 500 } });
   await page.keyboard.type('bet');
   await page.waitForFunction((sel) => document.querySelector(sel)?.textContent?.includes('1/3'), PICKER);
   assert.equal(await filter().inputValue(), 'bet');
@@ -285,13 +287,12 @@ try {
   await waitForOutput('rc=130');
   await run(`seq 200; ${LIST} | "$BTMUX_BIN" pick; echo "rc=$?"`);
   await page.waitForSelector(`${PICKER}:not(.opacity-0)`);
-  for (const deadline = Date.now() + 10_000; ; await page.waitForTimeout(50)) {
+  await poll(async () => {
     cursor = await cursorTop();
     card = (await page.locator(PICKER).boundingBox())!;
     const gap = cursor.top - (card.y + card.height);
-    if (gap >= -1 && gap < 40) break;
-    assert(Date.now() < deadline, `above the cursor: ${card.y + card.height} vs ${cursor.top}`);
-  }
+    return gap >= -1 && gap < 40;
+  }).catch(() => assert.fail(`above the cursor: ${card.y + card.height} vs ${cursor.top}`));
 
   await page.keyboard.press('Escape');
   await closed();
@@ -307,9 +308,7 @@ try {
     return gap >= -1 && gap < 40;
   };
   assert(!(await movedAbove()), 'it starts below the cursor');
-  for (const deadline = Date.now() + 10_000; !(await movedAbove()); await page.waitForTimeout(50)) {
-    assert(Date.now() < deadline, 'it should follow the cursor');
-  }
+  await poll(movedAbove, { message: 'it should follow the cursor' });
   await page.keyboard.press('Escape');
   await closed();
   await waitForOutput('rc=130');
@@ -368,6 +367,7 @@ try {
     const el = document.querySelector(sel);
     return el && !(el as HTMLElement).offsetParent;
   }, PICKER);
+  // absence: hidden past the 3 s report deadline, the widget must not fail.
   await page.waitForTimeout(3500);
   assert((await page.request.post(api(`/sessions/${session}/windows/switch`), { data: { index: 0 } })).ok());
   await page.waitForFunction((sel) => !!(document.querySelector(sel) as HTMLElement | null)?.offsetParent, PICKER);
@@ -427,7 +427,13 @@ try {
   await answered(0);
 
   // Letters, arrows, clicks, and cancel.
-  for (const [key, rc] of [['y', 0], ['Y', 0], ['n', 1], ['Escape', 130], ['Control+c', 130]] as const) {
+  for (const [key, rc] of [
+    ['y', 0],
+    ['Y', 0],
+    ['n', 1],
+    ['Escape', 130],
+    ['Control+c', 130],
+  ] as const) {
     await ask(`confirm 'Sure?'`);
     await page.keyboard.press(key);
     await answered(rc);
@@ -451,7 +457,8 @@ try {
     document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true }));
   });
   await widget.getByText('Sure?').click();
-  await page.waitForTimeout(200);
+  // An answer would go out on the control socket, ahead of settled's ping.
+  await settled(page);
   assert.equal(await widget.count(), 1, 'still open');
   await page.keyboard.press('n');
   await answered(1);

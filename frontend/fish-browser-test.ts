@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { launchBrowser, waitForAsync } from './browser-test-utils';
+import { launchBrowser, poll, waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -45,12 +45,11 @@ try {
   const screen = async () => (await page.request.get(`${url}/api/panes/${pane}/capture`)).text();
   const lastLine = async () => (await screen()).split('\n').filter(Boolean).at(-1) ?? '';
   const until = async (check: (text: string) => boolean, what: string) => {
-    const deadline = Date.now() + 15_000;
-    for (;;) {
-      const text = await screen();
-      if (check(text)) return;
-      assert(Date.now() < deadline, `${what}; the screen shows:\n${text}`);
-      await page.waitForTimeout(50);
+    let text = '';
+    try {
+      await poll(async () => check((text = await screen())), { timeout: 15_000 });
+    } catch {
+      assert.fail(`${what}; the screen shows:\n${text}`);
     }
   };
   const enter = async (line: string) => {
@@ -126,6 +125,7 @@ try {
   // No candidates: nothing happens.
   await page.keyboard.type('zzz-no-such-command');
   await page.keyboard.press('Tab');
+  // absence: no menu opens.
   await page.waitForTimeout(300);
   assert.equal(await page.locator(PICKER).count(), 0);
   await expectLine('> zzz-no-such-command');
@@ -266,9 +266,9 @@ try {
     await page.keyboard.press('Control+u');
   }
   await enter('clear; fish_default_key_bindings');
+  await until((text) => text.trim() === '>', 'the bindings should change');
 
   // With no tab to show the menu, fish's opens, and further Tabs move through it.
-  await page.waitForTimeout(300);
   await page.evaluate(async () => {
     const { useStore } = await import('/src/state/store.tsx' as string);
     useStore.setState({ setWidgets: () => {} });

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from 'playwright';
-import { launchBrowser, waitForAsync } from './browser-test-utils';
+import { launchBrowser, poll, settled, waitForAsync, writeConfig } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -30,10 +30,9 @@ const wrap = join(dir, 'wrap.txt');
 writeFileSync(wrap, Array.from({ length: 30 }, () => 'word').join(' ') + '\n');
 mkdirSync(lspDir, { recursive: true });
 mkdirSync(join(configHome, 'btmux'), { recursive: true });
-const config = join(configHome, 'btmux', 'config.toml');
 const lsp =
   '[language-server.fake]\ncommand = "fake-lsp"\n[[language]]\nname = "fake"\nfile-types = ["fake"]\nlanguage-servers = ["fake"]\n';
-writeFileSync(config, `[native-editor]\nvim = true\n${lsp}`);
+writeConfig(`[native-editor]\nvim = true\n${lsp}`);
 const log = () => {
   try {
     return readFileSync(join(lspDir, 'log'), 'utf8');
@@ -56,13 +55,7 @@ const lines = (page: Page, paneId: string) =>
     return content ? Array.from(content.querySelectorAll(':scope > .cm-line'), text).join('\n') : null;
   }, paneId);
 
-const until = async (what: string, check: () => boolean | Promise<boolean>) => {
-  for (let i = 0; i < 200; i++) {
-    if (await check()) return;
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  throw new Error(`timed out waiting for ${what}`);
-};
+const until = (what: string, check: () => boolean | Promise<boolean>) => poll(check, { message: what });
 
 /** Waits for the config to have vim on or off, and `keys` mapped if given. */
 const configured = (page: Page, vim: boolean, keys?: string) =>
@@ -296,8 +289,7 @@ try {
   console.log('PASS gq hard wraps without a language server');
 
   // The config moves the leader and adds, replaces, and removes mappings.
-  writeFileSync(
-    config,
+  writeConfig(
     [
       '[native-editor]',
       'vim = true',
@@ -360,7 +352,7 @@ try {
   await content.click();
   await page.keyboard.type(':cclose');
   await page.keyboard.press('Enter');
-  await page.waitForTimeout(300);
+  await settled(page);
   assert.equal(await pane.locator('.cm-btmux-problems').count(), 1);
   await page.keyboard.type(':lclose');
   await page.keyboard.press('Enter');
@@ -415,7 +407,7 @@ try {
   console.log('PASS vim keys in the palette and key help');
 
   // Without vim: VS Code's Mod-k chords, F8, and Go Back.
-  writeFileSync(config, lsp);
+  writeConfig(lsp);
   await configured(page, false);
   await content.click();
   await page.keyboard.press('ControlOrMeta+Home');
@@ -439,13 +431,14 @@ try {
   // A chord no key finishes doesn't take the next edit.
   await page.keyboard.press('ControlOrMeta+k');
   await popup.waitFor();
-  await new Promise((r) => setTimeout(r, 500));
+  // absence: the pending chord doesn't time out and drop the next key.
+  await page.waitForTimeout(500);
   await page.keyboard.type('q');
   await popup.waitFor({ state: 'detached' });
   await until('q typed', async () => (await lines(page, paneId))!.startsWith('let thing = qbad;'));
   // Shift-Alt-W isn't Alt-W, which closes the file.
   await page.keyboard.press('Shift+Alt+KeyW');
-  await new Promise((r) => setTimeout(r, 300));
+  await settled(page);
   assert.equal(await page.getByRole('dialog', { name: /^Save changes/ }).count(), 0);
   assert.equal(await pane.getByRole('tab', { name: 'main.fake' }).count(), 1);
   console.log('PASS VS Code chords, F8, and Go Back without vim');
@@ -458,14 +451,19 @@ try {
   await shownTab('main.fake');
   // The first file's previous is the last.
   await page.keyboard.press('Alt+PageUp');
-  await until('the last file', async () => (await pane.getByRole('tab').last().getAttribute('aria-selected')) === 'true');
+  await until(
+    'the last file',
+    async () => (await pane.getByRole('tab').last().getAttribute('aria-selected')) === 'true',
+  );
   await page.keyboard.press('Alt+PageDown');
   await shownTab('main.fake');
   // Two presses before any state update arrives: each starts where the last left.
   const pressTwice = (key: string) =>
     content.evaluate((el, key) => {
       for (let i = 0; i < 2; i++)
-        el.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, altKey: true, bubbles: true, cancelable: true }));
+        el.dispatchEvent(
+          new KeyboardEvent('keydown', { key, code: key, altKey: true, bubbles: true, cancelable: true }),
+        );
     }, key);
   await pressTwice('PageDown');
   await shownTab('long.txt');

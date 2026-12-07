@@ -1,10 +1,11 @@
 /** Run with `just test-browser`, or against a running stack with BTMUX_TEST_URL and BTMUX_AUTH_TOKEN. */
+// browser-test-stack: animations
 import assert from 'node:assert/strict';
 import { rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { chromium, type Locator } from 'playwright';
-import { launchBrowser } from './browser-test-utils';
+import { launchBrowser, poll, settled } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -135,18 +136,14 @@ try {
   const canvas = page.locator('canvas[data-shader-state]');
   const capture = () => canvas.evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
   /** Wait for a redraw; software WebGPU (as on CI) can take a while. */
-  const redrawn = async (before: string, message: string) => {
-    const deadline = Date.now() + 10_000;
-    while ((await capture()) === before) {
-      assert(Date.now() < deadline, message);
-      await page.waitForTimeout(100);
-    }
-  };
+  const redrawn = (before: string, message: string) =>
+    poll(async () => (await capture()) !== before, { interval: 100, message });
   /** Wait for simulations to settle and return the still frame. */
   const still = async (message: string) => {
     const deadline = Date.now() + 10_000;
     let previous = await capture();
     for (;;) {
+      // absence: no new frame for 300 ms.
       await page.waitForTimeout(300);
       const next = await capture();
       if (next === previous) return next;
@@ -189,6 +186,7 @@ try {
     await page.waitForFunction(() => !(window as any).shaderStore.getState().config.animations);
     await redrawn(initial, 'native parameter changes must change rendered pixels');
     const frozen = await capture();
+    // absence: no new frame.
     await page.waitForTimeout(250);
     assert((await capture()) === frozen, 'disabled animations must preserve the last frame');
     console.log('PASS WebGPU rendering, resolution, live parameters, and frozen animation');
@@ -203,7 +201,7 @@ try {
           ),
         update,
       );
-      await page.waitForTimeout(150);
+      await settled(page);
     };
     const base = (await page.evaluate(() => (window as any).shaderStore.getState().config.wallpaper_shaders))[0];
     await configure({ wallpaper_shaders: [base, layer('invert')] });
@@ -229,13 +227,11 @@ try {
           copy.drawImage(image, 0, 0);
           return [...copy.getImageData(image.width >> 1, image.height >> 1, 1, 1).data.slice(0, 3)];
         });
-      const deadline = Date.now() + 10_000;
-      let pixel = await center();
-      while (!pixel.every((value, index) => Math.abs(value - expected[index]) < 40)) {
-        assert(Date.now() < deadline, `${message}, got ${pixel}`);
-        await page.waitForTimeout(100);
-        pixel = await center();
-      }
+      let pixel: number[] = [];
+      await poll(
+        async () => (pixel = await center()).every((value, index) => Math.abs(value - expected[index]) < 40),
+        { interval: 100 },
+      ).catch(() => assert.fail(`${message}, got ${pixel}`));
     };
     /** Wait until the canvas, not the DOM fallback, shows the image `source` resolves to. */
     const drawsImage = (source: string) =>
@@ -304,10 +300,12 @@ try {
       const { renderer, options } = (window as any).pendingImage;
       renderer.update({ ...options, image });
     }, blue);
+    // Delay: the red load is still pending when the image changes.
     await page.waitForTimeout(500);
     release();
     const target = page.locator('#pending-image');
     await centerIs([255, 255, 0], 'an image changed during a pending load must be drawn', target);
+    // absence: the earlier load doesn't replace it.
     await page.waitForTimeout(1000);
     await centerIs([255, 255, 0], 'an earlier load must not replace the newer image', target);
     const outcome = await page.evaluate(() => {
@@ -411,6 +409,7 @@ try {
             { x, y },
           );
         else await page.mouse.move(x, y);
+        // Delay: pace moves across the shader's frames.
         await page.waitForTimeout(60);
       }
     };

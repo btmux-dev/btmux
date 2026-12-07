@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { chromium, devices } from 'playwright';
 import { encode, MsgpackStream, type MsgpackExt } from './src/lib/msgpack';
-import { launchBrowser, waitForAsync } from './browser-test-utils';
+import { launchBrowser, poll, settled, waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -296,7 +296,8 @@ try {
   }, sessions[0].id);
   const input = page.getByRole('textbox', { name: 'Neovim input', exact: true });
   await input.waitFor({ state: 'attached' });
-  await page.waitForTimeout(500);
+  // The surface's UI attached (after its first attach without multigrid).
+  await poll(async () => (await rpc!('nvim_list_uis', [])).some((ui: any) => ui.ext_multigrid));
   await rpc('nvim_input', ['<Esc>']);
   await rpc('nvim_set_current_line', ['']);
 
@@ -316,13 +317,15 @@ try {
         state.terminals.get(pane)?.element.parentElement?.style.visibility === 'visible'
       );
     }, name);
-    await page.waitForTimeout(500);
+    await settled(page);
   };
   await showSession(sessions[1].name);
   assert.equal(await input.isVisible(), false, 'Neovim hides with its pane');
-  assert.equal(await focusedLabel(), 'Terminal', 'the shown terminal owns focus');
+  // The shown terminal owns focus.
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Terminal');
   await showSession(sessions[0].name);
-  assert.equal(await nvimFocused(), true, 'Neovim regains focus with its pane');
+  // Neovim regains focus with its pane.
+  await page.waitForFunction(() => document.activeElement?.hasAttribute('data-nvim-input'));
   await page.keyboard.type('iFOCUS_PROBE');
   await page.keyboard.press('Escape');
   assert.equal(
@@ -358,7 +361,7 @@ try {
       { session: sessions[0].id, pane: nvimPaneId, before: panesBefore },
     )
     .then((handle) => handle.jsonValue() as Promise<string>);
-  await page.waitForTimeout(500);
+  await settled(page);
   assert.equal(await nvimFocused(), true, 'new terminal replay cannot steal Neovim focus');
   // The surface covers exactly its pane; the other pane stays visible.
   const paneGeometry = () =>
@@ -389,8 +392,8 @@ try {
     ({ session, other }) => (window as any).nvimStore.getState().getActivePaneId(session) === other,
     { session: sessions[0].id, other: otherPaneId },
   );
-  await page.waitForTimeout(300);
-  assert.equal(await focusedLabel(), 'Terminal', 'selecting another pane focuses its terminal');
+  // Selecting another pane focuses its terminal.
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Terminal');
   assert.equal(await input.isVisible(), true, 'Neovim stays visible over its pane');
   const surfaceBox = (await input.evaluate((el) => {
     const r = el.parentElement!.getBoundingClientRect();
@@ -413,8 +416,8 @@ try {
   await control({ type: 'zoom_pane', session_id: sessions[0].id, pane_id: nvimPaneId });
   await control({ type: 'kill_pane', session_id: sessions[0].id, pane_id: otherPaneId });
   await page.waitForFunction((other) => !(window as any).nvimStore.getState().terminals.has(other), otherPaneId);
-  await page.waitForTimeout(300);
-  assert.equal(await nvimFocused(), true);
+  await settled(page);
+  await page.waitForFunction(() => document.activeElement?.hasAttribute('data-nvim-input'));
   console.log('PASS Neovim covers only its pane, yields focus to other panes, and fills the window when zoomed');
 
   await page.evaluate(() => {
@@ -498,22 +501,16 @@ try {
       : await page.evaluate(() => (window as any).nvimStore.getState().config.terminal.fontWeight ?? 300);
     const pattern = `**/${asset}-latin-${weight}-italic.woff2`;
     let release!: () => void;
-    let requested!: () => void;
+    let requested = false;
     const blocked = new Promise<void>((resolve) => (release = resolve));
-    const loading = new Promise<void>((resolve) => (requested = resolve));
     await page.route(pattern, async (route) => {
-      requested();
+      requested = true;
       await blocked;
       await route.continue();
     });
     try {
       await rpc('nvim_set_option_value', ['guifont', `${family.replaceAll(' ', '_')}:h14:i${bold ? ':b' : ''}`, {}]);
-      await Promise.race([
-        loading,
-        page.waitForTimeout(5000).then(() => {
-          throw new Error('italic font was not requested');
-        }),
-      ]);
+      await poll(() => requested, { timeout: 5000, message: 'italic font was not requested' });
       release();
       await page.evaluate(
         ({ family, weight }) => document.fonts.load(`italic ${weight} 18.67px "${family}"`).then(() => {}),
@@ -555,13 +552,8 @@ try {
       const { useStore } = await import('/src/state/store.tsx' as string);
       useStore.getState().controlSendFn({ type: 'update_config', update });
     }, update);
-  const waitForNvim = async (check: () => Promise<boolean>) => {
-    const deadline = Date.now() + 5000;
-    while (!(await check())) {
-      assert(Date.now() < deadline, 'Neovim theme update timed out');
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-  };
+  const waitForNvim = (check: () => Promise<boolean>) =>
+    poll(check, { timeout: 5000, message: 'Neovim did not catch up' });
   await page.evaluate(async () => {
     const { useStore } = await import('/src/state/store.tsx' as string);
     const state = useStore.getState();
@@ -675,12 +667,20 @@ try {
     end)`,
     [],
   ]);
-  await page.waitForTimeout(100);
   const hoverBox = (await input.locator('..').boundingBox())!;
-  for (const dx of [40, 42, 120]) await page.mouse.move(hoverBox.x + dx, hoverBox.y + 40);
-  await page.waitForTimeout(200);
-  const moves: number[] = await rpc('nvim_exec_lua', ['return _G.btmux_test_moves', []]);
-  assert(moves.length >= 2 && moves.at(-1)! > moves[0], `hover moves reach Neovim: ${JSON.stringify(moves)}`);
+  // Moves reach Neovim once the surface has the option; until then, move again.
+  const hovered = async () => {
+    await rpc!('nvim_exec_lua', ['_G.btmux_test_moves = {}', []]);
+    for (const dx of [40, 42, 120]) await page.mouse.move(hoverBox.x + dx, hoverBox.y + 40);
+    return poll(
+      async () => {
+        const moves: number[] = await rpc!('nvim_exec_lua', ['return _G.btmux_test_moves', []]);
+        return moves.length >= 2 && moves.at(-1)! > moves[0];
+      },
+      { timeout: 1000 },
+    ).catch(() => false);
+  };
+  await poll(hovered, { interval: 0, message: 'hover moves reach Neovim' });
   const pointer = () => input.evaluate((el) => el.parentElement!.style.cursor);
   await page.keyboard.press('0');
   assert.equal(await pointer(), 'none', "'mousehide' hides the pointer while typing");
@@ -689,10 +689,9 @@ try {
   await rpc('nvim_exec_lua', ['vim.o.mousemoveevent = false; vim.keymap.del("n", "<MouseMove>")', []]);
   console.log("PASS 'mousemoveevent' sends hover moves and 'mousehide' hides the pointer while typing");
 
-  const nvimOpen = () => page.evaluate(() => (window as any).nvimStore.getState().nvimOpen);
   await page.keyboard.press('Control+z');
-  await page.waitForTimeout(250);
-  assert.equal(await nvimOpen(), false, 'CTRL-Z hides Neovim');
+  // CTRL-Z hides Neovim.
+  await page.waitForFunction(() => !(window as any).nvimStore.getState().nvimOpen);
   await page.evaluate(() => {
     const state = (window as any).nvimStore.getState();
     state.setNvimOpen(true, (window as any).nvimPane);
@@ -708,7 +707,7 @@ try {
   });
   await rpc('nvim_set_option_value', ['belloff', '', {}]);
   await page.keyboard.press('Escape');
-  await page.waitForTimeout(200);
+  await page.waitForFunction(() => (window as any).nvimBells > 0);
   await rpc('nvim_set_option_value', ['belloff', 'all', {}]);
   assert.equal(await page.evaluate(() => (window as any).nvimBells), 1, 'the bell flashes the surface');
   console.log('PASS the bell flashes the surface');
@@ -755,14 +754,22 @@ try {
   };
   const originalPumblend = await rpc('nvim_get_option_value', ['pumblend', {}]);
   await rpc('nvim_set_option_value', ['pumblend', 30, {}]);
-  await page.waitForTimeout(200);
-  for (const blended of [await item.evaluate(cardBlend), await docs.evaluate(cardBlend)]) {
-    assert(Math.abs(blended.alpha - 0.7) < 0.02 && blended.filter.includes('blur'), JSON.stringify(blended));
-  }
+  const translucent = (blended: { alpha: number; filter: string }) =>
+    Math.abs(blended.alpha - 0.7) < 0.02 && blended.filter.includes('blur');
+  await poll(async () => translucent(await item.evaluate(cardBlend)) && translucent(await docs.evaluate(cardBlend)), {
+    message: 'pumblend makes the menu and docs translucent',
+  });
   await rpc('nvim_set_option_value', ['pumblend', originalPumblend, {}]);
   console.log("PASS 'pumblend' makes the completion menu and docs translucent and blurred");
-  await page.setViewportSize({ width: 640, height: 600 });
-  await page.waitForTimeout(300);
+  // Resizes the page and waits for Neovim's grid to follow.
+  const resize = async (width: number, height: number) => {
+    const size = async () => JSON.stringify(await rpc!('nvim_exec_lua', ['return { vim.o.columns, vim.o.lines }', []]));
+    const before = await size();
+    await page.setViewportSize({ width, height });
+    await poll(async () => (await size()) !== before, { message: 'Neovim resizes with the page' });
+    await settled(page);
+  };
+  await resize(640, 600);
   await assertPopupFits();
   console.log('PASS completion and documentation stay within the editor at the right edge and after resizing');
   await page.keyboard.press('Control+n');
@@ -792,8 +799,7 @@ try {
   console.log('PASS fenced code in completion docs is syntax highlighted');
   await page.keyboard.press('Escape');
 
-  await page.setViewportSize({ width: 1200, height: 800 });
-  await page.waitForTimeout(300);
+  await resize(1200, 800);
   await rpc('nvim_buf_set_lines', [scratch, 0, -1, false, Array(100).fill('ab')]);
   const rows = await rpc('nvim_get_option_value', ['lines', {}]);
   await rpc('nvim_win_set_cursor', [0, [rows - 12, 1]]);
@@ -812,8 +818,8 @@ try {
   const verticalItem = page.getByText('vertical_probe_0', { exact: true });
   await verticalItem.waitFor();
   const assertVerticalPopupFits = async () => {
-    assert.equal(
-      await verticalItem.evaluate((el) => {
+    const fits = () =>
+      verticalItem.evaluate((el) => {
         const popup = el.closest('.astryx-card')!.parentElement!;
         const surface = popup.offsetParent as HTMLElement;
         const bounds = popup.getBoundingClientRect();
@@ -824,10 +830,8 @@ try {
           bounds.left >= area.left - 1 &&
           bounds.right <= area.right + 1
         );
-      }),
-      true,
-      'completion and documentation fit inside the editor vertically',
-    );
+      });
+    await poll(fits, { message: 'completion and documentation fit inside the editor vertically' });
   };
   await assertVerticalPopupFits();
   await rpc('nvim_select_popupmenu_item', [29, true, false, {}]);
@@ -835,8 +839,7 @@ try {
   await selectedItem.waitFor();
   await page.getByText('Long completion documentation.', { exact: true }).first().waitFor();
   await assertVerticalPopupFits();
-  await page.setViewportSize({ width: 640, height: 260 });
-  await page.waitForTimeout(300);
+  await resize(640, 260);
   await assertVerticalPopupFits();
   assert.equal(
     await selectedItem.evaluate((el) => {
@@ -890,22 +893,22 @@ try {
   );
   assert.equal((await title.evaluate(cardBlend)).alpha, 1, 'floats are opaque by default');
   await rpc('nvim_exec_lua', ['vim.wo[_G.btmux_test_float].winblend = 40', []]);
-  await page.waitForTimeout(200);
-  const blended = await title.evaluate(cardBlend);
-  assert(Math.abs(blended.alpha - 0.6) < 0.02 && blended.filter.includes('blur'), JSON.stringify(blended));
+  await poll(
+    async () => {
+      const blended = await title.evaluate(cardBlend);
+      return Math.abs(blended.alpha - 0.6) < 0.02 && blended.filter.includes('blur');
+    },
+    { message: "'winblend' makes the float's card translucent" },
+  );
   console.log("PASS 'winblend' makes the float's card translucent and blurred");
   const topline = () => rpc('nvim_exec_lua', ['return vim.fn.getwininfo(_G.btmux_test_float)[1].topline', []]);
   await floatCanvas.hover();
   await page.mouse.wheel(0, 300);
-  await page.waitForTimeout(300);
-  assert((await topline()) > 1, 'the wheel scrolls the float under the pointer');
+  await poll(async () => (await topline()) > 1, { message: 'the wheel scrolls the float under the pointer' });
   await floatCanvas.click();
-  await page.waitForTimeout(200);
-  assert.equal(
-    await rpc('nvim_exec_lua', ['return vim.api.nvim_get_current_win() == _G.btmux_test_float', []]),
-    true,
-    'clicking a float focuses it',
-  );
+  await poll(() => rpc!('nvim_exec_lua', ['return vim.api.nvim_get_current_win() == _G.btmux_test_float', []]), {
+    message: 'clicking a float focuses it',
+  });
   // The cursor canvas stacks with the grid the cursor is in.
   const cursorStacking = () =>
     page.evaluate(() => {
@@ -925,17 +928,23 @@ try {
         pixels,
       };
     });
-  await page.waitForTimeout(200);
   let stacking = await cursorStacking();
-  assert(
-    stacking.own && stacking.pixels && stacking.z === stacking.top,
-    `cursor over its float: ${JSON.stringify(stacking)}`,
-  );
+  await poll(
+    async () => {
+      stacking = await cursorStacking();
+      return stacking.own && stacking.pixels && stacking.z === stacking.top;
+    },
+    { message: 'cursor over its float' },
+  ).catch((error) => assert.fail(`${error}: ${JSON.stringify(stacking)}`));
   await page.locator('.astryx-card.border-accent').waitFor();
   await rpc('nvim_exec_lua', ['vim.cmd.wincmd("p"); vim.api.nvim_win_close(_G.btmux_test_float, true)', []]);
-  await page.waitForTimeout(200);
-  stacking = await cursorStacking();
-  assert(stacking.pixels && stacking.z === 1, `cursor over its window: ${JSON.stringify(stacking)}`);
+  await poll(
+    async () => {
+      stacking = await cursorStacking();
+      return stacking.pixels && stacking.z === 1;
+    },
+    { message: 'cursor over its window' },
+  ).catch((error) => assert.fail(`${error}: ${JSON.stringify(stacking)}`));
   await title.waitFor({ state: 'detached' });
   const floatCount = () =>
     page.evaluate(
@@ -963,8 +972,7 @@ try {
     ),
   );
   await page.keyboard.press('0');
-  await page.waitForTimeout(300);
-  assert.equal(await floatCount(), 0, 'the diagnostic float closes when the cursor moves');
+  await poll(async () => (await floatCount()) === 0, { message: 'the diagnostic float closes when the cursor moves' });
   await rpc('nvim_exec_lua', ['vim.diagnostic.reset(vim.api.nvim_create_namespace("btmux_test"))', []]);
   console.log('PASS floats render in cropped Astryx frames, scroll and focus with the mouse, and close with Neovim');
   await rpc('nvim_exec_lua', [
@@ -981,18 +989,15 @@ try {
     const { useStore } = await import('/src/state/store.tsx' as string);
     useStore.getState().setNvimOpen(false);
   });
-  await page.waitForTimeout(250);
-  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Terminal');
-  assert.deepEqual(
-    await rpc('nvim_exec_lua', ['return _G.btmux_test_focus', []]),
-    ['FocusLost', 'FocusGained', 'FocusLost'],
-    'focus changes reach Neovim',
-  );
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Terminal');
+  const focusEvents = () => rpc!('nvim_exec_lua', ['return _G.btmux_test_focus', []]);
+  await poll(async () => (await focusEvents()).length >= 3, { message: 'focus changes reach Neovim' });
+  assert.deepEqual(await focusEvents(), ['FocusLost', 'FocusGained', 'FocusLost'], 'focus changes reach Neovim');
   await rpc('nvim_del_augroup_by_name', ['btmux_test_focus']);
   await page.evaluate(() => (window as any).nvimStore.getState().setSettingsOpen(true));
-  await page.waitForTimeout(100);
+  await settled(page);
   await page.evaluate(() => (window as any).nvimStore.getState().setSettingsOpen(false));
-  await page.waitForTimeout(100);
+  await settled(page);
   assert.equal(
     await page.evaluate(() => document.activeElement?.getAttribute('aria-label')),
     'Terminal',
@@ -1032,7 +1037,8 @@ try {
   ]) {
     await page.keyboard.press('Control+a');
     await page.keyboard.press(':');
-    await page.keyboard.type(`editor ${label}`);
+    // Smart case: the capital in the query makes it case-sensitive.
+    await page.keyboard.type(`Editor ${label}`);
     await page.getByRole('option', { name: `Editor ${label}` }).waitFor();
     await page.keyboard.press('Enter');
     await page.waitForFunction((open) => (window as any).nvimStore.getState()[open], open);
@@ -1058,6 +1064,8 @@ try {
   await rpc('nvim_command', ['only']);
   await rpc('nvim_set_current_buf', [scratch]);
   await rpc('nvim_buf_set_lines', [scratch, 0, -1, false, ['']]);
+  const uis = async () => (await rpc!('nvim_list_uis', [])).filter((ui: any) => ui.ext_multigrid).length;
+  const uisBefore = await uis();
   const phoneContext = await browser.newContext({ ...devices['Pixel 7'] });
   const phone = await phoneContext.newPage();
   await phone.goto(url);
@@ -1073,16 +1081,22 @@ try {
   }, sessions[1].id);
   const phoneInput = phone.getByRole('textbox', { name: 'Neovim input', exact: true });
   await phoneInput.waitFor({ state: 'attached' });
-  await phone.waitForFunction(() => document.activeElement?.hasAttribute('data-nvim-input'));
-  await phone.waitForTimeout(500);
-  await phone.keyboard.type('iab cd');
-  for (let i = 0; i < 50 && (await rpc('nvim_get_current_line', [])) !== 'ab cd'; i++) await phone.waitForTimeout(100);
   const phoneKey = (name: string) => phone.getByRole('button', { name, exact: true });
+  // Phones show the key bar's keys behind the dock's Keys button.
+  await phoneKey('Keys').tap();
+  await phoneKey('Esc').waitFor();
+  await phone.waitForFunction(() => document.activeElement?.hasAttribute('data-nvim-input'));
+  // The phone's UI attached.
+  await poll(async () => (await uis()) > uisBefore);
+  await phone.keyboard.type('iab cd');
+  await poll(async () => (await rpc!('nvim_get_current_line', [])) === 'ab cd', { timeout: 5000 });
   await phoneKey('Ctrl').tap();
   await phone.keyboard.insertText('w');
   await phoneKey('Esc').tap();
-  for (let i = 0; i < 50 && (await rpc('nvim_get_mode', [])).mode !== 'n'; i++) await phone.waitForTimeout(100);
-  assert.equal((await rpc('nvim_get_mode', [])).mode, 'n', 'the key bar Esc reaches Neovim');
+  await poll(async () => (await rpc!('nvim_get_mode', [])).mode === 'n', {
+    timeout: 5000,
+    message: 'the key bar Esc reaches Neovim',
+  });
   assert.equal(await rpc('nvim_get_current_line', []), 'ab ', 'Ctrl applies to text typed into Neovim');
   await phoneContext.close();
   console.log('PASS the key bar types into Neovim');
@@ -1102,13 +1116,13 @@ try {
     const state = useStore.getState();
     state.setNvimOpen(true, state.getActivePaneId(id));
   }, sessions[1].id);
-  await second.waitForTimeout(1000);
   // Glyph pixels in the window's top row.
-  const probeShown = await second.evaluate(
+  await second.waitForFunction(
     (rows) => {
       const canvas = [...document.querySelectorAll<HTMLCanvasElement>('canvas[data-grid]')].find(
         (c) => c.dataset.grid !== '1' && c.style.display === 'block' && c.width > 0,
-      )!;
+      );
+      if (!canvas) return false;
       const row = Math.floor(canvas.height / rows);
       return canvas
         .getContext('2d')!
@@ -1116,8 +1130,8 @@ try {
         .data.some((v, i) => i % 4 === 3 && v > 0);
     },
     await rpc('nvim_win_get_height', [0]),
+    { timeout: 10_000 },
   );
-  assert(probeShown, 'the new tab draws text that was already on screen');
   await second.close();
   console.log('PASS a newly attached tab shows existing window contents');
 
@@ -1125,9 +1139,7 @@ try {
   const shutDown = async () => {
     await page.getByRole('button', { name: 'Neovim', exact: true }).click();
     const item = page.getByRole('menu', { name: 'Neovim' }).getByRole('menuitem', { name: /^Shut down/ });
-    for (const deadline = Date.now() + 10_000; !(await item.isEnabled()); await page.waitForTimeout(50)) {
-      assert(Date.now() < deadline, 'Neovim is running');
-    }
+    await poll(() => item.isEnabled(), { message: 'Neovim is running' });
     await item.click();
   };
   await page.evaluate(() => {

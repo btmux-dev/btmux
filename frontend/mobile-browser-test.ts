@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { devices, webkit, type Page, type WebSocketRoute } from 'playwright';
-import { launchBrowser, waitForAsync } from './browser-test-utils';
+import { launchBrowser, poll, waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -19,11 +19,7 @@ async function sessionWindows(): Promise<{ zoomed_pane: string | null }[]> {
 }
 
 async function until(check: () => boolean, message: string) {
-  const deadline = Date.now() + 10_000;
-  while (!check()) {
-    if (Date.now() > deadline) assert.fail(message);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
+  await poll(check, { message });
 }
 
 // The first terminal's grid, the active pane's at startup.
@@ -51,13 +47,11 @@ async function waitForSize(page: Page, size: number[], message: string) {
 
 // The phone owns the size: the other viewer follows its grid, not its own.
 async function waitForOwner(phone: Page, other: Page, otherSize: number[], message: string) {
-  const deadline = Date.now() + 10_000;
-  for (;;) {
-    const [mine, theirs] = [await termSize(phone), await termSize(other)];
-    if (mine.join() === theirs.join() && mine.join() !== otherSize.join()) return;
-    if (Date.now() > deadline) assert.fail(`${message}: the phone is ${mine}, the other viewer ${theirs}`);
-    await phone.waitForTimeout(50);
-  }
+  let sizes: number[][] = [];
+  await poll(async () => {
+    sizes = [await termSize(phone), await termSize(other)];
+    return sizes[0].join() === sizes[1].join() && sizes[0].join() !== otherSize.join();
+  }).catch(() => assert.fail(`${message}: the phone is ${sizes[0]}, the other viewer ${sizes[1]}`));
 }
 
 async function connect(page: Page) {
@@ -208,6 +202,7 @@ try {
   // The viewer in use claims back; the idle phone leaves it, with no button.
   await owner.locator('textarea[aria-label="Terminal"]').first().press('Shift');
   await waitForSize(page, ownerSize, 'the owner claimed back');
+  // absence: the idle phone doesn't claim it back.
   await page.waitForTimeout(500);
   assert.deepEqual(await termSize(page), ownerSize, 'the idle phone took the size back');
   assert.equal(await fitHere.count(), 0);
@@ -242,6 +237,7 @@ try {
     window.dispatchEvent(new Event('focus'));
     document.dispatchEvent(new Event('visibilitychange'));
   });
+  // absence: an unfocused phone doesn't claim.
   await page.waitForTimeout(500);
   assert.deepEqual(await termSize(page), ownerSize, 'an unfocused phone took the size');
   // The visibility guard also applies when the document reports focus.
@@ -251,6 +247,7 @@ try {
     delete (document as { hasFocus?: unknown }).hasFocus;
     window.dispatchEvent(new Event('focus'));
   });
+  // absence: a hidden phone doesn't claim.
   await page.waitForTimeout(500);
   assert.deepEqual(await termSize(page), ownerSize, 'a hidden phone took the size');
   await page.evaluate(() => {
@@ -268,6 +265,7 @@ try {
     await until(() => replays > before, 'the phone did not reconnect');
   };
   await reconnect();
+  // absence: an idle follower doesn't claim on reconnect.
   await page.waitForTimeout(500);
   assert.deepEqual(await termSize(page), ownerSize, 'the idle phone took the size on reconnect');
   await focusPhone();
@@ -488,7 +486,7 @@ try {
     return useStore.getState().prefixActive;
   });
   await page.keyboard.type('c');
-  for (let i = 0; i < 50 && (await windows()) === before; i++) await page.waitForTimeout(100);
+  await poll(async () => (await windows()) !== before);
   assert.equal(await windows(), before + 1);
   // Also when the key arrives as text after an unidentified key (Android).
   // The new window's pane takes focus once its replay is shown.
@@ -502,7 +500,7 @@ try {
     ),
   );
   await page.keyboard.insertText('c');
-  for (let i = 0; i < 50 && (await windows()) === before + 1; i++) await page.waitForTimeout(100);
+  await poll(async () => (await windows()) !== before + 1);
   assert.equal(await windows(), before + 2);
   // Tapping it again disarms it rather than sending the prefix.
   await page.evaluate(() => {
@@ -867,6 +865,7 @@ try {
       (element) => element.checkVisibility({ visibilityProperty: true }) && element.getBoundingClientRect().width > 0,
     ),
   );
+  // absence: the replay, now shown, doesn't take focus from search.
   await page.waitForTimeout(300);
   assert(await paneSearch.evaluate((input) => input === document.activeElement), 'the replay took focus from search');
   // Match buttons leave focus in the input.
@@ -1127,13 +1126,14 @@ try {
   };
   const pickFilter = picker.locator('input');
   const pickOutput = async (expected: RegExp) => {
-    const deadline = Date.now() + 15_000;
-    for (;;) {
-      const text = await (await api(`/api/panes/${pickPane}/capture`)).text();
-      if (expected.test(text)) return;
-      assert(Date.now() < deadline, `never saw ${expected} in:\n${text}`);
-      await page.waitForTimeout(50);
-    }
+    let text = '';
+    await poll(
+      async () => {
+        text = await (await api(`/api/panes/${pickPane}/capture`)).text();
+        return expected.test(text);
+      },
+      { timeout: 15_000 },
+    ).catch(() => assert.fail(`never saw ${expected} in:\n${text}`));
   };
   const selectedChoice = () => picker.locator('[aria-current="true"]').innerText();
 
@@ -1403,8 +1403,7 @@ try {
   const setHidden = (hidden: boolean) =>
     resumed.evaluate((hidden) => (window as unknown as { setHidden(value: boolean): void }).setHidden(hidden), hidden);
   const waitForControlAttempt = async (index: number) => {
-    for (let i = 0; i < 200 && !controlSockets[index]; i++) await resumed.waitForTimeout(50);
-    assert(controlSockets[index], 'the control socket should make another attempt');
+    await poll(() => controlSockets[index], { message: 'the control socket should make another attempt' });
   };
   const controlConnected = async (index = 0) => {
     await waitForControlAttempt(index);
@@ -1425,9 +1424,7 @@ try {
     await resumed.getByText(`${wording} The command was not sent.`, { exact: true }).first().waitFor();
   };
   const waitForPane = async () => {
-    for (let i = 0; i < 200 && !attachedPane; i++) await resumed.waitForTimeout(50);
-    assert(attachedPane, 'the pane should finish attaching');
-    return attachedPane;
+    return (await poll(() => attachedPane, { message: 'the pane should finish attaching' }))!;
   };
   await controlConnected();
 
@@ -1465,6 +1462,7 @@ try {
   await waitForControlAttempt(await dropControl());
   // A retry can fail before the network returns while the phone is still locked.
   await dropControl();
+  // Delay: the time spent hidden, past the 3 s grace, is what's tested.
   await resumed.waitForTimeout(3200);
   lostAt = Date.now();
   await setHidden(false);

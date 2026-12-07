@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { launchBrowser, waitForAsync } from './browser-test-utils';
+import { launchBrowser, poll, settled, waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -54,13 +54,16 @@ try {
     return !!useStore.getState().config;
   });
   const openGit = async (dir: string, unstaged: number) => {
+    await page.evaluate(async () => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      const { useFileStore } = await import('/src/state/fileStore.ts' as string);
+      useStore.getState().setFileBrowserOpen(false);
+      useFileStore.getState().setGitStatus(null);
+    });
+    await page.getByRole('button', { name: 'Close file browser' }).waitFor({ state: 'detached' });
     await page.evaluate(
       async ({ pane, dir }) => {
         const { useStore } = await import('/src/state/store.tsx' as string);
-        const { useFileStore } = await import('/src/state/fileStore.ts' as string);
-        useStore.getState().setFileBrowserOpen(false);
-        useFileStore.getState().setGitStatus(null);
-        await new Promise((resolve) => setTimeout(resolve, 100));
         useStore.getState().navigateToPane(pane);
         useStore.getState().setFileBrowserOpen(true, dir, pane, 'git');
       },
@@ -85,7 +88,7 @@ try {
   // Chords stay with the browser.
   for (const chord of ['Meta+d', 'Alt+d', 'Meta+Shift+D', 'Alt+Shift+D']) {
     await page.keyboard.press(chord);
-    await page.waitForTimeout(100);
+    await settled(page);
     assert.equal(await page.getByText(/^(Discard|Permanently delete)/).count(), 0, chord);
   }
 
@@ -107,7 +110,7 @@ try {
       return false;
     }
   };
-  for (let i = 0; !restored() && i < 50; i++) await page.waitForTimeout(100);
+  await poll(restored);
   assert.equal(read('a.txt'), 'one\n');
   assert.equal(read('b.txt'), 'staged\n', 'staged changes are kept');
   assert.equal(git('status', '--porcelain'), 'M  b.txt\n?? new.txt\n');
@@ -118,7 +121,7 @@ try {
   });
   await page.getByText('new.txt', { exact: true }).first().waitFor();
   await page.keyboard.press('D');
-  await page.waitForTimeout(100);
+  await settled(page);
   assert.equal(await prompt.count(), 0);
 
   // Only the confirmed files under the browsed directory are discarded.
@@ -129,7 +132,7 @@ try {
   await page.getByText('1 file', { exact: true }).waitFor();
   await page.keyboard.press('y');
   await prompt.waitFor({ state: 'detached' });
-  for (let i = 0; read('src/c.txt') !== 'one\n' && i < 50; i++) await page.waitForTimeout(100);
+  await poll(() => read('src/c.txt') === 'one\n');
   assert.equal(read('src/c.txt'), 'one\n');
   assert.equal(read('a.txt'), 'outside\n', 'changes outside the browsed directory are kept');
 
@@ -158,7 +161,7 @@ try {
   await page.keyboard.press('d');
   await page.getByText('Discard changes to', { exact: false }).waitFor();
   await page.keyboard.press('y');
-  for (let i = 0; read('b.txt') !== 'staged\n' && i < 50; i++) await page.waitForTimeout(100);
+  await poll(() => read('b.txt') === 'staged\n');
   assert.equal(read('b.txt'), 'staged\n');
   assert.deepEqual(errors, []);
   console.log('PASS discards keep staged, untracked, and out-of-scope changes; chords stay with the browser');

@@ -1,6 +1,7 @@
 /** Pane layout regressions: divider drags and layout motion, against the isolated browser-test stack. */
+// browser-test-stack: animations
 import assert from 'node:assert/strict';
-import { launchBrowser, waitForAsync } from './browser-test-utils';
+import { launchBrowser, settled as pageSettled, waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -40,6 +41,7 @@ try {
   let paneSockets = 0;
   await page.routeWebSocket(/\/ws\/pane\//, async (ws) => {
     if (!ws.url().includes('mirror=1')) paneSockets++;
+    // delay: a slow pane connection.
     if (slowPanes) await new Promise((resolve) => setTimeout(resolve, 1500));
     ws.connectToServer();
   });
@@ -95,17 +97,7 @@ try {
       const { useStore } = await import('/src/state/store.tsx' as string);
       return !useStore.getState().dividerDragging;
     });
-  // Layout motion uses the Web Animations API; CSS animations (a connecting
-  // pulse, the focus ring's bloom) aren't it.
-  const settled = () =>
-    page.evaluate(() =>
-      Promise.all(
-        document
-          .getAnimations()
-          .filter((animation) => animation.constructor === Animation && animation.playState === 'running')
-          .map((animation) => animation.finished.catch(() => {})),
-      ),
-    );
+  const settled = () => pageSettled(page);
   const split = async (key: '%' | '"') => {
     const before = (await shown()).panes.length;
     await page.keyboard.press('Control+a');
@@ -257,7 +249,8 @@ try {
   for (const message of held.splice(0)) control!.send(message);
   assert(Math.max(...released) < startWidth - 200, 'the released layout never jumps back');
   await dragEnded();
-  await page.waitForTimeout(300);
+  await settled();
+  await waitForAsync(page, (id) => (window as any).__resizes[id] > 0, left);
   assert.equal(await resizes(left), 1, 'the release resizes the grid once');
   assert((await cols(left)) < startCols);
   assert((await width(left)) < startWidth - 200, 'the server keeps the released layout');
@@ -273,7 +266,8 @@ try {
   await page.locator('[style*="col-resize"]').last().dispatchEvent('pointercancel');
   await page.mouse.up();
   await dragEnded();
-  await page.waitForTimeout(300);
+  // absence: no resize follows.
+  await settled();
   assert.equal(Math.round(await width(left)), Math.round(beforeCancel));
   assert.equal(await resizes(left), 0, 'a canceled drag never resizes the grid');
   console.log('PASS a canceled drag keeps the layout and the grid');

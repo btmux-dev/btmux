@@ -1,8 +1,6 @@
 /** `btmux popup` and `[[popup]]` keys against the isolated browser-test stack. */
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { launchBrowser, waitForAsync } from './browser-test-utils';
+import { launchBrowser, poll, settled, waitForAsync, writeConfig } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -35,14 +33,10 @@ try {
     page.request.post(api(`/panes/${paneId}/input`), { data: { text: command, keys: ['Enter'] } });
   const screen = async () => (await page.request.get(api(`/panes/${paneId}/capture`))).text();
   const waitForOutput = async (text: string) => {
-    const deadline = Date.now() + 15_000;
     let last = '';
-    while (Date.now() < deadline) {
-      last = await screen();
-      if (last.includes(text)) return;
-      await page.waitForTimeout(50);
-    }
-    assert.fail(`never saw ${text} in:\n${last}`);
+    await poll(async () => (last = await screen()).includes(text), { timeout: 15_000 }).catch(() =>
+      assert.fail(`never saw ${text} in:\n${last}`),
+    );
   };
   const popup = page.locator(POPUP);
   // `innerText`, as the terminal is hidden until its replay is shown.
@@ -55,13 +49,8 @@ try {
   const closed = () => page.waitForSelector(POPUP, { state: 'detached' });
   // Its size once the open animation ends.
   const settledDialog = async () => {
-    let last = '';
-    for (;;) {
-      const box = JSON.stringify(await page.locator('dialog[open]').boundingBox());
-      if (box === last) return JSON.parse(box);
-      last = box;
-      await page.waitForTimeout(150);
-    }
+    await settled(page);
+    return page.locator('dialog[open]').boundingBox();
   };
   const terminalFocused = () =>
     page.evaluate(() => {
@@ -88,7 +77,7 @@ try {
   assert.deepEqual(await settledDialog(), fileBrowser);
   await page.waitForFunction(() => document.activeElement?.closest('[data-popup] [data-pane-terminal]') != null);
   await page.keyboard.press('Escape');
-  await page.waitForTimeout(200);
+  await settled(page);
   assert.equal(await popup.count(), 1, 'Esc goes to the program');
   await page.keyboard.type('hello');
   await page.keyboard.press('Enter');
@@ -97,7 +86,9 @@ try {
   assert(await terminalFocused(), 'the pane has focus again');
 
   // One argument is a command line; the caller's directory and environment apply.
-  await run(`clear; cd /tmp && "$BTMUX_BIN" popup -e FOO=bar 'echo "$FOO:$(pwd -P)"; read x; exit 3'; echo "rc=$?"; cd -`);
+  await run(
+    `clear; cd /tmp && "$BTMUX_BIN" popup -e FOO=bar 'echo "$FOO:$(pwd -P)"; read x; exit 3'; echo "rc=$?"; cd -`,
+  );
   await popupShows('bar:');
   assert(/bar:\/(private\/)?tmp/.test(await popup.innerText()), await popup.innerText());
   await page.keyboard.press('Enter');
@@ -112,10 +103,13 @@ try {
   // The overview closes its modal, which would make the overview inert, and
   // keeps its terminal, showing it again once closed.
   await page.waitForFunction(() => document.activeElement?.closest('[data-popup] [data-pane-terminal]') != null);
-  const popupTerminal = await page.evaluate(async (id) => {
-    const { useStore } = await import('/src/state/store.tsx' as string);
-    return ((window as any).__popupTerm = useStore.getState().terminals.get(id)) !== undefined;
-  }, (await popup.getAttribute('data-popup'))!);
+  const popupTerminal = await page.evaluate(
+    async (id) => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      return ((window as any).__popupTerm = useStore.getState().terminals.get(id)) !== undefined;
+    },
+    (await popup.getAttribute('data-popup'))!,
+  );
   await page.keyboard.press('Control+a');
   await page.keyboard.press('w');
   await page.waitForFunction(() => document.activeElement?.closest('[data-overview]'));
@@ -161,6 +155,8 @@ try {
     const session = useStore.getState().allSessions[0];
     return session.active_window === 1 && !useStore.getState().panesHidden;
   });
+  await settled(page);
+  // absence: no popup may open meanwhile.
   await page.waitForTimeout(300);
   assert.equal(
     await page.evaluate(() => {
@@ -182,9 +178,7 @@ try {
   assert.equal(await popup.count(), 0);
 
   // Without a tab showing the pane, or outside btmux, it runs in place.
-  await run(
-    `clear; p=$("$BTMUX_BIN" new-window -d); "$BTMUX_BIN" popup -t "$p" sh -c 'echo inline-run'; echo "rc=$?"`,
-  );
+  await run(`clear; p=$("$BTMUX_BIN" new-window -d); "$BTMUX_BIN" popup -t "$p" sh -c 'echo inline-run'; echo "rc=$?"`);
   await waitForOutput('rc=0');
   assert((await screen()).includes('inline-run'));
   assert.equal(await popup.count(), 0);
@@ -195,10 +189,7 @@ try {
   // A [[popup]] key runs its command in the pane's directory, through the shell;
   // `prefix prefix` reaches the program.
   await run(`clear; cd /tmp`);
-  writeFileSync(
-    join(configHome, 'btmux', 'config.toml'),
-    '[[popup]]\nkey = "u"\ncommand = "pwd -P; od -An -c; read x"\ntitle = "Bound"\n',
-  );
+  writeConfig('[[popup]]\nkey = "u"\ncommand = "pwd -P; od -An -c; read x"\ntitle = "Bound"\n');
   await waitForAsync(page, async () => {
     const { useStore } = await import('/src/state/store.tsx' as string);
     return useStore.getState().config?.popups.length === 1;
@@ -233,7 +224,9 @@ try {
     });
 
   // Clipboard and image pastes, and pane search, go to the popup.
-  await run(`clear; "$BTMUX_BIN" popup sh -c 'echo paste-ready; read -r a; read -r b; echo "got=$a,$b"; read -r x'; echo "rc=$?"`);
+  await run(
+    `clear; "$BTMUX_BIN" popup sh -c 'echo paste-ready; read -r a; read -r b; echo "got=$a,$b"; read -r x'; echo "rc=$?"`,
+  );
   await popupShows('paste-ready');
   await popupFocused();
   await page.evaluate(() =>
@@ -324,6 +317,8 @@ try {
   await page.keyboard.press('f');
   await page.waitForSelector('dialog[open]');
   await run(`clear; "$BTMUX_BIN" popup sh -c 'echo later; read -r x'; echo "rc=$?"`);
+  await settled(page);
+  // absence: the popup must not show over the file browser.
   await page.waitForTimeout(500);
   assert.equal(await popup.count(), 0);
   assert(

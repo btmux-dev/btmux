@@ -4,14 +4,11 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from 'playwright';
-import { launchBrowser, waitForAsync } from './browser-test-utils';
+import { launchBrowser, poll, settled, waitForAsync, writeConfig } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
 assert(token, 'BTMUX_AUTH_TOKEN is required');
-const configHome = process.env.BTMUX_TEST_CONFIG_HOME;
-assert(configHome, 'BTMUX_TEST_CONFIG_HOME is required');
-const configFile = join(configHome, 'btmux', 'config.toml');
 // Quick open searches the pane's directory.
 const dir = realpathSync(mkdtempSync(join(tmpdir(), 'btmux-vscode-keys-')));
 writeFileSync(join(dir, 'vk-target.txt'), 'vk');
@@ -20,7 +17,7 @@ const browser = await launchBrowser();
 
 /** Writes config.toml and waits for the tab to get it. */
 async function setConfig(page: Page, toml: string, applied: string) {
-  writeFileSync(configFile, toml);
+  writeConfig(toml);
   await waitForAsync(
     page,
     async (applied) => {
@@ -74,13 +71,8 @@ async function run(mac: boolean) {
       };
     });
   const waitForUi = async (check: (state: Awaited<ReturnType<typeof ui>>) => boolean, what: string) => {
-    const deadline = Date.now() + 10_000;
     let last = await ui();
-    while (!check(last)) {
-      assert(Date.now() < deadline, `${what}: ${JSON.stringify(last)}`);
-      await page.waitForTimeout(50);
-      last = await ui();
-    }
+    await poll(async () => check((last = await ui())), { message: () => `${what}: ${JSON.stringify(last)}` });
     return last;
   };
   const closeFileBrowser = () =>
@@ -164,14 +156,16 @@ async function run(mac: boolean) {
   await terminal(other).click();
   await page.keyboard.press('Control+g');
   await page.keyboard.press('Control+Shift+G');
-  await page.waitForTimeout(300);
+  // absence: Git mode doesn't open.
+  await settled(page);
   assert.equal((await ui()).fileBrowser, false, 'the second C-g went to the prefix');
   // Turned off, none work.
   await setConfig(page, 'vscode-keys = false\n', 'config.vscode_keys === false');
   await terminal(other).click();
   await page.keyboard.press(`${mod}+Shift+E`);
   await page.keyboard.press(`${mod}+Comma`);
-  await page.waitForTimeout(300);
+  // absence: neither opens.
+  await settled(page);
   assert.equal((await ui()).fileBrowser, false, 'vscode-keys = false');
   assert.equal(await dialog.count(), 0, 'vscode-keys = false');
   await setConfig(page, '', 'config.vscode_keys === true && config.prefix === "C-a"');
@@ -236,7 +230,8 @@ async function run(mac: boolean) {
     await setConfig(page, 'editor = "pane"\n', 'config.editor === "pane"');
     await terminal(added!).click();
     await page.keyboard.press('Meta+P');
-    await page.waitForTimeout(300);
+    // absence: no picker opens.
+    await settled(page);
     assert.equal(await picker(added!).count(), 0, 'editor = "pane"');
     await setConfig(page, '', 'config.editor === "native"');
     console.log(`PASS ${platform}: Cmd+P quick open`);

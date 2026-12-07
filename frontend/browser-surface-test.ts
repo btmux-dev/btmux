@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Page } from 'playwright';
-import { launchBrowser, waitForAsync } from './browser-test-utils';
+import { launchBrowser, poll, waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -23,6 +23,8 @@ addEventListener('mousedown', (e) => report('click:' + e.clientX + ',' + e.clien
 addEventListener('resize', () => report('size:' + innerWidth + 'x' + innerHeight));
 addEventListener('wheel', (e) => report('wheel:' + e.deltaY));
 document.getElementById('field').addEventListener('input', (e) => report('value:' + e.target.value));
+document.addEventListener('selectionchange', () => report('selection:' + getSelection()));
+addEventListener('select', (e) => report('select:' + e.target.id));
 report('size:' + innerWidth + 'x' + innerHeight + ':' + devicePixelRatio);
 report('agent:' + navigator.userAgent);
 report('focus:' + document.hasFocus());
@@ -154,13 +156,10 @@ const site = Bun.serve({
 });
 const pageUrl = `http://127.0.0.1:${site.port}/`;
 
-const until = async (what: string, predicate: () => boolean, timeout = 15_000) => {
-  const deadline = Date.now() + timeout;
-  while (!predicate()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}; log: ${JSON.stringify(log)}`);
-    await Bun.sleep(25);
-  }
-};
+const until = (what: string, predicate: () => boolean, timeout = 15_000) =>
+  poll(predicate, { timeout, interval: 25, message: () => `${what}; log: ${JSON.stringify(log)}` });
+/** The page's last reported selection. */
+const selection = () => log.findLast((entry) => entry.startsWith('selection:'));
 const logged = (entry: string) => until(entry, () => log.includes(entry));
 const canvas = '[data-browser-canvas]';
 const shown = (page: Page) =>
@@ -276,8 +275,10 @@ try {
   assert.equal(size.width, Math.round(size.cssWidth) * 2);
 
   // A quiet page sends no frames.
+  // absence: frames in flight arrive, then no more follow.
   await page.waitForTimeout(500);
   const framesBefore = await frameCount(page);
+  // absence: see above.
   await page.waitForTimeout(1500);
   assert.equal(await frameCount(page), framesBefore);
 
@@ -318,24 +319,26 @@ try {
   const copied = (expected: string) => waitForAsync(page, async (text) => (await navigator.clipboard.readText()) === text, expected, 5000);
   const wordBox = (await page.locator(canvas).boundingBox())!;
   await page.mouse.dblclick(wordBox.x + 90, wordBox.y + 232);
-  await page.waitForTimeout(150);
+  await until('the selection', () => selection() === 'selection:selectable');
   await page.keyboard.press('ControlOrMeta+c');
   await copied('selectable');
   await clickPage(page, 800, 500);
-  await page.waitForTimeout(150);
+  await until('no selection', () => selection() === 'selection:');
   await page.keyboard.press('ControlOrMeta+c');
+  // absence: the clipboard keeps its text.
   await page.waitForTimeout(400);
   assert.equal(await clipboard(), 'selectable', 'an empty selection must not change the clipboard');
   if (process.platform === 'darwin') {
     await clickPage(page, 200, 70);
     await page.keyboard.press('Meta+a');
-    await page.waitForTimeout(100);
+    await logged('select:field');
     await page.keyboard.press('Meta+c');
     await copied('x');
     await clickPage(page, 200, 300);
     await page.keyboard.press('Meta+a');
-    await page.waitForTimeout(100);
+    await logged('select:secret');
     await page.keyboard.press('Meta+c');
+    // absence: the clipboard keeps its text.
     await page.waitForTimeout(400);
     assert.equal(await clipboard(), 'x', 'a password field must not be copied');
   }
@@ -367,12 +370,16 @@ try {
   // Prefix keys stay btmux's: the page sees neither key, only the bare Control.
   const beforePrefix = log.length;
   await prefix(page, 'q');
+  // absence: the page gets neither key.
   await page.waitForTimeout(300);
   assert(
     !log.slice(beforePrefix).some((entry) => entry === 'down:q' || entry === 'down:a'),
     JSON.stringify(log.slice(beforePrefix)),
   );
-  await page.waitForTimeout(1500); // The pane numbers expire.
+  await waitForAsync(page, async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    return !useStore.getState().paneNumbersVisible;
+  });
 
   // The surface stays on its pane: a split shrinks the page and activates the new pane.
   log.length = 0;
@@ -400,6 +407,7 @@ try {
   await page.keyboard.press('Escape');
   await waitForAsync(page, (selector) => getComputedStyle(document.querySelector(selector as string)!).visibility === 'hidden', canvas);
   await logged('down:Escape');
+  // absence: no second Escape reaches the page.
   await page.waitForTimeout(200);
   assert.equal(log.filter((entry) => entry === 'down:Escape').length, 1);
   await waitForAsync(page, () => (window as any).browserSockets.every((s: WebSocket) => s.readyState === 3));

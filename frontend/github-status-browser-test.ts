@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { launchBrowser, waitForAsync } from './browser-test-utils';
+import { launchBrowser, waitForAsync, writeConfig } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -180,8 +180,7 @@ try {
   assert.equal(await branch.getByText('Branch feat').count(), 1);
   console.log('PASS a branch without a PR or checks links to its tree');
 
-  mkdirSync(path.join(configHome, 'btmux'), { recursive: true });
-  writeFileSync(path.join(configHome, 'btmux', 'config.toml'), '[github]\nenabled = false\n');
+  writeConfig('[github]\nenabled = false\n');
   await branch.waitFor({ state: 'detached', timeout: 15_000 });
   console.log('PASS [github] enabled = false hides it');
 

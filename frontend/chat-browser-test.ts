@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { devices, webkit, type Locator, type Page } from 'playwright';
-import { launchBrowser, waitForAsync } from './browser-test-utils';
+import { launchBrowser, poll, settled, waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -63,24 +63,23 @@ async function agentState(page: Page, pane: string): Promise<string | null> {
 
 /** `state`; `done` takes `idle` too, as the shown pane's turn end is seen at once. */
 async function waitState(page: Page, pane: string, state: string) {
-  const deadline = Date.now() + 20_000;
   let last: string | null = null;
-  while (Date.now() < deadline) {
-    last = await agentState(page, pane);
-    if (last === state || (state === 'done' && last === 'idle')) return;
-    await page.waitForTimeout(100);
+  try {
+    await poll(
+      async () => {
+        last = await agentState(page, pane);
+        return last === state || (state === 'done' && last === 'idle');
+      },
+      { timeout: 20_000, interval: 100 },
+    );
+  } catch {
+    const screen = await (await page.request.get(`${url}/api/panes/${pane}/capture`)).text();
+    assert.fail(`agent state stayed ${last}, not ${state}:\n${screen}`);
   }
-  const screen = await (await page.request.get(`${url}/api/panes/${pane}/capture`)).text();
-  assert.fail(`agent state stayed ${last}, not ${state}:\n${screen}`);
 }
 
 async function until(what: string, check: () => boolean | Promise<boolean>, timeout = 20_000) {
-  const deadline = Date.now() + timeout;
-  while (Date.now() < deadline) {
-    if (await check()) return;
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  assert.fail(`timed out waiting for ${what}`);
+  await poll(check, { timeout, interval: 100, message: `timed out waiting for ${what}` });
 }
 
 async function createChat(page: Page, body: Record<string, unknown>): Promise<string> {
@@ -110,7 +109,10 @@ try {
 
   // The context window's use is in the header, and on the chat's tile in the Agents view.
   const contextText = (scope: Locator) => scope.locator('[data-chat-context]').first();
-  await until('the context in the header', async () => (await contextText(surface(page, claude)).textContent()) === '42k / 1M · 4%');
+  await until(
+    'the context in the header',
+    async () => (await contextText(surface(page, claude)).textContent()) === '42k / 1M · 4%',
+  );
   await contextText(surface(page, claude)).hover();
   await page.getByText('42,000 of 1,000,000 tokens in context (4% used)', { exact: true }).waitFor();
   await page.mouse.move(0, 0);
@@ -118,7 +120,10 @@ try {
     const { useStore } = await import('/src/state/store.tsx' as string);
     useStore.getState().navigateFn('/agents/live');
   });
-  await page.locator(`[data-agent-row="${claude}"]`).getByRole('button', { name: 'Show live pane', exact: true }).click();
+  await page
+    .locator(`[data-agent-row="${claude}"]`)
+    .getByRole('button', { name: 'Show live pane', exact: true })
+    .click();
   const tile = page.locator(`[data-agent-tile="${claude}"]`);
   await until('the context on the tile', async () => (await contextText(tile).textContent()) === '42k / 1M · 4%');
   await page.evaluate(async () => {
@@ -134,7 +139,9 @@ try {
   await surface(page, claude).getByRole('button', { name: 'low effort', exact: true }).waitFor();
   assert(
     chatLog('claude').some(
-      (e) => (e.control as { subtype?: string; settings?: { effortLevel?: string } } | undefined)?.settings?.effortLevel === 'low',
+      (e) =>
+        (e.control as { subtype?: string; settings?: { effortLevel?: string } } | undefined)?.settings?.effortLevel ===
+        'low',
     ),
   );
 
@@ -155,7 +162,9 @@ try {
   await waitState(page, claude, 'done');
   assert(await composer(page, claude).evaluate((input) => input === document.activeElement), 'the input lost focus');
   // So does a popup over the chat's pane, once it closes.
-  const popup = await page.request.post(`${url}/api/panes/${claude}/popup`, { data: { command: { shell: 'sleep 1' } } });
+  const popup = await page.request.post(`${url}/api/panes/${claude}/popup`, {
+    data: { command: { shell: 'sleep 1' } },
+  });
   assert(popup.ok(), await popup.text());
   await page.waitForSelector('dialog[open] [data-popup]');
   await page.waitForSelector('dialog[open] [data-popup]', { state: 'detached' });
@@ -168,13 +177,19 @@ try {
   assert.equal(args[args.indexOf('--prompt-suggestions') + 1], 'true', args.join(' '));
   const ghost = surface(page, claude).locator('[data-chat-suggestion]');
   const suggestion = async () =>
-    ((await (await page.request.get(`${url}/api/panes/${claude}/chat`)).json()) as { state: { suggestion: string | null } })
-      .state.suggestion;
+    (
+      (await (await page.request.get(`${url}/api/panes/${claude}/chat`)).json()) as {
+        state: { suggestion: string | null };
+      }
+    ).state.suggestion;
   await say(page, claude, 'suggest something');
   await shows(page, claude, 'You said: suggest something');
   await ghost.waitFor();
   assert.equal(await suggestion(), 'run the tests');
-  await surface(page, claude).locator('[data-chat-input][data-chat-ghost]').getByText('run the tests', { exact: true }).waitFor();
+  await surface(page, claude)
+    .locator('[data-chat-input][data-chat-ghost]')
+    .getByText('run the tests', { exact: true })
+    .waitFor();
   // Typing hides it; emptying the input brings it back.
   await page.keyboard.type('x');
   await ghost.waitFor({ state: 'detached' });
@@ -183,7 +198,10 @@ try {
   const prompts = () => chatLog('claude').filter((entry) => entry.prompt !== undefined).length;
   const sent = prompts();
   await page.keyboard.press('Tab');
-  await until('the suggestion in the input', async () => (await composer(page, claude).innerText()).trim() === 'run the tests');
+  await until(
+    'the suggestion in the input',
+    async () => (await composer(page, claude).innerText()).trim() === 'run the tests',
+  );
   await ghost.waitFor({ state: 'detached' });
   assert(await composer(page, claude).evaluate((input) => input === document.activeElement), 'Tab moved focus');
   assert.equal(prompts(), sent, 'Tab sent the suggestion');
@@ -197,7 +215,9 @@ try {
   await say(page, claude, 'suggest long');
   await shows(page, claude, 'You said: suggest long');
   await ghost.waitFor();
-  const placeholder = surface(page, claude).locator('[data-chat-input][data-chat-ghost] > [aria-hidden="true"]').first();
+  const placeholder = surface(page, claude)
+    .locator('[data-chat-input][data-chat-ghost] > [aria-hidden="true"]')
+    .first();
   const box = await placeholder.evaluate((el) => ({
     height: el.getBoundingClientRect().height,
     clipped: el.scrollWidth > el.clientWidth,
@@ -299,8 +319,14 @@ try {
   assert.equal(await surface(page, claude).locator('.katex-display').count(), 1);
   // A formula too wide for the pane scrolls within the message.
   const wide = await surface(page, claude).evaluate((root) => {
-    const span = [...root.querySelectorAll<HTMLElement>('[data-chat-math-inline]')].find((s) => s.textContent?.includes('a30'))!;
-    return { right: span.getBoundingClientRect().right, edge: root.getBoundingClientRect().right, scrolls: span.scrollWidth > span.clientWidth };
+    const span = [...root.querySelectorAll<HTMLElement>('[data-chat-math-inline]')].find((s) =>
+      s.textContent?.includes('a30'),
+    )!;
+    return {
+      right: span.getBoundingClientRect().right,
+      edge: root.getBoundingClientRect().right,
+      scrolls: span.scrollWidth > span.clientWidth,
+    };
   });
   assert(wide.right <= wide.edge && wide.scrolls, JSON.stringify(wide));
   // In narrow panes the header wraps, keeping its controls inside.
@@ -310,7 +336,9 @@ try {
     // Its menus wrap rather than truncate.
     await until(`header menus untruncated at ${width}px`, () =>
       surface(page, claude).evaluate((root) =>
-        [...root.querySelectorAll<HTMLElement>('[data-chat-header] button *')].every((el) => el.scrollWidth <= el.clientWidth),
+        [...root.querySelectorAll<HTMLElement>('[data-chat-header] button *')].every(
+          (el) => el.scrollWidth <= el.clientWidth,
+        ),
       ),
     );
     for (const name of ['Render LaTeX', 'Chat actions', 'low effort']) {
@@ -330,7 +358,9 @@ try {
   await surface(page, claude).getByRole('button', { name: 'low effort', exact: true }).click();
   await page.getByRole('menuitem', { name: 'max', exact: true }).click();
   await until('max effort from a narrow header', () =>
-    chatLog('claude').some((e) => (e.control as { settings?: { effortLevel?: string } } | undefined)?.settings?.effortLevel === 'max'),
+    chatLog('claude').some(
+      (e) => (e.control as { settings?: { effortLevel?: string } } | undefined)?.settings?.effortLevel === 'max',
+    ),
   );
   await surface(page, claude).getByRole('button', { name: 'max effort', exact: true }).waitFor();
   await mathToggle.click();
@@ -350,8 +380,9 @@ try {
   await offline.getByRole('button', { name: 'Dismiss notification' }).click();
   await offline.locator('.astryx-toast').waitFor({ state: 'detached' });
   await offlineToggle.click();
-  await until('math rendered after a retry', async () =>
-    (await surface(offline, claude).evaluate((root) => root.querySelectorAll('.katex').length)) === 3,
+  await until(
+    'math rendered after a retry',
+    async () => (await surface(offline, claude).evaluate((root) => root.querySelectorAll('.katex').length)) === 3,
   );
   await offline.close();
 
@@ -396,7 +427,9 @@ try {
   }[];
   assert.equal(listed.find((a) => a.pane_id === claude)?.status.background, '1 shell');
   // Its own resumption would look like a waited-for prompt's turn.
-  const busy = await page.request.post(`${url}/api/panes/${claude}/prompt`, { data: { prompt: 'hi', timeout_ms: 1_000 } });
+  const busy = await page.request.post(`${url}/api/panes/${claude}/prompt`, {
+    data: { prompt: 'hi', timeout_ms: 1_000 },
+  });
   assert.equal(busy.status(), 409, await busy.text());
   writeFileSync(join(agents, 'background-done'), '');
   await shows(page, claude, 'The background job finished.');
@@ -436,6 +469,8 @@ try {
   });
   assert(next.ok(), await next.text());
   await shows(page, claude, 'You said: while following');
+  await settled(page);
+  // absence: following, the reply must not raise New messages.
   await page.waitForTimeout(300);
   assert(!(await newMessages.isVisible()), 'New messages while following');
   await until('following the reply', atBottom);
@@ -447,7 +482,9 @@ try {
   });
   await newMessages.click();
   await until('following the stream', () =>
-    scroller.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 10 && el.hasAttribute('data-astryx-scroll-anchoring')),
+    scroller.evaluate(
+      (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 10 && el.hasAttribute('data-astryx-scroll-anchoring'),
+    ),
   );
   assert((await long).ok());
   await shows(page, claude, 'Line 59 of a long reply.');
@@ -458,7 +495,7 @@ try {
   const slash = async (text: string) => {
     await say(page, claude, text);
     // Enter may first pick the command from its menu.
-    await page.waitForTimeout(300);
+    await settled(page);
     if ((await composer(page, claude).innerText()).trim()) await composer(page, claude).press('Enter');
   };
   const reset = (text: string) => surface(page, claude).locator('[data-chat-row="reset"]', { hasText: text });
@@ -571,7 +608,11 @@ try {
   const switched = chatLog('codex').findLast((e) => e.mode)?.mode as Record<string, unknown>;
   assert.equal(switched.approvalPolicy, 'untrusted');
   assert.equal(switched.approvalsReviewer, 'user');
-  assert.deepEqual(switched.sandboxPolicy, { type: 'workspaceWrite', writableRoots: ['/fake-root'], networkAccess: true });
+  assert.deepEqual(switched.sandboxPolicy, {
+    type: 'workspaceWrite',
+    writableRoots: ['/fake-root'],
+    networkAccess: true,
+  });
   // A nearly full context shows as a warning.
   await say(page, codex, 'full context');
   const codexContext = surface(page, codex).locator('[data-chat-context]');
@@ -579,7 +620,12 @@ try {
   assert.match((await codexContext.getAttribute('class')) ?? '', /\btext-warning\b/);
 
   // A model without efforts, named as it resolves, offers none.
-  const haiku = await createChat(page, { pane_id: first, agent: 'claude', model: 'fake-haiku-1', prompt: 'hello haiku' });
+  const haiku = await createChat(page, {
+    pane_id: first,
+    agent: 'claude',
+    model: 'fake-haiku-1',
+    prompt: 'hello haiku',
+  });
   await shows(page, haiku, 'You said: hello haiku');
   await until('the model read as taking no effort', async () => {
     const read = (await (await page.request.get(`${url}/api/panes/${haiku}/chat`)).json()) as {
@@ -587,7 +633,12 @@ try {
     };
     return read.events.some((e) => e.type === 'session_info' && e.info?.efforts?.length === 0);
   });
-  assert.equal(await surface(page, haiku).getByRole('button', { name: /effort$/ }).count(), 0);
+  assert.equal(
+    await surface(page, haiku)
+      .getByRole('button', { name: /effort$/ })
+      .count(),
+    0,
+  );
   await surface(page, haiku).getByRole('button', { name: 'Chat actions', exact: true }).click();
   assert.equal(await page.getByRole('menuitem', { name: /^Effort/ }).count(), 0);
   await page.getByRole('menuitem', { name: 'End the chat and close the pane', exact: true }).click();
@@ -631,7 +682,8 @@ try {
   await page.keyboard.up('c');
   await page.keyboard.up('Control');
   await hint.getByText('Press Ctrl+C again to close', { exact: true }).waitFor();
-  await page.waitForTimeout(300);
+  // Closing would be a control command, ahead of settled's ping.
+  await settled(page);
   assert.equal(await paneOf(keys).count(), 1, 'a held Ctrl+C keeps the pane');
   await keysInput.press('ArrowLeft');
   await hint.waitFor({ state: 'detached', timeout: 5_000 });
@@ -676,7 +728,19 @@ try {
     page.evaluate(async (pane) => {
       const { useStore } = await import('/src/state/store.tsx' as string);
       useStore.setState({
-        tasks: pane ? [{ phase: 'running', steps: [], planner_pane: null, implementer_pane: pane }] : [],
+        // Enough of a task for the status bar's task dots too.
+        tasks: pane
+          ? [
+              {
+                id: 999,
+                phase: 'running',
+                attention: null,
+                steps: [{ kind: 'implement', launched: true }],
+                planner_pane: null,
+                implementer_pane: pane,
+              },
+            ]
+          : [],
       });
     }, pane);
   await setTasks(owned);
@@ -686,7 +750,8 @@ try {
   await ownedInput.press('Control+c');
   await ownedHint.getByText('This chat belongs to a task', { exact: true }).waitFor();
   await ownedInput.press('Control+c');
-  await page.waitForTimeout(500);
+  // Closing would be a control command, ahead of settled's ping.
+  await settled(page);
   await ownedHint.getByText('This chat belongs to a task', { exact: true }).waitFor();
   assert.equal(await paneOf(owned).count(), 1, "the task's chat stays");
   await setTasks(null);
@@ -722,7 +787,10 @@ try {
   // Antigravity CLI over ACP, ending the chat.
   const agy = await createChat(page, { pane_id: first, agent: 'agy', prompt: 'hello agy' });
   await shows(page, agy, 'You said: hello agy');
-  await until('the context over ACP', async () => (await surface(page, agy).locator('[data-chat-context]').textContent()) === '42k / 1M · 4%');
+  await until(
+    'the context over ACP',
+    async () => (await surface(page, agy).locator('[data-chat-context]').textContent()) === '42k / 1M · 4%',
+  );
   await surface(page, agy).getByRole('button', { name: 'Chat actions', exact: true }).click();
   await page.getByRole('menuitem', { name: 'End the chat and close the pane', exact: true }).click();
   await surface(page, agy).waitFor({ state: 'detached', timeout: 20_000 });
@@ -841,7 +909,10 @@ try {
   await page.locator(`[data-pane-id="${first}"] [data-pane-terminal]`).click();
   await chatButton.waitFor({ state: 'hidden' });
   await prefixA();
-  await page.getByRole('region', { name: 'Notifications' }).getByText(/No chat agent is installed/).waitFor();
+  await page
+    .getByRole('region', { name: 'Notifications' })
+    .getByText(/No chat agent is installed/)
+    .waitFor();
   assert.equal(await picker.count(), 0);
 
   assert.deepEqual(errors, []);

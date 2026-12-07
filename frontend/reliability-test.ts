@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { launchBrowser, waitForAsync } from './browser-test-utils';
+import { command, launchBrowser, poll, waitForAsync, writeConfig } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -95,8 +95,17 @@ try {
     },
     pane,
   );
-  await page.waitForTimeout(250);
-  const before = await readTerminal();
+  // The prompt follows the output; wait until two reads agree.
+  let before = '';
+  await poll(
+    async () => {
+      const now = await readTerminal();
+      const same = now === before;
+      before = now;
+      return same;
+    },
+    { interval: 250 },
+  );
   const oldCount = await page.evaluate(
     (id) => (window as any).testSockets.filter((s: WebSocket) => s.url.includes(`/ws/pane/${id}`)).length,
     pane,
@@ -112,8 +121,10 @@ try {
       (window as any).testSockets.filter((s: WebSocket) => s.url.includes(`/ws/pane/${id}`)).length > count,
     { id: pane, count: oldCount },
   );
-  await page.waitForTimeout(250);
-  assert.equal(await readTerminal(), before, 'reconnect must preserve output without duplication');
+  let after = '';
+  await poll(async () => (after = await readTerminal()) === before, {
+    message: () => `reconnect must preserve output without duplication: ${JSON.stringify(after)}`,
+  });
   console.log('PASS authentication, origin rejection, pane reconnect and replay');
 
   // Text frames are control messages only; a bad one must not reach the shell.
@@ -200,7 +211,7 @@ try {
     const configFile = path.join(configHome, 'btmux', 'config.toml');
     const original = readFileSync(configFile, 'utf8');
     const banner = page.getByText('Config error: config.toml was rejected');
-    writeFileSync(configFile, 'not-a-setting = true\n');
+    writeConfig('not-a-setting = true\n');
     await banner.waitFor();
     const details = page.getByText('unknown field `not-a-setting`');
     assert.equal(await details.count(), 0, 'the full error must stay behind the button');
@@ -209,12 +220,7 @@ try {
     await page.keyboard.press('Escape');
     await details.waitFor({ state: 'detached' });
     // Settings changes keep the warning while the file is still rejected.
-    await page.evaluate(() =>
-      (window as any).testSockets
-        .findLast((s: WebSocket) => new URL(s.url).pathname === '/ws/control')
-        .send(JSON.stringify({ type: 'update_config', update: { animations: true } })),
-    );
-    await page.waitForTimeout(500);
+    await command(page, { type: 'update_config', update: { animations: true } });
     assert(await banner.isVisible(), 'the config error must stay visible');
     // Fixing the file removes the banner and closes an open error dialog.
     await page.getByRole('button', { name: 'Show error' }).click();
@@ -241,7 +247,7 @@ try {
         );
     };
     let ready = await rebuilt();
-    writeFileSync(configFile, '[terminal]\nfont-size = 36\ndisable-stdin = true\n');
+    writeConfig('[terminal]\nfont-size = 36\ndisable-stdin = true\n');
     await ready();
     const terminal = await page.evaluate(async (id) => {
       const { useStore } = await import('/src/state/store.tsx' as string);
@@ -261,6 +267,7 @@ try {
       const { useStore } = await import('/src/state/store.tsx' as string);
       useStore.getState().terminals.get(id).paste('echo PASTED_$((6*7))\n');
     }, pane);
+    // absence: the input never reaches the PTY, which nothing reports.
     await page.waitForTimeout(500);
     const output = await (await fetch(`${url}/api/panes/${pane}/output`, { headers })).text();
     assert(!/TYPED|PASTED/.test(await readTerminal()), 'disabled input must not echo locally');
@@ -271,7 +278,7 @@ try {
     console.log('PASS rows fit the font and disable-stdin blocks input');
 
     // Save merges the settings into config.toml, keeping what's there.
-    writeFileSync(configFile, '# mine\nanimations = true\n');
+    writeConfig('# mine\nanimations = true\n');
     const dialog = page.locator('dialog[open]');
     const saveLevel = async (level: string) => {
       await page.getByRole('button', { name: 'Settings', exact: true }).first().click();

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from 'playwright';
-import { launchBrowser, waitForAsync } from './browser-test-utils';
+import { launchBrowser, poll, settled, waitForAsync, writeConfig } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -41,9 +41,7 @@ const main = join(dir, 'main.fake');
 writeFileSync(main, 'let thing = bad;\nuse thing;\nworse\nend\n');
 writeFileSync(join(dir, 'other.fake'), 'thing defined here\n');
 mkdirSync(lspDir, { recursive: true });
-mkdirSync(join(configHome, 'btmux'), { recursive: true });
-writeFileSync(
-  join(configHome, 'btmux', 'config.toml'),
+writeConfig(
   '[language-server.fake]\ncommand = "fake-lsp"\n[[language]]\nname = "fake"\nfile-types = ["fake"]\nlanguage-servers = ["fake"]\n' +
     '[[language]]\nname = "rust"\nfile-types = ["rs"]\nlanguage-servers = ["fake"]\n' +
     // Two servers for one file, started only by the last test.
@@ -108,17 +106,35 @@ const wordRect = (page: Page, paneId: string, line: number, word: string) =>
     { id: paneId, line, word },
   );
 
-const until = async (what: string, check: () => boolean | Promise<boolean>) => {
-  for (let i = 0; i < 200; i++) {
-    if (await check()) return;
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  throw new Error(`timed out waiting for ${what}`);
+const until = (what: string, check: () => boolean | Promise<boolean>) => poll(check, { message: what });
+
+/** Diagnostics the tabs got for main.duo: which server, for which version. */
+const duoPublishes: { server: number; version: number }[] = [];
+/** Wait until both of main.duo's servers published for its `text` or later. */
+const duoPublished = async (text: string) => {
+  const versions = () =>
+    [...log().matchAll(/^version (\d+) (".*")$/gm)].filter((m) => JSON.parse(m[2]) === text).map((m) => +m[1]);
+  await until(`the servers synced ${JSON.stringify(text)}`, () => versions().length > 0);
+  const version = Math.max(...versions());
+  await poll(() => new Set(duoPublishes.filter((p) => p.version >= version).map((p) => p.server)).size === 2, {
+    message: () => `both servers' diagnostics for version ${version}: ${JSON.stringify(duoPublishes)}`,
+  });
 };
 
 try {
   const page = await (await browser.newContext({ viewport: { width: 1200, height: 800 } })).newPage();
   page.on('pageerror', (error) => console.error('page error:', error.message));
+  page.on('websocket', (socket) => {
+    if (!socket.url().includes('/ws/editor')) return;
+    socket.on('framereceived', ({ payload }) => {
+      if (typeof payload !== 'string' || !payload.includes('publishDiagnostics') || !payload.includes('main.duo')) return;
+      const { server, message } = JSON.parse(payload);
+      // Each diagnostic's version; one with none is current.
+      const versions: (number | null)[] = message?.params?.versions ?? [];
+      const known = versions.filter((v): v is number => v != null);
+      duoPublishes.push({ server, version: known.length ? Math.min(...known) : Infinity });
+    });
+  });
   await page.goto(url);
   await page.getByLabel('Access token').fill(token);
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
@@ -274,6 +290,7 @@ try {
   await editorRoot.waitFor({ state: 'hidden' });
   writeFileSync(join(dir, 'ask.fake'), 'x\n');
   await until('the watched question', () => /watched .*ask\.fake/.test(log()));
+  // absence: the question stays back while only the terminal shows.
   await page.waitForTimeout(500);
   assert.equal(await page.getByText('Fetch the inputs?').count(), 0, 'a question over the terminal');
   await api(`/api/panes/${paneId}/open-editor`, 'POST', { path: main, line: 1, editor: 'native' });
@@ -293,6 +310,7 @@ try {
   await question.waitFor();
   const terminal = (await api(`/api/panes/${paneId}/split`, 'POST', { direction: 'right' })).pane_id;
   await question.waitFor({ state: 'hidden' });
+  // absence: hiding it sends no answer.
   await page.waitForTimeout(300);
   assert.equal(fetches(), asked);
   assert(!log().includes('answer window/showMessageRequest null'), 'the question was answered');
@@ -409,6 +427,7 @@ try {
   const completions = page.locator('.cm-tooltip-autocomplete');
   // Enter right after the list opens is ignored (autocomplete's interaction delay).
   const acceptCompletion = async () => {
+    // Delay: autocomplete's interaction delay is time, not state.
     await page.waitForTimeout(150);
     await page.keyboard.press('Enter');
   };
@@ -430,7 +449,7 @@ try {
   await api(`/api/panes/${paneId}/open-editor`, 'POST', { path: join(dir, 'other.fake'), line: 1, editor: 'native' });
   await until('other.fake', async () => (await lines(page, paneId))?.startsWith('thing defined here') ?? false);
   await until('the late resolve', () => log().includes('resolve slowImport'));
-  await page.waitForTimeout(1000);
+  await until('the late import in complete.fake', () => log().includes('"use slow;\\nuse lib;'));
   await api(`/api/panes/${paneId}/open-editor`, 'POST', { path: complete, line: 1, editor: 'native' });
   await until(
     'the late import',
@@ -728,6 +747,7 @@ try {
   await page.getByText('Confirm, then run includes changes that need confirmation: Comment out').waitFor();
   await page.keyboard.press('Escape');
   await until('the dismissed confirmation', async () => (await page.getByText('Apply all changes').count()) === 0);
+  // absence: no command runs.
   await page.waitForTimeout(500);
   assert.equal(runs(), 0);
   await page.keyboard.press('ControlOrMeta+.');
@@ -808,12 +828,15 @@ try {
   await page.keyboard.press('ControlOrMeta+End');
   await page.keyboard.press('Enter');
   await page.keyboard.type('lazy ');
+  const invoked = () => (log().match(/^inline 1$/gm) ?? []).length;
+  const asks = invoked();
   await optionKey('Backslash', '«');
-  await page.waitForTimeout(200);
+  await until('the slow suggestion asked for', () => invoked() > asks);
   await page.keyboard.press('Escape');
-  await page.waitForTimeout(1500);
+  await until('its cancellation', () => /^\$\/cancelRequest$/m.test(log()));
+  // absence: the suggestion, 700 ms late, doesn't show.
+  await page.waitForTimeout(1000);
   assert.equal(await ghostText(), null);
-  assert.match(log(), /^\$\/cancelRequest$/m);
   console.log('PASS dismissed inline completions stay dismissed');
 
   // A restarted server's watches work too.
@@ -861,14 +884,15 @@ try {
   // A line added above: the second server's warning on it comes after the
   // editor synced (1 s), the first server's update 2 s late. Meanwhile its
   // error stays on its text. Its late update for formatting comes first.
-  await page.waitForTimeout(2500);
+  await duoPublished('bad clean FMT\n');
   await page.keyboard.press('ControlOrMeta+Home');
   await page.keyboard.type('lint\n');
   await until('the new warning', async () => (await pane.locator('.cm-lintRange-warning').count()) === 1);
   const error = pane.locator('.cm-lintRange-error');
   assert.equal(await error.textContent(), 'bad');
   await until('the first server', () => /version \d+ "lint\\nbad clean FMT\\n"/.test(log()));
-  await page.waitForTimeout(2500);
+  await duoPublished('lint\nbad clean FMT\n');
+  await settled(page);
   assert.equal(await error.textContent(), 'bad');
   console.log("PASS a server's diagnostics stay on their text while another publishes");
 
@@ -896,6 +920,7 @@ try {
   await inText();
   // It stays open after a jump; a right click doesn't jump.
   await duoRows.nth(1).click({ button: 'right' });
+  // absence: the cursor doesn't move.
   await page.waitForTimeout(300);
   await pane.getByText('Ln 2, Col 1', { exact: true }).waitFor();
 
@@ -985,6 +1010,7 @@ try {
   await page.keyboard.type(' fa');
   const suggestion = completions.locator('.cm-completionLabel', { hasText: 'fakeCompletion' });
   await suggestion.waitFor();
+  // absence: the other server's failure doesn't close the list.
   await page.waitForTimeout(1000);
   assert(await suggestion.isVisible(), 'the failed request closed completion');
   await page.keyboard.press('Escape');
@@ -1044,6 +1070,7 @@ try {
     await typeAndDelete();
     await until('the edit', async () => (await lines(page, paneId)) === ' bad bad\n');
     await until(`${path}'s fresh errors`, async () => (await errorTexts()).join() === 'bad,bad');
+    // absence: late publishes (300 ms for drowsy) don't move them.
     await page.waitForTimeout(800);
     assert.deepEqual(await errorTexts(), ['bad', 'bad']);
   }
@@ -1064,6 +1091,7 @@ try {
   await until('the reopened file', async () => (await lines(page, paneId)) === ' bad yyyy bad\n');
   for (let i = 0; i < 20 && (await errorTexts()).length < 2; i++) {
     for (const text of await errorTexts()) assert.equal(text, 'bad');
+    // absence: until the late errors come, none shows on other text.
     await page.waitForTimeout(100);
   }
   await until('the late errors', async () => (await errorTexts()).join() === 'bad,bad');
@@ -1077,13 +1105,22 @@ try {
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   await editorRoot.waitFor({ state: 'hidden' });
+  const watched = () => (log().match(/^watched .*ask\.fake/gm) ?? []).length;
+  const seen = watched();
   writeFileSync(join(dir, 'ask.fake'), 'z\n');
-  await page.waitForTimeout(500);
+  await until('the question asked', () => watched() > seen);
   const later = await page.context().newPage();
+  let attached = false;
+  later.on('websocket', (socket) => {
+    if (!socket.url().includes('/ws/editor')) return;
+    socket.on('framereceived', ({ payload }) => {
+      if (typeof payload === 'string' && payload.includes('"capabilities"')) attached = true;
+    });
+  });
   await later.goto(page.url());
   await until('the hidden file in the later tab', async () => (await lines(later, paneId))?.startsWith('let') ?? false);
-  // Its client attaches to the server.
-  await later.waitForTimeout(1000);
+  await until('its client attached to the server', () => attached);
+  await settled(later);
   await page.close();
   await api(`/api/panes/${paneId}/open-editor`, 'POST', { path: main, line: 1, editor: 'native' });
   await later.getByText('Fetch', { exact: true }).click();

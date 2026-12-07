@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { launchBrowser, waitForAsync } from './browser-test-utils';
+import { launchBrowser, poll, settled, waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -68,13 +68,18 @@ try {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   const sentFrames: string[] = [];
+  const filesReplies = new Set<string>();
   page.on('websocket', (socket) => {
     socket.on('framesent', ({ payload }) => {
       if (typeof payload === 'string') sentFrames.push(payload);
     });
+    if (socket.url().includes('/ws/files')) {
+      socket.on('framereceived', ({ payload }) => {
+        if (typeof payload === 'string') filesReplies.add(/^\{"id":"([^"]*)"/.exec(payload)?.[1] ?? '');
+      });
+    }
   });
   const framesSent = (kind: string) => sentFrames.filter((frame) => frame.includes(kind)).length;
-  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
   await page.goto(`${url}/s/${encodeURIComponent(session.name)}`);
   await page.getByLabel('Access token').fill(token);
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
@@ -167,10 +172,7 @@ try {
     await page.getByText(hint, { exact: true }).waitFor();
     const shown = async () =>
       (await preview.getByText(/^ctx\d\s*$/).allInnerTexts()).map((line) => line.trim()).join(' ');
-    for (let attempt = 0; attempt < 50 && (await shown()) !== expected; attempt++) {
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-    assert.equal(await shown(), expected);
+    await poll(async () => (await shown()) === expected, { message: `context ${expected}` });
   };
   await page.keyboard.press('+');
   await assertContext('-U4', 'ctx2 ctx3 ctx4 ctx5');
@@ -260,7 +262,9 @@ try {
   await summary.getByRole('status').filter({ hasText: '4 files changed' }).waitFor();
   const commitFetches = framesSent('git_commit_diff');
   await page.keyboard.type('ap');
-  await pause(300);
+  await settled(page);
+  // absence: no refetch follows the filter.
+  await page.waitForTimeout(300);
   assert.equal(framesSent('git_commit_diff'), commitFetches, 'a filter keeping the commit does not refetch it');
   await page.keyboard.press('Enter');
   const jumpSettled = async (name: string) => {
@@ -271,8 +275,9 @@ try {
           element.getBoundingClientRect().top - element.closest('[data-preview-viewport]')!.getBoundingClientRect().top,
       );
     let last = await offset();
-    for (let stable = 0; stable < 3;) {
-      await new Promise((resolve) => setTimeout(resolve, 150));
+    for (let stable = 0; stable < 3; ) {
+      // absence: the offset holds while the chunks around it draw.
+      await page.waitForTimeout(150);
       const next = await offset();
       stable = next === last ? stable + 1 : 0;
       last = next;
@@ -358,14 +363,19 @@ try {
   assert.equal(await statusDiff.getByText('untracked 20000', { exact: true }).count(), 0, 'a file stops at its cap');
   assert.equal(await statusDiff.getByText('untracked 10000', { exact: true }).count(), 0, 'skipped rows are not drawn');
   const statusFetches = framesSent('git_diff');
+  await page.evaluate(async () => {
+    const { useFileStore } = await import('/src/state/fileStore.ts' as string);
+    (window as any).shownDiff = useFileStore.getState().gitDiff;
+    useFileStore.getState().setGitStatus({ ...useFileStore.getState().gitStatus });
+  });
+  await poll(() => framesSent('git_diff') > statusFetches, { message: 'a new status refetches the diff' });
+  const refetch = JSON.parse(sentFrames.filter((frame) => frame.includes('git_diff')).at(-1)!).id;
+  await poll(() => filesReplies.has(refetch), { message: 'the refetched diff arrives' });
+  await settled(page);
   const keptDiff = await page.evaluate(async () => {
     const { useFileStore } = await import('/src/state/fileStore.ts' as string);
-    const shown = useFileStore.getState().gitDiff;
-    useFileStore.getState().setGitStatus({ ...useFileStore.getState().gitStatus });
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-    return useFileStore.getState().gitDiff === shown;
+    return useFileStore.getState().gitDiff === (window as any).shownDiff;
   });
-  assert(framesSent('git_diff') > statusFetches, 'a new status refetches the diff');
   assert(keptDiff, 'an unchanged diff keeps its rows');
   await statusRow('u-next.txt').click();
   await statusDiff.getByText('next 0', { exact: true }).waitFor();

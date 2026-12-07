@@ -46,13 +46,20 @@ export async function waitForAsync<Arg, R>(
  */
 export async function poll<R>(
   predicate: () => Promise<R> | R,
-  { timeout = 10_000, interval = 50, message }: { timeout?: number; interval?: number; message?: string } = {},
+  {
+    timeout = 10_000,
+    interval = 50,
+    message,
+  }: { timeout?: number; interval?: number; message?: string | (() => string) } = {},
 ): Promise<R> {
   const deadline = Date.now() + timeout;
   for (;;) {
     const value = await predicate();
     if (value) return value;
-    if (Date.now() > deadline) throw new Error(`poll timed out after ${timeout}ms: ${message ?? predicate}`);
+    if (Date.now() > deadline)
+      throw new Error(
+        `poll timed out after ${timeout}ms: ${(typeof message === 'function' ? message() : message) ?? predicate}`,
+      );
     await Bun.sleep(interval);
   }
 }
