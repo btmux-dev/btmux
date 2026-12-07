@@ -463,8 +463,9 @@ its input with Ctrl+U in the pane, or submit it."
                 watch.seen_working |= status.state == AgentState::Working;
                 watch.settled_since = None;
                 watch.unsent = None;
-                if status.state == AgentState::Working && task.steps[index].dismissed {
-                    // Its next stop asks again.
+                if status.state == AgentState::Working {
+                    // Its next stop asks again. Checked on the task itself, as
+                    // the user may have dismissed it since `task` was read.
                     state.read().await.tasks.update(task.id, |task| {
                         if let Some(step) = task.steps.get_mut(index) {
                             step.dismissed = false;
@@ -2388,6 +2389,27 @@ mod tests {
                 .unwrap();
             assert!(get(&state, task.id).await.attention.is_none());
         }
+        // Dismissed after a pass read the task, as the agent works again:
+        // still cleared.
+        set_state(&state, pane, AgentState::Working).await;
+        runner
+            .step(&state, &get(&state, task.id).await)
+            .await
+            .unwrap();
+        set_state(&state, pane, AgentState::Idle).await;
+        runner
+            .step(&state, &get(&state, task.id).await)
+            .await
+            .unwrap();
+        let stale = get(&state, task.id).await;
+        assert!(stale.attention.is_some() && !stale.steps[0].dismissed);
+        crate::tasks::act(&state, task.id, dismiss.clone())
+            .await
+            .unwrap();
+        set_state(&state, pane, AgentState::Working).await;
+        runner.step(&state, &stale).await.unwrap();
+        assert!(!get(&state, task.id).await.steps[0].dismissed);
+
         // Another turn without a report asks again.
         set_state(&state, pane, AgentState::Working).await;
         runner
@@ -2609,6 +2631,15 @@ mod tests {
             attention.message.as_deref(),
             Some("The agent stopped on an error: tests failed.")
         );
+
+        // Dismissed, the error doesn't come back while the agent stays stopped.
+        let dismiss = crate::tasks::TaskAction::Dismiss;
+        crate::tasks::act(&state, task.id, dismiss).await.unwrap();
+        runner
+            .step(&state, &get(&state, task.id).await)
+            .await
+            .unwrap();
+        assert!(get(&state, task.id).await.attention.is_none());
     }
 
     #[cfg(unix)]
