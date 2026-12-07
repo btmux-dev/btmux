@@ -8,6 +8,8 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+## [0.0.242] - 2026-12-07
+
 ### Added
 
 - `<prefix> + T` (the `new-task` action, also in the command palette) opens
@@ -31,9 +33,6 @@ actions, saved state, and API types can change in any release.
 
 - A chat's "New messages" button goes away once you scroll back to the bottom,
   not only when clicked.
-
-### Fixed
-
 - Closing the overview no longer leaves the keyboard on nothing after the
   command palette, session switcher, or file browser was open
   ([#296](https://github.com/btmux-dev/btmux/pull/296)).
