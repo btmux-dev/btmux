@@ -718,7 +718,8 @@ impl Acp {
         self.report_work(out);
     }
 
-    /// Grok's running tasks or subagents, listed after a resume.
+    /// Grok's running tasks or subagents, listed after a resume, when the
+    /// chat knows of none.
     fn listed(&mut self, method: &str, result: &Value, out: &mut Out) {
         // Grok wraps the result in another `result`.
         let result = if result["result"].is_object() {
@@ -752,8 +753,7 @@ impl Acp {
                 .filter_map(|task| Some(grok_task(task["task_id"].as_str()?, task)))
                 .collect()
         };
-        self.work
-            .retain(|task| (task.kind == BackgroundKind::Agent) != agents);
+        // Added to what notifications said meanwhile: a list may predate them.
         for task in listed {
             if !self.ended.contains(&task.id) && !self.work.iter().any(|t| t.id == task.id) {
                 self.work.push(task);
@@ -2316,7 +2316,13 @@ mod tests {
         assert_eq!(lists.len(), 2);
         assert_eq!(lists[0].0, "_x.ai/task/list");
         let mut out = Out::default();
-        // A task that ended while the list was asked for stays ended.
+        // A task that ended while the list was asked for stays ended, and
+        // one that started then stays started.
+        acp.receive(
+            json!({"jsonrpc": "2.0", "method": "_x.ai/task_backgrounded", "params": {"sessionId": "s",
+                "update": {"sessionUpdate": "task_backgrounded", "task_id": "t0", "command": "npm test"}}}),
+            &mut out,
+        );
         acp.receive(
             json!({"jsonrpc": "2.0", "method": "_x.ai/task_completed", "params": {"sessionId": "s",
                 "update": {"sessionUpdate": "task_completed", "task_snapshot": {"task_id": "t2"}}}}),
@@ -2347,6 +2353,7 @@ mod tests {
         assert_eq!(
             tasks,
             [
+                ("t0", BackgroundKind::Shell, "npm test"),
                 ("t1", BackgroundKind::Shell, "Build"),
                 ("t4", BackgroundKind::Monitor, "Watch the log"),
                 ("a1", BackgroundKind::Agent, "Review"),
