@@ -381,11 +381,16 @@ async function runFile(index: number, entry: Run) {
             if (streaming) out.write(chunk);
           });
         }
-        const [code] = await Promise.all([
-          exited(child),
-          new Promise((resolve) => child.stdout!.once('close', resolve)),
-          new Promise((resolve) => child.stderr!.once('close', resolve)),
+        const code = await exited(child);
+        // Drain the pipes, but not forever: a process the test left behind may hold them.
+        await Promise.race([
+          Promise.all(
+            [child.stdout!, child.stderr!].map((stream) => new Promise((resolve) => stream.once('close', resolve))),
+          ),
+          Bun.sleep(2000),
         ]);
+        child.stdout!.destroy();
+        child.stderr!.destroy();
         await new Promise((resolve) => file.end(resolve));
         live.delete(child);
         return code;
