@@ -101,7 +101,8 @@ export async function launchBrowser(type: BrowserType = chromium, options: Launc
     const closePage = page.close.bind(page);
     page.close = async (...closeArgs) => {
       await closePage(...closeArgs);
-      await closeContext();
+      // With `runBeforeUnload` the page may stay open; the close event handles it.
+      if (!closeArgs[0]?.runBeforeUnload) await closeContext();
     };
     // A page closing itself (`window.close()`).
     page.once('close', () => void closeContext());
