@@ -303,8 +303,16 @@ const binary = path.resolve(root, process.env.CARGO_TARGET_DIR ?? 'target', 'deb
 type Result = { file: string; run: number; ok: boolean; seconds: number; step?: string; dir?: string };
 const results: Result[] = [];
 
-/** Where a failed test's output says it stopped. */
-function failedStep(output: string) {
+/** Where a failed test's output says it stopped: its step, and its line in the test file. */
+function failedStep(test: string, output: string) {
+  const where = whereStep(output);
+  const file = path.basename(test);
+  const escaped = file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const line = new RegExp(`at (?:.*[/\\\\])?${escaped}:(\\d+)`).exec(output)?.[1];
+  return line ? `${where} (${file}:${line})` : where;
+}
+
+function whereStep(output: string) {
   let current: string | undefined;
   let passed: string | undefined;
   for (const line of output.split('\n')) {
@@ -401,7 +409,7 @@ async function runFile(index: number, entry: Run) {
   if (code !== 0 && interrupted) {
     console.error(`interrupted ${label(entry)}; stack logs in ${dir}`);
   } else if (code !== 0) {
-    const step = failedStep(output);
+    const step = failedStep(test, output);
     results.push({ file: test, run: entry.run, ok: false, seconds, step, dir });
     console.error(`FAIL ${label(entry)} ${step} (${seconds}s); stack logs in ${dir}`);
     try {
