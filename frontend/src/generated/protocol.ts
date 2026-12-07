@@ -9,7 +9,7 @@ export type AgentState = "unknown" | "idle" | "working" | "waiting" | "blocked" 
 // prettier-ignore
 export type AgentStatus = { state: AgentState, agent: string | null, source: string | null, message: string | null,
 /**
- * Background work the agent's screen shows, such as "2 shells, 1 monitor".
+ * Background work the agent's screen or chat shows, such as "2 shells, 1 monitor".
  */
 background: string | null, };
 

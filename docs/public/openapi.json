@@ -5245,7 +5245,7 @@
               "string",
               "null"
             ],
-            "description": "Background work the agent's screen shows, such as \"2 shells, 1 monitor\"."
+            "description": "Background work the agent's screen or chat shows, such as \"2 shells, 1 monitor\"."
           }
         }
       },
