@@ -18,6 +18,12 @@ actions, saved state, and API types can change in any release.
   (shells, monitors, subagents) runs after its turn, as terminal panes do: in
   the chat's header, the pane's title, the Agents view, and `btmux agents`.
   Tasks no longer stop to ask whether such an agent is asking you something.
+- Codex chats show **waiting** too, while a background terminal or sub-agent
+  the agent started runs after its turn, and show a background terminal's
+  output when it ends.
+- Grok Build chats show **waiting** too, while background shells, monitors,
+  and subagents run, and show the turn Grok starts once they end
+  ([#306](https://github.com/btmux-dev/btmux/pull/306)).
 - A task waiting for an answer, or stopped on an agent error, can be
   dismissed (**Dismiss**, `btmux task dismiss`) when its agent isn't
   actually asking; the task asks again if the agent works and stops again
@@ -31,11 +37,20 @@ actions, saved state, and API types can change in any release.
 ### Fixed
 
 - Closing a chat no longer sometimes shows a "Pane no longer exists" error.
+- Long notification toasts, such as a task's report, no longer fill the
+  screen: they show at most 6 lines
+  ([#304](https://github.com/btmux-dev/btmux/pull/304)).
+- Grok Build chats no longer show a subagent's messages and tool calls as
+  the main agent's ([#306](https://github.com/btmux-dev/btmux/pull/306)).
+- Antigravity chats show the reply agy sends once a daemon task (such as a
+  dev server) ends as a turn, rather than as output with no turn running
+  ([#306](https://github.com/btmux-dev/btmux/pull/306)).
 - With `animations = false`, dismissed toasts go away again, and a chat's
-  jump to the newest message no longer scrolls smoothly.
+  jump to the newest message no longer scrolls smoothly
+  ([#308](https://github.com/btmux-dev/btmux/pull/308)).
 - Esc in the editor dismisses a slow inline suggestion, even while the
   completion list is open, and Alt-\ is no longer replaced by the request
-  typing scheduled.
+  typing scheduled ([#308](https://github.com/btmux-dev/btmux/pull/308)).
 
 ## [0.0.242] - 2026-12-07
 

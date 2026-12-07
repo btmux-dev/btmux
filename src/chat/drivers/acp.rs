@@ -3,17 +3,22 @@
 //! files and terminals to themselves; `Flavor` holds what is particular to an
 //! agent.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::{kind_from, text_of, Driver, Options, Out, Permissions};
+use super::{headline, kind_from, text_of, Driver, Options, Out, Permissions};
 use crate::chat::event::{
-    Answer, ChatEvent, FileEdit, HostCommand, Location, ModeInfo, OptionKind, PermissionOption,
-    PlanEntry, PlanStatus, SessionInfo, SlashCommand, ToolStatus, TurnEnd, TurnUsage,
+    Answer, BackgroundKind, BackgroundTask, ChatEvent, FileEdit, HostCommand, Location, ModeInfo,
+    OptionKind, PermissionOption, PlanEntry, PlanStatus, SessionInfo, SlashCommand, ToolStatus,
+    TurnEnd, TurnUsage,
 };
 
 const MAX_OUTPUT: usize = crate::chat::transcript::MAX_OUTPUT;
+/// How long agy's reply to a daemon task's end may go without updates
+/// before it counts as finished: agy marks neither its start nor its end.
+const QUIET: Duration = Duration::from_secs(8);
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Flavor {
@@ -162,6 +167,20 @@ pub struct Acp {
     /// Running tool calls' kinds, while the driver approves edits.
     tool_kinds: HashMap<String, String>,
     context: Option<crate::chat::event::ContextUsage>,
+    /// A turn the agent started by itself, with no prompt to answer: Grok's
+    /// wake turns, which `turn_completed` ends, and agy's replies once a
+    /// daemon task ends, which end after `QUIET` (`quiet_until`).
+    own_turn: bool,
+    quiet_until: Option<Instant>,
+    /// The prompt Grok runs, from `_x.ai/queue/changed`, and the first it
+    /// reported running while ours ran, which is ours.
+    queue_running: Option<String>,
+    prompt_queue_id: Option<String>,
+    /// Grok's background tasks and subagents, and what was last reported.
+    work: Vec<BackgroundTask>,
+    reported: Vec<BackgroundTask>,
+    /// Work seen ending, which a list asked for before may still name.
+    ended: HashSet<String>,
 }
 
 impl Acp {
@@ -210,6 +229,13 @@ impl Acp {
             effort_requests: HashMap::new(),
             tool_kinds: HashMap::new(),
             context: None,
+            own_turn: false,
+            quiet_until: None,
+            queue_running: None,
+            prompt_queue_id: None,
+            work: Vec::new(),
+            reported: Vec::new(),
+            ended: HashSet::new(),
         }
     }
 
@@ -278,6 +304,7 @@ impl Acp {
         }
         self.turns += 1;
         self.cancelling = false;
+        self.prompt_queue_id = None;
         let id = self.request(
             "session/prompt",
             json!({ "sessionId": session, "prompt": prompt }),
@@ -349,11 +376,15 @@ impl Acp {
             self.set_mode(session, mode.to_string(), out);
         }
         self.info_changed(out);
-        if self.phase == Phase::Ready {
-            if let Some((text, images)) = self.queue.pop_front() {
-                self.send_prompt(text, images, out);
+        // A resumed Grok session's work may still run, which a fresh host
+        // doesn't know about.
+        if self.flavor == Flavor::Grok && self.options.resume.is_some() {
+            let session = self.session.clone();
+            for method in ["_x.ai/task/list", "_x.ai/subagent/list_running"] {
+                self.request(method, json!({ "sessionId": session }), out);
             }
         }
+        self.next_prompt(out);
     }
 
     /// Sets the effort asked for, if the session `opened` describes takes it.
@@ -396,11 +427,7 @@ impl Acp {
                 self.set_effort(&session, out);
             }
         }
-        if self.prompt.is_none() {
-            if let Some((text, images)) = self.queue.pop_front() {
-                self.send_prompt(text, images, out);
-            }
-        }
+        self.next_prompt(out);
     }
 
     fn on_response(&mut self, id: u64, message: &Value, out: &mut Out) {
@@ -453,39 +480,22 @@ impl Acp {
                 None => self.opened(result, out),
             },
             "session/prompt" => {
-                self.flush(out);
-                for (request_id, _) in self.pending.drain() {
-                    out.event(ChatEvent::RequestDone {
-                        request_id,
-                        outcome: Some("cancelled".into()),
-                    });
-                }
                 self.prompt = None;
-                let reason = match (result["stopReason"].as_str(), &error) {
-                    (_, Some(_)) if self.cancelling => TurnEnd::Interrupted,
-                    (_, Some(_)) => TurnEnd::Error,
-                    (Some("cancelled"), _) => TurnEnd::Interrupted,
-                    (Some("max_tokens" | "max_turn_requests"), _) => TurnEnd::Limit,
-                    (Some("refusal"), _) => TurnEnd::Error,
-                    _ => TurnEnd::Done,
-                };
-                let usage = &result["usage"];
-                let usage = usage.is_object().then(|| TurnUsage {
-                    input_tokens: usage["inputTokens"].as_u64(),
-                    output_tokens: usage["outputTokens"].as_u64(),
-                    cached_tokens: usage["cachedReadTokens"].as_u64(),
-                    cost_usd: None,
-                });
-                self.cancelling = false;
-                out.event(ChatEvent::TurnEnded {
-                    reason,
-                    usage,
-                    message: error.or_else(|| {
-                        (reason == TurnEnd::Error).then(|| "The agent refused.".to_string())
-                    }),
-                });
-                if let Some((text, images)) = self.queue.pop_front() {
-                    self.send_prompt(text, images, out);
+                let reason = self.turn_end(result["stopReason"].as_str(), error.is_some());
+                self.end_turn(reason, usage(&result["usage"]), error, out);
+                // Grok may have started a turn of its own before answering.
+                let ours = result["_meta"]["promptId"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .or(self.prompt_queue_id.take());
+                if self.queue_running.is_some() && self.queue_running != ours {
+                    self.start_own_turn(out);
+                }
+                self.next_prompt(out);
+            }
+            "_x.ai/task/list" | "_x.ai/subagent/list_running" => {
+                if error.is_none() {
+                    self.listed(method, result, out);
                 }
             }
             _ if self.switching_model == Some(id) => self.switched_model(result, error, out),
@@ -519,6 +529,248 @@ impl Acp {
         }
     }
 
+    fn turn_end(&self, stop: Option<&str>, error: bool) -> TurnEnd {
+        match stop {
+            _ if error && self.cancelling => TurnEnd::Interrupted,
+            _ if error => TurnEnd::Error,
+            Some("cancelled") => TurnEnd::Interrupted,
+            Some("max_tokens" | "max_turn_requests") => TurnEnd::Limit,
+            Some("refusal") => TurnEnd::Error,
+            _ => TurnEnd::Done,
+        }
+    }
+
+    /// Ends the running turn: the prompt's, or one the agent started.
+    fn end_turn(
+        &mut self,
+        reason: TurnEnd,
+        usage: Option<TurnUsage>,
+        error: Option<String>,
+        out: &mut Out,
+    ) {
+        self.flush(out);
+        for (request_id, _) in self.pending.drain() {
+            out.event(ChatEvent::RequestDone {
+                request_id,
+                outcome: Some("cancelled".into()),
+            });
+        }
+        self.own_turn = false;
+        self.quiet_until = None;
+        self.cancelling = false;
+        out.event(ChatEvent::TurnEnded {
+            reason,
+            usage,
+            message: error
+                .or_else(|| (reason == TurnEnd::Error).then(|| "The agent refused.".to_string())),
+        });
+    }
+
+    /// A turn the agent started without a prompt.
+    fn start_own_turn(&mut self, out: &mut Out) {
+        if self.running() {
+            return;
+        }
+        self.flush(out);
+        self.own_turn = true;
+        self.turns += 1;
+        self.cancelling = false;
+        out.event(ChatEvent::TurnStarted);
+    }
+
+    /// Sends the next queued prompt, if no turn runs.
+    fn next_prompt(&mut self, out: &mut Out) {
+        if !self.running() && self.phase == Phase::Ready {
+            if let Some((text, images)) = self.queue.pop_front() {
+                self.send_prompt(text, images, out);
+            }
+        }
+    }
+
+    /// Whether a notification is about this chat's session, not, say, a
+    /// subagent's.
+    fn ours(&self, params: &Value) -> bool {
+        let session = self.session.as_deref().or(self.options.resume.as_deref());
+        match (params["sessionId"].as_str(), session) {
+            (Some(theirs), Some(ours)) => theirs == ours,
+            _ => true,
+        }
+    }
+
+    fn on_notification(&mut self, method: &str, params: &Value, out: &mut Out) {
+        if !self.ours(params) {
+            return;
+        }
+        let update = &params["update"];
+        match method {
+            "session/update" => {
+                // A Grok wake turn's updates name the work that woke it.
+                if let Some(prompt) = params["_meta"]["promptId"].as_str() {
+                    self.woken_by(prompt, out);
+                }
+                self.on_update(update, out);
+            }
+            _ if self.flavor != Flavor::Grok => {}
+            "_x.ai/queue/changed" => self.on_queue(params, out),
+            "_x.ai/task_backgrounded" | "_x.ai/task_completed" | "_x.ai/session_notification" => {
+                self.on_grok_update(update, out)
+            }
+            _ => {}
+        }
+    }
+
+    /// Grok's prompt queue: a running prompt that isn't ours is a turn it
+    /// started, as it does once background work ends.
+    fn on_queue(&mut self, params: &Value, out: &mut Out) {
+        self.queue_running = params["runningPromptId"].as_str().map(str::to_owned);
+        if self.prompt.is_some() {
+            if self.prompt_queue_id.is_none() {
+                self.prompt_queue_id = self.queue_running.clone();
+            }
+            return;
+        }
+        if self.phase != Phase::Ready {
+            return;
+        }
+        match &self.queue_running {
+            Some(_) => self.start_own_turn(out),
+            // It ended without saying how.
+            None if self.own_turn => {
+                self.end_turn(TurnEnd::Done, None, None, out);
+                self.next_prompt(out);
+            }
+            None => {}
+        }
+    }
+
+    /// Grok's `_x.ai` session updates: background work and its own turns.
+    /// `_x.ai/sessions/changed` calls a session idle while work runs, so it
+    /// isn't used.
+    fn on_grok_update(&mut self, update: &Value, out: &mut Out) {
+        let text = |key: &str| update[key].as_str().filter(|text| !text.is_empty());
+        match update["sessionUpdate"].as_str().unwrap_or_default() {
+            "task_backgrounded" => {
+                if let Some(id) = text("task_id") {
+                    let task = grok_task(id, update);
+                    self.add_work(task, out);
+                }
+            }
+            "task_completed" => {
+                if let Some(id) = update["task_snapshot"]["task_id"].as_str() {
+                    self.end_work(id, out);
+                }
+            }
+            "subagent_spawned" => {
+                if let Some(id) = text("subagent_id") {
+                    let description = text("description").or(text("subagent_type"));
+                    let task = BackgroundTask {
+                        id: id.into(),
+                        kind: BackgroundKind::Agent,
+                        description: description.map(headline).unwrap_or_default(),
+                    };
+                    self.add_work(task, out);
+                }
+            }
+            "subagent_finished" => {
+                if let Some(id) = text("subagent_id") {
+                    self.end_work(id, out);
+                }
+            }
+            "turn_completed" if self.own_turn && self.prompt.is_none() => {
+                if let Some(prompt) = text("prompt_id") {
+                    self.woken_by(prompt, out);
+                }
+                let reason = self.turn_end(text("stop_reason"), false);
+                self.end_turn(reason, usage(&update["usage"]), None, out);
+                self.next_prompt(out);
+            }
+            _ => {}
+        }
+    }
+
+    /// A wake turn's prompt id names the work whose end started it
+    /// (`task-completed-<id>#…`), which may only say it ended later.
+    fn woken_by(&mut self, prompt: &str, out: &mut Out) {
+        if !self.own_turn || self.flavor != Flavor::Grok {
+            return;
+        }
+        let id = ["task-completed-", "subagent-completed-"]
+            .iter()
+            .find_map(|prefix| prompt.strip_prefix(prefix))
+            .and_then(|rest| rest.rsplit_once('#'))
+            .map(|(id, _)| id);
+        if let Some(id) = id {
+            self.end_work(id, out);
+        }
+    }
+
+    fn add_work(&mut self, task: BackgroundTask, out: &mut Out) {
+        if self.ended.contains(&task.id) || self.work.iter().any(|t| t.id == task.id) {
+            return;
+        }
+        self.work.push(task);
+        self.report_work(out);
+    }
+
+    fn end_work(&mut self, id: &str, out: &mut Out) {
+        self.ended.insert(id.to_owned());
+        self.work.retain(|task| task.id != id);
+        self.report_work(out);
+    }
+
+    /// Grok's running tasks or subagents, listed after a resume, when the
+    /// chat knows of none.
+    fn listed(&mut self, method: &str, result: &Value, out: &mut Out) {
+        // Grok wraps the result in another `result`.
+        let result = if result["result"].is_object() {
+            &result["result"]
+        } else {
+            result
+        };
+        let agents = method == "_x.ai/subagent/list_running";
+        let listed: Vec<BackgroundTask> = if agents {
+            result["subagents"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|agent| {
+                    let description = agent["description"]
+                        .as_str()
+                        .or(agent["subagentType"].as_str());
+                    Some(BackgroundTask {
+                        id: agent["subagentId"].as_str()?.into(),
+                        kind: BackgroundKind::Agent,
+                        description: description.map(headline).unwrap_or_default(),
+                    })
+                })
+                .collect()
+        } else {
+            result["tasks"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|task| task["completed"] != true && task["is_backgrounded"] != false)
+                .filter_map(|task| Some(grok_task(task["task_id"].as_str()?, task)))
+                .collect()
+        };
+        // Added to what notifications said meanwhile: a list may predate them.
+        for task in listed {
+            if !self.ended.contains(&task.id) && !self.work.iter().any(|t| t.id == task.id) {
+                self.work.push(task);
+            }
+        }
+        self.report_work(out);
+    }
+
+    fn report_work(&mut self, out: &mut Out) {
+        if self.work != self.reported {
+            self.reported = self.work.clone();
+            out.event(ChatEvent::Background {
+                tasks: self.work.clone(),
+            });
+        }
+    }
+
     /// Asks for `mode`, shown once the agent accepts it.
     fn set_mode(&mut self, session: String, mode: String, out: &mut Out) {
         let id = self.request(
@@ -530,6 +782,15 @@ impl Acp {
     }
 
     fn tool_event(&mut self, update: &Value, start: bool, out: &mut Out) {
+        // Grok sends a background command's raw output with nothing else,
+        // which would make a finished call pending again.
+        if !start
+            && ["status", "title", "content"]
+                .iter()
+                .all(|key| update[key].is_null())
+        {
+            return;
+        }
         self.flush(out);
         let Some(id) = update["toolCallId"].as_str().map(str::to_owned) else {
             return;
@@ -595,6 +856,26 @@ impl Acp {
         });
     }
 
+    /// agy answers a daemon task's end after its prompt's turn, with no
+    /// start or end: updates other than usage and commands begin a turn,
+    /// which ends after `QUIET` without updates, or at the next prompt.
+    fn agy_reply(&mut self, kind: &str, out: &mut Out) {
+        let content = matches!(
+            kind,
+            "agent_message_chunk"
+                | "agent_thought_chunk"
+                | "tool_call"
+                | "tool_call_update"
+                | "plan"
+        );
+        if content && !self.own_turn {
+            self.start_own_turn(out);
+        }
+        if self.own_turn {
+            self.quiet_until = Some(Instant::now() + QUIET);
+        }
+    }
+
     fn on_update(&mut self, update: &Value, out: &mut Out) {
         let kind = update["sessionUpdate"].as_str().unwrap_or_default();
         if self.loading
@@ -609,6 +890,9 @@ impl Acp {
             )
         {
             return;
+        }
+        if self.flavor == Flavor::Agy && self.prompt.is_none() && self.phase == Phase::Ready {
+            self.agy_reply(kind, out);
         }
         match kind {
             "agent_message_chunk" | "agent_thought_chunk" => {
@@ -784,6 +1068,37 @@ fn locations(update: &Value) -> Vec<Location> {
         .collect()
 }
 
+/// A Grok background task, from `task_backgrounded` or a task list.
+fn grok_task(id: &str, task: &Value) -> BackgroundTask {
+    let text = |key: &str| task[key].as_str().filter(|text| !text.is_empty());
+    let monitor = text("monitor_description");
+    BackgroundTask {
+        id: id.into(),
+        kind: if monitor.is_some() {
+            BackgroundKind::Monitor
+        } else if text("command").is_some() {
+            BackgroundKind::Shell
+        } else {
+            BackgroundKind::Other
+        },
+        description: monitor
+            .or(text("description"))
+            .or(text("command"))
+            .map(headline)
+            .unwrap_or_default(),
+    }
+}
+
+/// A turn's usage, as ACP and Grok's `turn_completed` give it.
+fn usage(usage: &Value) -> Option<TurnUsage> {
+    usage.is_object().then(|| TurnUsage {
+        input_tokens: usage["inputTokens"].as_u64(),
+        output_tokens: usage["outputTokens"].as_u64(),
+        cached_tokens: usage["cachedReadTokens"].as_u64(),
+        cost_usd: None,
+    })
+}
+
 impl Driver for Acp {
     fn args(&self) -> Vec<String> {
         self.flavor.args(&self.options)
@@ -813,9 +1128,7 @@ impl Driver for Acp {
                     self.on_response(id, &message, out);
                 }
             }
-            (None, Some(method)) if method == "session/update" => {
-                self.on_update(&message["params"]["update"], out)
-            }
+            (None, Some(method)) => self.on_notification(&method, &message["params"], out),
             _ => {}
         }
     }
@@ -826,11 +1139,17 @@ impl Driver for Acp {
                 if let Some(error) = &self.failed {
                     return Err(super::refused(error));
                 }
-                let queued = self.prompt.is_some() || self.phase != Phase::Ready;
+                // agy's reply without a turn ends at the next prompt; Grok's
+                // own turns end on their own.
+                if self.quiet_until.is_some() && self.prompt.is_none() {
+                    self.end_turn(TurnEnd::Done, None, None, out);
+                }
+                let busy = self.running();
+                let queued = busy || self.phase != Phase::Ready;
                 out.event(ChatEvent::UserMessage {
                     text: text.clone(),
                     images: images.len() as u32,
-                    queued: self.prompt.is_some(),
+                    queued: busy,
                     automated: false,
                 });
                 if queued {
@@ -841,7 +1160,7 @@ impl Driver for Acp {
             }
             HostCommand::Interrupt => {
                 let session = self.session.clone().ok_or("no session yet")?;
-                if self.prompt.is_none() {
+                if !self.running() {
                     return Err("no turn is running".into());
                 }
                 self.cancelling = true;
@@ -849,6 +1168,12 @@ impl Driver for Acp {
                     "jsonrpc": "2.0", "method": "session/cancel",
                     "params": { "sessionId": session },
                 }));
+                // Nothing will say agy's reply without a turn ended.
+                if self.quiet_until.is_some() && self.prompt.is_none() {
+                    self.end_turn(TurnEnd::Interrupted, None, None, out);
+                    self.next_prompt(out);
+                    return Ok(());
+                }
                 for (request_id, id) in self.pending.drain() {
                     out.write(json!({
                         "jsonrpc": "2.0", "id": id,
@@ -927,7 +1252,18 @@ impl Driver for Acp {
     }
 
     fn running(&self) -> bool {
-        self.prompt.is_some()
+        self.prompt.is_some() || self.own_turn
+    }
+
+    fn deadline(&self) -> Option<Instant> {
+        self.quiet_until
+    }
+
+    fn wake(&mut self, out: &mut Out) {
+        if self.quiet_until.is_some_and(|at| at <= Instant::now()) {
+            self.end_turn(TurnEnd::Done, None, None, out);
+            self.next_prompt(out);
+        }
     }
 
     fn session_id(&self) -> Option<String> {
@@ -998,7 +1334,15 @@ mod tests {
 
     /// Replays a recording, sending its prompts as commands.
     fn replay(name: &str, options: Options) -> (Acp, Vec<ChatEvent>, Vec<Value>) {
-        let mut acp = Acp::new(Flavor::Agy, options);
+        replay_as(Flavor::Agy, name, options)
+    }
+
+    fn replay_as(
+        flavor: Flavor,
+        name: &str,
+        options: Options,
+    ) -> (Acp, Vec<ChatEvent>, Vec<Value>) {
+        let mut acp = Acp::new(flavor, options);
         let mut out = Out::default();
         acp.start(&mut out);
         let mut events = out.events;
@@ -1700,5 +2044,374 @@ mod tests {
         assert!(out.events.is_empty());
         acp.receive(json!({"jsonrpc": "2.0", "id": 2, "result": {}}), &mut out);
         assert_eq!(acp.session_id().as_deref(), Some("old"));
+    }
+
+    /// Turn starts and ends, and background sets as their sizes.
+    fn outline(events: &[ChatEvent]) -> Vec<String> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                ChatEvent::TurnStarted => Some("start".into()),
+                ChatEvent::TurnEnded { reason, .. } => Some(format!("end {reason:?}")),
+                ChatEvent::Background { tasks } => Some(format!("background {}", tasks.len())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn said(events: &[ChatEvent]) -> Vec<String> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                ChatEvent::AssistantMessage { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn bypass() -> Options {
+        Options {
+            permissions: Permissions::Bypass,
+            ..Options::default()
+        }
+    }
+
+    #[test]
+    fn grok_background_shells_outlive_the_prompt_and_wake_it() {
+        let (acp, events, _) = replay_as(Flavor::Grok, "grok-background-shell.jsonl", bypass());
+        assert_eq!(
+            outline(&events),
+            [
+                "start",
+                "background 1",
+                "end Done",
+                "background 0",
+                "start",
+                "end Done"
+            ]
+        );
+        let shell = events
+            .iter()
+            .find_map(|e| match e {
+                ChatEvent::Background { tasks } => tasks.first().cloned(),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(shell.kind, BackgroundKind::Shell);
+        assert_eq!(shell.description, "Sleep 25s then echo done");
+        // The wake turn's reply shows; its hidden reminder doesn't.
+        let said = said(&events);
+        assert!(said.last().unwrap().contains("finished successfully"));
+        assert!(!events
+            .iter()
+            .any(|e| matches!(e, ChatEvent::UserMessage { text, .. }
+            if text.contains("system-reminder"))));
+        // The command's raw output alone doesn't make the call pending again.
+        let first_call = events
+            .iter()
+            .find_map(|e| match e {
+                ChatEvent::ToolCall { id, .. } => Some(id.clone()),
+                _ => None,
+            })
+            .unwrap();
+        let last_status = events
+            .iter()
+            .filter_map(|e| match e {
+                ChatEvent::ToolUpdate { id, status, .. } if *id == first_call => Some(*status),
+                _ => None,
+            })
+            .next_back();
+        assert_eq!(last_status, Some(ToolStatus::Completed));
+        // Its usage is the wake turn's.
+        assert!(matches!(
+            events.last(),
+            Some(ChatEvent::TurnEnded {
+                usage: Some(TurnUsage {
+                    input_tokens: Some(_),
+                    ..
+                }),
+                ..
+            })
+        ));
+        assert!(!acp.running());
+    }
+
+    #[test]
+    fn grok_subagents_wake_it_before_they_finish_and_stay_out_of_the_chat() {
+        let (acp, events, _) = replay_as(Flavor::Grok, "grok-background-agent.jsonl", bypass());
+        // The wake turn names the subagent, which says it finished after.
+        assert_eq!(
+            outline(&events),
+            [
+                "start",
+                "background 1",
+                "end Done",
+                "start",
+                "background 0",
+                "end Done"
+            ]
+        );
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, ChatEvent::Background { tasks }
+            if tasks.len() == 1 && tasks[0].kind == BackgroundKind::Agent
+                && tasks[0].description == "Sleep twenty seconds")));
+        // The subagent's own messages and tool calls are its session's.
+        let said = said(&events);
+        assert_eq!(said.len(), 3, "{said:?}");
+        assert!(!said
+            .iter()
+            .any(|text| text.contains("wait for it to finish") || text == "ok"));
+        assert!(!events
+            .iter()
+            .any(|e| matches!(e, ChatEvent::ToolCall { title, .. }
+            if title.contains("sleep 20"))));
+        assert!(!acp.running());
+        assert!(acp.work.is_empty());
+    }
+
+    #[test]
+    fn prompts_wait_for_grok_turns_and_interrupts_cancel_them() {
+        let mut out = Out::default();
+        let mut acp = grok_session(bypass(), "grok-4.7", &mut out);
+        let notify = |method: &str, params: Value| {
+            let mut params = params;
+            params["sessionId"] = "s".into();
+            json!({"jsonrpc": "2.0", "method": method, "params": params})
+        };
+        let mut out = Out::default();
+        acp.receive(
+            notify(
+                "_x.ai/queue/changed",
+                json!({"entries": [], "runningPromptId": "remote-turn-1"}),
+            ),
+            &mut out,
+        );
+        assert!(acp.running());
+        acp.command(prompt(), &mut out).unwrap();
+        assert!(matches!(
+            out.events.last(),
+            Some(ChatEvent::UserMessage { queued: true, .. })
+        ));
+        assert!(!out.writes.iter().any(|w| w["method"] == "session/prompt"));
+        acp.command(HostCommand::Interrupt, &mut out).unwrap();
+        assert_eq!(out.writes.last().unwrap()["method"], "session/cancel");
+        acp.receive(
+            notify(
+                "_x.ai/session_notification",
+                json!({"update": {
+                "sessionUpdate": "turn_completed", "prompt_id": "x", "stop_reason": "cancelled"}}),
+            ),
+            &mut out,
+        );
+        assert!(out.events.iter().any(|e| matches!(
+            e,
+            ChatEvent::TurnEnded {
+                reason: TurnEnd::Interrupted,
+                ..
+            }
+        )));
+        // The queued prompt goes once it ended.
+        assert_eq!(out.writes.last().unwrap()["method"], "session/prompt");
+        // A wake turn starting before the prompt's answer follows it.
+        let id = out.writes.last().unwrap()["id"].clone();
+        acp.receive(
+            notify(
+                "_x.ai/queue/changed",
+                json!({"entries": [], "runningPromptId": "p1"}),
+            ),
+            &mut out,
+        );
+        acp.receive(
+            notify(
+                "_x.ai/queue/changed",
+                json!({"entries": [], "runningPromptId": "remote-turn-2"}),
+            ),
+            &mut out,
+        );
+        let mut out = Out::default();
+        acp.receive(
+            json!({"jsonrpc": "2.0", "id": id, "result": {"stopReason": "end_turn", "_meta": {"promptId": "p1"}}}),
+            &mut out,
+        );
+        assert_eq!(outline(&out.events), ["end Done", "start"]);
+        // One that ends without `turn_completed` ends with the queue.
+        let mut out = Out::default();
+        acp.receive(
+            notify("_x.ai/queue/changed", json!({"entries": []})),
+            &mut out,
+        );
+        assert_eq!(outline(&out.events), ["end Done"]);
+        assert!(!acp.running());
+    }
+
+    #[test]
+    fn grok_prompt_replies_without_their_id_start_no_turn() {
+        let mut out = Out::default();
+        let mut acp = grok_session(bypass(), "grok-4.7", &mut out);
+        acp.command(prompt(), &mut out).unwrap();
+        let id = out.writes.last().unwrap()["id"].clone();
+        acp.receive(
+            json!({"jsonrpc": "2.0", "method": "_x.ai/queue/changed", "params": {"sessionId": "s",
+                "entries": [], "runningPromptId": "p1"}}),
+            &mut out,
+        );
+        // Refused, before Grok says its queue emptied.
+        let mut out = Out::default();
+        acp.receive(
+            json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32603, "message": "boom"}}),
+            &mut out,
+        );
+        assert_eq!(outline(&out.events), ["end Error"]);
+        assert!(!acp.running());
+        // A wake turn running at the reply still starts.
+        acp.command(prompt(), &mut out).unwrap();
+        let id = out.writes.last().unwrap()["id"].clone();
+        for running in ["p2", "remote-turn-3"] {
+            acp.receive(
+                json!({"jsonrpc": "2.0", "method": "_x.ai/queue/changed", "params": {"sessionId": "s",
+                    "entries": [], "runningPromptId": running}}),
+                &mut out,
+            );
+        }
+        let mut out = Out::default();
+        acp.receive(
+            json!({"jsonrpc": "2.0", "id": id, "result": {"stopReason": "end_turn"}}),
+            &mut out,
+        );
+        assert_eq!(outline(&out.events), ["end Done", "start"]);
+    }
+
+    #[test]
+    fn resumed_grok_sessions_list_running_work() {
+        let mut acp = Acp::new(
+            Flavor::Grok,
+            Options {
+                resume: Some("s".into()),
+                ..Options::default()
+            },
+        );
+        let mut out = Out::default();
+        acp.start(&mut out);
+        acp.receive(
+            json!({"jsonrpc": "2.0", "id": 1, "result": {"agentCapabilities": {"sessionCapabilities": {"resume": {}}}}}),
+            &mut out,
+        );
+        acp.receive(json!({"jsonrpc": "2.0", "id": 2, "result": {}}), &mut out);
+        let lists: Vec<_> = out
+            .writes
+            .iter()
+            .filter(|w| {
+                w["method"]
+                    .as_str()
+                    .is_some_and(|m| m.starts_with("_x.ai/"))
+            })
+            .map(|w| {
+                (
+                    w["method"].as_str().unwrap().to_string(),
+                    w["id"].as_u64().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(lists.len(), 2);
+        assert_eq!(lists[0].0, "_x.ai/task/list");
+        let mut out = Out::default();
+        // A task that ended while the list was asked for stays ended, and
+        // one that started then stays started.
+        acp.receive(
+            json!({"jsonrpc": "2.0", "method": "_x.ai/task_backgrounded", "params": {"sessionId": "s",
+                "update": {"sessionUpdate": "task_backgrounded", "task_id": "t0", "command": "npm test"}}}),
+            &mut out,
+        );
+        acp.receive(
+            json!({"jsonrpc": "2.0", "method": "_x.ai/task_completed", "params": {"sessionId": "s",
+                "update": {"sessionUpdate": "task_completed", "task_snapshot": {"task_id": "t2"}}}}),
+            &mut out,
+        );
+        acp.receive(
+            json!({"jsonrpc": "2.0", "id": lists[0].1, "result": {"result": {"tasks": [
+                {"task_id": "t1", "command": "make", "description": "Build", "completed": false},
+                {"task_id": "t2", "command": "sleep 1", "completed": false},
+                {"task_id": "t3", "command": "true", "completed": true},
+                {"task_id": "t4", "command": "tail -f log", "monitor_description": "Watch the log", "completed": false},
+            ]}}}),
+            &mut out,
+        );
+        acp.receive(
+            json!({"jsonrpc": "2.0", "id": lists[1].1, "result": {"result": {"subagents": [
+                {"subagentId": "a1", "subagentType": "general-purpose", "description": "Review"},
+            ]}}}),
+            &mut out,
+        );
+        let ChatEvent::Background { tasks } = out.events.last().unwrap() else {
+            panic!("{:?}", out.events);
+        };
+        let tasks: Vec<_> = tasks
+            .iter()
+            .map(|t| (t.id.as_str(), t.kind, t.description.as_str()))
+            .collect();
+        assert_eq!(
+            tasks,
+            [
+                ("t0", BackgroundKind::Shell, "npm test"),
+                ("t1", BackgroundKind::Shell, "Build"),
+                ("t4", BackgroundKind::Monitor, "Watch the log"),
+                ("a1", BackgroundKind::Agent, "Review"),
+            ]
+        );
+        // Older Grok lacks the methods.
+        let mut fresh = Acp::new(Flavor::Grok, Options::default());
+        let mut out = Out::default();
+        fresh.requests.insert(9, "_x.ai/task/list");
+        fresh.receive(
+            json!({"jsonrpc": "2.0", "id": 9, "error": {"code": -32601, "message": "Method not found"}}),
+            &mut out,
+        );
+        assert!(out.events.is_empty());
+    }
+
+    #[test]
+    fn agy_waits_for_background_commands_within_the_turn() {
+        let (acp, events, _) = replay("agy-background.jsonl", bypass());
+        assert_eq!(outline(&events), ["start", "end Done"]);
+        assert!(said(&events).last().unwrap().contains("finished"));
+        assert!(acp.deadline().is_none());
+    }
+
+    #[test]
+    fn agy_replies_after_daemon_tasks_are_turns_that_end_when_quiet() {
+        let (mut acp, events, _) = replay("agy-daemon.jsonl", bypass());
+        // No background work: a daemon may never end, and agy calls it idle.
+        assert_eq!(outline(&events), ["start", "end Done", "start"]);
+        assert!(said(&events)[0].contains("daemon"));
+        assert!(acp.running());
+        let mut out = Out::default();
+        acp.wake(&mut out);
+        assert!(out.events.is_empty(), "not quiet yet");
+        acp.quiet_until = Some(Instant::now());
+        acp.wake(&mut out);
+        assert_eq!(outline(&out.events), ["end Done"]);
+        assert!(said(&out.events)[0].contains("finished after 25s"));
+        assert!(!acp.running() && acp.deadline().is_none());
+        // Usage alone starts nothing.
+        let mut out = Out::default();
+        let session = acp.session.clone();
+        let update = |update: Value| {
+            json!({"jsonrpc": "2.0", "method": "session/update",
+                "params": {"sessionId": session, "update": update}})
+        };
+        acp.receive(
+            update(json!({"sessionUpdate": "usage_update", "used": 1, "size": 2})),
+            &mut out,
+        );
+        assert!(!acp.running());
+        // The next prompt ends one.
+        let chunk = json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "hi"}});
+        acp.receive(update(chunk), &mut out);
+        assert!(acp.deadline().is_some());
+        acp.command(prompt(), &mut out).unwrap();
+        assert_eq!(outline(&out.events), ["start", "end Done", "start"]);
+        assert!(out.writes.iter().any(|w| w["method"] == "session/prompt"));
+        assert!(acp.deadline().is_none());
     }
 }

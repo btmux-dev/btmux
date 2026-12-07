@@ -28,7 +28,7 @@ const BATCH_BYTES: usize = 4 * 1024 * 1024;
 const WELCOME_TIMEOUT: Duration = Duration::from_secs(5);
 const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long background work that ended between turns waits for the turn the
-/// agent starts once it does, so the chat goes from waiting to working
+/// agent may start once it does, so the chat goes from waiting to working
 /// without showing done in between.
 const RESUME_GRACE: Duration = Duration::from_secs(2);
 
@@ -328,6 +328,11 @@ impl Host {
                     _ => stderr_open = false,
                 },
                 _ = held_until(&self.held) => self.release_held(),
+                _ = deadline(self.driver.deadline()) => {
+                    let mut out = Out::default();
+                    self.driver.wake(&mut out);
+                    self.apply(out);
+                }
                 message = link_in.recv(), if self.link.is_some() => match message {
                     Some(LinkIn::Welcome { last_seq, replay, .. }) => {
                         // The first welcome, late: the server took this host
@@ -633,6 +638,14 @@ impl Host {
 async fn held_until(held: &Option<(ChatEvent, tokio::time::Instant)>) {
     match held {
         Some((_, deadline)) => tokio::time::sleep_until(*deadline).await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Resolves at the driver's deadline; never without one.
+async fn deadline(at: Option<std::time::Instant>) {
+    match at {
+        Some(at) => tokio::time::sleep_until(at.into()).await,
         None => std::future::pending().await,
     }
 }
@@ -977,10 +990,14 @@ mod tests {
     use super::*;
 
     fn host() -> Host {
+        host_for(AgentCli::Claude)
+    }
+
+    fn host_for(agent: AgentCli) -> Host {
         let (writes, _) = mpsc::unbounded_channel();
         Host {
-            agent: AgentCli::Claude,
-            driver: drivers::driver(AgentCli::Claude, Options::default()),
+            agent,
+            driver: drivers::driver(agent, Options::default()),
             transcript: Transcript::new(BUDGET),
             printer: Printer::default(),
             link: None,
@@ -1014,6 +1031,66 @@ mod tests {
         // Later welcomes resend as usual.
         let sent: Vec<_> = host.replay(6).iter().map(|event| event.seq).collect();
         assert_eq!(sent, [7, 8]);
+    }
+
+    /// The states a Codex chat shows through a recording, and the host.
+    fn codex_states(fixture: &str) -> (Host, Vec<(crate::session::AgentState, Option<String>)>) {
+        use crate::chat::store::Shown;
+        let mut host = host_for(AgentCli::Codex);
+        let mut out = Out::default();
+        host.driver.start(&mut out);
+        let mut seen = Vec::new();
+        let mut prompted = false;
+        for (incoming, line) in drivers::fixtures::load(fixture) {
+            if incoming {
+                let mut out = Out::default();
+                host.driver.receive(line, &mut out);
+                host.apply(out);
+            } else if line["method"] == "turn/start" && !prompted {
+                prompted = true;
+                host.command(
+                    HostCommand::Prompt {
+                        text: "go".into(),
+                        images: vec![],
+                    },
+                    false,
+                );
+            }
+            let shown = Shown::of(host.transcript.state());
+            let entry = (shown.state, shown.background);
+            if seen.last() != Some(&entry) {
+                seen.push(entry);
+            }
+        }
+        (host, seen)
+    }
+
+    #[test]
+    fn codex_waits_on_background_work_and_a_turn_it_wakes_for() {
+        use crate::chat::store::Shown;
+        use crate::session::AgentState::{Done, Idle, Waiting, Working};
+        let agent = Some("1 agent".to_string());
+        let (host, seen) = codex_states("codex-background-wake.jsonl");
+        assert_eq!(
+            seen,
+            [
+                (Idle, None),
+                (Working, None),
+                (Working, agent.clone()),
+                (Waiting, agent.clone()),
+                (Working, None),
+                (Done, None)
+            ]
+        );
+        assert!(host.held.is_none());
+
+        // Without a turn, the work's end shows once the grace is over.
+        let (mut host, seen) = codex_states("codex-background-terminal.jsonl");
+        let shell = Some("1 shell".to_string());
+        assert_eq!(seen, [(Idle, None), (Working, None), (Waiting, shell)]);
+        assert!(host.held.is_some());
+        host.release_held();
+        assert_eq!(Shown::of(host.transcript.state()).state, Done);
     }
 
     #[test]
@@ -1091,6 +1168,49 @@ mod tests {
             assert!(host.held.is_none());
             assert!(host.transcript.state().background.is_empty());
         }
+    }
+
+    #[test]
+    fn grok_waits_on_background_shells_until_its_wake_turn() {
+        use crate::chat::store::Shown;
+        use crate::session::AgentState::{Done, Waiting, Working};
+        let mut host = host_for(AgentCli::Grok);
+        let mut out = Out::default();
+        host.driver.start(&mut out);
+        let mut seen = Vec::new();
+        for (incoming, line) in drivers::fixtures::load("grok-background-shell.jsonl") {
+            if incoming {
+                let mut out = Out::default();
+                host.driver.receive(line, &mut out);
+                host.apply(out);
+            } else if line["method"] == "session/prompt" {
+                host.command(
+                    HostCommand::Prompt {
+                        text: "go".into(),
+                        images: vec![],
+                    },
+                    false,
+                );
+            }
+            let shown = Shown::of(host.transcript.state());
+            let entry = (shown.state, shown.background);
+            if seen.last() != Some(&entry) {
+                seen.push(entry);
+            }
+        }
+        let shell = Some("1 shell".to_string());
+        assert_eq!(
+            seen,
+            [
+                (crate::session::AgentState::Idle, None),
+                (Working, None),
+                (Working, shell.clone()),
+                (Waiting, shell),
+                (Working, None),
+                (Done, None)
+            ]
+        );
+        assert!(host.held.is_none());
     }
 
     #[tokio::test]
