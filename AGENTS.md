@@ -440,7 +440,8 @@ itself (Claude: a `system/init` between turns), so the host holds an
 emptied set until a turn starts, at most `RESUME_GRACE`, rather than show
 done in between. A new host's agent runs none of it, so a fresh attach (no
 events yet) clears it; a host reconnecting after an upgrade keeps it and
-restates it. Host lifecycles skip screen scans and `observe_background`, as
+restates it, and one whose first welcome came late restates its own, even
+none. An agent that exits ends it. Host lifecycles skip screen scans and `observe_background`, as
 the host's agent is outside the pane's foreground group. The fake agents
 (`frontend/test-bin/lib/fake-chat.ts`, behind `claude`, `codex`, `agy`, `grok`) run
 `chat-browser-test.ts`.
