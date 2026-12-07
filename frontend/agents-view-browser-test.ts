@@ -1048,6 +1048,10 @@ try {
   // Collapsed, the count rides on the icon.
   await expanded(false);
   await nav.locator('[data-needs-you]').filter({ hasText: '1' }).waitFor({ timeout: 5000 });
+  const clipped = await nav
+    .locator('[data-needs-you] > span')
+    .evaluate((label) => label.clientWidth === 0 || label.scrollWidth > label.clientWidth);
+  assert(!clipped, 'the rail badge clips its count');
   await expanded(true);
   // Panes goes back to this tab's last session, as prefix + a does.
   await nav.getByRole('link', { name: 'Panes', exact: true }).click();

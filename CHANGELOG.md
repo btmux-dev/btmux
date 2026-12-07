@@ -20,6 +20,25 @@ actions, saved state, and API types can change in any release.
 - The Agents view's title, tabs, and, on the Tasks tab, the List/Timeline
   switch and New task button share one header row, leaving more room for
   tasks. New task keeps one size in both layouts.
+- Tasks run their agents as chats by default; set `[tasks] interface = "tui"`
+  for terminals.
+- A task's details and its agent sit side by side, at equal widths, from a 13"
+  laptop's screen with the sidebar and task list shown.
+- A task's terminal uses a smaller font than panes (80%, at least 10px unless
+  panes are smaller), so more columns fit.
+
+### Fixed
+
+- A chat's "New messages" button goes away once you scroll back to the bottom,
+  not only when clicked.
+
+### Fixed
+
+- Closing the overview no longer leaves the keyboard on nothing after the
+  command palette, session switcher, or file browser was open
+  ([#296](https://github.com/btmux-dev/btmux/pull/296)).
+- The count of agents and tasks needing you shows again on the collapsed
+  sidebar's Agents icon ([#297](https://github.com/btmux-dev/btmux/pull/297)).
 
 ## [0.0.241] - 2026-12-06
 

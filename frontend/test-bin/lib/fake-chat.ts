@@ -67,6 +67,9 @@ function script(text: string): Step[] {
       { kind: 'edit', path: `${process.cwd()}/hello.txt`, before: 'Hello.\n', after: 'Hello, world.\n' },
       { kind: 'say', text: 'Edited hello.txt.' },
     ];
+  // Streams for a few seconds.
+  if (words.includes('long reply'))
+    return [{ kind: 'say', text: Array.from({ length: 60 }, (_, i) => `Line ${i} of a long reply.`).join('\n\n') }];
   if (words.includes('slow')) return [{ kind: 'say', text: 'Starting a long job…' }, { kind: 'wait' }];
   if (words.includes('fail')) return [{ kind: 'fail', message: 'The fake agent failed.' }];
   if (words.includes('markdown'))

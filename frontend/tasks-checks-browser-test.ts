@@ -59,6 +59,12 @@ const taskOf = (page: Page, id: number) =>
     return (useStore.getState().tasks as Task[]).find((task) => task.id === id) ?? null;
   }, id);
 
+// Agents run in terminals here; chats are the default.
+const configHome = process.env.BTMUX_TEST_CONFIG_HOME;
+assert(configHome, 'BTMUX_TEST_CONFIG_HOME is required');
+mkdirSync(path.join(configHome, 'btmux'), { recursive: true });
+writeFileSync(path.join(configHome, 'btmux', 'config.toml'), '[tasks]\ninterface = "tui"\n');
+
 const browser = await chromium.launch({ headless: true, channel: process.env.BTMUX_TEST_BROWSER });
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 const page = await context.newPage();
@@ -70,6 +76,7 @@ try {
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
   await waitForAsync(page, async () => {
     const { useStore } = await import('/src/state/store.tsx' as string);
+    if (useStore.getState().config?.task_interface !== 'tui') return false;
     const state = useStore.getState();
     if (state.allSessions.length === 0) return false;
     state.navigateFn('/agents/tasks');

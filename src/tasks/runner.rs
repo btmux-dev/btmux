@@ -2242,6 +2242,7 @@ mod tests {
         let id = crate::tasks::create(&mgr, crate::tasks::tests::spec()).unwrap();
         mgr.tasks.update(id, |task| {
             task.phase = Phase::Running;
+            task.interface = Interface::Tui;
             task.reviewer_questions = Questions::Decide;
             let mut step = Step::new(StepKind::Review, Some(0), agent(AgentCli::Claude));
             step.pane_id = Some(pane);

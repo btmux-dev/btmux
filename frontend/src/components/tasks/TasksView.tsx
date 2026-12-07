@@ -894,16 +894,16 @@ function TaskDetail({
     </HStack>
   );
 
-  // From 95rem, where the agent's 3/5 fits about 80 columns at the default font, it sits beside the details at
-  // full height and only the details scroll; narrower, between the actions and the facts. One tree for both,
-  // so the agent's terminal and socket stay.
+  // From 50rem (a 13" laptop's detail column with the sidebar and list shown), the agent takes half, beside the
+  // details at full height, and only the details scroll; narrower, between the actions and the facts. One tree
+  // for both, so the agent's terminal and socket stay.
   return (
     <div
       data-task-detail={task.id}
       className={clsx(
         'grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)] content-start gap-4 overflow-auto',
         agentPane &&
-          '@min-[95rem]/detail:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] @min-[95rem]/detail:grid-rows-[minmax(0,1fr)] @min-[95rem]/detail:content-stretch @min-[95rem]/detail:gap-6 @min-[95rem]/detail:overflow-hidden',
+          '@min-[50rem]/detail:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] @min-[50rem]/detail:grid-rows-[minmax(0,1fr)] @min-[50rem]/detail:content-stretch @min-[50rem]/detail:gap-6 @min-[50rem]/detail:overflow-hidden',
       )}
     >
       {/* Its children are the stack's rows until split, when it is the column that scrolls. */}
@@ -912,13 +912,13 @@ function TaskDetail({
         className={clsx(
           'contents',
           agentPane &&
-            '@min-[95rem]/detail:grid @min-[95rem]/detail:min-h-0 @min-[95rem]/detail:grid-cols-[minmax(0,1fr)] @min-[95rem]/detail:content-start @min-[95rem]/detail:gap-4 @min-[95rem]/detail:overflow-auto',
+            '@min-[50rem]/detail:grid @min-[50rem]/detail:min-h-0 @min-[50rem]/detail:grid-cols-[minmax(0,1fr)] @min-[50rem]/detail:content-start @min-[50rem]/detail:gap-4 @min-[50rem]/detail:overflow-auto',
         )}
       >
         {back}
         <VStack gap={1}>
-          <HStack gap={2} vAlign="center">
-            <Text type="large" hasTabularNumbers>
+          <HStack gap={2} vAlign="center" wrap="wrap">
+            <Text type="large" hasTabularNumbers className="min-w-0 [overflow-wrap:anywhere]">
               #{task.id} {task.title}
             </Text>
             {isDraft && <Badge label="Draft" variant="purple" />}

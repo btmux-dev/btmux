@@ -322,6 +322,48 @@ try {
   await page.getByRole('button', { name: 'Show chat', exact: true }).first().click();
   await surface(page, claude).waitFor({ state: 'visible' });
 
+  // A reply while scrolled up shows New messages, which goes once scrolled back down.
+  const scroller = surface(page, claude).locator('[data-chat-scroller]');
+  const newMessages = surface(page, claude).getByRole('button', { name: 'New messages', exact: true });
+  await until('a scrollable chat', () => scroller.evaluate((el) => el.scrollHeight > el.clientHeight + 200));
+  // Scrolled directly: under the pointer, a code block or formula may take the wheel.
+  const scrollTo = (top: 'top' | 'bottom') =>
+    scroller.evaluate((el, top) => el.scrollTo({ top: top === 'top' ? 0 : el.scrollHeight, behavior: 'instant' }), top);
+  await scrollTo('top');
+  await until('scrolled up', () => scroller.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight > 200));
+  const away = await page.request.post(`${url}/api/panes/${claude}/prompt`, {
+    data: { prompt: 'while away', timeout_ms: 20_000 },
+  });
+  assert(away.ok(), await away.text());
+  await newMessages.waitFor();
+  await scrollTo('bottom');
+  await newMessages.waitFor({ state: 'hidden' });
+  const atBottom = () => scroller.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 10);
+  await until('following again', atBottom);
+  // Following again, the next reply stays in view without New messages.
+  const next = await page.request.post(`${url}/api/panes/${claude}/prompt`, {
+    data: { prompt: 'while following', timeout_ms: 20_000 },
+  });
+  assert(next.ok(), await next.text());
+  await shows(page, claude, 'You said: while following');
+  await page.waitForTimeout(300);
+  assert(!(await newMessages.isVisible()), 'New messages while following');
+  await until('following the reply', atBottom);
+  // Clicked while the reply streams, it reaches the bottom and follows it, as ChatLayout does.
+  await scrollTo('top');
+  await until('scrolled up again', () => scroller.evaluate((el) => el.scrollTop < 1));
+  const long = page.request.post(`${url}/api/panes/${claude}/prompt`, {
+    data: { prompt: 'a long reply', timeout_ms: 20_000 },
+  });
+  await newMessages.click();
+  await until('following the stream', () =>
+    scroller.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 10 && el.hasAttribute('data-astryx-scroll-anchoring')),
+  );
+  assert((await long).ok());
+  await shows(page, claude, 'Line 59 of a long reply.');
+  await until('at the end of the stream', atBottom);
+  assert(!(await newMessages.isVisible()), 'New messages after following the stream');
+
   // /compact and /clear divide the transcript; the rows above fade, as the agent no longer sees them.
   const slash = async (text: string) => {
     await say(page, claude, text);

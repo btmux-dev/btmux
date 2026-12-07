@@ -221,6 +221,21 @@ export function animateZoom(
     el.animate(out ? [full, zoomed] : [zoomed, full], options),
     behind.animate({ opacity: out ? [0, 1] : [1, 0] }, options),
   ];
+  restyle(el);
+  restyle(behind);
   animations[0].onfinish = done;
   return () => animations.forEach((animation) => animation.cancel());
+}
+
+/**
+ * Starting an animation can leave an element with a stale style in Chromium,
+ * from an earlier modal dialog: inert, so nothing in it takes focus. Toggling
+ * `inert` forces a fresh one. Skipped while inert or holding focus, which the
+ * toggle would blur.
+ */
+function restyle(el: HTMLElement) {
+  if (el.inert || el.contains(document.activeElement)) return;
+  el.inert = true;
+  getComputedStyle(el).opacity;
+  el.inert = false;
 }

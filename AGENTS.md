@@ -370,7 +370,7 @@ PTY). The pool may hold another terminal of the same pane: the store's
 and `terminalInput` keys sockets by terminal (`inputKey`), not pane.
 `frontend/test-bin/claude` (also `codex`) is a fake agent that carries out
 steps for `tasks-browser-test.ts` and lists fake models.
-A task's `interface` (`[tasks] interface`, default `tui`) set to `chat` runs
+A task's `interface` (`[tasks] interface`) set to `chat`, the default, runs
 its agents as chats: `task-agent` returns a `chat` launch and `run-agent`
 runs `agent-host` in place of the CLI, with `[tasks] chat-permissions`
 (default auto) and `[chat]`'s args. The host records its chat on the

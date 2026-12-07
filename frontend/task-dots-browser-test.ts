@@ -48,6 +48,8 @@ const createTask = (title: string, options: { plan?: boolean; dependencies?: num
     repo,
     plan: options.plan ? { planner: claude, review: null } : null,
     implementer: claude,
+    // The fake agent's holds and questions are a terminal agent's.
+    interface: 'tui',
     stages: [{ reviewer: { cli: 'codex', model: null, effort: null }, fixer: 'implementer' }],
     dependencies: (options.dependencies ?? []).map((task) => ({ task, on_cancel: 'cancel' })),
   }) as Promise<{ id: number }>;

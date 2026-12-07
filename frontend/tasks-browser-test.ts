@@ -153,14 +153,25 @@ const paneOutput = async (pane: string) => {
   return output.text();
 };
 
+// Agents run in terminals here; chats are the default.
+const configHome = process.env.BTMUX_TEST_CONFIG_HOME;
+assert(configHome, 'BTMUX_TEST_CONFIG_HOME is required');
+mkdirSync(path.join(configHome, 'btmux'), { recursive: true });
+writeFileSync(path.join(configHome, 'btmux', 'config.toml'), '[tasks]\ninterface = "tui"\n');
+
 const browser = await chromium.launch({ headless: true, channel: process.env.BTMUX_TEST_BROWSER });
-const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+// Too narrow to split the task detail (see the split below).
+const context = await browser.newContext({ viewport: { width: 1200, height: 900 } });
 const page = await context.newPage();
 const headers = { Authorization: `Bearer ${token}` };
 // New task is at the header's end, where toasts show: dismiss them first.
 const newTask = async () => {
-  for (const dismiss of await page.getByRole('button', { name: 'Dismiss notification' }).all())
-    await dismiss.click({ timeout: 2_000 }).catch(() => {}); // It may be leaving.
+  // One may show just after the last action (Draft saved); hovered, it stays.
+  const dismissals = page.getByRole('button', { name: 'Dismiss notification' });
+  for (let i = 0; i < 20 && (await dismissals.count()) > 0; i++) {
+    for (const dismiss of await dismissals.all()) await dismiss.click({ timeout: 2_000 }).catch(() => {}); // It may be leaving.
+    await page.waitForTimeout(100);
+  }
   await page.getByRole('button', { name: 'New task' }).first().click();
 };
 try {
@@ -171,6 +182,7 @@ try {
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
   await waitForAsync(page, async () => {
     const { useStore } = await import('/src/state/store.tsx' as string);
+    if (useStore.getState().config?.task_interface !== 'tui') return false;
     return useStore.getState().allSessions.length > 0;
   });
 
@@ -352,27 +364,70 @@ try {
   await fitButton.waitFor({ state: 'detached' });
   other.close();
 
-  // Wide enough, the agent sits beside the details, at full height, and only the details scroll.
+  // Its terminal has a smaller font than panes.
+  const fontSizes = await page.evaluate(async (pane) => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    const { getTerminalFontSize } = await import('/src/state/configDefaults.ts' as string);
+    const el = document.querySelector<HTMLElement>(`[data-task-agent="${pane}"] .btm-wterm`)!;
+    return { pane: getTerminalFontSize(useStore.getState().config), task: parseFloat(el.style.getPropertyValue('--term-font-size')) };
+  }, reviewer);
+  assert.equal(fontSizes.task, Math.min(fontSizes.pane, Math.max(10, Math.round(fontSizes.pane * 0.8))), JSON.stringify(fontSizes));
+
+  // On a 13" laptop with the list shown, the agent sits beside the details, each half the width, at full
+  // height, and only the details scroll.
   const paneSockets: string[] = [];
   page.on('websocket', (ws) => ws.url().includes(`/ws/pane/${reviewer}`) && paneSockets.push(ws.url()));
   await agentBox.locator('[data-pane-terminal]').evaluate((el) => ((el as any).__kept = true));
   const details = detail.locator('[data-task-details]');
   const isSplit = () => details.evaluate((el) => getComputedStyle(el).display !== 'contents');
-  await page.setViewportSize({ width: 2400, height: 1100 });
+  const nav = page.getByRole('navigation', { name: 'Sessions and windows' });
+  const sidebar = async (expand: boolean) => {
+    const toggle = nav.getByRole('button', { name: expand ? 'Expand sidebar' : 'Collapse sidebar' });
+    if (await toggle.count()) await toggle.click();
+    await nav.getByRole('button', { name: expand ? 'Collapse sidebar' : 'Expand sidebar' }).waitFor();
+  };
+  await sidebar(true);
+  await page.setViewportSize({ width: 1470, height: 900 });
   await until(isSplit, 'the details never split');
+  assert(await page.locator('[data-task-list]').isVisible(), 'the list is shown');
+  // As on a 13" laptop: the sidebar and list leave the detail about 830px.
+  const detailColumn = await detail.evaluate((el) => el.parentElement!.clientWidth);
+  assert(detailColumn > 800 && detailColumn < 870, `the detail column is ${detailColumn}px`);
   const [splitDetail, splitDetails, splitAgent] = [
     (await detail.boundingBox())!,
     (await details.boundingBox())!,
     (await agentBox.boundingBox())!,
   ];
   assert(splitAgent.x >= splitDetails.x + splitDetails.width, 'the agent is right of the details');
-  assert(splitAgent.width > splitDetails.width * 1.3, 'the agent is wider than the details');
+  assert(Math.abs(splitAgent.width - splitDetails.width) < 2, 'the agent and details are equal');
   assert(splitAgent.y + splitAgent.height > splitDetail.y + splitDetail.height - 2, 'the agent reaches the bottom');
   assert.equal(await detail.evaluate((el) => getComputedStyle(el).overflowY), 'hidden', 'only the details scroll');
   assert.equal(await details.evaluate((el) => getComputedStyle(el).overflowY), 'auto');
-  // It fits an 80-column agent.
+  // Nothing in the details overflows their column, even a title of one long word.
+  const retitle = (title: string | null) =>
+    page.evaluate(async (title) => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      const w = window as { __title?: string };
+      useStore.setState((state: { tasks: Task[] }) => ({
+        tasks: state.tasks.map((t) => {
+          if (t.id !== 1) return t;
+          w.__title ??= t.title;
+          return { ...t, title: title ?? w.__title };
+        }),
+      }));
+    }, title);
+  await retitle(`Rename_${'x'.repeat(120)}`);
+  await detail.getByText(/Rename_x+/).waitFor();
+  const overflow = await details.evaluate((column) => {
+    const right = column.getBoundingClientRect().right + 1;
+    return [...column.querySelectorAll<HTMLElement>('*')]
+      .filter((el) => el.getBoundingClientRect().right > right && el.getClientRects().length > 0)
+      .map((el) => `${el.tagName}.${el.className}: ${el.textContent?.slice(0, 40)}`);
+  });
+  assert.deepEqual(overflow, [], 'the details overflow their column');
+  assert(await details.evaluate((el) => el.scrollWidth <= el.clientWidth), 'the details scroll sideways');
+  await retitle(null);
   const wideGrid = await terminalGrid(page, reviewer);
-  assert(Number(wideGrid.split('x')[0]) >= 80, `the split terminal fits ${wideGrid}`);
   await pty.until(wideGrid, 'the split terminal sizes the pane');
   // Unfocused, the wheel over it scrolls it, not the details.
   await detail.getByText('Repository', { exact: true }).click();
@@ -382,7 +437,8 @@ try {
   await page.mouse.wheel(0, 120);
   await until(async () => (await terminalWheels()) > wheelsBefore, 'the wheel never reached the split terminal');
   // Narrower, stacked again, with the same terminal and socket.
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await sidebar(false);
   await until(async () => !(await isSplit()), 'the details never stacked again');
   await pty.until(boxGrid, 'the stacked terminal sizes the pane');
   assert(await agentBox.locator('[data-pane-terminal]').evaluate((el) => (el as any).__kept === true), 'remounted');

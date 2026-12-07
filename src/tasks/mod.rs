@@ -4157,6 +4157,7 @@ esac
             t.repo_root = Some(root.clone());
             t.base = Some("develop".into());
             t.stages.push(stage.clone());
+            t.interface = Interface::Tui;
             t.phase = Phase::Canceled;
         });
         let copy = act(&state, original, TaskAction::Duplicate)
