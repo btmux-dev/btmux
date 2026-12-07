@@ -8,9 +8,9 @@ use serde_json::{json, Value};
 
 use super::{headline, Driver, Options, Out, Permissions};
 use crate::chat::event::{
-    Answer, ChatEvent, ContextUsage, FileEdit, HostCommand, Location, ModeInfo, OptionKind,
-    PermissionOption, PlanEntry, PlanStatus, Question, QuestionOption, ResetKind, SessionInfo,
-    ToolKind, ToolStatus, TurnEnd, TurnUsage,
+    Answer, BackgroundKind, BackgroundTask, ChatEvent, ContextUsage, FileEdit, HostCommand,
+    Location, ModeInfo, OptionKind, PermissionOption, PlanEntry, PlanStatus, Question,
+    QuestionOption, ResetKind, SessionInfo, ToolKind, ToolStatus, TurnEnd, TurnUsage,
 };
 
 const MAX_OUTPUT: usize = crate::chat::transcript::MAX_OUTPUT;
@@ -59,6 +59,22 @@ pub struct Codex {
     mode_requests: HashMap<u64, Permissions>,
     /// `config/read` answered, or failed.
     config_read: bool,
+    /// Unified exec commands not yet completed, in start order.
+    terminals: Vec<Terminal>,
+    /// Running sub-agents: their thread and description.
+    agents: Vec<(String, String)>,
+    /// The background work last reported.
+    background: Vec<BackgroundTask>,
+}
+
+/// A command with a process (unified exec), which may outlive its turn.
+struct Terminal {
+    id: String,
+    command: String,
+    /// Its turn ended first: its completion comes late.
+    outlived: bool,
+    /// In the background work: interrupts and resyncs take it out.
+    counted: bool,
 }
 
 /// The mode menu's ids, as `[chat] permissions` names them.
@@ -147,6 +163,9 @@ impl Codex {
             next_mode: None,
             mode_requests: HashMap::new(),
             config_read: false,
+            terminals: Vec::new(),
+            agents: Vec::new(),
+            background: Vec::new(),
         }
     }
 
@@ -363,6 +382,8 @@ impl Codex {
                 }
                 // Older Codex: efforts aren't checked.
                 "model/list" => {}
+                // Older Codex: nothing to resync.
+                "thread/backgroundTerminals/list" => {}
                 _ => out.event(ChatEvent::Error { message: text }),
             }
             return;
@@ -389,8 +410,18 @@ impl Codex {
                 out.event(ChatEvent::SessionInfo {
                     info: self.info.clone(),
                 });
+                if method == "thread/resume" {
+                    if let Some(thread) = self.thread.clone() {
+                        self.request(
+                            "thread/backgroundTerminals/list",
+                            json!({ "threadId": thread }),
+                            out,
+                        );
+                    }
+                }
                 self.send_waiting(out);
             }
+            "thread/backgroundTerminals/list" => self.resync_terminals(result, out),
             "model/list" => {
                 let models = result["data"]
                     .as_array()
@@ -615,6 +646,101 @@ impl Codex {
         }
     }
 
+    fn report_background(&mut self, out: &mut Out) {
+        let terminals = self
+            .terminals
+            .iter()
+            .filter(|terminal| terminal.counted)
+            .map(|terminal| BackgroundTask {
+                id: terminal.id.clone(),
+                kind: BackgroundKind::Shell,
+                description: headline(unwrap_shell(&terminal.command)),
+            });
+        let agents = self
+            .agents
+            .iter()
+            .map(|(thread, description)| BackgroundTask {
+                id: thread.clone(),
+                kind: BackgroundKind::Agent,
+                description: description.clone(),
+            });
+        let tasks: Vec<_> = terminals.chain(agents).collect();
+        if tasks != self.background {
+            self.background = tasks.clone();
+            out.event(ChatEvent::Background { tasks });
+        }
+    }
+
+    /// The turn ended: its open commands run on in the background, unless
+    /// it was interrupted, which ends the wait for all background work.
+    fn outlive_turn(&mut self, interrupted: bool, out: &mut Out) {
+        for terminal in &mut self.terminals {
+            if !terminal.outlived {
+                terminal.outlived = true;
+                terminal.counted = true;
+                if !interrupted {
+                    out.event(tool_update(
+                        terminal.id.clone(),
+                        ToolStatus::Completed,
+                        Some("Running in the background.".into()),
+                        Vec::new(),
+                    ));
+                }
+            }
+            if interrupted {
+                terminal.counted = false;
+            }
+        }
+        if interrupted {
+            self.agents.clear();
+        }
+        self.report_background(out);
+    }
+
+    fn agent_running(&mut self, thread: &str, description: impl FnOnce() -> String) {
+        if !self.agents.iter().any(|(agent, _)| agent == thread) {
+            self.agents.push((thread.to_owned(), description()));
+        }
+    }
+
+    fn agent_ended(&mut self, thread: &str) {
+        self.agents.retain(|(agent, _)| agent != thread);
+    }
+
+    /// `thread/backgroundTerminals/list`, after a resume: what still runs.
+    fn resync_terminals(&mut self, result: &Value, out: &mut Out) {
+        let Some(data) = result["data"].as_array() else {
+            return;
+        };
+        // A turn's own commands aren't background work yet.
+        if self.running {
+            return;
+        }
+        if result["nextCursor"].is_null() {
+            for terminal in &mut self.terminals {
+                terminal.counted = data.iter().any(|t| t["itemId"] == terminal.id.as_str());
+            }
+        }
+        for listed in data {
+            let Some(id) = listed["itemId"].as_str() else {
+                continue;
+            };
+            match self.terminals.iter_mut().find(|t| t.id == id) {
+                Some(terminal) => {
+                    terminal.outlived = true;
+                    terminal.counted = true;
+                }
+                None => self.terminals.push(Terminal {
+                    id: id.to_owned(),
+                    command: listed["command"].as_str().unwrap_or_default().to_owned(),
+                    outlived: true,
+                    counted: true,
+                }),
+            }
+        }
+        self.report_background(out);
+    }
+
     fn on_item(&mut self, item: &Value, completed: bool, out: &mut Out) {
         let id = item["id"].as_str().unwrap_or_default().to_string();
         let status = match item["status"].as_str() {
@@ -659,9 +785,43 @@ impl Codex {
                         Some(code) if code != 0 => ToolStatus::Failed,
                         _ => status,
                     };
+                    let terminal = self
+                        .terminals
+                        .iter()
+                        .position(|terminal| terminal.id == id)
+                        .map(|index| self.terminals.remove(index));
+                    let id = match terminal {
+                        // Its turn is over: a row of its own, after it.
+                        Some(terminal) if terminal.outlived => {
+                            let command = item["command"].as_str().unwrap_or(&terminal.command);
+                            let late = format!("{id}:ended");
+                            out.event(ChatEvent::ToolCall {
+                                id: late.clone(),
+                                kind: ToolKind::Execute,
+                                title: format!("{} (background)", headline(unwrap_shell(command))),
+                                input: json!({ "command": command, "cwd": item["cwd"] }),
+                                locations: Vec::new(),
+                                edits: Vec::new(),
+                            });
+                            late
+                        }
+                        _ => id,
+                    };
                     out.event(tool_update(id, status, Some(output), Vec::new()));
+                    self.report_background(out);
                 } else {
                     let command = item["command"].as_str().unwrap_or_default();
+                    // Unified exec: it may run on after the turn.
+                    if item["processId"].is_string()
+                        && !self.terminals.iter().any(|terminal| terminal.id == id)
+                    {
+                        self.terminals.push(Terminal {
+                            id: id.clone(),
+                            command: command.to_owned(),
+                            outlived: false,
+                            counted: false,
+                        });
+                    }
                     let kind = match item["commandActions"][0]["type"].as_str() {
                         Some("read") => ToolKind::Read,
                         Some("search" | "listFiles") => ToolKind::Search,
@@ -754,6 +914,33 @@ impl Codex {
                     });
                 }
             }
+            Some("subAgentActivity") => {
+                let Some(thread) = item["agentThreadId"].as_str() else {
+                    return;
+                };
+                match item["kind"].as_str() {
+                    Some("started" | "interacted") => self.agent_running(thread, || {
+                        let path = item["agentPath"].as_str().unwrap_or_default();
+                        headline(path.rsplit('/').next().unwrap_or(path))
+                    }),
+                    Some("completed" | "interrupted") => self.agent_ended(thread),
+                    _ => {}
+                }
+                self.report_background(out);
+            }
+            // The older multi-agent runtime.
+            Some("collabAgentToolCall") => {
+                for (thread, state) in item["agentsStates"].as_object().into_iter().flatten() {
+                    match state["status"].as_str() {
+                        Some("pendingInit" | "running") => self.agent_running(thread, || {
+                            item["prompt"].as_str().map(headline).unwrap_or_default()
+                        }),
+                        Some(_) => self.agent_ended(thread),
+                        None => {}
+                    }
+                }
+                self.report_background(out);
+            }
             Some("webSearch") => {
                 if completed {
                     out.event(tool_update(id, ToolStatus::Completed, None, Vec::new()));
@@ -773,11 +960,17 @@ impl Codex {
     }
 
     fn on_notification(&mut self, method: &str, params: &Value, out: &mut Out) {
-        // Another thread's (a subagent's) events stay out of this chat.
-        if params["threadId"]
+        // Another thread's (a subagent's) events stay out of this chat, but
+        // for its end, which the older multi-agent runtime reports no other
+        // way.
+        if let Some(thread) = params["threadId"]
             .as_str()
-            .is_some_and(|thread| self.thread.as_deref().is_some_and(|ours| ours != thread))
+            .filter(|thread| self.thread.as_deref().is_some_and(|ours| ours != *thread))
         {
+            if matches!(method, "turn/completed" | "thread/closed") {
+                self.agent_ended(thread);
+                self.report_background(out);
+            }
             return;
         }
         match method {
@@ -812,6 +1005,7 @@ impl Codex {
                         outcome: Some("cancelled".into()),
                     });
                 }
+                self.outlive_turn(reason == TurnEnd::Interrupted, out);
                 self.running = false;
                 self.turn = None;
                 out.event(ChatEvent::TurnEnded {
@@ -905,6 +1099,11 @@ impl Codex {
                     &settings["sandboxPolicy"],
                 );
                 self.show_mode(mode, out);
+            }
+            "thread/closed" => {
+                self.terminals.clear();
+                self.agents.clear();
+                self.report_background(out);
             }
             "thread/started" if self.thread.is_none() => {
                 self.thread = params["thread"]["id"].as_str().map(str::to_owned);
@@ -1999,6 +2198,317 @@ mod tests {
         assert_eq!(out.writes[2]["method"], "thread/resume");
         assert_eq!(out.writes[2]["params"]["threadId"], "t1");
         assert_eq!(codex.session_id().as_deref(), Some("t1"));
+    }
+
+    /// The background sets reported, in order.
+    fn sets(events: &[ChatEvent]) -> Vec<Vec<(BackgroundKind, String)>> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                ChatEvent::Background { tasks } => Some(
+                    tasks
+                        .iter()
+                        .map(|t| (t.kind, t.description.clone()))
+                        .collect(),
+                ),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Turn starts and ends, and background sets as their sizes.
+    fn outline(events: &[ChatEvent]) -> Vec<String> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                ChatEvent::TurnStarted => Some("start".into()),
+                ChatEvent::TurnEnded { reason, .. } => Some(format!("end {reason:?}")),
+                ChatEvent::Background { tasks } => Some(format!("background {}", tasks.len())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn background_terminals_outlive_their_turn() {
+        let (codex, events) = started("codex-background-terminal.jsonl");
+        assert_eq!(
+            sets(&events),
+            [
+                vec![(BackgroundKind::Shell, "sleep 25 && echo done".to_string())],
+                vec![]
+            ]
+        );
+        assert_eq!(
+            outline(&events),
+            ["start", "background 1", "end Done", "background 0"]
+        );
+        let id = "exec-00000000-0000-4000-8000-000000000004";
+        // Its row in the turn says it runs on; its end gets a row of its own.
+        let end = events
+            .iter()
+            .position(|e| matches!(e, ChatEvent::TurnEnded { .. }))
+            .unwrap();
+        assert!(events[..end].iter().any(|e| matches!(e,
+            ChatEvent::ToolUpdate { id: update, status: ToolStatus::Completed, output: Some(output), .. }
+            if update == id && output.contains("background"))));
+        let late = format!("{id}:ended");
+        assert!(matches!(&events[end + 1],
+            ChatEvent::ToolCall { id, title, kind: ToolKind::Execute, .. }
+            if *id == late && title == "sleep 25 && echo done (background)"));
+        assert!(matches!(&events[end + 2],
+            ChatEvent::ToolUpdate { id, status: ToolStatus::Completed, output: Some(output), .. }
+            if *id == late && output == "done\n"));
+        assert!(!codex.running() && codex.terminals.is_empty());
+    }
+
+    #[test]
+    fn sub_agents_count_but_their_threads_stay_out() {
+        let (codex, events) = started("codex-background-agent.jsonl");
+        assert_eq!(
+            sets(&events),
+            [
+                vec![(BackgroundKind::Agent, "run_command".to_string())],
+                vec![]
+            ]
+        );
+        assert_eq!(
+            outline(&events),
+            ["start", "background 1", "end Done", "background 0"]
+        );
+        // Neither the sub-agent's messages nor its command.
+        assert!(!events.iter().any(|e| matches!(e,
+            ChatEvent::AssistantMessage { id, .. } if id == "msg_4" || id == "msg_5")));
+        assert!(!events
+            .iter()
+            .any(|e| matches!(e, ChatEvent::ToolCall { .. })));
+        assert!(codex.agents.is_empty() && codex.terminals.is_empty());
+    }
+
+    #[test]
+    fn a_turn_a_sub_agent_wakes_is_a_turn() {
+        let (codex, events) = started("codex-background-wake.jsonl");
+        assert_eq!(
+            outline(&events),
+            [
+                "start",
+                "background 1",
+                "end Done",
+                "background 0",
+                "start",
+                "end Done"
+            ]
+        );
+        let woken = events
+            .iter()
+            .rposition(|e| matches!(e, ChatEvent::TurnStarted))
+            .unwrap();
+        assert!(events[woken..].iter().any(|e| matches!(e,
+            ChatEvent::AssistantMessage { id, .. } if id == "msg_6")));
+        assert!(!codex.running() && codex.turn.is_none());
+
+        // A prompt while it runs steers it; an interrupt stops it.
+        let mut codex = Codex::new(Options::default());
+        let mut out = Out::default();
+        codex.thread = Some("00000000-0000-4000-8000-000000000001".into());
+        let lines = fixtures::load("codex-background-wake.jsonl");
+        let wake = lines
+            .iter()
+            .rposition(|(_, line)| line["method"] == "turn/started")
+            .unwrap();
+        codex.receive(lines[wake].1.clone(), &mut out);
+        assert!(codex.running());
+        codex
+            .command(
+                HostCommand::Prompt {
+                    text: "and?".into(),
+                    images: vec![],
+                },
+                &mut out,
+            )
+            .unwrap();
+        codex.command(HostCommand::Interrupt, &mut out).unwrap();
+        let woken = "00000000-0000-4000-8000-000000000007";
+        assert_eq!(out.writes[0]["method"], "turn/steer");
+        assert_eq!(out.writes[0]["params"]["expectedTurnId"], woken);
+        assert_eq!(out.writes[1]["method"], "turn/interrupt");
+        assert_eq!(out.writes[1]["params"]["turnId"], woken);
+    }
+
+    fn line(method: &str, params: Value) -> Value {
+        json!({ "method": method, "params": params })
+    }
+
+    fn command_item(id: &str, completed: bool) -> Value {
+        let method = if completed {
+            "item/completed"
+        } else {
+            "item/started"
+        };
+        line(
+            method,
+            json!({ "threadId": "t", "item": { "type": "commandExecution", "id": id,
+                "command": "make", "processId": "1", "aggregatedOutput": "ok", "exitCode": 0 } }),
+        )
+    }
+
+    /// A thread with a turn that left a terminal and a sub-agent running.
+    fn waiting() -> Codex {
+        let mut codex = Codex::new(Options::default());
+        codex.thread = Some("t".into());
+        let mut out = Out::default();
+        for message in [
+            line(
+                "turn/started",
+                json!({ "threadId": "t", "turn": { "id": "u" } }),
+            ),
+            command_item("c1", false),
+            line(
+                "item/completed",
+                json!({ "threadId": "t", "item": { "type": "subAgentActivity", "id": "a",
+                    "kind": "started", "agentThreadId": "child", "agentPath": "/root/build" } }),
+            ),
+        ] {
+            codex.receive(message, &mut out);
+        }
+        assert_eq!(
+            sets(&out.events),
+            [vec![(BackgroundKind::Agent, "build".into())]]
+        );
+        codex
+    }
+
+    #[test]
+    fn interrupts_and_closed_threads_end_the_wait() {
+        let mut codex = waiting();
+        let mut out = Out::default();
+        codex.receive(
+            line(
+                "turn/completed",
+                json!({ "threadId": "t", "turn": { "id": "u", "status": "interrupted" } }),
+            ),
+            &mut out,
+        );
+        assert_eq!(outline(&out.events), ["background 0", "end Interrupted"]);
+        // Its late end still shows.
+        let mut out = Out::default();
+        codex.receive(command_item("c1", true), &mut out);
+        assert!(matches!(&out.events[0], ChatEvent::ToolCall { id, .. } if id == "c1:ended"));
+        assert!(sets(&out.events).is_empty());
+
+        let mut codex = waiting();
+        let mut out = Out::default();
+        codex.receive(
+            line(
+                "turn/completed",
+                json!({ "threadId": "t", "turn": { "id": "u", "status": "completed" } }),
+            ),
+            &mut out,
+        );
+        assert_eq!(
+            sets(&out.events),
+            [vec![
+                (BackgroundKind::Shell, "make".into()),
+                (BackgroundKind::Agent, "build".into())
+            ]]
+        );
+        let mut out = Out::default();
+        codex.receive(line("thread/closed", json!({ "threadId": "t" })), &mut out);
+        assert_eq!(sets(&out.events), [vec![]]);
+    }
+
+    #[test]
+    fn older_sub_agents_end_with_their_turn() {
+        let mut codex = Codex::new(Options::default());
+        codex.thread = Some("t".into());
+        let mut out = Out::default();
+        codex.receive(
+            line(
+                "item/completed",
+                json!({ "threadId": "t", "item": { "type": "collabAgentToolCall", "id": "c",
+                    "tool": "spawnAgent", "status": "completed", "prompt": "Run the tests",
+                    "receiverThreadIds": ["child"],
+                    "agentsStates": { "child": { "status": "pendingInit", "message": null } } } }),
+            ),
+            &mut out,
+        );
+        // Its own events (the start of a turn) are not ours.
+        codex.receive(
+            line(
+                "turn/started",
+                json!({ "threadId": "child", "turn": { "id": "v" } }),
+            ),
+            &mut out,
+        );
+        assert!(!codex.running());
+        codex.receive(
+            line(
+                "turn/completed",
+                json!({ "threadId": "child", "turn": { "id": "v", "status": "completed" } }),
+            ),
+            &mut out,
+        );
+        assert_eq!(
+            sets(&out.events),
+            [
+                vec![(BackgroundKind::Agent, "Run the tests".into())],
+                vec![]
+            ]
+        );
+        assert_eq!(outline(&out.events), ["background 1", "background 0"]);
+    }
+
+    #[test]
+    fn resumed_threads_resync_their_terminals() {
+        let mut codex = Codex::new(Options {
+            resume: Some("t".into()),
+            ..Options::default()
+        });
+        let mut out = Out::default();
+        codex.start(&mut out);
+        codex.receive(
+            json!({"id": 2, "result": {"thread": {"id": "t"}, "approvalPolicy": "untrusted",
+                "approvalsReviewer": "user", "sandbox": {"type": "workspaceWrite"}}}),
+            &mut out,
+        );
+        let list = out
+            .writes
+            .iter()
+            .find(|w| w["method"] == "thread/backgroundTerminals/list")
+            .unwrap();
+        assert_eq!(list["params"]["threadId"], "t");
+        let list = list["id"].clone();
+        let mut out = Out::default();
+        codex.receive(
+            json!({"id": list, "result": {"data": [{"itemId": "c1", "processId": "1",
+                "command": "sleep 9", "cwd": "/work"}], "nextCursor": null}}),
+            &mut out,
+        );
+        assert_eq!(
+            sets(&out.events),
+            [vec![(BackgroundKind::Shell, "sleep 9".into())]]
+        );
+        let mut out = Out::default();
+        codex.receive(command_item("c1", true), &mut out);
+        assert_eq!(sets(&out.events), [vec![]]);
+        // An older Codex without it says nothing.
+        let mut codex = Codex::new(Options {
+            resume: Some("t".into()),
+            ..Options::default()
+        });
+        let mut out = Out::default();
+        codex.start(&mut out);
+        codex.receive(
+            json!({"id": 2, "result": {"thread": {"id": "t"}}}),
+            &mut out,
+        );
+        let list = out.writes.last().unwrap()["id"].clone();
+        let mut out = Out::default();
+        codex.receive(
+            json!({"id": list, "error": {"message": "unknown method"}}),
+            &mut out,
+        );
+        assert!(out.events.is_empty());
     }
 
     #[test]

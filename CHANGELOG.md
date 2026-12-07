@@ -18,6 +18,9 @@ actions, saved state, and API types can change in any release.
   (shells, monitors, subagents) runs after its turn, as terminal panes do: in
   the chat's header, the pane's title, the Agents view, and `btmux agents`.
   Tasks no longer stop to ask whether such an agent is asking you something.
+- Codex chats show **waiting** too, while a background terminal or sub-agent
+  the agent started runs after its turn, and show a background terminal's
+  output when it ends.
 - A task waiting for an answer, or stopped on an agent error, can be
   dismissed (**Dismiss**, `btmux task dismiss`) when its agent isn't
   actually asking; the task asks again if the agent works and stops again

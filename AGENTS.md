@@ -433,12 +433,19 @@ keyed by pane and chat) for the Agents view's tiles. Drivers report the
 agent's background work, whole on each change, as `ChatEvent::Background`
 (kind and description per task; Claude: `background_tasks_changed`
 snapshots, without `ambient` tasks, Monitor tasks known by their tool call
-through `task_started`); `ChatState.background` keeps it, and `Shown` makes
-a chat with work and no turn running `Waiting`, with the set summed up as
-the status's `background` ("2 shells, 1 monitor"). Its end starts a turn by
-itself (Claude: a `system/init` between turns), so the host holds an
-emptied set until a turn starts, at most `RESUME_GRACE`, rather than show
-done in between. A new host's agent runs none of it, so a fresh attach (no
+through `task_started`; Codex: unified exec `commandExecution` items, those
+with a `processId`, still open at `turn/completed`, whose late
+`item/completed` gets a row of its own, plus `subAgentActivity` items, or
+`collabAgentToolCall` `agentsStates` and the sub-agent thread's
+`turn/completed` in the older runtime; an interrupt or `thread/closed`
+clears it, and a resume resyncs terminals from
+`thread/backgroundTerminals/list`); `ChatState.background` keeps it, and
+`Shown` makes a chat with work and no turn running `Waiting`, with the set
+summed up as the status's `background` ("2 shells, 1 monitor"). Its end
+may start a turn by itself (Claude: a `system/init` between turns; Codex:
+only a sub-agent's, with `wake_on_agent_messages`, a `turn/started` with
+no prompt), so the host holds an emptied set until a turn starts, at most
+`RESUME_GRACE`, rather than show done in between. A new host's agent runs none of it, so a fresh attach (no
 events yet) clears it; a host reconnecting after an upgrade keeps it and
 restates it, and one whose first welcome came late restates its own, even
 none. An agent that exits ends it. Host lifecycles skip screen scans and `observe_background`, as

@@ -5485,7 +5485,7 @@
       },
       "BackgroundTask": {
         "type": "object",
-        "description": "Work the agent started that runs past its turn and resumes it once it\nends (or, for a monitor, on each event).",
+        "description": "Work the agent started that runs past its turn. Claude Code resumes once\nit ends (or, for a monitor, on each event); Codex doesn't.",
         "required": [
           "id",
           "kind"
