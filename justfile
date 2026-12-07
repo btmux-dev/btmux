@@ -335,9 +335,9 @@ protocol:
 # Longest first, ordered so that CI's four round-robin shards take about as long.
 browser_tests := "native-editor-browser-test.ts astryx-browser-test.ts github-status-browser-test.ts forge-status-browser-test.ts mobile-browser-test.ts widget-browser-test.ts html-preview-browser-test.ts sandbox-browser-test.ts agents-view-browser-test.ts chat-browser-test.ts tasks-browser-test.ts tasks-checks-browser-test.ts task-dots-browser-test.ts git-log-browser-test.ts upgrade-browser-test.ts popup-browser-test.ts capture-pane-browser-test.ts reliability-test.ts connect-passkey-browser-test.ts git-worktree-browser-test.ts agent-usage-browser-test.ts session-git-status-browser-test.ts native-editor-lsp-browser-test.ts native-editor-git-browser-test.ts native-editor-keys-browser-test.ts terminal-browser-test.ts pane-layout-browser-test.ts git-branch-browser-test.ts git-discard-browser-test.ts key-overlay-browser-test.ts vscode-keys-browser-test.ts"
 
-# (`--jobs N` runs N at once, `--shard I/N` a part, `--repeat N` each N times;
-# see browser-test-stack.ts).
-# Browser regressions, each file against its own fresh, isolated stack
+# `--jobs N` runs N at once, `--shard I/N` a part, `--repeat N` each N times;
+# see browser-test-stack.ts.
+[doc('Browser regressions, each file against its own fresh, isolated stack')]
 test-browser *args:
     just test-browser-files {{args}} {{browser_tests}}
 
@@ -346,7 +346,7 @@ test-browser-files +args:
     cd frontend && bunx playwright install chromium webkit && bun browser-test-stack.ts {{args}}
 
 # Each file runs 20 times while busy loops load half the cores (local only).
-# Check new or changed browser tests for flakes before a PR
+[doc('Check new or changed browser tests for flakes before a PR')]
 test-browser-flaky +files:
     just test-browser-files --repeat 20 --stress {{files}}
 
