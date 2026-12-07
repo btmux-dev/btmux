@@ -1600,8 +1600,22 @@ mod tests {
             &mgr
         )
         .is_err());
-        drop(mgr);
-        let mut events = state.read().await.events().subscribe();
+    }
+
+    #[tokio::test]
+    async fn acknowledging_a_closed_pane_succeeds_without_a_broadcast() {
+        let (exit_tx, _) = tokio::sync::mpsc::unbounded_channel();
+        let (meta_tx, _) = tokio::sync::mpsc::unbounded_channel();
+        let mgr = crate::session::manager::SessionManager::new(
+            "/bin/sh".into(),
+            crate::config::FileConfig::default(),
+            exit_tx,
+            meta_tx,
+            8044,
+            None,
+        );
+        let mut events = mgr.events().subscribe();
+        let state = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
         for cmd in [
             ClientMessage::AcknowledgePane {
                 pane_id: Uuid::new_v4(),
