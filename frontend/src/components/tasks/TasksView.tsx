@@ -266,6 +266,10 @@ export function TasksView({
   useEffect(() => {
     if (editingId !== null && !editing) setEditingId(null);
   }, [editingId, editing]);
+  // A new task asked for while amending a draft keeps the draft.
+  useEffect(() => {
+    if (creating && editing) setCreating(false);
+  }, [creating, editing, setCreating]);
   // The task a review stage is being added to.
   const [addingTo, setAddingTo] = useState<number | null>(null);
   const [confirm, setConfirm] = useState<(Confirm & { id: number }) | null>(null);
@@ -446,7 +450,7 @@ export function TasksView({
       />
       <NewTaskDialog
         isOpen={creating || !!editing}
-        draft={creating ? null : editing}
+        draft={editing}
         onClose={() => {
           setCreating(false);
           setEditingId(null);

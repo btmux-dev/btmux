@@ -180,6 +180,29 @@ try {
   assert.equal(await page.locator('[data-agents-view] [data-tab-strip] [aria-current="true"]').innerText(), 'Tasks');
   await page.getByRole('heading', { name: 'No tasks yet' }).waitFor();
 
+  // prefix + T opens New task from the panes, and closing it gives the keys to the view.
+  const newTaskForm = page.getByRole('dialog', { name: 'New task' });
+  const closeToView = async () => {
+    await newTaskForm.waitFor();
+    assert.match(page.url(), /\/agents\/tasks$/);
+    await page.keyboard.press('Escape');
+    await newTaskForm.waitFor({ state: 'hidden' });
+    await waitForAsync(page, () => !!document.activeElement?.closest('[data-agents-view]'));
+  };
+  await setOpen(page, false);
+  await page.locator('[data-pane-terminal]').first().click();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('Shift+T');
+  await closeToView();
+  // The palette runs it too, from another tab.
+  await page.locator('[data-agents-view] [data-tab-strip]').getByRole('link', { name: 'Usage' }).click();
+  await page.waitForURL(/\/agents\/usage$/);
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press(':');
+  await page.keyboard.type('New task');
+  await page.keyboard.press('Enter');
+  await closeToView();
+
   // A task with three review stages: the implementer fixes the first one's findings,
   // the second reviewer fixes its own, and the implementer does the third.
   await newTask();

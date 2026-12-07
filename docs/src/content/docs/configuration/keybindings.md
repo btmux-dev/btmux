@@ -43,6 +43,7 @@ modifiers. Setting a key replaces the action's default binding.
 | `W` `X`                 | `new-worktree`, `remove-worktree`      |
 | `f` `g` `t`             | `file-browser`, `git-view`, `process-view` |
 | `e` `b` `a`             | `editor`, `browser`, `agents`          |
+| `T`                     | `new-task`                             |
 | `A`                     | `new-chat`                             |
 | `m`                     | `toggle-latex`                         |
 | `?` `:`                 | `list-keys`, `command-palette`         |

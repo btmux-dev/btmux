@@ -55,7 +55,7 @@ import { keyCaster } from '../lib/keyCast';
 import { chatAgents, newChat, noChatAgents } from '../lib/chat/agents';
 import { cliLabel } from '../lib/tasks';
 import { OPEN_SETTINGS, workbenchKey, type WorkbenchKey } from '../lib/workbenchKeys';
-import { isAgentsPath, lastAgentsPath, showPanes } from '../lib/views';
+import { agentsTabPath, isAgentsPath, lastAgentsPath, parseAgentsPath, showPanes } from '../lib/views';
 
 /** How long the display-panes (prefix + q) number overlay stays up, in ms. */
 const DISPLAY_PANES_MS = 1500;
@@ -448,6 +448,7 @@ const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta']);
 const EITHER_VIEW = new Set([
   'agents',
   'panes',
+  'new-task',
   'command-palette',
   'list-keys',
   'toggle-key-overlay',
@@ -649,6 +650,11 @@ export function runAction(
       break;
     case 'panes':
       leaveAgents();
+      break;
+    case 'new-task':
+      // The Tasks tab opens the dialog once it shows (AgentsView).
+      if (parseAgentsPath(window.location.pathname)?.tab !== 'tasks') store.navigateFn?.(agentsTabPath('tasks'));
+      store.setNewTaskRequested(true);
       break;
     case 'rename-session':
       openOverlay({

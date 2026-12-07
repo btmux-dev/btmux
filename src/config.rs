@@ -2004,6 +2004,7 @@ const DEFAULT_BINDS: &[(&str, &str)] = &[
     ("s", "choose-session"),
     ("w", "overview"),
     ("a", "agents"),
+    ("T", "new-task"),
     (")", "next-session"),
     ("(", "prev-session"),
     ("$", "rename-session"),
@@ -3655,6 +3656,10 @@ palette:
             .binds
             .iter()
             .any(|bind| bind.key == "a" && bind.action == "agents"));
+        assert!(resolved
+            .binds
+            .iter()
+            .any(|bind| bind.key == "T" && bind.action == "new-task"));
         assert!(resolved
             .binds
             .iter()
