@@ -1,6 +1,8 @@
 // A chat's transcript as rows to render, built from its events. Rows are
 // mutable objects with a revision, so a streamed delta re-renders only its row.
 import type {
+  BackgroundKind,
+  BackgroundTask,
   ChatSnapshot,
   ChatState,
   ContextUsage,
@@ -93,6 +95,8 @@ export interface ChatView {
   context: ContextUsage | null;
   /** The agent's guess at the next prompt, while it is current. */
   suggestion: string | null;
+  /** Work the agent started that resumes it once it ends. */
+  background: BackgroundTask[];
   lastSeq: number;
   /** Bumped on every change. */
   version: number;
@@ -124,6 +128,7 @@ export function emptyView(snapshot: ChatSnapshot): ChatView {
     totals: { input: 0, output: 0, cost: 0 },
     context: null,
     suggestion: null,
+    background: [],
     lastSeq: 0,
     version: 0,
   };
@@ -179,6 +184,7 @@ export function applySnapshot(view: ChatView, snapshot: ChatSnapshot) {
   view.lastTurn = snapshot.state.last_turn;
   view.context = snapshot.state.context;
   view.suggestion = snapshot.state.suggestion;
+  view.background = snapshot.state.background;
   const pending = new Set(snapshot.state.pending.map((event) => requestOf(event)));
   for (const row of view.rows) {
     if (row.kind !== 'permission' && row.kind !== 'question') continue;
@@ -395,6 +401,9 @@ function push(view: ChatView, event: SeqEvent) {
       // One for an earlier turn that came late.
       if (!view.running) view.suggestion = event.text.trimEnd() || null;
       break;
+    case 'background':
+      view.background = event.tasks;
+      break;
     case 'context_reset':
       view.suggestion = null;
       add(view, { key, rev: 0, kind: 'reset', reset: event.kind, trigger: event.trigger });
@@ -475,4 +484,20 @@ export function editDiff(edit: FileEdit): string {
     ...after.slice(start, after.length - end).map((line) => `+${line}`),
     ...context(after.slice(after.length - end, after.length - end + 2)),
   ].join('\n');
+}
+
+const BACKGROUND_NOUNS: [BackgroundKind, string, string][] = [
+  ['shell', 'shell', 'shells'],
+  ['monitor', 'monitor', 'monitors'],
+  ['agent', 'agent', 'agents'],
+  ['other', 'task', 'tasks'],
+];
+
+/** Background work by kind, as the server sums it up: "2 shells, 1 monitor". */
+export function backgroundSummary(tasks: BackgroundTask[]): string | null {
+  const parts = BACKGROUND_NOUNS.flatMap(([kind, one, many]) => {
+    const count = tasks.filter((task) => task.kind === kind).length;
+    return count ? [`${count} ${count === 1 ? one : many}`] : [];
+  });
+  return parts.length ? parts.join(', ') : null;
 }

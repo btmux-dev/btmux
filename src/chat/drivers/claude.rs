@@ -2,15 +2,15 @@
 //! `claude -p --input-format stream-json --output-format stream-json`, with
 //! permission prompts sent to this host as `can_use_tool` control requests.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde_json::{json, Value};
 
 use super::{headline, report_context, text_of, Driver, Options, Out, Permissions};
 use crate::chat::event::{
-    Answer, ChatEvent, ContextUsage, FileEdit, HostCommand, Location, ModeInfo, OptionKind,
-    PermissionOption, PlanEntry, PlanStatus, Question, QuestionOption, ResetKind, SessionInfo,
-    SlashCommand, ToolKind, ToolStatus, TurnEnd, TurnUsage,
+    Answer, BackgroundKind, BackgroundTask, ChatEvent, ContextUsage, FileEdit, HostCommand,
+    Location, ModeInfo, OptionKind, PermissionOption, PlanEntry, PlanStatus, Question,
+    QuestionOption, ResetKind, SessionInfo, SlashCommand, ToolKind, ToolStatus, TurnEnd, TurnUsage,
 };
 
 const MAX_OUTPUT: usize = crate::chat::transcript::MAX_OUTPUT;
@@ -53,6 +53,17 @@ pub struct Claude {
     context_model: Option<String>,
     /// Context window sizes by model, from results.
     windows: HashMap<String, u64>,
+    /// Running background tasks, from `background_tasks_changed`: id, type,
+    /// and description.
+    tasks: Vec<(String, String, String)>,
+    /// What was last reported of them.
+    background: Vec<BackgroundTask>,
+    /// This turn's Monitor tool calls, and the tasks they started (which
+    /// Claude reports as shells).
+    monitor_calls: HashSet<String>,
+    monitors: HashSet<String>,
+    /// Background work ended between turns: Claude starts one by itself.
+    resuming: bool,
 }
 
 impl Claude {
@@ -90,6 +101,11 @@ impl Claude {
             context: None,
             context_model: None,
             windows: HashMap::new(),
+            tasks: Vec::new(),
+            background: Vec::new(),
+            monitor_calls: HashSet::new(),
+            monitors: HashSet::new(),
+            resuming: false,
         }
     }
 
@@ -176,8 +192,84 @@ impl Claude {
         if !self.running {
             self.running = true;
             self.interrupting = false;
+            self.resuming = false;
+            self.monitor_calls.clear();
             out.event(ChatEvent::TurnStarted);
         }
+    }
+
+    /// A full snapshot of the running background tasks. Ambient ones run
+    /// on their own, not for a turn.
+    fn on_background_tasks(&mut self, tasks: &Value, out: &mut Out) {
+        let Some(tasks) = tasks.as_array() else {
+            return;
+        };
+        self.tasks = tasks
+            .iter()
+            .filter(|task| task["ambient"] != true)
+            .filter_map(|task| {
+                let id = task["task_id"].as_str()?.to_owned();
+                if task["tool_use_id"]
+                    .as_str()
+                    .is_some_and(|call| self.monitor_calls.contains(call))
+                {
+                    self.monitors.insert(id.clone());
+                }
+                let description = task["description"]
+                    .as_str()
+                    .or(task["subagent_type"].as_str())
+                    .map(headline)
+                    .unwrap_or_default();
+                let kind = task["task_type"].as_str().unwrap_or_default().to_owned();
+                Some((id, kind, description))
+            })
+            .collect();
+        let tasks = &self.tasks;
+        self.monitors
+            .retain(|id| tasks.iter().any(|(task, _, _)| task == id));
+        self.report_background(out);
+    }
+
+    /// `task_started` names the tool call a task came from: a Monitor's is
+    /// one.
+    fn on_task_started(&mut self, message: &Value, out: &mut Out) {
+        let (Some(task), Some(call)) =
+            (message["task_id"].as_str(), message["tool_use_id"].as_str())
+        else {
+            return;
+        };
+        if self.monitor_calls.contains(call) && self.monitors.insert(task.to_owned()) {
+            self.report_background(out);
+        }
+    }
+
+    fn report_background(&mut self, out: &mut Out) {
+        let tasks: Vec<_> = self
+            .tasks
+            .iter()
+            .map(|(id, kind, description)| BackgroundTask {
+                id: id.clone(),
+                kind: if self.monitors.contains(id) {
+                    BackgroundKind::Monitor
+                } else {
+                    match kind.as_str() {
+                        "local_bash" => BackgroundKind::Shell,
+                        "local_agent" | "remote_agent" => BackgroundKind::Agent,
+                        _ => BackgroundKind::Other,
+                    }
+                },
+                description: description.clone(),
+            })
+            .collect();
+        if tasks == self.background {
+            return;
+        }
+        // Each task's end starts a turn (with a `task-notification` origin).
+        if tasks.is_empty() && !self.running {
+            self.resuming = true;
+        }
+        self.background = tasks.clone();
+        out.event(ChatEvent::Background { tasks });
     }
 
     fn prompt(&mut self, text: String, images: Vec<crate::chat::event::ChatImage>, out: &mut Out) {
@@ -320,7 +412,14 @@ impl Claude {
                         out.event(ChatEvent::AssistantMessage { id: block_id, text });
                     }
                 }
-                Some("tool_use") => tool_use(block, out),
+                Some("tool_use") => {
+                    if block["name"] == "Monitor" {
+                        if let Some(id) = block["id"].as_str() {
+                            self.monitor_calls.insert(id.into());
+                        }
+                    }
+                    tool_use(block, out)
+                }
                 _ => {}
             }
         }
@@ -883,12 +982,26 @@ impl Driver for Claude {
                         .map(str::to_owned),
                 })
             }
+            // Snapshots, unlike `task_started` and the rest, which a
+            // subagent's own tool calls also send.
+            Some("system") if message["subtype"] == "background_tasks_changed" => {
+                self.on_background_tasks(&message["tasks"], out)
+            }
+            Some("system") if message["subtype"] == "task_started" => {
+                self.on_task_started(&message, out)
+            }
             Some("system") if message["subtype"] == "status" => {
                 if let Some(mode) = message["permissionMode"].as_str() {
                     self.show_mode(mode, out);
                 }
             }
+            // Each turn starts with one. Between turns, with background work
+            // running or just ended, it starts a turn Claude began by itself:
+            // a task ended, or a monitor saw an event.
             Some("system") if message["subtype"] == "init" => {
+                if !self.running && (self.resuming || !self.background.is_empty()) {
+                    self.start_turn(out);
+                }
                 let mut info = self.info.clone();
                 if let Some(session) = message["session_id"].as_str() {
                     self.session = session.into();
@@ -1291,6 +1404,187 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    fn prompted() -> Claude {
+        let mut claude = driver();
+        claude
+            .command(
+                HostCommand::Prompt {
+                    text: "go".into(),
+                    images: vec![],
+                },
+                &mut Out::default(),
+            )
+            .unwrap();
+        claude
+    }
+
+    /// The background sets reported, in order.
+    fn sets(events: &[ChatEvent]) -> Vec<Vec<(BackgroundKind, String)>> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                ChatEvent::Background { tasks } => Some(
+                    tasks
+                        .iter()
+                        .map(|t| (t.kind, t.description.clone()))
+                        .collect(),
+                ),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Turn starts and ends, and background sets as their sizes.
+    fn outline(events: &[ChatEvent]) -> Vec<String> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                ChatEvent::TurnStarted => Some("start".into()),
+                ChatEvent::TurnEnded { reason, .. } => Some(format!("end {reason:?}")),
+                ChatEvent::Background { tasks } => Some(format!("background {}", tasks.len())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn background_shells_outlive_turns_and_resume_them() {
+        let mut claude = prompted();
+        let events = fixtures::replay(&mut claude, "claude-background-bash.jsonl");
+        assert_eq!(
+            sets(&events),
+            [
+                vec![(
+                    BackgroundKind::Shell,
+                    "Sleep 25 seconds then echo done".to_string()
+                )],
+                vec![]
+            ]
+        );
+        // Claude's own turn starts at its `init`, right after the set empties.
+        assert_eq!(
+            outline(&events),
+            [
+                "background 1",
+                "end Done",
+                "background 0",
+                "start",
+                "end Done"
+            ]
+        );
+        let empty = events
+            .iter()
+            .position(|e| matches!(e, ChatEvent::Background { tasks } if tasks.is_empty()))
+            .unwrap();
+        assert!(matches!(events[empty + 1], ChatEvent::TurnStarted));
+        assert!(!claude.running());
+        assert!(claude.background.is_empty());
+    }
+
+    #[test]
+    fn monitors_stay_in_the_set_across_the_turns_they_start() {
+        let mut claude = prompted();
+        let events = fixtures::replay(&mut claude, "claude-background-monitor.jsonl");
+        // Reported as a shell, then known as a monitor by its tool call.
+        let sets = sets(&events);
+        assert_eq!(sets.len(), 3);
+        assert_eq!(sets[0][0].0, BackgroundKind::Shell);
+        assert_eq!(sets[1][0].0, BackgroundKind::Monitor);
+        assert!(sets[2].is_empty());
+        assert_eq!(
+            outline(&events),
+            [
+                "background 1",
+                "background 1",
+                "end Done",
+                "start",
+                "end Done",
+                "start",
+                "end Done",
+                "background 0",
+                "start",
+                "end Done"
+            ]
+        );
+    }
+
+    #[test]
+    fn background_agents_count_but_their_own_tools_dont() {
+        let mut claude = prompted();
+        let events = fixtures::replay(&mut claude, "claude-background-agent.jsonl");
+        assert_eq!(
+            sets(&events),
+            [
+                vec![(
+                    BackgroundKind::Agent,
+                    "Run sleep 20 in background".to_string()
+                )],
+                vec![]
+            ]
+        );
+        assert_eq!(
+            outline(&events),
+            [
+                "background 1",
+                "end Done",
+                "background 0",
+                "start",
+                "end Done"
+            ]
+        );
+    }
+
+    #[test]
+    fn interrupted_turns_leave_background_work_running() {
+        let mut claude = prompted();
+        let mut out = Out::default();
+        let mut events = Vec::new();
+        for (incoming, line) in fixtures::load("claude-background-interrupt.jsonl") {
+            let interrupt = !incoming && line["request"]["subtype"] == "interrupt";
+            if interrupt {
+                claude.command(HostCommand::Interrupt, &mut out).unwrap();
+            } else if incoming {
+                claude.receive(line, &mut out);
+            }
+        }
+        events.extend(out.events);
+        // Claude still resumes once the shell ends: waiting is right.
+        assert_eq!(
+            outline(&events),
+            [
+                "background 1",
+                "end Interrupted",
+                "background 0",
+                "start",
+                "end Done"
+            ]
+        );
+    }
+
+    #[test]
+    fn ambient_tasks_and_unchanged_sets_are_not_reported() {
+        let mut claude = prompted();
+        let mut out = Out::default();
+        let snapshot = |tasks: Value| json!({"type": "system", "subtype": "background_tasks_changed", "tasks": tasks});
+        let shell = json!({"task_id": "b1", "task_type": "local_bash", "description": "make"});
+        let ambient = json!({"task_id": "a1", "task_type": "local_bash", "ambient": true});
+        claude.receive(snapshot(json!([ambient.clone()])), &mut out);
+        assert!(out.events.is_empty());
+        claude.receive(snapshot(json!([shell.clone(), ambient])), &mut out);
+        claude.receive(snapshot(json!([shell])), &mut out);
+        assert_eq!(
+            sets(&out.events),
+            [vec![(BackgroundKind::Shell, "make".into())]]
+        );
+        // A turn's own `init` doesn't start another.
+        let mut out = Out::default();
+        claude.receive(json!({"type": "system", "subtype": "init"}), &mut out);
+        assert!(!out
+            .events
+            .iter()
+            .any(|e| matches!(e, ChatEvent::TurnStarted)));
     }
 
     /// Claude's reply to the control request `request` wrote.

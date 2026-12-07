@@ -1,6 +1,6 @@
 /** Chats (`btmux agent-host` and the chat surface) against the fake agents on an isolated stack. */
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium, devices, webkit, type Locator, type Page } from 'playwright';
 import { waitForAsync } from './browser-test-utils';
@@ -384,11 +384,31 @@ try {
   assert(outcome.started, JSON.stringify(outcome));
   assert.equal(outcome.screen, 'You said: from automation');
 
+  // Background work outlives its turn: the agent waits, then resumes by itself.
+  await say(page, claude, 'start background work');
+  const waiting = surface(page, claude).locator('[data-chat-waiting]');
+  await waiting.waitFor();
+  assert.equal(await waiting.innerText(), 'Waiting on 1 shell');
+  await waitState(page, claude, 'waiting');
+  const listed = (await (await page.request.get(`${url}/api/agents`)).json()) as {
+    pane_id: string;
+    status: { background: string | null };
+  }[];
+  assert.equal(listed.find((a) => a.pane_id === claude)?.status.background, '1 shell');
+  // Its own resumption would look like a waited-for prompt's turn.
+  const busy = await page.request.post(`${url}/api/panes/${claude}/prompt`, { data: { prompt: 'hi', timeout_ms: 1_000 } });
+  assert.equal(busy.status(), 409, await busy.text());
+  writeFileSync(join(agents, 'background-done'), '');
+  await shows(page, claude, 'The background job finished.');
+  await waitState(page, claude, 'done');
+  await waiting.waitFor({ state: 'detached' });
+
   // The terminal under the chat shows the transcript too.
   await surface(page, claude).getByRole('button', { name: 'Show the terminal', exact: true }).click();
   await surface(page, claude).waitFor({ state: 'hidden' });
   const screen = await (await page.request.get(`${url}/api/panes/${claude}/capture`)).text();
   assert(screen.includes('from automation'), screen);
+  assert(screen.includes('background: 1 shell'), screen);
   await page.getByRole('button', { name: 'Show chat', exact: true }).first().click();
   await surface(page, claude).waitFor({ state: 'visible' });
 

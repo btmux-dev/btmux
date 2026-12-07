@@ -2353,7 +2353,7 @@ mod tests {
                 agent: AgentCli::Claude,
                 session_id: None,
             };
-            mgr.chats.attach(pane, chat, tx).1
+            mgr.chats.attach(pane, chat, true, tx).1
         };
         let task = get(&state, task.id).await;
         (runner, state, task, pane, rx, conn)

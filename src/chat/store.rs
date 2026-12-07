@@ -70,10 +70,20 @@ pub struct Shown {
     pub state: AgentState,
     pub message: Option<String>,
     pub failure: Option<String>,
+    /// The agent's background work, summed up.
+    pub background: Option<String>,
 }
 
 impl Shown {
     pub fn of(state: &ChatState) -> Self {
+        let background = super::event::background_summary(&state.background);
+        Self {
+            background: background.clone(),
+            ..Self::without_background(state, background.is_some())
+        }
+    }
+
+    fn without_background(state: &ChatState, background: bool) -> Self {
         if let Some(pending) = state.pending.first() {
             let message = match &pending.event {
                 ChatEvent::Permission { title, .. } => Some(title.clone()),
@@ -86,6 +96,7 @@ impl Shown {
                 state: AgentState::Blocked,
                 message: message.map(|m| super::drivers::headline(&m)),
                 failure: None,
+                background: None,
             };
         }
         if state.running {
@@ -93,6 +104,16 @@ impl Shown {
                 state: AgentState::Working,
                 message: None,
                 failure: None,
+                background: None,
+            };
+        }
+        // The agent resumes by itself once the work ends.
+        if background {
+            return Self {
+                state: AgentState::Waiting,
+                message: None,
+                failure: None,
+                background: None,
             };
         }
         match &state.last_turn {
@@ -104,16 +125,19 @@ impl Shown {
                         .clone()
                         .unwrap_or_else(|| "The turn failed".into()),
                 ),
+                background: None,
             },
             Some(turn) if turn.reason == TurnEnd::Done => Self {
                 state: AgentState::Done,
                 message: None,
                 failure: None,
+                background: None,
             },
             _ => Self {
                 state: AgentState::Idle,
                 message: None,
                 failure: None,
+                background: None,
             },
         }
     }
@@ -124,7 +148,7 @@ impl Shown {
             agent: Some(agent.program().into()),
             source: Some("chat".into()),
             message: self.message.clone(),
-            background: None,
+            background: self.background.clone(),
         }
     }
 }
@@ -388,12 +412,14 @@ impl Chats {
         }
     }
 
-    /// A host says hello. Returns where the server's copy ends, and the
+    /// A host says hello: `fresh` for one that sent no events yet, whose
+    /// agent was just started. Returns where the server's copy ends, and the
     /// chat it replaced in the pane, if any.
     pub fn attach(
         &self,
         pane: Uuid,
         info: PaneChat,
+        fresh: bool,
         tx: mpsc::UnboundedSender<ServerToHost>,
     ) -> (u64, u64, Option<Uuid>) {
         let conn = self.next_conn.fetch_add(1, Ordering::Relaxed) + 1;
@@ -410,6 +436,10 @@ impl Chats {
             chat.info.session_id = info.session_id;
         }
         chat.host = Some(Host { conn, tx });
+        // A host reconnecting (after an upgrade) keeps its agent's work.
+        if fresh {
+            chat.transcript.drop_background();
+        }
         // Given again in full, whatever it was.
         chat.shown = None;
         chat.send_viewers(&ChatServerMessage::Live { live: true });
@@ -887,7 +917,7 @@ mod tests {
         let chats = Chats::default();
         let pane = Uuid::new_v4();
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let (last, conn, replaced) = chats.attach(pane, info(), tx);
+        let (last, conn, replaced) = chats.attach(pane, info(), true, tx);
         assert_eq!((last, replaced), (0, None));
         let shown = |events| chats.host_events(pane, conn, events).unwrap().shown;
         assert_eq!(
@@ -957,12 +987,61 @@ mod tests {
     }
 
     #[test]
+    fn background_work_waits_until_a_new_host_starts() {
+        use crate::chat::event::{BackgroundKind, BackgroundTask};
+        let chats = Chats::default();
+        let pane = Uuid::new_v4();
+        let chat = info();
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let (_, conn, _) = chats.attach(pane, chat.clone(), true, tx);
+        let shell = |id: &str| BackgroundTask {
+            id: id.into(),
+            kind: BackgroundKind::Shell,
+            description: "make".into(),
+        };
+        let done = ChatEvent::TurnEnded {
+            reason: TurnEnd::Done,
+            usage: None,
+            message: None,
+        };
+        let events = vec![
+            at(1, ChatEvent::TurnStarted),
+            at(
+                2,
+                ChatEvent::Background {
+                    tasks: vec![shell("a"), shell("b")],
+                },
+            ),
+            at(3, done),
+        ];
+        let shown = chats
+            .host_events(pane, conn, events)
+            .unwrap()
+            .shown
+            .unwrap();
+        assert_eq!(shown.state, AgentState::Waiting);
+        let status = shown.status(AgentCli::Claude);
+        assert_eq!(status.background.as_deref(), Some("2 shells"));
+        // The same host back after an upgrade still runs it.
+        assert!(chats.detach(pane, conn));
+        let (tx, _rx) = mpsc::unbounded_channel();
+        chats.attach(pane, chat.clone(), false, tx);
+        assert_eq!(chats.shown(pane).unwrap().1.state, AgentState::Waiting);
+        // A new host (a resumed chat) runs a new agent.
+        let (tx, _rx) = mpsc::unbounded_channel();
+        chats.attach(pane, chat, true, tx);
+        let (_, shown) = chats.shown(pane).unwrap();
+        assert_eq!((shown.state, shown.background), (AgentState::Done, None));
+        assert!(chats.state(pane).unwrap().background.is_empty());
+    }
+
+    #[test]
     fn context_changes_reach_control_sockets_once() {
         let chats = Chats::default();
         let pane = Uuid::new_v4();
         let (tx, _rx) = mpsc::unbounded_channel();
         let chat = info();
-        let (_, conn, _) = chats.attach(pane, chat.clone(), tx);
+        let (_, conn, _) = chats.attach(pane, chat.clone(), true, tx);
         let context = |seq, used| {
             let event = ChatEvent::Context {
                 used,
@@ -1005,7 +1084,7 @@ mod tests {
         let chats = Chats::default();
         let pane = Uuid::new_v4();
         let (tx, _rx) = mpsc::unbounded_channel();
-        let (_, conn, _) = chats.attach(pane, info(), tx);
+        let (_, conn, _) = chats.attach(pane, info(), true, tx);
         let prompt = || HostCommand::Prompt {
             text: "x".into(),
             images: vec![],
@@ -1056,7 +1135,7 @@ mod tests {
         let pane = Uuid::new_v4();
         let chat = info();
         let (tx, _rx) = mpsc::unbounded_channel();
-        let (_, conn, _) = chats.attach(pane, chat.clone(), tx);
+        let (_, conn, _) = chats.attach(pane, chat.clone(), true, tx);
         let delta = ChatEvent::AssistantDelta {
             id: "a".into(),
             text: "he".into(),
@@ -1119,7 +1198,7 @@ mod tests {
         let chat = info();
         chats.insert_loaded(pane, chat.clone(), vec![]);
         let (tx, _) = mpsc::unbounded_channel();
-        let (_, conn, _) = chats.attach(pane, chat.clone(), tx);
+        let (_, conn, _) = chats.attach(pane, chat.clone(), true, tx);
         let event = at(1, ChatEvent::TurnStarted);
         chats.host_events(pane, conn, vec![event.clone()]);
         chats.save_all();
@@ -1142,7 +1221,7 @@ mod tests {
         let pane = Uuid::new_v4();
         let chat = info();
         let (tx, _rx) = mpsc::unbounded_channel();
-        let (_, conn, _) = chats.attach(pane, chat.clone(), tx);
+        let (_, conn, _) = chats.attach(pane, chat.clone(), true, tx);
         chats.host_events(
             pane,
             conn,
@@ -1164,7 +1243,7 @@ mod tests {
         let pane = Uuid::new_v4();
         let chat = info();
         let (tx, _rx) = mpsc::unbounded_channel();
-        let (_, conn, _) = chats.attach(pane, chat.clone(), tx);
+        let (_, conn, _) = chats.attach(pane, chat.clone(), true, tx);
         let reset = at(
             1,
             ChatEvent::ContextReset {

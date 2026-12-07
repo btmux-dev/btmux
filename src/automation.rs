@@ -580,6 +580,17 @@ async fn chat_prompt(
                     .into(),
             ));
         }
+        if wait
+            && status
+                .as_ref()
+                .is_some_and(|s| s.state == AgentState::Waiting)
+        {
+            // Its own resumption would look like this prompt's turn.
+            return Err(Error::Conflict(
+                "the agent is waiting on background work and resumes by itself; wait for it first, or submit without waiting"
+                    .into(),
+            ));
+        }
         if let Some(reason) = refuse.and_then(|refuse| refuse(&mgr)) {
             return Err(Error::Conflict(reason.into()));
         }
@@ -607,7 +618,8 @@ async fn chat_prompt(
             pane_id,
             outcome.status,
             &mut events,
-            |s| SETTLED.contains(s),
+            // As for terminals: background work may never end.
+            |s| SETTLED.contains(s) || *s == AgentState::Waiting,
             deadline,
         )
         .await?;

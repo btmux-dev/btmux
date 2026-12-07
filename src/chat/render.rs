@@ -23,6 +23,9 @@ pub struct Printer {
     streamed: HashSet<String>,
     /// The text being streamed, which a newline must end before other output.
     open: Option<String>,
+    /// The background work last printed, summed up, and its tasks' ids.
+    background: Option<String>,
+    background_ids: HashSet<String>,
 }
 
 impl Printer {
@@ -178,6 +181,28 @@ impl Printer {
             }
             ChatEvent::Error { message } => {
                 let _ = write!(out, "{RED}{}{RESET}\r\n", crlf(message));
+            }
+            ChatEvent::Background { tasks } => {
+                let summary = super::event::background_summary(tasks);
+                let new: Vec<_> = tasks
+                    .iter()
+                    .filter(|task| !self.background_ids.contains(&task.id))
+                    .collect();
+                if summary != self.background || !new.is_empty() {
+                    match &summary {
+                        Some(summary) => {
+                            let _ = write!(out, "{DIM}◌ background: {}{RESET}\r\n", line(summary));
+                        }
+                        None => {
+                            let _ = write!(out, "{DIM}◌ background work ended{RESET}\r\n");
+                        }
+                    }
+                    for task in new.iter().filter(|task| !task.description.is_empty()) {
+                        let _ = write!(out, "  {DIM}{}{RESET}\r\n", line(&task.description));
+                    }
+                }
+                self.background = summary;
+                self.background_ids = tasks.iter().map(|task| task.id.clone()).collect();
             }
             ChatEvent::SessionInfo { .. }
             | ChatEvent::Context { .. }
@@ -353,5 +378,31 @@ mod tests {
         assert!(printer
             .render(&reset(ResetKind::Compacted, "auto"))
             .contains("context compacted automatically"));
+    }
+
+    #[test]
+    fn background_work_prints_when_it_changes() {
+        use crate::chat::event::{BackgroundKind, BackgroundTask};
+        let mut printer = Printer::default();
+        let task = |id: &str, kind| BackgroundTask {
+            id: id.into(),
+            kind,
+            description: format!("task {id}\x1b[2J"),
+        };
+        let mut render = |tasks| printer.render(&ChatEvent::Background { tasks });
+        let text = render(vec![task("a", BackgroundKind::Shell)]);
+        assert!(text.contains("background: 1 shell") && text.contains("task a"));
+        assert!(!text.contains("\x1b[2J"));
+        // Restated, it prints nothing; a task's kind learned later does.
+        assert_eq!(render(vec![task("a", BackgroundKind::Shell)]), "");
+        let text = render(vec![task("a", BackgroundKind::Monitor)]);
+        assert!(text.contains("1 monitor") && !text.contains("task a"));
+        let text = render(vec![
+            task("a", BackgroundKind::Monitor),
+            task("b", BackgroundKind::Agent),
+        ]);
+        assert!(text.contains("1 monitor, 1 agent") && text.contains("task b"));
+        assert!(render(vec![]).contains("background work ended"));
+        assert_eq!(render(vec![]), "");
     }
 }

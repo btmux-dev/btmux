@@ -236,6 +236,12 @@ efforts: Array<string> | null, commands: Array<SlashCommand>, };
 export type ResetKind = "cleared" | "compacted";
 
 // prettier-ignore
+export type BackgroundKind = "shell" | "monitor" | "agent" | "other";
+
+// prettier-ignore
+export type BackgroundTask = { id: string, kind: BackgroundKind, description: string, };
+
+// prettier-ignore
 export type ChatEvent = { "type": "user_message", text: string,
 /**
  * Images sent with it; their data stays with the agent.
@@ -252,7 +258,7 @@ automated: boolean, } | { "type": "assistant_delta", id: string, text: string, }
 /**
  * What started it, as the agent says (Claude: `clear`, `manual`, `auto`).
  */
-trigger: string | null, } | { "type": "prompt_suggestion", text: string, } | { "type": "error", message: string, };
+trigger: string | null, } | { "type": "background", tasks: Array<BackgroundTask>, } | { "type": "prompt_suggestion", text: string, } | { "type": "error", message: string, };
 
 // prettier-ignore
 export type SeqEvent = { seq: number,
@@ -275,7 +281,7 @@ automated: boolean, } | { "type": "assistant_delta", id: string, text: string, }
 /**
  * What started it, as the agent says (Claude: `clear`, `manual`, `auto`).
  */
-trigger: string | null, } | { "type": "prompt_suggestion", text: string, } | { "type": "error", message: string, });
+trigger: string | null, } | { "type": "background", tasks: Array<BackgroundTask>, } | { "type": "prompt_suggestion", text: string, } | { "type": "error", message: string, });
 
 // prettier-ignore
 export type ChatImage = { mime: string,
@@ -337,7 +343,12 @@ prompts: number,
 /**
  * The agent's guess at the next prompt, until something makes it stale.
  */
-suggestion: string | null, };
+suggestion: string | null,
+/**
+ * The agent's background work, as last reported; a new host's agent
+ * has none.
+ */
+background: Array<BackgroundTask>, };
 
 // prettier-ignore
 export type PaneChat = { id: string, agent: AgentCli,

@@ -27,6 +27,10 @@ const MAX_LINE: usize = 64 * 1024 * 1024;
 const BATCH_BYTES: usize = 4 * 1024 * 1024;
 const WELCOME_TIMEOUT: Duration = Duration::from_secs(5);
 const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long background work that ended between turns waits for the turn the
+/// agent starts once it does, so the chat goes from waiting to working
+/// without showing done in between.
+const RESUME_GRACE: Duration = Duration::from_secs(2);
 
 #[derive(clap::Args, Clone, Debug, Default)]
 pub struct Args {
@@ -98,6 +102,8 @@ struct Host {
     /// Numbering began without the server's `last_seq`, which its first
     /// welcome gives.
     alone: bool,
+    /// An emptied `Background`, held until a turn starts or the deadline.
+    held: Option<(ChatEvent, tokio::time::Instant)>,
 }
 
 enum Exit {
@@ -206,6 +212,7 @@ impl Host {
             typed: BTreeMap::new(),
             session: args.resume.clone(),
             alone,
+            held: None,
         };
         let mut out = Out::default();
         if previous_interrupted {
@@ -319,9 +326,12 @@ impl Host {
                     }
                     _ => stderr_open = false,
                 },
+                _ = held_until(&self.held) => self.release_held(),
                 message = link_in.recv(), if self.link.is_some() => match message {
                     Some(LinkIn::Welcome { last_seq, replay, .. }) => {
-                        let _ = replay.send(self.replay(last_seq));
+                        let mut events = self.replay(last_seq);
+                        events.extend(self.restate_background());
+                        let _ = replay.send(events);
                     }
                     Some(LinkIn::Command { command: HostCommand::Stop, .. }) => return Exit::Stop,
                     Some(LinkIn::Command { command: HostCommand::ContinueInTui, .. }) => {
@@ -451,11 +461,74 @@ impl Host {
         for line in out.writes {
             let _ = self.writes.send(line.to_string());
         }
-        if out.events.is_empty() {
+        let events = self.hold(out.events);
+        if events.is_empty() {
             return;
         }
-        let mut sent = Vec::with_capacity(out.events.len());
-        for event in out.events {
+        let sent = self.record(events);
+        self.send(sent);
+    }
+
+    /// Holds background work emptied between turns until the next turn
+    /// starts, after which it goes, or `RESUME_GRACE` passes.
+    fn hold(&mut self, events: Vec<ChatEvent>) -> Vec<ChatEvent> {
+        let state = self.transcript.state();
+        let mut running = state.running;
+        let mut background = !state.background.is_empty();
+        let mut kept = Vec::with_capacity(events.len() + 1);
+        for event in events {
+            match &event {
+                ChatEvent::TurnStarted => running = true,
+                ChatEvent::TurnEnded { .. } => running = false,
+                ChatEvent::Background { tasks } if tasks.is_empty() && background && !running => {
+                    let deadline = tokio::time::Instant::now() + RESUME_GRACE;
+                    self.held = Some((event, deadline));
+                    continue;
+                }
+                ChatEvent::Background { tasks } => {
+                    background = !tasks.is_empty();
+                    self.held = None;
+                }
+                _ => {}
+            }
+            let started = matches!(event, ChatEvent::TurnStarted);
+            kept.push(event);
+            if started {
+                kept.extend(self.held.take().map(|(held, _)| held));
+            }
+        }
+        kept
+    }
+
+    /// No turn started in time: the work ended.
+    fn release_held(&mut self) {
+        if let Some((event, _)) = self.held.take() {
+            let sent = self.record(vec![event]);
+            self.send(sent);
+        }
+    }
+
+    /// The background work again, for a server that may have lost it (its
+    /// copy is from a file after an upgrade).
+    fn restate_background(&mut self) -> Vec<SeqEvent> {
+        let tasks = &self.transcript.state().background;
+        if tasks.is_empty() || self.held.is_some() {
+            return Vec::new();
+        }
+        let tasks = tasks.clone();
+        self.record(vec![ChatEvent::Background { tasks }])
+    }
+
+    fn send(&self, sent: Vec<SeqEvent>) {
+        if let Some(link) = &self.link {
+            let _ = link.send(LinkOut::Events(sent));
+        }
+    }
+
+    /// Numbers, keeps, and prints events, returning them to send.
+    fn record(&mut self, events: Vec<ChatEvent>) -> Vec<SeqEvent> {
+        let mut sent = Vec::with_capacity(events.len());
+        for event in events {
             let event = self.transcript.prepare(event);
             if let ChatEvent::RequestDone { request_id, .. } = &event {
                 if self
@@ -500,9 +573,7 @@ impl Host {
                 }
             });
         }
-        if let Some(link) = &self.link {
-            let _ = link.send(LinkOut::Events(sent));
-        }
+        sent
     }
 
     /// Sends what the server lacks after a (re)connect.
@@ -536,9 +607,20 @@ impl Host {
     }
 
     fn print(&self, text: &str) {
+        if cfg!(test) {
+            return;
+        }
         let mut stdout = std::io::stdout().lock();
         let _ = stdout.write_all(text.as_bytes());
         let _ = stdout.flush();
+    }
+}
+
+/// Resolves at the held event's deadline; never without one.
+async fn held_until(held: &Option<(ChatEvent, tokio::time::Instant)>) {
+    match held {
+        Some((_, deadline)) => tokio::time::sleep_until(*deadline).await,
+        None => std::future::pending().await,
     }
 }
 
@@ -881,10 +963,9 @@ where
 mod tests {
     use super::*;
 
-    #[test]
-    fn events_numbered_before_a_late_welcome_go_after_the_server_copy() {
-        let (writes, _rx) = mpsc::unbounded_channel();
-        let mut host = Host {
+    fn host() -> Host {
+        let (writes, _) = mpsc::unbounded_channel();
+        Host {
             agent: AgentCli::Claude,
             driver: drivers::driver(AgentCli::Claude, Options::default()),
             transcript: Transcript::new(BUDGET),
@@ -895,7 +976,13 @@ mod tests {
             typed: BTreeMap::new(),
             session: None,
             alone: true,
-        };
+            held: None,
+        }
+    }
+
+    #[test]
+    fn events_numbered_before_a_late_welcome_go_after_the_server_copy() {
+        let mut host = host();
         for seq in 1..=2 {
             host.transcript.push(SeqEvent {
                 seq,
@@ -909,6 +996,68 @@ mod tests {
         // Later welcomes resend as usual.
         let sent: Vec<_> = host.replay(6).iter().map(|event| event.seq).collect();
         assert_eq!(sent, [7]);
+    }
+
+    #[test]
+    fn ended_background_work_waits_for_the_turn_it_starts() {
+        use crate::chat::store::Shown;
+        use crate::session::AgentState::{Done, Waiting, Working};
+        let mut host = host();
+        host.command(
+            HostCommand::Prompt {
+                text: "go".into(),
+                images: vec![],
+            },
+            false,
+        );
+        let mut seen = Vec::new();
+        let mut show = |host: &Host| {
+            let shown = Shown::of(host.transcript.state());
+            let entry = (shown.state, shown.background);
+            if seen.last() != Some(&entry) {
+                seen.push(entry);
+            }
+        };
+        for (incoming, line) in drivers::fixtures::load("claude-background-bash.jsonl") {
+            if incoming {
+                let mut out = Out::default();
+                host.driver.receive(line, &mut out);
+                host.apply(out);
+                show(&host);
+            }
+        }
+        let shell = Some("1 shell".to_string());
+        // Waiting, then working again, never done in between.
+        assert_eq!(
+            seen,
+            [
+                (Working, None),
+                (Working, shell.clone()),
+                (Waiting, shell.clone()),
+                (Working, None),
+                (Done, None)
+            ]
+        );
+        assert!(host.held.is_none());
+
+        // Without a turn, the work's end shows once the grace is over.
+        let task = super::super::event::BackgroundTask {
+            id: "b1".into(),
+            kind: super::super::event::BackgroundKind::Shell,
+            description: "make".into(),
+        };
+        for tasks in [vec![task], vec![]] {
+            let mut out = Out::default();
+            out.event(ChatEvent::Background { tasks });
+            host.apply(out);
+        }
+        assert!(host.held.is_some());
+        assert_eq!(Shown::of(host.transcript.state()).state, Waiting);
+        // A reconnect doesn't restate work that ended.
+        assert!(host.restate_background().is_empty());
+        host.release_held();
+        assert_eq!(Shown::of(host.transcript.state()).state, Done);
+        assert!(host.transcript.state().background.is_empty());
     }
 
     #[tokio::test]

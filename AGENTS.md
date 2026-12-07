@@ -429,7 +429,19 @@ the last main-agent message's input plus cache tokens, the window from
 results' per-model `contextWindow`, remembered; Codex: `last.totalTokens`;
 ACP: `usage_update`); `ChatState.context` keeps the latest, and control
 sockets get `ServerMessage::ChatContexts` (all on connect, then each change,
-keyed by pane and chat) for the Agents view's tiles. The fake agents
+keyed by pane and chat) for the Agents view's tiles. Drivers report the
+agent's background work, whole on each change, as `ChatEvent::Background`
+(kind and description per task; Claude: `background_tasks_changed`
+snapshots, without `ambient` tasks, Monitor tasks known by their tool call
+through `task_started`); `ChatState.background` keeps it, and `Shown` makes
+a chat with work and no turn running `Waiting`, with the set summed up as
+the status's `background` ("2 shells, 1 monitor"). Its end starts a turn by
+itself (Claude: a `system/init` between turns), so the host holds an
+emptied set until a turn starts, at most `RESUME_GRACE`, rather than show
+done in between. A new host's agent runs none of it, so a fresh attach (no
+events yet) clears it; a host reconnecting after an upgrade keeps it and
+restates it. Host lifecycles skip screen scans and `observe_background`, as
+the host's agent is outside the pane's foreground group. The fake agents
 (`frontend/test-bin/lib/fake-chat.ts`, behind `claude`, `codex`, `agy`, `grok`) run
 `chat-browser-test.ts`.
 

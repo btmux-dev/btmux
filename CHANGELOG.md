@@ -14,6 +14,10 @@ actions, saved state, and API types can change in any release.
   text in the empty message box; Tab (or Right) puts it in the box, and on
   touch screens a button does. `[chat] prompt-suggestions = false` turns it
   off.
+- Claude Code chats show **waiting** while background work the agent started
+  (shells, monitors, subagents) runs after its turn, as terminal panes do: in
+  the chat's header, the pane's title, the Agents view, and `btmux agents`.
+  Tasks no longer stop to ask whether such an agent is asking you something.
 
 ## [0.0.242] - 2026-12-07
 

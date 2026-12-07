@@ -35,6 +35,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { Thumbnail } from '@astryxdesign/core/Thumbnail';
 import { Token } from '@astryxdesign/core/Token';
+import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { Check, CheckCircle2, Circle, CircleDot, Ellipsis, ImageIcon, Sigma, SquareTerminal } from 'lucide-react';
 import type { AgentCli, AgentModels, ChatImage, PaneChat } from '../generated/protocol';
@@ -43,7 +44,15 @@ import { ChatContext } from './ChatContext';
 import { ChatScrollButton } from './ChatScrollButton';
 import { shortCount } from '../lib/chat/context';
 import { loadedRenderTex, loadRenderTex, type RenderTex } from '../lib/katexLoad';
-import { editDiff, editStats, MAX_ROWS, toolTarget, type ChatView, type Row } from '../lib/chat/model';
+import {
+  backgroundSummary,
+  editDiff,
+  editStats,
+  MAX_ROWS,
+  toolTarget,
+  type ChatView,
+  type Row,
+} from '../lib/chat/model';
 import { searchPaths } from '../lib/nativeEditor/quickOpen';
 import { usePaneMotion } from '../lib/paneMotion';
 import { PHONE_QUERY, TOUCH_QUERY } from '../lib/touch';
@@ -414,6 +423,12 @@ function StateToken({ view, connected }: { view: ChatView | null; connected: boo
   if (!view.live) return <Token size="sm" color="gray" label="Ended" />;
   if (view.pending.length) return <Token size="sm" color="yellow" label="Needs you" />;
   if (view.running) return <Token size="sm" color="blue" label="Working" />;
+  const background = backgroundSummary(view.background);
+  if (background) {
+    const tasks = view.background.map((task) => task.description).filter(Boolean);
+    const token = <Token size="sm" color="blue" label={`Waiting on ${background}`} data-chat-waiting />;
+    return tasks.length ? <Tooltip content={tasks.join(' · ')}>{token}</Tooltip> : token;
+  }
   const last = view.lastTurn?.reason;
   if (last === 'error' || last === 'limit') return <Token size="sm" color="red" label="Failed" />;
   return <Token size="sm" color="gray" label="Ready" />;

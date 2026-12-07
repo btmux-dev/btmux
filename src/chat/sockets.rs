@@ -97,7 +97,7 @@ async fn host_socket(state: AppState, pane_id: Uuid, socket: WebSocket) {
                 send_context(&mgr, context);
             }
         }
-        let (last_seq, conn, replaced) = mgr.chats.attach(pane_id, info.clone(), tx);
+        let (last_seq, conn, replaced) = mgr.chats.attach(pane_id, info.clone(), host_seq == 0, tx);
         if let Some(old) = replaced
             .or(previous)
             .filter(|old| *old != info.id && !mgr.tasks.references_chat(*old))
@@ -946,6 +946,7 @@ mod link_tests {
                 agent: crate::tasks::AgentCli::Codex,
                 session_id: None,
             },
+            true,
             other,
         );
         let LinkIn::Welcome {
