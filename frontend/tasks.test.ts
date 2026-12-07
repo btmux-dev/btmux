@@ -30,6 +30,7 @@ import {
   taskGroup,
   taskIsActive,
   taskMoving,
+  taskDots,
   taskStage,
   taskRows,
   taskStatus,
@@ -300,6 +301,27 @@ test('the Agents nav dots: a stage for started, unfinished tasks, moving while a
   expect(taskMoving(task(1, { phase: 'ready', pr }))).toBe(false);
   expect(taskMoving(task(1, { phase: 'ready', pr, merge_requested_at: 5 }))).toBe(false);
   expect(taskMoving(task(1, { phase: 'draft' }))).toBe(false);
+});
+
+test('the Agents nav dots: running tasks in pipeline order, then blocked ones, hollow', () => {
+  const plan = { planner: agy, review: null };
+  const { dots, summary } = taskDots([
+    task(1, { phase: 'blocked' }),
+    task(2, { steps: [step('review', false)] }),
+    task(3, { phase: 'draft' }),
+    task(4, { phase: 'blocked', plan }),
+    task(5, { steps: [step('implement', false)] }),
+    task(6, { phase: 'done' }),
+  ]);
+  expect(dots).toEqual([
+    { id: 5, stage: 'implement', moving: true, blocked: false },
+    { id: 2, stage: 'review', moving: true, blocked: false },
+    { id: 4, stage: 'plan', moving: false, blocked: true },
+    { id: 1, stage: 'implement', moving: false, blocked: true },
+  ]);
+  expect(summary).toBe('4 tasks: 1 implementing, 1 in review, 2 blocked');
+  expect(taskDots([task(1, { phase: 'blocked' })]).summary).toBe('1 task: 1 blocked');
+  expect(taskDots([task(1, { phase: 'draft' })])).toEqual({ dots: [], summary: '' });
 });
 
 const openPr = {

@@ -493,6 +493,7 @@ Other actions:
 | Action             | Does                                                                      |
 | ------------------ | ------------------------------------------------------------------------- |
 | Remind to report   | Asks the agent to report if it's done, as after an error has passed       |
+| Dismiss            | Hides a wait for an answer or an agent error you know is nothing, until the agent works again; if it then stops again without reporting, the task asks again |
 | Mark step done     | Ends the step without the agent's report                                  |
 | Restart step       | Closes the step's pane and starts a new agent for it; a fix, the implementer's own review, a plan revision, or the planner's implementation is sent to it again |
 | Retry              | Tries again after an error, or after you reopen a closed pull request     |
@@ -609,7 +610,7 @@ command exits 2 on a timeout. Waiting on a draft returns at once, in state
 agent works again.
 
 Actions are `cancel`, `retry`, `restart-step`, `mark-done`, `nudge` (remind to
-report), `fix-checks`, `resolve-conflicts`, `merge`, `set-merge`, `clean-up`,
+report), `dismiss` (a wait for an answer or an agent error), `fix-checks`, `resolve-conflicts`, `merge`, `set-merge`, `clean-up`,
 `delete` (of a finished task or a draft), `duplicate` (of a finished task),
 `back_to_draft` (of a blocked task), `set_dependencies` (of a draft or
 blocked task), and, for drafts, `start` and `update_draft`. Over REST the body is `{"type": "cancel"}`, with underscores

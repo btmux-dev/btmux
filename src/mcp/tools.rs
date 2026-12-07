@@ -124,6 +124,8 @@ enum TaskActionName {
     MarkDone,
     /// Remind the current step's agent to report.
     Nudge,
+    /// Dismiss the notice that the agent stopped without reporting or on an error, until it works again.
+    Dismiss,
     /// Have the implementer fix the pull request's failed checks.
     FixChecks,
     /// Have the implementer resolve the pull request's conflicts with its base.
@@ -853,6 +855,7 @@ impl BtmuxMcpServer {
             TaskActionName::RestartStep => TaskAction::RestartStep,
             TaskActionName::MarkDone => TaskAction::MarkDone { summary },
             TaskActionName::Nudge => TaskAction::Nudge,
+            TaskActionName::Dismiss => TaskAction::Dismiss,
             TaskActionName::FixChecks => TaskAction::FixChecks,
             TaskActionName::ResolveConflicts => TaskAction::ResolveConflicts,
             TaskActionName::Merge => TaskAction::Merge,

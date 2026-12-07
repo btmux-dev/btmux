@@ -9817,6 +9817,10 @@
             "type": "boolean",
             "description": "btmux reminded the agent to decide and report."
           },
+          "dismissed": {
+            "type": "boolean",
+            "description": "The user dismissed the agent's stop without a report, until it works\nagain."
+          },
           "models": {
             "type": "array",
             "items": {
@@ -10440,6 +10444,21 @@
                 "type": "string",
                 "enum": [
                   "nudge"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Dismiss the notice that the agent stopped without reporting or on an\nerror, until it works again.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "dismiss"
                 ]
               }
             }

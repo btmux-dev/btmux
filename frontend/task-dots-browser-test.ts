@@ -54,7 +54,15 @@ const createTask = (title: string, options: { plan?: boolean; dependencies?: num
     dependencies: (options.dependencies ?? []).map((task) => ({ task, on_cancel: 'cancel' })),
   }) as Promise<{ id: number }>;
 
-type Dot = { id: number; stage: string; moving: boolean; color: string; animations: string[] };
+type Dot = {
+  id: number;
+  stage: string;
+  moving: boolean;
+  blocked: boolean;
+  color: string;
+  ring: string;
+  animations: string[];
+};
 const dots = (page: Page) =>
   page.locator('[data-task-dots]').evaluateAll((grids) =>
     grids.flatMap((grid) =>
@@ -62,7 +70,9 @@ const dots = (page: Page) =>
         id: Number(dot.dataset.taskDot),
         stage: dot.dataset.taskStage!,
         moving: dot.dataset.taskMoving != null,
+        blocked: dot.dataset.taskBlocked != null,
         color: getComputedStyle(dot).backgroundColor,
+        ring: getComputedStyle(dot).boxShadow,
         animations: dot.getAnimations().map((a) => (a as CSSAnimation).animationName),
       })),
     ),
@@ -115,18 +125,52 @@ try {
     60_000,
   );
   let shown = await dots(page);
-  // Pipeline order, capped at 16: the planners, then the first implementers by number.
+  // The running task, then the blocked ones in pipeline order, capped at 16:
+  // the planners, then the first implementers by number.
   assert.deepEqual(
     shown.map((dot) => dot.id),
     [...planners, ...blocked.filter((_, i) => i % 4 !== 3)].slice(0, 16),
   );
   for (const dot of shown) {
+    const color = dot.stage === 'plan' ? colors.purple : colors.blue;
     assert.equal(dot.stage, planners.includes(dot.id) ? 'plan' : 'implement', `#${dot.id}'s stage`);
-    assert.equal(dot.color, dot.stage === 'plan' ? colors.purple : colors.blue, `#${dot.id}'s color`);
+    assert.equal(dot.blocked, dot.id !== first.id, `#${dot.id} blocked`);
+    if (dot.blocked) {
+      // A hollow ring in the color of the stage it starts in.
+      assert.equal(dot.color, 'rgba(0, 0, 0, 0)', `#${dot.id} is hollow`);
+      assert(dot.ring.startsWith(color) && dot.ring.endsWith('0px 0px 0px 1px inset'), `#${dot.id}'s ring`);
+    } else {
+      assert.equal(dot.color, color, `#${dot.id}'s color`);
+      assert.equal(dot.ring, 'none', `#${dot.id} has no ring`);
+    }
     // The working planner pulses; blocked tasks are steady.
     assert.equal(dot.moving, dot.id === first.id, `#${dot.id} moving`);
     assert.equal(dot.animations.includes('btm-agent-breathe'), dot.id === first.id, `#${dot.id} pulsing`);
   }
+  // At 4px, a blocked dot's ring still shows against the nav.
+  await page.evaluate(
+    (id) =>
+      Promise.all(
+        document
+          .querySelector(`[data-task-dot="${id}"]`)!
+          .getAnimations()
+          .map((a) => a.finished),
+      ),
+    blocked[0],
+  );
+  const ringContrast = await page.evaluate(async (png) => {
+    const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob());
+    const canvas = new OffscreenCanvas(image.width, image.height);
+    const context = canvas.getContext('2d')!;
+    context.drawImage(image, 0, 0);
+    const { data } = context.getImageData(0, 0, image.width, image.height);
+    // The corner is the nav behind it; the ring is the pixel furthest from it.
+    let most = 0;
+    for (let i = 0; i < data.length; i += 4)
+      most = Math.max(most, Math.abs(data[i] - data[0]) + Math.abs(data[i + 1] - data[1]) + Math.abs(data[i + 2] - data[2]));
+    return most;
+  }, (await page.locator(`[data-task-dot="${blocked[0]}"]`).screenshot()).toString('base64'));
+  assert(ringContrast > 60, `a blocked dot's ring barely shows (${ringContrast})`);
   // With reduced motion, the working planner's dot holds still.
   await page.emulateMedia({ reducedMotion: 'reduce' });
   for (const d of await dots(page)) assert.deepEqual(d.animations, [], `#${d.id} animates with reduced motion`);
@@ -139,10 +183,11 @@ try {
       return { width: element.offsetWidth, height: element.offsetHeight };
     }),
   );
+  assert.deepEqual(dot, { width: 4, height: 4 }, 'dots are 4px');
   assert(grid.height > dot.height * 3.5 && grid.width < dot.width * 6, 'a 4×4 grid');
-  assert.equal(await agentsLabel(page), 'Agents, 17 tasks running: 5 planning, 12 implementing');
+  assert.equal(await agentsLabel(page), 'Agents, 17 tasks: 1 planning, 16 blocked');
 
-  // With one blocked task fewer, the lead shows last once in review.
+  // With one blocked task fewer, all 16 show.
   await api(`/api/tasks/${blocked[0]}/action`, { type: 'cancel' });
   await waitForAsync(page, (id) => !document.querySelector(`[data-task-dot="${id}"]`), blocked[0]);
 
@@ -164,16 +209,16 @@ try {
   const lead = shown.find((d) => d.id === first.id)!;
   assert.equal(lead.color, colors.orange);
   assert(!lead.animations.includes('btm-agent-breathe'), 'a task waiting on the user is steady');
-  // In review, it comes after the implementers.
+  // Running, it still comes before the blocked tasks.
   assert.equal(shown.length, 16);
-  assert.equal(shown[15].id, first.id);
+  assert.equal(shown[0].id, first.id);
   await waitForAsync(page, () => document.querySelector('[data-needs-you]') != null);
   // The rail's badge isn't squeezed to its icon's width.
   assert.equal(await page.locator('[data-needs-you]').innerText(), '1');
   assert((await page.locator('[data-needs-you] > *').boundingBox())!.width > 0, 'the badge shows its count');
   assert.equal(
     await agentsLabel(page),
-    'Agents, 16 tasks running: 4 planning, 11 implementing, 1 in review; 1 needs you',
+    'Agents, 16 tasks: 1 in review, 15 blocked; 1 needs you',
   );
   // The rail's badge stays within the item, clear of Panes above.
   const badge = (await page.locator('[data-needs-you]').boundingBox())!;
@@ -216,7 +261,7 @@ try {
   assert.equal(ready.color, colors.teal);
   assert(!ready.moving && !ready.animations.includes('btm-agent-breathe'), 'a task past its steps is steady');
   await page.locator('[data-needs-you]').waitFor({ state: 'detached' });
-  assert.equal(await agentsLabel(page), 'Agents, 16 tasks running: 4 planning, 11 implementing, 1 at the pull request');
+  assert.equal(await agentsLabel(page), 'Agents, 16 tasks: 1 at the pull request, 15 blocked');
 
   // No pulse without animations.
   await page.evaluate(async () => {
