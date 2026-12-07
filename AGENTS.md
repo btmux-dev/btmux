@@ -71,6 +71,24 @@ only) before the PR. PR CI runs the test files a PR adds or changes 10 times
 (listed in the justfile's `browser_tests`), and a nightly workflow runs the
 whole suite 5 times and summarizes failures per file.
 
+Wait on conditions, never on time. After an action, a REST call, or a
+config change, `await settled(page)`: it pings the page's control socket
+(the server sends a command's result after the broadcasts it made, so every
+earlier command and state push has reached the store), waits for React to
+commit, and for no finite animation to run. `command(page, msg)` sends a
+control command on the page's socket and returns once its result (and state)
+arrived. Use `waitForAsync` or locator waits for page conditions and `poll`
+for ones in the test process (files, logs, REST replies). These use a test
+hook Vite installs only for the stack (`VITE_BTMUX_TEST`). Stacks write
+`animations = false` into config.toml; a file testing motion opts back in
+with a `// browser-test-stack: animations` line, and tests rewrite the config
+with `writeConfig`, which keeps the setting. `just lint` runs
+`scripts/lint-browser-tests.ts`, which fails on `waitForTimeout`,
+`Bun.sleep`, or a `setTimeout` sleep in a browser test without a comment on
+its line or the one above: a sleep may only check that something doesn't
+happen (`// absence: …`) or inject a delay (`// delay: …`). Polling loops
+belong in `browser-test-utils.ts`, which is exempt.
+
 ## Style guide
 
 Keep code comments and git commit messages extremely concise.
