@@ -159,6 +159,9 @@ fn apply(doc: &mut DocumentMut, u: &ConfigUpdate) {
     if let Some(v) = &u.chat_permissions {
         push(&mut chat, "permissions", name(v));
     }
+    if let Some(v) = u.chat_prompt_suggestions {
+        push(&mut chat, "prompt-suggestions", Some(v.into()));
+    }
     if let Some(v) = u.virtual_text {
         push(&mut native_editor, "virtual-text", Some(v.into()));
     }
@@ -537,6 +540,17 @@ mod tests {
             },
         );
         assert!(text.contains("[chat]\npermissions = \"auto\"\n"), "{text}");
+        let text = saved(
+            "",
+            ConfigUpdate {
+                chat_prompt_suggestions: Some(false),
+                ..ConfigUpdate::default()
+            },
+        );
+        assert!(
+            text.contains("[chat]\nprompt-suggestions = false\n"),
+            "{text}"
+        );
     }
 
     #[test]

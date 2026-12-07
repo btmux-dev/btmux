@@ -14,6 +14,7 @@ const KEPT_OUTPUT: usize = 2 * 1024;
 /// One tool output, cut when it arrives.
 pub const MAX_OUTPUT: usize = 256 * 1024;
 const MAX_PENDING: usize = 16;
+const MAX_SUGGESTION: usize = 4 * 1024;
 
 /// How the last turn ended.
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -39,12 +40,17 @@ pub struct ChatState {
     /// Prompts sent, including queued ones.
     #[cfg_attr(test, ts(type = "number"))]
     pub prompts: u64,
+    /// The agent's guess at the next prompt, until something makes it stale.
+    pub suggestion: Option<String>,
 }
 
 impl ChatState {
     fn apply(&mut self, event: &SeqEvent) {
         match &event.event {
-            ChatEvent::TurnStarted => self.running = true,
+            ChatEvent::TurnStarted => {
+                self.running = true;
+                self.suggestion = None;
+            }
             ChatEvent::TurnEnded {
                 reason, message, ..
             } => {
@@ -57,7 +63,14 @@ impl ChatState {
                     seq: event.seq,
                 });
             }
-            ChatEvent::UserMessage { .. } => self.prompts += 1,
+            ChatEvent::UserMessage { .. } => {
+                self.prompts += 1;
+                self.suggestion = None;
+            }
+            ChatEvent::PromptSuggestion { text } => {
+                self.suggestion = Some(text.trim_end().to_owned()).filter(|text| !text.is_empty());
+            }
+            ChatEvent::ContextReset { .. } => self.suggestion = None,
             ChatEvent::Permission { .. } | ChatEvent::Question { .. } => {
                 let id = request_id_of(event);
                 if let Some(pending) = self
@@ -121,6 +134,11 @@ impl Transcript {
         &self.state
     }
 
+    /// The host ended: its suggestion is stale.
+    pub fn drop_suggestion(&mut self) {
+        self.state.suggestion = None;
+    }
+
     pub fn prepare(&self, event: ChatEvent) -> ChatEvent {
         if let ChatEvent::Permission { request_id, .. } | ChatEvent::Question { request_id, .. } =
             &event
@@ -134,6 +152,14 @@ impl Transcript {
             {
                 return ChatEvent::Error {
                     message: "Too many unanswered requests.".into(),
+                };
+            }
+        }
+        if let ChatEvent::PromptSuggestion { text } = &event {
+            // A prompt, not an essay: a longer one is dropped.
+            if text.len() > MAX_SUGGESTION {
+                return ChatEvent::PromptSuggestion {
+                    text: String::new(),
                 };
             }
         }
@@ -378,5 +404,64 @@ mod tests {
                 size: Some(1_000_000)
             })
         );
+    }
+
+    #[test]
+    fn suggestions_go_stale() {
+        let mut transcript = Transcript::new(BUDGET);
+        let mut seq = 0;
+        let mut push = |transcript: &mut Transcript, event| {
+            seq += 1;
+            let event = transcript.prepare(event);
+            transcript.push(at(seq, event));
+        };
+        let suggest = |text: &str| ChatEvent::PromptSuggestion { text: text.into() };
+        push(&mut transcript, suggest("run the tests"));
+        assert_eq!(
+            transcript.state().suggestion.as_deref(),
+            Some("run the tests")
+        );
+        // A newer one replaces it; an empty one clears it.
+        push(&mut transcript, suggest("commit this\n"));
+        assert_eq!(
+            transcript.state().suggestion.as_deref(),
+            Some("commit this")
+        );
+        push(&mut transcript, suggest(" "));
+        assert_eq!(transcript.state().suggestion, None);
+        for stale in [
+            ChatEvent::UserMessage {
+                text: "hi".into(),
+                images: 0,
+                queued: false,
+                automated: false,
+            },
+            ChatEvent::TurnStarted,
+            ChatEvent::ContextReset {
+                kind: crate::chat::event::ResetKind::Cleared,
+                trigger: None,
+            },
+        ] {
+            push(&mut transcript, suggest("next"));
+            push(&mut transcript, stale);
+            assert_eq!(transcript.state().suggestion, None);
+        }
+        // Others leave it.
+        push(&mut transcript, suggest("next"));
+        push(
+            &mut transcript,
+            ChatEvent::TurnEnded {
+                reason: TurnEnd::Done,
+                usage: None,
+                message: None,
+            },
+        );
+        assert_eq!(transcript.state().suggestion.as_deref(), Some("next"));
+        // As does a host ending.
+        transcript.drop_suggestion();
+        assert_eq!(transcript.state().suggestion, None);
+        // An oversized one clears rather than shows.
+        push(&mut transcript, suggest(&"x".repeat(MAX_SUGGESTION + 1)));
+        assert_eq!(transcript.state().suggestion, None);
     }
 }

@@ -127,6 +127,8 @@ export class ChatConnection {
       case 'live':
         if (view) {
           view.live = message.live;
+          // The host that made it ended.
+          if (!message.live) view.suggestion = null;
           view.version++;
           this.emit({ view });
         }

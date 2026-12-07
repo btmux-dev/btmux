@@ -5,6 +5,8 @@
 // "crash" exits, as an agent that died.
 // Arguments and prompts are logged to $BTMUX_FAKE_AGENTS/chat-<agent>.log.
 // With $BTMUX_FAKE_AGENTS/no-models, Codex lists no models.
+// Claude with `--prompt-suggestions true` suggests a next prompt after a turn
+// whose prompt says "suggest", once the result is out, as Claude Code does.
 import { appendFileSync, existsSync, mkdirSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { join } from 'node:path';
@@ -162,6 +164,7 @@ async function claude() {
   let model = flag('--model') ?? 'fake-opus';
   let effort = flag('--effort') ?? 'max';
   const mode = flag('--permission-mode') ?? 'default';
+  const suggests = flag('--prompt-suggestions') === 'true';
   let initialized = false;
   const queue: string[] = [];
   let running = false;
@@ -280,12 +283,14 @@ async function claude() {
           return next();
       }
     }
-    finish();
+    finish(text);
   }
-  function finish() {
+  function finish(text?: string) {
     running = false;
     if (interrupted) result('error_during_execution', true);
     else result('success', false, 'Done.');
+    if (!interrupted && suggests && text && /suggest/i.test(text))
+      setTimeout(() => send({ type: 'prompt_suggestion', suggestion: 'run the tests', uuid: crypto.randomUUID(), session_id: session }), 50);
     next();
   }
   function next() {

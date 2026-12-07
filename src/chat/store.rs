@@ -377,6 +377,8 @@ impl Chats {
             chat.transcript.push(event);
         }
         chat.saved_seq = chat.transcript.last_seq();
+        // No host takes it up.
+        chat.transcript.drop_suggestion();
         // The file may be missing or be an event-only file from an upgrade.
         // Write the header before any append.
         chat.rewrite = true;
@@ -425,6 +427,7 @@ impl Chats {
         }
         chat.host = None;
         chat.answered.clear();
+        chat.transcript.drop_suggestion();
         chat.send_viewers(&ChatServerMessage::Live { live: false });
         true
     }

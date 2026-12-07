@@ -131,6 +131,7 @@ async fn host_socket(state: AppState, pane_id: Uuid, socket: WebSocket) {
         let settings = HostSettings {
             permissions,
             extra_args: config.args(agent).to_vec(),
+            prompt_suggestions: config.prompt_suggestions,
         };
         let interrupted = host_seq == 0
             && mgr

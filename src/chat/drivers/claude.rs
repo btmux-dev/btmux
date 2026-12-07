@@ -748,6 +748,10 @@ impl Driver for Claude {
         if let Some(effort) = &self.options.effort {
             args.extend(["--effort".into(), effort.clone()]);
         }
+        // Sent after turns, maybe not every one; off, it costs nothing.
+        if self.options.prompt_suggestions {
+            args.extend(["--prompt-suggestions".into(), "true".into()]);
+        }
         match &self.options.resume {
             Some(session) => args.extend(["--resume".into(), session.clone()]),
             None => args.extend(["--session-id".into(), self.session.clone()]),
@@ -852,6 +856,12 @@ impl Driver for Claude {
                         info: self.info.clone(),
                     });
                     self.read_settings(None, out);
+                }
+            }
+            // After a turn's result, if at all.
+            Some("prompt_suggestion") => {
+                if let Some(text) = message["suggestion"].as_str() {
+                    out.event(ChatEvent::PromptSuggestion { text: text.into() });
                 }
             }
             // `/clear`; the new session's `init` follows.
@@ -1475,5 +1485,59 @@ mod tests {
             })
             .count();
         assert_eq!(ends, 5);
+    }
+
+    #[test]
+    fn prompt_suggestions_are_asked_for_and_follow_results() {
+        let args = driver().args();
+        assert!(args
+            .windows(2)
+            .any(|w| w == ["--prompt-suggestions", "true"]));
+        let off = Claude::new(Options {
+            prompt_suggestions: false,
+            ..Options::default()
+        });
+        assert!(!off.args().iter().any(|arg| arg == "--prompt-suggestions"));
+
+        let mut claude = driver();
+        let events = fixtures::replay(&mut claude, "claude-suggestions.jsonl");
+        let suggestions: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                ChatEvent::PromptSuggestion { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            suggestions,
+            ["fix the add function", "commit this", "yes, add them"]
+        );
+        // Each comes after its turn's end.
+        let ends: Vec<_> = events
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| matches!(e, ChatEvent::TurnEnded { .. }))
+            .map(|(i, _)| i + 1)
+            .collect();
+        let at: Vec<_> = events
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| matches!(e, ChatEvent::PromptSuggestion { .. }))
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(ends, at);
+        // The state keeps the last, until the next prompt.
+        let mut transcript = crate::chat::transcript::Transcript::new(1 << 20);
+        for (seq, event) in events.into_iter().enumerate() {
+            transcript.push(crate::chat::event::SeqEvent {
+                seq: seq as u64 + 1,
+                at: 0,
+                event,
+            });
+        }
+        assert_eq!(
+            transcript.state().suggestion.as_deref(),
+            Some("yes, add them")
+        );
     }
 }

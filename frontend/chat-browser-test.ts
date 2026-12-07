@@ -163,6 +163,37 @@ try {
     composer(page, claude).evaluate((input) => input === document.activeElement),
   );
 
+  // Prompt suggestions: asked for, kept by the server, shown as ghost text
+  // in the empty composer while idle; Tab takes one without sending it.
+  assert.equal(args[args.indexOf('--prompt-suggestions') + 1], 'true', args.join(' '));
+  const ghost = surface(page, claude).locator('[data-chat-suggestion]');
+  const suggestion = async () =>
+    ((await (await page.request.get(`${url}/api/panes/${claude}/chat`)).json()) as { state: { suggestion: string | null } })
+      .state.suggestion;
+  await say(page, claude, 'suggest something');
+  await shows(page, claude, 'You said: suggest something');
+  await ghost.waitFor();
+  assert.equal(await suggestion(), 'run the tests');
+  await surface(page, claude).locator('[data-chat-input][data-chat-ghost]').getByText('run the tests', { exact: true }).waitFor();
+  // Typing hides it; emptying the input brings it back.
+  await page.keyboard.type('x');
+  await ghost.waitFor({ state: 'detached' });
+  await page.keyboard.press('Backspace');
+  await ghost.waitFor();
+  const prompts = () => chatLog('claude').filter((entry) => entry.prompt !== undefined).length;
+  const sent = prompts();
+  await page.keyboard.press('Tab');
+  await until('the suggestion in the input', async () => (await composer(page, claude).innerText()).trim() === 'run the tests');
+  await ghost.waitFor({ state: 'detached' });
+  assert(await composer(page, claude).evaluate((input) => input === document.activeElement), 'Tab moved focus');
+  assert.equal(prompts(), sent, 'Tab sent the suggestion');
+  // Sending clears it, for every tab.
+  await page.keyboard.press('Enter');
+  await shows(page, claude, 'You said: run the tests');
+  await waitState(page, claude, 'done');
+  assert.equal(await suggestion(), null);
+  assert.equal(await ghost.count(), 0);
+
   // A permission: the pane shows blocked until it's answered.
   await say(page, claude, 'ask permission');
   const card = surface(page, claude).locator('[data-chat-row="permission"]');

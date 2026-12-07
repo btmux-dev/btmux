@@ -38,7 +38,7 @@ pub enum Permissions {
     Bypass,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Options {
     pub model: Option<String>,
     pub effort: Option<String>,
@@ -48,6 +48,22 @@ pub struct Options {
     pub permissions: Permissions,
     /// `[chat] *-args`.
     pub extra_args: Vec<String>,
+    /// Ask the agent for `PromptSuggestion`s, where it can make them.
+    pub prompt_suggestions: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            model: None,
+            effort: None,
+            resume: None,
+            cwd: String::new(),
+            permissions: Permissions::default(),
+            extra_args: Vec::new(),
+            prompt_suggestions: true,
+        }
+    }
 }
 
 /// What a driver wants done.
