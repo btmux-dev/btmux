@@ -8,14 +8,26 @@
  * directory. Fake `claude` and `codex` carry out task steps, saving their
  * arguments in its `agents` directory.
  *
- * Usage: bun browser-test-stack.ts [--jobs N] [--shard I/N] <test.ts>...
+ * Usage: bun browser-test-stack.ts [--jobs N] [--shard I/N] [--repeat N]
+ *   [--stress] [--results FILE] <test.ts>...
  * `--jobs` runs that many files at once (default `BTMUX_TEST_JOBS`, else 1 in
  * CI and up to 4 by core count elsewhere), printing each file's output when it
- * ends. `--shard I/N` runs every Nth file, starting with the Ith.
+ * ends. `--repeat N` runs each file N times, each on a fresh stack, and prints
+ * per-file pass counts. `--shard I/N` runs every Nth run, starting with the
+ * Ith, so one file's repeats spread over shards. `--stress` (local only) keeps
+ * half the cores busy while tests run, so timing races surface. `--results`
+ * writes each run's outcome as JSON (`browser-test-summary.ts` merges them).
+ *
+ * Tests' browsers (`launchBrowser` in `browser-test-utils.ts`) record a
+ * Playwright trace per context into the stack's `traces` dir, kept with the
+ * stack logs when the file fails. A failure names the step that failed: the
+ * last `STEP <name>` (`step()`) without its `PASS <name>`, else the step after
+ * the last `PASS <name>`.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import {
+  createWriteStream,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -32,8 +44,11 @@ import path from 'node:path';
 const frontend = import.meta.dir;
 const root = path.dirname(frontend);
 
-function usage(): never {
-  console.error('usage: bun browser-test-stack.ts [--jobs N] [--shard I/N] <test.ts>...');
+function usage(message?: string): never {
+  if (message) console.error(message);
+  console.error(
+    'usage: bun browser-test-stack.ts [--jobs N] [--shard I/N] [--repeat N] [--stress] [--results FILE] <test.ts>...',
+  );
   process.exit(2);
 }
 
@@ -41,27 +56,63 @@ let jobs =
   Number(process.env.BTMUX_TEST_JOBS) ||
   (process.env.CI ? 1 : Math.min(4, Math.max(1, Math.floor(availableParallelism() / 4))));
 let shard = { index: 1, count: 1 };
+let repeat = 1;
+let stress = false;
+let resultsFile: string | undefined;
 let tests: string[] = [];
 const args = process.argv.slice(2);
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--jobs') jobs = Number(args[++i]);
+  else if (args[i] === '--repeat') repeat = Number(args[++i]);
+  else if (args[i] === '--stress') stress = true;
+  else if (args[i] === '--results') resultsFile = path.resolve(args[++i] ?? usage());
   else if (args[i] === '--shard') {
     const match = /^(\d+)\/(\d+)$/.exec(args[++i] ?? '');
     if (!match) usage();
     shard = { index: Number(match[1]), count: Number(match[2]) };
-  } else tests.push(args[i]);
+  } else tests.push(args[i].replace(/^(\.\/)?frontend\//, ''));
 }
-if (!tests.length || !Number.isInteger(jobs) || jobs < 1 || shard.index < 1 || shard.index > shard.count) usage();
-tests = tests.filter((_, i) => i % shard.count === shard.index - 1);
+if (
+  !tests.length ||
+  !Number.isInteger(jobs) ||
+  jobs < 1 ||
+  !Number.isInteger(repeat) ||
+  repeat < 1 ||
+  shard.index < 1 ||
+  shard.index > shard.count
+) {
+  usage();
+}
+if (stress && process.env.CI) usage('--stress is for local runs only');
+type Run = { test: string; run: number };
+const runs: Run[] = tests
+  .flatMap((test) => Array.from({ length: repeat }, (_, run) => ({ test, run: run + 1 })))
+  .filter((_, i) => i % shard.count === shard.index - 1);
 
 let interrupted = false;
 const live = new Set<ChildProcess>();
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, () => {
     interrupted = true;
+    stopStress();
     for (const child of live) kill(child, 'SIGTERM');
   });
 }
+
+// Busy loops, one per worker; each also exits once its parent is gone.
+const STRESS_LOOP = `const parent = ${process.pid}; for (;;) { for (let i = 0; i < 5e7; i++); if (process.ppid !== parent) process.exit(); }`;
+const stressWorkers: ChildProcess[] = [];
+function startStress() {
+  const count = Math.max(1, Math.floor(availableParallelism() / 2));
+  for (let i = 0; i < count; i++) {
+    stressWorkers.push(spawn(process.execPath, ['-e', STRESS_LOOP], { stdio: 'ignore' }));
+  }
+  console.log(`Stress: ${count} busy workers (half of ${availableParallelism()} cores).`);
+}
+function stopStress() {
+  for (const worker of stressWorkers.splice(0)) worker.kill('SIGKILL');
+}
+process.on('exit', stopStress);
 
 function kill(child: ChildProcess, signal: NodeJS.Signals) {
   try {
@@ -249,14 +300,40 @@ if (optimized !== 0) {
 }
 const binary = path.resolve(root, process.env.CARGO_TARGET_DIR ?? 'target', 'debug', 'btmux');
 
-const failed: string[] = [];
+type Result = { file: string; run: number; ok: boolean; seconds: number; step?: string; dir?: string };
+const results: Result[] = [];
 
-async function runFile(index: number, test: string) {
-  const dir = path.join(temp, `${index + 1}-${path.basename(test, '.ts')}`);
+/** Where a failed test's output says it stopped. */
+function failedStep(output: string) {
+  let current: string | undefined;
+  let passed: string | undefined;
+  for (const line of output.split('\n')) {
+    const match = /^(STEP|PASS) (.+)$/.exec(line.trimEnd());
+    if (!match) continue;
+    if (match[1] === 'STEP') current = match[2];
+    else {
+      passed = match[2];
+      if (current === passed) current = undefined;
+    }
+  }
+  if (current) return `at step "${current}"`;
+  if (passed) return `in the step after "${passed}"`;
+  return 'before the first PASS';
+}
+
+function label({ test, run }: Run) {
+  return repeat > 1 ? `${test} (run ${run}/${repeat})` : test;
+}
+
+async function runFile(index: number, entry: Run) {
+  const { test } = entry;
+  const name = path.basename(test, '.ts');
+  const dir = path.join(temp, `${index + 1}-${name}${repeat > 1 ? `-run${entry.run}` : ''}`);
   mkdirSync(dir);
   // Run alone, output streams; otherwise it's printed whole at the end.
-  const log = jobs > 1 ? path.join(dir, 'test.log') : undefined;
-  if (!log) console.log(`\n=== ${test}`);
+  const streaming = jobs === 1;
+  const log = path.join(dir, 'test.log');
+  if (streaming) console.log(`\n=== ${label(entry)}`);
   const startedAt = Date.now();
   let code: number;
   let error = '';
@@ -264,8 +341,10 @@ async function runFile(index: number, test: string) {
     code = await withStack(
       dir,
       async (url, backendUrl, token, configHome) => {
-        const child = start('bun', [test], {
+        const child = spawn('bun', [test], {
           cwd: frontend,
+          detached: true,
+          stdio: ['ignore', 'pipe', 'pipe'],
           env: {
             ...process.env,
             BTMUX_TEST_URL: url,
@@ -280,10 +359,26 @@ async function runFile(index: number, test: string) {
             BTMUX_TEST_GROK: path.join(dir, 'grok'),
             BTMUX_TEST_AGENTS: path.join(dir, 'agents'),
             BTMUX_TEST_LSP: path.join(dir, 'lsp'),
+            BTMUX_TEST_TRACES: path.join(dir, 'traces'),
           },
-          log,
         });
-        const code = await exited(child);
+        live.add(child);
+        const file = createWriteStream(log);
+        for (const [stream, out] of [
+          [child.stdout!, process.stdout],
+          [child.stderr!, process.stderr],
+        ] as const) {
+          stream.on('data', (chunk: Buffer) => {
+            file.write(chunk);
+            if (streaming) out.write(chunk);
+          });
+        }
+        const [code] = await Promise.all([
+          exited(child),
+          new Promise((resolve) => child.stdout!.once('close', resolve)),
+          new Promise((resolve) => child.stderr!.once('close', resolve)),
+        ]);
+        await new Promise((resolve) => file.end(resolve));
         live.delete(child);
         return code;
       },
@@ -293,36 +388,72 @@ async function runFile(index: number, test: string) {
     error = String(caught);
     code = 1;
   }
-  if (log) {
-    console.log(`\n=== ${test}`);
-    try {
-      process.stdout.write(readFileSync(log, 'utf8'));
-    } catch {}
+  let output = '';
+  try {
+    output = readFileSync(log, 'utf8');
+  } catch {}
+  if (!streaming) {
+    console.log(`\n=== ${label(entry)}`);
+    process.stdout.write(output);
   }
   if (error) console.error(error);
   const seconds = Math.round((Date.now() - startedAt) / 1000);
-  if (code !== 0) {
-    failed.push(test);
-    console.error(`FAIL ${test} (${seconds}s); stack logs in ${dir}`);
+  if (code !== 0 && interrupted) {
+    console.error(`interrupted ${label(entry)}; stack logs in ${dir}`);
+  } else if (code !== 0) {
+    const step = failedStep(output);
+    results.push({ file: test, run: entry.run, ok: false, seconds, step, dir });
+    console.error(`FAIL ${label(entry)} ${step} (${seconds}s); stack logs in ${dir}`);
+    try {
+      for (const trace of readdirSync(path.join(dir, 'traces'))) {
+        console.error(`  trace: bunx playwright show-trace ${path.join(dir, 'traces', trace)}`);
+      }
+    } catch {}
   } else {
-    console.log(`ok ${test} (${seconds}s)`);
+    results.push({ file: test, run: entry.run, ok: true, seconds });
+    console.log(`ok ${label(entry)} (${seconds}s)`);
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
+if (stress) startStress();
 let next = 0;
 await Promise.all(
-  Array.from({ length: Math.min(jobs, tests.length) }, async () => {
-    while (!interrupted && next < tests.length) {
+  Array.from({ length: Math.min(jobs, runs.length) }, async () => {
+    while (!interrupted && next < runs.length) {
       const index = next++;
-      await runFile(index, tests[index]);
+      await runFile(index, runs[index]);
     }
   }),
 );
+stopStress();
 
+if (resultsFile) writeFileSync(resultsFile, JSON.stringify({ repeat, shard, results }, null, 2));
+const failed = results.filter((result) => !result.ok);
+if (repeat > 1) {
+  console.log('\nRuns per file:');
+  for (const test of tests) {
+    const mine = results.filter((result) => result.file === test);
+    if (!mine.length) continue;
+    const bad = mine.filter((result) => !result.ok).sort((a, b) => a.run - b.run);
+    const detail = bad.map((result) => `run ${result.run} ${result.step}`).join('; ');
+    const line = `  ${bad.length ? 'FLAKY' : 'ok   '} ${test}: ${mine.length - bad.length}/${mine.length} passed`;
+    (bad.length ? console.error : console.log)(detail ? `${line} (${detail})` : line);
+  }
+}
 if (failed.length || interrupted) {
-  if (failed.length) console.error(`\n${failed.length} of ${tests.length} failed: ${failed.join(', ')}`);
+  if (failed.length) {
+    failed.sort((a, b) => a.file.localeCompare(b.file) || a.run - b.run);
+    console.error(`\n${failed.length} of ${results.length} runs failed:`);
+    for (const result of failed) {
+      console.error(`  ${label({ test: result.file, run: result.run })} ${result.step}`);
+    }
+  }
   process.exit(1);
 }
 rmSync(temp, { recursive: true, force: true });
-console.log(`\nAll ${tests.length} browser test files passed.`);
+console.log(
+  repeat > 1
+    ? `\nAll ${results.length} runs of ${new Set(results.map((result) => result.file)).size} browser test files passed.`
+    : `\nAll ${results.length} browser test files passed.`,
+);
