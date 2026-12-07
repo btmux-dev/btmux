@@ -1,9 +1,7 @@
 /** Requires Chrome or Chromium on the server. Run with `just test-browser-surface`. */
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
 import type { Page } from 'playwright';
-import { launchBrowser, poll, waitForAsync } from './browser-test-utils';
+import { launchBrowser, poll, waitForAsync, writeConfig } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -176,7 +174,13 @@ const sample = (page: Page, x = 0.9, y = 0.9) =>
         .getContext('2d')!
         .getImageData(Math.floor(element.width * (x as number)), Math.floor(element.height * (y as number)), 1, 1).data;
       const box = element.getBoundingClientRect();
-      return { width: element.width, height: element.height, cssWidth: box.width, cssHeight: box.height, rgb: [...pixel].slice(0, 3) };
+      return {
+        width: element.width,
+        height: element.height,
+        cssWidth: box.width,
+        cssHeight: box.height,
+        rgb: [...pixel].slice(0, 3),
+      };
     },
     [canvas, x, y],
   );
@@ -186,7 +190,9 @@ const painted = (page: Page) =>
     (selector) => {
       const element = document.querySelector(selector as string) as HTMLCanvasElement | null;
       if (!element?.width) return false;
-      const [r, g, b] = element.getContext('2d')!.getImageData(Math.floor(element.width * 0.9), Math.floor(element.height * 0.9), 1, 1).data;
+      const [r, g, b] = element
+        .getContext('2d')!
+        .getImageData(Math.floor(element.width * 0.9), Math.floor(element.height * 0.9), 1, 1).data;
       return r > 170 && g < 70 && b < 90;
     },
     canvas,
@@ -201,7 +207,8 @@ const clickPage = async (page: Page, x: number, y: number) => {
   await page.mouse.click(box.x + x, box.y + y);
 };
 const frameCount = (page: Page) => page.evaluate(() => (window as any).browserFrames as number);
-const openSockets = (page: Page) => page.evaluate(() => (window as any).browserSockets.filter((s: WebSocket) => s.readyState === 1).length);
+const openSockets = (page: Page) =>
+  page.evaluate(() => (window as any).browserSockets.filter((s: WebSocket) => s.readyState === 1).length);
 
 const browser = await launchBrowser();
 try {
@@ -255,7 +262,11 @@ try {
   await painted(page);
   await waitForAsync(page, () => document.activeElement?.hasAttribute('data-browser-input'));
   assert.equal(await page.inputValue('input[placeholder="Search or enter address"]'), pageUrl);
-  await waitForAsync(page, (selector) => document.querySelector(selector as string)?.getAttribute('aria-label') === 'Surface test', canvas);
+  await waitForAsync(
+    page,
+    (selector) => document.querySelector(selector as string)?.getAttribute('aria-label') === 'Surface test',
+    canvas,
+  );
   const agent = log.find((entry) => entry.startsWith('agent:'))!;
   assert(!agent.includes('Headless'), agent);
   assert(log.includes('focus:true'), JSON.stringify(log));
@@ -266,11 +277,15 @@ try {
   assert(!(await page.evaluate(() => (window as any).browserSent)).includes('insert_text'));
 
   // Frames are true device pixels at the pane's size.
-  await waitForAsync(page, (selector) => {
-    const element = document.querySelector(selector as string) as HTMLCanvasElement;
-    const box = element.getBoundingClientRect();
-    return Math.abs(element.width - box.width * 2) <= 2 && Math.abs(element.height - box.height * 2) <= 2;
-  }, canvas);
+  await waitForAsync(
+    page,
+    (selector) => {
+      const element = document.querySelector(selector as string) as HTMLCanvasElement;
+      const box = element.getBoundingClientRect();
+      return Math.abs(element.width - box.width * 2) <= 2 && Math.abs(element.height - box.height * 2) <= 2;
+    },
+    canvas,
+  );
   const size = await sample(page);
   assert.equal(size.width, Math.round(size.cssWidth) * 2);
 
@@ -293,7 +308,9 @@ try {
     page,
     (selector) => {
       const element = document.querySelector(selector as string) as HTMLCanvasElement;
-      const [r, , b] = element.getContext('2d')!.getImageData(Math.floor(element.width * 0.9), Math.floor(element.height * 0.9), 1, 1).data;
+      const [r, , b] = element
+        .getContext('2d')!
+        .getImageData(Math.floor(element.width * 0.9), Math.floor(element.height * 0.9), 1, 1).data;
       return r < 70 && b > 170;
     },
     canvas,
@@ -316,7 +333,8 @@ try {
 
   // Copying: a selection reaches this tab's clipboard, and nothing else changes it.
   const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
-  const copied = (expected: string) => waitForAsync(page, async (text) => (await navigator.clipboard.readText()) === text, expected, 5000);
+  const copied = (expected: string) =>
+    waitForAsync(page, async (text) => (await navigator.clipboard.readText()) === text, expected, 5000);
   const wordBox = (await page.locator(canvas).boundingBox())!;
   await page.mouse.dblclick(wordBox.x + 90, wordBox.y + 232);
   await until('the selection', () => selection() === 'selection:selectable');
@@ -405,7 +423,11 @@ try {
   assert.equal(await openSockets(page), 1);
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
-  await waitForAsync(page, (selector) => getComputedStyle(document.querySelector(selector as string)!).visibility === 'hidden', canvas);
+  await waitForAsync(
+    page,
+    (selector) => getComputedStyle(document.querySelector(selector as string)!).visibility === 'hidden',
+    canvas,
+  );
   await logged('down:Escape');
   // absence: no second Escape reaches the page.
   await page.waitForTimeout(200);
@@ -420,7 +442,11 @@ try {
   await painted(page);
   await page.keyboard.press('Control+a');
   await page.keyboard.press('b');
-  await waitForAsync(page, (selector) => getComputedStyle(document.querySelector(selector as string)!).visibility === 'hidden', canvas);
+  await waitForAsync(
+    page,
+    (selector) => getComputedStyle(document.querySelector(selector as string)!).visibility === 'hidden',
+    canvas,
+  );
 
   // Opening it again keeps the page.
   await prefix(page, 'b');
@@ -432,10 +458,18 @@ try {
 
   // A popup becomes a navigation of the one page; Back returns.
   await clickPage(page, 60, 158);
-  await waitForAsync(page, (selector) => document.querySelector(selector as string)?.getAttribute('aria-label') === 'Second page', canvas);
+  await waitForAsync(
+    page,
+    (selector) => document.querySelector(selector as string)?.getAttribute('aria-label') === 'Second page',
+    canvas,
+  );
   assert.equal(await page.inputValue('input[placeholder="Search or enter address"]'), `${pageUrl}second`);
   await page.getByRole('button', { name: 'Back', exact: true }).click();
-  await waitForAsync(page, (selector) => document.querySelector(selector as string)?.getAttribute('aria-label') === 'Surface test', canvas);
+  await waitForAsync(
+    page,
+    (selector) => document.querySelector(selector as string)?.getAttribute('aria-label') === 'Surface test',
+    canvas,
+  );
   await painted(page);
 
   // Cmd/Ctrl+L focuses the address bar, Esc returns to the page.
@@ -449,9 +483,7 @@ try {
   await waitForAsync(page, () => document.activeElement?.hasAttribute('data-browser-input'));
 
   // A configured search URL applies live, to text that isn't a URL.
-  const configFile = join(process.env.BTMUX_TEST_CONFIG_HOME!, 'btmux', 'config.toml');
-  mkdirSync(dirname(configFile), { recursive: true });
-  writeFileSync(configFile, `[browser]\nsearch-url = "${pageUrl}found?q=%s"\n`);
+  writeConfig(`[browser]\nsearch-url = "${pageUrl}found?q=%s"\n`);
   await waitForAsync(page, async () => {
     const { useStore } = await import('/src/state/store.tsx' as string);
     return !!useStore.getState().config?.browser_search_url;
@@ -461,7 +493,8 @@ try {
   await page.keyboard.press('Enter');
   await waitForAsync(
     page,
-    (expected) => (document.querySelector('input[placeholder="Search or enter address"]') as HTMLInputElement).value === expected,
+    (expected) =>
+      (document.querySelector('input[placeholder="Search or enter address"]') as HTMLInputElement).value === expected,
     `${pageUrl}found?q=two%20words`,
   );
   await painted(page);
@@ -490,7 +523,8 @@ try {
     await waitForAsync(page, () => !document.body.textContent?.includes('Reconnecting'), undefined, 30_000);
     await waitForAsync(
       page,
-      (expected) => (document.querySelector('input[placeholder="Search or enter address"]') as HTMLInputElement).value === expected,
+      (expected) =>
+        (document.querySelector('input[placeholder="Search or enter address"]') as HTMLInputElement).value === expected,
       expected,
       10_000,
     );
@@ -500,7 +534,10 @@ try {
   const processes = Bun.spawnSync(['ps', '-axo', 'pid=,command=']).stdout.toString().split('\n');
   const root = process.env.BTMUX_TEST_CONFIG_HOME!;
   const main = processes.find(
-    (line) => line.includes('--remote-debugging-pipe') && line.includes(root.slice(0, root.lastIndexOf('/'))) && !line.includes('--type='),
+    (line) =>
+      line.includes('--remote-debugging-pipe') &&
+      line.includes(root.slice(0, root.lastIndexOf('/'))) &&
+      !line.includes('--type='),
   );
   assert(main, 'no Chromium process for this stack');
   process.kill(Number(main.trim().split(/\s+/)[0]), 'SIGKILL');
@@ -559,7 +596,7 @@ try {
 
   // Opting out restarts Chromium, which reopens the page.
   log.length = 0;
-  writeFileSync(configFile, '[browser]\nblock-autoplay = false\n');
+  writeConfig('[browser]\nblock-autoplay = false\n');
   await reopened(autoplayUrl);
   for (const where of ['top', 'frame']) {
     await logged(`${where}:scripted-played`);

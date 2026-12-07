@@ -354,7 +354,7 @@ async function runFile(index: number, entry: Run) {
   // Motion is off unless the file asks for it, or `BTMUX_TEST_ANIMATIONS=1` for every file.
   const animations =
     process.env.BTMUX_TEST_ANIMATIONS === '1' ||
-    /^\/\/ browser-test-stack: animations$/m.test(readFileSync(test, 'utf8'));
+    /^\/\/ browser-test-stack: animations$/m.test(readFileSync(path.resolve(frontend, test), 'utf8'));
   const baseConfig = animations ? '' : 'animations = false\n';
   let code: number;
   let error = '';

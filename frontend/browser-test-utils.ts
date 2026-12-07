@@ -64,21 +64,26 @@ export async function poll<R>(
   }
 }
 
-type TestHook = { request(msg: { type: string; [key: string]: unknown }): Promise<string | null> };
+type TestHook = {
+  connected(): boolean;
+  request(msg: { type: string; [key: string]: unknown }): Promise<string | null>;
+};
 
 /**
  * Wait until the page has caught up and stopped moving: every command it sent
  * has its result, and every broadcast before them is applied (a ping on its
  * control socket, whose result the server sends after them), React has
  * committed, and no finite, time-based animation runs. Use after an action, a REST call,
- * or a config change, instead of a sleep.
+ * or an `update_config` command, instead of a sleep. `writeConfig` reloads
+ * through the file watcher, later: wait for the config field in the store.
  */
 export async function settled(page: Page, timeout = 30_000) {
   await waitForAsync(
     page,
     async () => {
       const hook = (window as unknown as { __btmuxTest?: TestHook }).__btmuxTest;
-      if (!hook) return false;
+      // Requests on a closed socket fail with a toast.
+      if (!hook?.connected()) return false;
       const answered = await Promise.race([
         hook.request({ type: 'ping' }).then((error) => error === null),
         new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 3000)),
@@ -105,7 +110,7 @@ export async function settled(page: Page, timeout = 30_000) {
  * broadcasts the page has applied by then. Throws the command's error.
  */
 export async function command(page: Page, msg: { type: string; [key: string]: unknown }) {
-  await waitForAsync(page, () => !!(window as unknown as { __btmuxTest?: TestHook }).__btmuxTest);
+  await waitForAsync(page, () => !!(window as unknown as { __btmuxTest?: TestHook }).__btmuxTest?.connected());
   const error = await page.evaluate(
     (msg) => (window as unknown as { __btmuxTest: TestHook }).__btmuxTest.request(msg),
     msg,

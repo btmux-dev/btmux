@@ -11,6 +11,8 @@
  * the user's name, or the token remain. Waits marked as gaps (`skip`) are cut
  * from it, all but a second.
  */
+// Recorded as users see it: with motion.
+// browser-test-stack: animations
 import assert from 'node:assert/strict';
 import { chromium, type Locator, type Page } from 'playwright';
 import { execFileSync } from 'node:child_process';

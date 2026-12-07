@@ -452,8 +452,16 @@ try {
   // Scrolled directly: under the pointer, a code block or formula may take the wheel.
   const scrollTo = (top: 'top' | 'bottom') =>
     scroller.evaluate((el, top) => el.scrollTo({ top: top === 'top' ? 0 : el.scrollHeight, behavior: 'instant' }), top);
+  // Both ChatLayout and the scroll button unlock in their (async) scroll listeners, which show the button.
+  const unlocked = () =>
+    surface(page, claude).evaluate((root) => {
+      const button = root.querySelector('[aria-label="Scroll to bottom"]');
+      const el = root.querySelector('[data-chat-scroller]')!;
+      return !el.hasAttribute('data-astryx-scroll-anchoring') && !!button && !button.closest('[inert]');
+    });
   await scrollTo('top');
   await until('scrolled up', () => scroller.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight > 200));
+  await until('unlocked', unlocked);
   const away = await page.request.post(`${url}/api/panes/${claude}/prompt`, {
     data: { prompt: 'while away', timeout_ms: 20_000 },
   });
@@ -477,6 +485,7 @@ try {
   // Clicked while the reply streams, it reaches the bottom and follows it, as ChatLayout does.
   await scrollTo('top');
   await until('scrolled up again', () => scroller.evaluate((el) => el.scrollTop < 1));
+  await until('unlocked again', unlocked);
   const long = page.request.post(`${url}/api/panes/${claude}/prompt`, {
     data: { prompt: 'a long reply', timeout_ms: 20_000 },
   });

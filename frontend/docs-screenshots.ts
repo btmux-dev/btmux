@@ -4,6 +4,8 @@
  * one matching the site's theme). Run with `just docs-screenshots`; writes
  * docs/src/assets/screenshots.
  */
+// Recorded as users see it: with motion.
+// browser-test-stack: animations
 import assert from 'node:assert/strict';
 import { chromium, type Page } from 'playwright';
 import { execFileSync } from 'node:child_process';

@@ -193,8 +193,8 @@ try {
 
   // A hidden tab doesn't poll, and scans again once visible.
   await setHidden(true);
-  // absence: scans in flight land before the count resets.
-  await routed.waitForTimeout(150);
+  // Scans in flight land before the count resets.
+  await until(() => answered === sent);
   scans.length = 0;
   await elapse('00:30');
   assert.deepEqual(scans, []);
