@@ -3810,6 +3810,8 @@ palette:
             file.tasks.permissions,
             crate::chat::drivers::Permissions::Auto
         );
+        // And run them as chats.
+        assert_eq!(file.tasks.interface, crate::tasks::Interface::Chat);
         let file: FileConfig = toml::from_str("[tasks]\npermissions = \"accept-edits\"\n").unwrap();
         assert_eq!(
             file.tasks.permissions,
