@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { chromium, type Page } from 'playwright';
-import { waitForAsync } from './browser-test-utils';
+import type { Page } from 'playwright';
+import { launchBrowser, waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -16,7 +16,7 @@ const configFile = join(configHome, 'btmux', 'config.toml');
 const dir = realpathSync(mkdtempSync(join(tmpdir(), 'btmux-vscode-keys-')));
 writeFileSync(join(dir, 'vk-target.txt'), 'vk');
 
-const browser = await chromium.launch({ headless: true, channel: process.env.BTMUX_TEST_BROWSER });
+const browser = await launchBrowser();
 
 /** Writes config.toml and waits for the tab to get it. */
 async function setConfig(page: Page, toml: string, applied: string) {

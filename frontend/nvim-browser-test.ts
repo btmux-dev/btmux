@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { chromium, devices } from 'playwright';
 import { encode, MsgpackStream, type MsgpackExt } from './src/lib/msgpack';
-import { waitForAsync } from './browser-test-utils';
+import { launchBrowser, waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -14,11 +14,7 @@ const api = async (path: string, method = 'GET', body?: unknown) => {
   return response.status === 204 ? null : response.json();
 };
 const sessions: { id: string; name: string }[] = [];
-const browser = await chromium.launch({
-  headless: true,
-  channel: process.env.BTMUX_TEST_BROWSER,
-  args: ['--enable-unsafe-webgpu'],
-});
+const browser = await launchBrowser(chromium, { args: ['--enable-unsafe-webgpu'] });
 let socket: WebSocket | null = null;
 let scratch: number | null = null;
 let original: number | null = null;

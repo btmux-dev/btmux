@@ -4,7 +4,7 @@ import { chromium, webkit } from 'playwright';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { waitForAsync } from './browser-test-utils';
+import { launchBrowser, waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -53,10 +53,7 @@ const snapshot = await (await fetch(`${url}/api/sessions/${session.id}`, { heade
 const pane = snapshot.windows[0].panes[0].id;
 try {
   for (const engine of [chromium, webkit]) {
-    const browser = await engine.launch({
-      headless: true,
-      channel: engine === chromium ? process.env.BTMUX_TEST_BROWSER : undefined,
-    });
+    const browser = await launchBrowser(engine);
     const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
     try {
       const errors: string[] = [];

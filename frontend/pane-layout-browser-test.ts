@@ -1,12 +1,11 @@
 /** Pane layout regressions: divider drags and layout motion, against the isolated browser-test stack. */
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright';
-import { waitForAsync } from './browser-test-utils';
+import { launchBrowser, waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
 assert(token, 'BTMUX_AUTH_TOKEN is required');
-const browser = await chromium.launch({ headless: true, channel: process.env.BTMUX_TEST_BROWSER });
+const browser = await launchBrowser();
 try {
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
   // Pauses motions with `__pauseMotion`'s id as they start, at its progress

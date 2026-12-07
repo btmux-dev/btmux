@@ -4,8 +4,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { chromium, devices, type Page } from 'playwright';
-import { waitForAsync } from './browser-test-utils';
+import { devices, type Page } from 'playwright';
+import { launchBrowser, waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const backend = process.env.BTMUX_TEST_BACKEND_URL;
@@ -93,7 +93,7 @@ const stageColors = (page: Page) =>
   });
 const agentsLabel = (page: Page) => page.locator('a[href^="/agents"]').first().getAttribute('aria-label');
 
-const browser = await chromium.launch({ headless: true, channel: process.env.BTMUX_TEST_BROWSER });
+const browser = await launchBrowser();
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 const page = await context.newPage();
 try {

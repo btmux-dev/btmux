@@ -117,25 +117,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.99
-
-      - uses: Swatinem/rust-cache@v2
-
-      - uses: extractions/setup-just@v4
-
-      - name: Install Bun
-        uses: oven-sh/setup-bun@v2
-
-      - name: Build frontend
-        working-directory: frontend
-        run: |
-          bun install --frozen-lockfile
-          bun run build
-
-      - name: Install browser dependencies
-        working-directory: frontend
-        run: bunx playwright install --with-deps chromium webkit
+      - uses: ./.github/actions/browser-test-setup
 
       - name: Test
         run: |
@@ -147,5 +129,68 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: browser-stack-logs-${{ matrix.shard }}
+          path: ${{ runner.temp }}/browser-tests/btmux-browser-test-*
+          retention-days: 7
+
+  # The flake gate: browser test files a pull request adds or changes, 10 times each.
+  changed-browser-tests:
+    name: Changed browser tests
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      files: ${{ steps.changed.outputs.files }}
+    steps:
+      # The merge commit and its base.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - uses: extractions/setup-just@v4
+
+      - name: List changed files
+        id: changed
+        run: |
+          changed=$(git diff --name-only --diff-filter=d HEAD^1 HEAD)
+          files=$(for file in $(just --evaluate browser_tests); do
+            if grep -qxF "frontend/$file" <<<"$changed"; then echo "$file"; fi
+          done | xargs)
+          echo "files=$files" >> "$GITHUB_OUTPUT"
+          echo "Changed browser tests: ${files:-none}"
+
+  browser-repeat:
+    name: Browser repeat (${{ matrix.shard }}/4)
+    needs: changed-browser-tests
+    if: needs.changed-browser-tests.outputs.files != ''
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/browser-test-setup
+
+      - name: Test
+        env:
+          FILES: ${{ needs.changed-browser-tests.outputs.files }}
+        run: |
+          read -ra files <<<"$FILES"
+          mkdir -p "$RUNNER_TEMP/browser-tests"
+          TMPDIR="$RUNNER_TEMP/browser-tests" just test-browser-files --repeat 10 --shard ${{ matrix.shard }}/4 \
+            --results "$RUNNER_TEMP/browser-results.json" "${files[@]}"
+
+      - name: Summarize
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/browser-results.json" ]; then
+            bun frontend/browser-test-summary.ts "$RUNNER_TEMP/browser-results.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload failed stack logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-repeat-stack-logs-${{ matrix.shard }}
           path: ${{ runner.temp }}/browser-tests/btmux-browser-test-*
           retention-days: 7

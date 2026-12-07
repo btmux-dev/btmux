@@ -8,7 +8,8 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { chromium, type CDPSession, type Page } from 'playwright';
+import type { CDPSession, Page } from 'playwright';
+import { launchBrowser } from './browser-test-utils';
 
 const root = path.dirname(import.meta.dir);
 const binary = path.resolve(root, process.env.CARGO_TARGET_DIR ?? 'target', 'debug', 'btmux');
@@ -75,7 +76,7 @@ const service = Bun.serve({
 });
 
 let backend: ChildProcess | undefined;
-const browser = await chromium.launch();
+const browser = await launchBrowser();
 try {
   backend = spawn(
     binary,

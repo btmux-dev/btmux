@@ -1,7 +1,7 @@
 /** Run with `bun browser-test-stack.ts agents-view-browser-test.ts`. */
 import assert from 'node:assert/strict';
-import { chromium, type Page } from 'playwright';
-import { waitForAsync } from './browser-test-utils';
+import type { Page } from 'playwright';
+import { launchBrowser, waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const backend = process.env.BTMUX_TEST_BACKEND_URL ?? url;
@@ -179,7 +179,7 @@ const agents = await Promise.all([
   startAgent('agent-d', 160, 45),
 ]);
 
-const browser = await chromium.launch({ headless: true, channel: process.env.BTMUX_TEST_BROWSER });
+const browser = await launchBrowser();
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 await context.addInitScript(() => {
   const sockets: WebSocket[] = [];
