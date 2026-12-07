@@ -9,6 +9,23 @@ assert(token, 'BTMUX_AUTH_TOKEN is required');
 const browser = await chromium.launch({ headless: true, channel: process.env.BTMUX_TEST_BROWSER });
 try {
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  // Pauses motions with `__pauseMotion`'s id as they start, at its progress
+  // if given, so checks mid-motion don't depend on frame timing.
+  await page.addInitScript(() => {
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (keyframes, options) {
+      const animation = animate.call(this, keyframes, options);
+      const pause = (window as any).__pauseMotion;
+      if (pause && typeof options === 'object' && options.id === pause.id) {
+        animation.pause();
+        const duration = animation.effect?.getComputedTiming().duration;
+        if (pause.progress !== undefined && typeof duration === 'number') {
+          animation.currentTime = duration * pause.progress;
+        }
+      }
+      return animation;
+    };
+  });
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   // The control socket's replies can be held, and new pane connections slowed.
@@ -128,24 +145,24 @@ try {
     await box(id!).locator('[data-pane-terminal]').click();
     return id!;
   };
-  // Pauses pane motion, at `progress` of its duration if given; it takes
-  // effect at the next frame, once `ready` resolves.
-  const pauseMotion = (progress?: number) =>
-    page.evaluate(
-      (progress) =>
-        Promise.all(
-          document
-            .getAnimations()
-            .filter((animation) => animation.constructor === Animation)
-            .map((animation) => {
-              animation.pause();
-              const duration = animation.effect?.getComputedTiming().duration;
-              if (progress !== undefined && typeof duration === 'number') animation.currentTime = duration * progress;
-              return animation.ready;
-            }),
+  /** Pauses motions with `id` as they start, at `progress` of their duration if given. */
+  const pauseNext = (id: 'pane-motion' | 'overview-zoom', progress?: number) =>
+    page.evaluate(([id, progress]) => ((window as any).__pauseMotion = { id, progress }), [id, progress] as const);
+  /** Waits for a paused motion with `id`, on `selector`'s element if given. */
+  const motionPaused = (id: string, selector?: string) =>
+    page.waitForFunction(
+      ([id, selector]) =>
+        (selector ? document.querySelector(selector)?.getAnimations() : document.getAnimations())?.some(
+          (animation) => animation.id === id && animation.playState === 'paused',
         ),
-      progress,
+      [id, selector] as const,
     );
+  /** Stops pausing motions and plays those paused. */
+  const resumeMotion = () =>
+    page.evaluate(() => {
+      (window as any).__pauseMotion = null;
+      document.getAnimations().forEach((animation) => animation.playState === 'paused' && animation.play());
+    });
   const divider = async () => (await page.locator('[style*="col-resize"]').last().boundingBox())!;
 
   // A split animates the box while the terminal resizes once, at the start,
@@ -155,13 +172,12 @@ try {
   const left = await newWindow();
   const fullWidth = await width(left);
   await countResizes(left);
-  const frames = box(left).evaluate(
-    (el) =>
-      new Promise<{ widths: number[]; labels: number; hits: number; settling: number }>((resolve) => {
-        const result = { widths: [] as number[], labels: 0, hits: 0, settling: 0 };
+  const frames = page.evaluate(
+    () =>
+      new Promise<{ labels: number; hits: number; settling: number }>((resolve) => {
+        const result = { labels: 0, hits: 0, settling: 0 };
         const end = performance.now() + 800;
         const tick = () => {
-          result.widths.push(el.getBoundingClientRect().width);
           if (document.querySelector('[data-pane-id] > [role="status"]')) result.labels++;
           const divider = document.querySelector<HTMLElement>('[style*="col-resize"][data-settling]');
           if (divider) {
@@ -175,15 +191,20 @@ try {
         requestAnimationFrame(tick);
       }),
   );
+  // The easing is steep: a tenth of the duration moves the box over a third of the way.
+  await pauseNext('pane-motion', 0.1);
   await split('%');
+  await motionPaused('pane-motion', `[data-pane-id="${left}"][style]`);
   const splitFrames = await frames;
+  const midWidth = await width(left);
+  await resumeMotion();
   await settled();
   const halfWidth = await width(left);
   assert.equal(await resizes(left), 1, 'the terminal resizes once');
   assert.equal(splitFrames.labels, 0, 'the new pane shows no connection label');
   assert(
-    splitFrames.widths.some((w) => w < fullWidth - 50 && w > halfWidth + 50),
-    `the box animates: ${splitFrames.widths.map(Math.round)}`,
+    midWidth < fullWidth - 50 && midWidth > halfWidth + 50,
+    `the box animates: ${midWidth} (${halfWidth}–${fullWidth})`,
   );
   assert(splitFrames.settling > 0 && splitFrames.hits === 0, 'the divider takes no input while boxes move');
   const settledDivider = await divider();
@@ -295,11 +316,12 @@ try {
   await countResizes(left);
   const right = (await shown()).panes.find((id) => id !== left)!;
   await box(right).locator('[data-pane-terminal]').click();
+  // Pause the close's motion partway, then split the growing pane.
+  await pauseNext('pane-motion', 0.2);
   await page.keyboard.type('exit');
   await page.keyboard.press('Enter');
-  // Pause the close's motion partway, then split the growing pane.
-  await waitForAsync(page, () => document.getAnimations().some((animation) => animation.constructor === Animation));
-  await pauseMotion(0.2);
+  await motionPaused('pane-motion', `[data-pane-id="${left}"][style]`);
+  await page.evaluate(() => ((window as any).__pauseMotion = null));
   const paused = await width(left);
   assert(paused > beforeCancel + 50 && paused < fullWidth - 50, `paused mid-motion at ${paused} (${beforeCancel}–${fullWidth})`);
   // Right after the commit that adds a pane, its animations have started.
@@ -321,7 +343,7 @@ try {
   const firstFrame = await interrupted;
   assert(Math.abs(firstFrame - paused) < 2, `the next motion starts at ${firstFrame}, not ${paused}`);
   // The closed pane's box, paused with the rest.
-  await page.evaluate(() => document.getAnimations().forEach((a) => a.playState === 'paused' && a.play()));
+  await resumeMotion();
   await settled();
   console.log('PASS a change during a motion starts from where the boxes show');
 
@@ -329,9 +351,11 @@ try {
   // windows meanwhile takes it along.
   const bottom = (await shown()).panes.find((id) => id !== left)!;
   await box(bottom).locator('[data-pane-terminal]').click();
+  await pauseNext('pane-motion');
   await page.keyboard.type('exit');
   await page.keyboard.press('Enter');
-  await page.locator('[data-pane-ghost]').waitFor();
+  await motionPaused('pane-motion', '[data-pane-ghost]');
+  await resumeMotion();
   await page.locator('[data-pane-ghost]').waitFor({ state: 'detached' });
   await settled();
   assert.equal(Math.round(await width(left)), Math.round(fullWidth));
@@ -339,14 +363,15 @@ try {
   await settled();
   const closing = (await shown()).panes.find((id) => id !== left)!;
   await box(closing).locator('[data-pane-terminal]').click();
+  await pauseNext('pane-motion');
   await page.keyboard.type('exit');
   await page.keyboard.press('Enter');
   await page.locator('[data-pane-ghost]').waitFor();
-  await pauseMotion();
+  await motionPaused('pane-motion', '[data-pane-ghost]');
   const ghostWindow = await shown();
   await switchWindow(ghostWindow.sessionId, 0);
   await page.locator('[data-pane-ghost]').waitFor({ state: 'detached' });
-  await page.evaluate(() => document.getAnimations().forEach((a) => a.playState === 'paused' && a.play()));
+  await resumeMotion();
   await switchWindow(ghostWindow.sessionId, ghostWindow.index);
   await page.waitForFunction((id) => !!document.querySelector(`[data-pane-id="${id}"][style*="display: flex"]`), left);
   console.log("PASS a close's box shrinks away, and only over its window");
@@ -384,33 +409,26 @@ try {
     }, zoomed.panes);
   const socketsBefore = paneSockets;
   const fullStage = (await stage.boundingBox())!;
-  /** The stage's widths over `ms`, from the next frame. */
-  const stageWidths = (ms: number) =>
-    stage.evaluate(
-      (el, ms) =>
-        new Promise<number[]>((resolve) => {
-          const seen: number[] = [];
-          const end = performance.now() + ms;
-          const tick = () => {
-            seen.push(el.getBoundingClientRect().width);
-            if (performance.now() < end) requestAnimationFrame(tick);
-            else resolve(seen);
-          };
-          requestAnimationFrame(tick);
-        }),
-      ms,
-    );
-  let zoomWidths = stageWidths(800);
+  /** Seeks the stage's paused zoom to `progress`, giving its width there. */
+  const zoomWidthAt = (progress: number) =>
+    stage.evaluate((el, progress) => {
+      const zoom = el.getAnimations().find((animation) => animation.id === 'overview-zoom')!;
+      zoom.currentTime = (zoom.effect!.getComputedTiming().duration as number) * progress;
+      return el.getBoundingClientRect().width;
+    }, progress);
+  await pauseNext('overview-zoom');
   await toggle.click();
   await overview.waitFor();
+  await motionPaused('overview-zoom');
   const tile = (await page.locator(`[data-overview-window="${zoomed.windowId}"]`).boundingBox())!;
-  const out = await zoomWidths;
+  const out = await zoomWidthAt(0.1);
+  const end = await zoomWidthAt(0.999);
+  await resumeMotion();
   await settled();
   assert(
-    out.some((w) => w < fullStage.width - 50 && w > tile.width + 20),
-    `the window shrinks into its tile: ${out.map(Math.round)} (${Math.round(tile.width)}–${Math.round(fullStage.width)})`,
+    out < fullStage.width - 50 && out > tile.width + 20,
+    `the window shrinks into its tile: ${Math.round(out)} (${Math.round(tile.width)}–${Math.round(fullStage.width)})`,
   );
-  const end = Math.min(...out);
   assert(end <= tile.width + 1 && end > tile.width / 2, `it ends on its tile: ${Math.round(end)}`);
   assert.equal(await stage.getAttribute('inert'), '', 'the panes are hidden behind the overview');
   assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
@@ -438,15 +456,17 @@ try {
   await overview.waitFor();
   await settled();
   await page.keyboard.press('2');
-  zoomWidths = stageWidths(800);
+  await pauseNext('overview-zoom');
   await page.keyboard.press('Enter');
-  const back = await zoomWidths;
+  await motionPaused('overview-zoom');
+  const back = await zoomWidthAt(0.1);
+  await resumeMotion();
   await overview.waitFor({ state: 'detached' });
   await settled();
   assert.equal((await shown()).windowId, zoomed.windowId);
   assert(
-    back.some((w) => w < fullStage.width - 50 && w > tile.width + 20),
-    `the window grows out of its tile: ${back.map(Math.round)}`,
+    back < fullStage.width - 50 && back > tile.width + 20,
+    `the window grows out of its tile: ${Math.round(back)}`,
   );
   // Esc zooms back into the shown window.
   await page.keyboard.press('Control+a');
@@ -465,10 +485,10 @@ try {
 
   // Mid-zoom, the shrinking window is over the overview; after it, the first
   // terminal in the page is still a pane's, not a thumbnail's.
+  await pauseNext('overview-zoom', 0.5);
   await page.keyboard.press('Control+a');
   await page.keyboard.press('w');
-  await waitForAsync(page, () => document.getAnimations().some((a) => a.id === 'overview-zoom'));
-  await pauseMotion(0.5);
+  await motionPaused('overview-zoom');
   assert(
     await stage.evaluate((el) => {
       const box = el.getBoundingClientRect();
@@ -476,7 +496,7 @@ try {
     }),
     'the window shows over the overview while it zooms',
   );
-  await page.evaluate(() => document.getAnimations().forEach((a) => a.playState === 'paused' && a.play()));
+  await resumeMotion();
   await settled();
   await page.waitForFunction(() => document.querySelector('[data-overview] [data-pane-terminal]'));
   assert(await page.evaluate(() => !!document.querySelector('[data-pane-terminal]')?.closest('[data-panes-stage]')));
