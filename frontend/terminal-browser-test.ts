@@ -14,6 +14,7 @@ try {
   let fontRequests = 0;
   await page.route('**/fira-code-*.woff2', async (route) => {
     fontRequests++;
+    // Delay: a slow font, which the terminal must wait for before measuring.
     await new Promise((resolve) => setTimeout(resolve, 300));
     await route.continue();
   });

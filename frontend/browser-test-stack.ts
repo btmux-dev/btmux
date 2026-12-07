@@ -6,7 +6,11 @@
  * directory (`ENV`) if a test writes one. A fake `multipass` (`test-bin`) logs to
  * the stack's `multipass` directory, and a fake `gh` answers from its `gh`
  * directory. Fake `claude` and `codex` carry out task steps, saving their
- * arguments in its `agents` directory.
+ * arguments in its `agents` directory. Its config.toml sets `animations = false`
+ * unless the file has a `// browser-test-stack: animations` line or
+ * `BTMUX_TEST_ANIMATIONS=1` is set; tests rewrite it with `writeConfig`
+ * (`browser-test-utils.ts`), which keeps that. Vite gets `VITE_BTMUX_TEST`, which
+ * installs the page's test hook (`settled`, `command`).
  *
  * Usage: bun browser-test-stack.ts [--jobs N] [--shard I/N] [--repeat N]
  *   [--stress] [--results FILE] <test.ts>...
@@ -177,6 +181,7 @@ async function withStack(
   dir: string,
   run: (url: string, backendUrl: string, token: string, configHome: string) => Promise<number>,
   chatTest: boolean,
+  baseConfig: string,
 ) {
   const [backendPort, vitePort] = [await freePort(), await freePort()];
   const token = randomBytes(18).toString('base64url');
@@ -206,10 +211,12 @@ async function withStack(
     symlinkSync(process.execPath, path.join(serverBin, 'bun'));
     serverPath = [serverBin, '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(path.delimiter);
     writeFileSync(shrc, `if [ "$TERM_PROGRAM" = btmux ]; then export PATH="${shellBin}:$PATH"; fi\n`);
-    const configDir = path.join(xdg.XDG_CONFIG_HOME, 'btmux');
-    mkdirSync(configDir);
-    writeFileSync(path.join(configDir, 'config.toml'), '[chat]\ndefault-agent = "codex"\n');
   }
+  mkdirSync(path.join(xdg.XDG_CONFIG_HOME, 'btmux'));
+  writeFileSync(
+    path.join(xdg.XDG_CONFIG_HOME, 'btmux', 'config.toml'),
+    chatTest ? `${baseConfig}[chat]\ndefault-agent = "codex"\n` : baseConfig,
+  );
   const launchBackend = () =>
     start(
       binary,
@@ -263,7 +270,8 @@ async function withStack(
   }
   const vite = start('bunx', ['vite', '--port', String(vitePort), '--strictPort', '--bypass-lock'], {
     cwd: frontend,
-    env: { ...baseEnv(), BTMUX_BACKEND_PORT: String(backendPort) },
+    // `VITE_BTMUX_TEST` installs the page's test hook (`settled`).
+    env: { ...baseEnv(), BTMUX_BACKEND_PORT: String(backendPort), VITE_BTMUX_TEST: '1' },
     log: path.join(dir, 'vite.log'),
   });
   try {
@@ -343,6 +351,11 @@ async function runFile(index: number, entry: Run) {
   const log = path.join(dir, 'test.log');
   if (streaming) console.log(`\n=== ${label(entry)}`);
   const startedAt = Date.now();
+  // Motion is off unless the file asks for it, or `BTMUX_TEST_ANIMATIONS=1` for every file.
+  const animations =
+    process.env.BTMUX_TEST_ANIMATIONS === '1' ||
+    /^\/\/ browser-test-stack: animations$/m.test(readFileSync(test, 'utf8'));
+  const baseConfig = animations ? '' : 'animations = false\n';
   let code: number;
   let error = '';
   try {
@@ -368,6 +381,7 @@ async function runFile(index: number, entry: Run) {
             BTMUX_TEST_AGENTS: path.join(dir, 'agents'),
             BTMUX_TEST_LSP: path.join(dir, 'lsp'),
             BTMUX_TEST_TRACES: path.join(dir, 'traces'),
+            BTMUX_TEST_BASE_CONFIG: baseConfig,
           },
         });
         live.add(child);
@@ -396,6 +410,7 @@ async function runFile(index: number, entry: Run) {
         return code;
       },
       path.basename(test) === 'chat-browser-test.ts',
+      baseConfig,
     );
   } catch (caught) {
     error = String(caught);

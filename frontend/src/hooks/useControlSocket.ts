@@ -353,5 +353,13 @@ export function useControlSocket() {
     [],
   );
 
+  useEffect(() => {
+    // Browser tests' handle on this tab's control socket (`settled` in browser-test-utils.ts).
+    if (!import.meta.env.VITE_BTMUX_TEST) return;
+    const w = window as { __btmuxTest?: { request: typeof request } };
+    w.__btmuxTest = { request };
+    return () => void delete w.__btmuxTest;
+  }, [request]);
+
   return { send, request };
 }
