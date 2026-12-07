@@ -320,6 +320,34 @@ export function taskIsActive(task: Task): boolean {
   }
 }
 
+/** Stages in pipeline order. */
+export const STAGES: TaskStage[] = ['plan', 'implement', 'review', 'merge'];
+
+/**
+ * The stage a started, unfinished task is in: its current step's, else (setup,
+ * blocked) the first it plans; past the steps, the pull request's. Null for
+ * drafts and finished tasks, merged ones included.
+ */
+export function taskStage(task: Task): TaskStage | null {
+  switch (task.phase) {
+    case 'draft':
+    case 'merged':
+    case 'done':
+    case 'canceled':
+      return null;
+    case 'ready':
+      return task.pr?.status === 'merged' ? null : 'merge';
+    default:
+      return stepStage((task.steps[task.steps.length - 1] ?? plannedSteps(task)[0]).kind);
+  }
+}
+
+/** Whether an agent works on the task's current step, or setup runs, rather than it waiting. */
+export function taskMoving(task: Task): boolean {
+  if (task.attention) return false;
+  return task.phase === 'setup' || (task.phase === 'running' && !!task.steps[task.steps.length - 1]?.launched);
+}
+
 export const ATTENTION_LABELS: Record<AttentionReason, string> = {
   question: 'Waiting for an answer',
   agent_error: 'Agent error',

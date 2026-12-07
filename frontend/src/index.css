@@ -364,6 +364,40 @@
   }
 }
 
+/* Task dots (TaskDots.tsx): one per running task, in its stage's color; moving tasks breathe. */
+.btm-task-dot[data-task-stage='plan'] {
+  background: var(--color-icon-purple);
+}
+.btm-task-dot[data-task-stage='implement'] {
+  background: var(--color-icon-blue);
+}
+.btm-task-dot[data-task-stage='review'] {
+  background: var(--color-icon-orange);
+}
+.btm-task-dot[data-task-stage='merge'] {
+  background: var(--color-icon-teal);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .btm-task-dot[data-animate] {
+    animation: btm-agent-in 320ms cubic-bezier(0.2, 0, 0, 1) both;
+  }
+  .btm-task-dot[data-animate][data-task-moving] {
+    animation:
+      btm-agent-in 320ms cubic-bezier(0.2, 0, 0, 1) both,
+      btm-agent-breathe 2.4s ease-in-out 320ms infinite;
+  }
+  /* A gentle wave along each row. */
+  .btm-task-dot[data-animate][data-task-moving]:nth-child(4n + 2) {
+    animation-delay: 0ms, 620ms;
+  }
+  .btm-task-dot[data-animate][data-task-moving]:nth-child(4n + 3) {
+    animation-delay: 0ms, 920ms;
+  }
+  .btm-task-dot[data-animate][data-task-moving]:nth-child(4n + 4) {
+    animation-delay: 0ms, 1220ms;
+  }
+}
+
 /* Session icon (SessionIcon.tsx): the gradient flows while an agent works. */
 .btm-session-flow[data-agent-animate] {
   animation: btm-session-flow 2s linear infinite;

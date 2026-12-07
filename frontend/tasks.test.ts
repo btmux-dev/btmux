@@ -29,6 +29,8 @@ import {
   stagesStarted,
   taskGroup,
   taskIsActive,
+  taskMoving,
+  taskStage,
   taskRows,
   taskStatus,
   taskTime,
@@ -266,6 +268,38 @@ test('only tasks agents work on are animated', () => {
     { after: 0, head: 'a', started_at: 0, ended_at: 1, state: 'passed' as const, done: 1, total: 1, failed: [] },
   ];
   expect(taskIsActive(task(1, { phase: 'ready', pr: { ...pr, checks: 'success' }, check_rounds: passed }))).toBe(false);
+});
+
+test('the Agents nav dots: a stage for started, unfinished tasks, moving while agents work', () => {
+  const plan = { planner: agy, review: null };
+  const pr = { ...openPr, status: 'open' as const };
+  expect(taskStage(task(1, { phase: 'draft' }))).toBeNull();
+  expect(taskStage(task(1, { phase: 'merged' }))).toBeNull();
+  expect(taskStage(task(1, { phase: 'done' }))).toBeNull();
+  expect(taskStage(task(1, { phase: 'canceled' }))).toBeNull();
+  expect(taskStage(task(1, { phase: 'ready', pr: { ...pr, status: 'merged' } }))).toBeNull();
+  // Before the steps, the stage it starts in.
+  expect(taskStage(task(1, { phase: 'blocked' }))).toBe('implement');
+  expect(taskStage(task(1, { phase: 'blocked', plan }))).toBe('plan');
+  expect(taskStage(task(1, { phase: 'setup', plan }))).toBe('plan');
+  expect(taskStage(task(1, { steps: [step('implement'), step('review', false)] }))).toBe('review');
+  expect(taskStage(task(1, { steps: [step('fix_checks', false)] }))).toBe('merge');
+  expect(taskStage(task(1, { steps: [step('resolve_conflicts', false)] }))).toBe('merge');
+  expect(taskStage(task(1, { phase: 'ready' }))).toBe('merge');
+  expect(taskStage(task(1, { phase: 'ready', pr }))).toBe('merge');
+  // Attention keeps the stage.
+  expect(taskStage(task(1, { steps: [step('plan', false)], attention }))).toBe('plan');
+
+  expect(taskMoving(task(1, { phase: 'setup' }))).toBe(true);
+  expect(taskMoving(task(1, { steps: [step('implement', false)] }))).toBe(true);
+  expect(taskMoving(task(1, { steps: [step('fix_checks', false)] }))).toBe(true);
+  expect(taskMoving(task(1, { steps: [{ ...step('implement', false), launched: false }] }))).toBe(false);
+  expect(taskMoving(task(1, { steps: [step('implement', false)], attention }))).toBe(false);
+  expect(taskMoving(task(1, { phase: 'blocked' }))).toBe(false);
+  // Waiting on the pull request: checks, or the user's merge.
+  expect(taskMoving(task(1, { phase: 'ready', pr }))).toBe(false);
+  expect(taskMoving(task(1, { phase: 'ready', pr, merge_requested_at: 5 }))).toBe(false);
+  expect(taskMoving(task(1, { phase: 'draft' }))).toBe(false);
 });
 
 const openPr = {

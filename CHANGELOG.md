@@ -12,6 +12,8 @@ actions, saved state, and API types can change in any release.
 
 - `<prefix> + T` (the `new-task` action, also in the command palette) opens
   the Agents view's New task dialog from anywhere.
+- Dots on the side nav's **Agents** item show each running task, colored by
+  its stage, pulsing while an agent works on it.
 
 ### Changed
 

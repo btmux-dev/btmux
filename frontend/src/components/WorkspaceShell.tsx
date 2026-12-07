@@ -6,6 +6,7 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Icon } from '@astryxdesign/core/Icon';
+import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Bot, Command, Plus, Search, Settings2, Keyboard, Info, SquareTerminal, Zap, ZapOff } from 'lucide-react';
 import { useStore } from '../state/store';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
@@ -15,6 +16,7 @@ import { sortWindows, WINDOW_MRU_EVENT } from '../state/windowMru';
 import { getAnimations, getSessionSort, getWindowSort } from '../state/configDefaults';
 import { SessionNavItem } from './SessionNavItem';
 import { RouterLink } from './RouterLink';
+import { TaskDots, useTaskDots } from './TaskDots';
 import { useNeedsYou } from '../hooks/useNeedsYou';
 import { isAgentsPath, lastAgentsPath, panesPath } from '../lib/views';
 import { APPEARANCES } from '../lib/appearance';
@@ -305,29 +307,44 @@ function AgentsNavItem({
 }) {
   // The rail, not the saved setting: the mobile drawer is expanded either way.
   const { isCollapsed: rail } = useSideNavCollapse();
-  const needsYouLabel = `${needsYou} need${needsYou === 1 ? 's' : ''} you`;
+  const { dots, summary } = useTaskDots();
+  const needsYouLabel = needsYou ? `${needsYou} need${needsYou === 1 ? 's' : ''} you` : '';
+  const counts = [summary, needsYouLabel].filter(Boolean);
   return (
     <SideNavItem
-      // The rail's tooltip shows the label, so it carries the count.
-      label={rail && needsYou ? `Agents · ${needsYouLabel}` : 'Agents'}
-      aria-label={needsYou ? `Agents, ${needsYouLabel}` : undefined}
+      // The rail's tooltip shows the label, so it carries the counts.
+      label={rail && counts.length ? `Agents · ${counts.join(' · ')}` : 'Agents'}
+      aria-label={counts.length ? `Agents, ${counts.join('; ')}` : undefined}
+      // Rows of dots grow the item rather than overflow it. On the rail, the icon
+      // keeps its place, so the badge above it stays clear of Panes.
+      className={dots.length ? `h-auto min-h-(--size-element-md) ${rail ? 'pt-2 pb-1' : 'py-1'}` : undefined}
       icon={
-        // The rail clips endContent, so the count rides on the icon.
-        <span className="relative inline-flex">
-          <Icon icon={Bot} size="sm" color="secondary" />
-          {rail && needsYou > 0 && (
-            <Badge
-              variant="warning"
-              label={needsYou}
-              data-needs-you
-              className="pointer-events-none absolute -end-2.5 -top-2"
-              // Badge caps its width at its container's, here the icon, which clips the count.
-              style={{ maxWidth: 'none' }}
-            />
-          )}
-        </span>
+        <VStack hAlign="center" gap={0.5} className="shrink-0">
+          {/* The rail clips endContent, so the count rides on the icon. */}
+          <span className="relative inline-flex">
+            <Icon icon={Bot} size="sm" color="secondary" />
+            {rail && needsYou > 0 && (
+              <Badge
+                variant="warning"
+                label={needsYou}
+                data-needs-you
+                className="pointer-events-none absolute -end-2.5 -top-2"
+                // Badge caps its width at its container's, here the icon, which clips the count.
+                style={{ maxWidth: 'none' }}
+              />
+            )}
+          </span>
+          {rail && <TaskDots dots={dots} />}
+        </VStack>
       }
-      endContent={!rail && needsYou > 0 ? <Badge variant="warning" label={needsYou} data-needs-you /> : undefined}
+      endContent={
+        !rail && (dots.length > 0 || needsYou > 0) ? (
+          <HStack gap={2} vAlign="center">
+            <TaskDots dots={dots} />
+            {needsYou > 0 && <Badge variant="warning" label={needsYou} data-needs-you />}
+          </HStack>
+        ) : undefined
+      }
       href={lastAgentsPath()}
       as={RouterLink}
       isSelected={isSelected}
