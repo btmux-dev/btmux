@@ -125,10 +125,19 @@ try {
     assert.equal(dot.moving, dot.id === first.id, `#${dot.id} moving`);
     assert.equal(dot.animations.includes('btm-agent-breathe'), dot.id === first.id, `#${dot.id} pulsing`);
   }
+  // With reduced motion, the working planner's dot holds still.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  for (const d of await dots(page)) assert.deepEqual(d.animations, [], `#${d.id} animates with reduced motion`);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   // Rows of four, below the rail's icon.
-  const grid = await page.locator('[data-task-dots]').boundingBox();
-  const dot = await page.locator('[data-task-dot]').first().boundingBox();
-  assert(grid && dot && grid.height > dot.height * 3.5 && grid.width < dot.width * 6, 'a 4×4 grid');
+  // Layout sizes: the entrance scales dots.
+  const [grid, dot] = await page.evaluate(() =>
+    ['[data-task-dots]', '[data-task-dot]'].map((selector) => {
+      const element = document.querySelector<HTMLElement>(selector)!;
+      return { width: element.offsetWidth, height: element.offsetHeight };
+    }),
+  );
+  assert(grid.height > dot.height * 3.5 && grid.width < dot.width * 6, 'a 4×4 grid');
   assert.equal(await agentsLabel(page), 'Agents, 17 tasks running: 5 planning, 12 implementing');
 
   // With one blocked task fewer, the lead shows last once in review.
