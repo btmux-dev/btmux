@@ -67,9 +67,8 @@ Playwright trace per context; a failed file keeps them in its stack logs
 step after the last `PASS <name>`, or the `step(name, fn)` that threw. New or
 changed browser tests must pass `just test-browser-flaky FILE...` (each file
 20 times with `--repeat 20 --stress`, which keeps half the cores busy; local
-only) before the PR. PR CI runs the test files a PR adds or changes 10 times
-(listed in the justfile's `browser_tests`), and a nightly workflow runs the
-whole suite 5 times and summarizes failures per file.
+only) before the PR. A nightly workflow runs the whole suite 5 times and
+summarizes failures per file.
 
 Wait on conditions, never on time. After an action, a REST call, or an
 `update_config` command, `await settled(page)`: it pings the page's control socket

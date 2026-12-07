@@ -332,7 +332,7 @@ test-frontend:
 protocol:
     BTMUX_UPDATE_PROTOCOL=1 cargo test -- protocol::generated_protocol_is_current api::openapi::openapi_is_current handoff::tests::format_changes_bump_the_version
 
-# Browser test files `test-browser` runs; CI's flake gate repeats the ones a PR changes.
+# Browser test files `test-browser` runs.
 # Longest first, ordered so that CI's four round-robin shards take about as long.
 browser_tests := "native-editor-browser-test.ts astryx-browser-test.ts github-status-browser-test.ts forge-status-browser-test.ts mobile-browser-test.ts widget-browser-test.ts html-preview-browser-test.ts sandbox-browser-test.ts agents-view-browser-test.ts chat-browser-test.ts tasks-browser-test.ts tasks-checks-browser-test.ts task-dots-browser-test.ts git-log-browser-test.ts upgrade-browser-test.ts popup-browser-test.ts capture-pane-browser-test.ts reliability-test.ts connect-passkey-browser-test.ts git-worktree-browser-test.ts agent-usage-browser-test.ts session-git-status-browser-test.ts native-editor-lsp-browser-test.ts native-editor-git-browser-test.ts native-editor-keys-browser-test.ts terminal-browser-test.ts pane-layout-browser-test.ts git-branch-browser-test.ts git-discard-browser-test.ts key-overlay-browser-test.ts vscode-keys-browser-test.ts"
 
