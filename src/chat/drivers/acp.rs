@@ -172,8 +172,10 @@ pub struct Acp {
     /// daemon task ends, which end after `QUIET` (`quiet_until`).
     own_turn: bool,
     quiet_until: Option<Instant>,
-    /// The prompt Grok runs, from `_x.ai/queue/changed`.
+    /// The prompt Grok runs, from `_x.ai/queue/changed`, and the first it
+    /// reported running while ours ran, which is ours.
     queue_running: Option<String>,
+    prompt_queue_id: Option<String>,
     /// Grok's background tasks and subagents, and what was last reported.
     work: Vec<BackgroundTask>,
     reported: Vec<BackgroundTask>,
@@ -230,6 +232,7 @@ impl Acp {
             own_turn: false,
             quiet_until: None,
             queue_running: None,
+            prompt_queue_id: None,
             work: Vec::new(),
             reported: Vec::new(),
             ended: HashSet::new(),
@@ -301,6 +304,7 @@ impl Acp {
         }
         self.turns += 1;
         self.cancelling = false;
+        self.prompt_queue_id = None;
         let id = self.request(
             "session/prompt",
             json!({ "sessionId": session, "prompt": prompt }),
@@ -480,8 +484,11 @@ impl Acp {
                 let reason = self.turn_end(result["stopReason"].as_str(), error.is_some());
                 self.end_turn(reason, usage(&result["usage"]), error, out);
                 // Grok may have started a turn of its own before answering.
-                let ours = result["_meta"]["promptId"].as_str();
-                if self.queue_running.is_some() && self.queue_running.as_deref() != ours {
+                let ours = result["_meta"]["promptId"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .or(self.prompt_queue_id.take());
+                if self.queue_running.is_some() && self.queue_running != ours {
                     self.start_own_turn(out);
                 }
                 self.next_prompt(out);
@@ -616,7 +623,13 @@ impl Acp {
     /// started, as it does once background work ends.
     fn on_queue(&mut self, params: &Value, out: &mut Out) {
         self.queue_running = params["runningPromptId"].as_str().map(str::to_owned);
-        if self.phase != Phase::Ready || self.prompt.is_some() {
+        if self.prompt.is_some() {
+            if self.prompt_queue_id.is_none() {
+                self.prompt_queue_id = self.queue_running.clone();
+            }
+            return;
+        }
+        if self.phase != Phase::Ready {
             return;
         }
         match &self.queue_running {
@@ -2230,6 +2243,43 @@ mod tests {
         );
         assert_eq!(outline(&out.events), ["end Done"]);
         assert!(!acp.running());
+    }
+
+    #[test]
+    fn grok_prompt_replies_without_their_id_start_no_turn() {
+        let mut out = Out::default();
+        let mut acp = grok_session(bypass(), "grok-4.7", &mut out);
+        acp.command(prompt(), &mut out).unwrap();
+        let id = out.writes.last().unwrap()["id"].clone();
+        acp.receive(
+            json!({"jsonrpc": "2.0", "method": "_x.ai/queue/changed", "params": {"sessionId": "s",
+                "entries": [], "runningPromptId": "p1"}}),
+            &mut out,
+        );
+        // Refused, before Grok says its queue emptied.
+        let mut out = Out::default();
+        acp.receive(
+            json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32603, "message": "boom"}}),
+            &mut out,
+        );
+        assert_eq!(outline(&out.events), ["end Error"]);
+        assert!(!acp.running());
+        // A wake turn running at the reply still starts.
+        acp.command(prompt(), &mut out).unwrap();
+        let id = out.writes.last().unwrap()["id"].clone();
+        for running in ["p2", "remote-turn-3"] {
+            acp.receive(
+                json!({"jsonrpc": "2.0", "method": "_x.ai/queue/changed", "params": {"sessionId": "s",
+                    "entries": [], "runningPromptId": running}}),
+                &mut out,
+            );
+        }
+        let mut out = Out::default();
+        acp.receive(
+            json!({"jsonrpc": "2.0", "id": id, "result": {"stopReason": "end_turn"}}),
+            &mut out,
+        );
+        assert_eq!(outline(&out.events), ["end Done", "start"]);
     }
 
     #[test]
