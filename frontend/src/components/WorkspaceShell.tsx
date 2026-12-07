@@ -6,6 +6,7 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Icon } from '@astryxdesign/core/Icon';
+import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Bot, Command, Plus, Search, Settings2, Keyboard, Info, SquareTerminal, Zap, ZapOff } from 'lucide-react';
 import { useStore } from '../state/store';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
@@ -16,7 +17,6 @@ import { getAnimations, getSessionSort, getWindowSort } from '../state/configDef
 import { SessionNavItem } from './SessionNavItem';
 import { RouterLink } from './RouterLink';
 import { TaskDots, useTaskDots } from './TaskDots';
-import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { useNeedsYou } from '../hooks/useNeedsYou';
 import { isAgentsPath, lastAgentsPath, panesPath } from '../lib/views';
 import { APPEARANCES } from '../lib/appearance';
