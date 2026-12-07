@@ -1294,6 +1294,33 @@ try {
   await finishedGroup.locator(`[data-task-row="${manyIds[0]}"]`).waitFor();
   for (const id of manyIds) assert.equal(cli(['delete', String(id)]).status, 0);
 
+  // A reviewer that may be asking something: dismissed until it works again, from any tab.
+  writeFileSync(path.join(agents, 'stall'), '');
+  const stallCreated = cli(
+    ['create', 'Stall', '--repo', repo, '--interface', 'tui', '--review', 'claude', '--reviewer-questions', 'ask'],
+    'Hi.',
+  );
+  assert.equal(stallCreated.status, 0, stallCreated.stderr);
+  const stallId = stallCreated.stdout.trim();
+  const stallTask = () =>
+    JSON.parse(cli(['show', stallId]).stdout) as Task & { steps: { dismissed: boolean }[] };
+  await openTasks(`/agents/tasks/${stallId}`);
+  const stallDetail = page.locator(`[data-task-detail="${stallId}"]`);
+  const dismiss = stallDetail.getByRole('button', { name: 'Dismiss', exact: true });
+  await dismiss.waitFor({ timeout: 60_000 });
+  assert.equal(stallTask().attention?.reason, 'question');
+  await dismiss.click();
+  await dismiss.waitFor({ state: 'detached' });
+  await stallDetail.getByRole('button', { name: 'Remind to report', exact: true }).waitFor({ state: 'detached' });
+  const dismissed = stallTask();
+  assert.equal(dismissed.attention, null);
+  assert(dismissed.steps.at(-1)!.dismissed);
+  assert(dismissed.steps.every((step) => step.waits.every((wait) => wait.until !== null)));
+  assert.match(cli(['dismiss', stallId]).stderr, /Nothing to dismiss/);
+  // Reminded, it works again and reports.
+  assert.equal(cli(['nudge', stallId]).status, 0);
+  await until(() => stallTask().phase === 'ready', 'the reminded reviewer never reported');
+
   // Agents as chats: the self review is a prompt to the implementer's chat, with the task's approval mode.
   const chatCreated = cli(
     ['create', 'Chat task', '--repo', repo, '--interface', 'chat', '--review', 'self', '--permissions', 'accept-edits'],

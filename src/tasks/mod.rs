@@ -479,6 +479,10 @@ pub struct Step {
     /// btmux reminded the agent to decide and report.
     #[serde(default)]
     pub reminded: bool,
+    /// The user dismissed the agent's stop without a report, until it works
+    /// again.
+    #[serde(default)]
+    pub dismissed: bool,
     /// The models observed in the agent's request telemetry for this step,
     /// the most used first.
     #[serde(default)]
@@ -525,6 +529,7 @@ impl Step {
             head: None,
             restarted: false,
             reminded: false,
+            dismissed: false,
             models: Vec::new(),
             chat: None,
             usage: None,
@@ -570,6 +575,7 @@ impl Step {
         self.launched = false;
         self.restarted = true;
         self.reminded = false;
+        self.dismissed = false;
         self.models.clear();
         self.model_requests.clear();
     }
@@ -660,6 +666,11 @@ impl AttentionReason {
     /// Held until the user retries, rather than rechecked on every pass.
     pub fn holds(self) -> bool {
         matches!(self, Self::Error | Self::PrClosed)
+    }
+
+    /// The user can dismiss it until the agent works again.
+    pub fn dismissible(self) -> bool {
+        matches!(self, Self::Question | Self::AgentError)
     }
 }
 
@@ -1123,6 +1134,9 @@ pub enum TaskAction {
     MarkDone { summary: Option<String> },
     /// Remind the current step's agent to report.
     Nudge,
+    /// Dismiss the notice that the agent stopped without reporting or on an
+    /// error, until it works again.
+    Dismiss,
     /// Have the implementer fix the pull request's failed checks.
     FixChecks,
     /// Have the implementer resolve the pull request's conflicts with its base.
@@ -2076,6 +2090,25 @@ async fn act_inner(
             )
             .await
             .map_err(|e| e.to_string())
+        }
+        TaskAction::Dismiss => {
+            let mgr = state.read().await;
+            let dismissed = mgr.tasks.update(id, |task| {
+                if !task
+                    .attention
+                    .as_ref()
+                    .is_some_and(|a| a.reason.dismissible())
+                {
+                    return Err("Nothing to dismiss");
+                }
+                let step = task.current_step_mut().ok_or("No step is running")?;
+                step.dismissed = true;
+                task.attention = None;
+                Ok(())
+            });
+            dismissed.ok_or_else(|| format!("No task #{id}"))??;
+            mgr.tasks.wake();
+            Ok(())
         }
         TaskAction::FixChecks => {
             if task.merge_in_flight {

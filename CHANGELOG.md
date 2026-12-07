@@ -14,6 +14,10 @@ actions, saved state, and API types can change in any release.
   text in the empty message box; Tab (or Right) puts it in the box, and on
   touch screens a button does. `[chat] prompt-suggestions = false` turns it
   off.
+- A task waiting for an answer, or stopped on an agent error, can be
+  dismissed (**Dismiss**, `btmux task dismiss`) when its agent isn't
+  actually asking; the task asks again if the agent works and stops again
+  without reporting.
 
 ## [0.0.242] - 2026-12-07
 
