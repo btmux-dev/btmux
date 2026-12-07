@@ -49,7 +49,8 @@ let traces = 0;
  * contexts record a Playwright trace, including those `newPage` makes. Each
  * trace is saved to the stack's `traces` dir when its context or the browser
  * closes, so tests must close the browser in a `finally`. Open one with
- * `bunx playwright show-trace <zip>`.
+ * `bunx playwright show-trace <zip>`. WebKit traces have screenshots but no
+ * DOM snapshots.
  */
 export async function launchBrowser(type: BrowserType = chromium, options: LaunchOptions = {}): Promise<Browser> {
   const browser = await type.launch({
@@ -68,7 +69,9 @@ export async function launchBrowser(type: BrowserType = chromium, options: Launc
   const newContext = browser.newContext.bind(browser);
   browser.newContext = async (...args) => {
     const context = await newContext(...args);
-    await context.tracing.start({ screenshots: true, snapshots: true, title: traceName });
+    // DOM snapshots break mobile-browser-test.ts in WebKit (its minimap never shows).
+    const snapshots = type.name() !== 'webkit';
+    await context.tracing.start({ screenshots: true, snapshots, title: traceName });
     open.add(context);
     const close = context.close.bind(context);
     context.close = async (...closeArgs) => {
