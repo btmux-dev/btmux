@@ -498,7 +498,7 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete }: Pro
   const [error, setError] = useState<{ title: string; description: string } | null>(null);
   const titleRef = useRef<HTMLDivElement>(null);
   const allSessions = useStore((s) => s.allSessions);
-  const defaultInterface = useStore((s) => s.config?.task_interface ?? 'tui');
+  const defaultInterface = useStore((s) => s.config?.task_interface ?? 'chat');
   const defaultPermissions = useStore((s) => s.config?.task_permissions ?? 'auto');
 
   // Main worktrees of panes' repos, for picking one quickly.

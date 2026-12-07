@@ -39,6 +39,7 @@ import { Check, CheckCircle2, Circle, CircleDot, Ellipsis, ImageIcon, Sigma, Squ
 import type { AgentCli, AgentModels, ChatImage, PaneChat } from '../generated/protocol';
 import { chatConnection, type ChatConnectionState } from '../lib/chat/connection';
 import { ChatContext } from './ChatContext';
+import { ChatScrollButton } from './ChatScrollButton';
 import { shortCount } from '../lib/chat/context';
 import { loadedRenderTex, loadRenderTex, type RenderTex } from '../lib/katexLoad';
 import { editDiff, editStats, MAX_ROWS, toolTarget, type ChatView, type Row } from '../lib/chat/model';
@@ -482,8 +483,15 @@ function Transcript({
     (requestId: string, fields: AnswerFields) => connection.send({ type: 'answer', request_id: requestId, ...fields }),
     [connection],
   );
+  const scrollRef = useRef<HTMLDivElement>(null);
   return (
-    <ChatLayout density="compact" composer={composer}>
+    <ChatLayout
+      ref={scrollRef}
+      data-chat-scroller
+      density="compact"
+      composer={composer}
+      scrollButton={<ChatScrollButton scrollRef={scrollRef} />}
+    >
       <ChatMessageList
         density="compact"
         isStreaming={!!view?.running}

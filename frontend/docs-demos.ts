@@ -122,6 +122,8 @@ if (demo === 'tasks') {
 // Pressed key bindings and chords show on screen (`?keys` below); typing doesn't.
 mkdirSync(path.join(configHome, 'btmux'), { recursive: true });
 appendFileSync(path.join(configHome, 'btmux', 'config.toml'), '[key-overlay]\nmode = "chords"\n');
+// The tasks demo shows its agents in terminals.
+if (demo === 'tasks') appendFileSync(path.join(configHome, 'btmux', 'config.toml'), '[tasks]\ninterface = "tui"\n');
 
 // The demo's sessions; the stack's default one goes.
 const first = demo === 'editor' ? router : repo;
