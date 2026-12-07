@@ -409,7 +409,7 @@ async function runFile(index: number, entry: Run) {
   if (code !== 0 && interrupted) {
     console.error(`interrupted ${label(entry)}; stack logs in ${dir}`);
   } else if (code !== 0) {
-    const step = failedStep(test, output);
+    const step = error ? `with a stack error (${error})` : failedStep(test, output);
     results.push({ file: test, run: entry.run, ok: false, seconds, step, dir });
     console.error(`FAIL ${label(entry)} ${step} (${seconds}s); stack logs in ${dir}`);
     try {
@@ -445,7 +445,7 @@ if (repeat > 1) {
     if (!mine.length) continue;
     const bad = mine.filter((result) => !result.ok).sort((a, b) => a.run - b.run);
     const detail = bad.map((result) => `run ${result.run} ${result.step}`).join('; ');
-    const line = `  ${bad.length ? 'FLAKY' : 'ok   '} ${test}: ${mine.length - bad.length}/${mine.length} passed`;
+    const line = `  ${bad.length === mine.length ? 'FAIL ' : bad.length ? 'FLAKY' : 'ok   '} ${test}: ${mine.length - bad.length}/${mine.length} passed`;
     (bad.length ? console.error : console.log)(detail ? `${line} (${detail})` : line);
   }
 }
