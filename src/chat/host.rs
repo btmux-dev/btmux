@@ -177,6 +177,7 @@ impl Host {
                 cwd,
                 permissions: args.permissions.unwrap_or(settings.permissions),
                 extra_args: settings.extra_args,
+                prompt_suggestions: settings.prompt_suggestions,
             },
         );
         let argv: Vec<OsString> = driver.args().into_iter().map(OsString::from).collect();

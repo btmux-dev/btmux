@@ -298,6 +298,7 @@ Every option with its default, as `btmux generate-config` prints it. Uncomment a
 # codex-args = []   # only "-c", "KEY=VALUE" and "--enable", "FEATURE" pairs
 # agy-args = []
 # grok-args = []   # for `grok agent`, before `stdio`
+# prompt-suggestions = true   # show the agent's guess at your next prompt (Claude Code); off, it isn't asked
 
 # Language servers for the native editor. Built in: rust-analyzer,
 # typescript-language-server, ty and ruff, gopls, clangd, roslyn (C#,

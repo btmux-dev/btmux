@@ -181,6 +181,7 @@ impl Printer {
             }
             ChatEvent::SessionInfo { .. }
             | ChatEvent::Context { .. }
+            | ChatEvent::PromptSuggestion { .. }
             | ChatEvent::TurnStarted
             | ChatEvent::ToolUpdate { .. }
             | ChatEvent::AssistantDelta { .. }

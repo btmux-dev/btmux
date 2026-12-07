@@ -27,6 +27,7 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
+import { Kbd } from '@astryxdesign/core/Kbd';
 import { Link } from '@astryxdesign/core/Link';
 import { Markdown, type MarkdownComponents } from '@astryxdesign/core/Markdown';
 import { Text } from '@astryxdesign/core/Text';
@@ -45,7 +46,7 @@ import { loadedRenderTex, loadRenderTex, type RenderTex } from '../lib/katexLoad
 import { editDiff, editStats, MAX_ROWS, toolTarget, type ChatView, type Row } from '../lib/chat/model';
 import { searchPaths } from '../lib/nativeEditor/quickOpen';
 import { usePaneMotion } from '../lib/paneMotion';
-import { PHONE_QUERY } from '../lib/touch';
+import { PHONE_QUERY, TOUCH_QUERY } from '../lib/touch';
 import { paneRectStyle } from '../state/layout';
 import { taskAgentPane } from '../lib/tasks';
 import { overviewCovers, useStore } from '../state/store';
@@ -333,6 +334,7 @@ export function ChatSurface({
             mobileInput={mobileInput}
             root={root}
             inputRef={inputRef}
+            suggestion={config?.chat_prompt_suggestions === false ? null : (view?.suggestion ?? null)}
             onSend={(text, images) => connection.send({ type: 'prompt', text, images })}
             onStop={() => connection.send({ type: 'interrupt' })}
             taskAgent={taskAgent}
@@ -1135,6 +1137,7 @@ function Composer({
   mobileInput,
   root,
   inputRef,
+  suggestion,
   onSend,
   onStop,
   taskAgent,
@@ -1148,6 +1151,8 @@ function Composer({
   mobileInput: React.RefObject<HTMLTextAreaElement | null>;
   root: string | null;
   inputRef: React.RefObject<ChatComposerInputHandle | null>;
+  /** The agent's guess at the next prompt. */
+  suggestion: string | null;
   onSend: (text: string, images: ChatImage[]) => boolean;
   onStop: () => void;
   /** Its task's chat, which Ctrl+C doesn't close. */
@@ -1253,10 +1258,42 @@ function Composer({
     }
     updateDraft('');
     setImages([]);
+    setSpent(suggestion);
     closeKeys.disarm();
   };
 
   const hasMessage = !!draft.trim() || images.length > 0;
+  const touch = useMediaQuery(TOUCH_QUERY);
+  // Ghost text in an empty composer, until a turn runs or a request waits.
+  // The one shown when a message was sent stays hidden until the server's
+  // echo clears it, so it can't be taken in the meantime.
+  const [spent, setSpent] = useState<string | null>(null);
+  useEffect(() => {
+    if (!suggestion) setSpent(null);
+  }, [suggestion]);
+  const ghost =
+    live && !running && !view?.pending.length && !draft && !images.length && suggestion !== spent ? suggestion : null;
+  const acceptGhost = () => {
+    if (!ghost) return;
+    if (phone) {
+      updateDraft(ghost);
+      const input = mobileInput.current;
+      input?.focus();
+      requestAnimationFrame(() => input?.setSelectionRange(ghost.length, ghost.length));
+    } else if (inputRef.current) {
+      inputRef.current.focus();
+      inputRef.current.insertText(ghost);
+    } else {
+      updateDraft(ghost);
+    }
+  };
+  // Tab, or Right at the end (an empty draft's caret is), takes it unsent.
+  const onGhostKey = (event: React.KeyboardEvent) => {
+    if (!ghost || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (!(event.key === 'Tab' && !event.shiftKey) && !(event.key === 'ArrowRight' && !touch)) return;
+    event.preventDefault();
+    acceptGhost();
+  };
   const closeKeys = useCloseKeys({
     connected,
     // A crashed host can leave a turn running in an ended chat.
@@ -1272,15 +1309,17 @@ function Composer({
     onClose,
   });
 
-  const placeholder = !connected
-    ? 'Reconnecting…'
-    : !live
-      ? 'The agent isn’t running'
-      : running
-        ? view?.agent === 'codex'
-          ? 'Steer the turn…'
-          : 'Queue a message…'
-        : `Message ${agentName(view?.agent ?? 'claude')}…`;
+  const placeholder = ghost
+    ? ghost
+    : !connected
+      ? 'Reconnecting…'
+      : !live
+        ? 'The agent isn’t running'
+        : running
+          ? view?.agent === 'codex'
+            ? 'Steer the turn…'
+            : 'Queue a message…'
+          : `Message ${agentName(view?.agent ?? 'claude')}…`;
   const showStop = live && running && !hasMessage;
   return (
     <VStack onKeyDownCapture={closeKeys.onKeyDownCapture}>
@@ -1296,6 +1335,14 @@ function Composer({
         sendActions={
           live && (
             <>
+              {ghost &&
+                (touch ? (
+                  <Button label="Use suggestion" size="sm" variant="ghost" onClick={acceptGhost} data-chat-suggestion />
+                ) : (
+                  <span title="Tab accepts the suggestion" data-chat-suggestion>
+                    <Kbd keys="Tab" />
+                  </span>
+                ))}
               {!phone && <ChatDictationButton dictation={dictation} size="sm" />}
               {running && hasMessage && <ChatSendButton isStopShown onStop={onStop} />}
             </>
@@ -1330,6 +1377,7 @@ function Composer({
               triggers={triggers}
               disabled={!live}
               placeholder={placeholder}
+              onKeyDown={onGhostKey}
             />
           ) : (
             <ChatComposerInput
@@ -1344,7 +1392,9 @@ function Composer({
               pasteAsToken={false}
               isDisabled={!live}
               onFiles={(files) => void addFiles(files)}
+              onKeyDown={onGhostKey}
               data-chat-input
+              data-chat-ghost={ghost ? '' : undefined}
             />
           )
         }
@@ -1363,6 +1413,7 @@ function MobileComposerInput({
   triggers,
   disabled,
   placeholder,
+  onKeyDown,
 }: {
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
   draft: string;
@@ -1372,6 +1423,7 @@ function MobileComposerInput({
   triggers: ChatComposerTrigger[];
   disabled: boolean;
   placeholder: string;
+  onKeyDown: (event: React.KeyboardEvent) => void;
 }) {
   const [caret, setCaret] = useState(draft.length);
   const [results, setResults] = useState<{ text: string; items: ChatComposerTriggerItem[] }>({ text: '', items: [] });
@@ -1397,7 +1449,9 @@ function MobileComposerInput({
     <VStack
       gap={1}
       onKeyDown={(event) => {
+        if (event.target === inputRef.current) onKeyDown(event);
         if (
+          event.defaultPrevented ||
           event.target !== inputRef.current ||
           event.key !== 'Enter' ||
           event.shiftKey ||

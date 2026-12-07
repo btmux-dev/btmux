@@ -163,6 +163,76 @@ try {
     composer(page, claude).evaluate((input) => input === document.activeElement),
   );
 
+  // Prompt suggestions: asked for, kept by the server, shown as ghost text
+  // in the empty composer while idle; Tab takes one without sending it.
+  assert.equal(args[args.indexOf('--prompt-suggestions') + 1], 'true', args.join(' '));
+  const ghost = surface(page, claude).locator('[data-chat-suggestion]');
+  const suggestion = async () =>
+    ((await (await page.request.get(`${url}/api/panes/${claude}/chat`)).json()) as { state: { suggestion: string | null } })
+      .state.suggestion;
+  await say(page, claude, 'suggest something');
+  await shows(page, claude, 'You said: suggest something');
+  await ghost.waitFor();
+  assert.equal(await suggestion(), 'run the tests');
+  await surface(page, claude).locator('[data-chat-input][data-chat-ghost]').getByText('run the tests', { exact: true }).waitFor();
+  // Typing hides it; emptying the input brings it back.
+  await page.keyboard.type('x');
+  await ghost.waitFor({ state: 'detached' });
+  await page.keyboard.press('Backspace');
+  await ghost.waitFor();
+  const prompts = () => chatLog('claude').filter((entry) => entry.prompt !== undefined).length;
+  const sent = prompts();
+  await page.keyboard.press('Tab');
+  await until('the suggestion in the input', async () => (await composer(page, claude).innerText()).trim() === 'run the tests');
+  await ghost.waitFor({ state: 'detached' });
+  assert(await composer(page, claude).evaluate((input) => input === document.activeElement), 'Tab moved focus');
+  assert.equal(prompts(), sent, 'Tab sent the suggestion');
+  // Sending clears it, for every tab.
+  await page.keyboard.press('Enter');
+  await shows(page, claude, 'You said: run the tests');
+  await waitState(page, claude, 'done');
+  assert.equal(await suggestion(), null);
+  assert.equal(await ghost.count(), 0);
+  // A long one stays on the input's one line, and Tab takes it whole.
+  await say(page, claude, 'suggest long');
+  await shows(page, claude, 'You said: suggest long');
+  await ghost.waitFor();
+  const placeholder = surface(page, claude).locator('[data-chat-input][data-chat-ghost] > [aria-hidden="true"]').first();
+  const box = await placeholder.evaluate((el) => ({
+    height: el.getBoundingClientRect().height,
+    clipped: el.scrollWidth > el.clientWidth,
+  }));
+  assert(box.clipped && box.height < 30, JSON.stringify(box));
+  await page.keyboard.press('Tab');
+  await until('the whole suggestion', async () =>
+    (await composer(page, claude).innerText()).trim().endsWith('and report back'),
+  );
+  await page.keyboard.press('Control+c');
+  await until('an empty input', async () => (await composer(page, claude).innerText()).trim() === '');
+  // Sent before the host's echo arrives, a message hides it at once.
+  await say(page, claude, 'suggest again');
+  await shows(page, claude, 'You said: suggest again');
+  await ghost.waitFor();
+  const slow = await context.newPage();
+  await slow.routeWebSocket(/\/ws\/chat\//, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((message) => setTimeout(() => server.send(message), 1000));
+  });
+  await slow.goto(page.url());
+  const slowGhost = surface(slow, claude).locator('[data-chat-suggestion]');
+  await slowGhost.waitFor();
+  // Through the locator, which focuses the input: the tab's terminal takes
+  // focus once its replay shows.
+  await composer(slow, claude).fill('my own next prompt');
+  await composer(slow, claude).press('Enter');
+  assert.equal(await slowGhost.count(), 0, 'the suggestion showed before the echo');
+  await composer(slow, claude).press('Tab');
+  assert.equal((await composer(slow, claude).innerText()).trim(), '');
+  await shows(page, claude, 'You said: my own next prompt');
+  await waitState(page, claude, 'done');
+  await ghost.waitFor({ state: 'detached' });
+  await slow.close();
+
   // A permission: the pane shows blocked until it's answered.
   await say(page, claude, 'ask permission');
   const card = surface(page, claude).locator('[data-chat-row="permission"]');

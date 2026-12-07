@@ -47,6 +47,27 @@ or drop images to send them with the message. While the agent works:
   its choices and a box for another answer. The first answer from any client
   wins; the pane also takes a number.
 
+### Prompt suggestions
+
+After a turn, Claude Code may guess what you'll ask next. The guess shows as
+dimmed text in the empty message box, so a likely follow-up such as "commit
+this" is a keystroke away. It isn't sent until you send it:
+
+| Key                     | Does                                                          |
+| ----------------------- | ------------------------------------------------------------- |
+| `Tab`                   | Puts the suggestion in the message box, to edit or send       |
+| `Right`                 | The same (not on touch screens)                               |
+| Anything else           | Types as usual; the suggestion shows again if the box empties |
+
+On touch screens, **Use suggestion** beside the send button does the same.
+Claude Code doesn't suggest after every turn, and a suggestion goes away once
+you send a message, a turn starts, the context is cleared or compacted, or
+the agent ends. Every client following the chat sees the same one. Other
+agents don't make suggestions yet. Set `prompt-suggestions = false` (or turn
+off **Chat prompt suggestions** in Settings) and new chats don't ask the
+agent for them, so it spends no tokens on them; Claude Code's own
+`promptSuggestionEnabled` setting and `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false` also turn them off.
+
 Ctrl+C in the message box does the least drastic thing that applies, as in
 the agents' terminal interfaces:
 
@@ -175,6 +196,7 @@ claude-args = []           # more arguments for each agent
 codex-args = []            # only "-c", "KEY=VALUE" and "--enable", "FEATURE" pairs
 agy-args = []
 grok-args = []             # for `grok agent`, before `stdio`
+prompt-suggestions = true  # show the agent's guess at your next prompt (Claude Code)
 ```
 
 The values shown are the defaults.
@@ -198,3 +220,9 @@ from its turn results; for Codex, the last request's total tokens and
 the `usage_update` session update. The latest value is part of the chat's
 state, so `read_chat` and `GET /api/panes/<id>/chat` include it, and control
 sockets get it as `chat_contexts` when it changes, for the Agents view.
+
+Suggestions are a `prompt_suggestion` chat event, which any agent's driver
+can emit; only Claude Code's does, from the `prompt_suggestion` line that
+`--prompt-suggestions true` makes it send after a turn's result. The chat's
+state keeps the latest as `suggestion` until a user message, a turn start, a
+context reset, or the host disconnecting clears it.

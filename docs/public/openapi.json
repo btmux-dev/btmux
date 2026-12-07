@@ -5913,6 +5913,25 @@
           },
           {
             "type": "object",
+            "description": "The agent's guess at the user's next prompt, replacing the last.\nUser messages, turn starts, and context resets clear it.",
+            "required": [
+              "text",
+              "type"
+            ],
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "prompt_suggestion"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "required": [
               "message",
               "type"
@@ -6024,6 +6043,13 @@
             "format": "int64",
             "description": "Prompts sent, including queued ones.",
             "minimum": 0
+          },
+          "suggestion": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The agent's guess at the next prompt, until something makes it stale."
           }
         }
       },

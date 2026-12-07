@@ -91,6 +91,8 @@ export interface ChatView {
   totals: Totals;
   /** How full the context window is, once the agent says. */
   context: ContextUsage | null;
+  /** The agent's guess at the next prompt, while it is current. */
+  suggestion: string | null;
   lastSeq: number;
   /** Bumped on every change. */
   version: number;
@@ -121,6 +123,7 @@ export function emptyView(snapshot: ChatSnapshot): ChatView {
     lastTurn: null,
     totals: { input: 0, output: 0, cost: 0 },
     context: null,
+    suggestion: null,
     lastSeq: 0,
     version: 0,
   };
@@ -175,6 +178,7 @@ export function applySnapshot(view: ChatView, snapshot: ChatSnapshot) {
   view.running = snapshot.state.running;
   view.lastTurn = snapshot.state.last_turn;
   view.context = snapshot.state.context;
+  view.suggestion = snapshot.state.suggestion;
   const pending = new Set(snapshot.state.pending.map((event) => requestOf(event)));
   for (const row of view.rows) {
     if (row.kind !== 'permission' && row.kind !== 'question') continue;
@@ -240,6 +244,7 @@ function push(view: ChatView, event: SeqEvent) {
   const key = `${event.seq}`;
   switch (event.type) {
     case 'user_message':
+      view.suggestion = null;
       add(view, {
         key,
         rev: 0,
@@ -341,6 +346,7 @@ function push(view: ChatView, event: SeqEvent) {
       break;
     case 'turn_started':
       view.running = true;
+      view.suggestion = null;
       view.plan = null;
       // A restarted CLI can reuse its message and tool IDs.
       index.clear();
@@ -385,7 +391,12 @@ function push(view: ChatView, event: SeqEvent) {
     case 'error':
       add(view, { key, rev: 0, kind: 'error', message: event.message });
       break;
+    case 'prompt_suggestion':
+      // One for an earlier turn that came late.
+      if (!view.running) view.suggestion = event.text.trimEnd() || null;
+      break;
     case 'context_reset':
+      view.suggestion = null;
       add(view, { key, rev: 0, kind: 'reset', reset: event.kind, trigger: event.trigger });
       break;
   }

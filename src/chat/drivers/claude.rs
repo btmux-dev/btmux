@@ -748,6 +748,10 @@ impl Driver for Claude {
         if let Some(effort) = &self.options.effort {
             args.extend(["--effort".into(), effort.clone()]);
         }
+        // Sent after turns, maybe not every one; off, it costs nothing.
+        if self.options.prompt_suggestions {
+            args.extend(["--prompt-suggestions".into(), "true".into()]);
+        }
         match &self.options.resume {
             Some(session) => args.extend(["--resume".into(), session.clone()]),
             None => args.extend(["--session-id".into(), self.session.clone()]),
@@ -852,6 +856,17 @@ impl Driver for Claude {
                         info: self.info.clone(),
                     });
                     self.read_settings(None, out);
+                }
+            }
+            // After a turn's result, if at all. Late for a turn that has
+            // started since (a queued prompt) or a session `/clear` left.
+            Some("prompt_suggestion") => {
+                let stale = self.running
+                    || message["session_id"]
+                        .as_str()
+                        .is_some_and(|session| session != self.session);
+                if let Some(text) = message["suggestion"].as_str().filter(|_| !stale) {
+                    out.event(ChatEvent::PromptSuggestion { text: text.into() });
                 }
             }
             // `/clear`; the new session's `init` follows.
@@ -1475,5 +1490,100 @@ mod tests {
             })
             .count();
         assert_eq!(ends, 5);
+    }
+
+    #[test]
+    fn prompt_suggestions_are_asked_for_and_follow_results() {
+        let args = driver().args();
+        assert!(args
+            .windows(2)
+            .any(|w| w == ["--prompt-suggestions", "true"]));
+        let off = Claude::new(Options {
+            prompt_suggestions: false,
+            ..Options::default()
+        });
+        assert!(!off.args().iter().any(|arg| arg == "--prompt-suggestions"));
+
+        let mut claude = driver();
+        let events = fixtures::replay(&mut claude, "claude-suggestions.jsonl");
+        let suggestions: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                ChatEvent::PromptSuggestion { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            suggestions,
+            ["fix the add function", "commit this", "yes, add them"]
+        );
+        // Each comes after its turn's end.
+        let ends: Vec<_> = events
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| matches!(e, ChatEvent::TurnEnded { .. }))
+            .map(|(i, _)| i + 1)
+            .collect();
+        let at: Vec<_> = events
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| matches!(e, ChatEvent::PromptSuggestion { .. }))
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(ends, at);
+        // The state keeps the last, until the next prompt.
+        let mut transcript = crate::chat::transcript::Transcript::new(1 << 20);
+        for (seq, event) in events.into_iter().enumerate() {
+            transcript.push(crate::chat::event::SeqEvent {
+                seq: seq as u64 + 1,
+                at: 0,
+                event,
+            });
+        }
+        assert_eq!(
+            transcript.state().suggestion.as_deref(),
+            Some("yes, add them")
+        );
+    }
+
+    #[test]
+    fn late_suggestions_for_older_turns_and_sessions_are_dropped() {
+        let mut claude = driver();
+        let mut out = Out::default();
+        let prompt = |text: &str| HostCommand::Prompt {
+            text: text.into(),
+            images: vec![],
+        };
+        claude
+            .command(prompt("suggest something"), &mut out)
+            .unwrap();
+        claude.command(prompt("something slow"), &mut out).unwrap();
+        let session = claude.session.clone();
+        let result = json!({ "type": "result", "subtype": "success", "session_id": session });
+        let suggestion = |session: &str| json!({ "type": "prompt_suggestion", "suggestion": "run the tests", "session_id": session });
+        // The result starts the queued turn before the suggestion arrives.
+        claude.receive(result.clone(), &mut out);
+        assert!(claude.running());
+        claude.receive(suggestion(&session), &mut out);
+        claude.receive(result.clone(), &mut out);
+        assert!(!out
+            .events
+            .iter()
+            .any(|e| matches!(e, ChatEvent::PromptSuggestion { .. })));
+        // After `/clear`, the old session's is stale too.
+        claude.receive(
+            json!({ "type": "system", "subtype": "init", "session_id": "new-session" }),
+            &mut out,
+        );
+        let mut out = Out::default();
+        claude.receive(suggestion(&session), &mut out);
+        assert!(out.events.is_empty());
+        claude.receive(suggestion("new-session"), &mut out);
+        assert_eq!(
+            out.events,
+            [ChatEvent::PromptSuggestion {
+                text: "run the tests".into()
+            }]
+        );
     }
 }

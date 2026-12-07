@@ -968,7 +968,7 @@ impl Default for TasksConfig {
 }
 
 /// `[chat]`: agents run headless and shown as a chat over their pane.
-#[derive(Deserialize, Clone, Debug, PartialEq, Default)]
+#[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
 pub struct ChatConfig {
     /// The agent `btmux chat` starts, and first in the New chat menus.
@@ -984,6 +984,23 @@ pub struct ChatConfig {
     pub agy_args: Vec<String>,
     /// Arguments a chat's `grok agent stdio` gets.
     pub grok_args: Vec<String>,
+    /// Show the agent's guess at your next prompt in the composer, where
+    /// the agent makes one (Claude Code). Off, the agent isn't asked.
+    pub prompt_suggestions: bool,
+}
+
+impl Default for ChatConfig {
+    fn default() -> Self {
+        Self {
+            default_agent: Default::default(),
+            permissions: Default::default(),
+            claude_args: Vec::new(),
+            codex_args: Vec::new(),
+            agy_args: Vec::new(),
+            grok_args: Vec::new(),
+            prompt_suggestions: true,
+        }
+    }
 }
 
 impl ChatConfig {
@@ -1904,6 +1921,8 @@ pub struct ClientConfig {
     pub chat_agents: Vec<crate::tasks::AgentCli>,
     /// `[chat] permissions`.
     pub chat_permissions: crate::chat::drivers::Permissions,
+    /// `[chat] prompt-suggestions`.
+    pub chat_prompt_suggestions: bool,
     /// `[tasks] interface`, which new tasks start with.
     pub task_interface: crate::tasks::Interface,
     /// `[tasks] permissions`, which new tasks start with.
@@ -2578,6 +2597,7 @@ pub fn generate_config_toml() -> String {
 # codex-args = []   # only "-c", "KEY=VALUE" and "--enable", "FEATURE" pairs
 # agy-args = []
 # grok-args = []   # for `grok agent`, before `stdio`
+# prompt-suggestions = true   # show the agent's guess at your next prompt (Claude Code); off, it isn't asked
 
 # Language servers for the native editor. Built in: rust-analyzer,
 # typescript-language-server, ty and ruff, gopls, clangd, roslyn (C#,
@@ -2936,6 +2956,7 @@ pub fn resolve_binds(file: &FileConfig, system: ColorMode) -> ClientConfig {
         task_interface: file.tasks.interface,
         task_permissions: file.tasks.permissions,
         chat_permissions: file.chat.permissions,
+        chat_prompt_suggestions: file.chat.prompt_suggestions,
         virtual_text: file.native_editor.virtual_text,
         soft_wrap: file.native_editor.soft_wrap,
         vim_binds: file.native_editor.vim_binds.clone(),
@@ -3008,6 +3029,8 @@ pub struct ConfigUpdate {
     pub chat_default_agent: Option<crate::tasks::AgentCli>,
     /// `[chat] permissions`.
     pub chat_permissions: Option<crate::chat::drivers::Permissions>,
+    /// `[chat] prompt-suggestions`.
+    pub chat_prompt_suggestions: Option<bool>,
     /// `[native-editor] virtual-text`.
     pub virtual_text: Option<bool>,
     /// `[native-editor] soft-wrap`.
@@ -3100,6 +3123,9 @@ impl ConfigUpdate {
         }
         if other.chat_permissions.is_some() {
             self.chat_permissions = other.chat_permissions;
+        }
+        if other.chat_prompt_suggestions.is_some() {
+            self.chat_prompt_suggestions = other.chat_prompt_suggestions;
         }
         if other.virtual_text.is_some() {
             self.virtual_text = other.virtual_text;
@@ -3278,6 +3304,9 @@ pub fn resolve_with_overrides(
     }
     if let Some(permissions) = overrides.chat_permissions {
         file.chat.permissions = permissions;
+    }
+    if let Some(on) = overrides.chat_prompt_suggestions {
+        file.chat.prompt_suggestions = on;
     }
     if let Some(on) = overrides.virtual_text {
         file.native_editor.virtual_text = on;
@@ -3801,6 +3830,9 @@ palette:
             file.chat.permissions,
             crate::chat::drivers::Permissions::AcceptEdits
         );
+        assert!(file.chat.prompt_suggestions);
+        let file: FileConfig = toml::from_str("[chat]\nprompt-suggestions = false\n").unwrap();
+        assert!(!file.chat.prompt_suggestions);
         // Tasks default to the agents' auto modes too.
         let tasks = example
             .lines()

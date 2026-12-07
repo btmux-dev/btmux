@@ -312,6 +312,11 @@ pub enum ChatEvent {
         #[serde(default)]
         trigger: Option<String>,
     },
+    /// The agent's guess at the user's next prompt, replacing the last.
+    /// User messages, turn starts, and context resets clear it.
+    PromptSuggestion {
+        text: String,
+    },
     Error {
         message: String,
     },
@@ -451,12 +456,29 @@ pub enum ServerToHost {
     },
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct HostSettings {
     pub permissions: crate::chat::drivers::Permissions,
     /// The agent's `[chat] *-args`.
     #[serde(default)]
     pub extra_args: Vec<String>,
+    /// `[chat] prompt-suggestions`.
+    #[serde(default = "yes")]
+    pub prompt_suggestions: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Default for HostSettings {
+    fn default() -> Self {
+        Self {
+            permissions: Default::default(),
+            extra_args: Vec::new(),
+            prompt_suggestions: true,
+        }
+    }
 }
 
 /// Cuts `text` to at most `max` bytes at a character boundary, saying so.

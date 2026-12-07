@@ -252,7 +252,7 @@ automated: boolean, } | { "type": "assistant_delta", id: string, text: string, }
 /**
  * What started it, as the agent says (Claude: `clear`, `manual`, `auto`).
  */
-trigger: string | null, } | { "type": "error", message: string, };
+trigger: string | null, } | { "type": "prompt_suggestion", text: string, } | { "type": "error", message: string, };
 
 // prettier-ignore
 export type SeqEvent = { seq: number,
@@ -275,7 +275,7 @@ automated: boolean, } | { "type": "assistant_delta", id: string, text: string, }
 /**
  * What started it, as the agent says (Claude: `clear`, `manual`, `auto`).
  */
-trigger: string | null, } | { "type": "error", message: string, });
+trigger: string | null, } | { "type": "prompt_suggestion", text: string, } | { "type": "error", message: string, });
 
 // prettier-ignore
 export type ChatImage = { mime: string,
@@ -333,7 +333,11 @@ pending: Array<SeqEvent>, last_turn: LastTurn | null,
 /**
  * Prompts sent, including queued ones.
  */
-prompts: number, };
+prompts: number,
+/**
+ * The agent's guess at the next prompt, until something makes it stale.
+ */
+suggestion: string | null, };
 
 // prettier-ignore
 export type PaneChat = { id: string, agent: AgentCli,
@@ -775,6 +779,10 @@ chat_agents: Array<AgentCli>,
  * `[chat] permissions`.
  */
 chat_permissions: Permissions,
+/**
+ * `[chat] prompt-suggestions`.
+ */
+chat_prompt_suggestions: boolean,
 /**
  * `[tasks] interface`, which new tasks start with.
  */
@@ -1597,6 +1605,10 @@ chat_default_agent?: AgentCli,
  * `[chat] permissions`.
  */
 chat_permissions?: Permissions,
+/**
+ * `[chat] prompt-suggestions`.
+ */
+chat_prompt_suggestions?: boolean,
 /**
  * `[native-editor] virtual-text`.
  */

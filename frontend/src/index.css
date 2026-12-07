@@ -40,6 +40,14 @@
   font-weight: 400;
 }
 
+/* A chat's suggested prompt, as the composer's placeholder: one line, as
+   the input reserves no more (Tab still takes it whole). */
+[data-chat-ghost] > [aria-hidden='true']:first-child {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* Native color input drawn as a plain swatch. */
 .btm-color-swatch {
   appearance: none;

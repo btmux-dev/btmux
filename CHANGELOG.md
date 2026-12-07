@@ -8,6 +8,13 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Added
+
+- Claude Code chats show the agent's guess at your next prompt as dimmed
+  text in the empty message box; Tab (or Right) puts it in the box, and on
+  touch screens a button does. `[chat] prompt-suggestions = false` turns it
+  off.
+
 ## [0.0.242] - 2026-12-07
 
 ### Added

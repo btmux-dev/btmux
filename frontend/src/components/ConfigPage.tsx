@@ -101,6 +101,7 @@ type Draft = {
   vimMode: boolean;
   chatAgent: ClientConfig['chat_default_agent'];
   chatPermissions: ClientConfig['chat_permissions'];
+  chatSuggestions: boolean;
   virtualText: boolean;
   softWrap: boolean;
   windowGridCount: number;
@@ -170,6 +171,7 @@ function initialDraft(config: ClientConfig): Draft {
     vimMode: config.vim_mode,
     chatAgent: config.chat_default_agent,
     chatPermissions: config.chat_permissions,
+    chatSuggestions: config.chat_prompt_suggestions,
     virtualText: config.virtual_text,
     softWrap: config.soft_wrap,
     windowGridCount: config.window_grid_count,
@@ -230,6 +232,7 @@ function toConfigUpdate(draft: Draft, dirty: Set<DraftKey>): ConfigUpdate {
   if (dirty.has('vimMode')) update.vim_mode = draft.vimMode;
   if (dirty.has('chatAgent')) update.chat_default_agent = draft.chatAgent;
   if (dirty.has('chatPermissions')) update.chat_permissions = draft.chatPermissions;
+  if (dirty.has('chatSuggestions')) update.chat_prompt_suggestions = draft.chatSuggestions;
   if (dirty.has('virtualText')) update.virtual_text = draft.virtualText;
   if (dirty.has('softWrap')) update.soft_wrap = draft.softWrap;
   if (dirty.has('windowGridCount')) update.window_grid_count = draft.windowGridCount;
@@ -357,6 +360,7 @@ const OPTION_NAMES: Record<DraftKey, string> = {
   vimMode: 'vim native-editor',
   chatAgent: 'default-agent chat',
   chatPermissions: 'permissions chat',
+  chatSuggestions: 'prompt-suggestions chat ghost',
   virtualText: 'virtual-text native-editor diagnostics',
   softWrap: 'soft-wrap native-editor wrap lines',
   windowGridCount: 'window-grid-count',
@@ -969,6 +973,11 @@ export function ConfigPage({ config, send, request }: Props) {
           { value: 'bypass', label: 'Bypass', description: 'Never ask. Agents run commands and edit files freely.' },
         ],
         'When chats ask before acting. Applies to chats started afterward.',
+      ),
+      toggle(
+        'chatSuggestions',
+        'Chat prompt suggestions',
+        "Show the agent's guess at your next prompt in an empty message box (Claude Code). Off, new chats don't ask for it.",
       ),
       formEntry(
         'windowGridCount',
