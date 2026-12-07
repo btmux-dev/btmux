@@ -326,15 +326,17 @@ try {
   const scroller = surface(page, claude).locator('[data-chat-scroller]');
   const newMessages = surface(page, claude).getByRole('button', { name: 'New messages', exact: true });
   await until('a scrollable chat', () => scroller.evaluate((el) => el.scrollHeight > el.clientHeight + 200));
-  await scroller.hover();
-  await page.mouse.wheel(0, -2000);
+  // Scrolled directly: under the pointer, a code block or formula may take the wheel.
+  const scrollTo = (top: 'top' | 'bottom') =>
+    scroller.evaluate((el, top) => el.scrollTo({ top: top === 'top' ? 0 : el.scrollHeight, behavior: 'instant' }), top);
+  await scrollTo('top');
   await until('scrolled up', () => scroller.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight > 200));
   const away = await page.request.post(`${url}/api/panes/${claude}/prompt`, {
     data: { prompt: 'while away', timeout_ms: 20_000 },
   });
   assert(away.ok(), await away.text());
   await newMessages.waitFor();
-  await page.mouse.wheel(0, 100_000);
+  await scrollTo('bottom');
   await newMessages.waitFor({ state: 'hidden' });
   const atBottom = () => scroller.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 10);
   await until('following again', atBottom);
@@ -348,9 +350,8 @@ try {
   assert(!(await newMessages.isVisible()), 'New messages while following');
   await until('following the reply', atBottom);
   // Clicked while the reply streams, it reaches the bottom and follows it, as ChatLayout does.
-  await page.mouse.wheel(0, -100_000);
-  // Settled, as scrolling up stops the button's scroll down.
-  await until('scrolled up again', () => scroller.evaluate((el) => el.scrollTop === 0));
+  await scrollTo('top');
+  await until('scrolled up again', () => scroller.evaluate((el) => el.scrollTop < 1));
   const long = page.request.post(`${url}/api/panes/${claude}/prompt`, {
     data: { prompt: 'a long reply', timeout_ms: 20_000 },
   });
