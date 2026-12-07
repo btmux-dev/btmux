@@ -452,16 +452,31 @@ with a `processId`, still open at `turn/completed`, whose late
 `agentsStates`) and their own threads' turns, since a message sent to one
 (`interacted`) may start none; an interrupt or `thread/closed`
 clears it, and a resume resyncs terminals from
-`thread/backgroundTerminals/list`); `ChatState.background` keeps it, and
-`Shown` makes a chat with work and no turn running `Waiting`, with the set
-summed up as the status's `background` ("2 shells, 1 monitor"). Its end
-may start a turn by itself (Claude: a `system/init` between turns; Codex:
-only a sub-agent's, with `wake_on_agent_messages`, a `turn/started` with
-no prompt), so the host holds an emptied set until a turn starts, at most
-`RESUME_GRACE`, rather than show done in between. A new host's agent runs none of it, so a fresh attach (no
-events yet) clears it; a host reconnecting after an upgrade keeps it and
+`thread/backgroundTerminals/list`; Grok: `_x.ai/task_backgrounded`/`task_completed`
+and `subagent_spawned`/`subagent_finished` in `_x.ai/session_notification`,
+never `_x.ai/sessions/changed`, which calls the session idle; agy: none, as
+its prompt turn waits for background commands and daemon tasks may never
+end); `ChatState.background` keeps it, and `Shown` makes a chat with work
+and no turn running `Waiting`, with the set summed up as the status's
+`background` ("2 shells, 1 monitor"). Its end may start a turn by itself
+(Claude: a `system/init` between turns; Codex: only a sub-agent's, with
+`wake_on_agent_messages`, a `turn/started` with no prompt; Grok: a
+`runningPromptId` in `_x.ai/queue/changed` other than the chat's prompt's,
+until its `turn_completed`; that turn's updates name the work that woke it
+in their `promptId`, which drops it, as `subagent_finished` may come only
+after the turn), so the host holds an emptied set until a turn starts, at
+most `RESUME_GRACE`, rather than show done in between. A new host's agent
+runs none of it, so a fresh attach (no events yet) clears it; a resumed
+Grok session asks `_x.ai/task/list` and `_x.ai/subagent/list_running`, as
+its work runs in Grok's own daemon; a host reconnecting after an upgrade
+keeps it and
 restates it, and one whose first welcome came late restates its own, even
-none. An agent that exits ends it. Host lifecycles skip screen scans and `observe_background`, as
+none. An agent that exits ends it. agy streams its reply to a daemon task's
+end after the prompt's answer, with no start or end: content updates with
+no turn running start one, which ends after `QUIET` without updates
+(`Driver::deadline`/`wake`, timed by the host) or at the next prompt. The
+ACP driver ignores notifications naming another session (a Grok subagent's
+child session). Prompts sent during a Grok wake turn wait for it. Host lifecycles skip screen scans and `observe_background`, as
 the host's agent is outside the pane's foreground group. The fake agents
 (`frontend/test-bin/lib/fake-chat.ts`, behind `claude`, `codex`, `agy`, `grok`) run
 `chat-browser-test.ts`.

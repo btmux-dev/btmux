@@ -212,8 +212,9 @@ impl BackgroundKind {
     }
 }
 
-/// Work the agent started that runs past its turn. Claude Code resumes once
-/// it ends (or, for a monitor, on each event); Codex doesn't.
+/// Work the agent started that runs past its turn. Claude Code and Grok
+/// Build resume once it ends (or, for a monitor, on each event); Codex
+/// doesn't.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 pub struct BackgroundTask {
