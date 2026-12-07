@@ -961,7 +961,7 @@ impl Default for TasksConfig {
             grok_args: Vec::new(),
             trust_worktrees: true,
             fix_checks: 3,
-            interface: crate::tasks::Interface::Tui,
+            interface: crate::tasks::Interface::Chat,
             permissions: crate::chat::drivers::Permissions::Auto,
         }
     }
@@ -2566,7 +2566,7 @@ pub fn generate_config_toml() -> String {
 # grok-args = []
 # trust-worktrees = true   # agy: trust a worktree of a repository it trusts, for the session
 # fix-checks = 3   # times the implementer may fix failed checks before asking you; 0 is off
-# interface = "tui"   # "tui" runs agents in terminals, "chat" as chats over their panes
+# interface = "chat"   # "chat" runs agents as chats over their panes, "tui" in terminals
 
 # Chats: Claude Code, Codex, Antigravity CLI, or Grok Build run headless in a pane and shown
 # as a chat over it (`btmux chat`, the chat button, or the new-chat key binding).
