@@ -162,6 +162,7 @@ Every option with its default, as `btmux generate-config` prints it. Uncomment a
 # navigate-up = "ArrowUp"
 # new-chat = "A"
 # new-session = "C"
+# new-task = "T"
 # new-window = "c"
 # new-worktree = "W"
 # next-layout = " "

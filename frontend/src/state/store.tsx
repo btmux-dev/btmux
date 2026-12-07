@@ -85,6 +85,8 @@ interface AppStore {
   // with a session→window tree and a live pane preview. Like the overview it
   // takes over the keyboard while open (the keybinding hook early-returns).
   switcherOpen: boolean;
+  // The new-task action asked for the New task dialog, which the Agents view opens once its Tasks tab shows.
+  newTaskRequested: boolean;
   // The phone-width sidebar drawer, opened from the status bar.
   mobileNavOpen: boolean;
   // Neovim surface (prefix + e with editor = neovim), pinned over nvimPaneId.
@@ -167,6 +169,7 @@ interface AppStore {
   setConnect: (status: ConnectStatus | null) => void;
   setPaneNumbersVisible: (visible: boolean) => void;
   setSwitcherOpen: (open: boolean) => void;
+  setNewTaskRequested: (requested: boolean) => void;
   setMobileNavOpen: (open: boolean) => void;
   showToast: (
     message: string,
@@ -350,6 +353,7 @@ export const useStore = create<AppStore>((set, get) => ({
   connect: null,
   paneNumbersVisible: false,
   switcherOpen: false,
+  newTaskRequested: false,
   mobileNavOpen: false,
   nvimOpen: false,
   nvimPaneId: null,
@@ -460,6 +464,7 @@ export const useStore = create<AppStore>((set, get) => ({
   setConnect: (connect) => set({ connect }),
   setPaneNumbersVisible: (visible) => set({ paneNumbersVisible: visible }),
   setSwitcherOpen: (open) => set({ switcherOpen: open }),
+  setNewTaskRequested: (newTaskRequested) => set({ newTaskRequested }),
   setMobileNavOpen: (open) => set({ mobileNavOpen: open }),
   // One surface per pane: opening one over another's pane closes the other.
   setNvimOpen: (open, paneId) =>

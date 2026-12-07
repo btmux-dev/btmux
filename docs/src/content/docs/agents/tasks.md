@@ -39,7 +39,7 @@ worktree for the earlier agent's work.
 
 ## Creating a task
 
-Choose **New task** and fill in what to do, then the agents for each stage.
+Choose **New task**, or press `<prefix> + T` from anywhere, and fill in what to do, then the agents for each stage.
 The form shows the stages in order, each in its own color, which the task's
 steps use too:
 

@@ -8,6 +8,11 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Added
+
+- `<prefix> + T` (the `new-task` action, also in the command palette) opens
+  the Agents view's New task dialog from anywhere.
+
 ### Changed
 
 - The Agents view's title, tabs, and, on the Tasks tab, the List/Timeline

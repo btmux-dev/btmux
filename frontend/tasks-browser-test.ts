@@ -174,6 +174,30 @@ try {
     return useStore.getState().allSessions.length > 0;
   });
 
+  // prefix + T opens New task from the panes, before the Agents view first shows, and closing it gives the keys to the view.
+  const newTaskForm = page.getByRole('dialog', { name: 'New task' });
+  const closeToView = async () => {
+    await newTaskForm.waitFor();
+    assert.match(page.url(), /\/agents\/tasks$/);
+    await page.keyboard.press('Escape');
+    await newTaskForm.waitFor({ state: 'hidden' });
+    await waitForAsync(page, () => !!document.activeElement?.closest('[data-agents-view]'));
+  };
+  await page.locator('[data-pane-terminal]').first().click();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('Shift+T');
+  await closeToView();
+  // The palette runs it too, from another tab.
+  await page.locator('[data-agents-view] [data-tab-strip]').getByRole('link', { name: 'Usage' }).click();
+  await page.waitForURL(/\/agents\/usage$/);
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press(':');
+  await page.keyboard.type('New task');
+  await page.keyboard.press('Enter');
+  await closeToView();
+
+  await setOpen(page, false);
+
   // Tasks is the Agents view's first tab, and /agents opens it.
   await setOpen(page, true);
   await page.waitForURL(/\/agents\/tasks$/);

@@ -588,11 +588,18 @@ export function AgentsView({ route, send, request }: Props) {
     // The timeline shows all tasks until one is chosen.
     if (layout === 'timeline') selectTask(null);
   };
-  const createTask = () => {
+  const createTask = useCallback(() => {
     // Focus the view first, so closing the dialog gives the keyboard back to it.
     focusDialog();
     setCreatingTask(true);
-  };
+  }, [focusDialog]);
+  // The new-task action, once the Tasks tab shows; earlier, leaving the tab would close it.
+  const newTaskRequested = useStore((s) => s.newTaskRequested);
+  useEffect(() => {
+    if (!newTaskRequested || !open || view !== 'tasks') return;
+    useStore.getState().setNewTaskRequested(false);
+    createTask();
+  }, [newTaskRequested, open, view, createTask]);
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
     if (layerTakesEscape(e)) return;
