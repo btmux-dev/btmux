@@ -435,9 +435,10 @@ agent's background work, whole on each change, as `ChatEvent::Background`
 snapshots, without `ambient` tasks, Monitor tasks known by their tool call
 through `task_started`; Codex: unified exec `commandExecution` items, those
 with a `processId`, still open at `turn/completed`, whose late
-`item/completed` gets a row of its own, plus `subAgentActivity` items, or
-`collabAgentToolCall` `agentsStates` and the sub-agent thread's
-`turn/completed` in the older runtime; an interrupt or `thread/closed`
+`item/completed` gets a row of its own, plus sub-agents from
+`subAgentActivity` `started` (in the older runtime `collabAgentToolCall`
+`agentsStates`) and their own threads' turns, since a message sent to one
+(`interacted`) may start none; an interrupt or `thread/closed`
 clears it, and a resume resyncs terminals from
 `thread/backgroundTerminals/list`); `ChatState.background` keeps it, and
 `Shown` makes a chat with work and no turn running `Waiting`, with the set

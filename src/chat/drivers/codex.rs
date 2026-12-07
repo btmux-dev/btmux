@@ -63,6 +63,8 @@ pub struct Codex {
     terminals: Vec<Terminal>,
     /// Running sub-agents: their thread and description.
     agents: Vec<(String, String)>,
+    /// Every sub-agent this thread started, by thread: its description.
+    agent_names: HashMap<String, String>,
     /// The background work last reported.
     background: Vec<BackgroundTask>,
 }
@@ -165,6 +167,7 @@ impl Codex {
             config_read: false,
             terminals: Vec::new(),
             agents: Vec::new(),
+            agent_names: HashMap::new(),
             background: Vec::new(),
         }
     }
@@ -697,9 +700,15 @@ impl Codex {
         self.report_background(out);
     }
 
+    /// A sub-agent of ours is running; `description` names one not seen yet.
     fn agent_running(&mut self, thread: &str, description: impl FnOnce() -> String) {
+        let name = self
+            .agent_names
+            .entry(thread.to_owned())
+            .or_insert_with(description)
+            .clone();
         if !self.agents.iter().any(|(agent, _)| agent == thread) {
-            self.agents.push((thread.to_owned(), description()));
+            self.agents.push((thread.to_owned(), name));
         }
     }
 
@@ -918,8 +927,10 @@ impl Codex {
                 let Some(thread) = item["agentThreadId"].as_str() else {
                     return;
                 };
+                // A message sent to it (`interacted`) may start no turn: its
+                // thread's `turn/started` says when one does.
                 match item["kind"].as_str() {
-                    Some("started" | "interacted") => self.agent_running(thread, || {
+                    Some("started") => self.agent_running(thread, || {
                         let path = item["agentPath"].as_str().unwrap_or_default();
                         headline(path.rsplit('/').next().unwrap_or(path))
                     }),
@@ -960,17 +971,21 @@ impl Codex {
     }
 
     fn on_notification(&mut self, method: &str, params: &Value, out: &mut Out) {
-        // Another thread's (a subagent's) events stay out of this chat, but
-        // for its end, which the older multi-agent runtime reports no other
-        // way.
+        // Another thread's (a sub-agent's) events stay out of this chat, but
+        // for its turns starting and ending, which the older multi-agent
+        // runtime and messages sent to a sub-agent report no other way.
         if let Some(thread) = params["threadId"]
             .as_str()
             .filter(|thread| self.thread.as_deref().is_some_and(|ours| ours != *thread))
         {
-            if matches!(method, "turn/completed" | "thread/closed") {
-                self.agent_ended(thread);
-                self.report_background(out);
+            match method {
+                "turn/started" if self.agent_names.contains_key(thread) => {
+                    self.agent_running(thread, String::new)
+                }
+                "turn/completed" | "thread/closed" => self.agent_ended(thread),
+                _ => return,
             }
+            self.report_background(out);
             return;
         }
         match method {
@@ -2415,6 +2430,48 @@ mod tests {
         let mut out = Out::default();
         codex.receive(line("thread/closed", json!({ "threadId": "t" })), &mut out);
         assert_eq!(sets(&out.events), [vec![]]);
+    }
+
+    #[test]
+    fn sub_agents_count_while_their_turns_run() {
+        let mut codex = waiting();
+        let activity = |kind: &str| {
+            line(
+                "item/completed",
+                json!({ "threadId": "t", "item": { "type": "subAgentActivity", "id": kind,
+                    "kind": kind, "agentThreadId": "child", "agentPath": "/root/build" } }),
+            )
+        };
+        let child = |method: &str| {
+            line(
+                method,
+                json!({ "threadId": "child", "turn": { "id": "v", "status": "completed" } }),
+            )
+        };
+        let mut out = Out::default();
+        codex.receive(activity("completed"), &mut out);
+        // A message alone may start no turn; one it starts counts.
+        codex.receive(activity("interacted"), &mut out);
+        codex.receive(child("turn/started"), &mut out);
+        codex.receive(child("turn/completed"), &mut out);
+        assert_eq!(
+            sets(&out.events),
+            [
+                vec![],
+                vec![(BackgroundKind::Agent, "build".into())],
+                vec![]
+            ]
+        );
+        // Other threads' turns aren't ours to count.
+        let mut out = Out::default();
+        codex.receive(
+            line(
+                "turn/started",
+                json!({ "threadId": "other", "turn": { "id": "w" } }),
+            ),
+            &mut out,
+        );
+        assert!(out.events.is_empty());
     }
 
     #[test]
