@@ -31,6 +31,9 @@ actions, saved state, and API types can change in any release.
 ### Fixed
 
 - Closing a chat no longer sometimes shows a "Pane no longer exists" error.
+- Long notification toasts, such as a task's report, no longer fill the
+  screen: they show at most 6 lines
+  ([#304](https://github.com/btmux-dev/btmux/pull/304)).
 
 ## [0.0.242] - 2026-12-07
 
