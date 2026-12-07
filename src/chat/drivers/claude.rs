@@ -858,9 +858,14 @@ impl Driver for Claude {
                     self.read_settings(None, out);
                 }
             }
-            // After a turn's result, if at all.
+            // After a turn's result, if at all. Late for a turn that has
+            // started since (a queued prompt) or a session `/clear` left.
             Some("prompt_suggestion") => {
-                if let Some(text) = message["suggestion"].as_str() {
+                let stale = self.running
+                    || message["session_id"]
+                        .as_str()
+                        .is_some_and(|session| session != self.session);
+                if let Some(text) = message["suggestion"].as_str().filter(|_| !stale) {
                     out.event(ChatEvent::PromptSuggestion { text: text.into() });
                 }
             }
@@ -1538,6 +1543,47 @@ mod tests {
         assert_eq!(
             transcript.state().suggestion.as_deref(),
             Some("yes, add them")
+        );
+    }
+
+    #[test]
+    fn late_suggestions_for_older_turns_and_sessions_are_dropped() {
+        let mut claude = driver();
+        let mut out = Out::default();
+        let prompt = |text: &str| HostCommand::Prompt {
+            text: text.into(),
+            images: vec![],
+        };
+        claude
+            .command(prompt("suggest something"), &mut out)
+            .unwrap();
+        claude.command(prompt("something slow"), &mut out).unwrap();
+        let session = claude.session.clone();
+        let result = json!({ "type": "result", "subtype": "success", "session_id": session });
+        let suggestion = |session: &str| json!({ "type": "prompt_suggestion", "suggestion": "run the tests", "session_id": session });
+        // The result starts the queued turn before the suggestion arrives.
+        claude.receive(result.clone(), &mut out);
+        assert!(claude.running());
+        claude.receive(suggestion(&session), &mut out);
+        claude.receive(result.clone(), &mut out);
+        assert!(!out
+            .events
+            .iter()
+            .any(|e| matches!(e, ChatEvent::PromptSuggestion { .. })));
+        // After `/clear`, the old session's is stale too.
+        claude.receive(
+            json!({ "type": "system", "subtype": "init", "session_id": "new-session" }),
+            &mut out,
+        );
+        let mut out = Out::default();
+        claude.receive(suggestion(&session), &mut out);
+        assert!(out.events.is_empty());
+        claude.receive(suggestion("new-session"), &mut out);
+        assert_eq!(
+            out.events,
+            [ChatEvent::PromptSuggestion {
+                text: "run the tests".into()
+            }]
         );
     }
 }

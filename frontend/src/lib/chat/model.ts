@@ -392,7 +392,8 @@ function push(view: ChatView, event: SeqEvent) {
       add(view, { key, rev: 0, kind: 'error', message: event.message });
       break;
     case 'prompt_suggestion':
-      view.suggestion = event.text.trimEnd() || null;
+      // One for an earlier turn that came late.
+      if (!view.running) view.suggestion = event.text.trimEnd() || null;
       break;
     case 'context_reset':
       view.suggestion = null;

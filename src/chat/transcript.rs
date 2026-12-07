@@ -67,6 +67,8 @@ impl ChatState {
                 self.prompts += 1;
                 self.suggestion = None;
             }
+            // One for an earlier turn that came late.
+            ChatEvent::PromptSuggestion { .. } if self.running => {}
             ChatEvent::PromptSuggestion { text } => {
                 self.suggestion = Some(text.trim_end().to_owned()).filter(|text| !text.is_empty());
             }
@@ -429,6 +431,7 @@ mod tests {
         );
         push(&mut transcript, suggest(" "));
         assert_eq!(transcript.state().suggestion, None);
+        // TurnStarted last, as a suggestion while a turn runs is ignored.
         for stale in [
             ChatEvent::UserMessage {
                 text: "hi".into(),
@@ -436,27 +439,30 @@ mod tests {
                 queued: false,
                 automated: false,
             },
-            ChatEvent::TurnStarted,
             ChatEvent::ContextReset {
                 kind: crate::chat::event::ResetKind::Cleared,
                 trigger: None,
             },
+            ChatEvent::TurnStarted,
         ] {
             push(&mut transcript, suggest("next"));
             push(&mut transcript, stale);
             assert_eq!(transcript.state().suggestion, None);
         }
-        // Others leave it.
+        // Others leave it: a turn's end, then its late suggestion.
+        let done = || ChatEvent::TurnEnded {
+            reason: TurnEnd::Done,
+            usage: None,
+            message: None,
+        };
+        push(&mut transcript, done());
         push(&mut transcript, suggest("next"));
-        push(
-            &mut transcript,
-            ChatEvent::TurnEnded {
-                reason: TurnEnd::Done,
-                usage: None,
-                message: None,
-            },
-        );
+        push(&mut transcript, done());
         assert_eq!(transcript.state().suggestion.as_deref(), Some("next"));
+        // One arriving while a turn runs is late.
+        push(&mut transcript, ChatEvent::TurnStarted);
+        push(&mut transcript, suggest("late"));
+        assert_eq!(transcript.state().suggestion, None);
         // As does a host ending.
         transcript.drop_suggestion();
         assert_eq!(transcript.state().suggestion, None);
