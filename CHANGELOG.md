@@ -31,6 +31,11 @@ actions, saved state, and API types can change in any release.
 ### Fixed
 
 - Closing a chat no longer sometimes shows a "Pane no longer exists" error.
+- With `animations = false`, dismissed toasts go away again, and a chat's
+  jump to the newest message no longer scrolls smoothly.
+- Esc in the editor dismisses a slow inline suggestion, even while the
+  completion list is open, and Alt-\ is no longer replaced by the request
+  typing scheduled.
 
 ## [0.0.242] - 2026-12-07
 
