@@ -250,6 +250,7 @@ impl Host {
             Exit::Hangup => Ok(0),
             Exit::Agent(status) => {
                 let message = format!("{} exited ({status}).", host.agent.program());
+                host.work_ended();
                 let mut out = Out::default();
                 if host.driver.running() {
                     out.event(ChatEvent::TurnEnded {
@@ -504,6 +505,15 @@ impl Host {
     fn release_held(&mut self) {
         if let Some((event, _)) = self.held.take() {
             let sent = self.record(vec![event]);
+            self.send(sent);
+        }
+    }
+
+    /// The agent is gone, and its background work with it.
+    fn work_ended(&mut self) {
+        self.held = None;
+        if !self.transcript.state().background.is_empty() {
+            let sent = self.record(vec![ChatEvent::Background { tasks: Vec::new() }]);
             self.send(sent);
         }
     }
@@ -1046,7 +1056,7 @@ mod tests {
             kind: super::super::event::BackgroundKind::Shell,
             description: "make".into(),
         };
-        for tasks in [vec![task], vec![]] {
+        for tasks in [vec![task.clone()], vec![]] {
             let mut out = Out::default();
             out.event(ChatEvent::Background { tasks });
             host.apply(out);
@@ -1058,6 +1068,21 @@ mod tests {
         host.release_held();
         assert_eq!(Shown::of(host.transcript.state()).state, Done);
         assert!(host.transcript.state().background.is_empty());
+
+        // An agent that exits takes its work along, held or not.
+        for hold in [false, true] {
+            let mut out = Out::default();
+            out.event(ChatEvent::Background {
+                tasks: vec![task.clone()],
+            });
+            if hold {
+                out.event(ChatEvent::Background { tasks: vec![] });
+            }
+            host.apply(out);
+            host.work_ended();
+            assert!(host.held.is_none());
+            assert!(host.transcript.state().background.is_empty());
+        }
     }
 
     #[tokio::test]
