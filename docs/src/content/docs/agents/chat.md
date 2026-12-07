@@ -47,16 +47,20 @@ or drop images to send them with the message. While the agent works:
   its choices and a box for another answer. The first answer from any client
   wins; the pane also takes a number.
 
-Work a Claude Code or Grok Build agent leaves running after its turn, such
-as a background shell, a monitor, or a background subagent, makes the chat
-**waiting** rather than done: the header shows `Waiting on 1 shell` (its
-tooltip lists the work), and the pane's badge and the Agents view show it as
-for agents in terminals. The agent starts a turn by itself when the work
-ends, or, for a monitor, on each event it reports; a message you send
-meanwhile waits for that turn. Interrupting a turn doesn't stop the work.
-Antigravity CLI keeps its turn running until background commands end. Its
-daemon tasks, such as dev servers, don't make the chat wait, as they may
-never end; when one does, agy's reply shows as a turn.
+Work a Claude Code, Codex, or Grok Build agent leaves running after its
+turn, such as a background shell, a monitor, or a background subagent, makes
+the chat **waiting** rather than done: the header shows `Waiting on 1 shell`
+(its tooltip lists the work), and the pane's badge and the Agents view show
+it as for agents in terminals. Claude Code and Grok Build start a turn by
+themselves when the work ends, or, for a monitor, on each event it reports;
+a message you send to Grok Build meanwhile waits for that turn. Interrupting
+their turn doesn't stop the work. Codex doesn't, so its chat is done once
+the work ends, and a Codex background shell's output shows in a row of its
+own when it ends. Codex starts a turn when a sub-agent ends only with its
+experimental `wake_on_agent_messages` feature. Interrupting a Codex turn
+stops the wait. Antigravity CLI keeps its turn running until background
+commands end. Its daemon tasks, such as dev servers, don't make the chat
+wait, as they may never end; when one does, agy's reply shows as a turn.
 
 ### Prompt suggestions
 
@@ -240,9 +244,11 @@ context reset, or the host disconnecting clears it.
 
 Background work is a `background` chat event listing all of it each time it
 changes; Claude Code's driver takes it from the `background_tasks_changed`
-lines it sends, and Grok Build's from its `_x.ai/task_backgrounded`,
-`_x.ai/task_completed`, `subagent_spawned`, and `subagent_finished`
-notifications. The chat's state keeps it as `background`, and a chat with
+lines it sends, Codex's from the commands still running when a turn ends
+and its sub-agent activity, and Grok Build's from its
+`_x.ai/task_backgrounded`, `_x.ai/task_completed`, `subagent_spawned`, and
+`subagent_finished` notifications. The chat's state keeps it as
+`background`, and a chat with
 work but no turn running reports `waiting`. A new host's agent has none, so
 resuming a chat clears it; a resumed Grok Build chat then asks Grok for the
 work still running, which Grok's own daemon keeps.

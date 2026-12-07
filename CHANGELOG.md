@@ -18,6 +18,9 @@ actions, saved state, and API types can change in any release.
   (shells, monitors, subagents) runs after its turn, as terminal panes do: in
   the chat's header, the pane's title, the Agents view, and `btmux agents`.
   Tasks no longer stop to ask whether such an agent is asking you something.
+- Codex chats show **waiting** too, while a background terminal or sub-agent
+  the agent started runs after its turn, and show a background terminal's
+  output when it ends.
 - Grok Build chats show **waiting** too, while background shells, monitors,
   and subagents run, and show the turn Grok starts once they end
   ([#306](https://github.com/btmux-dev/btmux/pull/306)).

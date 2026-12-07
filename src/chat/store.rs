@@ -107,7 +107,7 @@ impl Shown {
                 background: None,
             };
         }
-        // The agent resumes by itself once the work ends.
+        // The agent may resume by itself once the work ends.
         if background {
             return Self {
                 state: AgentState::Waiting,
