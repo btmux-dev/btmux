@@ -343,7 +343,7 @@ try {
     const el = document.querySelector<HTMLElement>(`[data-task-agent="${pane}"] .btm-wterm`)!;
     return { pane: getTerminalFontSize(useStore.getState().config), task: parseFloat(el.style.getPropertyValue('--term-font-size')) };
   }, reviewer);
-  assert.equal(fontSizes.task, Math.max(10, Math.round(fontSizes.pane * 0.8)), JSON.stringify(fontSizes));
+  assert.equal(fontSizes.task, Math.min(fontSizes.pane, Math.max(10, Math.round(fontSizes.pane * 0.8))), JSON.stringify(fontSizes));
 
   // On a 13" laptop with the list shown, the agent sits beside the details, each half the width, at full
   // height, and only the details scroll.
@@ -352,9 +352,19 @@ try {
   await agentBox.locator('[data-pane-terminal]').evaluate((el) => ((el as any).__kept = true));
   const details = detail.locator('[data-task-details]');
   const isSplit = () => details.evaluate((el) => getComputedStyle(el).display !== 'contents');
+  const nav = page.getByRole('navigation', { name: 'Sessions and windows' });
+  const sidebar = async (expand: boolean) => {
+    const toggle = nav.getByRole('button', { name: expand ? 'Expand sidebar' : 'Collapse sidebar' });
+    if (await toggle.count()) await toggle.click();
+    await nav.getByRole('button', { name: expand ? 'Collapse sidebar' : 'Expand sidebar' }).waitFor();
+  };
+  await sidebar(true);
   await page.setViewportSize({ width: 1470, height: 900 });
   await until(isSplit, 'the details never split');
   assert(await page.locator('[data-task-list]').isVisible(), 'the list is shown');
+  // As on a 13" laptop: the sidebar and list leave the detail about 830px.
+  const detailColumn = await detail.evaluate((el) => el.parentElement!.clientWidth);
+  assert(detailColumn > 800 && detailColumn < 870, `the detail column is ${detailColumn}px`);
   const [splitDetail, splitDetails, splitAgent] = [
     (await detail.boundingBox())!,
     (await details.boundingBox())!,
@@ -365,7 +375,21 @@ try {
   assert(splitAgent.y + splitAgent.height > splitDetail.y + splitDetail.height - 2, 'the agent reaches the bottom');
   assert.equal(await detail.evaluate((el) => getComputedStyle(el).overflowY), 'hidden', 'only the details scroll');
   assert.equal(await details.evaluate((el) => getComputedStyle(el).overflowY), 'auto');
-  // Nothing in the details overflows their column.
+  // Nothing in the details overflows their column, even a title of one long word.
+  const retitle = (title: string | null) =>
+    page.evaluate(async (title) => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      const w = window as { __title?: string };
+      useStore.setState((state: { tasks: Task[] }) => ({
+        tasks: state.tasks.map((t) => {
+          if (t.id !== 1) return t;
+          w.__title ??= t.title;
+          return { ...t, title: title ?? w.__title };
+        }),
+      }));
+    }, title);
+  await retitle(`Rename_${'x'.repeat(120)}`);
+  await detail.getByText(/Rename_x+/).waitFor();
   const overflow = await details.evaluate((column) => {
     const right = column.getBoundingClientRect().right + 1;
     return [...column.querySelectorAll<HTMLElement>('*')]
@@ -374,6 +398,7 @@ try {
   });
   assert.deepEqual(overflow, [], 'the details overflow their column');
   assert(await details.evaluate((el) => el.scrollWidth <= el.clientWidth), 'the details scroll sideways');
+  await retitle(null);
   const wideGrid = await terminalGrid(page, reviewer);
   await pty.until(wideGrid, 'the split terminal sizes the pane');
   // Unfocused, the wheel over it scrolls it, not the details.
@@ -385,6 +410,7 @@ try {
   await until(async () => (await terminalWheels()) > wheelsBefore, 'the wheel never reached the split terminal');
   // Narrower, stacked again, with the same terminal and socket.
   await page.setViewportSize({ width: 1200, height: 900 });
+  await sidebar(false);
   await until(async () => !(await isSplit()), 'the details never stacked again');
   await pty.until(boxGrid, 'the stacked terminal sizes the pane');
   assert(await agentBox.locator('[data-pane-terminal]').evaluate((el) => (el as any).__kept === true), 'remounted');

@@ -913,8 +913,8 @@ function TaskDetail({
       >
         {back}
         <VStack gap={1}>
-          <HStack gap={2} vAlign="center">
-            <Text type="large" hasTabularNumbers>
+          <HStack gap={2} vAlign="center" wrap="wrap">
+            <Text type="large" hasTabularNumbers className="min-w-0 [overflow-wrap:anywhere]">
               #{task.id} {task.title}
             </Text>
             {isDraft && <Badge label="Draft" variant="purple" />}
