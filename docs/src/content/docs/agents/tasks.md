@@ -49,7 +49,7 @@ steps use too:
 | Description   | Optional. What should be accomplished; agents read it as written, or else only the title      |
 | Repository    | A directory in a Git repository, or a URL to clone; the menu lists repositories open in panes |
 | Base branch   | Where the work starts and the pull request goes; by default the remote's default branch       |
-| Agents run as | Terminals, or [chats](#agents-as-chats); by default `interface`                               |
+| Agents run as | [Chats](#agents-as-chats), or terminals; by default `interface`                               |
 | Approval mode | When every agent of the task asks before acting; by default `permissions`. See [Approval mode](#approval-mode) |
 | Plan          | Optional. A planner, and optionally a plan reviewer and who revises the plan                  |
 | Implementer   | Claude Code, Codex, Antigravity CLI, or Grok Build, with a model and effort, or their defaults; or the planner |
@@ -346,9 +346,10 @@ configuration error that points to `permissions`.
 
 ## Agents as chats
 
-With **Agents run as** set to **Chats** (`--interface chat`, or `interface =
-"chat"` for every new task), each agent runs as a [chat](chat.md) over its
-pane instead of in its terminal interface. The task runs as it would
+By default, each agent runs as a [chat](chat.md) over its pane instead of
+in its terminal interface. Set **Agents run as** to **Terminals**
+(`--interface tui`, or `interface = "tui"` for every new task) to run the
+agents' own terminal interfaces instead. The task runs as it would
 otherwise: follow-ups, such as a fix or the implementer's own review, are
 sent to the chat as messages, and a permission request or question in the
 chat makes the task wait for you, as does a turn that fails or an agent that
@@ -469,8 +470,11 @@ type to answer or steer the agent there. Above it are the agent and its role
 and **Open in Panes**, which shows that pane in its window. The task carries
 on by itself once the agent works again. When the step changes, the terminal
 follows the next step's agent; a finished task shows none. When the details
-have room for it, the agent moves beside them instead, at the view's full
-height, and only the details scroll.
+are at least 50rem wide (a 13" laptop with the sidebar and task list shown),
+the agent moves beside them instead, each taking half the width, at the view's
+full height, and only the details scroll. The terminal uses a smaller font
+than panes, 80% of `[terminal] font-size` (at least 10px), so more columns
+fit.
 
 While the terminal has focus, keys and the mouse wheel go to the agent as
 in a pane, so the task list's keys don't apply; the prefix still works, and
@@ -653,7 +657,7 @@ agy-args = []
 grok-args = []
 trust-worktrees = true                        # see Trusting a repository
 fix-checks = 3                                # rounds of fixing failed checks; 0 is off
-interface = "tui"                             # "tui" (terminals) or "chat" for new tasks
+interface = "chat"                            # "chat" or "tui" (terminals) for new tasks
 ```
 
 The values shown are the defaults. `permissions` is the [approval
