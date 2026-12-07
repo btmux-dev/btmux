@@ -321,6 +321,8 @@ function AgentsNavItem({
               label={needsYou}
               data-needs-you
               className="pointer-events-none absolute -end-2.5 -top-2"
+              // Badge caps its width at its container's, here the icon, which clips the count.
+              style={{ maxWidth: 'none' }}
             />
           )}
         </span>
