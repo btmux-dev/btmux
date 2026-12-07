@@ -136,9 +136,9 @@ Agents view is shown.
 
 Dots on **Agents**, under its icon on the collapsed nav and before the badge
 when it's expanded, show your running tasks at a glance: one dot per started
-task that hasn't finished, including tasks blocked on another. A dot takes
-the color of the stage its task is in, as on the task timeline, and the dots
-read left to right in stage order, in rows of four, up to 16:
+task that hasn't finished. A dot takes the color of the stage its task is in,
+as on the task timeline, and the dots read left to right in stage order, in
+rows of four, up to 16:
 
 | Color  | Stage                                              |
 | ------ | -------------------------------------------------- |
@@ -148,9 +148,10 @@ read left to right in stage order, in rows of four, up to 16:
 | Teal   | Pull request: checks, fixes to them, and the merge |
 
 A dot pulses while an agent works on its task's current step and holds
-still while the task waits: on another task, on you, or on its pull request.
-A task that hasn't started its steps yet shows the stage it starts with. The
-item's tooltip and screen reader label count the tasks per stage.
+still while the task waits: on you or on its pull request. A task blocked on
+another is a hollow ring in the color of the stage it starts with, after the
+others. The item's tooltip and screen reader label count the tasks per stage
+and the blocked ones.
 
 The Agents view's tabs are [Tasks](tasks.md), **Live panes**, and
 [Usage](usage.md). Each has its own address, so back, forward, and reload

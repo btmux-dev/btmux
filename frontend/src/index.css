@@ -372,18 +372,26 @@
   }
 }
 
-/* Task dots (TaskDots.tsx): one per running task, in its stage's color; moving tasks breathe. */
+/* Task dots (TaskDots.tsx): one per started task, in its stage's color; moving tasks breathe, blocked ones are rings. */
 .btm-task-dot[data-task-stage='plan'] {
-  background: var(--color-icon-purple);
+  --btm-task: var(--color-icon-purple);
 }
 .btm-task-dot[data-task-stage='implement'] {
-  background: var(--color-icon-blue);
+  --btm-task: var(--color-icon-blue);
 }
 .btm-task-dot[data-task-stage='review'] {
-  background: var(--color-icon-orange);
+  --btm-task: var(--color-icon-orange);
 }
 .btm-task-dot[data-task-stage='merge'] {
-  background: var(--color-icon-teal);
+  --btm-task: var(--color-icon-teal);
+}
+.btm-task-dot {
+  background: var(--btm-task);
+}
+/* Blocked on another task: hollow, like a waiting agent's dot. */
+.btm-task-dot[data-task-blocked] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--btm-task);
 }
 @media (prefers-reduced-motion: no-preference) {
   .btm-task-dot[data-animate] {

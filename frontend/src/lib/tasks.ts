@@ -348,6 +348,45 @@ export function taskMoving(task: Task): boolean {
   return task.phase === 'setup' || (task.phase === 'running' && !!task.steps[task.steps.length - 1]?.launched);
 }
 
+const STAGE_PHRASES: Record<TaskStage, string> = {
+  plan: 'planning',
+  implement: 'implementing',
+  review: 'in review',
+  merge: 'at the pull request',
+};
+
+/** A task's dot on the Agents nav item. */
+export interface TaskDot {
+  id: number;
+  stage: TaskStage;
+  moving: boolean;
+  /** Waiting for its dependencies; `stage` is the one it will start in. */
+  blocked: boolean;
+}
+
+/**
+ * One dot per started, unfinished task, in pipeline order with blocked tasks
+ * last, and their summary ("" without any).
+ */
+export function taskDots(tasks: Task[]): { dots: TaskDot[]; summary: string } {
+  const dots: TaskDot[] = [];
+  for (const task of tasks) {
+    const stage = taskStage(task);
+    if (stage) dots.push({ id: task.id, stage, moving: taskMoving(task), blocked: task.phase === 'blocked' });
+  }
+  dots.sort(
+    (a, b) => Number(a.blocked) - Number(b.blocked) || STAGES.indexOf(a.stage) - STAGES.indexOf(b.stage) || a.id - b.id,
+  );
+  const counts = STAGES.flatMap((stage) => {
+    const count = dots.filter((dot) => !dot.blocked && dot.stage === stage).length;
+    return count ? [`${count} ${STAGE_PHRASES[stage]}`] : [];
+  });
+  const blocked = dots.filter((dot) => dot.blocked).length;
+  if (blocked) counts.push(`${blocked} blocked`);
+  const summary = dots.length ? `${dots.length} task${dots.length === 1 ? '' : 's'}: ${counts.join(', ')}` : '';
+  return { dots, summary };
+}
+
 export const ATTENTION_LABELS: Record<AttentionReason, string> = {
   question: 'Waiting for an answer',
   agent_error: 'Agent error',
