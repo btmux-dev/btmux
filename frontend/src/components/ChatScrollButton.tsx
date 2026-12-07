@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { ChatLayoutScrollButton } from '@astryxdesign/core/Chat';
+import { useStore } from '../state/store';
+import { getAnimations } from '../state/configDefaults';
 
 // As ChatLayout's scroll hook (useChatStreamScroll): the button shows past
 // 100px, and a scroll ending within 10px of the bottom follows the stream again.
@@ -62,7 +64,8 @@ export function ChatScrollButton({ scrollRef }: { scrollRef: RefObject<HTMLEleme
       // Already there, no scroll ends.
       if (dist() <= LOCK_THRESHOLD) return lock();
       chasing = true;
-      const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const reduce =
+        matchMedia('(prefers-reduced-motion: reduce)').matches || !getAnimations(useStore.getState().config);
       el.scrollTo({ top: el.scrollHeight, behavior: reduce ? 'instant' : 'smooth' });
     };
     return () => {

@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { launchBrowser, waitForAsync } from './browser-test-utils';
+import { launchBrowser, poll, waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -135,13 +135,7 @@ try {
     holding = false;
     for (const reply of held.splice(0)) reply();
   };
-  const until = async (condition: () => boolean) => {
-    const deadline = Date.now() + 10_000;
-    while (!condition()) {
-      assert(Date.now() < deadline, `timed out: ${condition}`);
-      await routed.waitForTimeout(50);
-    }
-  };
+  const until = (condition: () => boolean) => poll(condition);
   await routed.goto(`${url}/s/${encodeURIComponent(name)}`);
   await waitForAsync(routed, async () => {
     const { useStore } = await import('/src/state/store.tsx' as string);
@@ -153,6 +147,7 @@ try {
   await until(() => scans.length === 2);
   for (const open of [false, true, false, true]) {
     await setSwitcherOpen(routed, open);
+    // absence: reopening sends no new scan.
     await routed.waitForTimeout(100);
   }
   assert.deepEqual([...scans].sort(), [repo, feat].sort());
@@ -167,6 +162,7 @@ try {
   });
   assert(otherWindow.ok);
   await until(() => scans.includes(other));
+  // absence: the pending roots aren't scanned again.
   await routed.waitForTimeout(100);
   assert.deepEqual([...scans].sort(), [repo, feat, other].sort());
   console.log('PASS a new root joins pending scans');
@@ -184,6 +180,9 @@ try {
   const stale = routedDialog.getByLabel('1 ahead, 1 changed, 1 untracked, out of date', { exact: true });
   const elapse = async (time: string) => {
     await routed.clock.fastForward(time);
+    // Delay: the page's sockets run on real time between fake-clock jumps; also
+    // absence checks after a jump (no scan sent) rely on it. `settled` would
+    // hang here, as the fake clock holds its timers and frames.
     await routed.waitForTimeout(150);
   };
   const setHidden = (hidden: boolean) =>
@@ -194,7 +193,8 @@ try {
 
   // A hidden tab doesn't poll, and scans again once visible.
   await setHidden(true);
-  await routed.waitForTimeout(150);
+  // Scans in flight land before the count resets.
+  await until(() => answered === sent);
   scans.length = 0;
   await elapse('00:30');
   assert.deepEqual(scans, []);

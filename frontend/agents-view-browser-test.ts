@@ -1,7 +1,7 @@
 /** Run with `bun browser-test-stack.ts agents-view-browser-test.ts`. */
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
-import { launchBrowser, waitForAsync } from './browser-test-utils';
+import { launchBrowser, poll, settled, waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const backend = process.env.BTMUX_TEST_BACKEND_URL ?? url;
@@ -46,13 +46,11 @@ const burst = async (pane: string, cols: number, rows: number, index: number) =>
     body: JSON.stringify({ text: `seq 1 20000; echo burst-$((${index}+1))`, keys: ['Enter'] }),
   });
   assert(input.ok);
-  const deadline = Date.now() + 30_000;
-  for (;;) {
-    const output = await (await fetch(`${url}/api/panes/${pane}/output`, { headers })).text();
-    if (output.includes(`burst-${index + 1}`)) return;
-    assert(Date.now() < deadline, `burst ${index} at ${cols}x${rows} did not finish`);
-    await Bun.sleep(50);
-  }
+  await poll(
+    async () =>
+      (await (await fetch(`${url}/api/panes/${pane}/output`, { headers })).text()).includes(`burst-${index + 1}`),
+    { timeout: 30_000, message: `burst ${index} at ${cols}x${rows} did not finish` },
+  );
 };
 
 /**
@@ -79,9 +77,24 @@ const startAgent = async (
   ];
   for (const [i, [c, r]] of sizes.entries()) await burst(id, c, r, i);
   const ws = await attach(id, cols, rows);
-  // Hook-only agents end at a shell prompt.
-  ws.send(encoder.encode(`clear; ${program}\n`));
-  await Bun.sleep(200);
+  // Hook-only agents end at a shell prompt: announce it once its program runs.
+  const started = new Promise<void>((resolve, reject) => {
+    const decoder = new TextDecoder();
+    let output = '';
+    const timer = setTimeout(() => reject(new Error(`${name}'s program never started`)), 15_000);
+    const onMessage = (event: MessageEvent) => {
+      if (typeof event.data === 'string') return;
+      output += decoder.decode(event.data as ArrayBuffer, { stream: true });
+      if (!output.includes('agent-started')) return;
+      clearTimeout(timer);
+      ws.removeEventListener('message', onMessage);
+      resolve();
+    };
+    ws.addEventListener('message', onMessage);
+  });
+  // Formatted, so the echoed command line doesn't match.
+  ws.send(encoder.encode(`clear; printf 'agent-%s\\n' started; ${program}\n`));
+  await started;
   await beforeAnnounce?.(id);
   const hook = await fetch(`${url}/api/panes/${id}/notify`, {
     method: 'POST',
@@ -200,6 +213,8 @@ await context.addInitScript(() => {
               const held = typeof event.data === 'string' && event.data.includes('"current_size"') && holds.has(pane);
               if (!held) handler(event);
               else if (holds.get(pane) !== null) setTimeout(() => handler(event), holds.get(pane)!);
+              if (typeof event.data === 'string' && event.data.includes('"type":"ready"'))
+                (socket as any).__ready = true;
             });
           },
         });
@@ -255,11 +270,13 @@ try {
   await watchLayouts(page);
   await page.getByRole('button', { name: 'Show all', exact: true }).click();
   await replaysShown(page, 4);
+  await settled(page);
+  // absence: no later layout change.
   await page.waitForTimeout(300);
   const first = await stopWatching(page);
   assert.equal(first.length, 1, `showing all moved tiles: ${JSON.stringify(first)}`);
-  const settled = first[0];
-  assert.equal(settled.length, 4);
+  const shown = first[0];
+  assert.equal(shown.length, 4);
   // The card rows take exactly the height packing reserves (CHROME_H in AgentsView.tsx), so terminals aren't clipped.
   assert.deepEqual(
     await page.$$eval('[data-agent-tile]', (tiles) =>
@@ -284,9 +301,9 @@ try {
     [true, true, true, true],
   );
   // Tile widths follow the panes' current columns, not the fallback.
-  const widths = settled.map((tile) => tile.w).sort((a, b) => b - a);
+  const widths = shown.map((tile) => tile.w).sort((a, b) => b - a);
   const perColumn = [200, 160, 120, 90].map((cols, i) => widths[i] / cols);
-  assert(Math.max(...perColumn) / Math.min(...perColumn) < 1.1, JSON.stringify(settled));
+  assert(Math.max(...perColumn) / Math.min(...perColumn) < 1.1, JSON.stringify(shown));
 
   // The Agents view is a page beside the side nav, not a dialog.
   assert.equal(await page.evaluate(() => document.querySelectorAll(':modal').length), 0);
@@ -295,10 +312,12 @@ try {
   await page.locator('[data-pane-id] .btm-wterm').first().waitFor({ state: 'visible' });
   assert.equal(await paneSockets(), panesBefore, 'switching views must keep the pane sockets');
   // Reopening keeps the mirrors at the same layout.
-  await page.waitForTimeout(200);
+  await settled(page);
   await watchLayouts(page);
   await setOpen(page, true);
   await replaysShown(page, 4);
+  await settled(page);
+  // absence: no later layout change.
   await page.waitForTimeout(300);
   const reopened = await stopWatching(page);
   assert.equal(reopened.length, 1, `reopen moved tiles: ${JSON.stringify(reopened)}`);
@@ -316,7 +335,8 @@ try {
     window.addEventListener('click', (e) => e.preventDefault(), { once: true });
     link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true, ctrlKey: true }));
   });
-  await page.waitForTimeout(100);
+  // Navigating would be synchronous.
+  await settled(page);
   assert.match(page.url(), /\/agents\/live$/, 'a modified click on a tab must not navigate this tab');
   await usageTab.click();
   await page.getByRole('heading', { name: 'No usage received yet' }).waitFor();
@@ -655,8 +675,16 @@ try {
       ((window as any).__sockets as WebSocket[]).filter((socket) => socket.url.includes('mirror=1')).length >= count,
     before + 4,
   );
-  await page.waitForTimeout(1500);
+  await waitForAsync(page, () =>
+    ((window as any).__sockets as WebSocket[])
+      .filter((socket) => socket.url.includes('mirror=1'))
+      .slice(-4)
+      .every((socket) => (socket as any).__ready),
+  );
   await replaysShown(page, 4);
+  await settled(page);
+  // absence: no later layout change.
+  await page.waitForTimeout(300);
   const reconnected = await stopWatching(page);
   assert.equal(reconnected.length, 1, `reconnect moved tiles: ${JSON.stringify(reconnected)}`);
 
@@ -665,6 +693,8 @@ try {
   await baseline(page);
   agents[2].ws.send(JSON.stringify({ type: 'resize', cols: 180, rows: 48 }));
   await waitForAsync(page, () => (window as any).__watch.layouts.length > 1);
+  await settled(page);
+  // absence: no third layout.
   await page.waitForTimeout(300);
   const resized = await stopWatching(page);
   assert.equal(resized.length, 2, `live resize: ${JSON.stringify(resized)}`);
@@ -680,6 +710,8 @@ try {
   await baseline(page);
   await eye(late.id).click();
   await replaysShown(page, 5);
+  await settled(page);
+  // absence: no third layout.
   await page.waitForTimeout(300);
   const joined = await stopWatching(page);
   assert.equal(joined.length, 2, `new agent: ${JSON.stringify(joined)}`);
@@ -705,16 +737,25 @@ try {
   agents.push(slow);
   await eye(slow.id).click();
   await tileCount(7);
+  await settled(page);
+  // absence: no fallback-size layout, past its held (300 ms) size.
   await page.waitForTimeout(1000);
   const slowLayouts = await stopWatching(page);
   assert.equal(slowLayouts.length, 2, `slow agent beside a stuck one: ${JSON.stringify(slowLayouts)}`);
 
   // An agent that starts while the view is closed is listed on reopening and shows at its own size.
   await setOpen(page, false);
-  await page.waitForTimeout(200);
+  await settled(page);
   const closedAgent = await startAgent('agent-closed', 130, 35);
   agents.push(closedAgent);
-  await page.waitForTimeout(500);
+  await waitForAsync(
+    page,
+    async (id) => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      return useStore.getState().agentPanes.has(id);
+    },
+    closedAgent.id,
+  );
   await setOpen(page, true);
   await eye(closedAgent.id).click();
   await replaysShown(page, 8);
@@ -767,16 +808,17 @@ try {
     assert.equal(await page.locator('[data-agents-view]').count(), 1, `${cancelKey} must not close the grid`);
     await waitForAsync(page, () => document.activeElement === document.querySelector('[data-agents-view]'));
   }
+  await settled(page);
+  // absence: no Ctrl-C reaches the program.
   await page.waitForTimeout(400);
   assert.equal(await interrupts(), 0, 'a canceled kill sends nothing');
   await killButton.click();
   await alert.getByRole('button', { name: 'Kill session', exact: true }).click();
   await alert.waitFor({ state: 'hidden', timeout: 5000 });
-  const killDeadline = Date.now() + 5000;
-  while ((await interrupts()) < 2) {
-    assert(Date.now() < killDeadline, `kill sent ${await interrupts()} interrupts`);
-    await Bun.sleep(50);
-  }
+  await poll(async () => (await interrupts()) >= 2, { timeout: 5000 }).catch(async () =>
+    assert.fail(`kill sent ${await interrupts()} interrupts`),
+  );
+  // absence: no third Ctrl-C.
   await Bun.sleep(500);
   assert.equal(await interrupts(), 2);
 
@@ -825,6 +867,7 @@ try {
   control.send(JSON.stringify({ type: 'kill_agent', pane_id: victim.id, agent_id: exited, request_id: 'stale-kill' }));
   assert.match((await result).error ?? '', /already exited/);
   control.close();
+  // absence: no Ctrl-C reaches the program.
   await Bun.sleep(400);
   assert.equal(await interrupts(), 2, 'a stale kill sends nothing');
 
@@ -876,20 +919,12 @@ try {
     });
     assert(hook.ok);
   }
-  const untickDeadline = Date.now() + 5000;
-  while ((await checkedRows()) !== 1) {
-    assert(Date.now() < untickDeadline, 'a replaced agent stays ticked');
-    await Bun.sleep(50);
-  }
+  await poll(async () => (await checkedRows()) === 1, { timeout: 5000, message: 'a replaced agent stays ticked' });
   assert(await row('agent-a').isChecked());
   await page.keyboard.press('Enter');
   await broadcast.waitFor({ state: 'hidden', timeout: 5000 });
   assert.equal(await page.locator('[data-agents-view]').count(), 1, 'the grid stays open');
-  const deadline = Date.now() + 5000;
-  while (!(await received(agents[0].id))) {
-    assert(Date.now() < deadline, 'agent-a got no prompt');
-    await Bun.sleep(50);
-  }
+  await poll(() => received(agents[0].id), { timeout: 5000, message: 'agent-a got no prompt' });
   for (const agent of [agents[1], agents[2]]) assert(!(await received(agent.id)), 'an unticked agent gets nothing');
   // Sending clears the draft.
   await openBroadcast();
@@ -919,7 +954,7 @@ try {
   await chooseSession('All sessions');
   await openBroadcast();
   assert.equal(await promptBox.inputValue(), 'kept draft');
-  assert(await eligibleRows() > 1);
+  assert((await eligibleRows()) > 1);
   assert.equal(await checkedRows(), await eligibleRows(), 'all sessions are ticked');
   await promptBox.fill('');
   await page.keyboard.press('Escape');
@@ -960,7 +995,7 @@ try {
   const headroom = ({ w, h, gap, tiles }: Awaited<ReturnType<typeof tileLayout>>) => {
     const fits = (f: number, breaks: boolean[]) => {
       let height = -gap;
-      for (let i = 0; i < tiles.length; ) {
+      for (let i = 0; i < tiles.length;) {
         let j = i + 1;
         while (j < tiles.length && !breaks[j]) j++;
         const row = tiles.slice(i, j);

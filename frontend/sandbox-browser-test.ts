@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { launchBrowser, waitForAsync } from './browser-test-utils';
+import { launchBrowser, poll, waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const backendUrl = process.env.BTMUX_TEST_BACKEND_URL;
@@ -33,7 +33,8 @@ const api = async (route: string, init: RequestInit = {}) => {
   assert(response.ok, `${route}: ${response.status} ${await response.clone().text()}`);
   return response;
 };
-const sessions = async () => (await (await api('/api/sessions')).json()) as { id: string; name: string; runtime: any }[];
+const sessions = async () =>
+  (await (await api('/api/sessions')).json()) as { id: string; name: string; runtime: any }[];
 const snapshot = async (id: string) => (await api(`/api/sessions/${id}`)).json();
 /** The fake's calls, each as its arguments. */
 const calls = () =>
@@ -45,15 +46,8 @@ const calls = () =>
     : [];
 const shellExecs = () =>
   calls().filter((args) => args[0] === 'exec' && args.some((arg) => arg.startsWith('BTMUX_PANE_ID=')));
-async function until<T>(what: string, check: () => Promise<T | undefined | false>, timeout = 15_000): Promise<T> {
-  const deadline = Date.now() + timeout;
-  for (;;) {
-    const value = await check();
-    if (value) return value;
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-    await Bun.sleep(100);
-  }
-}
+const until = <T>(what: string, check: () => Promise<T | undefined | false>, timeout = 15_000) =>
+  poll(check, { timeout, interval: 100, message: what }) as Promise<T>;
 
 // A local session in the linked worktree, whose pane the dialog defaults to.
 const local = await (
@@ -113,7 +107,9 @@ try {
   assert.deepEqual(shell.slice(0, 5), ['exec', 'btmux-sandbox', '-d', feat, '--']);
   assert.equal(shell.at(-2), 'bash');
   const env = Object.fromEntries(
-    shell.filter((arg) => /^[A-Z_]+=/.test(arg)).map((arg) => [arg.slice(0, arg.indexOf('=')), arg.slice(arg.indexOf('=') + 1)]),
+    shell
+      .filter((arg) => /^[A-Z_]+=/.test(arg))
+      .map((arg) => [arg.slice(0, arg.indexOf('=')), arg.slice(arg.indexOf('=') + 1)]),
   );
   const paneId = (await snapshot(sandboxed.id)).windows[0].panes[0].id;
   assert.equal(env.BTMUX_PANE_ID, paneId);
@@ -162,7 +158,8 @@ try {
     fetch(`${env.BTMUX_API_URL}${route}`, {
       method,
       headers: { Authorization: `Bearer ${guestToken}`, 'Content-Type': 'application/json', ...extra },
-      body: method === 'GET' ? undefined : JSON.stringify({ hook_event_name: 'Notification', message: 'from the guest' }),
+      body:
+        method === 'GET' ? undefined : JSON.stringify({ hook_event_name: 'Notification', message: 'from the guest' }),
     }).then((response) => response.status);
   const localPane = (await snapshot(local.id)).windows[0].panes[0].id;
   assert.equal(await guest(`/api/panes/${paneId}/notify`, 'POST', { 'X-Btmux-Agent-Pid': '1234' }), 204);
@@ -187,7 +184,7 @@ try {
     calls().some((args) => args[0] === 'exec' && args.at(-1) === pasted.path),
     'streams the image into the instance',
   );
-  console.log("PASS a pasted image is copied into the guest, and its guest path pasted");
+  console.log('PASS a pasted image is copied into the guest, and its guest path pasted');
 
   await api(`/api/panes/${paneId}/split`, { method: 'POST', body: JSON.stringify({ direction: 'right' }) });
   await until('the second guest shell', async () => shellExecs().length === 2);
@@ -197,10 +194,17 @@ try {
 
   const other = path.join(parent, 'proj-other');
   const created = await (
-    await api(`/api/panes/${paneId}/worktree`, { method: 'POST', body: JSON.stringify({ branch: 'other', select: false }) })
+    await api(`/api/panes/${paneId}/worktree`, {
+      method: 'POST',
+      body: JSON.stringify({ branch: 'other', select: false }),
+    })
   ).json();
   assert.equal(created.path, other);
-  assert.deepEqual((await sessions()).find((s) => s.name === 'sandboxed')?.runtime.mounts, [feat, path.join(repo, '.git'), other]);
+  assert.deepEqual((await sessions()).find((s) => s.name === 'sandboxed')?.runtime.mounts, [
+    feat,
+    path.join(repo, '.git'),
+    other,
+  ]);
   await page.goto(`${url}/s/sandboxed/w/other`);
   await until('the worktree window shell', async () => shellExecs().length === 3);
   assert.equal(shellExecs()[2][3], other, 'starts in the new worktree');
@@ -218,14 +222,18 @@ try {
   await until('the offer to create it again', async () =>
     /btmux-sandbox was deleted\. Press Enter to create it again/.test(await paneScreen()),
   );
-  assert((await sessions()).some((s) => s.name === 'sandboxed'), 'the session survives');
+  assert(
+    (await sessions()).some((s) => s.name === 'sandboxed'),
+    'the session survives',
+  );
   await api(`/api/panes/${paneId}/input`, { method: 'POST', body: JSON.stringify({ keys: ['Enter'] }) });
   await until('the shell in a new instance', async () => shellExecs().length === 4, 30_000);
   assert.equal(calls().filter((args) => args[0] === 'launch').length, 2);
   console.log('PASS the status bar deletes the instance, and panes create it again');
 
   // A popup runs in the guest, in the directory asked for even outside the mounts.
-  const otherPane = (await snapshot(sandboxed.id)).windows.find((w: { name: string }) => w.name === 'other').panes[0].id;
+  const otherPane = (await snapshot(sandboxed.id)).windows.find((w: { name: string }) => w.name === 'other').panes[0]
+    .id;
   const opened = await (
     await api(`/api/panes/${otherPane}/popup`, {
       method: 'POST',

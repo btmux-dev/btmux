@@ -9,7 +9,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { CDPSession, Page } from 'playwright';
-import { launchBrowser } from './browser-test-utils';
+import { launchBrowser, poll } from './browser-test-utils';
 
 const root = path.dirname(import.meta.dir);
 const binary = path.resolve(root, process.env.CARGO_TARGET_DIR ?? 'target', 'debug', 'btmux');
@@ -91,15 +91,14 @@ try {
       stdio: ['ignore', 'ignore', 'inherit'],
     },
   );
-  for (let i = 0; ; i++) {
-    const ready = await fetch(`http://127.0.0.1:${port}/`).then(
-      () => true,
-      () => false,
-    );
-    if (ready) break;
-    assert(i < 100, 'the backend did not start');
-    await Bun.sleep(100);
-  }
+  await poll(
+    () =>
+      fetch(`http://127.0.0.1:${port}/`).then(
+        () => true,
+        () => false,
+      ),
+    { interval: 100, message: 'the backend did not start' },
+  );
 
   const context = await browser.newContext();
   const page = await context.newPage();
@@ -191,10 +190,10 @@ try {
   await panel.getByText('Self-signed').waitFor();
   const listed = panel.getByRole('listitem');
   const awaitListed = async (count: number, when: string) => {
-    for (let i = 0; (await listed.count()) !== count; i++) {
-      assert(i < 100, `${when}: ${await listed.count()} passkeys listed, not ${count}`);
-      await Bun.sleep(100);
-    }
+    let shown = 0;
+    await poll(async () => (shown = await listed.count()) === count, {
+      message: () => `${when}: ${shown} passkeys listed, not ${count}`,
+    });
   };
   await awaitListed(1, 'after enrolling');
   // A link from the app enrolls another device, here a browser of its own.

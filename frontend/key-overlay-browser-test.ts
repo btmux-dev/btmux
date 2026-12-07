@@ -1,6 +1,9 @@
 /** The key overlay (status bar "Show pressed keys" button) against the isolated browser-test stack. */
 import assert from 'node:assert/strict';
-import { launchBrowser, waitForAsync } from './browser-test-utils';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { launchBrowser, poll, settled, waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -56,7 +59,8 @@ try {
   // Off by default.
   await page.locator('[data-pane-terminal]').first().click();
   await page.keyboard.type('x');
-  await page.waitForTimeout(100);
+  // absence: no entry shows.
+  await settled(page);
   assert.equal(await entries.count(), 0, 'nothing shows while off');
   await page.keyboard.press('Backspace');
 
@@ -104,12 +108,17 @@ try {
   assert(!(await everShown()).includes('hunter'), 'the password never shows');
   await page.keyboard.press('Control+u');
   // A prompt that turns echo off after writing itself, with no output after.
-  await run("printf 'Late: '; stty -echo; read secret; stty echo; echo; echo late-$secret");
+  // The marker file says echo is off, without output after the prompt.
+  const marks = mkdtempSync(path.join(tmpdir(), 'btmux-key-overlay-'));
+  const echoOff = path.join(marks, 'echo-off');
+  await run(`printf 'Late: '; stty -echo; : > '${echoOff}'; read secret; stty echo; echo; echo late-$secret`);
   await waitForScreen('Late:');
-  await page.waitForTimeout(200);
+  await poll(() => existsSync(echoOff));
+  rmSync(marks, { recursive: true, force: true });
   await page.keyboard.type('qz');
   await page.keyboard.press('Enter');
   await waitForScreen('late-qz');
+  // absence: the held input never shows.
   await page.waitForTimeout(300);
   assert(!(await everShown()).includes('qz'), 'input after a late echo-off never shows');
   console.log('PASS password prompts hide their input');

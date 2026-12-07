@@ -45,6 +45,12 @@ actions, saved state, and API types can change in any release.
 - Antigravity chats show the reply agy sends once a daemon task (such as a
   dev server) ends as a turn, rather than as output with no turn running
   ([#306](https://github.com/btmux-dev/btmux/pull/306)).
+- With `animations = false`, dismissed toasts go away again, and a chat's
+  jump to the newest message no longer scrolls smoothly
+  ([#308](https://github.com/btmux-dev/btmux/pull/308)).
+- Esc in the editor dismisses a slow inline suggestion, even while the
+  completion list is open, and Alt-\ is no longer replaced by the request
+  typing scheduled ([#308](https://github.com/btmux-dev/btmux/pull/308)).
 
 ## [0.0.242] - 2026-12-07
 

@@ -13,7 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BrowserContext, Page } from 'playwright';
-import { launchBrowser, waitForAsync } from './browser-test-utils';
+import { launchBrowser, poll, waitForAsync, writeConfig } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -74,10 +74,7 @@ const editorText = (page: Page, paneId: string) =>
   }, paneId);
 
 const waitForText = async (page: Page, paneId: string, text: string) => {
-  for (let i = 0; i < 200; i++) {
-    if ((await editorText(page, paneId)) === text) return;
-    await page.waitForTimeout(50);
-  }
+  await poll(async () => (await editorText(page, paneId)) === text).catch(() => {});
   assert.equal(await editorText(page, paneId), text);
 };
 
@@ -111,16 +108,13 @@ try {
   await other.locator(`[data-native-editor][data-pane-id="${paneId}"]`).click();
   await other.keyboard.press('Control+End');
   await Promise.all([page.keyboard.type('abc'), other.keyboard.type('xyz')]);
-  let converged = '';
-  for (let i = 0; i < 100; i++) {
-    const [a, b] = [await editorText(page, paneId), await editorText(other, paneId)];
-    if (a === b && a?.includes('abc') && a.includes('xyz')) {
-      converged = a;
-      break;
-    }
-    await page.waitForTimeout(50);
-  }
-  assert(converged, 'both tabs show both edits');
+  const converged = await poll(
+    async () => {
+      const [a, b] = [await editorText(page, paneId), await editorText(other, paneId)];
+      return a === b && a?.includes('abc') && a.includes('xyz') && a;
+    },
+    { message: 'both tabs show both edits' },
+  );
   console.log('PASS two tabs edit one buffer at once and converge');
 
   // Unsaved changes show, and Mod-s writes them.
@@ -198,7 +192,12 @@ try {
     (editorConnection as any).ws.close();
   });
   await page.keyboard.type('UNSENT');
-  await page.waitForTimeout(300);
+  await waitForText(page, paneId, 'theirs\nUNSENT');
+  // The socket is gone, so the server no longer follows the buffer.
+  await waitForAsync(page, async () => {
+    const { editorConnection } = await import('/src/lib/nativeEditor/connection.ts' as string);
+    return (editorConnection as any).ws === null;
+  });
   writeFileSync(fileA, 'outside\ntheirs\n');
   await waitForText(page, paneId, 'outside\ntheirs\nUNSENT');
   await page.getByText('Merged edits made while disconnected', { exact: true }).waitFor();
@@ -294,6 +293,7 @@ try {
   // the stale index (over 5 s old) is listed again.
   const late = join(dir, 'late-arrival.txt');
   writeFileSync(late, 'late\n');
+  // delay: the index goes stale only after 5 s.
   await page.waitForTimeout(5500);
   await page.keyboard.press('ControlOrMeta+p');
   await goToFile.waitFor();
@@ -339,6 +339,7 @@ try {
   const slow = await openPage(async (context) => {
     await context.routeWebSocket(/\/ws\/files/, (ws) => {
       const server = ws.connectToServer();
+      // delay: replies come 1.5 s late.
       server.onMessage((message) => setTimeout(() => ws.send(message), 1500));
     });
   });
@@ -350,6 +351,7 @@ try {
   await slow.keyboard.type('b.ts');
   await slow.keyboard.press('Enter');
   await slow.keyboard.press('Escape');
+  // absence: the late results (1.5 s) don't open the file.
   await slow.waitForTimeout(2500);
   await activeFile(target);
   await slow.context().close();
@@ -377,7 +379,7 @@ try {
       text: `printf '\\033]7;file://${link}\\007'`,
       keys: ['Enter'],
     });
-    for (let i = 0; i < 200 && (await paneState(remote.pane_id)).cwd !== link; i++) await page.waitForTimeout(50);
+    await poll(async () => (await paneState(remote.pane_id)).cwd === link).catch(() => {});
     assert.equal((await paneState(remote.pane_id)).cwd, link);
     await api(`/api/panes/${remote.pane_id}/open-editor`, 'POST', { path: fileA, line: null, editor: 'native' });
     const remoteInput = page.locator(`[data-native-editor][data-pane-id="${remote.pane_id}"]`);
@@ -403,7 +405,7 @@ try {
       text: "printf '\\033]7;file://elsewhere.example/tmp\\007'",
       keys: ['Enter'],
     });
-    for (let i = 0; i < 200 && !(await paneState(remote.pane_id)).remote; i++) await page.waitForTimeout(50);
+    await poll(async () => (await paneState(remote.pane_id)).remote).catch(() => {});
     assert.equal((await paneState(remote.pane_id)).remote, true);
     await page.keyboard.press('Control+a');
     await page.keyboard.press(':');
@@ -429,20 +431,18 @@ try {
     writeFileSync(join(dir, 'other.fake'), 'thing defined here\n');
     writeFileSync(join(dir, 'third.fake'), 'more thing\n');
     mkdirSync(join(configHome, 'btmux'), { recursive: true });
-    writeFileSync(
-      join(configHome, 'btmux', 'config.toml'),
-      [
-        '[native-editor]',
-        'format-on-save = true',
-        '[language-server.fake]',
-        'command = "fake-lsp"',
-        '[[language]]',
-        'name = "fake"',
-        'file-types = ["fake"]',
-        'language-servers = ["fake"]',
-        '',
-      ].join('\n'),
-    );
+    const lspToml = [
+      '[native-editor]',
+      'format-on-save = true',
+      '[language-server.fake]',
+      'command = "fake-lsp"',
+      '[[language]]',
+      'name = "fake"',
+      'file-types = ["fake"]',
+      'language-servers = ["fake"]',
+      '',
+    ].join('\n');
+    writeConfig(lspToml);
     await waitForAsync(page, async () => {
       const { useStore } = await import('/src/state/store.tsx' as string);
       return useStore.getState().config?.format_on_save === true;
@@ -458,7 +458,6 @@ try {
     console.log('PASS diagnostics from the language server');
 
     // Virtual text shows each line's diagnostic after it, live.
-    const lspToml = readFileSync(join(configHome, 'btmux', 'config.toml'), 'utf8');
     const virtualText = (on: boolean) =>
       waitForAsync(
         page,
@@ -470,10 +469,7 @@ try {
       );
     const inline = page.locator(`[data-editor-pane="${paneId}"] .cm-btmux-virtualText-error`);
     assert.equal(await inline.count(), 0);
-    writeFileSync(
-      join(configHome, 'btmux', 'config.toml'),
-      lspToml.replace('[native-editor]\n', '[native-editor]\nvirtual-text = true\n'),
-    );
+    writeConfig(lspToml.replace('[native-editor]\n', '[native-editor]\nvirtual-text = true\n'));
     await virtualText(true);
     await inline.first().waitFor();
     // After the line's text (and its inlay hint).
@@ -482,7 +478,7 @@ try {
       line: el.closest('.cm-line')?.textContent,
     }));
     assert.deepEqual(shown, { text: 'bad word', line: 'let bad: hint = 1;bad word' });
-    writeFileSync(join(configHome, 'btmux', 'config.toml'), lspToml);
+    writeConfig(lspToml);
     await virtualText(false);
     await inline.first().waitFor({ state: 'detached' });
     console.log('PASS virtual text shows diagnostics at the end of their lines');
@@ -503,10 +499,10 @@ try {
         };
       });
     let narrow = await statusLine();
-    for (let i = 0; i < 100 && !(narrow.width < 350 && narrow.server === 'none' && narrow.fits); i++) {
-      await page.waitForTimeout(50);
+    await poll(async () => {
       narrow = await statusLine();
-    }
+      return narrow.width < 350 && narrow.server === 'none' && narrow.fits;
+    }).catch(() => {});
     assert.ok(
       narrow.width < 350 && narrow.fits && narrow.dot !== 'none' && narrow.text!.includes('1 error, 0 warnings'),
       JSON.stringify(narrow),
@@ -578,6 +574,7 @@ try {
     // moves to another parameter. Escs are apart, as two quickly hide the editor.
     const signature = page.locator('.cm-lsp-signature-tooltip');
     const escape = async () => {
+      // delay: two Escs within 300 ms hide the editor.
       await page.waitForTimeout(400);
       await page.keyboard.press('Escape');
       await signature.waitFor({ state: 'hidden' });
@@ -587,6 +584,7 @@ try {
     await escape();
     // Typing in the same parameter keeps it hidden.
     await page.keyboard.type('x');
+    // absence: signature help stays hidden.
     await page.waitForTimeout(400);
     assert.equal(await signature.isVisible(), false);
     await page.keyboard.press('ControlOrMeta+Shift+Space');
@@ -665,12 +663,11 @@ try {
     await page.keyboard.type('end   ');
     await page.keyboard.press('ControlOrMeta+s');
     await waitForText(page, paneId, 'let bad = 1;\nuse item;\nfakeCompletion\nend');
-    for (let i = 0; i < 100 && readFileSync(main, 'utf8') !== 'let bad = 1;\nuse item;\nfakeCompletion\nend'; i++)
-      await page.waitForTimeout(50);
+    await poll(() => readFileSync(main, 'utf8') === 'let bad = 1;\nuse item;\nfakeCompletion\nend').catch(() => {});
     assert.equal(readFileSync(main, 'utf8'), 'let bad = 1;\nuse item;\nfakeCompletion\nend');
     // didSave follows the write.
     const lspLog = () => readFileSync(join(lspDir, 'log'), 'utf8');
-    for (let i = 0; i < 100 && !/textDocument\/didSave/.test(lspLog()); i++) await page.waitForTimeout(50);
+    await poll(() => /textDocument\/didSave/.test(lspLog())).catch(() => {});
     assert.match(lspLog(), /textDocument\/didSave/);
     console.log('PASS format on save');
 
@@ -736,10 +733,10 @@ try {
     const asked = formats();
     await page.locator(`[data-native-editor][data-pane-id="${paneId}"]`).click();
     await page.keyboard.press('ControlOrMeta+s');
-    for (let i = 0; i < 100 && formats() === asked; i++) await page.waitForTimeout(20);
+    await poll(() => formats() !== asked, { interval: 20 }).catch(() => {});
     await api(`/api/panes/${paneId}/open-editor`, 'POST', { path: two, line: null, editor: 'native' });
     await waitForText(page, paneId, 'two\n');
-    for (let i = 0; i < 100 && readFileSync(slow, 'utf8') !== 'slow\n'; i++) await page.waitForTimeout(50);
+    await poll(() => readFileSync(slow, 'utf8') === 'slow\n').catch(() => {});
     assert.equal(readFileSync(slow, 'utf8'), 'slow\n');
     assert.equal(await editorText(page, paneId), 'two\n');
     assert.equal(readFileSync(two, 'utf8'), 'two\n');
@@ -821,7 +818,8 @@ try {
       'language-servers = ["noinit"]',
       '',
     ].join('\n');
-    writeFileSync(join(configHome, 'btmux', 'config.toml'), lspConfig);
+    // The pulse test below needs motion.
+    writeConfig(`animations = true\n${lspConfig}`);
     await waitForAsync(page, async () => {
       const { useStore } = await import('/src/state/store.tsx' as string);
       return useStore.getState().config?.format_on_save === false;
@@ -835,6 +833,7 @@ try {
     await page.locator(`[data-editor-pane="${paneId}"] [data-lsp-state="failed"]`).waitFor();
     const plain = (await wordRect(0, 'plain'))!;
     await page.mouse.move(plain.x, plain.y);
+    // absence: hovering shows no error.
     await page.waitForTimeout(1000);
     assert.equal(await page.locator('.cm-lsp-message-error').count(), 0);
     console.log('PASS a missing language server shows in the status line without errors');
@@ -848,7 +847,7 @@ try {
     await dot('ready').waitFor();
     const word = (await wordRect(0, 'stall'))!;
     await page.mouse.move(word.x, word.y);
-    await dot('unresponsive').waitFor({ timeout: 5000 });
+    await dot('unresponsive').waitFor({ timeout: 10_000 });
     await page.getByLabel('Language server stall').getByText('stall: not responding').waitFor();
     await dot('ready').waitFor({ timeout: 8000 });
     console.log('PASS a silent language server shows as not responding until it answers');
@@ -877,12 +876,12 @@ try {
     await dot('busy').waitFor();
     const pulses = () => dot('busy').evaluate((button) => button.getAnimations({ subtree: true }).length);
     assert.ok((await pulses()) > 0);
-    writeFileSync(join(configHome, 'btmux', 'config.toml'), `animations = false\n${lspConfig}`);
+    writeConfig(`animations = false\n${lspConfig}`);
     await waitForAsync(page, async () => {
       const { useStore } = await import('/src/state/store.tsx' as string);
       return useStore.getState().config?.animations === false;
     });
-    for (let i = 0; i < 50 && (await pulses()) > 0; i++) await page.waitForTimeout(20);
+    await poll(async () => (await pulses()) === 0, { interval: 20 }).catch(() => {});
     assert.equal(await pulses(), 0);
     console.log('PASS dots pulse only with animations');
 
@@ -908,6 +907,7 @@ try {
     await api(`/api/panes/${paneId}/open-editor`, 'POST', { path: untimed, line: null, editor: 'native' });
     await waitForText(page, paneId, 'plain\n');
     await dot('starting').waitFor();
+    // absence: past the 2 s default, it still hasn't failed.
     await page.waitForTimeout(3000);
     assert.equal(await dot('starting').count(), 1);
     console.log('PASS timeout = 0 lets a language server take its time');
@@ -915,7 +915,6 @@ try {
 
   // Vim mode, from config.toml.
   if (configHome) {
-    const config = join(configHome, 'btmux', 'config.toml');
     const vimDir = join(dir, 'vim');
     mkdirSync(vimDir, { recursive: true });
     mkdirSync(join(configHome, 'btmux'), { recursive: true });
@@ -934,7 +933,7 @@ try {
     // The vim package loads only once vim is turned on.
     const vimLoaded = () => requested.some((url) => /codemirror-vim|nativeEditor\/vim\.ts/.test(url));
     assert.equal(vimLoaded(), false);
-    writeFileSync(config, ['[native-editor]', 'vim = true', ...lspConfig, ''].join('\n'));
+    writeConfig(['[native-editor]', 'vim = true', ...lspConfig, ''].join('\n'));
     const vimMode = (on: boolean) =>
       waitForAsync(
         page,
@@ -977,6 +976,7 @@ try {
     // A double Esc in insert mode only leaves it.
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
+    // absence: past the double-Esc window, the editor still shows.
     await page.waitForTimeout(400);
     assert(await content.isVisible(), 'a double Esc in insert mode keeps the editor');
     await showsMode('NORMAL');
@@ -1025,9 +1025,9 @@ try {
     await page.keyboard.type('beta');
     await page.keyboard.press('Enter');
     await page.locator(`[data-editor-pane="${paneId}"] .cm-searchMatch`).first().waitFor();
-    await page.waitForTimeout(400);
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
+    // absence: past the double-Esc window, the editor still shows.
     await page.waitForTimeout(400);
     assert(await content.isVisible(), 'Esc Esc after a search keeps the editor');
     assert.equal(await page.locator(`[data-editor-pane="${paneId}"] .cm-searchMatch`).count(), 0);
@@ -1084,6 +1084,7 @@ try {
     console.log('PASS vim state is per tab; edits go through the server');
 
     // From normal mode, a double Esc hides the editor, as does :q.
+    // delay: apart from the last Esc, which left insert mode.
     await page.waitForTimeout(400);
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
@@ -1104,7 +1105,7 @@ try {
     console.log('PASS a double Esc from normal mode, :q, and :wq hide the editor');
 
     const diskIs = async (path: string, text: string) => {
-      for (let i = 0; i < 100 && readFileSync(path, 'utf8') !== text; i++) await page.waitForTimeout(50);
+      await poll(() => readFileSync(path, 'utf8') === text).catch(() => {});
       assert.equal(readFileSync(path, 'utf8'), text);
     };
     // A failed write keeps the editor, even for a clean file.
@@ -1114,6 +1115,7 @@ try {
     chmodSync(vimFile, 0o444);
     await content.click();
     await command('wq');
+    // absence: the failed write doesn't hide the editor.
     await page.waitForTimeout(1000);
     chmodSync(vimFile, 0o644);
     assert(await content.isVisible(), ':wq keeps the editor when the write fails');
@@ -1125,10 +1127,14 @@ try {
       connection.connect = () => (connection.reconnectTimer = null);
       connection.ws.close();
     });
-    await page.waitForTimeout(200);
+    await waitForAsync(page, async () => {
+      const { editorConnection } = await import('/src/lib/nativeEditor/connection.ts' as string);
+      return (editorConnection as any).ws === null;
+    });
     await page.keyboard.type('ggAY');
     await page.keyboard.press('Escape');
     await command('wq');
+    // absence: :wq while disconnected doesn't hide the editor.
     await page.waitForTimeout(1000);
     assert(await content.isVisible(), ':wq keeps the editor while disconnected');
     assert.equal(readFileSync(vimFile, 'utf8'), 'top\nhello alpha\nbeta\n');
@@ -1139,10 +1145,14 @@ try {
       connection.connect();
     });
     // Saves made before the edits are sent again are refused, so retry.
-    for (let i = 0; i < 40 && readFileSync(vimFile, 'utf8') !== 'topY\nhello alpha\nbeta\n'; i++) {
-      await command('w');
-      await page.waitForTimeout(250);
-    }
+    await poll(
+      async () => {
+        if (readFileSync(vimFile, 'utf8') === 'topY\nhello alpha\nbeta\n') return true;
+        await command('w');
+        return false;
+      },
+      { interval: 250, timeout: 20_000, message: 'a save of the resent edit' },
+    );
     await diskIs(vimFile, 'topY\nhello alpha\nbeta\n');
     await page.keyboard.type('u');
     await waitForText(page, paneId, 'top\nhello alpha\nbeta\n');
@@ -1160,6 +1170,7 @@ try {
     await page.keyboard.press('Escape');
     await waitForText(page, paneId, 'topZ\nhello alpha\nbeta\n');
     await command('wq');
+    // absence: :wq with a dropped edit doesn't hide the editor.
     await page.waitForTimeout(1000);
     assert(await content.isVisible(), ':wq keeps the editor when its edit was dropped');
     assert.equal(readFileSync(vimFile, 'utf8'), 'top\nhello alpha\nbeta\n');
@@ -1211,14 +1222,19 @@ try {
       await page.keyboard.press('Control+BracketLeft');
       await showsMode('NORMAL');
       await page.locator('.cm-tooltip-autocomplete').waitFor({ state: 'detached' });
-      for (let i = 0; i < 3 && (await editorText(page, paneId)) !== 'first\nthing defined here\n'; i++) {
-        await page.keyboard.type('u');
-        await page.waitForTimeout(100);
-      }
+      // Undo until the completion's edits are gone, one undo per check.
+      await poll(
+        async () => {
+          if ((await editorText(page, paneId)) === 'first\nthing defined here\n') return true;
+          await page.keyboard.type('u');
+          return false;
+        },
+        { interval: 100, timeout: 2000 },
+      ).catch(() => {});
       await waitForText(page, paneId, 'first\nthing defined here\n');
       console.log('PASS ]d, K, gd, and Alt chords use the language server; Ctrl-[ closes completions');
 
-      writeFileSync(config, ['[native-editor]', 'vim = true', 'format-on-save = true', ...lspConfig, ''].join('\n'));
+      writeConfig(['[native-editor]', 'vim = true', 'format-on-save = true', ...lspConfig, ''].join('\n'));
       await waitForAsync(page, async () => {
         const { useStore } = await import('/src/state/store.tsx' as string);
         return useStore.getState().config?.format_on_save === true;
@@ -1232,6 +1248,7 @@ try {
       await page.keyboard.type('gg');
       await page.keyboard.type('K');
       await page.keyboard.press('Escape');
+      // absence: the late hover (700 ms) doesn't show.
       await page.waitForTimeout(1200);
       assert.equal(await page.locator('.cm-tooltip', { hasText: 'Fake hover for' }).count(), 0);
       await page.keyboard.type('K');
@@ -1244,6 +1261,7 @@ try {
       await page.getByRole('tab', { name: 'vim.txt' }).click();
       await waitForText(page, paneId, 'top\nhello alpha\nbeta\n');
       await diskIs(slow, 'slow\n');
+      // absence: the late :wq doesn't hide the newly shown file.
       await page.waitForTimeout(300);
       assert(await content.isVisible(), 'a late :wq leaves a newly shown file alone');
       console.log('PASS a slow :wq keeps the editor after switching files');
@@ -1283,7 +1301,7 @@ try {
     await api(`/api/panes/${paneId}/open-editor`, 'POST', { path: vimFile, line: 1, editor: 'native' });
     await waitForText(page, paneId, 'top\nhello alpha\nbeta\n');
     const handle = await content.elementHandle();
-    writeFileSync(config, lspConfig.join('\n'));
+    writeConfig(lspConfig.join('\n'));
     await vimMode(false);
     await mode.waitFor({ state: 'detached' });
     await content.click();

@@ -4,7 +4,7 @@ import { chromium, webkit } from 'playwright';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { launchBrowser, waitForAsync } from './browser-test-utils';
+import { launchBrowser, poll, waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -89,7 +89,7 @@ try {
         const doc = document.querySelector<HTMLIFrameElement>('[data-html-preview]')?.contentDocument;
         return (doc?.querySelector<HTMLImageElement>('#local')?.naturalWidth ?? 0) > 0;
       });
-      for (let i = 0; i < 100 && !remoteRefused; i++) await new Promise((resolve) => setTimeout(resolve, 50));
+      await poll(() => remoteRefused, { timeout: 5000, message: 'the remote image request' });
       assert(remoteRefused, 'the remote image should be refused');
       assert.equal(await page.evaluate(() => 'ran' in window), false);
 
@@ -125,6 +125,7 @@ try {
       // Keys typed before a page loads (held by its image) still reach the file browser.
       const slowImage = '**/pixel.png';
       await page.route(slowImage, async (route) => {
+        // delay: holds the page's load.
         await new Promise((resolve) => setTimeout(resolve, 1000));
         await route.continue().catch(() => {});
       });
@@ -155,6 +156,7 @@ try {
         if (response.request().resourceType() === 'ping') delivered.push(response.url());
       });
       await frame.locator('#ping').click();
+      // absence: no ping is delivered.
       await new Promise((resolve) => setTimeout(resolve, 500));
       assert.deepEqual(delivered, []);
       assert((await fetch(`${url}/api/info`, { headers })).ok, 'a ping shut the server down');

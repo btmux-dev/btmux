@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Page } from 'playwright';
-import { launchBrowser, waitForAsync } from './browser-test-utils';
+import { launchBrowser, poll, waitForAsync, writeConfig } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -56,14 +56,17 @@ const signs = (page: Page) =>
   });
 
 const waitFor = async <T>(read: () => Promise<T>, expected: T) => {
-  for (let i = 0; i < 100; i++) {
-    try {
-      assert.deepEqual(await read(), expected);
-      return;
-    } catch {
-      await new Promise((r) => setTimeout(r, 50));
-    }
-  }
+  await poll(
+    async () => {
+      try {
+        assert.deepEqual(await read(), expected);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    { timeout: 5000 },
+  ).catch(() => {});
   assert.deepEqual(await read(), expected);
 };
 
@@ -236,8 +239,9 @@ try {
   const layout = () =>
     page.evaluate(() => {
       const scroller = document.querySelector('[data-native-editor]')!.closest('.cm-scroller')!;
-      const [short, long] = Array.from(document.querySelectorAll('[data-native-editor] > .cm-line'), (l) =>
-        l.getBoundingClientRect().height,
+      const [short, long] = Array.from(
+        document.querySelectorAll('[data-native-editor] > .cm-line'),
+        (l) => l.getBoundingClientRect().height,
       );
       return { overflows: scroller.scrollWidth > scroller.clientWidth, wrapped: long > 3 * short };
     });
@@ -251,7 +255,7 @@ try {
   const configHome = process.env.BTMUX_TEST_CONFIG_HOME;
   if (configHome) {
     mkdirSync(path.join(configHome, 'btmux'), { recursive: true });
-    writeFileSync(path.join(configHome, 'btmux', 'config.toml'), '[native-editor]\nvim = true\n');
+    writeConfig('[native-editor]\nvim = true\n');
     await waitForAsync(page, async () => {
       const { useStore } = await import('/src/state/store.tsx' as string);
       return useStore.getState().config?.vim_mode === true;

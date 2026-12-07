@@ -1,4 +1,5 @@
 /** Run with `bun browser-test-stack.ts task-dots-browser-test.ts`. */
+// browser-test-stack: animations
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';

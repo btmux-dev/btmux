@@ -13,7 +13,15 @@ try {
       const { createShaderLayer } = await import('/src/lib/wallpaperCatalog.ts' as string);
       const { WALLPAPER_SHADER_LOADERS } = await import('/src/generated/wallpaperShaderLoaders.ts' as string);
       await Promise.all([WALLPAPER_SHADER_LOADERS.checkerboard(), WALLPAPER_SHADER_LOADERS.invert()]);
-      const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+      const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+      /** Waits up to 10 s, frame by frame, for the canvas to show something other than `than`. */
+      const changed = async (than: string) => {
+        for (const deadline = performance.now() + 10_000; performance.now() < deadline; ) {
+          await frame();
+          if (canvas.toDataURL() !== than) return true;
+        }
+        return false;
+      };
       const canvas = document.createElement('canvas');
       canvas.style.cssText = 'position:fixed;left:0;top:0;width:300px;height:200px';
       document.body.append(canvas);
@@ -45,11 +53,12 @@ try {
         const initialization = renderer.initialize();
         await adapterStarted;
         renderer.update({ ...options, layers: [createShaderLayer('invert')] });
-        // Let the update run while core registrations are still queued.
-        await sleep(100);
+        // Delay: let the update run while core registrations are still queued.
+        await new Promise((resolve) => setTimeout(resolve, 100));
         release();
         await initialization;
-        await sleep(200);
+        // absence: the removed Checkerboard never draws beneath Invert.
+        await new Promise((resolve) => setTimeout(resolve, 200));
         const image = new Image();
         image.src = canvas.toDataURL();
         await image.decode();
@@ -77,13 +86,10 @@ try {
       );
       let weaveChanged = false;
       try {
+        const blank = canvas.toDataURL();
         await weave.initialize();
-        await sleep(500);
-        const before = canvas.toDataURL();
-        for (let i = 0; i < 30 && !weaveChanged; i++) {
-          await sleep(100);
-          weaveChanged = canvas.toDataURL() !== before;
-        }
+        await changed(blank);
+        weaveChanged = await changed(canvas.toDataURL());
       } finally {
         weave.dispose();
         canvas.remove();
@@ -128,8 +134,13 @@ try {
             () => {},
           );
           try {
+            const blank = canvas.toDataURL();
             await renderer.initialize();
-            await new Promise((resolve) => setTimeout(resolve, 300));
+            // The first frame.
+            for (const deadline = performance.now() + 10_000; performance.now() < deadline; ) {
+              await new Promise((resolve) => requestAnimationFrame(resolve));
+              if (canvas.toDataURL() !== blank) break;
+            }
             const image = new Image();
             image.src = canvas.toDataURL();
             await image.decode();
@@ -196,8 +207,13 @@ try {
           () => {},
         );
         try {
+          const blank = canvas.toDataURL();
           await renderer.initialize();
-          await new Promise((resolve) => setTimeout(resolve, 300));
+          // The first frame.
+          for (const deadline = performance.now() + 10_000; performance.now() < deadline; ) {
+            await new Promise((resolve) => requestAnimationFrame(resolve));
+            if (canvas.toDataURL() !== blank) break;
+          }
           const image = new Image();
           image.src = canvas.toDataURL();
           await image.decode();

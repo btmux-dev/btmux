@@ -137,9 +137,10 @@ fmt:
 
 format: fmt
 
-# Run clippy on the backend
+# Run clippy on the backend, and check browser tests for uncommented sleeps
 lint:
     cargo clippy --all-targets -- -D warnings
+    cd frontend && bun scripts/lint-browser-tests.ts
 
 # Install all dependencies
 [unix]

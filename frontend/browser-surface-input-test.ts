@@ -1,7 +1,7 @@
 /** Requires Chrome or Chromium on the server. Run with `just test-browser-surface`. */
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
-import { launchBrowser, waitForAsync } from './browser-test-utils';
+import { launchBrowser, poll, settled, waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -34,6 +34,7 @@ document.getElementById('opener').addEventListener('click', () => {
   }, 100);
 });
 document.getElementById('field').addEventListener('input', (e) => report('value:' + e.target.value));
+report('loaded');
 </script>`;
 const site = Bun.serve({
   port: 0,
@@ -49,13 +50,8 @@ const site = Bun.serve({
 });
 const pageUrl = `http://127.0.0.1:${site.port}/`;
 
-const until = async (what: string, predicate: () => boolean, timeout = 5000) => {
-  const deadline = Date.now() + timeout;
-  while (!predicate()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}; log: ${JSON.stringify(log)}`);
-    await Bun.sleep(25);
-  }
-};
+const until = (what: string, predicate: () => boolean, timeout = 5000) =>
+  poll(predicate, { timeout, interval: 25, message: () => `${what}; log: ${JSON.stringify(log)}` });
 const canvas = '[data-browser-canvas]';
 const addressBar = 'input[placeholder="Search or enter address"]';
 const results: string[] = [];
@@ -85,6 +81,19 @@ const connect = async (page: Page) => {
   });
   await page.waitForSelector('[data-pane-terminal]');
 };
+/** The canvas shows the page (its red background). */
+const painted = (page: Page) =>
+  waitForAsync(
+    page,
+    (selector) => {
+      const element = document.querySelector(selector as string) as HTMLCanvasElement | null;
+      if (!element?.width) return false;
+      const [r, g, b] = element.getContext('2d')!.getImageData(Math.floor(element.width * 0.5), Math.floor(element.height * 0.5), 1, 1).data;
+      return r > 170 && g < 70 && b < 90;
+    },
+    canvas,
+    10_000,
+  );
 const pageFocused = (page: Page) => waitForAsync(page, () => document.activeElement?.hasAttribute('data-browser-input'), undefined, 5000);
 const clickPage = async (page: Page, x: number, y: number) => {
   const box = (await page.locator(canvas).boundingBox())!;
@@ -131,7 +140,7 @@ try {
   });
   const page = await context.newPage();
   await connect(page);
-  await page.waitForTimeout(500);
+  await settled(page);
 
   await prefix(page, 'b');
   await waitForAsync(page, () => !!document.querySelector('input[placeholder="Search or enter address"]:focus'), undefined, 10_000);
@@ -139,7 +148,8 @@ try {
   await page.keyboard.press('Enter');
   await waitForAsync(page, (expected) => (document.querySelector('input[placeholder="Search or enter address"]') as HTMLInputElement).value === expected, pageUrl, 15_000);
   await pageFocused(page);
-  await page.waitForTimeout(800);
+  await until('page load', () => log.includes('loaded'), 15_000);
+  await painted(page);
   await clickPage(page, 200, 70);
   await until('page click', () => log.includes('click:200,70'));
 
@@ -147,10 +157,9 @@ try {
     const other = await context.newPage();
     await other.setViewportSize({ width: 800, height: 600 });
     await connect(other);
-    await other.waitForTimeout(300);
+    await settled(other);
     await prefix(other, 'b');
-    await waitForAsync(other, (selector) => !!(document.querySelector(selector as string) as HTMLCanvasElement | null)?.width, canvas, 10_000);
-    await other.waitForTimeout(800);
+    await painted(other);
     const shown = await other.evaluate((selector) => {
       const element = document.querySelector(selector as string) as HTMLCanvasElement;
       const box = element.getBoundingClientRect();
@@ -229,6 +238,7 @@ try {
       await page.mouse.move(box.x + from[0], box.y + from[1]);
       await page.mouse.down();
       await page.mouse.move(box.x + to[0], box.y + to[1], { steps: 6 });
+      // delay: a hand pauses before the release.
       await page.waitForTimeout(100);
       await page.mouse.up();
     };
@@ -261,7 +271,7 @@ try {
     log.length = 0;
     await page.keyboard.press('Control+a');
     await page.keyboard.press('Control+a'); // Prefix prefix: a real Ctrl+A.
-    await page.waitForTimeout(150);
+    await until('Ctrl+A on the page', () => log.includes('down:a'), 2000);
     await page.keyboard.type('z');
     await until('replaced text', () => log.includes('value:z'), 2000);
   });
@@ -275,7 +285,7 @@ try {
       element.dispatchEvent(new MouseEvent('mousedown', { ...at, buttons: 1, detail: 1 }));
       element.dispatchEvent(new MouseEvent('mouseup', { ...at, detail: 1 }));
     }, canvas);
-    await page.waitForTimeout(100);
+    await waitForAsync(page, () => (window as any).sent.some((s: any) => s.message.kind === 'mouseReleased'), undefined, 2000);
     const kinds = (await takeSent(page)).filter((s) => s.message.type === 'mouse').map((s) => s.message.kind);
     assert.deepEqual(kinds, ['mouseMoved', 'mousePressed', 'mouseReleased']);
   });
@@ -287,7 +297,7 @@ try {
     const other = await context.newPage();
     await other.setViewportSize({ width: 800, height: 600 });
     await connect(other);
-    await other.waitForTimeout(300);
+    await settled(other);
     await prefix(other, 'b');
     await waitForAsync(other, (selector) => (document.querySelector(selector as string) as HTMLElement | null)?.style.cursor === 'text', canvas, 4000).finally(() => other.close());
   });
@@ -307,7 +317,7 @@ try {
     });
     await waitForAsync(page, () => document.activeElement?.getAttribute('aria-label') === 'Terminal');
     await prefix(page, 'b');
-    await page.waitForTimeout(800);
+    await painted(page);
     assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Browser input');
   });
 
@@ -316,21 +326,25 @@ try {
     const urlValue = () => page.inputValue(addressBar);
     for (let crash = 0; crash < 3; crash++) {
       await pageFocused(page);
+      log.length = 0;
       await page.keyboard.press('Control+l');
       await page.keyboard.type('chrome://crash');
       await page.keyboard.press('Enter');
-      await page.waitForTimeout(1500);
+      // Reloaded after the crash; the third gets a notice instead.
+      if (crash < 2) await until('the reload after a crash', () => log.includes('loaded'), 10_000);
     }
     await waitForAsync(page, () => (document.querySelector('input[placeholder="Search or enter address"]') as HTMLInputElement).value.startsWith('data:'), undefined, 10_000).catch(async (error) => {
       throw new Error(`address is ${await urlValue()}: ${String(error).slice(0, 60)}`);
     });
     await clickPage(page, 100, 100);
+    log.length = 0;
     await page.keyboard.press('Control+l');
     await page.keyboard.type(pageUrl);
     await page.keyboard.press('Enter');
     await waitForAsync(page, (expected) => (document.querySelector('input[placeholder="Search or enter address"]') as HTMLInputElement).value === expected, pageUrl, 10_000);
     await pageFocused(page);
-    await page.waitForTimeout(500);
+    await until('page load', () => log.includes('loaded'), 10_000);
+    await painted(page);
   });
 
   const activePane = () =>

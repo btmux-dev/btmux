@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { launchBrowser, waitForAsync } from './browser-test-utils';
+import { launchBrowser, poll, waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -65,12 +65,8 @@ try {
       (id) => (window as any).testMessages.filter((m: any) => m.type === 'ready' && m.pane_id === id).length,
       pane,
     );
-  const until = async (predicate: () => Promise<boolean>, message: string) => {
-    for (const deadline = Date.now() + 30_000; !(await predicate().catch(() => false)); ) {
-      assert(Date.now() < deadline, message);
-      await page.waitForTimeout(100);
-    }
-  };
+  const until = (predicate: () => Promise<boolean>, message: string) =>
+    poll(() => predicate().catch(() => false), { timeout: 30_000, interval: 100, message });
   await until(async () => (await readyCount()) > 0, 'pane did not attach');
   const readTerminal = () =>
     page.evaluate(async (id) => {
@@ -93,8 +89,8 @@ try {
     );
 
   await api(`/api/panes/${pane}/input`, { text: "printf '\\nBEFORE_%s\\n' $$\r" });
-  const shell = await waitForText(/\nBEFORE_(\d+)\n/);
-  await page.waitForTimeout(250);
+  // The prompt after it, so the screen is done changing.
+  const shell = await waitForText(/\nBEFORE_(\d+)\n[^\n]*\$/);
   const before = await readTerminal();
   const readyBefore = await readyCount();
 
@@ -115,7 +111,7 @@ try {
   // A binary that rejects the server's arguments must not take over.
   const dir = mkdtempSync(join(tmpdir(), 'btmux-upgrade-'));
   const rejecting = join(dir, 'btmux');
-  writeFileSync(rejecting, "#!/bin/sh\necho \"error: unexpected argument '--port' found\" >&2\nexit 2\n");
+  writeFileSync(rejecting, '#!/bin/sh\necho "error: unexpected argument \'--port\' found" >&2\nexit 2\n');
   chmodSync(rejecting, 0o755);
   const rejected = await fetch(`${url}/api/server/upgrade`, {
     headers,
@@ -162,8 +158,7 @@ try {
   await api(`/api/panes/${pane}/telemetry/v1/logs`, usageLog);
   assert.equal((await usage()).requests, 1, 'an upgrade must keep telemetry deduplication');
   await until(async () => (await readyCount()) > readyBefore, 'pane did not reattach');
-  await page.waitForTimeout(250);
-  assert.equal(await readTerminal(), before, 'upgrade must preserve output without duplication');
+  await until(async () => (await readTerminal()) === before, 'upgrade must preserve output without duplication');
 
   await api(`/api/panes/${pane}/input`, { text: "printf '\\nAFTER_%s\\n' $$\r" });
   assert.equal(await waitForText(/\nAFTER_(\d+)\n/), shell, 'the same shell must survive the upgrade');
@@ -202,7 +197,11 @@ try {
   await until(async () => (await popup.getByText(popupText).count()) === 1, 'the popup must come back');
   // Keys reach the program once its socket is back; no dialog holds them meanwhile.
   await until(
-    async () => (await popup.getByRole('status').filter({ hasText: /Connecting|Reconnecting/ }).count()) === 0,
+    async () =>
+      (await popup
+        .getByRole('status')
+        .filter({ hasText: /Connecting|Reconnecting/ })
+        .count()) === 0,
     'the popup must reconnect',
   );
   await page.waitForFunction(() => document.activeElement?.closest('[data-popup] [data-pane-terminal]') != null);
@@ -273,8 +272,7 @@ try {
     w.blockEditor = false;
   });
   await until(async () => (await reattached()) > reattachedBefore, 'the editor did not reattach');
-  await page.waitForTimeout(500);
-  assert.equal(await editorText(), 'Aone\ntwo\nB', 'an upgrade keeps unsaved edits, applied once');
+  await until(async () => (await editorText()) === 'Aone\ntwo\nB', 'an upgrade keeps unsaved edits, applied once');
   await page.locator('[aria-label="Unsaved"]').first().waitFor();
   assert.equal(readFileSync(editorFile, 'utf8'), '\ufeffone\r\ntwo\r\n');
   await editor.click();

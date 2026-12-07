@@ -155,6 +155,21 @@ async fn resynchronize(
     initial_messages(&mgr)
 }
 
+/// Moves events already broadcast into `pending`; false if the receiver lagged.
+fn drain_events(
+    events: &mut tokio::sync::broadcast::Receiver<String>,
+    pending: &mut Vec<String>,
+) -> bool {
+    use tokio::sync::broadcast::error::TryRecvError;
+    loop {
+        match events.try_recv() {
+            Ok(json) => pending.push(json),
+            Err(TryRecvError::Lagged(_)) => return false,
+            Err(TryRecvError::Empty | TryRecvError::Closed) => return true,
+        }
+    }
+}
+
 async fn handle_socket(
     socket: WebSocket,
     state: AppState,
@@ -198,7 +213,15 @@ async fn handle_socket(
                 }
             }
             let event = tokio::select! {
-                reply = replies.recv() => { if let Some(reply) = reply { pending.push(reply); continue; } else { return; } },
+                reply = replies.recv() => {
+                    let Some(reply) = reply else { return };
+                    // Broadcasts the command made go first, so a result means its state arrived.
+                    if !drain_events(&mut events, &mut pending) {
+                        pending.extend(resynchronize(&mut events, &state).await);
+                    }
+                    pending.push(reply);
+                    continue;
+                },
                 event = events.recv() => event,
                 _ = ping.tick() => {
                     let sent = tokio::time::timeout(
@@ -1517,6 +1540,20 @@ mod tests {
             parse_lsof_socket_paths(output),
             vec!["/var/folders/tmp/nvim/socket"]
         );
+    }
+
+    #[test]
+    fn draining_takes_broadcast_events_and_reports_lag() {
+        let (tx, mut events) = tokio::sync::broadcast::channel::<String>(2);
+        let mut pending = Vec::new();
+        tx.send("a".into()).unwrap();
+        tx.send("b".into()).unwrap();
+        assert!(drain_events(&mut events, &mut pending));
+        assert_eq!(pending, ["a", "b"]);
+        for event in ["c", "d", "e"] {
+            tx.send(event.into()).unwrap();
+        }
+        assert!(!drain_events(&mut events, &mut pending));
     }
 
     #[tokio::test]

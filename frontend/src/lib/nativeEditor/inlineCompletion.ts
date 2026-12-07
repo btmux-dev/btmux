@@ -169,6 +169,8 @@ const requester = ViewPlugin.fromClass(
       this.timer = setTimeout(() => this.ask(false), DELAY_MS);
     }
     ask(explicit: boolean) {
+      // An explicit ask replaces the one typing scheduled.
+      clearTimeout(this.timer);
       const generation = ++this.generation;
       void request(this.view, explicit, this.inFlight, () => generation === this.generation).then((r) => {
         if (!r) return;
@@ -253,7 +255,7 @@ const trigger = (view: EditorView) => {
 };
 
 /**
- * Alt chords by physical key, with the key's own character: on macOS, Option
+ * Esc, and Alt chords by physical key, with the key's own character: on macOS, Option
  * types `‘`, `“`, `«` there, which CodeMirror's keymaps don't map back. Not
  * where Option types other ASCII (a layout's `[` or `\`).
  */
@@ -264,6 +266,13 @@ const ALT_KEYS: Record<string, [string, (view: EditorView) => boolean]> = {
 };
 const altKeys = EditorView.domEventHandlers({
   keydown(e, view) {
+    // Ahead of every keymap, so Esc dismisses even when another takes it
+    // (closing completions); Esc still does what it does.
+    if (e.key === 'Escape' && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+      view.plugin(requester)?.dismiss();
+      if (view.state.field(ghostField, false)) view.dispatch({ effects: setGhost.of(null) });
+      return false;
+    }
     if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return false;
     const [own, run] = ALT_KEYS[e.code] ?? [];
     if (!run || (IS_MAC && /^[!-~]$/.test(e.key) && e.key !== own)) return false;
@@ -283,15 +292,6 @@ export const inlineCompletions: Extension = [
     keymap.of([
       { key: 'Tab', run: accept },
       { key: 'Mod-ArrowRight', run: acceptWord },
-      {
-        key: 'Escape',
-        // Dismissed, and Esc still does what it does.
-        run: (view) => {
-          view.plugin(requester)?.dismiss();
-          if (view.state.field(ghostField, false)) view.dispatch({ effects: setGhost.of(null) });
-          return false;
-        },
-      },
     ]),
   ),
   EditorView.theme({

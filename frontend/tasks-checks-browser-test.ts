@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Page } from 'playwright';
-import { launchBrowser, waitForAsync } from './browser-test-utils';
+import { launchBrowser, poll, waitForAsync, writeConfig } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const backend = process.env.BTMUX_TEST_BACKEND_URL ?? url;
@@ -63,7 +63,7 @@ const taskOf = (page: Page, id: number) =>
 const configHome = process.env.BTMUX_TEST_CONFIG_HOME;
 assert(configHome, 'BTMUX_TEST_CONFIG_HOME is required');
 mkdirSync(path.join(configHome, 'btmux'), { recursive: true });
-writeFileSync(path.join(configHome, 'btmux', 'config.toml'), '[tasks]\ninterface = "tui"\n');
+writeConfig('[tasks]\ninterface = "tui"\n');
 
 const browser = await launchBrowser();
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -97,13 +97,16 @@ try {
   };
 
   const waitForTask = async (id: number, check: (task: Task) => boolean, timeout = 90_000) => {
-    const deadline = Date.now() + timeout;
-    for (;;) {
-      const task = await taskOf(page, id);
-      if (task && check(task)) return task;
-      assert(Date.now() < deadline, `task ${id} never got there: ${JSON.stringify(task)}`);
-      await Bun.sleep(200);
-    }
+    let last: Task | null = null;
+    return (await poll(
+      async () => {
+        last = await taskOf(page, id);
+        return last && check(last) ? last : undefined;
+      },
+      { timeout, interval: 200, message: `task ${id} never got there` },
+    ).catch((error) => {
+      throw new Error(`${error.message}: ${JSON.stringify(last)}`);
+    })) as Task;
   };
 
   // While checks run, the task is among those running checks, and its steps
@@ -117,9 +120,15 @@ try {
   const checks = detail.locator('[data-task-step="checks"]');
   await checks.getByText(/^1 of 2 done/).waitFor();
   await detail.getByText('Checks running: 1 of 2 done').first().waitFor();
-  await detail.locator('[data-task-step="merge"]').getByText(/^Automatic, once checks pass/).waitFor();
+  await detail
+    .locator('[data-task-step="merge"]')
+    .getByText(/^Automatic, once checks pass/)
+    .waitFor();
   // The implementer's model, as its telemetry reported it.
-  await detail.locator('[data-task-step="implement"]').getByText(/^Claude Code · fake-opus-1/).waitFor();
+  await detail
+    .locator('[data-task-step="implement"]')
+    .getByText(/^Claude Code · fake-opus-1/)
+    .waitFor();
 
   // Failed checks go to the implementer, whose fix passes them. The merge only
   // queues the pull request, so the task waits for GitHub to merge it.
@@ -143,14 +152,25 @@ try {
     ],
   );
   const steps = detail.locator('[data-task-stage="merge"] [data-task-step]');
-  await checks.nth(1).getByText(/^2 passed/).waitFor();
-  assert.deepEqual(
-    await steps.evaluateAll((els) => els.map((el) => el.getAttribute('data-task-step'))),
-    ['checks', 'fix_checks', 'checks', 'merge'],
-  );
-  await checks.first().getByText(/^1 of 2 failed/).waitFor();
+  await checks
+    .nth(1)
+    .getByText(/^2 passed/)
+    .waitFor();
+  assert.deepEqual(await steps.evaluateAll((els) => els.map((el) => el.getAttribute('data-task-step'))), [
+    'checks',
+    'fix_checks',
+    'checks',
+    'merge',
+  ]);
+  await checks
+    .first()
+    .getByText(/^1 of 2 failed/)
+    .waitFor();
   await checks.first().getByRole('link', { name: 'CI / test' }).waitFor();
-  await detail.locator('[data-task-step="merge"]').getByText(/^Requested · GitHub merges it once it can/).waitFor();
+  await detail
+    .locator('[data-task-step="merge"]')
+    .getByText(/^Requested · GitHub merges it once it can/)
+    .waitFor();
   const calls = readFileSync(path.join(gh, 'log'), 'utf8');
   // The repository from origin's URL, then the pull request by URL, merged at the checked commit.
   assert.match(calls, /^pr create --repo github\.com\/test\/hello-ci --draft --head 1-hello --base main /m);
@@ -205,26 +225,40 @@ try {
   await create('Say hello again', 'I merge the pull request');
   await page.locator('[data-task-group="attention"] [data-task-row="2"]').click();
   const second = page.locator('[data-task-detail="2"]');
-  await second.getByText(/changed nothing: The failure is flaky\./).first().waitFor({ timeout: 90_000 });
+  await second
+    .getByText(/changed nothing: The failure is flaky\./)
+    .first()
+    .waitFor({ timeout: 90_000 });
   const task = (await taskOf(page, 2))!;
   assert.equal(task.attention?.reason, 'checks_failed');
   assert.equal(task.phase, 'ready');
   const failedCheck = second.getByRole('link', { name: 'CI / test' }).first();
   assert.equal(await failedCheck.getAttribute('href'), 'https://github.com/test/repo/actions/runs/1');
   await second.getByRole('button', { name: 'Fix checks', exact: true }).click();
-  await waitForAsync(page, async () => {
-    const { useStore } = await import('/src/state/store.tsx' as string);
-    const task = useStore.getState().tasks.find((t: Task) => t.id === 2);
-    return task?.phase === 'ready' && task.attention && task.steps.filter((s: { kind: string }) => s.kind === 'fix_checks').length === 2;
-  }, undefined, 60_000);
+  await waitForAsync(
+    page,
+    async () => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      const task = useStore.getState().tasks.find((t: Task) => t.id === 2);
+      return (
+        task?.phase === 'ready' &&
+        task.attention &&
+        task.steps.filter((s: { kind: string }) => s.kind === 'fix_checks').length === 2
+      );
+    },
+    undefined,
+    60_000,
+  );
 
   // A closed pull request can't be fixed or merged.
   await second.getByRole('button', { name: 'Merge', exact: true }).waitFor();
   await page.evaluate(async () => {
     const { useStore } = await import('/src/state/store.tsx' as string);
-    const tasks = useStore.getState().tasks.map((t: { id: number; pr: object | null }) =>
-      t.id === 2 ? { ...t, pr: { ...t.pr, status: 'closed' } } : t,
-    );
+    const tasks = useStore
+      .getState()
+      .tasks.map((t: { id: number; pr: object | null }) =>
+        t.id === 2 ? { ...t, pr: { ...t.pr, status: 'closed' } } : t,
+      );
     useStore.setState({ tasks });
   });
   await second.getByRole('button', { name: 'Merge', exact: true }).waitFor({ state: 'detached' });
@@ -259,28 +293,38 @@ try {
   await readyToMerge.click({ timeout: 120_000 });
   const merge = async () => {
     await third.getByRole('button', { name: 'Merge', exact: true }).click();
-    await page.getByRole('alertdialog', { name: 'Merge pull request #7?' }).getByRole('button', { name: 'Merge', exact: true }).click();
+    await page
+      .getByRole('alertdialog', { name: 'Merge pull request #7?' })
+      .getByRole('button', { name: 'Merge', exact: true })
+      .click();
   };
   await merge();
   await waitForTask(3, (task) => task.steps.length === 2);
   await readyToMerge.waitFor({ timeout: 120_000 });
   const thirdSteps = third.locator('[data-task-stage="merge"] [data-task-step]');
-  assert.deepEqual(
-    await thirdSteps.evaluateAll((els) => els.map((el) => el.getAttribute('data-task-step'))),
-    ['checks', 'resolve_conflicts', 'checks', 'merge'],
-  );
+  assert.deepEqual(await thirdSteps.evaluateAll((els) => els.map((el) => el.getAttribute('data-task-step'))), [
+    'checks',
+    'resolve_conflicts',
+    'checks',
+    'merge',
+  ]);
   await merge();
   const merged = await waitForTask(3, (task) => task.phase === 'done' || !!task.attention, 240_000);
   assert.equal(merged.attention, null, JSON.stringify(merged.attention));
   assert.deepEqual(
     merged.check_rounds.map((round) => [round.after, round.state]),
-    [[1, 'passed'], [2, 'passed']],
+    [
+      [1, 'passed'],
+      [2, 'passed'],
+    ],
   );
   assert.deepEqual(
     merged.steps.map((s) => s.kind),
     ['implement', 'resolve_conflicts'],
   );
-  const merges = readFileSync(path.join(gh, 'log'), 'utf8').slice(logged).match(/^pr merge /gm);
+  const merges = readFileSync(path.join(gh, 'log'), 'utf8')
+    .slice(logged)
+    .match(/^pr merge /gm);
   assert.equal(merges?.length, 2, 'refused, then merged once resolved');
   // A merge commit of the task's work and main's, both kept.
   const resolution = merged.steps[1].head!;
@@ -370,11 +414,11 @@ try {
 
   // A Ready poll saw a merge while the user added a review. The review never launches.
   writeFileSync(path.join(gh, 'pr', 'hold-view'), '');
-  const deadline = Date.now() + 45_000;
-  while (!existsSync(path.join(gh, 'pr', 'view-held'))) {
-    assert(Date.now() < deadline, 'the Ready poll never reached its GitHub view');
-    await Bun.sleep(100);
-  }
+  await poll(() => existsSync(path.join(gh, 'pr', 'view-held')), {
+    timeout: 45_000,
+    interval: 100,
+    message: 'the Ready poll never reached its GitHub view',
+  });
   await action(5, extraReview);
   writeFileSync(path.join(gh, 'pr', 'state'), 'MERGED\n');
   rmSync(path.join(gh, 'pr', 'hold-view'));

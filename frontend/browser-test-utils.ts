@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   chromium,
@@ -37,6 +37,99 @@ export async function waitForAsync<Arg, R>(
     }
     await page.waitForTimeout(50);
   }
+}
+
+/**
+ * Poll `predicate` in the test process until it returns a truthy value, for
+ * conditions outside the page (files, REST replies, logs). The one sleep loop
+ * the browser test lint (`scripts/lint-browser-tests.ts`) allows.
+ */
+export async function poll<R>(
+  predicate: () => Promise<R> | R,
+  {
+    timeout = 10_000,
+    interval = 50,
+    message,
+  }: { timeout?: number; interval?: number; message?: string | (() => string) } = {},
+): Promise<R> {
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    const value = await predicate();
+    if (value) return value;
+    if (Date.now() > deadline)
+      throw new Error(
+        `poll timed out after ${timeout}ms: ${(typeof message === 'function' ? message() : message) ?? predicate}`,
+      );
+    await Bun.sleep(interval);
+  }
+}
+
+type TestHook = {
+  connected(): boolean;
+  request(msg: { type: string; [key: string]: unknown }): Promise<string | null>;
+};
+
+/**
+ * Wait until the page has caught up and stopped moving: every command it sent
+ * has its result, and every broadcast before them is applied (a ping on its
+ * control socket, whose result the server sends after them), React has
+ * committed, and no finite, time-based animation runs. Use after an action, a REST call,
+ * or an `update_config` command, instead of a sleep. `writeConfig` reloads
+ * through the file watcher, later: wait for the config field in the store.
+ */
+export async function settled(page: Page, timeout = 30_000) {
+  await waitForAsync(
+    page,
+    async () => {
+      const hook = (window as unknown as { __btmuxTest?: TestHook }).__btmuxTest;
+      // Requests on a closed socket fail with a toast.
+      if (!hook?.connected()) return false;
+      const answered = await Promise.race([
+        hook.request({ type: 'ping' }).then((error) => error === null),
+        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 3000)),
+      ]);
+      if (!answered) return false;
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      // Endless and scroll-driven ones never finish.
+      return !document
+        .getAnimations()
+        .some(
+          (animation) =>
+            animation.playState === 'running' &&
+            animation.timeline instanceof DocumentTimeline &&
+            animation.effect?.getTiming().iterations !== Infinity,
+        );
+    },
+    undefined,
+    timeout,
+  );
+}
+
+/**
+ * Send a control command on the page's socket and wait for its result, whose
+ * broadcasts the page has applied by then. Throws the command's error.
+ */
+export async function command(page: Page, msg: { type: string; [key: string]: unknown }) {
+  await waitForAsync(page, () => !!(window as unknown as { __btmuxTest?: TestHook }).__btmuxTest?.connected());
+  const error = await page.evaluate(
+    (msg) => (window as unknown as { __btmuxTest: TestHook }).__btmuxTest.request(msg),
+    msg,
+  );
+  if (error) throw new Error(`${msg.type} failed: ${error}`);
+}
+
+/**
+ * Write the stack's config.toml: `toml` after the stack's base settings
+ * (`animations = false` unless the file opts in), which `toml` may override.
+ */
+export function writeConfig(toml: string) {
+  const home = process.env.BTMUX_TEST_CONFIG_HOME;
+  if (!home) throw new Error('BTMUX_TEST_CONFIG_HOME is not set');
+  const base = (process.env.BTMUX_TEST_BASE_CONFIG ?? '').split('\n').filter((line) => {
+    const key = /^([\w-]+)\s*=/.exec(line)?.[1];
+    return line && !(key && new RegExp(`^${key}\\s*=`, 'm').test(toml.split(/^\[/m)[0]));
+  });
+  writeFileSync(path.join(home, 'btmux', 'config.toml'), [...base, toml].join('\n'));
 }
 
 // The stack's trace dir; the stack deletes it with its logs when the file passes.
