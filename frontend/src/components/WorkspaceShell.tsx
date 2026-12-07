@@ -315,8 +315,9 @@ function AgentsNavItem({
       // The rail's tooltip shows the label, so it carries the counts.
       label={rail && counts.length ? `Agents · ${counts.join(' · ')}` : 'Agents'}
       aria-label={counts.length ? `Agents, ${counts.join('; ')}` : undefined}
-      // Rows of dots grow the item rather than overflow it.
-      className={dots.length ? 'h-auto min-h-(--size-element-md) py-1' : undefined}
+      // Rows of dots grow the item rather than overflow it. On the rail, the icon
+      // keeps its place, so the badge above it stays clear of Panes.
+      className={dots.length ? `h-auto min-h-(--size-element-md) ${rail ? 'pt-2 pb-1' : 'py-1'}` : undefined}
       icon={
         <VStack hAlign="center" gap={0.5} className="shrink-0">
           {/* The rail clips endContent, so the count rides on the icon. */}

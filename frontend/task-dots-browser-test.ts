@@ -164,6 +164,10 @@ try {
     await agentsLabel(page),
     'Agents, 16 tasks running: 4 planning, 11 implementing, 1 in review; 1 needs you',
   );
+  // The rail's badge stays within the item, clear of Panes above.
+  const badge = (await page.locator('[data-needs-you]').boundingBox())!;
+  const agentsItem = (await page.locator('a[href^="/agents"]').first().boundingBox())!;
+  assert(badge.y >= agentsItem.y - 0.5, `the badge pokes ${agentsItem.y - badge.y}px above the item`);
 
   // Expanded, the dots sit inline before the badge.
   await page.evaluate(() => localStorage.setItem('btmux-nav-collapsed', 'false'));
@@ -189,6 +193,20 @@ try {
   );
   await phoneContext.close();
 
+  // Answered, the review's fix ends the steps: with no remote, it waits on the user to clean up, teal and steady.
+  rmSync(path.join(agents, 'ask'));
+  await waitForAsync(
+    page,
+    (id) => document.querySelector(`[data-task-dot="${id}"]`)?.getAttribute('data-task-stage') === 'merge',
+    first.id,
+    60_000,
+  );
+  const ready = (await dots(page)).find((d) => d.id === first.id)!;
+  assert.equal(ready.color, colors.teal);
+  assert(!ready.moving && !ready.animations.includes('btm-agent-breathe'), 'a task past its steps is steady');
+  await page.locator('[data-needs-you]').waitFor({ state: 'detached' });
+  assert.equal(await agentsLabel(page), 'Agents, 16 tasks running: 4 planning, 11 implementing, 1 at the pull request');
+
   // No pulse without animations.
   await page.evaluate(async () => {
     const { useStore } = await import('/src/state/store.tsx' as string);
@@ -198,7 +216,6 @@ try {
   for (const d of await dots(page)) assert.deepEqual(d.animations, [], `#${d.id} still animates`);
 
   // Canceling the lead cancels those blocked on it: no dots.
-  rmSync(path.join(agents, 'ask'));
   await api(`/api/tasks/${first.id}/action`, { type: 'cancel' });
   await page.locator('[data-task-dot]').first().waitFor({ state: 'detached', timeout: 30_000 });
   assert.deepEqual(errors, []);
