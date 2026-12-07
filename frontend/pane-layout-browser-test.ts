@@ -16,7 +16,7 @@ try {
     Element.prototype.animate = function (keyframes, options) {
       const animation = animate.call(this, keyframes, options);
       const pause = (window as any).__pauseMotion;
-      if (pause && typeof options === 'object' && options.id === pause.id) {
+      if (pause && options && typeof options === 'object' && options.id === pause.id) {
         animation.pause();
         const duration = animation.effect?.getComputedTiming().duration;
         if (pause.progress !== undefined && typeof duration === 'number') {
@@ -157,11 +157,13 @@ try {
         ),
       [id, selector] as const,
     );
-  /** Stops pausing motions and plays those paused. */
+  /** Stops pausing motions and plays those paused, giving how many now run. */
   const resumeMotion = () =>
     page.evaluate(() => {
       (window as any).__pauseMotion = null;
-      document.getAnimations().forEach((animation) => animation.playState === 'paused' && animation.play());
+      const paused = document.getAnimations().filter((animation) => animation.playState === 'paused');
+      paused.forEach((animation) => animation.play());
+      return paused.filter((animation) => animation.playState === 'running').length;
     });
   const divider = async () => (await page.locator('[style*="col-resize"]').last().boundingBox())!;
 
@@ -197,7 +199,7 @@ try {
   await motionPaused('pane-motion', `[data-pane-id="${left}"][style]`);
   const splitFrames = await frames;
   const midWidth = await width(left);
-  await resumeMotion();
+  assert((await resumeMotion()) > 0, 'the motion plays on');
   await settled();
   const halfWidth = await width(left);
   assert.equal(await resizes(left), 1, 'the terminal resizes once');
@@ -423,7 +425,7 @@ try {
   const tile = (await page.locator(`[data-overview-window="${zoomed.windowId}"]`).boundingBox())!;
   const out = await zoomWidthAt(0.1);
   const end = await zoomWidthAt(0.999);
-  await resumeMotion();
+  assert((await resumeMotion()) > 0, "the zoom plays on");
   await settled();
   assert(
     out < fullStage.width - 50 && out > tile.width + 20,

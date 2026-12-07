@@ -222,6 +222,7 @@ export function animateZoom(
     behind.animate({ opacity: out ? [0, 1] : [1, 0] }, options),
   ];
   restyle(el);
+  restyle(behind);
   animations[0].onfinish = done;
   return () => animations.forEach((animation) => animation.cancel());
 }
