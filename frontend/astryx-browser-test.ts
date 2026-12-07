@@ -1,7 +1,6 @@
 /** Run with `just test-browser`, or against a running stack with BTMUX_TEST_URL and BTMUX_AUTH_TOKEN. */
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright';
-import { waitForAsync } from './browser-test-utils';
+import { launchBrowser, waitForAsync } from './browser-test-utils';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -36,7 +35,7 @@ assert(response.ok);
 const session = await response.json();
 const snapshot = await (await fetch(`${url}/api/sessions/${session.id}`, { headers })).json();
 const pane = snapshot.windows[0].panes[0].id;
-const browser = await chromium.launch({ headless: true, channel: process.env.BTMUX_TEST_BROWSER });
+const browser = await launchBrowser();
 try {
   const startup = await browser.newContext();
   await startup.addInitScript(

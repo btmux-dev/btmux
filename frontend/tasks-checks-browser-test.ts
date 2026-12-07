@@ -4,8 +4,8 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { chromium, type Page } from 'playwright';
-import { waitForAsync } from './browser-test-utils';
+import type { Page } from 'playwright';
+import { launchBrowser, waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const backend = process.env.BTMUX_TEST_BACKEND_URL ?? url;
@@ -65,7 +65,7 @@ assert(configHome, 'BTMUX_TEST_CONFIG_HOME is required');
 mkdirSync(path.join(configHome, 'btmux'), { recursive: true });
 writeFileSync(path.join(configHome, 'btmux', 'config.toml'), '[tasks]\ninterface = "tui"\n');
 
-const browser = await chromium.launch({ headless: true, channel: process.env.BTMUX_TEST_BROWSER });
+const browser = await launchBrowser();
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 const page = await context.newPage();
 try {

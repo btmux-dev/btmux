@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { chromium, type Page } from 'playwright';
-import { waitForAsync } from './browser-test-utils';
+import type { Page } from 'playwright';
+import { launchBrowser, waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -204,7 +204,7 @@ const clickPage = async (page: Page, x: number, y: number) => {
 const frameCount = (page: Page) => page.evaluate(() => (window as any).browserFrames as number);
 const openSockets = (page: Page) => page.evaluate(() => (window as any).browserSockets.filter((s: WebSocket) => s.readyState === 1).length);
 
-const browser = await chromium.launch({ headless: true, channel: process.env.BTMUX_TEST_BROWSER });
+const browser = await launchBrowser();
 try {
   const context = await browser.newContext({
     viewport: { width: 1200, height: 800 },

@@ -1,11 +1,8 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
+import { launchBrowser } from './browser-test-utils';
 
-const browser = await chromium.launch({
-  headless: true,
-  channel: process.env.BTMUX_TEST_BROWSER,
-  args: ['--enable-unsafe-webgpu'],
-});
+const browser = await launchBrowser(chromium, { args: ['--enable-unsafe-webgpu'] });
 try {
   const page = await browser.newPage();
   await page.goto(process.env.BTMUX_TEST_URL ?? 'http://localhost:5173');

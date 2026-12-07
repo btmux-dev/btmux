@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { devices, webkit, type Page, type WebSocketRoute } from 'playwright';
-import { waitForAsync } from './browser-test-utils';
+import { launchBrowser, waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -99,7 +99,7 @@ async function write(page: Page, data: string) {
   }, data);
 }
 
-const browser = await webkit.launch({ headless: true });
+const browser = await launchBrowser(webkit);
 try {
   const desktop = await browser.newPage({ viewport: { width: 1200, height: 800 } });
   await connect(desktop);

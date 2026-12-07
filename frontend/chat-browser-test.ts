@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { chromium, devices, webkit, type Locator, type Page } from 'playwright';
-import { waitForAsync } from './browser-test-utils';
+import { devices, webkit, type Locator, type Page } from 'playwright';
+import { launchBrowser, waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -91,7 +91,7 @@ async function createChat(page: Page, body: Record<string, unknown>): Promise<st
   return pane_id;
 }
 
-const browser = await chromium.launch({ headless: true, channel: process.env.BTMUX_TEST_BROWSER });
+const browser = await launchBrowser();
 try {
   const context = await browser.newContext({ viewport: { width: 1300, height: 900 } });
   const page = await context.newPage();
@@ -831,7 +831,7 @@ try {
 }
 
 // On a phone, the composer sits above the dock.
-const phone = await webkit.launch({ headless: true });
+const phone = await launchBrowser(webkit);
 try {
   const context = await phone.newContext({ ...devices['iPhone 15'] });
   const page = await context.newPage();

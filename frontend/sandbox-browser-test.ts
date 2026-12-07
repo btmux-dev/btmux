@@ -1,11 +1,10 @@
 /** Run with `bun browser-test-stack.ts sandbox-browser-test.ts`, which puts a fake `multipass` on the server's PATH. */
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { waitForAsync } from './browser-test-utils';
+import { launchBrowser, waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const backendUrl = process.env.BTMUX_TEST_BACKEND_URL;
@@ -61,7 +60,7 @@ const local = await (
   await api('/api/sessions', { method: 'POST', body: JSON.stringify({ name: 'local', cwd: feat }) })
 ).json();
 
-const browser = await chromium.launch({ headless: true, channel: process.env.BTMUX_TEST_BROWSER });
+const browser = await launchBrowser();
 const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
 try {
   const errors: string[] = [];
