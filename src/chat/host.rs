@@ -330,8 +330,11 @@ impl Host {
                 _ = held_until(&self.held) => self.release_held(),
                 message = link_in.recv(), if self.link.is_some() => match message {
                     Some(LinkIn::Welcome { last_seq, replay, .. }) => {
+                        // The first welcome, late: the server took this host
+                        // for one reconnecting, keeping an old agent's work.
+                        let late = self.alone;
                         let mut events = self.replay(last_seq);
-                        events.extend(self.restate_background());
+                        events.extend(self.restate_background(late));
                         let _ = replay.send(events);
                     }
                     Some(LinkIn::Command { command: HostCommand::Stop, .. }) => return Exit::Stop,
@@ -519,10 +522,10 @@ impl Host {
     }
 
     /// The background work again, for a server that may have lost it (its
-    /// copy is from a file after an upgrade).
-    fn restate_background(&mut self) -> Vec<SeqEvent> {
+    /// copy is from a file after an upgrade), or, `always`, have another's.
+    fn restate_background(&mut self, always: bool) -> Vec<SeqEvent> {
         let tasks = &self.transcript.state().background;
-        if tasks.is_empty() || self.held.is_some() {
+        if (tasks.is_empty() && !always) || self.held.is_some() {
             return Vec::new();
         }
         let tasks = tasks.clone();
@@ -1003,9 +1006,14 @@ mod tests {
         let sent: Vec<_> = host.replay(5).iter().map(|event| event.seq).collect();
         assert_eq!(sent, [6, 7]);
         assert_eq!(host.transcript.last_seq(), 7);
+        // Its agent's work, none, replaces what an old one's server copy had.
+        let restated = host.restate_background(true);
+        assert!(matches!(&restated[..],
+            [SeqEvent { seq: 8, event: ChatEvent::Background { tasks }, .. }] if tasks.is_empty()));
+        assert!(host.restate_background(false).is_empty());
         // Later welcomes resend as usual.
         let sent: Vec<_> = host.replay(6).iter().map(|event| event.seq).collect();
-        assert_eq!(sent, [7]);
+        assert_eq!(sent, [7, 8]);
     }
 
     #[test]
@@ -1064,7 +1072,7 @@ mod tests {
         assert!(host.held.is_some());
         assert_eq!(Shown::of(host.transcript.state()).state, Waiting);
         // A reconnect doesn't restate work that ended.
-        assert!(host.restate_background().is_empty());
+        assert!(host.restate_background(false).is_empty());
         host.release_held();
         assert_eq!(Shown::of(host.transcript.state()).state, Done);
         assert!(host.transcript.state().background.is_empty());
