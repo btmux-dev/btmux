@@ -290,7 +290,10 @@ async function claude() {
     if (interrupted) result('error_during_execution', true);
     else result('success', false, 'Done.');
     if (!interrupted && suggests && text && /suggest/i.test(text))
-      setTimeout(() => send({ type: 'prompt_suggestion', suggestion: 'run the tests', uuid: crypto.randomUUID(), session_id: session }), 50);
+      setTimeout(() => {
+        const suggestion = /suggest long/i.test(text) ? `run ${'the slow tests and '.repeat(30)}report back` : 'run the tests';
+        send({ type: 'prompt_suggestion', suggestion, uuid: crypto.randomUUID(), session_id: session });
+      }, 50);
     next();
   }
   function next() {
