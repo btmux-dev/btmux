@@ -246,7 +246,12 @@ try {
       .querySelector('[data-popup] [data-pane-terminal] textarea')!
       .dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
   });
-  await popupShows('paste-');
+  // Not just "paste-ready": the uploaded file's path, which may wrap.
+  await page.waitForFunction(
+    (sel) => /paste-[0-9a-f]+\.png/.test(document.querySelector<HTMLElement>(sel)?.innerText.replace(/\s+/g, '') ?? ''),
+    POPUP,
+    { timeout: 15_000 },
+  );
   await page.keyboard.press('Enter');
   await popupShows('got=CLIP_MARKER,');
   // Long paths wrap.
