@@ -8,6 +8,8 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+## [0.0.244] - 2026-12-08
+
 ### Changed
 
 - The Homebrew cask also installs the `btmux` command, from the app, so it
