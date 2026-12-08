@@ -8,6 +8,8 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+## [0.0.243] - 2026-12-08
+
 ### Added
 
 - Claude Code chats show the agent's guess at your next prompt as dimmed
