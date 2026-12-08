@@ -35,15 +35,19 @@ function linkify(text: string): ReactNode {
  * stay for good, invisible. End it for Astryx then.
  */
 async function finishExit(key: string) {
-  const row = document.querySelector(`[data-btm-toast="${key}"]`)?.closest<HTMLElement>('[data-toast-id]');
-  for (let tries = 0; row?.isConnected && tries < 30; tries++) {
+  const body = document.querySelector(`[data-btm-toast="${key}"]`);
+  const row = body?.closest<HTMLElement>('[data-toast-id]');
+  // An overwrite in place hands the row to its replacement: leave that be.
+  const ours = () =>
+    !!body?.isConnected && body.getAttribute('data-btm-toast') === key && !!row?.isConnected && row.contains(body);
+  for (let tries = 0; row && ours() && tries < 30; tries++) {
     // Until React renders the row as exiting and its collapse starts.
     await new Promise((resolve) => setTimeout(resolve, 100));
     const collapse = row
       .getAnimations()
       .find((a) => a instanceof CSSTransition && a.transitionProperty === 'grid-template-rows');
     if (collapse && (await collapse.finished.then(() => true).catch(() => false))) continue;
-    if (row.isConnected)
+    if (ours())
       row.dispatchEvent(new TransitionEvent('transitionend', { bubbles: true, propertyName: 'grid-template-rows' }));
   }
 }
