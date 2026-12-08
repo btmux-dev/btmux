@@ -285,8 +285,8 @@ export function PhoneDock({ sessionId, send }: { sessionId: string; send: (messa
         <div
           role="toolbar"
           aria-label="Quick actions"
-          // 40px keys: a little smaller, still easy to tap.
-          className="btm-toolbar-glass [&_button]:size-10 [&>*]:shrink-0"
+          // 40px keys: a little smaller, still easy to tap. Not in menu sheets or popovers rendered here.
+          className="btm-toolbar-glass [&_button:not(:is(dialog,[popover])_button)]:size-10 [&>*]:shrink-0"
           style={{ ...card(theme), display: 'flex', alignItems: 'center', gap: 2, padding: 2, overflowX: 'auto' }}
         >
           {!agentsShown && hide}
@@ -318,7 +318,8 @@ export function PhoneDock({ sessionId, send }: { sessionId: string; send: (messa
           ref={toolbarRef}
           role="toolbar"
           aria-label="Quick actions"
-          className="btm-toolbar-glass min-w-0 [&_button]:size-11"
+          // Not in menu sheets or popovers rendered here.
+          className="btm-toolbar-glass min-w-0 [&_button:not(:is(dialog,[popover])_button)]:size-11"
           style={{
             ...card(theme),
             display: 'flex',

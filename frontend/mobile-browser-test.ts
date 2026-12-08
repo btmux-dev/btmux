@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { devices, webkit, type Page, type WebSocketRoute } from 'playwright';
-import { launchBrowser, poll, waitForAsync } from './browser-test-utils';
+import { launchBrowser, poll, settled, waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -310,6 +310,40 @@ try {
   // The buttons stay above the keyboard, which shrinks the visual viewport.
   const setViewportHeight = (height: string) =>
     page.evaluate((height) => document.documentElement.style.setProperty('--btm-viewport-height', height), height);
+  // A dock menu's sheet keeps its own row size: the dock's button sizing (44px, 40px when compact)
+  // stops at the sheet, and each label stays level with its icon.
+  const checkChatSheet = async (size: number) => {
+    const chatButton = page.getByRole('toolbar', { name: 'Quick actions' }).getByRole('button', { name: 'Chat' });
+    const chatBox = (await chatButton.boundingBox())!;
+    assert.deepEqual([chatBox.width, chatBox.height], [size, size], `dock buttons are ${size}px`);
+    await chatButton.tap();
+    const chatSheet = page.locator('[data-phone-dock] dialog[open]');
+    await chatSheet.getByRole('button', { name: 'Claude Code' }).waitFor();
+    await settled(page);
+    // Each row is an icon beside its action button, which holds the label.
+    const rows = await chatSheet.evaluate((sheet) =>
+      [...sheet.querySelectorAll('button')]
+        .filter((button) => button.textContent?.trim())
+        .map((button) => {
+          let row: Element = button;
+          while (!row.querySelector('svg') && row.parentElement && row !== sheet) row = row.parentElement;
+          const icon = row.querySelector('svg')!.getBoundingClientRect();
+          const label = button.querySelector('span')!.getBoundingClientRect();
+          return {
+            name: button.textContent!.trim(),
+            height: button.getBoundingClientRect().height,
+            offIcon: Math.abs(label.top + label.height / 2 - (icon.top + icon.height / 2)),
+          };
+        }),
+    );
+    assert(rows.length > 0, 'the sheet has rows');
+    for (const row of rows) {
+      assert(row.height < size, `${row.name}: the row is ${row.height}px tall, as tall as a ${size}px dock button`);
+      assert(row.offIcon <= 2, `${row.name}: the label is ${row.offIcon}px off the icon's center`);
+    }
+    await page.keyboard.press('Escape');
+    await chatSheet.waitFor({ state: 'detached' });
+  };
   // An armed Ctrl stays armed as the dock compacts.
   await keys('Ctrl').tap();
   await setViewportHeight('300px');
@@ -336,6 +370,7 @@ try {
   assert(hide.y + hide.height <= 300, `buttons end at ${hide.y + hide.height}px`);
   assert.equal(await keys('Ctrl').getAttribute('aria-pressed'), 'true');
   await keys('Ctrl').tap();
+  await checkChatSheet(40);
   await setViewportHeight(`${fit.viewport}px`);
 
   // Taps keep the terminal focused, so the keyboard stays open.
@@ -833,6 +868,7 @@ try {
   await overviewButton.tap();
   await page.locator('[data-overview]').waitFor({ state: 'detached' });
   assert.equal(await overviewButton.getAttribute('aria-pressed'), 'false');
+  await checkChatSheet(44);
   // Phones open it from the quick actions, opposite the minimap.
   await page.getByRole('toolbar', { name: 'Quick actions' }).getByRole('button', { name: 'Switch session' }).tap();
   const switcher = page.getByRole('dialog', { name: 'Sessions', exact: true });
