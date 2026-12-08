@@ -8,11 +8,14 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+## [0.0.245] - 2026-12-08
+
 ### Added
 
 - Key bindings without the prefix, like tmux's `bind -n`: a `[root-keys]`
   table maps actions to keys, such as `navigate-left = "C-h"`. None are bound
-  by default, since these keys never reach programs in panes.
+  by default, since these keys never reach programs in panes
+  ([#317](https://github.com/btmux-dev/btmux/pull/317)).
 
 ### Fixed
 
