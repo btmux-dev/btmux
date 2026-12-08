@@ -425,10 +425,12 @@ try {
   await page.keyboard.press('ControlOrMeta+End');
   await page.keyboard.type('imp');
   const completions = page.locator('.cm-tooltip-autocomplete');
-  // Enter right after the list opens is ignored (autocomplete's interaction delay).
-  const acceptCompletion = async () => {
-    // Delay: autocomplete's interaction delay is time, not state.
+  const completionsTakeKeys = async () => {
+    // Delay: autocomplete ignores Enter and arrows for its interaction delay (75 ms).
     await page.waitForTimeout(150);
+  };
+  const acceptCompletion = async () => {
+    await completionsTakeKeys();
     await page.keyboard.press('Enter');
   };
   await completions.locator('.cm-completionLabel', { hasText: 'importedThing' }).waitFor();
@@ -510,6 +512,7 @@ try {
       tokens: [...el.childNodes].map((n) => [n.textContent, n instanceof Element ? getComputedStyle(n).color : null]),
     }));
   const states = [await detailColors()];
+  await completionsTakeKeys();
   await page.keyboard.press('ArrowDown');
   await until('the selection moved', async () => (await detailColors()).selected !== states[0].selected);
   states.push(await detailColors());
