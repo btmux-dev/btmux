@@ -62,9 +62,9 @@ actions, saved state, and API types can change in any release.
 - A toast dismissed or timing out just as a dialog opens or closes no longer
   stays behind invisibly.
 - The editor keeps focus when its file is reloaded while vim's `:` line or
-  search is open, and after the Reload, Keep mine, or Overwrite buttons and
-  "Fit to this screen".
-- The editor's jump list (Ctrl-O, Go Back) no longer errors on edits to a
+  search is open, and after the Reload, Keep mine, or Overwrite buttons.
+- A terminal keeps focus after **Fit to this screen**.
+- The editor's jump list (Ctrl+O, Go Back) no longer errors on edits to a
   file that shrank while it wasn't shown.
 
 ## [0.0.242] - 2026-12-07
