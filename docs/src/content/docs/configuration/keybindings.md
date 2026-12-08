@@ -53,6 +53,31 @@ modifiers. Setting a key replaces the action's default binding.
 [native editor](../features/native-editor.md#actions)'s `editor-*` actions.
 Every action is also in the command palette.
 
+## Keys without the prefix
+
+`[root-keys]` binds keys that run an action on their own, like tmux's
+`bind -n`. Use it for keys you press often, such as moving between panes with
+`Ctrl+H`/`J`/`K`/`L`. It takes action names and keys as `[keys]` does.
+
+```toml
+[root-keys]
+navigate-left = "C-h"
+navigate-down = "C-j"
+navigate-up = "C-k"
+navigate-right = "C-l"
+```
+
+A key bound here never reaches the program in the pane. To shells,
+`Ctrl+H`, `J`, `K`, and `L` are Backspace, newline, kill-line, and
+clear-screen, so nothing is bound by default. Vim in a pane loses them too.
+
+They work only while a terminal or popup has focus. The native editor,
+Neovim, VS Code, and the browser shown over a pane keep them while they have
+focus, as do menus, text fields, dialogs, and a task's terminal in the Agents
+view. After the prefix, the next key
+is always the prefix's, as in tmux. Shift counts: `C-g` and `C-G` are
+different keys. Key help (`<prefix> + ?`) lists them under **No prefix**.
+
 ## VS Code keys
 
 These work without the prefix, as in VS Code, in the pane or popup that has

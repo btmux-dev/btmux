@@ -79,10 +79,16 @@ const UNAVAILABLE_EDITOR: Record<string, (config: ClientConfig | null) => boolea
 /** A palette entry, with the keys that run it without the prefix. */
 type PaletteItem = Command & { editorKeys?: EditorKey[] };
 
-/** VS Code's keys for an action, as palette keys, if they're on. */
+/** An action's `[root-keys]`, as palette keys. */
+function rootKeys(action: string, config: ClientConfig | null): EditorKey[] {
+  return (config?.root_binds ?? []).filter((bind) => bind.action === action).map((bind) => ({ caps: [bind.key] }));
+}
+
+/** An action's root keys, then VS Code's if they're on, as palette keys. */
 function chordKeys(action: string, config: ClientConfig | null): EditorKey[] {
-  if (!getVscodeKeys(config)) return [];
-  return workbenchKeysFor(action).map((key) => ({ caps: [cmKeyCap(key)] }));
+  const root = rootKeys(action, config);
+  if (!getVscodeKeys(config)) return root;
+  return [...root, ...workbenchKeysFor(action).map((key) => ({ caps: [cmKeyCap(key)] }))];
 }
 
 /** Keybinding actions as palette entries, after the server's own commands. */
@@ -102,7 +108,9 @@ function actionCommands(commands: Command[], config: ClientConfig | null): Palet
         label: actionLabel(action, config?.popups),
         description: bound ? `${prefix}, then ${bound.join(' or ')}` : '',
         confirm: null,
-        editorKeys: EDITOR_COMMANDS.includes(action) ? editorKeys(action, vim) : chordKeys(action, config),
+        editorKeys: EDITOR_COMMANDS.includes(action)
+          ? [...rootKeys(action, config), ...editorKeys(action, vim)]
+          : chordKeys(action, config),
       };
     });
 }
