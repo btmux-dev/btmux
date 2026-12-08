@@ -170,9 +170,19 @@ try {
   // Open pane sockets, to drop them, and replays finished.
   const paneSockets: { close(): Promise<void> }[] = [];
   let replays = 0;
+  // Resize frames the page sent, by pane.
+  const resizes = new Map<string, string[]>();
   await page.routeWebSocket(/\/ws\/pane\//, (socket) => {
     const server = socket.connectToServer();
     paneSockets.push(socket, server);
+    const pane = new URL(socket.url()).pathname.split('/').pop()!;
+    socket.onMessage((message) => {
+      if (typeof message === 'string' && JSON.parse(message).type === 'resize') {
+        const { cols, rows } = JSON.parse(message);
+        resizes.set(pane, [...(resizes.get(pane) ?? []), `${cols}x${rows}`]);
+      }
+      server.send(message);
+    });
     server.onMessage((message) => {
       if (typeof message === 'string' && JSON.parse(message).type === 'ready') replays++;
       if (coalesceOwnership && typeof message === 'string') {
@@ -1107,10 +1117,171 @@ try {
   await page.locator('[data-task-timeline="1"] [data-timeline-track="1"]').waitFor();
   await page.getByRole('button', { name: 'Timeline', exact: true }).tap();
   await page.getByRole('radio', { name: 'List', exact: true }).tap();
+
+  // Stacked among the details, a task's agent fills the detail area once scrolled to, chat or terminal.
+  const shownWindow = await page.evaluate(async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    const [session] = useStore.getState().allSessions;
+    return session.windows[session.active_window].id;
+  });
+  const chatResponse = await api('/api/chats', {
+    method: 'POST',
+    body: JSON.stringify({ session_id: firstSession.id, agent: 'claude', prompt: 'hello there' }),
+  });
+  if (!chatResponse.ok) assert.fail(await chatResponse.text());
+  const { pane_id: chatAgent } = await chatResponse.json();
+  const terminalResponse = await api(`/api/sessions/${firstSession.id}/windows`, {
+    method: 'POST',
+    body: '{"name":"task-terminal","select":false}',
+  });
+  if (!terminalResponse.ok) assert.fail(await terminalResponse.text());
+  const { pane_id: terminalAgent } = await terminalResponse.json();
+  const showTask = async (id: number, pane: string) => {
+    await page.evaluate(
+      async ({ id, pane }) => {
+        const { useStore } = await import('/src/state/store.tsx' as string);
+        const agent = { cli: 'claude', model: null, effort: null };
+        const now = Date.now() / 1000;
+        const step = {
+          kind: 'implement', stage: null, agent, pane_id: pane, launched: true, started_at: now - 60, ended_at: null,
+          report: null, reported_at: null, head: null, restarted: false, reminded: false, models: [], chat: null,
+          usage: null, attempts: [], waits: [], model_window: null,
+        };
+        const task = {
+          id, title: `An agent on a phone ${id}`, body: 'Its description.', repo: '/r', repo_root: '/r', repo_name: 'r',
+          base: 'main', base_commit: null, plan: null, implementer: agent, planner_implements: false, stages: [],
+          merge: 'manual', planner_questions: 'ask', implementer_questions: 'ask', reviewer_questions: 'decide',
+          interface: 'tui', permissions: 'auto', created_at: now - 120, finished_at: null, phase: 'running',
+          steps: [step], session_id: null, window_id: null, shell_pane: null, planner_pane: null,
+          implementer_pane: pane, worktree: null, branch: null, created_session: false, pr: null,
+          merge_requested_at: null, merge_duration: null, merge_armed: false, marked_ready: null, attention: null,
+          waits: [], usage: null, cleaned_up: false, check_rounds: [], request: null, dependencies: [],
+          cancel_reason: null,
+        };
+        const state = useStore.getState();
+        useStore.setState({ tasks: [task] });
+        state.navigateFn(`/agents/tasks/${id}`);
+      },
+      { id, pane },
+    );
+    await page.waitForURL(new RegExp(`/agents/tasks/${id}$`));
+    await page.locator(`[data-task-agent="${pane}"]`).waitFor();
+    await settled(page);
+  };
+  // The agent's panel scrolled to the detail's top, or its box to the bottom; the box and the area, in CSS pixels.
+  const agentGeometry = (pane: string) =>
+    page.evaluate((pane) => {
+      const box = document.querySelector<HTMLElement>(`[data-task-agent="${pane}"]`)!;
+      const panel = box.closest<HTMLElement>('[data-task-agent-panel]')!;
+      const detail = box.closest<HTMLElement>('[data-task-detail]')!;
+      detail.scrollTop += panel.getBoundingClientRect().top - detail.getBoundingClientRect().top;
+      const area = detail.parentElement!.getBoundingClientRect();
+      // In a short area, as much of the role row as fits.
+      detail.scrollTop += Math.max(0, box.getBoundingClientRect().bottom - area.bottom);
+      const rect = box.getBoundingClientRect();
+      const scroller = box.querySelector('[data-chat-scroller]')?.getBoundingClientRect();
+      const input = box.querySelector('textarea')?.getBoundingClientRect();
+      return {
+        area: { top: area.top, bottom: area.bottom, height: area.height },
+        box: { top: rect.top, bottom: rect.bottom, height: rect.height },
+        messages: scroller?.height ?? null,
+        inputBottom: input?.bottom ?? null,
+        scrollTop: detail.scrollTop,
+      };
+    }, pane);
+  const checkFills = (geometry: Awaited<ReturnType<typeof agentGeometry>>, what: string) => {
+    const { area, box } = geometry;
+    assert(box.height >= area.height * 0.8, `${what}: the agent is ${box.height}px tall in a ${area.height}px area`);
+    assert(box.top >= area.top && box.bottom <= area.bottom + 1, `${what}: the agent spans ${box.top}-${box.bottom}px, outside the area's ${area.top}-${area.bottom}px`);
+  };
+  await showTask(1, chatAgent);
+  await page.locator(`[data-task-agent="${chatAgent}"]`).getByRole('textbox', { name: 'Message' }).waitFor();
+  const chatGeometry = await agentGeometry(chatAgent);
+  checkFills(chatGeometry, 'chat');
+  const { messages, box: chatBox } = chatGeometry;
+  assert(messages! >= chatBox.height / 2, `the chat's messages get ${messages}px of ${chatBox.height}px`);
+  // The keyboard shrinks the visual viewport, and the agent with it: its composer stays in view.
+  await setViewportHeight('450px');
+  await waitForAsync(
+    page,
+    ({ pane, height }) => document.querySelector(`[data-task-agent="${pane}"]`)!.getBoundingClientRect().height < height,
+    { pane: chatAgent, height: chatBox.height },
+  );
+  await settled(page);
+  const keyboardGeometry = await agentGeometry(chatAgent);
+  checkFills(keyboardGeometry, 'chat with the keyboard up');
+  assert(keyboardGeometry.inputBottom! <= keyboardGeometry.area.bottom, 'the composer stays above the keyboard');
+  await setViewportHeight(`${fit.viewport}px`);
+
+  await showTask(2, terminalAgent);
+  await page.locator(`[data-task-agent="${terminalAgent}"] [data-pane-terminal]`).waitFor();
+  await waitForAsync(page, (pane) => !!document.querySelector(`[data-task-agent="${pane}"] [data-task-terminal]`)?.checkVisibility(), terminalAgent);
+  await settled(page);
+  checkFills(await agentGeometry(terminalAgent), 'terminal');
+  const terminalRows = () =>
+    page.evaluate(async (pane) => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      return useStore.getState().terminals.get(pane).rows as number;
+    }, terminalAgent);
+  const tallRows = await terminalRows();
+  assert(tallRows >= 15, `the terminal has ${tallRows} rows`);
+  // One fit for the keyboard, to the smaller box, not one per step on the way.
+  const reportedBefore = resizes.get(terminalAgent)?.length ?? 0;
+  await setViewportHeight('450px');
+  await waitForAsync(page, async ({ pane, rows }) => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    return useStore.getState().terminals.get(pane).rows < rows;
+  }, { pane: terminalAgent, rows: tallRows });
+  await settled(page);
+  checkFills(await agentGeometry(terminalAgent), 'terminal with the keyboard up');
+  assert.equal(resizes.get(terminalAgent)!.length - reportedBefore, 1, `resizes: ${resizes.get(terminalAgent)}`);
+  await setViewportHeight(`${fit.viewport}px`);
+  await waitForAsync(page, async ({ pane, rows }) => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    return useStore.getState().terminals.get(pane).rows === rows;
+  }, { pane: terminalAgent, rows: tallRows });
+  // A swipe over an unfocused full-screen agent scrolls the details, not the agent.
+  // Full screen locally, as the swipe test above does, with the agent's input recorded.
+  await page.evaluate(async (pane) => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    const term = useStore.getState().terminals.get(pane);
+    const record = window as unknown as { input: string; term: unknown };
+    record.input = '';
+    record.term = term;
+    term.onData((bytes: Uint8Array) => (record.input += new TextDecoder().decode(bytes)));
+  }, terminalAgent);
+  await write(page, '\x1b[?1049h');
+  const swiped = await page.evaluate((pane) => {
+    const detail = document.querySelector<HTMLElement>('[data-task-detail]')!;
+    detail.scrollTop = detail.scrollHeight;
+    const before = detail.scrollTop;
+    const element = document.querySelector(`[data-task-agent="${pane}"] [data-pane-terminal]`)!;
+    const target = element.querySelector('.term-row') ?? element;
+    const rect = element.getBoundingClientRect();
+    const send = (type: string, y: number) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      const touches = type === 'touchend' ? [] : [{ identifier: 1, clientX: rect.left + 50, clientY: y }];
+      Object.defineProperty(event, 'touches', { value: touches });
+      target.dispatchEvent(event);
+    };
+    const start = Math.max(rect.top, detail.getBoundingClientRect().top) + 20;
+    send('touchstart', start);
+    for (let y = start + 10; y <= start + 100; y += 10) send('touchmove', y);
+    send('touchend', start + 100);
+    return before - detail.scrollTop;
+  }, terminalAgent);
+  assert(swiped >= 90, `the swipe scrolled the details by ${swiped}px`);
+  assert.equal(await takeInput(page), '', 'the agent got no keys from the swipe');
+  await write(page, '\x1b[?1049l');
+  await api(`/api/panes/${terminalAgent}`, { method: 'DELETE' });
+  await api(`/api/panes/${chatAgent}`, { method: 'DELETE' });
+  assert((await api(`/api/windows/${shownWindow}/select`, { method: 'POST' })).ok);
   await page.evaluate(async () => {
     const { useStore } = await import('/src/state/store.tsx' as string);
     useStore.setState({ tasks: [] });
+    useStore.getState().navigateFn('/agents/tasks');
   });
+  await page.waitForURL(/\/agents\/tasks$/);
   await quick.getByRole('button', { name: 'Panes', exact: true }).tap();
   await page.waitForURL((u) => u.pathname === panesUrl);
   await agentsView.waitFor({ state: 'detached' });
@@ -1551,7 +1722,7 @@ try {
 
   assert.deepEqual(errors, []);
   console.log(
-    'PASS mobile key bar, sticky modifiers, kitty encoding, swipes, prefix, narrow layout, viewport, process viewer, switcher, pane search, settings, nav drawer, pane widgets, popups, pairing, manifest, and quiet reconnects after a resume',
+    'PASS mobile key bar, sticky modifiers, kitty encoding, swipes, prefix, narrow layout, viewport, process viewer, switcher, pane search, settings, nav drawer, task agents, pane widgets, popups, pairing, manifest, and quiet reconnects after a resume',
   );
 } finally {
   await browser.close();

@@ -115,8 +115,11 @@ export function TaskAgent({ task, paneId, send, onGoToPane }: Props) {
       <div
         data-task-agent={paneId}
         // Its own stacking context: the chat sets a z-index for the pane area.
+        // Stacked, the detail area's height (`cqh`, a size container in TasksView) less the role row and a
+        // sliver of what follows, so it fills the area once scrolled to and shrinks with the iOS keyboard; at least
+        // 10rem, unless the area is shorter.
         // Beside the details (see TaskDetail), the rest of the view's height.
-        className="rounded-card-inset-2 relative isolate aspect-[16/10] max-h-[70vh] min-h-64 w-full overflow-hidden @min-[50rem]/detail:aspect-auto @min-[50rem]/detail:max-h-none @min-[50rem]/detail:min-h-0 @min-[50rem]/detail:flex-1"
+        className="rounded-card-inset-2 relative isolate h-[calc(100cqh-4.5rem)] min-h-[min(10rem,100cqh)] w-full overflow-hidden @min-[50rem]/detail:h-auto @min-[50rem]/detail:min-h-0 @min-[50rem]/detail:flex-1"
         style={{ background }}
       >
         {showChat ? (
