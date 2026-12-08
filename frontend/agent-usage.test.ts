@@ -242,20 +242,27 @@ describe('plan limits', () => {
     expect(limitsAreStale(now - 180, now)).toBe(false);
     expect(limitsAreStale(now - 181, now)).toBe(true);
   });
-  test('older limits are polled again soon, a bounded number of times', () => {
-    const agent = (age: number) => ({ agent: 'Codex', plan: null, updated_at: now - age, limits: [] });
-    expect(nextLimitsPoll([agent(10)], now, 0)).toEqual({ delay: LIMITS_POLL_MS, retries: 0 });
-    expect(nextLimitsPoll([], now, 1)).toEqual({ delay: LIMITS_POLL_MS, retries: 0 });
+  test('limits still being read are polled again soon, a bounded number of times', () => {
+    // `updated_at` is the server's clock; only `refreshing` decides, so a skewed client clock can't.
+    const agent = (refreshing: boolean, updatedAt = now + 3600) => ({
+      agent: 'Codex',
+      plan: null,
+      updated_at: updatedAt,
+      limits: [],
+      refreshing,
+    });
+    expect(nextLimitsPoll([agent(false, now - 3600)], 0)).toEqual({ delay: LIMITS_POLL_MS, retries: 0 });
+    expect(nextLimitsPoll([], 1)).toEqual({ delay: LIMITS_POLL_MS, retries: 0 });
     let retries = 0;
     const delays: number[] = [];
     for (let i = 0; i < 4; i++) {
-      const next = nextLimitsPoll([agent(10), agent(3600)], now, retries);
+      const next = nextLimitsPoll([agent(false), agent(true)], retries);
       delays.push(next.delay);
       retries = next.retries;
     }
     expect(delays.slice(0, 2).every((delay) => delay < 15_000)).toBe(true);
     expect(delays.slice(2)).toEqual([LIMITS_POLL_MS, LIMITS_POLL_MS]);
-    // Fresh limits start over.
-    expect(nextLimitsPoll([agent(10)], now, retries).retries).toBe(0);
+    // A reply with every read done starts over.
+    expect(nextLimitsPoll([agent(false)], retries).retries).toBe(0);
   });
 });

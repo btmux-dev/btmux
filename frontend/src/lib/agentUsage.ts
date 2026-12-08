@@ -163,18 +163,16 @@ const LIMITS_STALE_SECONDS = 180;
 export const limitsAreStale = (updatedAt: number, now: number) => now - updatedAt > LIMITS_STALE_SECONDS;
 
 export const LIMITS_POLL_MS = 60_000;
-/** The server reads each CLI at most this often (`CACHE_FOR`), so older limits are being read again. */
-const LIMITS_READ_SECONDS = 50;
-/** Polls sooner after a reply with older limits, so a read in the background shows soon. */
+/** Polls sooner after a reply sent while the server was still reading, so the read shows soon. */
 const LIMITS_RETRY_MS = [4_000, 12_000];
 
 /**
- * When to poll after a reply, given how many quick polls already followed one with older
- * limits. Agents whose reads keep failing keep their limits, so retries are bounded.
+ * When to poll after a reply, given how many quick polls already followed. The server says
+ * which reads are under way (`refreshing`), so no clocks are compared; retries are bounded,
+ * since a slow CLI may outlast them.
  */
-export function nextLimitsPoll(reply: AgentLimits[], now: number, retries: number): { delay: number; retries: number } {
-  const old = reply.some((agent) => now - agent.updated_at > LIMITS_READ_SECONDS);
-  if (!old) return { delay: LIMITS_POLL_MS, retries: 0 };
+export function nextLimitsPoll(reply: AgentLimits[], retries: number): { delay: number; retries: number } {
+  if (!reply.some((agent) => agent.refreshing)) return { delay: LIMITS_POLL_MS, retries: 0 };
   const delay = LIMITS_RETRY_MS[retries];
   return delay === undefined ? { delay: LIMITS_POLL_MS, retries } : { delay, retries: retries + 1 };
 }

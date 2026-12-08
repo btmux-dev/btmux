@@ -5110,7 +5110,8 @@
         "required": [
           "agent",
           "updated_at",
-          "limits"
+          "limits",
+          "refreshing"
         ],
         "properties": {
           "agent": {
@@ -5133,6 +5134,10 @@
             "items": {
               "$ref": "#/components/schemas/AgentLimit"
             }
+          },
+          "refreshing": {
+            "type": "boolean",
+            "description": "A read was due or under way when the reply was sent, so a poll soon may get newer limits."
           }
         }
       },

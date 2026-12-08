@@ -93,6 +93,8 @@ pub struct AgentLimits {
     /// Unix seconds of the last successful read.
     pub updated_at: f64,
     pub limits: Vec<AgentLimit>,
+    /// A read was due or under way when the reply was sent, so a poll soon may get newer limits.
+    pub refreshing: bool,
 }
 
 /// `Ok(None)` means no limits apply, such as with an API key or no login.
@@ -209,43 +211,84 @@ pub(crate) async fn limits(State(state): State<AppState>) -> Json<Vec<AgentLimit
         .any(|reader| reader.slot().due(Instant::now()))
     {
         let shell = state.read().await.shell().to_owned();
-        let paths = agent_paths(&shell).await;
-        refresh_due(readers, REFRESH_WAIT, |i| SOURCES[i].read(paths[i].clone())).await;
+        let paths = async move { agent_paths(&shell).await };
+        refresh_due(readers, REFRESH_WAIT, paths, |i, paths| {
+            SOURCES[i].read(paths[i].clone())
+        })
+        .await;
     }
-    Json(
-        readers
-            .iter()
-            .filter_map(|reader| reader.slot().limits.clone())
-            .collect(),
-    )
+    Json(reply(readers, Instant::now()))
 }
 
-/// Refreshes the readers that are due. A first read is waited for; later ones
-/// get `wait`, then go on in the background behind the last limits.
-async fn refresh_due<F, Fut>(readers: &'static [Reader], wait: Duration, read: F)
-where
-    F: Fn(usize) -> Fut,
+/// The limits each reader has, marked `refreshing` while a read is due or under way.
+fn reply(readers: &[Reader], now: Instant) -> Vec<AgentLimits> {
+    readers
+        .iter()
+        .filter_map(|reader| {
+            let slot = reader.slot();
+            let mut limits = slot.limits.clone()?;
+            limits.refreshing = slot.due(now);
+            Some(limits)
+        })
+        .collect()
+}
+
+/// Refreshes the readers that are due, in the background. A first read is
+/// waited for; later ones, and finding the CLIs for them, get `wait`, then go
+/// on behind the last limits.
+async fn refresh_due<P, F, Fut>(
+    readers: &'static [Reader],
+    wait: Duration,
+    paths: impl std::future::Future<Output = P> + Send + 'static,
+    read: F,
+) where
+    P: Send + 'static,
+    F: Fn(usize, &P) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = Read> + Send + 'static,
 {
+    let deadline = tokio::time::Instant::now() + wait;
     let now = Instant::now();
+    let mut due = Vec::new();
     let mut first = Vec::new();
-    let mut later = Vec::new();
     for (i, reader) in readers.iter().enumerate() {
         let slot = reader.slot();
-        if !slot.due(now) {
-            continue;
-        }
-        let never_read = slot.fetched_at.is_none();
-        drop(slot);
-        let refresh = reader.refresh(read(i));
-        if never_read {
-            first.push(refresh);
-        } else {
-            later.push(tokio::spawn(refresh));
+        if slot.due(now) {
+            due.push(i);
+            if slot.fetched_at.is_none() {
+                first.push(i);
+            }
         }
     }
-    let later = tokio::time::timeout(wait, futures_util::future::join_all(later));
-    let _ = tokio::join!(futures_util::future::join_all(first), later);
+    if due.is_empty() {
+        return;
+    }
+    let (send, started) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        let paths = paths.await;
+        let refreshes: Vec<_> = due
+            .into_iter()
+            .map(|i| (i, tokio::spawn(readers[i].refresh(read(i, &paths)))))
+            .collect();
+        let _ = send.send(refreshes);
+    });
+    let waiting = {
+        let first = first.clone();
+        async move {
+            let Ok(refreshes) = started.await else {
+                return;
+            };
+            let (firsts, later): (Vec<_>, Vec<_>) =
+                refreshes.into_iter().partition(|(i, _)| first.contains(i));
+            let firsts = futures_util::future::join_all(firsts.into_iter().map(|(_, task)| task));
+            let later = futures_util::future::join_all(later.into_iter().map(|(_, task)| task));
+            let _ = tokio::join!(firsts, tokio::time::timeout_at(deadline, later));
+        }
+    };
+    if first.is_empty() {
+        let _ = tokio::time::timeout_at(deadline, waiting).await;
+    } else {
+        waiting.await;
+    }
 }
 
 fn now_seconds() -> f64 {
@@ -576,6 +619,7 @@ fn parse_grok(reply: &Value, now: f64) -> Read {
                 .map(|at| at.unix_timestamp() as f64),
             severity: graded(percent),
         }],
+        refreshing: false,
     }))
 }
 
@@ -719,6 +763,7 @@ fn parse_claude(usage: &Value, now: f64) -> Read {
         plan: usage["subscription_type"].as_str().map(Into::into),
         updated_at: now,
         limits,
+        refreshing: false,
     }))
 }
 
@@ -800,6 +845,7 @@ fn parse_codex(reply: &Value, now: f64) -> Read {
         plan: plan.map(Into::into),
         updated_at: now,
         limits,
+        refreshing: false,
     }))
 }
 
@@ -856,6 +902,7 @@ fn parse_agy(reply: &Value, now: f64) -> Read {
         plan: None,
         updated_at: now,
         limits,
+        refreshing: false,
     }))
 }
 
@@ -1133,6 +1180,7 @@ mod tests {
             plan: None,
             updated_at: NOW,
             limits: vec![limit("Weekly", 1.0, None)],
+            refreshing: false,
         };
         let mut slot = Slot::default();
         slot.update(Err("offline".into()), start);
@@ -1152,59 +1200,168 @@ mod tests {
         assert_eq!(slot.error, None);
     }
 
-    #[tokio::test]
-    async fn requests_wait_briefly_for_later_refreshes() {
+    mod refresh {
+        use super::*;
         use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::Arc;
-        let readers: &'static [Reader; 3] = Box::leak(Box::default());
-        let long_ago = Instant::now().checked_sub(CACHE_FOR * 2).unwrap();
-        for reader in &readers[1..] {
-            reader.slot().fetched_at = Some(long_ago);
-            reader.slot().limits = Some(AgentLimits {
-                agent: "old".into(),
+        use tokio::sync::Notify;
+
+        const WAIT: Duration = Duration::from_millis(100);
+
+        fn named(agent: &str) -> AgentLimits {
+            AgentLimits {
+                agent: agent.into(),
                 plan: None,
-                updated_at: 0.0,
+                updated_at: NOW,
                 limits: vec![],
-            });
+                refreshing: false,
+            }
         }
-        let (send, receive) = tokio::sync::oneshot::channel::<()>();
-        let slow = Arc::new(std::sync::Mutex::new(Some(receive)));
-        let reads: Arc<[AtomicUsize; 3]> = Arc::default();
-        let counts = reads.clone();
-        let read = move |i: usize| {
-            let slow = if i == 2 {
-                slow.lock().unwrap().take()
-            } else {
-                None
-            };
-            let reads = counts.clone();
-            async move {
-                reads[i].fetch_add(1, Ordering::SeqCst);
-                if let Some(slow) = slow {
-                    let _ = slow.await;
+
+        /// Readers whose reads finish once their gate opens, counting reads made and run.
+        struct Fake {
+            readers: &'static [Reader; 3],
+            gates: Arc<[Notify; 3]>,
+            made: Arc<[AtomicUsize; 3]>,
+            ran: Arc<[AtomicUsize; 3]>,
+        }
+
+        impl Fake {
+            /// Reader 0 was never read; the others were, long ago.
+            fn new() -> Self {
+                let readers: &'static [Reader; 3] = Box::leak(Box::default());
+                let long_ago = Instant::now().checked_sub(CACHE_FOR * 2).unwrap();
+                for reader in &readers[1..] {
+                    let mut slot = reader.slot();
+                    slot.fetched_at = Some(long_ago);
+                    slot.limits = Some(named("old"));
                 }
-                Ok(Some(AgentLimits {
-                    agent: "new".into(),
-                    plan: None,
-                    updated_at: NOW,
-                    limits: vec![],
+                Fake {
+                    readers,
+                    gates: Arc::default(),
+                    made: Arc::default(),
+                    ran: Arc::default(),
+                }
+            }
+
+            /// Reads of the `gated` readers wait for their gate.
+            fn refresh(
+                &self,
+                wait: Duration,
+                paths: impl std::future::Future<Output = ()> + Send + 'static,
+                gated: &[usize],
+            ) -> tokio::task::JoinHandle<()> {
+                let (gates, made, ran) = (self.gates.clone(), self.made.clone(), self.ran.clone());
+                let gated = gated.to_vec();
+                tokio::spawn(refresh_due(self.readers, wait, paths, move |i, _: &()| {
+                    made[i].fetch_add(1, Ordering::SeqCst);
+                    let (gates, ran, gated) = (gates.clone(), ran.clone(), gated.contains(&i));
+                    async move {
+                        ran[i].fetch_add(1, Ordering::SeqCst);
+                        if gated {
+                            gates[i].notified().await;
+                        }
+                        Ok(Some(named("new")))
+                    }
                 }))
             }
-        };
-        let agent = |i: usize| readers[i].slot().limits.as_ref().unwrap().agent.clone();
-        let wait = Duration::from_millis(200);
-        // A first read and a fast refresh answer fresh; a slow one doesn't hold the reply.
-        let started = Instant::now();
-        refresh_due(readers, wait, read.clone()).await;
-        assert!(started.elapsed() < READ_TIMEOUT);
-        assert_eq!([agent(0), agent(1), agent(2)], ["new", "new", "old"]);
-        // A request during the slow read starts no other, and gets its result once it ends.
-        let again = tokio::spawn(refresh_due(readers, Duration::from_secs(60), read));
-        send.send(()).unwrap();
-        again.await.unwrap();
-        assert_eq!(agent(2), "new");
-        let reads: Vec<_> = reads.iter().map(|n| n.load(Ordering::SeqCst)).collect();
-        assert_eq!(reads, [1, 1, 1]);
+
+            fn agent(&self, i: usize) -> Option<String> {
+                self.readers[i]
+                    .slot()
+                    .limits
+                    .as_ref()
+                    .map(|l| l.agent.clone())
+            }
+
+            fn counts(counts: &[AtomicUsize; 3]) -> [usize; 3] {
+                counts.each_ref().map(|n| n.load(Ordering::SeqCst))
+            }
+        }
+
+        async fn finishes<T>(task: &mut tokio::task::JoinHandle<T>, within: Duration) -> bool {
+            tokio::time::timeout(within, task).await.is_ok()
+        }
+
+        #[tokio::test]
+        async fn first_reads_are_waited_for_and_later_ones_briefly() {
+            tokio::time::timeout(Duration::from_secs(10), async {
+                let fake = Fake::new();
+                let mut request = fake.refresh(WAIT, async {}, &[0, 2]);
+                // A slow first read holds the reply past the short wait.
+                assert!(!finishes(&mut request, WAIT * 3).await);
+                fake.gates[0].notify_one();
+                assert!(finishes(&mut request, WAIT * 3).await);
+                // A fast refresh answers fresh; a slow one goes on behind the last limits.
+                assert_eq!(
+                    [fake.agent(0), fake.agent(1), fake.agent(2)],
+                    [Some("new".into()), Some("new".into()), Some("old".into())]
+                );
+                let shown = reply(fake.readers, Instant::now());
+                assert_eq!(
+                    shown.iter().map(|l| l.refreshing).collect::<Vec<_>>(),
+                    [false, false, true]
+                );
+                // A request during the slow read waits for it instead of starting another.
+                let mut again = fake.refresh(Duration::from_secs(60), async {}, &[]);
+                while Fake::counts(&fake.made)[2] < 2 {
+                    tokio::task::yield_now().await;
+                }
+                assert!(!finishes(&mut again, WAIT).await);
+                fake.gates[2].notify_one();
+                assert!(finishes(&mut again, WAIT * 10).await);
+                assert_eq!(fake.agent(2), Some("new".into()));
+                assert_eq!(Fake::counts(&fake.ran), [1, 1, 1]);
+                assert!(reply(fake.readers, Instant::now())
+                    .iter()
+                    .all(|l| !l.refreshing));
+            })
+            .await
+            .expect("refreshes hung");
+        }
+
+        #[tokio::test]
+        async fn finding_the_clis_counts_toward_the_short_wait() {
+            tokio::time::timeout(Duration::from_secs(10), async {
+                let fake = Fake::new();
+                // Read once, so every reader has limits.
+                fake.refresh(WAIT, async {}, &[]).await.unwrap();
+                for reader in fake.readers {
+                    let mut slot = reader.slot();
+                    slot.fetched_at = Instant::now().checked_sub(CACHE_FOR * 2);
+                    slot.limits = Some(named("old"));
+                }
+                let paths = Arc::new(Notify::new());
+                let found = paths.clone();
+                let mut request = fake.refresh(WAIT, async move { found.notified().await }, &[]);
+                assert!(finishes(&mut request, WAIT * 5).await);
+                assert_eq!(Fake::counts(&fake.ran), [1, 1, 1]);
+                // The refreshes go on once the CLIs are found.
+                paths.notify_one();
+                while (0..3).any(|i| fake.agent(i).as_deref() != Some("new")) {
+                    tokio::task::yield_now().await;
+                }
+                assert_eq!(Fake::counts(&fake.ran), [2, 2, 2]);
+            })
+            .await
+            .expect("refreshes hung");
+        }
+
+        #[tokio::test]
+        async fn a_first_read_waits_for_the_clis_to_be_found() {
+            tokio::time::timeout(Duration::from_secs(10), async {
+                let fake = Fake::new();
+                let paths = Arc::new(Notify::new());
+                let found = paths.clone();
+                let mut request = fake.refresh(WAIT, async move { found.notified().await }, &[]);
+                assert!(!finishes(&mut request, WAIT * 3).await);
+                paths.notify_one();
+                assert!(finishes(&mut request, WAIT * 10).await);
+                assert_eq!(fake.agent(0), Some("new".into()));
+            })
+            .await
+            .expect("refreshes hung");
+        }
     }
 
     #[test]
