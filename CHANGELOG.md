@@ -36,6 +36,8 @@ actions, saved state, and API types can change in any release.
 
 ### Fixed
 
+- Reopening the Agents view's Usage tab shows fresh plan limits within
+  seconds, rather than the last ones until the next read a minute later.
 - Closing a chat no longer sometimes shows a "Pane no longer exists" error.
 - Long notification toasts, such as a task's report, no longer fill the
   screen: they show at most 6 lines

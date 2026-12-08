@@ -1,4 +1,4 @@
-import type { AgentTelemetry, AgentUsage, ModelTelemetry, UsageBucket } from '../generated/protocol';
+import type { AgentLimits, AgentTelemetry, AgentUsage, ModelTelemetry, UsageBucket } from '../generated/protocol';
 
 /** Mirrors `HISTORY_SECONDS` in `telemetry.rs`. */
 export const USAGE_HISTORY_SECONDS = 24 * 3600;
@@ -161,6 +161,23 @@ export const formatCost = (value: number | null, digits = 4) =>
 const LIMITS_STALE_SECONDS = 180;
 
 export const limitsAreStale = (updatedAt: number, now: number) => now - updatedAt > LIMITS_STALE_SECONDS;
+
+export const LIMITS_POLL_MS = 60_000;
+/** The server reads each CLI at most this often (`CACHE_FOR`), so older limits are being read again. */
+const LIMITS_READ_SECONDS = 50;
+/** Polls sooner after a reply with older limits, so a read in the background shows soon. */
+const LIMITS_RETRY_MS = [4_000, 12_000];
+
+/**
+ * When to poll after a reply, given how many quick polls already followed one with older
+ * limits. Agents whose reads keep failing keep their limits, so retries are bounded.
+ */
+export function nextLimitsPoll(reply: AgentLimits[], now: number, retries: number): { delay: number; retries: number } {
+  const old = reply.some((agent) => now - agent.updated_at > LIMITS_READ_SECONDS);
+  if (!old) return { delay: LIMITS_POLL_MS, retries: 0 };
+  const delay = LIMITS_RETRY_MS[retries];
+  return delay === undefined ? { delay: LIMITS_POLL_MS, retries } : { delay, retries: retries + 1 };
+}
 
 export const formatLimitPercent = (value: number) => `${Math.round(value)}% used`;
 

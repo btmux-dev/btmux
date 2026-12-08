@@ -1,8 +1,8 @@
 //! Subscription limits, read from the agent CLIs without sending a prompt.
 //!
 //! Each read starts the CLI, so it does its own auth and btmux never touches a
-//! credential. `GET /api/agent-limits` reads at most once per `CACHE_FOR`, and
-//! only tabs showing the limits ask.
+//! credential. `GET /api/agent-limits` reads at most once per `CACHE_FOR`,
+//! waiting up to `REFRESH_WAIT` for a refresh, and only tabs showing the limits ask.
 
 use std::ffi::{OsStr, OsString};
 use std::io::ErrorKind;
@@ -25,6 +25,8 @@ use crate::AppState;
 const CACHE_FOR: Duration = Duration::from_secs(50);
 /// A failed read keeps the last limits this long, so a network blip doesn't hide them.
 const KEEP_AFTER_FAILURE: Duration = Duration::from_secs(600);
+/// How long a request waits for refreshes it started, so fast CLIs answer fresh.
+const REFRESH_WAIT: Duration = Duration::from_secs(3);
 pub(crate) const READ_TIMEOUT: Duration = Duration::from_secs(15);
 const EXIT_TIMEOUT: Duration = Duration::from_secs(2);
 const SHELL_PATH_TIMEOUT: Duration = Duration::from_secs(10);
@@ -170,12 +172,13 @@ impl Reader {
         self.slot.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    async fn refresh(&self, source: Source, path: Option<OsString>) {
+    /// Concurrent requests share one read: those behind it find it done.
+    async fn refresh(&self, read: impl std::future::Future<Output = Read>) {
         let _reading = self.reading.lock().await;
         if !self.slot().due(Instant::now()) {
             return;
         }
-        let read = source.read(path).await;
+        let read = read.await;
         self.slot().update(read, Instant::now());
     }
 }
@@ -201,26 +204,13 @@ pub fn routes() -> Router<AppState> {
 ))]
 pub(crate) async fn limits(State(state): State<AppState>) -> Json<Vec<AgentLimits>> {
     let readers: &'static [Reader; 4] = &READERS;
-    let now = Instant::now();
-    if readers.iter().any(|reader| reader.slot().due(now)) {
+    if readers
+        .iter()
+        .any(|reader| reader.slot().due(Instant::now()))
+    {
         let shell = state.read().await.shell().to_owned();
         let paths = agent_paths(&shell).await;
-        // Later refreshes run behind the last limits; only a first read is waited for.
-        let mut first = Vec::new();
-        for ((reader, source), path) in readers.iter().zip(SOURCES).zip(paths) {
-            let slot = reader.slot();
-            if !slot.due(now) {
-                continue;
-            }
-            let never_read = slot.fetched_at.is_none();
-            drop(slot);
-            if never_read {
-                first.push(reader.refresh(source, path));
-            } else {
-                tokio::spawn(reader.refresh(source, path));
-            }
-        }
-        futures_util::future::join_all(first).await;
+        refresh_due(readers, REFRESH_WAIT, |i| SOURCES[i].read(paths[i].clone())).await;
     }
     Json(
         readers
@@ -228,6 +218,34 @@ pub(crate) async fn limits(State(state): State<AppState>) -> Json<Vec<AgentLimit
             .filter_map(|reader| reader.slot().limits.clone())
             .collect(),
     )
+}
+
+/// Refreshes the readers that are due. A first read is waited for; later ones
+/// get `wait`, then go on in the background behind the last limits.
+async fn refresh_due<F, Fut>(readers: &'static [Reader], wait: Duration, read: F)
+where
+    F: Fn(usize) -> Fut,
+    Fut: std::future::Future<Output = Read> + Send + 'static,
+{
+    let now = Instant::now();
+    let mut first = Vec::new();
+    let mut later = Vec::new();
+    for (i, reader) in readers.iter().enumerate() {
+        let slot = reader.slot();
+        if !slot.due(now) {
+            continue;
+        }
+        let never_read = slot.fetched_at.is_none();
+        drop(slot);
+        let refresh = reader.refresh(read(i));
+        if never_read {
+            first.push(refresh);
+        } else {
+            later.push(tokio::spawn(refresh));
+        }
+    }
+    let later = tokio::time::timeout(wait, futures_util::future::join_all(later));
+    let _ = tokio::join!(futures_util::future::join_all(first), later);
 }
 
 fn now_seconds() -> f64 {
@@ -1132,6 +1150,61 @@ mod tests {
         slot.update(Ok(None), start);
         assert_eq!(slot.limits, None);
         assert_eq!(slot.error, None);
+    }
+
+    #[tokio::test]
+    async fn requests_wait_briefly_for_later_refreshes() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        let readers: &'static [Reader; 3] = Box::leak(Box::default());
+        let long_ago = Instant::now().checked_sub(CACHE_FOR * 2).unwrap();
+        for reader in &readers[1..] {
+            reader.slot().fetched_at = Some(long_ago);
+            reader.slot().limits = Some(AgentLimits {
+                agent: "old".into(),
+                plan: None,
+                updated_at: 0.0,
+                limits: vec![],
+            });
+        }
+        let (send, receive) = tokio::sync::oneshot::channel::<()>();
+        let slow = Arc::new(std::sync::Mutex::new(Some(receive)));
+        let reads: Arc<[AtomicUsize; 3]> = Arc::default();
+        let counts = reads.clone();
+        let read = move |i: usize| {
+            let slow = if i == 2 {
+                slow.lock().unwrap().take()
+            } else {
+                None
+            };
+            let reads = counts.clone();
+            async move {
+                reads[i].fetch_add(1, Ordering::SeqCst);
+                if let Some(slow) = slow {
+                    let _ = slow.await;
+                }
+                Ok(Some(AgentLimits {
+                    agent: "new".into(),
+                    plan: None,
+                    updated_at: NOW,
+                    limits: vec![],
+                }))
+            }
+        };
+        let agent = |i: usize| readers[i].slot().limits.as_ref().unwrap().agent.clone();
+        let wait = Duration::from_millis(200);
+        // A first read and a fast refresh answer fresh; a slow one doesn't hold the reply.
+        let started = Instant::now();
+        refresh_due(readers, wait, read.clone()).await;
+        assert!(started.elapsed() < READ_TIMEOUT);
+        assert_eq!([agent(0), agent(1), agent(2)], ["new", "new", "old"]);
+        // A request during the slow read starts no other, and gets its result once it ends.
+        let again = tokio::spawn(refresh_due(readers, Duration::from_secs(60), read));
+        send.send(()).unwrap();
+        again.await.unwrap();
+        assert_eq!(agent(2), "new");
+        let reads: Vec<_> = reads.iter().map(|n| n.load(Ordering::SeqCst)).collect();
+        assert_eq!(reads, [1, 1, 1]);
     }
 
     #[test]
