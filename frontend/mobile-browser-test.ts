@@ -1200,18 +1200,57 @@ try {
   checkFills(chatGeometry, 'chat');
   const { messages, box: chatBox } = chatGeometry;
   assert(messages! >= chatBox.height / 2, `the chat's messages get ${messages}px of ${chatBox.height}px`);
-  // The keyboard shrinks the visual viewport, and the agent with it: its composer stays in view.
-  await setViewportHeight('450px');
-  await waitForAsync(
-    page,
-    ({ pane, height }) => document.querySelector(`[data-task-agent="${pane}"]`)!.getBoundingClientRect().height < height,
-    { pane: chatAgent, height: chatBox.height },
-  );
+  // The iOS keyboard shrinks the visual viewport in steps, and the agent with it.
+  const keyboardSteps = (heights: number[]) =>
+    page.evaluate(async (heights) => {
+      for (const height of heights) {
+        document.documentElement.style.setProperty('--btm-viewport-height', `${height}px`);
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      }
+    }, heights);
+  // What shows as is, without scrolling.
+  const agentShown = (pane: string) =>
+    page.evaluate((pane) => {
+      const box = document.querySelector<HTMLElement>(`[data-task-agent="${pane}"]`)!;
+      const rect = (el: Element | null | undefined) => {
+        const r = el?.getBoundingClientRect();
+        return r && { top: r.top, bottom: r.bottom, height: r.height };
+      };
+      const input = box.querySelector('textarea');
+      const inputRect = input?.getBoundingClientRect();
+      const hit =
+        inputRect &&
+        input!.contains(
+          document.elementFromPoint(inputRect.left + inputRect.width / 2, inputRect.top + inputRect.height / 2),
+        );
+      return {
+        area: rect(box.closest('[data-task-detail]'))!,
+        box: rect(box)!,
+        input: rect(input),
+        hit,
+        messages: rect(box.querySelector('[data-chat-scroller]'))?.height ?? null,
+      };
+    }, pane);
+  // The focused composer stays in view, where a tap reaches it, and the transcript keeps some room.
+  const checkComposer = async (what: string) => {
+    const geometry = await agentShown(chatAgent);
+    const { area, input, hit, messages } = geometry;
+    assert(input!.top >= area.top && input!.bottom <= area.bottom + 1, `${what}: ${JSON.stringify(geometry)}`);
+    assert(hit, `${what}: the composer is covered: ${JSON.stringify(geometry)}`);
+    assert(messages! >= 40, `${what}: the chat's messages get ${messages}px`);
+  };
+  const composer = page.locator(`[data-task-agent="${chatAgent}"]`).getByRole('textbox', { name: 'Message' });
+  await composer.tap();
+  assert(await composer.evaluate((input) => input === document.activeElement), 'the composer has focus');
+  await keyboardSteps([600, 550, 500, 450]);
   await settled(page);
-  const keyboardGeometry = await agentGeometry(chatAgent);
-  checkFills(keyboardGeometry, 'chat with the keyboard up');
-  assert(keyboardGeometry.inputBottom! <= keyboardGeometry.area.bottom, 'the composer stays above the keyboard');
-  await setViewportHeight(`${fit.viewport}px`);
+  await checkComposer('the keyboard up');
+  // A shorter screen still has room for the chat's header, a message, and the composer.
+  await keyboardSteps([400, 350]);
+  await settled(page);
+  await checkComposer('a short screen with the keyboard up');
+  await keyboardSteps([fit.viewport]);
+  await composer.evaluate((input) => input.blur());
 
   await showTask(2, terminalAgent);
   await page.locator(`[data-task-agent="${terminalAgent}"] [data-pane-terminal]`).waitFor();
@@ -1225,21 +1264,27 @@ try {
     }, terminalAgent);
   const tallRows = await terminalRows();
   assert(tallRows >= 15, `the terminal has ${tallRows} rows`);
-  // One fit for the keyboard, to the smaller box, not one per step on the way.
+  // One fit for the keyboard, to the smaller box, not one per step on the way; the focused terminal's
+  // bottom, where agents prompt, stays in view.
+  const terminal = page.locator(`[data-task-agent="${terminalAgent}"] [data-pane-terminal]`);
+  await terminal.tap();
+  await waitForAsync(page, (pane) => !!document.activeElement?.closest(`[data-task-agent="${pane}"]`), terminalAgent);
   const reportedBefore = resizes.get(terminalAgent)?.length ?? 0;
-  await setViewportHeight('450px');
+  await keyboardSteps([600, 550, 500, 450]);
   await waitForAsync(page, async ({ pane, rows }) => {
     const { useStore } = await import('/src/state/store.tsx' as string);
     return useStore.getState().terminals.get(pane).rows < rows;
   }, { pane: terminalAgent, rows: tallRows });
   await settled(page);
-  checkFills(await agentGeometry(terminalAgent), 'terminal with the keyboard up');
-  assert.equal(resizes.get(terminalAgent)!.length - reportedBefore, 1, `resizes: ${resizes.get(terminalAgent)}`);
-  await setViewportHeight(`${fit.viewport}px`);
+  assert.deepEqual(resizes.get(terminalAgent)!.slice(reportedBefore).length, 1, `resizes: ${resizes.get(terminalAgent)}`);
+  const terminalShown = await agentShown(terminalAgent);
+  assert(terminalShown.box.bottom <= terminalShown.area.bottom + 1, `the terminal's bottom is cut off: ${JSON.stringify(terminalShown)}`);
+  await keyboardSteps([fit.viewport]);
   await waitForAsync(page, async ({ pane, rows }) => {
     const { useStore } = await import('/src/state/store.tsx' as string);
     return useStore.getState().terminals.get(pane).rows === rows;
   }, { pane: terminalAgent, rows: tallRows });
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   // A swipe over an unfocused full-screen agent scrolls the details, not the agent.
   // Full screen locally, as the swipe test above does, with the agent's input recorded.
   await page.evaluate(async (pane) => {
