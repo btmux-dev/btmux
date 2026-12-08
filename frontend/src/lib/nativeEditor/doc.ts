@@ -171,8 +171,13 @@ export class Doc implements BufferListener {
     this.history = [];
     this.historyText = 0;
     this.sent = new WeakSet();
-    if (this.view) this.view.setState(state);
-    else this.ownState = state;
+    if (this.view) {
+      const view = this.view;
+      // A panel with focus (vim's `:` line, search) goes with the old state.
+      const focused = view.dom.contains(document.activeElement);
+      view.setState(state);
+      if (focused && !view.dom.contains(document.activeElement)) view.focus();
+    } else this.ownState = state;
     this.setStatus({ ready: true, error: null, dirty: info.dirty, disk: info.disk, lineEnding: info.line_ending });
     // Already there: the server applied them before the connection dropped.
     if (!old || !base || !local || old.doc.eq(state.doc)) return;

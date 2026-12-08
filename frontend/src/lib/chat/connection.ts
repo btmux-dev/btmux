@@ -2,7 +2,7 @@
 // then live events. Reconnects resume from the last event seen.
 import type { ChatServerMessage, HostCommand } from '../../generated/protocol';
 import { onWake, PING, watchSocket } from '../liveness';
-import { apply, applySnapshot, fromSnapshot, settle, type ChatView } from './model';
+import { apply, applySnapshot, fromSnapshot, prompted, settle, type ChatView } from './model';
 
 const RECONNECT_MS = 1000;
 
@@ -55,6 +55,11 @@ export class ChatConnection {
   send(message: ChatClientMessage): boolean {
     if (!this.state.connected || this.ws?.readyState !== WebSocket.OPEN) return false;
     this.ws.send(JSON.stringify(message));
+    const view = this.state.view;
+    if (message.type === 'prompt' && view) {
+      prompted(view);
+      this.emit({ view });
+    }
     return true;
   }
 
@@ -128,7 +133,11 @@ export class ChatConnection {
         if (view) {
           view.live = message.live;
           // The host that made it ended.
-          if (!message.live) view.suggestion = null;
+          if (!message.live) {
+            view.suggestion = null;
+            // A prompt it hadn't echoed is lost.
+            view.prompted = false;
+          }
           // A new host's agent runs none; one reconnecting restates its own.
           view.background = [];
           view.version++;
@@ -143,7 +152,15 @@ export class ChatConnection {
         if (failed) {
           this.failures.delete(message.request_id!);
           failed(message.message);
-        } else this.onError?.(message.message);
+          return;
+        }
+        this.onError?.(message.message);
+        // A refused prompt never echoes.
+        if (view?.prompted) {
+          view.prompted = false;
+          view.version++;
+          this.emit({ view });
+        }
         return;
       }
       case 'pong':

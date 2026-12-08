@@ -57,6 +57,17 @@ actions, saved state, and API types can change in any release.
   Tailnet) show their rows at their normal size, each label beside its icon,
   rather than as 44px buttons with the label at the top
   ([#309](https://github.com/btmux-dev/btmux/pull/309)).
+- A chat's message box keeps focus when the pane's terminal under it
+  finishes loading, so what you type no longer goes to the hidden terminal.
+- After you send a chat message, a prompt suggestion from before it no
+  longer shows while the message is on its way.
+- A toast dismissed or timing out just as a dialog opens or closes no longer
+  stays behind invisibly.
+- The editor keeps focus when its file is reloaded while vim's `:` line or
+  search is open, and after the Reload, Keep mine, or Overwrite buttons.
+- A terminal keeps focus after **Fit to this screen**.
+- The editor's jump list (Ctrl+O, Go Back) no longer errors on edits to a
+  file that shrank while it wasn't shown.
 
 ## [0.0.242] - 2026-12-07
 

@@ -1069,6 +1069,27 @@ try {
     await page.keyboard.press('Backspace');
     await page.keyboard.press('Escape');
     await waitForText(page, paneId, 'hello alpha\nbeta\n');
+    // One closing the `:` line leaves the editor focused.
+    await page.keyboard.press(':');
+    await page.locator(`[data-editor-pane="${paneId}"] .cm-vim-panel input`).waitFor();
+    await page.evaluate(async (path) => {
+      const { editorConnection } = await import('/src/lib/nativeEditor/connection.ts' as string);
+      const doc = [...(editorConnection as any).listeners].find((l: any) => l.path === path);
+      (window as any).beforeReopen = doc.view.state;
+      doc.resume = () => null;
+      editorConnection.reopen(doc);
+      delete doc.resume;
+    }, vimFile);
+    await reopened();
+    await page.locator(`[data-editor-pane="${paneId}"] .cm-vim-panel`).waitFor({ state: 'detached' });
+    assert(
+      await page.evaluate(
+        (id) => !!document.activeElement?.closest(`[data-native-editor][data-pane-id="${id}"]`),
+        paneId,
+      ),
+      'the editor keeps focus',
+    );
+    await showsMode('NORMAL');
     console.log('PASS a reopen keeps insert mode');
 
     // Each tab has its own mode; edits still reach both.
@@ -1144,6 +1165,16 @@ try {
       connection.connect = connection.held;
       connection.connect();
     });
+    // The reopen replaces the editor's state, closing a `:` line opened
+    // before it: wait for it.
+    await waitForAsync(
+      page,
+      async (path) => {
+        const { editorConnection } = await import('/src/lib/nativeEditor/connection.ts' as string);
+        return [...(editorConnection as any).listeners].find((l: any) => l.path === path).status.ready;
+      },
+      vimFile,
+    );
     // Saves made before the edits are sent again are refused, so retry.
     await poll(
       async () => {

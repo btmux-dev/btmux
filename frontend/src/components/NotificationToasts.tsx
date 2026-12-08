@@ -28,6 +28,32 @@ function linkify(text: string): ReactNode {
   return parts;
 }
 
+/**
+ * Astryx removes a dismissed toast once its row's collapse transition ends.
+ * A dialog opening or closing meanwhile moves the toasts to another outlet,
+ * which cancels the collapse or keeps it from starting, and the row would
+ * stay for good, invisible. End it for Astryx then.
+ */
+async function finishExit(key: string) {
+  const body = document.querySelector(`[data-btm-toast="${key}"]`);
+  const row = body?.closest<HTMLElement>('[data-toast-id]');
+  // An overwrite in place hands the row to its replacement: leave that be.
+  const ours = () =>
+    !!body?.isConnected && body.getAttribute('data-btm-toast') === key && !!row?.isConnected && row.contains(body);
+  for (let tries = 0; row && ours() && tries < 30; tries++) {
+    // Until React renders the row as exiting and its collapse starts.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const collapse = row
+      .getAnimations()
+      .find((a) => 'transitionProperty' in a && a.transitionProperty === 'grid-template-rows');
+    if (collapse && (await collapse.finished.then(() => true).catch(() => false))) continue;
+    if (ours())
+      row.dispatchEvent(new TransitionEvent('transitionend', { bubbles: true, propertyName: 'grid-template-rows' }));
+  }
+}
+
+let toastKeys = 0;
+
 export function NotificationToasts() {
   const toast = useToast();
   useEffect(() => {
@@ -36,17 +62,17 @@ export function NotificationToasts() {
     return subscribeNotifications({
       dismiss: (id) => byId.get(id)?.(),
       show: ({ message, level, body, paneId, taskId, persistent, id, action }) => {
+        const key = String(++toastKeys);
         const dismiss: () => void = toast({
           type: level === 'error' ? 'error' : 'info',
           ...(persistent && { isAutoHide: false }),
-          ...(id && {
-            uniqueID: id,
-            onHide: () => {
-              if (byId.get(id) === dismiss) byId.delete(id);
-            },
-          }),
+          ...(id && { uniqueID: id }),
+          onHide: () => {
+            if (id && byId.get(id) === dismiss) byId.delete(id);
+            void finishExit(key);
+          },
           body: (
-            <VStack gap={1}>
+            <VStack gap={1} data-btm-toast={key}>
               <HStack gap={2} align="start">
                 {/* Center the dot on the first title line. */}
                 <HStack align="center" className="h-lh shrink-0">

@@ -1273,21 +1273,14 @@ function Composer({
     }
     updateDraft('');
     setImages([]);
-    setSpent(suggestion);
     closeKeys.disarm();
   };
 
   const hasMessage = !!draft.trim() || images.length > 0;
   const touch = useMediaQuery(TOUCH_QUERY);
   // Ghost text in an empty composer, until a turn runs or a request waits.
-  // The one shown when a message was sent stays hidden until the server's
-  // echo clears it, so it can't be taken in the meantime.
-  const [spent, setSpent] = useState<string | null>(null);
-  useEffect(() => {
-    if (!suggestion) setSpent(null);
-  }, [suggestion]);
-  const ghost =
-    live && !running && !view?.pending.length && !draft && !images.length && suggestion !== spent ? suggestion : null;
+  // Sending clears it until the echo (`ChatView.prompted`).
+  const ghost = live && !running && !view?.pending.length && !draft && !images.length ? suggestion : null;
   const acceptGhost = () => {
     if (!ghost) return;
     if (phone) {

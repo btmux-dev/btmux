@@ -9,7 +9,6 @@ import {
 } from 'react';
 import { Search } from 'lucide-react';
 import { flushSync } from 'react-dom';
-import { useToast } from '@astryxdesign/core/Toast';
 import type { ClientMessage } from '../protocol/messages';
 import type { ClientConfig, ColorMode } from '../state/types';
 import { colorSchemeLabel, DEFAULT_COLOR_SCHEMES } from '../lib/colorSchemeLabel';
@@ -539,7 +538,6 @@ export function ConfigPage({ config, send, request }: Props) {
   const connect = useStore((state) => state.connect);
   const setConfigPreview = useStore((state) => state.setConfigPreview);
   const setSettingsOpen = useStore((state) => state.setSettingsOpen);
-  const toast = useToast();
   const [draft, setDraft] = useState(() => initialDraft(config));
   const [customShell, setCustomShell] = useState(false);
   const [customFont, setCustomFont] = useState(false);
@@ -668,7 +666,7 @@ export function ConfigPage({ config, send, request }: Props) {
     if (Object.keys(update).length === 0) return;
     send({ type: 'update_config', update });
     setDirty(new Set());
-    toast({ body: 'Applied until restart' });
+    useStore.getState().showToast('Applied until restart');
     setSettingsOpen(false);
   };
 
@@ -689,7 +687,7 @@ export function ConfigPage({ config, send, request }: Props) {
   const reset = () => {
     send({ type: 'reset_config' });
     setDirty(new Set());
-    toast({ body: 'Settings reset to config.toml and defaults' });
+    useStore.getState().showToast('Settings reset to config.toml and defaults');
   };
 
   const { min: weightMin, max: weightMax } = getFontWeightRange(config.fonts, draft.fontFamily);

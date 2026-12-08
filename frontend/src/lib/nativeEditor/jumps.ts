@@ -45,7 +45,9 @@ export class JumpList {
 
   /** Follow edits to `path`. */
   map(path: string, changes: ChangeDesc) {
-    for (const entry of this.entries) if (entry.path === path) entry.pos = changes.mapPos(entry.pos);
+    // Edits made while the file wasn't shown weren't mapped: clamp first.
+    for (const entry of this.entries)
+      if (entry.path === path) entry.pos = changes.mapPos(Math.min(entry.pos, changes.length));
   }
 
   get size() {

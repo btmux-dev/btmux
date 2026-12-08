@@ -95,6 +95,8 @@ export interface ChatView {
   context: ContextUsage | null;
   /** The agent's guess at the next prompt, while it is current. */
   suggestion: string | null;
+  /** This tab sent a prompt whose echo hasn't come: suggestions are from before it. */
+  prompted: boolean;
   /** Work the agent started that resumes it once it ends. */
   background: BackgroundTask[];
   lastSeq: number;
@@ -128,6 +130,7 @@ export function emptyView(snapshot: ChatSnapshot): ChatView {
     totals: { input: 0, output: 0, cost: 0 },
     context: null,
     suggestion: null,
+    prompted: false,
     background: [],
     lastSeq: 0,
     version: 0,
@@ -184,6 +187,8 @@ export function applySnapshot(view: ChatView, snapshot: ChatSnapshot) {
   view.lastTurn = snapshot.state.last_turn;
   view.context = snapshot.state.context;
   view.suggestion = snapshot.state.suggestion;
+  // Not echoed by now, a prompt sent before a reconnect was lost.
+  view.prompted = false;
   view.background = snapshot.state.background;
   const pending = new Set(snapshot.state.pending.map((event) => requestOf(event)));
   for (const row of view.rows) {
@@ -251,6 +256,7 @@ function push(view: ChatView, event: SeqEvent) {
   switch (event.type) {
     case 'user_message':
       view.suggestion = null;
+      view.prompted = false;
       add(view, {
         key,
         rev: 0,
@@ -399,7 +405,7 @@ function push(view: ChatView, event: SeqEvent) {
       break;
     case 'prompt_suggestion':
       // One for an earlier turn that came late.
-      if (!view.running) view.suggestion = event.text.trimEnd() || null;
+      if (!view.running && !view.prompted) view.suggestion = event.text.trimEnd() || null;
       break;
     case 'background':
       view.background = event.tasks;
@@ -500,4 +506,11 @@ export function backgroundSummary(tasks: BackgroundTask[]): string | null {
     return count ? [`${count} ${count === 1 ? one : many}`] : [];
   });
   return parts.length ? parts.join(', ') : null;
+}
+
+/** A prompt went out from this tab: until its echo, no suggestion shows. */
+export function prompted(view: ChatView) {
+  view.prompted = true;
+  view.suggestion = null;
+  view.version++;
 }
