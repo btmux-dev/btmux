@@ -138,14 +138,15 @@ interface RootBind {
  * Whether root keys apply where `target` has focus: a pane's or popup's
  * terminal, a popup, or nothing. Everything else, such as editors and the
  * browser over a pane, their tabs and controls, menus, and text fields, keeps
- * them, as VS Code keeps its own. An open menu keeps them too.
+ * them, as VS Code keeps its own. An open menu keeps them too, as does a task's
+ * terminal in the Agents view, whose pane isn't in the session they act on.
  */
 function takesRootKeys(target: EventTarget | null): boolean {
   // Astryx keeps closed menus mounted.
   if ([...document.querySelectorAll('[role="menu"]')].some((menu) => menu.checkVisibility())) return false;
   if (document.activeElement?.matches('iframe')) return false;
   if (!(target instanceof Element) || target === document.body || target === document.documentElement) return true;
-  if (target.closest('[data-pane-widget]')) return false;
+  if (target.closest('[data-pane-widget], [data-task-agent]')) return false;
   return !!target.closest('[data-pane-terminal]') || target.matches('[data-popup]');
 }
 

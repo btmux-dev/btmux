@@ -218,8 +218,7 @@ export function KeysDialog({
                 {shown === 'root' && config ? (
                   <VStack gap={2} {...panel('root')} data-root-key-help>
                     <Text color="secondary">
-                      Without the prefix, from config.toml's [root-keys]. Editors and the browser over a pane keep them
-                      while focused.
+                      Without the prefix, from config.toml's [root-keys], while a terminal or popup has focus.
                     </Text>
                     <List density="compact" hasDividers>
                       {config.root_binds.map(({ action, key }) => (

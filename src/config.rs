@@ -2613,7 +2613,7 @@ pub fn generate_config_toml() -> String {
 # Keys that run an action without the prefix, like tmux's `bind -n`, in the
 # same notation as the prefix. None by default: these keys never reach programs
 # in panes, and C-h/j/k/l are Backspace, newline, kill-line, and clear-screen
-# to shells. An editor or browser shown over a pane keeps them while focused.
+# to shells. They apply only while a terminal or popup has focus.
 # [root-keys]
 # navigate-left = "C-h"
 # navigate-down = "C-j"
