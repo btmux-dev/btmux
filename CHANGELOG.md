@@ -8,6 +8,12 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Added
+
+- Key bindings without the prefix, like tmux's `bind -n`: a `[root-keys]`
+  table maps actions to keys, such as `navigate-left = "C-h"`. None are bound
+  by default, since these keys never reach programs in panes.
+
 ## [0.0.244] - 2026-12-08
 
 ### Changed

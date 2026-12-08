@@ -597,6 +597,10 @@ export type ShaderLayers = Array<ShaderLayer>;
 // prettier-ignore
 export type ClientConfig = { prefix: string, binds: Array<Bind>,
 /**
+ * `[root-keys]`: keys that run their action without the prefix.
+ */
+root_binds: Array<Bind>,
+/**
  * The configured shell for new panes, or `null` for `default_shell`.
  */
 shell: string | null,

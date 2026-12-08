@@ -128,6 +128,34 @@ function workbenchChord(e: KeyboardEvent): WorkbenchKey | undefined {
   return key;
 }
 
+/** A `[root-keys]` bind, its key parsed. */
+interface RootBind {
+  action: string;
+  key: ParsedKey;
+}
+
+/** Editors and the browser over a pane, and text fields, keep root keys while focused, as VS Code keeps its own. */
+function keepsRootKeys(target: EventTarget | null): boolean {
+  if (document.activeElement?.matches('iframe[title="VS Code"]')) return true;
+  if (!(target instanceof Element)) return false;
+  if (target.closest('[data-pane-terminal]') && !target.closest('[data-pane-widget]')) return false;
+  return !!target.closest(
+    '[data-native-editor], [data-nvim-input], [data-browser-input], [data-pane-widget], input, textarea, select, [contenteditable]:not([contenteditable="false"])',
+  );
+}
+
+/** The root bind `e` presses where it applies. */
+function rootBindFor(e: KeyboardEvent, binds: RootBind[]): RootBind | undefined {
+  if (!binds.length || e.metaKey || e.isComposing || keepsRootKeys(e.target)) return undefined;
+  return binds.find((bind) => matchesPrefix(e, bind.key));
+}
+
+/** In a modal dialog other than a popup, whose terminal takes root keys. */
+function inModalDialog(e: KeyboardEvent): boolean {
+  const target = e.target instanceof Element ? e.target : document.activeElement;
+  return !!target?.closest('dialog[open]') && !target.closest('[data-popup]');
+}
+
 /** Where an action runs instead of the active pane: a terminal's own pane, or a popup's. */
 export interface ActionTarget {
   paneId: string;
@@ -183,6 +211,14 @@ export function useKeybindings(
     for (const b of config?.binds ?? []) map.set(b.key, b.action);
     return map;
   }, [config?.binds]);
+  const rootBinds = useMemo(
+    () =>
+      (config?.root_binds ?? []).flatMap(({ action, key }) => {
+        const parsed = parsePrefix(key);
+        return parsed ? [{ action, key: parsed }] : [];
+      }),
+    [config?.root_binds],
+  );
 
   // Keep refs so the single stable listener always reads current values
   // without needing to re-register on every state change.
@@ -197,6 +233,7 @@ export function useKeybindings(
   const repeatTimeRef = useRef(getRepeatTime(config));
   const macosEditKeysRef = useRef(getMacosEditKeys(config));
   const bindsRef = useRef(binds);
+  const rootBindsRef = useRef(rootBinds);
   const sessionIdRef = useRef(sessionId);
   const sendRef = useRef(send);
   const onSwitchToSessionRef = useRef(onSwitchToSession);
@@ -212,6 +249,7 @@ export function useKeybindings(
   repeatTimeRef.current = getRepeatTime(config);
   macosEditKeysRef.current = getMacosEditKeys(config);
   bindsRef.current = binds;
+  rootBindsRef.current = rootBinds;
   sessionIdRef.current = sessionId;
   sendRef.current = send;
   onSwitchToSessionRef.current = onSwitchToSession;
@@ -238,6 +276,39 @@ export function useKeybindings(
       const prefixKey =
         matchesPrefix(e, prefixRef.current) ||
         (prefixActiveRef.current && !e.metaKey && bindFor(e, bindsRef.current) !== undefined);
+      // Like VS Code's keys, but they yield while a modal or overlay owns input.
+      const root = prefixKey ? undefined : rootBindFor(e, rootBindsRef.current);
+      if (
+        root &&
+        !(
+          overlayRef.current ||
+          settingsOpenRef.current ||
+          searchOpenRef.current ||
+          overviewOpenRef.current ||
+          switcherOpenRef.current ||
+          paneNumbersVisibleRef.current ||
+          useStore.getState().fileBrowserOpen ||
+          inModalDialog(e)
+        )
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        endRepeat();
+        clearTimeout(timeoutRef.current);
+        if (prefixActiveRef.current) {
+          setPrefixActive(false);
+          prefixActiveRef.current = false;
+        }
+        keyCaster.note(e, { kind: 'binding', label: castLabel(root.action) });
+        runAction(
+          root.action,
+          sessionIdRef.current,
+          sendRef.current,
+          onSwitchToSessionRef.current,
+          focusedTarget(e.target),
+        );
+        return;
+      }
       const chord = prefixKey ? undefined : workbenchChord(e);
       if (chord) {
         e.preventDefault();

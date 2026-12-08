@@ -117,9 +117,14 @@ function sectionBinds(actions: string[], binds: Bind[]): { action: string; keys:
   });
 }
 
-type KeysTab = 'prefix' | 'vscode' | 'editor';
+type KeysTab = 'prefix' | 'root' | 'vscode' | 'editor';
 
-const TAB_LABELS: Record<KeysTab, string> = { prefix: 'Prefix', vscode: 'Shortcuts', editor: 'Editor' };
+const TAB_LABELS: Record<KeysTab, string> = {
+  prefix: 'Prefix',
+  root: 'No prefix',
+  vscode: 'Shortcuts',
+  editor: 'Editor',
+};
 
 export function KeysDialog({
   title,
@@ -138,6 +143,7 @@ export function KeysDialog({
   const keysRef = useRef<HTMLDivElement>(null);
   const tabs: KeysTab[] = [
     'prefix',
+    ...(config?.root_binds.length ? ['root' as const] : []),
     ...(getVscodeKeys(config) ? ['vscode' as const] : []),
     ...(config ? ['editor' as const] : []),
   ];
@@ -209,7 +215,23 @@ export function KeysDialog({
             content={
               // Keyed so each panel starts at the top.
               <LayoutContent key={shown} ref={keysRef} padding={4}>
-                {shown === 'vscode' ? (
+                {shown === 'root' && config ? (
+                  <VStack gap={2} {...panel('root')} data-root-key-help>
+                    <Text color="secondary">
+                      Without the prefix, from config.toml's [root-keys]. Editors and the browser over a pane keep them
+                      while focused.
+                    </Text>
+                    <List density="compact" hasDividers>
+                      {config.root_binds.map(({ action, key }) => (
+                        <ListItem
+                          key={action}
+                          label={actionLabel(action, config.popups)}
+                          endContent={<KeyCap keys={key} />}
+                        />
+                      ))}
+                    </List>
+                  </VStack>
+                ) : shown === 'vscode' ? (
                   <VStack gap={2} {...panel('vscode')} data-workbench-key-help>
                     <Text color="secondary">As in VS Code, in the focused pane or popup.</Text>
                     <List density="compact" hasDividers>

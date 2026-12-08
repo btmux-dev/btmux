@@ -195,6 +195,16 @@ Every option with its default, as `btmux generate-config` prints it. Uncomment a
 # toggle-latex = "m"
 # zoom-pane = "z"
 
+# Keys that run an action without the prefix, like tmux's `bind -n`, in the
+# same notation as the prefix. None by default: these keys never reach programs
+# in panes, and C-h/j/k/l are Backspace, newline, kill-line, and clear-screen
+# to shells. An editor or browser shown over a pane keeps them while focused.
+# [root-keys]
+# navigate-left = "C-h"
+# navigate-down = "C-j"
+# navigate-up = "C-k"
+# navigate-right = "C-l"
+
 # A key (after the prefix) that runs a command in a popup over the active pane,
 # in its directory, through the shell. The popup closes when the command exits.
 # It takes the key from any action bound to it. Repeat the table for more keys.
