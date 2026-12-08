@@ -252,14 +252,7 @@ fn parse_root_keys(raw: BTreeMap<String, String>) -> Result<BTreeMap<String, Str
         }
         let key = parse_prefix(&key)
             .map_err(|e| format!("root-keys: {action}: {}", e.replace("prefix", "key")))?;
-        // With a modifier, case doesn't matter (`matchesPrefix`).
-        let modified = key.len() > 2 && key.as_bytes()[1] == b'-';
-        let same = if modified {
-            key.to_lowercase()
-        } else {
-            key.clone()
-        };
-        if let Some(other) = by_key.insert(same, action.clone()) {
+        if let Some(other) = by_key.insert(key.clone(), action.clone()) {
             return Err(format!(
                 "root-keys: {key} is bound to both {other} and {action}"
             ));
@@ -4230,12 +4223,17 @@ palette:
         // Root keys leave the prefix table alone.
         assert!(!resolved.binds.iter().any(|b| b.key == "C-h"));
 
+        // Case counts, as in `[keys]`: Shift makes another key.
+        assert!(toml::from_str::<FileConfig>(
+            "[root-keys]\ndisplay-panes = \"C-g\"\ngit-view = \"C-G\"\n"
+        )
+        .is_ok());
         for bad in [
             "nope = \"C-h\"",
             "resize-pane-left-x = \"C-h\"",
             "navigate-left = \"C-hh\"",
             "navigate-left = \"\"",
-            "navigate-left = \"C-h\"\nnavigate-right = \"C-H\"",
+            "navigate-left = \"C-h\"\nnavigate-right = \"c-h\"",
         ] {
             assert!(
                 toml::from_str::<FileConfig>(&format!("[root-keys]\n{bad}\n")).is_err(),

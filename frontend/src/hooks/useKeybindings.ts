@@ -134,20 +134,39 @@ interface RootBind {
   key: ParsedKey;
 }
 
-/** Editors and the browser over a pane, and text fields, keep root keys while focused, as VS Code keeps its own. */
-function keepsRootKeys(target: EventTarget | null): boolean {
-  if (document.activeElement?.matches('iframe[title="VS Code"]')) return true;
-  if (!(target instanceof Element)) return false;
-  if (target.closest('[data-pane-terminal]') && !target.closest('[data-pane-widget]')) return false;
-  return !!target.closest(
-    '[data-native-editor], [data-nvim-input], [data-browser-input], [data-pane-widget], input, textarea, select, [contenteditable]:not([contenteditable="false"])',
-  );
+/**
+ * Whether root keys apply where `target` has focus: a pane's or popup's
+ * terminal, a popup, or nothing. Everything else, such as editors and the
+ * browser over a pane, their tabs and controls, menus, and text fields, keeps
+ * them, as VS Code keeps its own. An open menu keeps them too.
+ */
+function takesRootKeys(target: EventTarget | null): boolean {
+  // Astryx keeps closed menus mounted.
+  if ([...document.querySelectorAll('[role="menu"]')].some((menu) => menu.checkVisibility())) return false;
+  if (document.activeElement?.matches('iframe')) return false;
+  if (!(target instanceof Element) || target === document.body || target === document.documentElement) return true;
+  if (target.closest('[data-pane-widget]')) return false;
+  return !!target.closest('[data-pane-terminal]') || target.matches('[data-popup]');
+}
+
+/** `e` presses `key` as `[keys]` tells keys apart: case (Shift) counts, and named keys take no Shift. */
+function pressesRootKey(e: KeyboardEvent, key: ParsedKey): boolean {
+  if (e.ctrlKey !== key.ctrl || e.altKey !== key.alt) return false;
+  if (key.key === ' ') return !e.shiftKey && (e.key === ' ' || e.code === 'Space');
+  if (key.key.length > 1) return !e.shiftKey && e.key === key.key;
+  if (e.key === key.key) return true;
+  // macOS Option composes characters (Option+x is "≈"); use the physical key.
+  const physical = key.alt ? e.code.match(/^(?:Key([A-Z])|Digit(\d))$/) : null;
+  if (!physical) return false;
+  const letter = physical[1];
+  if (letter) return key.key === (e.shiftKey ? letter : letter.toLowerCase());
+  return !e.shiftKey && key.key === physical[2];
 }
 
 /** The root bind `e` presses where it applies. */
 function rootBindFor(e: KeyboardEvent, binds: RootBind[]): RootBind | undefined {
-  if (!binds.length || e.metaKey || e.isComposing || keepsRootKeys(e.target)) return undefined;
-  return binds.find((bind) => matchesPrefix(e, bind.key));
+  if (!binds.length || e.metaKey || e.isComposing || !takesRootKeys(e.target)) return undefined;
+  return binds.find((bind) => pressesRootKey(e, bind.key));
 }
 
 /** In a modal dialog other than a popup, whose terminal takes root keys. */
@@ -276,8 +295,9 @@ export function useKeybindings(
       const prefixKey =
         matchesPrefix(e, prefixRef.current) ||
         (prefixActiveRef.current && !e.metaKey && bindFor(e, bindsRef.current) !== undefined);
-      // Like VS Code's keys, but they yield while a modal or overlay owns input.
-      const root = prefixKey ? undefined : rootBindFor(e, rootBindsRef.current);
+      // Like VS Code's keys, but they yield while a modal or overlay owns input,
+      // and an armed prefix takes the next key, as in tmux.
+      const root = prefixKey || prefixActiveRef.current ? undefined : rootBindFor(e, rootBindsRef.current);
       if (
         root &&
         !(
@@ -294,11 +314,6 @@ export function useKeybindings(
         e.preventDefault();
         e.stopPropagation();
         endRepeat();
-        clearTimeout(timeoutRef.current);
-        if (prefixActiveRef.current) {
-          setPrefixActive(false);
-          prefixActiveRef.current = false;
-        }
         keyCaster.note(e, { kind: 'binding', label: castLabel(root.action) });
         runAction(
           root.action,

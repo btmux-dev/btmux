@@ -100,12 +100,87 @@ try {
     // absence: the editor keeps it, so the selection doesn't move.
     await settled(page);
     assert.equal((await ui()).pane, right);
+    // So do its tabs.
+    const tab = page.locator(`[data-editor-pane="${right}"] [role="tab"]`).first();
+    await tab.focus();
+    await page.keyboard.press('Control+h');
+    // absence: the tab keeps it.
+    await settled(page);
+    assert.equal((await ui()).pane, right);
+    // And a menu open over it.
+    await tab.click({ button: 'right' });
+    const menu = page.getByRole('menu');
+    await menu.waitFor();
+    await page.getByRole('menuitem').first().focus();
+    await page.keyboard.press('Control+h');
+    // absence: the menu keeps it.
+    await settled(page);
+    assert.equal((await ui()).pane, right);
+    await page.keyboard.press('Escape');
+    await menu.waitFor({ state: 'detached' });
     await command(page, { type: 'editor_view', pane_id: right, op: { kind: 'hide' } });
     // In the terminal again, it navigates.
     await terminal(right).click();
     await page.keyboard.press('Control+h');
     await settled(page);
     assert.equal((await ui()).pane, left);
+  });
+
+  const windows = () =>
+    page.evaluate(async () => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      const state = useStore.getState();
+      return {
+        active: state.allSessions[0].active_window as number,
+        paneNumbers: state.paneNumbersVisible as boolean,
+        fileBrowser: state.fileBrowserOpen as boolean,
+      };
+    });
+  const rootConfig = async (toml: string, count: number) => {
+    writeConfig(`[root-keys]\n${toml}`);
+    await waitForAsync(
+      page,
+      async (count) => {
+        const { useStore } = await import('/src/state/store.tsx' as string);
+        return useStore.getState().config?.root_binds.length === count;
+      },
+      count,
+    );
+  };
+
+  await step('Shift makes another key', async () => {
+    await rootConfig('display-panes = "C-g"\n', 1);
+    await terminal(left).click();
+    // VS Code's Ctrl+Shift+G still opens Git mode.
+    await page.keyboard.press('Control+Shift+G');
+    await poll(async () => (await windows()).fileBrowser);
+    assert.equal((await windows()).paneNumbers, false);
+    await page.evaluate(async () => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      useStore.getState().setFileBrowserOpen(false);
+    });
+    await terminal(left).click();
+    await page.keyboard.press('Control+g');
+    await poll(async () => (await windows()).paneNumbers);
+    await page.keyboard.press('Escape');
+    await poll(async () => !(await windows()).paneNumbers);
+  });
+
+  await step('an armed prefix takes a root digit', async () => {
+    // Three windows, so prev-window from 0 (to 2) isn't selecting window 1.
+    await rootConfig('prev-window = "1"\n', 1);
+    await command(page, { type: 'create_window', session_id: start.session });
+    await command(page, { type: 'create_window', session_id: start.session });
+    await command(page, { type: 'switch_window', session_id: start.session, index: 0 });
+    await terminal(left).click();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('1');
+    await settled(page);
+    assert.equal((await windows()).active, 1);
+    // Alone, it runs its action.
+    await page.keyboard.press('1');
+    await settled(page);
+    assert.equal((await windows()).active, 0);
   });
 
   assert.deepEqual(errors, []);

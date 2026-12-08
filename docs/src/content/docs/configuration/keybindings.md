@@ -71,10 +71,11 @@ A key bound here never reaches the program in the pane. To shells,
 `Ctrl+H`, `J`, `K`, and `L` are Backspace, newline, kill-line, and
 clear-screen, so nothing is bound by default. Vim in a pane loses them too.
 
-They work in terminals and popups. The native editor, Neovim, VS Code, and the
-browser shown over a pane keep them while they have focus, as do text fields
-and dialogs. The prefix comes first: a key bound after the prefix still runs
-its binding. Key help (`<prefix> + ?`) lists them under **No prefix**.
+They work only while a terminal or popup has focus. The native editor,
+Neovim, VS Code, and the browser shown over a pane keep them while they have
+focus, as do menus, text fields, and dialogs. After the prefix, the next key
+is always the prefix's, as in tmux. Shift counts: `C-g` and `C-G` are
+different keys. Key help (`<prefix> + ?`) lists them under **No prefix**.
 
 ## VS Code keys
 
