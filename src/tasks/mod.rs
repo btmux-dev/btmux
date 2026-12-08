@@ -1407,13 +1407,16 @@ impl Tasks {
         })
     }
 
-    /// Whether the runner handles alerts from this pane.
+    /// Whether the runner handles alerts from this pane: any step's of a
+    /// running task, as agents kept for later steps report late (an idle
+    /// reminder a minute after their turn). Held attention and ready tasks
+    /// leave them to the user.
     pub fn handles_agent_alerts(&self, pane_id: Uuid) -> bool {
         let inner = self.inner.lock().unwrap();
         inner.saved.tasks.iter().any(|task| {
-            task.current_step()
-                .is_some_and(|step| step.pane_id == Some(pane_id))
+            task.phase == Phase::Running
                 && task.attention.as_ref().is_none_or(|a| !a.reason.holds())
+                && task.agent_panes().contains(&pane_id)
         })
     }
 

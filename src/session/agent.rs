@@ -398,6 +398,8 @@ pub struct AgentLifecycle {
     turn_id: Option<String>,
     turn_complete: bool,
     blocked_tool: Option<ToolCall>,
+    /// The state hooks last announced, whatever owns the state.
+    hook_state: Option<AgentState>,
     hook_failure: Option<String>,
     program_failure: Option<String>,
     host_failure: Option<String>,
@@ -556,6 +558,7 @@ impl AgentLifecycle {
             turn_id: None,
             turn_complete: false,
             blocked_tool: None,
+            hook_state: None,
             hook_failure: None,
             program_failure: None,
             host_failure: None,
@@ -663,6 +666,20 @@ impl AgentLifecycle {
         if matches!(state, AgentState::Working | AgentState::Blocked) {
             self.hook_failure = None;
             self.program_failure = None;
+        }
+        // Whatever source moved on from what hooks announced, it's past.
+        if self.status.state != state {
+            let keeps = match self.hook_state {
+                Some(AgentState::Blocked) => state == AgentState::Blocked,
+                Some(AgentState::Done | AgentState::Idle) => {
+                    matches!(state, AgentState::Done | AgentState::Idle)
+                }
+                _ => true,
+            };
+            if !keeps {
+                self.hook_state = None;
+                self.blocked_tool = None;
+            }
         }
         self.status.state = state;
         self.settle_handed();
@@ -773,8 +790,21 @@ impl AgentLifecycle {
         }
     }
 
-    pub fn blocked_tool(&self) -> Option<&ToolCall> {
-        self.blocked_tool.as_ref()
+    /// The state the last hook announced and its blocked tool, while the
+    /// agent still shows that state, from whatever source.
+    pub fn hook_state(&self) -> Option<(AgentState, Option<ToolCall>)> {
+        let announced = self.hook_state.clone()?;
+        let shown = match announced {
+            // Records may not have caught up with the hook yet.
+            AgentState::Blocked => {
+                matches!(self.status.state, AgentState::Blocked | AgentState::Working)
+            }
+            AgentState::Done | AgentState::Idle => {
+                matches!(self.status.state, AgentState::Done | AgentState::Idle)
+            }
+            _ => false,
+        };
+        shown.then(|| (announced, self.blocked_tool.clone()))
     }
 
     /// What the agent's last turn failed with, while it is done or idle.
@@ -1193,6 +1223,7 @@ impl AgentLifecycle {
             self.turn_id = None;
             self.turn_complete = false;
             self.blocked_tool = None;
+            self.hook_state = None;
             self.hook_failure = None;
             self.program_failure = None;
             self.retired_turns.clear();
@@ -1217,7 +1248,12 @@ impl AgentLifecycle {
             {
                 Some((AgentState::Idle, None))
             }
-            AgentEvent::SessionStart => None,
+            AgentEvent::SessionStart => {
+                if self.hook_state.is_none() && self.status.state == AgentState::Idle {
+                    self.hook_state = Some(AgentState::Idle);
+                }
+                None
+            }
             // A repeated start, or input queued into the running turn.
             AgentEvent::TurnStart if report.turn_id.is_some() && report.turn_id == self.turn_id => {
                 None
@@ -1232,7 +1268,10 @@ impl AgentLifecycle {
                 Some((AgentState::Working, None))
             }
             AgentEvent::PermissionRequest => {
-                self.blocked_tool = report.tool;
+                // A notification naming no tool repeats the dialog's request.
+                if report.tool.is_some() || self.hook_state != Some(AgentState::Blocked) {
+                    self.blocked_tool = report.tool;
+                }
                 Some((AgentState::Blocked, report.message))
             }
             AgentEvent::ToolFinished => {
@@ -1242,6 +1281,15 @@ impl AgentLifecycle {
                         .as_ref()
                         .is_some_and(|tool| blocked.matches(tool))
                 });
+                // The dialog hooks announced was answered, though the
+                // program's records own the state.
+                if matches_tool
+                    && self.hook_state == Some(AgentState::Blocked)
+                    && self.authority != Authority::Hook
+                {
+                    self.blocked_tool = None;
+                    self.hook_state = Some(AgentState::Working);
+                }
                 // A finished tool says nothing about a dialog only the screen saw.
                 (self.status.state == AgentState::Blocked
                     && self.authority == Authority::Hook
@@ -1267,6 +1315,9 @@ impl AgentLifecycle {
             }
             AgentEvent::SessionEnd => unreachable!("session end is handled by the manager"),
         };
+        if let Some((state, _)) = &asserted {
+            self.hook_state = Some(state.clone());
+        }
         // The program's own records outrank hooks, except from a new instance.
         let asserted = asserted
             .filter(|_| self.authority != Authority::Program || different_session || restarted);
@@ -1319,6 +1370,7 @@ impl AgentLifecycle {
         self.turn_id = None;
         self.turn_complete = true;
         self.blocked_tool = None;
+        self.hook_state = None;
         self.hook_failure = None;
         self.program_failure = None;
         self.host_failure = None;
@@ -2200,6 +2252,35 @@ mod tests {
         agent.apply(report(AgentEvent::TurnStart, "s", Some("u")), 1, now);
         assert!(!agent.scan_screen(&detector, &idle, now + HOOK_OVERRIDE_SETTLE * 2));
         assert_eq!(agent.status.state, AgentState::Working);
+    }
+
+    #[test]
+    fn hook_states_last_while_the_agent_shows_them() {
+        let now = Instant::now();
+        let detector = Detector::new(None);
+        // Already idle, as a hook-created agent starts.
+        let mut agent = AgentLifecycle::reported(now);
+        assert_eq!(agent.hook_state(), None);
+        agent.apply(report(AgentEvent::SessionStart, "s", None), 0, now);
+        assert_eq!(agent.hook_state(), Some((AgentState::Idle, None)));
+        let mut agent = claude(now);
+        agent.apply(report(AgentEvent::SessionStart, "s", None), 0, now);
+        assert_eq!(agent.hook_state(), Some((AgentState::Idle, None)));
+        agent.apply(report(AgentEvent::TurnStart, "s", Some("t")), 0, now);
+        assert_eq!(agent.hook_state(), None);
+        agent.apply(
+            report(AgentEvent::PermissionRequest, "s", Some("t")),
+            0,
+            now,
+        );
+        assert_eq!(agent.hook_state(), Some((AgentState::Blocked, None)));
+        // The screen overrides a dialog the hooks missed the end of.
+        let working = screen("", "⠋ Claude", 1);
+        agent.scan_screen(&detector, &working, now);
+        agent.scan_screen(&detector, &working, now + HOOK_OVERRIDE_SETTLE);
+        assert_eq!(agent.status.state, AgentState::Working);
+        assert_eq!(agent.authority(), Authority::Screen);
+        assert_eq!(agent.hook_state(), None);
     }
 
     #[test]

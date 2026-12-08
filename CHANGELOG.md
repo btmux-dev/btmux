@@ -8,6 +8,13 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Fixed
+
+- Claude Code panes no longer notify again a minute after a turn ends
+  (Claude's idle reminder), or twice for one permission prompt.
+- Task agents kept for later steps, such as the implementer while a reviewer
+  works, no longer notify while the task runs.
+
 ## [0.0.243] - 2026-12-08
 
 ### Added
