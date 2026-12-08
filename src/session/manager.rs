@@ -326,12 +326,27 @@ impl SessionManager {
         )
     }
 
-    /// The agent state and blocked tool, while the last hook report still owns them.
+    /// Applies OSC 7501 records as `sync_program_status` would.
+    #[cfg(test)]
+    pub(crate) fn observe_program(
+        &mut self,
+        pane_id: Uuid,
+        summary: &crate::pty::program_status::Summary,
+    ) {
+        let now = Instant::now();
+        self.agents
+            .entry(pane_id)
+            .or_insert_with(|| AgentLifecycle::program(summary, now))
+            .observe_program(Some(summary), now);
+    }
+
+    /// The state hooks last announced and its blocked tool, while the agent
+    /// still shows it, whichever source owns the state.
     pub fn hook_agent_state(&self, pane_id: Uuid) -> Option<(AgentState, Option<ToolCall>)> {
         self.agents
             .get(&pane_id)
-            .filter(|agent| agent.is_active() && agent.authority() == Authority::Hook)
-            .map(|agent| (agent.status.state.clone(), agent.blocked_tool().cloned()))
+            .filter(|agent| agent.is_active())
+            .and_then(AgentLifecycle::hook_state)
     }
 
     pub fn pane_shells(&self) -> Vec<(Uuid, u32, Option<u32>)> {

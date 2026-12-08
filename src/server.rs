@@ -885,21 +885,16 @@ pub(crate) async fn api_pane_notify(
         return StatusCode::NO_CONTENT.into_response();
     }
 
-    // Bodies can quote agent output, so they stay out of info-level logs.
-    tracing::info!(
-        pane_id = %pane_id,
-        event = %event,
-        title = title.as_deref().unwrap_or("-"),
-        "hook notification"
-    );
     tracing::debug!(pane_id = %pane_id, body = notif_body.as_deref().unwrap_or("-"), "hook notification body");
 
     // Not held either, so it can't go out once the step has moved on.
     if agent_alert && mgr.tasks.handles_agent_alerts(pane_id) {
         mgr.drop_held_alert(pane_id);
-        tracing::debug!(pane_id = %pane_id, "alert left to the task runner");
+        tracing::info!(pane_id = %pane_id, event = %event, "hook notification left to the task runner");
         return StatusCode::NO_CONTENT.into_response();
     }
+    // Bodies can quote agent output, so they stay out of info-level logs.
+    let title_log = title.clone().unwrap_or_else(|| "-".into());
     let alert = PaneAlert {
         level,
         title,
@@ -912,9 +907,10 @@ pub(crate) async fn api_pane_notify(
         Some((event, alert))
     };
     if let Some((event, alert)) = alert {
+        tracing::info!(pane_id = %pane_id, event = %event, title = %title_log, "hook notification delivered");
         alert_pane(&mut mgr, pane_id, event, alert, None);
     } else {
-        tracing::debug!(pane_id = %pane_id, "alert held for background work");
+        tracing::info!(pane_id = %pane_id, title = %title_log, "hook notification held for background work");
     }
     StatusCode::NO_CONTENT.into_response()
 }
@@ -927,9 +923,10 @@ pub(crate) fn deliver_pane_alert(
     alert: PaneAlert,
 ) {
     if mgr.tasks.handles_agent_alerts(pane_id) {
-        tracing::debug!(pane_id = %pane_id, "alert left to the task runner");
+        tracing::info!(pane_id = %pane_id, event = %event, "held notification left to the task runner");
         return;
     }
+    tracing::info!(pane_id = %pane_id, event = %event, "held notification delivered");
     alert_pane(mgr, pane_id, event, alert, None);
 }
 
@@ -2260,6 +2257,113 @@ mod pane_notification_tests {
     }
 
     #[tokio::test]
+    async fn repeated_hooks_notify_once_while_program_records_own_the_state() {
+        use crate::pty::program_status::{State, Summary};
+        use axum::http::Request;
+        use tower::ServiceExt;
+        let (exit_tx, _) = tokio::sync::mpsc::unbounded_channel();
+        let (meta_tx, _) = tokio::sync::mpsc::unbounded_channel();
+        let mut manager = crate::session::manager::SessionManager::new(
+            "/bin/sh".into(),
+            crate::config::FileConfig::default(),
+            exit_tx,
+            meta_tx,
+            8004,
+            None,
+        );
+        let session = manager.create_session(None).await;
+        let pane = manager.snapshot_by_id(session).unwrap().windows[0].panes[0].id;
+        let mut events = manager.events().subscribe();
+        let state = Arc::new(tokio::sync::RwLock::new(manager));
+        let app = create_app(state.clone());
+        let program = async |program: State| {
+            let summary = Summary {
+                state: program,
+                kind: None,
+                app: Some("claude".into()),
+                text: None,
+            };
+            state.write().await.observe_program(pane, &summary);
+        };
+        let hook = async |mut hook: serde_json::Value| {
+            hook["session_id"] = "s".into();
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::post(format!("/api/panes/{pane}/notify"))
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .body(Body::from(hook.to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        };
+        let mut titles = || {
+            let mut titles = Vec::new();
+            while let Ok(event) = events.try_recv() {
+                let event: serde_json::Value = serde_json::from_str(&event).unwrap();
+                if event["type"] == "pane_notification" {
+                    titles.push(event["title"].as_str().unwrap().to_string());
+                }
+            }
+            titles
+        };
+        let permission = serde_json::json!({"hook_event_name": "Notification", "notification_type": "permission_prompt", "message": "Claude needs your permission"});
+        let idle = serde_json::json!({"hook_event_name": "Notification", "notification_type": "idle_prompt", "message": "Claude is waiting for your input"});
+
+        program(State::Idle).await;
+        hook(serde_json::json!({"hook_event_name": "SessionStart"})).await;
+        program(State::Working).await;
+        hook(serde_json::json!({"hook_event_name": "UserPromptSubmit"})).await;
+        assert_eq!(
+            state
+                .read()
+                .await
+                .agent_status(pane)
+                .unwrap()
+                .source
+                .as_deref(),
+            Some("osc7501")
+        );
+
+        // The hook can arrive before the records are synced.
+        hook(serde_json::json!({"hook_event_name": "PermissionRequest", "tool_use_id": "t1", "tool_name": "Bash"})).await;
+        assert_eq!(titles(), ["Permission: Bash"]);
+        program(State::Blocked).await;
+        hook(permission.clone()).await;
+        assert_eq!(titles(), Vec::<String>::new());
+        program(State::Working).await;
+        hook(serde_json::json!({"hook_event_name": "PostToolUse", "tool_use_id": "t1"})).await;
+
+        // A new dialog, announced by its notification first.
+        program(State::Blocked).await;
+        hook(permission.clone()).await;
+        assert_eq!(titles(), ["permission_prompt"]);
+        hook(serde_json::json!({"hook_event_name": "PermissionRequest", "tool_use_id": "t2", "tool_name": "Edit"})).await;
+        assert_eq!(titles(), Vec::<String>::new());
+        program(State::Working).await;
+        hook(serde_json::json!({"hook_event_name": "PostToolUse", "tool_use_id": "t2"})).await;
+
+        program(State::Done).await;
+        hook(serde_json::json!({"hook_event_name": "Stop"})).await;
+        assert_eq!(titles(), ["Done"]);
+        hook(idle.clone()).await;
+        assert_eq!(titles(), Vec::<String>::new());
+
+        // A state the hooks didn't announce swallows nothing: this turn ended
+        // without a Stop hook.
+        program(State::Working).await;
+        hook(serde_json::json!({"hook_event_name": "UserPromptSubmit"})).await;
+        program(State::Blocked).await;
+        hook(permission).await;
+        assert_eq!(titles(), ["permission_prompt"]);
+        program(State::Done).await;
+        hook(idle).await;
+        assert_eq!(titles(), ["idle_prompt"]);
+    }
+
+    #[tokio::test]
     async fn task_agents_leave_notifications_to_the_runner() {
         use axum::http::Request;
         use tower::ServiceExt;
@@ -2349,7 +2453,8 @@ mod pane_notification_tests {
         assert_eq!(notified(), vec![other]);
         assert!(unread(other).await.is_some());
 
-        // An agent kept for later steps notifies; the current step's doesn't.
+        // Nor does an agent kept for later steps: its idle reminder comes a
+        // minute after its turn, when the next step is current.
         state.write().await.find_pane_mut(agent).unwrap().unread = None;
         state.read().await.tasks.update(id, |task| {
             let mut step = crate::tasks::Step::new(
@@ -2365,8 +2470,13 @@ mod pane_notification_tests {
                 hook(pane, event).await;
             }
         }
-        assert_eq!(notified(), vec![agent]);
-        assert!(unread(agent).await.is_some());
+        notify(
+            agent,
+            serde_json::json!({"hook_event_name": "Notification", "notification_type": "permission_prompt", "session_id": "s"}),
+        )
+        .await;
+        assert_eq!(notified(), Vec::<Uuid>::new());
+        assert!(unread(agent).await.is_none());
 
         // The task runner isn't watching while the task is held for retry.
         state.read().await.tasks.update(id, |task| {
