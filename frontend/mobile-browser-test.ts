@@ -1276,7 +1276,7 @@ try {
     return useStore.getState().terminals.get(pane).rows < rows;
   }, { pane: terminalAgent, rows: tallRows });
   await settled(page);
-  assert.deepEqual(resizes.get(terminalAgent)!.slice(reportedBefore).length, 1, `resizes: ${resizes.get(terminalAgent)}`);
+  assert.equal(resizes.get(terminalAgent)!.slice(reportedBefore).length, 1, `resizes: ${resizes.get(terminalAgent)}`);
   const terminalShown = await agentShown(terminalAgent);
   assert(terminalShown.box.bottom <= terminalShown.area.bottom + 1, `the terminal's bottom is cut off: ${JSON.stringify(terminalShown)}`);
   await keyboardSteps([fit.viewport]);
