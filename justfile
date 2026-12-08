@@ -346,11 +346,6 @@ test-browser *args:
 test-browser-files +args:
     cd frontend && bunx playwright install chromium webkit && bun browser-test-stack.ts {{args}}
 
-# Each file runs 20 times while busy loops load half the cores (local only).
-[doc('Check new or changed browser tests for flakes before a PR')]
-test-browser-flaky +files:
-    just test-browser-files --repeat 20 --stress {{files}}
-
 # Shader wallpaper regressions (on demand; pixel checks need WebGPU).
 test-shader-browser:
     cd frontend && bunx playwright install chromium && bun browser-test-stack.ts shader-wallpaper-lifecycle-browser-test.ts shader-wallpaper-browser-test.ts
