@@ -53,7 +53,8 @@ actions, saved state, and API types can change in any release.
   typing scheduled ([#308](https://github.com/btmux-dev/btmux/pull/308)).
 - On phones, menus and popovers opened from the dock (Chat, Sandbox,
   Tailnet) show their rows at their normal size, each label beside its icon,
-  rather than as 44px buttons with the label at the top.
+  rather than as 44px buttons with the label at the top
+  ([#309](https://github.com/btmux-dev/btmux/pull/309)).
 
 ## [0.0.242] - 2026-12-07
 
