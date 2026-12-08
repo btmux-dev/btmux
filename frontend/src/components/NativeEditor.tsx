@@ -283,6 +283,12 @@ export function NativeEditor({
     return () => window.clearTimeout(id);
   }, [editor, visible, focused, modalOpen, state.active]);
 
+  // The banners' buttons go once they act; the editor takes focus back.
+  const refocused = (done: Promise<unknown> | undefined) => {
+    editor?.focus();
+    return done;
+  };
+
   const active = state.active;
   const promptServers = (active && editor?.status(active)?.servers.join(',')) || '';
   // Language server prompts show over the editor that would act on them.
@@ -468,8 +474,13 @@ export function NativeEditor({
           endContent={
             status.disk === 'changed' && (
               <HStack gap={2}>
-                <Button label="Reload" size="sm" onClick={() => void editor?.revert()} />
-                <Button label="Keep mine" size="sm" variant="secondary" onClick={() => void editor?.save(true)} />
+                <Button label="Reload" size="sm" onClick={() => void refocused(editor?.revert())} />
+                <Button
+                  label="Keep mine"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => void refocused(editor?.save(true))}
+                />
               </HStack>
             )
           }
@@ -483,8 +494,13 @@ export function NativeEditor({
           description="The file changed on disk since it was opened."
           endContent={
             <HStack gap={2}>
-              <Button label="Reload" size="sm" onClick={() => void editor?.revert()} />
-              <Button label="Overwrite" size="sm" variant="secondary" onClick={() => void editor?.save(true)} />
+              <Button label="Reload" size="sm" onClick={() => void refocused(editor?.revert())} />
+              <Button
+                label="Overwrite"
+                size="sm"
+                variant="secondary"
+                onClick={() => void refocused(editor?.save(true))}
+              />
             </HStack>
           }
         />
