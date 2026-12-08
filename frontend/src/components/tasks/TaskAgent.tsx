@@ -52,6 +52,8 @@ export function TaskAgent({ task, paneId, send, onGoToPane }: Props) {
   const { role, agent } = paneRole(task, paneId);
   const background = useStore((s) => s.config?.theme?.background) ?? STARTUP_THEME.background;
   const [claim, setClaim] = useState<{ fit: () => void } | null>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  useFocusInView(boxRef);
   // Gone with focus (another step's pane, a finished task), it hands the keys to the view, not <body>.
   const panelRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -113,10 +115,14 @@ export function TaskAgent({ task, paneId, send, onGoToPane }: Props) {
         </HStack>
       </HStack>
       <div
+        ref={boxRef}
         data-task-agent={paneId}
         // Its own stacking context: the chat sets a z-index for the pane area.
+        // Stacked, the detail area's height (`cqh`, a size container in TasksView) less the role row and a
+        // sliver of what follows, so it fills the area once scrolled to and shrinks with the iOS keyboard; at
+        // least room for a chat's header, a few messages, and its composer (useFocusInView keeps it in view).
         // Beside the details (see TaskDetail), the rest of the view's height.
-        className="rounded-card-inset-2 relative isolate aspect-[16/10] max-h-[70vh] min-h-64 w-full overflow-hidden @min-[50rem]/detail:aspect-auto @min-[50rem]/detail:max-h-none @min-[50rem]/detail:min-h-0 @min-[50rem]/detail:flex-1"
+        className="rounded-card-inset-2 relative isolate h-[calc(100cqh-4.5rem)] min-h-64 w-full overflow-hidden @min-[50rem]/detail:h-auto @min-[50rem]/detail:min-h-0 @min-[50rem]/detail:flex-1"
         style={{ background }}
       >
         {showChat ? (
@@ -167,6 +173,35 @@ function useWheelToDetails(ref: RefObject<HTMLElement | null>, focused: () => bo
   }, [ref]);
 }
 
+/**
+ * Stacked, keeps the focused agent's input (a chat's composer, a terminal's
+ * bottom, where agents prompt) in the details' view as they resize, as when
+ * the iOS keyboard opens.
+ */
+function useFocusInView(ref: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const box = ref.current;
+    const detail = box?.closest<HTMLElement>('[data-task-detail]');
+    if (!box || !detail) return;
+    const observer = new ResizeObserver(() => {
+      // Split, the agent is in no scroller.
+      const details = detailsScroller(box);
+      if (!details || !box.contains(document.activeElement)) return;
+      const view = details.getBoundingClientRect();
+      // A chat's composer, else the box: a terminal's input follows its cursor.
+      const focused = document.activeElement;
+      const target = focused instanceof HTMLElement && !focused.closest('[data-pane-terminal]') ? focused : box;
+      const rect = target.getBoundingClientRect();
+      // Its bottom at the view's bottom if cut off there, else, if it fits, its top at the view's top.
+      if (rect.bottom > view.bottom) details.scrollTop += rect.bottom - view.bottom;
+      else if (rect.top < view.top && rect.height <= view.height) details.scrollTop += rect.top - view.top;
+    });
+    observer.observe(box);
+    observer.observe(detail);
+    return () => observer.disconnect();
+  }, [ref]);
+}
+
 /** The task detail's element that scrolls around `el`, if one does. */
 function detailsScroller(el: HTMLElement): HTMLElement | null {
   const detail = el.closest<HTMLElement>('[data-task-detail]');
@@ -206,6 +241,8 @@ function TaskTerminal({
     paneId,
     termOptions,
     visibleRef,
+    // The iOS keyboard resizes the box in steps; the agent redraws once.
+    fitDelay: 150,
   });
 
   useEffect(() => {

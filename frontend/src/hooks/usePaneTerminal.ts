@@ -31,6 +31,11 @@ interface Options {
    * page is attended again), once replayed. Callers include attention.
    */
   autoClaim?: boolean;
+  /**
+   * Once connected, fit this many ms after the container stops resizing, so a
+   * run of sizes (the iOS keyboard opening) resizes the PTY once.
+   */
+  fitDelay?: number;
 }
 
 /** A pane's emulator and its `/ws/pane` socket, with size ownership and replay. */
@@ -42,6 +47,7 @@ export function usePaneTerminal({
   registry,
   onWriteRef,
   autoClaim = false,
+  fitDelay = 0,
 }: Options) {
   const termRef = useRef<PaneTerminal | null>(null);
   // Mirrors termRef for render-time consumers (search, LaTeX scan).
@@ -301,10 +307,20 @@ export function usePaneTerminal({
         fit();
         syncDims();
       });
+      let fitTimer: ReturnType<typeof setTimeout> | undefined;
       const observer = new ResizeObserver(() => {
         if (!visibleRef.current) return;
         if (ws && useStore.getState().dividerDragging) {
           fitAfterDrag = true;
+          return;
+        }
+        clearTimeout(fitTimer);
+        if (ws && fitDelay > 0) {
+          fitTimer = setTimeout(() => {
+            if (!visibleRef.current) return;
+            fit();
+            syncDims();
+          }, fitDelay);
           return;
         }
         fit();
@@ -325,6 +341,7 @@ export function usePaneTerminal({
 
       return () => {
         clearTimeout(reconnectTimer);
+        clearTimeout(fitTimer);
         offWake();
         offData();
         offResize();
@@ -361,7 +378,7 @@ export function usePaneTerminal({
     };
     // Rebuilding on termOptions re-themes existing panes after a live config
     // reload; the pane socket replays scrollback on reconnect so content is kept.
-  }, [paneId, termOptions, registry]);
+  }, [paneId, termOptions, registry, fitDelay]);
 
   useEffect(() => {
     if (!autoClaim) return;

@@ -14,6 +14,13 @@ actions, saved state, and API types can change in any release.
   table maps actions to keys, such as `navigate-left = "C-h"`. None are bound
   by default, since these keys never reach programs in panes.
 
+### Fixed
+
+- On phones, a task's agent in the Agents view fills the visible task detail
+  instead of a short box, so a chat shows its messages and a terminal more
+  rows; it shrinks with the on-screen keyboard
+  ([#318](https://github.com/btmux-dev/btmux/pull/318)).
+
 ## [0.0.244] - 2026-12-08
 
 ### Changed
