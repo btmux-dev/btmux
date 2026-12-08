@@ -241,8 +241,15 @@ try {
   await slow.goto(page.url());
   const slowGhost = surface(slow, claude).locator('[data-chat-suggestion]');
   await slowGhost.waitFor();
-  // Through the locator, which focuses the input: the tab's terminal takes
-  // focus once its replay shows.
+  // The pane's terminal, under the chat, leaves focus in the input once
+  // its replay shows.
+  await waitForAsync(
+    slow,
+    async (pane) =>
+      document.querySelector<HTMLElement>(`[data-pane-id="${pane}"] > div > .inset-3`)?.style.visibility === 'visible',
+    claude,
+  );
+  await waitForAsync(slow, async (pane) => !!document.activeElement?.closest(`[data-chat-pane="${pane}"]`), claude);
   await composer(slow, claude).fill('my own next prompt');
   await composer(slow, claude).press('Enter');
   assert.equal(await slowGhost.count(), 0, 'the suggestion showed before the echo');

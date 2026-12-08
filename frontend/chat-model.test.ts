@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { apply, applySnapshot, emptyView, settle } from './src/lib/chat/model';
+import { apply, applySnapshot, emptyView, prompted, settle } from './src/lib/chat/model';
 import { contextDetail, contextFull, contextText, shortCount } from './src/lib/chat/context';
 import type { ChatSnapshot } from './src/generated/protocol';
 
@@ -102,4 +102,26 @@ test('a suggestion lasts until something makes it stale', () => {
   const state = { running: false, info: v.info, pending: [], last_turn: null, prompts: 1, context: null, suggestion: 'other' };
   applySnapshot(v, { id: 'c', agent: 'claude', session_id: null, live: true, last_seq: seq, state, events: [], partial: true });
   expect(v.suggestion).toBe('other');
+});
+
+test('a suggestion from before a prompt this tab sent never shows', () => {
+  const v = view();
+  let seq = 1;
+  const add = (event: Record<string, unknown>) => apply(v, [{ seq: ++seq, at: 0, ...event } as never]);
+  add({ type: 'prompt_suggestion', text: 'shown' });
+  prompted(v);
+  expect(v.suggestion).toBeNull();
+  // The last turn's, arriving before the prompt's echo.
+  add({ type: 'prompt_suggestion', text: 'late' });
+  expect(v.suggestion).toBeNull();
+  add({ type: 'user_message', text: 'hi', images: 0, queued: false, automated: false });
+  add({ type: 'turn_started' });
+  add({ type: 'turn_ended', reason: 'done', usage: null, message: null });
+  add({ type: 'prompt_suggestion', text: 'next' });
+  expect(v.suggestion).toBe('next');
+  // A prompt lost in a reconnect leaves the snapshot's.
+  prompted(v);
+  const state = { running: false, info: v.info, pending: [], last_turn: null, prompts: 1, context: null, suggestion: 'kept' };
+  applySnapshot(v, { id: 'c', agent: 'claude', session_id: null, live: true, last_seq: seq, state, events: [], partial: true });
+  expect(v.suggestion).toBe('kept');
 });

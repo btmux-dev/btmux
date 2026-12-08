@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PaneTerminal, PaneTerminalOptions } from '../lib/paneTerminal';
 import { usePaneTerminal } from '../hooks/usePaneTerminal';
-import { editorShown, overviewCovers, useStore } from '../state/store';
+import { chatOver, editorShown, overviewCovers, useStore } from '../state/store';
 import { AgentStatus, LayoutRect, ClientConfig } from '../state/types';
 import { ClientMessage } from '../protocol/messages';
 import { STARTUP_THEME } from '../state/startupTheme';
@@ -156,6 +156,8 @@ export function TerminalPane({
       editorShown(s, paneId),
   );
   const fileBrowserOpen = useStore((s) => s.fileBrowserOpen && s.fileBrowserPaneId === paneId);
+  // The chat over this pane focuses its own input.
+  const chatCovers = useStore((s) => chatOver(s, paneId));
   const termOptions = useTerminalOptions(config);
   // A pane under the built-in Neovim keeps its geometry but needn't render.
   const rendering = visible && !nvimOpen;
@@ -252,6 +254,7 @@ export function TerminalPane({
   const prevFileBrowser = useRef(fileBrowserOpen);
   const prevPopupShown = useRef(popupShown);
   const prevNvimOpen = useRef(nvimOpen);
+  const prevChatCovers = useRef(chatCovers);
   const prevSearchOpen = useRef(searchOpen);
   const prevWidgetId = useRef(widgetId);
   const prevInitialReplayRendered = useRef(false);
@@ -261,6 +264,7 @@ export function TerminalPane({
     const hadFileBrowser = prevFileBrowser.current;
     const hadPopup = prevPopupShown.current;
     const hadNvimOpen = prevNvimOpen.current;
+    const hadChat = prevChatCovers.current;
     const widgetChanged = prevWidgetId.current !== widgetId;
     const hadSearchOpen = prevSearchOpen.current;
     const hadRenderedInitialReplay = prevInitialReplayRendered.current;
@@ -269,6 +273,7 @@ export function TerminalPane({
     prevFileBrowser.current = fileBrowserOpen;
     prevPopupShown.current = popupShown;
     prevNvimOpen.current = nvimOpen;
+    prevChatCovers.current = chatCovers;
     prevSearchOpen.current = searchOpen;
     prevWidgetId.current = widgetId;
     prevInitialReplayRendered.current = initialReplayRendered;
@@ -281,6 +286,7 @@ export function TerminalPane({
       fileBrowserOpen ||
       popupShown ||
       nvimOpen ||
+      chatCovers ||
       searchOpen;
 
     if (!isActive || keyboardOwnedElsewhere || !initialReplayRendered) {
@@ -295,6 +301,7 @@ export function TerminalPane({
       (!fileBrowserOpen && hadFileBrowser) ||
       (!popupShown && hadPopup) ||
       (!nvimOpen && hadNvimOpen) ||
+      (!chatCovers && hadChat) ||
       (!searchOpen && hadSearchOpen);
     if (becameActive || replayFinished || overlayClosed || widgetChanged) {
       termRef.current?.focus();
@@ -308,6 +315,7 @@ export function TerminalPane({
     fileBrowserOpen,
     popupShown,
     nvimOpen,
+    chatCovers,
     searchOpen,
     widgetId,
     initialReplayRendered,
@@ -470,7 +478,11 @@ export function TerminalPane({
               // Legible over the terminal's text.
               style={POPUP_GLASS}
               tooltip="Another viewer set this pane's size"
-              onClick={() => claimRef.current?.()}
+              // The button goes once the claim lands; the terminal keeps focus.
+              onClick={() => {
+                termRef.current?.focus();
+                claimRef.current?.();
+              }}
             />
           </div>
         )}
