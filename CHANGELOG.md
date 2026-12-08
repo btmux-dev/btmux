@@ -8,6 +8,11 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Changed
+
+- The Homebrew cask also installs the `btmux` command, from the app, so it
+  updates with the app ([#315](https://github.com/btmux-dev/btmux/pull/315)).
+
 ### Fixed
 
 - Claude Code panes no longer notify again a minute after a turn ends

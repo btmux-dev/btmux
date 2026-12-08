@@ -75,6 +75,7 @@ class Btmux < Formula
 
   def caveats
     <<~EOS
+      The btmux cask installs this command too; install only one of them.
       A running background service keeps the old version until restarted:
         btmux restart
       If you installed it with an older btmux, re-run \`btmux install\` once so
@@ -99,8 +100,10 @@ cask "btmux" do
   homepage "https://github.com/$repo"
 
   depends_on arch: :arm64
+  depends_on :macos
 
   app "btmux.app"
+  binary "#{appdir}/btmux.app/Contents/MacOS/btmux"
 
   zap trash: [
     "~/Library/Application Support/btmux-desktop",
