@@ -887,14 +887,14 @@ pub(crate) async fn api_pane_notify(
 
     tracing::debug!(pane_id = %pane_id, body = notif_body.as_deref().unwrap_or("-"), "hook notification body");
 
+    // Bodies can quote agent output, so they stay out of info-level logs.
+    let title_log = title.clone().unwrap_or_else(|| "-".into());
     // Not held either, so it can't go out once the step has moved on.
     if agent_alert && mgr.tasks.handles_agent_alerts(pane_id) {
         mgr.drop_held_alert(pane_id);
-        tracing::info!(pane_id = %pane_id, event = %event, "hook notification left to the task runner");
+        tracing::info!(pane_id = %pane_id, event = %event, title = %title_log, "hook notification left to the task runner");
         return StatusCode::NO_CONTENT.into_response();
     }
-    // Bodies can quote agent output, so they stay out of info-level logs.
-    let title_log = title.clone().unwrap_or_else(|| "-".into());
     let alert = PaneAlert {
         level,
         title,
@@ -902,15 +902,18 @@ pub(crate) async fn api_pane_notify(
     };
     let finished = matches!(event.as_str(), "Stop" | "AfterAgent");
     let alert = if finished {
-        mgr.hold_alert(pane_id, event, alert, Instant::now())
+        let held_event = event.clone();
+        let alert = mgr.hold_alert(pane_id, event, alert, Instant::now());
+        if alert.is_none() {
+            tracing::info!(pane_id = %pane_id, event = %held_event, title = %title_log, "hook notification held for background work");
+        }
+        alert
     } else {
         Some((event, alert))
     };
     if let Some((event, alert)) = alert {
         tracing::info!(pane_id = %pane_id, event = %event, title = %title_log, "hook notification delivered");
         alert_pane(&mut mgr, pane_id, event, alert, None);
-    } else {
-        tracing::info!(pane_id = %pane_id, title = %title_log, "hook notification held for background work");
     }
     StatusCode::NO_CONTENT.into_response()
 }
@@ -923,10 +926,10 @@ pub(crate) fn deliver_pane_alert(
     alert: PaneAlert,
 ) {
     if mgr.tasks.handles_agent_alerts(pane_id) {
-        tracing::info!(pane_id = %pane_id, event = %event, "held notification left to the task runner");
+        tracing::info!(pane_id = %pane_id, event = %event, title = alert.title.as_deref().unwrap_or("-"), "held notification left to the task runner");
         return;
     }
-    tracing::info!(pane_id = %pane_id, event = %event, "held notification delivered");
+    tracing::info!(pane_id = %pane_id, event = %event, title = alert.title.as_deref().unwrap_or("-"), "held notification delivered");
     alert_pane(mgr, pane_id, event, alert, None);
 }
 
@@ -2333,23 +2336,46 @@ mod pane_notification_tests {
         program(State::Blocked).await;
         hook(permission.clone()).await;
         assert_eq!(titles(), Vec::<String>::new());
+        // A parallel tool finishing doesn't answer the dialog, and a dialog
+        // for another tool is news.
+        hook(serde_json::json!({"hook_event_name": "PostToolUse", "tool_use_id": "t9", "tool_name": "Read"})).await;
+        hook(permission.clone()).await;
+        assert_eq!(titles(), Vec::<String>::new());
+        hook(serde_json::json!({"hook_event_name": "PermissionRequest", "tool_use_id": "t2", "tool_name": "Edit"})).await;
+        assert_eq!(titles(), ["Permission: Edit"]);
         program(State::Working).await;
-        hook(serde_json::json!({"hook_event_name": "PostToolUse", "tool_use_id": "t1"})).await;
+        hook(serde_json::json!({"hook_event_name": "PostToolUse", "tool_use_id": "t2"})).await;
+
+        // A denied dialog (no PostToolUse) doesn't swallow the next.
+        program(State::Blocked).await;
+        hook(serde_json::json!({"hook_event_name": "PermissionRequest", "tool_use_id": "t3", "tool_name": "Bash"})).await;
+        assert_eq!(titles(), ["Permission: Bash"]);
+        program(State::Working).await;
+        program(State::Blocked).await;
+        hook(permission.clone()).await;
+        assert_eq!(titles(), ["permission_prompt"]);
+        program(State::Working).await;
 
         // A new dialog, announced by its notification first.
         program(State::Blocked).await;
         hook(permission.clone()).await;
         assert_eq!(titles(), ["permission_prompt"]);
-        hook(serde_json::json!({"hook_event_name": "PermissionRequest", "tool_use_id": "t2", "tool_name": "Edit"})).await;
+        hook(serde_json::json!({"hook_event_name": "PermissionRequest", "tool_use_id": "t4", "tool_name": "Edit"})).await;
         assert_eq!(titles(), Vec::<String>::new());
         program(State::Working).await;
-        hook(serde_json::json!({"hook_event_name": "PostToolUse", "tool_use_id": "t2"})).await;
+        hook(serde_json::json!({"hook_event_name": "PostToolUse", "tool_use_id": "t4"})).await;
 
         program(State::Done).await;
         hook(serde_json::json!({"hook_event_name": "Stop"})).await;
         assert_eq!(titles(), ["Done"]);
         hook(idle.clone()).await;
         assert_eq!(titles(), Vec::<String>::new());
+
+        // A later turn the hooks didn't report.
+        program(State::Working).await;
+        program(State::Done).await;
+        hook(idle.clone()).await;
+        assert_eq!(titles(), ["idle_prompt"]);
 
         // A state the hooks didn't announce swallows nothing: this turn ended
         // without a Stop hook.
@@ -2470,6 +2496,7 @@ mod pane_notification_tests {
                 hook(pane, event).await;
             }
         }
+        hook(agent, "UserPromptSubmit").await;
         notify(
             agent,
             serde_json::json!({"hook_event_name": "Notification", "notification_type": "permission_prompt", "session_id": "s"}),
