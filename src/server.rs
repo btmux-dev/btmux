@@ -882,6 +882,9 @@ pub(crate) async fn api_pane_notify(
     ) || repeated
         || (idle_prompt && waiting)
     {
+        if repeated {
+            tracing::debug!(pane_id = %pane_id, event = %event, "hook notification repeats an announced state");
+        }
         return StatusCode::NO_CONTENT.into_response();
     }
 
