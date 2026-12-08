@@ -152,7 +152,15 @@ export class ChatConnection {
         if (failed) {
           this.failures.delete(message.request_id!);
           failed(message.message);
-        } else this.onError?.(message.message);
+          return;
+        }
+        this.onError?.(message.message);
+        // A refused prompt never echoes.
+        if (view?.prompted) {
+          view.prompted = false;
+          view.version++;
+          this.emit({ view });
+        }
         return;
       }
       case 'pong':
