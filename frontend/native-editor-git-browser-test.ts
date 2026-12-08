@@ -99,6 +99,11 @@ try {
   await api(`/api/panes/${paneId}/open-editor`, 'POST', { path: file, line: 1, editor: 'native' });
   const content = page.locator(`[data-native-editor][data-pane-id="${paneId}"]`);
   await content.waitFor();
+  // The last file's signs may match the next's, so wait for its text first.
+  const open = async (target: string, firstLine: string) => {
+    await api(`/api/panes/${paneId}/open-editor`, 'POST', { path: target, line: 1, editor: 'native' });
+    await waitFor(() => content.locator('.cm-line').first().textContent(), firstLine);
+  };
 
   // Signs: changed line 2, added line 5, and "six" removed under line 6.
   await waitFor(() => signs(page), ['2:change', '5:add', '6:delete']);
@@ -204,7 +209,7 @@ try {
   // Untracked files are all added; staging the buffer adds the file.
   const untracked = path.join(repo, 'u.txt');
   writeFileSync(untracked, 'a\nb\n');
-  await api(`/api/panes/${paneId}/open-editor`, 'POST', { path: untracked, line: 1, editor: 'native' });
+  await open(untracked, 'a');
   await waitFor(() => signs(page), ['1:add', '2:add']);
   await run('editor-stage-buffer');
   await waitFor(() => signs(page), []);
@@ -216,7 +221,7 @@ try {
   writeFileSync(words, 'hello world\n');
   git('add', 'w.txt');
   writeFileSync(words, 'HELLO world\n');
-  await api(`/api/panes/${paneId}/open-editor`, 'POST', { path: words, line: 1, editor: 'native' });
+  await open(words, 'HELLO world');
   await waitFor(() => signs(page), ['1:change']);
   await page.locator('.cm-git-change').first().click();
   const removedWords = () => preview.locator('.cm-git-removed-line del').allTextContents();
@@ -234,7 +239,7 @@ try {
   writeFileSync(wide, `${'x'.repeat(1200)}\n${'word '.repeat(240)}\n`);
   git('add', 'wide.txt');
   writeFileSync(wide, `short\n${'word '.repeat(240)}\n`);
-  await api(`/api/panes/${paneId}/open-editor`, 'POST', { path: wide, line: 1, editor: 'native' });
+  await open(wide, 'short');
   await waitFor(() => signs(page), ['1:change']);
   const layout = () =>
     page.evaluate(() => {
@@ -262,7 +267,7 @@ try {
     });
     git('reset', '-q', 'HEAD~');
     writeFileSync(file, 'one\nTWO\nthree\nfour\nfive\nsix\nseven\nEIGHT\nNINE\n');
-    await api(`/api/panes/${paneId}/open-editor`, 'POST', { path: file, line: 1, editor: 'native' });
+    await open(file, 'one');
     await waitFor(() => signs(page), ['2:change', '8:add', '9:add']);
     await page.locator('[aria-label="Vim mode"]', { hasText: 'NORMAL' }).waitFor();
     await content.click();
