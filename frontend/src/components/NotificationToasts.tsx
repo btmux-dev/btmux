@@ -45,7 +45,7 @@ async function finishExit(key: string) {
     await new Promise((resolve) => setTimeout(resolve, 100));
     const collapse = row
       .getAnimations()
-      .find((a) => a instanceof CSSTransition && a.transitionProperty === 'grid-template-rows');
+      .find((a) => 'transitionProperty' in a && a.transitionProperty === 'grid-template-rows');
     if (collapse && (await collapse.finished.then(() => true).catch(() => false))) continue;
     if (ours())
       row.dispatchEvent(new TransitionEvent('transitionend', { bubbles: true, propertyName: 'grid-template-rows' }));
