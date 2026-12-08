@@ -73,7 +73,8 @@ clear-screen, so nothing is bound by default. Vim in a pane loses them too.
 
 They work only while a terminal or popup has focus. The native editor,
 Neovim, VS Code, and the browser shown over a pane keep them while they have
-focus, as do menus, text fields, and dialogs. After the prefix, the next key
+focus, as do menus, text fields, dialogs, and a task's terminal in the Agents
+view. After the prefix, the next key
 is always the prefix's, as in tmux. Shift counts: `C-g` and `C-G` are
 different keys. Key help (`<prefix> + ?`) lists them under **No prefix**.
 
