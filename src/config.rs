@@ -158,6 +158,116 @@ pub fn parse_prefix(value: &str) -> Result<String, String> {
     Ok(format!("{ctrl}{alt}{key}"))
 }
 
+/// Actions with no default bind, besides those in `DEFAULT_BINDS`. Together
+/// they are every action `runAction` (`useKeybindings.ts`) handles.
+const UNBOUND_ACTIONS: &[&str] = &[
+    "kill-session",
+    "last-window",
+    "panes",
+    "choose-tree",
+    "choose-colors",
+    "choose-appearance",
+    "choose-font",
+    "choose-font-weight",
+    "toggle-key-overlay",
+    "editor-native",
+    "editor-neovim",
+    "editor-vscode",
+    "shut-down-neovim",
+    "shut-down-vscode",
+    "toggle-chat",
+    // The native editor's commands (`EDITOR_COMMANDS` in `registry.ts`).
+    "editor-quick-open",
+    "editor-go-to-definition",
+    "editor-go-to-declaration",
+    "editor-go-to-type-definition",
+    "editor-go-to-implementation",
+    "editor-find-references",
+    "editor-rename",
+    "editor-hover",
+    "editor-signature-help",
+    "editor-code-actions",
+    "editor-format",
+    "editor-run-code-lens",
+    "editor-document-symbols",
+    "editor-workspace-symbols",
+    "editor-incoming-calls",
+    "editor-outgoing-calls",
+    "editor-supertypes",
+    "editor-subtypes",
+    "editor-expand-selection",
+    "editor-shrink-selection",
+    "editor-next-diagnostic",
+    "editor-prev-diagnostic",
+    "editor-first-diagnostic",
+    "editor-last-diagnostic",
+    "editor-show-diagnostics",
+    "editor-problems",
+    "editor-file-problems",
+    "editor-go-back",
+    "editor-go-forward",
+    "editor-next-file",
+    "editor-prev-file",
+    "editor-close-others",
+    "editor-fold-all",
+    "editor-unfold-all",
+    "editor-next-hunk",
+    "editor-prev-hunk",
+    "editor-preview-hunk",
+    "editor-stage-hunk",
+    "editor-reset-hunk",
+    "editor-stage-buffer",
+    "editor-reset-buffer",
+    "editor-blame-line",
+    "editor-toggle-line-blame",
+];
+
+/// Whether `action` is a keybinding action, including any
+/// `resize-pane-<direction>-<cells>`.
+fn known_action(action: &str) -> bool {
+    let resize = action
+        .strip_prefix("resize-pane-")
+        .and_then(|rest| {
+            ["left", "right", "up", "down"]
+                .iter()
+                .find_map(|d| rest.strip_prefix(d))
+        })
+        .is_some_and(|cells| {
+            cells.is_empty()
+                || cells
+                    .strip_prefix('-')
+                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        });
+    resize || DEFAULT_BINDS.iter().any(|(_, a)| *a == action) || UNBOUND_ACTIONS.contains(&action)
+}
+
+/// Validate `[root-keys]`: known actions, keys in prefix notation (made
+/// canonical), and no key bound twice.
+fn parse_root_keys(raw: BTreeMap<String, String>) -> Result<BTreeMap<String, String>, String> {
+    let mut by_key: BTreeMap<String, String> = BTreeMap::new();
+    let mut keys = BTreeMap::new();
+    for (action, key) in raw {
+        if !known_action(&action) {
+            return Err(format!("root-keys: unknown action {action:?}"));
+        }
+        let key = parse_prefix(&key)
+            .map_err(|e| format!("root-keys: {action}: {}", e.replace("prefix", "key")))?;
+        if let Some(other) = by_key.insert(key.clone(), action.clone()) {
+            return Err(format!(
+                "root-keys: {key} is bound to both {other} and {action}"
+            ));
+        }
+        keys.insert(action, key);
+    }
+    Ok(keys)
+}
+
+fn root_keys<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<String, String>, D::Error> {
+    parse_root_keys(BTreeMap::deserialize(deserializer)?).map_err(D::Error::custom)
+}
+
 fn prefix_key<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
     Option::<String>::deserialize(deserializer)?
         .map(|value| parse_prefix(&value).map_err(D::Error::custom))
@@ -1321,6 +1431,9 @@ pub struct FileConfig {
     pub window_grid_count: Option<u32>,
     /// Per-action key overrides: action name (kebab-case) -> key string.
     pub keys: BTreeMap<String, String>,
+    /// Keys without the prefix (tmux `bind -n`): action name -> canonical key.
+    #[serde(rename = "root-keys", deserialize_with = "root_keys")]
+    pub root_keys: BTreeMap<String, String>,
     /// Keys that run a command in a popup over the active pane.
     pub popup: Vec<PopupBinding>,
     /// Terminal emulator options (cursor, fonts, scrollback, …).
@@ -1402,6 +1515,7 @@ impl Default for FileConfig {
             languages: Vec::new(),
             window_grid_count: Some(DEFAULT_WINDOW_GRID_COUNT),
             keys: BTreeMap::new(),
+            root_keys: BTreeMap::new(),
             popup: Vec::new(),
             terminal: TerminalOptions::default(),
             appearance: Appearance::default(),
@@ -1815,6 +1929,8 @@ pub struct FontEntry {
 pub struct ClientConfig {
     pub prefix: String,
     pub binds: Vec<Bind>,
+    /// `[root-keys]`: keys that run their action without the prefix.
+    pub root_binds: Vec<Bind>,
     /// The configured shell for new panes, or `null` for `default_shell`.
     pub shell: Option<String>,
     /// The shell new panes run when `shell` is unset.
@@ -2494,6 +2610,16 @@ pub fn generate_config_toml() -> String {
 # Per-action key overrides. Uncomment a line to rebind that action.
 # [keys]
 {keys_lines}
+# Keys that run an action without the prefix, like tmux's `bind -n`, in the
+# same notation as the prefix. None by default: these keys never reach programs
+# in panes, and C-h/j/k/l are Backspace, newline, kill-line, and clear-screen
+# to shells. They apply only while a terminal or popup has focus.
+# [root-keys]
+# navigate-left = "C-h"
+# navigate-down = "C-j"
+# navigate-up = "C-k"
+# navigate-right = "C-l"
+
 # A key (after the prefix) that runs a command in a popup over the active pane,
 # in its directory, through the shell. The popup closes when the command exits.
 # It takes the key from any action bound to it. Repeat the table for more keys.
@@ -2901,6 +3027,14 @@ pub fn resolve_binds(file: &FileConfig, system: ColorMode) -> ClientConfig {
             .clone()
             .unwrap_or_else(|| DEFAULT_PREFIX.to_string()),
         binds,
+        root_binds: file
+            .root_keys
+            .iter()
+            .map(|(action, key)| Bind {
+                key: key.clone(),
+                action: action.clone(),
+            })
+            .collect(),
         shell: file.shell.clone(),
         default_shell: resolve_shell(None),
         shells: crate::shell::installed(),
@@ -4049,6 +4183,110 @@ palette:
         let file: FileConfig = toml::from_str("prefix = \"c-space\"").unwrap();
         assert_eq!(file.prefix.as_deref(), Some("C-Space"));
         assert!(toml::from_str::<FileConfig>("prefix = \"C-spacex\"").is_err());
+    }
+
+    #[test]
+    fn root_keys_are_validated_and_resolved() {
+        let example = generate_config_toml();
+        let table = example
+            .lines()
+            .skip_while(|line| *line != "# [root-keys]")
+            .take_while(|line| line.starts_with('#'))
+            .map(|line| line.trim_start_matches('#').trim_start())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let file: FileConfig = toml::from_str(&table).unwrap();
+        assert_eq!(file.root_keys.len(), 4);
+        assert!(FileConfig::default().root_keys.is_empty());
+
+        let file: FileConfig =
+            toml::from_str("[root-keys]\nnavigate-left = \"c-h\"\nnext-window = \"M-space\"\nresize-pane-up-3 = \"F2\"\n")
+                .unwrap();
+        let resolved = resolve_binds(&file, ColorMode::Dark);
+        assert_eq!(
+            resolved.root_binds,
+            vec![
+                Bind {
+                    key: "C-h".into(),
+                    action: "navigate-left".into()
+                },
+                Bind {
+                    key: "M-Space".into(),
+                    action: "next-window".into()
+                },
+                Bind {
+                    key: "F2".into(),
+                    action: "resize-pane-up-3".into()
+                },
+            ]
+        );
+        // Root keys leave the prefix table alone.
+        assert!(!resolved.binds.iter().any(|b| b.key == "C-h"));
+
+        // Case counts, as in `[keys]`: Shift makes another key.
+        assert!(toml::from_str::<FileConfig>(
+            "[root-keys]\ndisplay-panes = \"C-g\"\ngit-view = \"C-G\"\n"
+        )
+        .is_ok());
+        for bad in [
+            "nope = \"C-h\"",
+            "resize-pane-left-x = \"C-h\"",
+            "navigate-left = \"C-hh\"",
+            "navigate-left = \"\"",
+            "navigate-left = \"C-h\"\nnavigate-right = \"c-h\"",
+        ] {
+            assert!(
+                toml::from_str::<FileConfig>(&format!("[root-keys]\n{bad}\n")).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    /// The known actions are exactly those `runAction` handles.
+    #[test]
+    fn known_actions_match_the_frontend() {
+        let quoted = |text: &str| -> Vec<String> {
+            text.split('\'')
+                .skip(1)
+                .step_by(2)
+                .map(String::from)
+                .collect()
+        };
+        let keybindings = include_str!("../frontend/src/hooks/useKeybindings.ts");
+        let run_action = keybindings
+            .split("export function runAction(")
+            .nth(1)
+            .unwrap();
+        let mut frontend: Vec<String> = run_action
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("case "))
+            .flat_map(quoted)
+            .collect();
+        let registry = include_str!("../frontend/src/lib/nativeEditor/registry.ts");
+        for list in ["GIT_COMMANDS", "LSP_COMMANDS", "FILE_COMMANDS"] {
+            let body = registry
+                .split(&format!("export const {list} = ["))
+                .nth(1)
+                .unwrap()
+                .split("];")
+                .next()
+                .unwrap();
+            frontend.extend(quoted(body));
+        }
+        frontend.push("editor-quick-open".into());
+        for action in &frontend {
+            assert!(known_action(action), "{action} isn't a known action");
+        }
+        for action in DEFAULT_BINDS
+            .iter()
+            .map(|(_, a)| *a)
+            .chain(UNBOUND_ACTIONS.iter().copied())
+        {
+            assert!(
+                frontend.iter().any(|a| a == action) || action.starts_with("resize-pane-"),
+                "runAction doesn't handle {action}"
+            );
+        }
     }
 
     #[test]

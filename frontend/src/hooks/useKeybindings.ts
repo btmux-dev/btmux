@@ -128,6 +128,57 @@ function workbenchChord(e: KeyboardEvent): WorkbenchKey | undefined {
   return key;
 }
 
+/** A `[root-keys]` bind, its key parsed. */
+interface RootBind {
+  action: string;
+  key: ParsedKey;
+}
+
+/**
+ * Whether root keys apply where `target` has focus: a pane's or popup's
+ * terminal, a popup, or nothing. Everything else, such as editors and the
+ * browser over a pane, their tabs and controls, menus, and text fields, keeps
+ * them, as VS Code keeps its own. An open menu keeps them too, as does a task's
+ * terminal in the Agents view, whose pane isn't in the session they act on.
+ */
+function takesRootKeys(target: EventTarget | null): boolean {
+  // Astryx keeps closed menus mounted.
+  if ([...document.querySelectorAll('[role="menu"]')].some((menu) => menu.checkVisibility())) return false;
+  if (document.activeElement?.matches('iframe')) return false;
+  if (!(target instanceof Element) || target === document.body || target === document.documentElement) return true;
+  if (target.closest('[data-pane-widget], [data-task-agent]')) return false;
+  return !!target.closest('[data-pane-terminal]') || target.matches('[data-popup]');
+}
+
+/** `e` presses `key` as `[keys]` tells keys apart: case (Shift) counts, and named keys take no Shift. */
+function pressesRootKey(e: KeyboardEvent, key: ParsedKey): boolean {
+  if (e.ctrlKey !== key.ctrl || e.altKey !== key.alt) return false;
+  if (key.key === ' ') return !e.shiftKey && (e.key === ' ' || e.code === 'Space');
+  if (key.key.length > 1) return !e.shiftKey && e.key === key.key;
+  // A modified letter goes by Shift, not its case, which Caps Lock changes.
+  if ((key.ctrl || key.alt) && /^[a-z]$/i.test(key.key) && e.key.toLowerCase() === key.key.toLowerCase())
+    return e.shiftKey === (key.key !== key.key.toLowerCase());
+  if (e.key === key.key) return true;
+  // macOS Option composes characters (Option+x is "≈"); use the physical key.
+  const physical = key.alt ? e.code.match(/^(?:Key([A-Z])|Digit(\d))$/) : null;
+  if (!physical) return false;
+  const letter = physical[1];
+  if (letter) return key.key === (e.shiftKey ? letter : letter.toLowerCase());
+  return !e.shiftKey && key.key === physical[2];
+}
+
+/** The root bind `e` presses where it applies. */
+function rootBindFor(e: KeyboardEvent, binds: RootBind[]): RootBind | undefined {
+  if (!binds.length || e.metaKey || e.isComposing || !takesRootKeys(e.target)) return undefined;
+  return binds.find((bind) => pressesRootKey(e, bind.key));
+}
+
+/** In a modal dialog other than a popup, whose terminal takes root keys. */
+function inModalDialog(e: KeyboardEvent): boolean {
+  const target = e.target instanceof Element ? e.target : document.activeElement;
+  return !!target?.closest('dialog[open]') && !target.closest('[data-popup]');
+}
+
 /** Where an action runs instead of the active pane: a terminal's own pane, or a popup's. */
 export interface ActionTarget {
   paneId: string;
@@ -183,6 +234,14 @@ export function useKeybindings(
     for (const b of config?.binds ?? []) map.set(b.key, b.action);
     return map;
   }, [config?.binds]);
+  const rootBinds = useMemo(
+    () =>
+      (config?.root_binds ?? []).flatMap(({ action, key }) => {
+        const parsed = parsePrefix(key);
+        return parsed ? [{ action, key: parsed }] : [];
+      }),
+    [config?.root_binds],
+  );
 
   // Keep refs so the single stable listener always reads current values
   // without needing to re-register on every state change.
@@ -197,6 +256,7 @@ export function useKeybindings(
   const repeatTimeRef = useRef(getRepeatTime(config));
   const macosEditKeysRef = useRef(getMacosEditKeys(config));
   const bindsRef = useRef(binds);
+  const rootBindsRef = useRef(rootBinds);
   const sessionIdRef = useRef(sessionId);
   const sendRef = useRef(send);
   const onSwitchToSessionRef = useRef(onSwitchToSession);
@@ -212,6 +272,7 @@ export function useKeybindings(
   repeatTimeRef.current = getRepeatTime(config);
   macosEditKeysRef.current = getMacosEditKeys(config);
   bindsRef.current = binds;
+  rootBindsRef.current = rootBinds;
   sessionIdRef.current = sessionId;
   sendRef.current = send;
   onSwitchToSessionRef.current = onSwitchToSession;
@@ -238,6 +299,35 @@ export function useKeybindings(
       const prefixKey =
         matchesPrefix(e, prefixRef.current) ||
         (prefixActiveRef.current && !e.metaKey && bindFor(e, bindsRef.current) !== undefined);
+      // Like VS Code's keys, but they yield while a modal or overlay owns input,
+      // and an armed prefix takes the next key, as in tmux.
+      const root = prefixKey || prefixActiveRef.current ? undefined : rootBindFor(e, rootBindsRef.current);
+      if (
+        root &&
+        !(
+          overlayRef.current ||
+          settingsOpenRef.current ||
+          searchOpenRef.current ||
+          overviewOpenRef.current ||
+          switcherOpenRef.current ||
+          paneNumbersVisibleRef.current ||
+          useStore.getState().fileBrowserOpen ||
+          inModalDialog(e)
+        )
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        endRepeat();
+        keyCaster.note(e, { kind: 'binding', label: castLabel(root.action) });
+        runAction(
+          root.action,
+          sessionIdRef.current,
+          sendRef.current,
+          onSwitchToSessionRef.current,
+          focusedTarget(e.target),
+        );
+        return;
+      }
       const chord = prefixKey ? undefined : workbenchChord(e);
       if (chord) {
         e.preventDefault();
