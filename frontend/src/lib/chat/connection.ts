@@ -133,7 +133,11 @@ export class ChatConnection {
         if (view) {
           view.live = message.live;
           // The host that made it ended.
-          if (!message.live) view.suggestion = null;
+          if (!message.live) {
+            view.suggestion = null;
+            // A prompt it hadn't echoed is lost.
+            view.prompted = false;
+          }
           // A new host's agent runs none; one reconnecting restates its own.
           view.background = [];
           view.version++;
