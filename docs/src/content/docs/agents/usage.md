@@ -49,7 +49,9 @@ btmux reads limits through the CLI without sending a prompt or reading
 credentials. For Antigravity it first checks the CLI's version and reads only
 from 1.1.11, the first to answer `/usage` without a model turn. After the first
 read, each agent's limits refresh on their own about once a minute, so a slow
-CLI doesn't hold up the others. `GET /api/agent-limits` returns the same data.
+CLI doesn't hold up the others. Reopening Usage after a while shows the last
+limits at once, with when they were read if that was a while ago, and the
+fresh ones a few seconds later. `GET /api/agent-limits` returns the same data.
 
 :::caution
 These CLI interfaces are undocumented or experimental, so a CLI update can make

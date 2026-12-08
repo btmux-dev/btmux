@@ -1,7 +1,7 @@
 /** Run with `bun browser-test-stack.ts agent-usage-browser-test.ts`. */
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
-import { launchBrowser, waitForAsync } from './browser-test-utils';
+import { launchBrowser, poll, settled, waitForAsync } from './browser-test-utils';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -59,11 +59,13 @@ const limitsNow = Date.now() / 1000;
 let limitReads = 0;
 let limitsHeld: Promise<void> = Promise.resolve();
 let limitsFail = false;
-let limitsReply: unknown[] = [
+// `age` is seconds before the reply, which turns it into `updated_at`.
+type LimitsFixture = { agent: string; age: number; refreshing?: boolean; [key: string]: unknown };
+let limitsReply: LimitsFixture[] = [
   {
     agent: 'Claude Code',
     plan: 'max',
-    updated_at: limitsNow,
+    age: 0,
     limits: [
       { label: 'Current session', percent: 20, resets_at: limitsNow + 3600, severity: 'normal' },
       { label: 'Current week', percent: 85, resets_at: limitsNow + 5 * 86400, severity: 'warning' },
@@ -73,7 +75,7 @@ let limitsReply: unknown[] = [
   {
     agent: 'Codex',
     plan: 'prolite',
-    updated_at: limitsNow - 600,
+    age: 0,
     limits: [{ label: 'Weekly', percent: 8, resets_at: limitsNow + 1800, severity: 'normal' }],
   },
 ];
@@ -81,8 +83,14 @@ const browser = await launchBrowser();
 const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
 await context.route('**/api/agent-limits', async (route) => {
   limitReads += 1;
+  // Replies hold the limits of when they were asked for, as the server's do.
+  const reply = limitsReply;
   await limitsHeld;
-  return limitsFail ? route.fulfill({ status: 500 }) : route.fulfill({ json: limitsReply });
+  if (limitsFail) return route.fulfill({ status: 500 });
+  const now = Date.now() / 1000;
+  return route.fulfill({
+    json: reply.map(({ age, refreshing = false, ...agent }) => ({ ...agent, updated_at: now - age, refreshing })),
+  });
 });
 await context.addInitScript(() => {
   window.WebSocket = new Proxy(window.WebSocket, {
@@ -170,7 +178,7 @@ try {
   assert.match(await page.locator('[data-agent-limit="Current week"]').innerText(), /Resets (?!in )/);
   assert.doesNotMatch(await page.locator('[data-agent-limit="Current week (Fable)"]').innerText(), /Resets/);
   assert.equal(await page.locator('[data-agent-limit-agent="Claude Code"] [data-agent-limit-stale]').count(), 0);
-  assert.equal(await page.locator('[data-agent-limit-agent="Codex"] [data-agent-limit-stale]').count(), 1);
+  assert.equal(await page.locator('[data-agent-limit-agent="Codex"] [data-agent-limit-stale]').count(), 0);
   assert.equal(await page.locator('[data-agent-limits-loading]').count(), 0);
   assert.equal(limitReads, 1);
   // On a short screen the empty state scrolls below the limits instead of covering them.
@@ -209,6 +217,46 @@ try {
   await page.locator('[data-agent-limits]').waitFor();
   assert.equal(await page.locator('[data-agent-limits-loading]').count(), 0);
   releaseReopen();
+  // Reopening after a while shows old limits, then the fresh ones the server read meanwhile, well before a full poll.
+  const codexLimits = limitsReply[1];
+  limitsReply = [limitsReply[0], { ...codexLimits, age: 600, refreshing: true }];
+  await page.locator('[data-tab-strip]').getByRole('link', { name: 'Live panes', exact: true }).click();
+  await page.locator('[data-tab-strip]').getByRole('link', { name: 'Usage', exact: true }).click();
+  await page.locator('[data-agent-limit-agent="Codex"] [data-agent-limit-stale]').waitFor();
+  const staleReads = limitReads;
+  limitsReply = [
+    limitsReply[0],
+    { ...codexLimits, limits: [{ label: 'Weekly', percent: 9, resets_at: limitsNow + 1800, severity: 'normal' }] },
+  ];
+  await page.locator('[data-agent-limit="Weekly"]', { hasText: '9% used' }).waitFor({ timeout: 30_000 });
+  assert.equal(await page.locator('[data-agent-limit-stale]').count(), 0);
+  assert(limitReads > staleReads);
+  // A reply from before the tab was hidden doesn't replace a newer one that came first.
+  const weekly = (percent: number) => [
+    limitsReply[0],
+    { ...codexLimits, limits: [{ label: 'Weekly', percent, resets_at: limitsNow + 1800, severity: 'normal' }] },
+  ];
+  const setHidden = (hidden: boolean) =>
+    page.evaluate((hidden) => {
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, hidden);
+  limitsReply = weekly(7);
+  const releaseEarlier = holdLimits();
+  const earlierReads = limitReads;
+  await setHidden(false);
+  await poll(() => limitReads > earlierReads);
+  limitsHeld = Promise.resolve();
+  limitsReply = weekly(10);
+  await setHidden(true);
+  await setHidden(false);
+  await page.locator('[data-agent-limit="Weekly"]', { hasText: '10% used' }).waitFor();
+  const earlier = page.waitForResponse((response) => response.url().includes('/api/agent-limits'));
+  releaseEarlier();
+  await earlier;
+  await settled(page);
+  assert.match(await page.locator('[data-agent-limit="Weekly"]').innerText(), /10% used/);
+  await page.evaluate(() => delete (document as { hidden?: boolean }).hidden);
   // A failed first read stops showing it is pending.
   const failing = await context.newPage();
   limitsFail = true;

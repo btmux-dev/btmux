@@ -72,7 +72,11 @@ plan: string | null,
 /**
  * Unix seconds of the last successful read.
  */
-updated_at: number, limits: Array<AgentLimit>, };
+updated_at: number, limits: Array<AgentLimit>,
+/**
+ * A read was due or under way when the reply was sent, so a poll soon may get newer limits.
+ */
+refreshing: boolean, };
 
 // prettier-ignore
 export type AgentModel = {

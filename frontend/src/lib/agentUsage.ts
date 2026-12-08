@@ -1,4 +1,4 @@
-import type { AgentTelemetry, AgentUsage, ModelTelemetry, UsageBucket } from '../generated/protocol';
+import type { AgentLimits, AgentTelemetry, AgentUsage, ModelTelemetry, UsageBucket } from '../generated/protocol';
 
 /** Mirrors `HISTORY_SECONDS` in `telemetry.rs`. */
 export const USAGE_HISTORY_SECONDS = 24 * 3600;
@@ -161,6 +161,21 @@ export const formatCost = (value: number | null, digits = 4) =>
 const LIMITS_STALE_SECONDS = 180;
 
 export const limitsAreStale = (updatedAt: number, now: number) => now - updatedAt > LIMITS_STALE_SECONDS;
+
+export const LIMITS_POLL_MS = 60_000;
+/** Polls sooner after a reply sent while the server was still reading, so the read shows soon. */
+const LIMITS_RETRY_MS = [4_000, 12_000];
+
+/**
+ * When to poll after a reply, given how many quick polls already followed. The server says
+ * which reads are under way (`refreshing`), so no clocks are compared; retries are bounded,
+ * since a slow CLI may outlast them.
+ */
+export function nextLimitsPoll(reply: AgentLimits[], retries: number): { delay: number; retries: number } {
+  if (!reply.some((agent) => agent.refreshing)) return { delay: LIMITS_POLL_MS, retries: 0 };
+  const delay = LIMITS_RETRY_MS[retries];
+  return delay === undefined ? { delay: LIMITS_POLL_MS, retries } : { delay, retries: retries + 1 };
+}
 
 export const formatLimitPercent = (value: number) => `${Math.round(value)}% used`;
 
