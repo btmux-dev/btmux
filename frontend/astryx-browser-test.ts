@@ -333,6 +333,19 @@ try {
     await viewer.getByRole('button', { name: 'Sort by listeners first', exact: true }).click();
     await viewer.getByText('sort: listeners first', { exact: true }).waitFor();
     await assertListenersFirst();
+    // Not following, the selection stays at its place in the list, so a ports
+    // sample would select whichever socket moved there.
+    const following = (on: boolean) =>
+      waitForAsync(
+        page,
+        async (on) => {
+          const { useProcessStore } = await import('/src/state/processStore.ts' as string);
+          return useProcessStore.getState().followFocus === on;
+        },
+        on,
+      );
+    await page.keyboard.press('F');
+    await following(true);
     await page.keyboard.press('/');
     await page.keyboard.type(String(udpPort));
     await ownPortRow(udpPort).click();
@@ -352,20 +365,23 @@ try {
       return !!list && list.scrollWidth > list.clientWidth;
     });
     const scrollLeft = () => portList.evaluate((list) => list.scrollLeft);
-    const focusedExpanded = () => viewer.locator('tr[data-port-focused="true"]').getAttribute('aria-expanded');
+    const focusedExpanded = (expanded: boolean) =>
+      viewer.locator(`tr[data-port-focused="true"][aria-expanded="${expanded}"]`).waitFor();
     await page.keyboard.press('ArrowRight');
     await waitForAsync(page, async () => document.querySelector('[data-port-list]')!.scrollLeft > 0);
-    assert.equal(await focusedExpanded(), 'false', 'ArrowRight scrolls instead of unfolding');
+    await focusedExpanded(false);
     await page.keyboard.press('l');
-    assert.equal(await focusedExpanded(), 'true', 'l unfolds');
+    await focusedExpanded(true);
     await page.keyboard.press('h');
-    assert.equal(await focusedExpanded(), 'false', 'h folds');
+    await focusedExpanded(false);
     for (let i = 0; i < 20 && (await scrollLeft()) > 0; i++) {
       const before = await scrollLeft();
       await page.keyboard.press('ArrowLeft');
       await page.waitForFunction((before) => document.querySelector('[data-port-list]')!.scrollLeft < before, before);
     }
     assert.equal(await scrollLeft(), 0, 'ArrowLeft scrolls back');
+    await page.keyboard.press('F');
+    await following(false);
     await page.setViewportSize({ width: 1440, height: 900 });
 
     const otherPage = await context.newPage();
@@ -1028,6 +1044,24 @@ try {
     .filter({ hasText: 'Toast before settings' })
     .getByRole('button', { name: 'Dismiss notification' })
     .click();
+  // A toast dismissed as a dialog opens moves with the toasts into it, which
+  // cancels its collapse; it still goes.
+  const noToastRows = () => waitForAsync(page, async () => document.querySelectorAll('[data-toast-id]').length === 0);
+  await noToastRows();
+  await page.evaluate(async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    useStore.getState().showToast('Toast dismissed as a dialog opens', 'error');
+  });
+  await toastIsOnTop('Toast dismissed as a dialog opens');
+  await page.evaluate(async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    document.querySelector<HTMLButtonElement>('.astryx-toast button[aria-label="Dismiss notification"]')!.click();
+    useStore.getState().setSettingsOpen(true);
+  });
+  await page.locator('dialog[open]').waitFor();
+  await noToastRows();
+  await page.keyboard.press('Escape');
+  await page.locator('dialog[open]').waitFor({ state: 'hidden' });
   console.log('PASS toast stacking and interaction across modal transitions');
 
   // Typing that keeps the same results must keep the top one highlighted
