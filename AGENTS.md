@@ -64,11 +64,7 @@ launchd/systemd service.
 Open browsers with `launchBrowser` (`browser-test-utils.ts`), which records a
 Playwright trace per context; a failed file keeps them in its stack logs
 (`traces/`, `bunx playwright show-trace`), which CI uploads. Failures name the
-step after the last `PASS <name>`, or the `step(name, fn)` that threw. New or
-changed browser tests must pass `just test-browser-flaky FILE...` (each file
-20 times with `--repeat 20 --stress`, which keeps half the cores busy; local
-only) before the PR. A nightly workflow runs the whole suite 5 times and
-summarizes failures per file.
+step after the last `PASS <name>`, or the `step(name, fn)` that threw.
 
 Wait on conditions, never on time. After an action, a REST call, or an
 `update_config` command, `await settled(page)`: it pings the page's control socket

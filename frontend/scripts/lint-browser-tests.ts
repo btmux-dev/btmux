@@ -8,7 +8,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 const frontend = path.dirname(import.meta.dir);
-const EXEMPT = new Set(['browser-test-utils.ts', 'browser-test-stack.ts', 'browser-test-summary.ts']);
+const EXEMPT = new Set(['browser-test-utils.ts', 'browser-test-stack.ts']);
 // Promise sleeps: `new Promise((x) => setTimeout(x, ms))` or `setTimeout(() => x(), ms)` whatever
 // the name, but not `() => reject(…)`; split over lines, `setTimeout(resolve, ms)`.
 const SLEEP =
