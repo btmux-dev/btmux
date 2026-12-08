@@ -154,6 +154,9 @@ function pressesRootKey(e: KeyboardEvent, key: ParsedKey): boolean {
   if (e.ctrlKey !== key.ctrl || e.altKey !== key.alt) return false;
   if (key.key === ' ') return !e.shiftKey && (e.key === ' ' || e.code === 'Space');
   if (key.key.length > 1) return !e.shiftKey && e.key === key.key;
+  // A modified letter goes by Shift, not its case, which Caps Lock changes.
+  if ((key.ctrl || key.alt) && /^[a-z]$/i.test(key.key) && e.key.toLowerCase() === key.key.toLowerCase())
+    return e.shiftKey === (key.key !== key.key.toLowerCase());
   if (e.key === key.key) return true;
   // macOS Option composes characters (Option+x is "≈"); use the physical key.
   const physical = key.alt ? e.code.match(/^(?:Key([A-Z])|Digit(\d))$/) : null;

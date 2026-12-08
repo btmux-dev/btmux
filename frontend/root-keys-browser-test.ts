@@ -61,6 +61,19 @@ try {
     await page.keyboard.press('Control+l');
     await settled(page);
     assert.equal((await ui()).pane, right);
+    // With Caps Lock, Ctrl+H's key is "H" without Shift.
+    await terminal(right)
+      .getByRole('textbox')
+      .evaluate((input) =>
+        input.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'H', code: 'KeyH', ctrlKey: true, bubbles: true, cancelable: true }),
+        ),
+      );
+    await settled(page);
+    assert.equal((await ui()).pane, left);
+    await page.keyboard.press('Control+l');
+    await settled(page);
+    assert.equal((await ui()).pane, right);
   });
 
   await step('key help lists root keys', async () => {
