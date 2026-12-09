@@ -142,12 +142,7 @@ pub(crate) async fn workspace_action(
     Json(action): Json<WorkspaceAction>,
 ) -> Response {
     let caller = control::Caller::from_headers(&headers);
-    // Its own task, so a cleanup that closes the caller's pane finishes.
-    let acting = tokio::spawn(async move { control::act(&state, id, action, caller).await });
-    let Ok(result) = acting.await else {
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-    };
-    match result {
+    match control::act(&state, id, action, caller).await {
         Ok(Some(ws)) => Json(ws).into_response(),
         Ok(None) => StatusCode::NO_CONTENT.into_response(),
         Err(ActError::Missing(id)) => no_workspace(id),

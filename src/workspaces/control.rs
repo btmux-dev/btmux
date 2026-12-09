@@ -494,7 +494,11 @@ pub async fn act(
         WorkspaceAction::Retry => retry(state, &ws).await?,
         WorkspaceAction::Refresh => state.read().await.workspaces.request_check(id),
         WorkspaceAction::CleanUp { force, keep_branch } => {
-            clean_up(state, id, force, keep_branch, caller).await?
+            // Its own task, so it finishes when it closes the caller's pane.
+            let state = state.clone();
+            tokio::spawn(async move { clean_up(&state, id, force, keep_branch, caller).await })
+                .await
+                .map_err(|e| ActError::conflict(format!("W{id}'s cleanup failed: {e}")))??
         }
         WorkspaceAction::Delete => {
             state
@@ -528,9 +532,16 @@ async fn open(state: &AppState, ws: &Workspace) -> Result<(), ActError> {
     }
     let id = ws.id;
     let workspaces = state.read().await.workspaces.clone();
-    // One at a time, so two can't each open a window.
+    // One at a time, so two can't each open a window, and not during a
+    // cleanup.
     let _opening = workspaces.opening.lock().await;
+    let _busy = workspaces
+        .claim(id)
+        .ok_or_else(|| ActError::conflict(format!("W{id} is busy")))?;
     let ws = workspaces.get(id).ok_or(ActError::Missing(id))?;
+    if ws.phase != WorkspacePhase::Active {
+        return Err(ActError::conflict(format!("W{id} isn't set up")));
+    }
     {
         let mgr = state.read().await;
         let window = mgr
@@ -764,9 +775,19 @@ fn describe(id: WorkspaceId, reasons: &[CleanupReason]) -> String {
             }
         })
         .collect();
+    let branch = reasons.iter().any(|r| {
+        matches!(
+            r,
+            CleanupReason::Commits {
+                branch: Some(_),
+                ..
+            }
+        )
+    });
     format!(
-        "W{id} wasn't cleaned up: {}. Clean it up anyway with force, or keep the branch.",
-        lines.join("; ")
+        "W{id} wasn't cleaned up: {}. Clean it up anyway with force{}.",
+        lines.join("; "),
+        if branch { ", or keep the branch" } else { "" }
     )
 }
 
@@ -1294,6 +1315,20 @@ mod tests {
             assert_eq!(opened.shell_pane, Some(survivor));
         }
         assert_eq!(windows().await, before);
+    }
+
+    #[test]
+    fn refusals_offer_keeping_the_branch_only_for_its_commits() {
+        let changes = CleanupReason::Changes {
+            count: 1,
+            files: vec!["a".into()],
+        };
+        assert!(!describe(1, std::slice::from_ref(&changes)).contains("keep the branch"));
+        let commits = CleanupReason::Commits {
+            count: 2,
+            branch: Some("ws-1".into()),
+        };
+        assert!(describe(1, &[changes, commits]).contains("keep the branch"));
     }
 
     #[test]
