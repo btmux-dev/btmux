@@ -101,6 +101,7 @@ export const KEY_SECTIONS: { title: string; actions: string[] }[] = [
       'command-palette',
       'list-keys',
       'toggle-key-overlay',
+      'dismiss-notifications',
       'choose-appearance',
       'choose-colors',
       'choose-font',

@@ -23,6 +23,7 @@ export interface NotificationAction {
 export interface NotificationSink {
   show: (notification: Notification) => void;
   dismiss: (id: string) => void;
+  dismissAll: () => void;
 }
 
 const RANK: Record<NotificationLevel, number> = { info: 0, success: 1, attention: 2, error: 3 };
@@ -47,6 +48,12 @@ export function showNotification(notification: Notification) {
 export function dismissNotification(id: string) {
   if (sink) sink.dismiss(id);
   else pending = pending.filter((n) => n.id !== id);
+}
+
+/** Dismisses every notification, shown or queued. */
+export function dismissAllNotifications() {
+  if (sink) sink.dismissAll();
+  else pending = [];
 }
 
 export function subscribeNotifications(next: NotificationSink) {
