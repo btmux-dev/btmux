@@ -1341,6 +1341,10 @@ impl Tasks {
         if loaded {
             drop_orphans(&saved.tasks, &mut workspaces);
         }
+        // Never an id a task names, as when workspaces.json was lost.
+        if let Some(named) = saved.tasks.iter().filter_map(|t| t.workspace).max() {
+            workspaces.next_id = workspaces.next_id.max(named + 1);
+        }
         // Saved before tasks.json, which names them (`save`).
         let unsaved = workspaces != before;
         self.workspaces
@@ -4160,6 +4164,22 @@ esac
         assert_eq!(left, [Some(kept)]);
         let saved = crate::workspaces::Saved::read(&workspaces);
         assert_eq!(saved.workspaces.len(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn never_reuses_a_workspace_id_a_task_names() {
+        let dir = std::env::temp_dir().join(format!("btmux-tasks-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mgr = loaded_from(&dir);
+        let first = create(&mgr, spec()).unwrap();
+        assert_eq!(mgr.tasks.own_workspace(first), Ok(1));
+        // workspaces.json is lost.
+        std::fs::remove_file(dir.join(crate::workspaces::FILE_NAME)).unwrap();
+        let again = loaded_from(&dir);
+        let second = create(&again, spec()).unwrap();
+        assert_eq!(again.tasks.own_workspace(second), Ok(2));
+        assert_eq!(again.tasks.placed(first).unwrap().workspace, None);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
