@@ -196,7 +196,7 @@ a draft's mode, edit the draft.
 
 1. **Setup.** btmux finds or creates a session named after the repository
    (never a sandboxed one), then a worktree on branch `task-<number>` from the base branch, with a
-   window of its own.
+   window of its own: the task's [workspace](workspaces.md).
 2. **Plan**, if you turned on **Plan first**. The planner starts in a pane
    beside the window's shell, explores the code without changing files, and
    reports its plan, which the task's steps show. With **Review the plan**, a

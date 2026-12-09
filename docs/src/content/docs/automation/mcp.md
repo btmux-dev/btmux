@@ -16,6 +16,10 @@ For [tasks](../agents/tasks.md#automation): `create_task`, `list_tasks`,
 [profiles](../agents/tasks.md#profiles): `list_task_profiles`,
 `save_task_profile`, and `delete_task_profile`.
 
+For [workspaces](../agents/workspaces.md): `create_workspace`,
+`list_workspaces`, and `clean_up_workspace`, which reports what a refused
+cleanup would lose unless `force` is set.
+
 For [chats](../agents/chat.md): `create_chat` starts one in a new pane, and
 `read_chat` returns its conversation; `send_prompt` sends it a message.
 
