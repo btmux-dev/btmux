@@ -85,9 +85,9 @@ pull request goes to the branch the workspace started from. Reviews cover
 everything since the commit it started from, including what you and its
 agent did before.
 
-If the workspace's agent is an idle Claude Code or Codex chat, it takes the
-task's first step (planning or implementing) as a follow-up, keeping what it
-knows, and the task's other agents run as chats too. It's switched to the
+If the workspace's agent is an idle Claude Code or Codex chat and the task's
+agents run as chats, it takes the task's first step (planning or
+implementing) as a follow-up, keeping what it knows. It's switched to the
 task's [approval mode](tasks.md#approval-mode) first. btmux can't tell or set
 the mode of an agent in a terminal, or of Antigravity CLI and Grok Build in a
 chat, so those stay as they are and a new agent takes the step, as it does

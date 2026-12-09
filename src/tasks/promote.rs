@@ -224,8 +224,14 @@ pub async fn promote(
         let mgr = state.read().await;
         (checked(spec, mgr.tasks_config())?, idle_agent(&mgr, &ws))
     };
+    // Only as the task's agents run, and in its approval mode.
     let adopted = match adopted {
-        Some(adopted) if agrees(state, &adopted, task.permissions).await => Some(adopted),
+        Some(adopted)
+            if adopted.interface == task.interface
+                && agrees(state, &adopted, task.permissions).await =>
+        {
+            Some(adopted)
+        }
         _ => None,
     };
     let mgr = state.read().await;

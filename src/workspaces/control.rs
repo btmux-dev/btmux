@@ -98,7 +98,7 @@ pub enum WorkspaceAction {
     /// works on the workspace's branch, from its base (a detached one's,
     /// once on a branch, is `task`'s `base` or the remote's default), and
     /// its first step goes to the workspace's agent if that is an idle
-    /// Claude Code or Codex chat, switched to the task's approval mode, else
+    /// Claude Code or Codex chat and the task runs chats, switched to the task's approval mode, else
     /// to a new one. `task` takes
     /// create_task's fields; `repo` is the workspace's, and `title` its
     /// title unless given. Refused for a detached checkout until its
@@ -1635,6 +1635,32 @@ mod tests {
         let placed = state.read().await.tasks.placed(task).unwrap();
         assert!(!placed.steps[0].adopted);
         assert_eq!(placed.implementer_pane, None);
+    }
+
+    #[tokio::test]
+    async fn chats_are_borrowed_only_by_tasks_running_chats() {
+        let (state, repo) = repo().await;
+        let ws = standalone(&state, &repo, |_| {}).await;
+        let pane = ws.shell_pane.unwrap();
+        let commands = chat_in(&state, pane, "bypassPermissions").await;
+        let spec = crate::tasks::TaskSpec {
+            title: "Fix".into(),
+            repo: String::new(),
+            stages: Vec::new(),
+            interface: Some(crate::tasks::Interface::Tui),
+            permissions: Some(crate::tasks::Permissions::Ask),
+            ..crate::tasks::tests::spec()
+        };
+        let request = WorkspaceAction::Promote {
+            task: Box::new(crate::tasks::TaskRequest::Explicit(spec)),
+        };
+        let promoted = act(&state, ws.id, request, Caller::default()).await;
+        let task = promoted.ok().unwrap().unwrap().workspace.owner.unwrap();
+        let placed = state.read().await.tasks.placed(task).unwrap();
+        assert!(!placed.steps[0].adopted);
+        assert_eq!(placed.interface, crate::tasks::Interface::Tui);
+        // Left in its mode.
+        assert!(commands.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

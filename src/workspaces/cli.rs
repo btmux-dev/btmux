@@ -54,7 +54,7 @@ pub enum WorkspaceCommand {
     /// Make a workspace a task's and print the task's number. The task
     /// works on the workspace's branch from its base, skipping setup, and
     /// its first step goes to the workspace's agent if that is an idle
-    /// Claude Code or Codex chat, switched to the task's approval mode, else
+    /// Claude Code or Codex chat and the task runs chats, switched to the task's approval mode, else
     /// to a new agent. Takes `btmux task create`'s settings. Refused for a
     /// detached checkout until its worktree is on a branch.
     Promote(Box<PromoteArgs>),

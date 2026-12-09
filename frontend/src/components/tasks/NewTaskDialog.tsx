@@ -862,11 +862,13 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete, promo
                       : `It works in W${promote.id}'s worktree, on ${promote.branch ?? 'its branch'}, and its pull request goes to ${promote.base ?? 'its base'}. Reviews cover everything since the workspace started.`}
                   </Text>
                   <Text type="supporting" color="secondary" data-promote-agent>
-                    {workspaceAgent?.borrowable
-                      ? `W${promote.id}'s agent (${cliLabel(workspaceAgent.cli)}) takes the first step if it's idle, switched to the task's approval mode, keeping what it knows, and the task's agents run as chats; otherwise a new agent does.`
-                      : workspaceAgent
-                        ? `A new agent takes the first step: btmux can't set the approval mode of W${promote.id}'s agent (${cliLabel(workspaceAgent.cli)}), which stays as it is.`
-                        : 'A new agent takes the first step.'}
+                    {workspaceAgent?.borrowable && (spec.interface ?? defaultInterface) === 'chat'
+                      ? `W${promote.id}'s agent (${cliLabel(workspaceAgent.cli)}) takes the first step if it's idle, switched to the task's approval mode, keeping what it knows; otherwise a new agent does.`
+                      : workspaceAgent?.borrowable
+                        ? `A new agent takes the first step: W${promote.id}'s agent is a chat, and this task's agents run in terminals.`
+                        : workspaceAgent
+                          ? `A new agent takes the first step: btmux can't set the approval mode of W${promote.id}'s agent (${cliLabel(workspaceAgent.cli)}), which stays as it is.`
+                          : 'A new agent takes the first step.'}
                   </Text>
                 </VStack>
               ) : (
@@ -879,7 +881,7 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete, promo
                     isOptional
                     labelTooltip={
                       promote
-                        ? "Where its pull request goes; reviews cover what the workspace's branch added to it. Empty: the remote's default branch."
+                        ? "Where its pull request goes. Reviews cover what was done since the ref the workspace was checked out from. Empty: the remote's default branch."
                         : "Where the work starts and its pull request goes. Empty: the remote's default branch."
                     }
                     value={spec.base ?? ''}
