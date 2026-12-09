@@ -114,8 +114,11 @@ pub(super) async fn resume_interrupted(state: &AppState) {
             Some(found) if found.pty.foreground_program().is_none() => {}
             _ => continue,
         }
-        // Only the fresh shell goes.
-        let _ = mgr.kill_pane_by_id(pane);
+        // Only the fresh shell goes, never its workspace's own.
+        let ws = task.workspace.and_then(|ws| mgr.workspaces.get(ws));
+        if !super::borrowed(ws.as_ref(), pane) {
+            let _ = mgr.kill_pane_by_id(pane);
+        }
         killed = true;
         tracing::info!(task = task.id, "restarting a step whose agent was stopped");
         mgr.tasks.update(task.id, |task| {
@@ -1204,8 +1207,17 @@ async fn launch(state: &AppState, task: &Placed, index: usize) -> Result<(), Str
                     state,
                     pane,
                     &prompts::follow_up(task, step),
-                    // Such as a reminder that wasn't submitted.
-                    &|mgr| crate::automation::refuse_draft(mgr, pane),
+                    &|mgr| {
+                        // Canceled meanwhile: a borrowed agent stays, idle.
+                        let current = mgr.tasks.get(task.id).is_some_and(|t| {
+                            t.phase == Phase::Running && t.steps.len() == index + 1
+                        });
+                        if !current {
+                            return Some("the step has ended");
+                        }
+                        // Such as a reminder that wasn't submitted.
+                        crate::automation::refuse_draft(mgr, pane)
+                    },
                 )
                 .await
                 {
@@ -1433,18 +1445,13 @@ fn finishing(task: &Task, index: usize) -> bool {
         && task.steps[index].report.is_some()
 }
 
-/// Commits and pushes what the step left, opens the draft pull request after
-/// the implementation, closes a reviewer's pane, and moves on.
-async fn finish(state: &AppState, task: &Placed, index: usize) -> Result<(), String> {
-    let step = &task.steps[index];
-    if step.kind.plans() {
-        return finish_plan(state, task, index).await;
-    }
+/// The task's worktree and the branch it's on, which must be the task's:
+/// another, such as the base, isn't the task's to commit to or push. Before
+/// its pull request, which tracks the name, the agent may rename it, which
+/// the workspace and window then follow.
+async fn on_branch(state: &AppState, task: &Placed) -> Result<(PathBuf, String), String> {
     let worktree = PathBuf::from(task.worktree().ok_or("The task has no worktree")?);
     let branch = git::branch(&worktree).await?;
-    // Before committing: another branch, such as the base, isn't the task's
-    // to push. Before its pull request, which tracks the name, the agent may
-    // rename it.
     // A workspace's branch is its task's, as promotion keeps one it checked out.
     let owned = match &task.workspace {
         Some(ws) => {
@@ -1471,6 +1478,17 @@ or pushed. Switch it back to {own}, then retry."
             broadcast_state(&mgr);
         }
     }
+    Ok((worktree, branch))
+}
+
+/// Commits and pushes what the step left, opens the draft pull request after
+/// the implementation, closes a reviewer's pane, and moves on.
+async fn finish(state: &AppState, task: &Placed, index: usize) -> Result<(), String> {
+    let step = &task.steps[index];
+    if step.kind.plans() {
+        return finish_plan(state, task, index).await;
+    }
+    let (worktree, branch) = on_branch(state, task).await?;
     let message = format!("Task {}: {}", task.id, step_label(step));
     git::commit_leftovers(&worktree, &message).await?;
     let head = git::head(&worktree).await?;
@@ -1593,6 +1611,7 @@ retry, or cancel the task.";
     if let Some(pane) = step.pane_id {
         if step.kind == StepKind::Review
             && Some(pane) != task.implementer_pane
+            && !task.borrowed(pane)
             && mgr.find_pane(pane).is_some()
         {
             super::close_agent_pane(state, &mut mgr, pane);
@@ -1603,12 +1622,18 @@ retry, or cancel the task.";
     Ok(())
 }
 
-/// Moves on from a planning step, which leaves nothing to commit. A plan
-/// reviewer's pane closes, as does the planner's once the implementation is
-/// next, unless it implements.
-async fn finish_plan(state: &AppState, task: &Task, index: usize) -> Result<(), String> {
+/// Moves on from a planning step, which leaves nothing to commit, but for
+/// the first of a promoted task, which commits its workspace's changes. A
+/// plan reviewer's pane closes, as does the planner's once the
+/// implementation is next, unless it implements or is its workspace's own.
+async fn finish_plan(state: &AppState, task: &Placed, index: usize) -> Result<(), String> {
     let step = &task.steps[index];
     let next = next_step(task, step).ok_or("Planning has no next step")?;
+    if task.promoted && index == 0 {
+        let (worktree, _) = on_branch(state, task).await?;
+        let ws = task.workspace.as_ref().map_or(0, |ws| ws.id);
+        git::commit_leftovers(&worktree, &format!("Task {}: work from W{ws}", task.id)).await?;
+    }
     let mut close = Vec::new();
     if step.kind == StepKind::PlanReview {
         close.extend(step.pane_id);
@@ -1616,7 +1641,7 @@ async fn finish_plan(state: &AppState, task: &Task, index: usize) -> Result<(), 
     if next.kind == StepKind::Implement && !task.planner_implements {
         close.extend(task.planner_pane);
     }
-    close.retain(|pane| Some(*pane) != task.implementer_pane);
+    close.retain(|pane| Some(*pane) != task.implementer_pane && !task.borrowed(*pane));
     let mut mgr = state.write().await;
     let moved_on = mgr.tasks.update(task.id, |t| {
         if !finishing(t, index) {
@@ -1724,6 +1749,22 @@ pub async fn clean_up(
     keep_branch: bool,
     force: bool,
 ) -> Result<(), String> {
+    // As release and promotion take it. Then still the task's: a release
+    // may have come first.
+    let workspaces = state.read().await.workspaces.clone();
+    let _claim = match &task.workspace {
+        Some(ws) => {
+            let claim = workspaces
+                .claim(ws.id)
+                .ok_or_else(|| format!("W{} is busy", ws.id))?;
+            let owner = workspaces.get(ws.id).and_then(|w| w.owner);
+            if owner != Some(task.id) {
+                return Err(format!("W{} no longer belongs to the task", ws.id));
+            }
+            Some(claim)
+        }
+        None => None,
+    };
     let stopping = {
         let mgr = state.read().await;
         task.agent_panes()
@@ -1816,6 +1857,7 @@ mod tests {
             dependencies: Vec::new(),
             cancel_reason: None,
             released_workspace: None,
+            promoted: false,
         }
     }
 

@@ -1506,7 +1506,7 @@ Commands:
   show     Print a workspace as JSON
   open     Open a window on the workspace's worktree again if its own was closed, and print the workspace as JSON
   rm       Clean a workspace up: stop its agents, close its panes, and remove its worktree, window, and branch (only one btmux created). Refused, with what would be lost, while it has uncommitted changes, commits that no other branch, tag, or remote branch has, on the branch it deletes or a detached HEAD, or programs running (but this command)
-  promote  Make a workspace a task's and print the task's number. The task works on the workspace's branch from its base, skipping setup, and its first step goes to the workspace's agent if that is claude, codex, agy, or grok, and idle, else to a new agent. Takes `btmux task create`'s settings. Refused for a detached checkout until its worktree is on a branch
+  promote  Make a workspace a task's and print the task's number. The task works on the workspace's branch from its base, skipping setup, and its first step goes to the workspace's agent if that is an idle Claude Code or Codex chat, switched to the task's approval mode, else to a new agent. Takes `btmux task create`'s settings. Refused for a detached checkout until its worktree is on a branch
   delete   Remove a cleaned-up workspace from the list
   help     Print this message or the help of the given subcommand(s)
 ```
@@ -1600,7 +1600,7 @@ Options:
 
 #### `btmux workspace promote`
 
-Make a workspace a task's and print the task's number. The task works on the workspace's branch from its base, skipping setup, and its first step goes to the workspace's agent if that is claude, codex, agy, or grok, and idle, else to a new agent. Takes `btmux task create`'s settings. Refused for a detached checkout until its worktree is on a branch
+Make a workspace a task's and print the task's number. The task works on the workspace's branch from its base, skipping setup, and its first step goes to the workspace's agent if that is an idle Claude Code or Codex chat, switched to the task's approval mode, else to a new agent. Takes `btmux task create`'s settings. Refused for a detached checkout until its worktree is on a branch
 
 ```text
 Usage: btmux workspace promote [OPTIONS] [ID]

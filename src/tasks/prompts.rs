@@ -201,16 +201,14 @@ know of it so far; what you did here already counts toward the task.\n\n{}",
     )
 }
 
-/// Whether the implementer names the branch: only a name btmux made up,
-/// `task-N` or a workspace's `ws-N`, not one the user gave.
+/// Whether the implementer names the branch: only one btmux made and named,
+/// such as `task-N` or a workspace's `ws-N`, not one the user asked for,
+/// checked out, or named before promoting its workspace.
 fn names_branch(task: &Placed) -> bool {
     let Some(ws) = &task.workspace else {
         return true;
     };
-    let Some(branch) = ws.branch.as_deref() else {
-        return true;
-    };
-    ws.own_branch && (branch == format!("task-{}", task.id) || branch == format!("ws-{}", ws.id))
+    ws.branch.is_none() || (ws.own_branch && ws.requested_branch.is_none())
 }
 
 /// At most this many failed checks are named.
@@ -636,6 +634,7 @@ mod tests {
             dependencies: Vec::new(),
             cancel_reason: None,
             released_workspace: None,
+            promoted: false,
         };
         let workspace = crate::workspaces::Workspace {
             repo_root: Some("/r".into()),
@@ -676,14 +675,19 @@ mod tests {
         assert!(text.contains("You are the implementer for btmux task 12"));
         // Named like a task's, as btmux named it.
         assert!(text.contains("git branch -m 12-"));
-        // A name the user gave stays.
-        task.workspace.as_mut().unwrap().branch = Some("fix/login".into());
+        // As is one btmux named around an existing `ws-3`.
+        task.workspace.as_mut().unwrap().branch = Some("ws-3-2".into());
+        assert!(start(&task, &step).contains("git branch -m 12-"));
+        // A name the user asked for stays, even btmux's pattern.
+        let ws = task.workspace.as_mut().unwrap();
+        ws.branch = Some("ws-3".into());
+        ws.requested_branch = Some("ws-3".into());
         let text = follow_up(&task, &step);
-        assert!(
-            !text.contains("git branch -m") && text.contains("Keep the branch's name, fix/login.")
-        );
-        task.workspace.as_mut().unwrap().own_branch = false;
-        task.workspace.as_mut().unwrap().branch = Some("ws-3".into());
+        assert!(!text.contains("git branch -m") && text.contains("Keep the branch's name, ws-3."));
+        // As does a branch it checked out.
+        let ws = task.workspace.as_mut().unwrap();
+        ws.requested_branch = None;
+        ws.own_branch = false;
         assert!(!start(&task, &step).contains("git branch -m"));
     }
 

@@ -123,9 +123,12 @@ const taskStep = (text: string) => {
   return task !== undefined && /btmux task report/.test(text);
 };
 
+// The task turn running, which an interrupt ends, as Claude Code kills its tools.
+let turnProc: ReturnType<typeof Bun.spawn> | null = null;
+
 /** A task step: the fake agent's turn, as for a TUI. */
 async function taskTurn(text: string): Promise<string> {
-  const proc = Bun.spawn([join(import.meta.dir, '..', 'claude'), text], {
+  const proc = (turnProc = Bun.spawn([join(import.meta.dir, '..', 'claude'), text], {
     env: {
       ...process.env,
       FAKE_TURN_ONLY: '1',
@@ -135,9 +138,10 @@ async function taskTurn(text: string): Promise<string> {
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',
-  });
+  }));
   const output = await new Response(proc.stdout).text();
   await proc.exited;
+  turnProc = null;
   return output.trim() || 'Done.';
 }
 
@@ -146,6 +150,7 @@ let interrupted = false;
 let wake: (() => void) | null = null;
 function interrupt() {
   interrupted = true;
+  turnProc?.kill('SIGKILL');
   wake?.();
 }
 async function waitInterrupt() {

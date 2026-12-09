@@ -32,6 +32,8 @@ use crate::workspaces::{Workspace, WorkspaceId, WorkspacePhase, Workspaces};
 use crate::AppState;
 
 pub use crate::chat::drivers::Permissions;
+#[cfg(test)]
+pub(crate) use runner::clean_up;
 pub use runner::spawn;
 
 pub type TaskId = u64;
@@ -570,6 +572,10 @@ impl Step {
 
     /// As `restart`, for an attempt that ended at `ended`, if not now.
     fn restart_from(&mut self, ended: Option<u64>) {
+        // A new agent takes it; the borrowed one's chat stays its workspace's.
+        if std::mem::take(&mut self.adopted) {
+            self.chat = None;
+        }
         self.stop_model_window();
         let started_at = self.started_at;
         self.started_at = now().max(started_at);
@@ -892,6 +898,10 @@ pub struct Task {
     #[serde(default)]
     #[cfg_attr(test, ts(type = "number | null"))]
     pub released_workspace: Option<WorkspaceId>,
+    /// Made from a standalone workspace, whose changes its first step
+    /// commits, even a plan (see `promote`).
+    #[serde(default)]
+    pub promoted: bool,
 }
 
 impl Task {
@@ -1129,6 +1139,15 @@ impl Task {
     }
 }
 
+/// Whether `pane` is workspace `ws`'s own: its shell, or the agent it
+/// started with, which a task promoted from it may borrow. Its task's end
+/// stops its turn but never closes it.
+pub(crate) fn borrowed(ws: Option<&Workspace>, pane: Uuid) -> bool {
+    ws.is_some_and(|ws| {
+        ws.shell_pane == Some(pane) || ws.agent.as_ref().and_then(|a| a.pane_id) == Some(pane)
+    })
+}
+
 /// A task with the workspace it owns, as one snapshot.
 #[derive(Clone, Debug)]
 pub struct Placed {
@@ -1183,6 +1202,11 @@ impl Placed {
     /// The window's first pane, a shell in the worktree.
     pub fn shell_pane(&self) -> Option<Uuid> {
         self.workspace.as_ref()?.shell_pane
+    }
+
+    /// Whether `pane` is its workspace's own (see `borrowed`).
+    pub fn borrowed(&self, pane: Uuid) -> bool {
+        borrowed(self.workspace.as_ref(), pane)
     }
 
     /// The worktree and window were removed.
@@ -1364,7 +1388,7 @@ impl Tasks {
             changed = true;
         }
         if loaded {
-            drop_orphans(&saved.tasks, &mut workspaces);
+            drop_orphans(&saved.tasks, saved.next_id, &mut workspaces);
         }
         // Never an id a task names, as when workspaces.json was lost.
         if let Some(named) = saved.tasks.iter().filter_map(|t| t.workspace).max() {
@@ -1585,8 +1609,9 @@ impl Tasks {
     }
 
     /// Cancels task `id` with `f`, which refuses or changes it. With
-    /// `release`, its workspace, which must be active, becomes a standalone
-    /// one in the same change, so the two never disagree.
+    /// `release`, its workspace, which must be active and claimed by the
+    /// caller, becomes a standalone one in the same change, so the two never
+    /// disagree; a release tasks.json didn't take is undone and refused.
     fn cancel<R>(
         &self,
         id: TaskId,
@@ -1605,6 +1630,9 @@ impl Tasks {
                     ws.id
                 )),
                 Some(ws) if ws.missing => Err(format!("W{}'s worktree is gone", ws.id)),
+                Some(ws) if ws.owner != Some(id) => {
+                    Err(format!("W{} no longer belongs to the task", ws.id))
+                }
                 Some(_) => Ok(()),
             };
             if let Err(error) = kept {
@@ -1623,7 +1651,12 @@ impl Tasks {
         }
         // Saved first: a crash before the workspace's change leaves it
         // naming the task as owner, and `load` gives it back.
-        self.save(&mut inner);
+        let saved = self.try_save(&mut inner);
+        if let (Err(error), true) = (saved, release) {
+            let task = inner.saved.tasks.iter_mut().find(|t| t.id == id)?;
+            *task = before;
+            return Some(Err(format!("The task wasn't canceled: {error}")));
+        }
         if let (Some(ws), true) = (workspace, release) {
             self.workspaces.update(ws, |w| {
                 w.owner = None;
@@ -1878,26 +1911,43 @@ impl Tasks {
     /// Writes tasks.json once workspaces.json holds every workspace it
     /// names; until then it's retried with the next change or `flush`.
     fn save(&self, inner: &mut Inner) {
+        let _ = self.try_save(inner);
+    }
+
+    /// `save`, saying whether tasks.json now holds the change.
+    fn try_save(&self, inner: &mut Inner) -> Result<(), String> {
         inner.unsaved = false;
-        let Some(path) = &inner.path else { return };
+        let Some(path) = &inner.path else {
+            return Ok(());
+        };
         if !self.workspaces.ensure_saved() {
             tracing::warn!("not saving {} before its workspaces", path.display());
             inner.unsaved = true;
-            return;
+            return Err("btmux couldn't save its workspaces".into());
         }
         let json = serde_json::to_vec_pretty(&inner.saved).unwrap();
         let tmp = path.with_extension("json.tmp");
         let result = std::fs::write(&tmp, json).and_then(|()| std::fs::rename(&tmp, path));
-        if let Err(error) = result {
+        result.map_err(|error| {
             tracing::warn!("cannot save {}: {error}", path.display());
-        }
+            format!("btmux couldn't save its tasks ({error})")
+        })
     }
 }
 
 /// Gives tasks the workspaces naming them as owner that they lost to a
-/// crash before tasks.json was saved, and finishes releases a crash
-/// interrupted. Returns whether any task changed.
+/// crash before tasks.json was saved, and finishes promotions and releases
+/// a crash interrupted. Returns whether any task changed.
 fn reattach(tasks: &mut [Task], workspaces: &mut crate::workspaces::Saved) -> bool {
+    // Promoted, but saved before the workspace was.
+    for task in tasks.iter() {
+        let Some(ws) = task.workspace.and_then(|ws| workspaces.get_mut(ws)) else {
+            continue;
+        };
+        if ws.owner.is_none() {
+            ws.owner = Some(task.id);
+        }
+    }
     let mut changed = false;
     for task in tasks.iter_mut().filter(|t| t.workspace.is_none()) {
         let Some(owned) = workspaces
@@ -1918,11 +1968,21 @@ fn reattach(tasks: &mut [Task], workspaces: &mut crate::workspaces::Saved) -> bo
 }
 
 /// Drops the workspaces of deleted tasks, which a crash after deleting
-/// one left.
-fn drop_orphans(tasks: &[Task], workspaces: &mut crate::workspaces::Saved) {
-    workspaces.workspaces.retain(|w| {
-        w.owner
-            .is_none_or(|owner| tasks.iter().any(|t| t.id == owner))
+/// one left. One naming a task tasks.json never had (numbered from
+/// `next_id`) that is set up was being promoted: it stays, standalone.
+fn drop_orphans(tasks: &[Task], next_id: TaskId, workspaces: &mut crate::workspaces::Saved) {
+    workspaces.workspaces.retain_mut(|w| {
+        let Some(owner) = w.owner else {
+            return true;
+        };
+        if tasks.iter().any(|t| t.id == owner) {
+            return true;
+        }
+        if owner >= next_id && w.phase == WorkspacePhase::Active {
+            w.owner = None;
+            return true;
+        }
+        false
     });
 }
 
@@ -2114,6 +2174,7 @@ fn checked(spec: TaskSpec, config: &crate::config::TasksConfig) -> Result<Task, 
         dependencies: Vec::new(),
         cancel_reason: None,
         released_workspace: None,
+        promoted: false,
     })
 }
 
@@ -2172,6 +2233,55 @@ pub(crate) async fn wait_for_chats_to_stop(state: &AppState, panes: &[Uuid]) {
         };
         if gone {
             break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
+/// How long borrowed agents get to end their turns (`halt_agents`).
+const HALT_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Ends the turns of the borrowed agents in `panes` (see `borrowed`) and
+/// drops their queued prompts, waiting until they've stopped, so they stay
+/// in their workspace without working for the task. One that won't stop is
+/// ended. Agents in terminals aren't borrowed, as their approval mode is
+/// unknown.
+pub(crate) async fn halt_agents(state: &AppState, panes: &[Uuid]) {
+    use crate::chat::event::HostCommand;
+    let halted: Vec<Uuid> = {
+        let mgr = state.read().await;
+        panes
+            .iter()
+            .copied()
+            .filter(|pane| mgr.chats.send(*pane, HostCommand::Halt, true).is_ok())
+            .collect()
+    };
+    let deadline = tokio::time::Instant::now() + HALT_WAIT;
+    loop {
+        let running: Vec<Uuid> = {
+            let mgr = state.read().await;
+            halted
+                .iter()
+                .copied()
+                .filter(|pane| {
+                    mgr.chats.live(*pane) && mgr.chats.state(*pane).is_some_and(|c| c.running)
+                })
+                .collect()
+        };
+        if running.is_empty() {
+            return;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            tracing::warn!("borrowed agents didn't stop; ending their chats");
+            let stopping: Vec<Uuid> = {
+                let mgr = state.read().await;
+                running
+                    .into_iter()
+                    .filter(|pane| stop_chat(&mgr, *pane))
+                    .collect()
+            };
+            wait_for_chats_to_stop(state, &stopping).await;
+            return;
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
@@ -2315,7 +2425,25 @@ async fn act_inner(
     let done: Result<(), String> = match action {
         TaskAction::Cancel { keep_workspace } => {
             let kept = keep_workspace.then(|| task.workspace.clone()).flatten();
-            let (task, requested) = {
+            // As cleanup and promotion take it, so neither runs on it meanwhile.
+            let _claim = match &kept {
+                Some(ws) => Some(
+                    state
+                        .read()
+                        .await
+                        .workspaces
+                        .clone()
+                        .claim(ws.id)
+                        .ok_or_else(|| {
+                            format!(
+                                "W{} is busy: wait for it, or cancel without keeping it",
+                                ws.id
+                            )
+                        })?,
+                ),
+                None => None,
+            };
+            let (task, requested, halting) = {
                 let mut mgr = state.write().await;
                 // Stop the current agents before a waiter can observe cancellation.
                 let canceled = mgr.tasks.cancel(id, keep_workspace, |task| {
@@ -2345,15 +2473,13 @@ async fn act_inner(
                     task: canceled,
                     ..task
                 };
-                // The workspace's shell and the agent it started with stay.
-                let workspace_agent = task
-                    .workspace
-                    .as_ref()
-                    .and_then(|w| w.agent.as_ref())
-                    .and_then(|a| a.pane_id);
+                // The workspace's shell and the agent it started with stay,
+                // without the task's turn.
+                let mut halting = Vec::new();
                 for pane in task.agent_panes() {
-                    let kept = Some(pane) == task.shell_pane() || Some(pane) == workspace_agent;
-                    if !kept && mgr.find_pane(pane).is_some() {
+                    if task.borrowed(pane) {
+                        halting.push(pane);
+                    } else if mgr.find_pane(pane).is_some() {
                         close_agent_pane(state, &mut mgr, pane);
                     }
                 }
@@ -2364,8 +2490,9 @@ async fn act_inner(
                 // Its dependents.
                 mgr.tasks.wake();
                 let requested = task.pr.clone().filter(|_| asked);
-                (task, requested)
+                (task, requested, halting)
             };
+            halt_agents(state, &halting).await;
             // Auto-merge that btmux turned on; a merge queue keeps its entry.
             if let Some(pr) = requested {
                 let shell = state.read().await.shell().to_owned();
@@ -2404,7 +2531,9 @@ async fn act_inner(
                 None if follows_up && !reuse_pane => task.follow_up_pane(&step),
                 pane => pane,
             };
-            if let Some(pane) = old {
+            // A borrowed agent stays, without the step.
+            let halting = old.filter(|pane| task.borrowed(*pane));
+            if let Some(pane) = old.filter(|_| halting.is_none()) {
                 if mgr.find_pane(pane).is_some() && !reuse_pane {
                     close_agent_pane(state, &mut mgr, pane);
                     crate::ws::control::broadcast_state(&mgr);
@@ -2429,7 +2558,10 @@ async fn act_inner(
                 }
                 task.attention = None;
             });
-            mgr.tasks.wake();
+            drop(mgr);
+            // Before its new agent starts, so the two don't edit together.
+            halt_agents(state, &Vec::from_iter(halting)).await;
+            state.read().await.tasks.wake();
             Ok(())
         }
         TaskAction::MarkDone { summary } => {
@@ -2472,11 +2604,21 @@ async fn act_inner(
         TaskAction::Nudge => {
             let step = task.current_step().ok_or("No step is running")?;
             let pane = step.pane_id.ok_or("The step has no agent yet")?;
+            let steps = task.steps.len();
             crate::automation::send_prompt_unless(
                 state,
                 pane,
                 &prompts::nudge(&task, step),
-                &|mgr| crate::automation::refuse_draft(mgr, pane),
+                &|mgr| {
+                    let current = mgr
+                        .tasks
+                        .get(id)
+                        .is_some_and(|t| t.phase == Phase::Running && t.steps.len() == steps);
+                    if !current {
+                        return Some("the step has ended");
+                    }
+                    crate::automation::refuse_draft(mgr, pane)
+                },
             )
             .await
             .map_err(|e| e.to_string())

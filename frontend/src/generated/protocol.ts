@@ -310,7 +310,7 @@ text: string | null,
 answers: { [key in string]: string }, };
 
 // prettier-ignore
-export type HostCommand = { "type": "prompt", text: string, images: Array<ChatImage>, } | { "type": "interrupt" } | { "type": "answer", request_id: string,
+export type HostCommand = { "type": "prompt", text: string, images: Array<ChatImage>, } | { "type": "interrupt" } | { "type": "halt" } | { "type": "answer", request_id: string,
 /**
  * The chosen permission option.
  */
@@ -1808,7 +1808,12 @@ cancel_reason: string | null,
 /**
  * The workspace it handed back when canceled, now a standalone one.
  */
-released_workspace: number | null, };
+released_workspace: number | null,
+/**
+ * Made from a standalone workspace, whose changes its first step
+ * commits, even a plan (see `promote`).
+ */
+promoted: boolean, };
 
 // prettier-ignore
 export type TaskView = {
@@ -1899,7 +1904,12 @@ cancel_reason: string | null,
 /**
  * The workspace it handed back when canceled, now a standalone one.
  */
-released_workspace: number | null, };
+released_workspace: number | null,
+/**
+ * Made from a standalone workspace, whose changes its first step
+ * commits, even a plan (see `promote`).
+ */
+promoted: boolean, };
 
 // prettier-ignore
 export type TaskAction = { "type": "cancel", keep_workspace?: boolean, } | { "type": "retry" } | { "type": "restart_step" } | { "type": "mark_done", summary: string | null, } | { "type": "nudge" } | { "type": "dismiss" } | { "type": "fix_checks" } | { "type": "resolve_conflicts" } | { "type": "merge" } | { "type": "set_merge", merge: MergeMode, } | { "type": "add_stages", stages: Array<ReviewStage>, } | { "type": "remove_stage", index: number,

@@ -991,7 +991,7 @@ impl BtmuxMcpServer {
     }
 
     #[tool(
-        description = "Promote a standalone workspace to a task, which then owns it: the task skips setup and works on the workspace's branch from its base, its first step goes to the workspace's agent if that is claude, codex, agy, or grok and idle (keeping its context), else to a new agent, and it ends in a pull request as tasks do. Refused for a detached checkout until its worktree is on a branch, and from the panes of an unfinished task. Returns the workspace, whose owner is the new task's id; follow it with wait_for_task. Promote only when the user asked for it."
+        description = "Promote a standalone workspace to a task, which then owns it: the task skips setup and works on the workspace's branch from its base, its first step goes to the workspace's agent if that is an idle Claude Code or Codex chat, switched to the task's approval mode (keeping its context), else to a new agent, and it ends in a pull request as tasks do. Refused for a detached checkout until its worktree is on a branch, and from the panes of an unfinished task. Returns the workspace, whose owner is the new task's id; follow it with wait_for_task. Promote only when the user asked for it."
     )]
     async fn promote_workspace(
         &self,

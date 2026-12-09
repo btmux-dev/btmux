@@ -63,6 +63,31 @@ const rest = async (method: string, route: string, body?: unknown) => {
   const text = await response.text();
   return { status: response.status, body: text ? JSON.parse(text) : null };
 };
+/** A chat's state, as `GET /api/panes/{id}/chat` gives it. */
+const chat = async (pane: string) => (await rest('GET', `/api/panes/${pane}/chat`)).body;
+/** Once the chat in `pane` ended a turn and runs none. */
+const turnEnded = (pane: string, what: string) =>
+  until(async () => {
+    const { live, state } = await chat(pane);
+    return live && state.last_turn && !state.running;
+  }, what);
+/** What the fake Claude chats were sent, in order. */
+const chatLog = (): Record<string, any>[] =>
+  readFileSync(path.join(agents, 'chat-claude.log'), 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+/** The pane IDs of every pane. */
+const panes = (page: Page) =>
+  page.evaluate(async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    return useStore
+      .getState()
+      .allSessions.flatMap((s: any) => s.windows)
+      .flatMap((w: any) => w.panes)
+      .map((p: any) => p.id as string);
+  });
+
 /** The prompts fake agents were started or prompted with. */
 const prompts = () =>
   readdirSync(agents)
@@ -94,19 +119,9 @@ try {
       return ws?.phase === 'active' && ws.agent?.chat_id ? ws : undefined;
     }, 'W1 never set up');
     worktree = ws.worktree!;
-    // The agent answered and waits.
-    await waitForAsync(
-      page,
-      async (pane) => {
-        const { useStore } = await import('/src/state/store.tsx' as string);
-        return useStore
-          .getState()
-          .allSessions.flatMap((s: any) => s.windows)
-          .flatMap((w: any) => w.panes)
-          .some((p: any) => p.id === pane && p.agent_status?.state === 'idle' && p.agent_status.agent === 'claude');
-      },
-      ws.agent!.pane_id,
-    );
+    // The agent answered and waits, in its auto mode.
+    await turnEnded(ws.agent!.pane_id!, 'W1’s agent never answered');
+    assert.equal((await chat(ws.agent!.pane_id!)).state.info.mode, 'auto');
     writeFileSync(path.join(worktree, 'notes.txt'), 'Found it.\n');
     git(worktree, 'add', 'notes.txt');
     git(worktree, 'commit', '-qm', 'Take notes');
@@ -129,6 +144,9 @@ try {
     // Neither a repository nor dependencies: the workspace's.
     assert.equal(await form.getByRole('textbox', { name: 'Repository' }).count(), 0);
     await form.getByRole('textbox', { name: 'Title' }).fill('Say hello');
+    // Its agent is switched to the task's mode before it gets the step.
+    await form.getByRole('combobox', { name: 'Approval mode' }).click();
+    await page.getByRole('option', { name: 'Ask', exact: true }).click();
     await form.getByRole('button', { name: 'Make task' }).click();
     await form.waitFor({ state: 'hidden' });
     await page.waitForURL(/\/agents\/tasks\/1$/);
@@ -137,7 +155,16 @@ try {
     assert.equal(promoted.title, 'Say hello');
     assert(promoted.steps[0].adopted, 'a new agent took the first step');
     assert.equal(promoted.implementer_pane, ws.agent!.pane_id);
+    assert.equal(promoted.permissions, 'ask');
     assert.equal((await workspace(page, 1))!.owner, 1);
+    assert.equal((await chat(ws.agent!.pane_id!)).state.info.mode, 'default');
+    const log = await until(async () => {
+      const log = chatLog();
+      return log.some((e) => e.prompt?.includes('is now btmux task 1')) && log;
+    }, 'the task’s prompt never reached the agent');
+    const switched = log.findIndex((e) => e.control?.subtype === 'set_permission_mode' && e.control.mode === 'default');
+    const prompted = log.findIndex((e) => e.prompt?.includes('is now btmux task 1'));
+    assert(switched >= 0 && switched < prompted, 'the step went to the agent before its mode changed');
     await page.locator('[data-task-detail="1"] [data-task-workspace-link]').getByText('W1').waitFor();
   });
 
@@ -183,15 +210,8 @@ try {
     assert(existsSync(worktree), 'the worktree went');
     assert.equal(git(worktree, 'branch', '--show-current'), '1-hello');
     // Its agent stays; the task offers no cleanup of it.
-    const panes = await page.evaluate(async () => {
-      const { useStore } = await import('/src/state/store.tsx' as string);
-      return useStore
-        .getState()
-        .allSessions.flatMap((s: any) => s.windows)
-        .flatMap((w: any) => w.panes)
-        .map((p: any) => p.id as string);
-    });
-    assert(panes.includes(ws.agent!.pane_id!), 'its agent was closed');
+    assert((await panes(page)).includes(ws.agent!.pane_id!), 'its agent was closed');
+    assert.equal((await chat(ws.agent!.pane_id!)).live, true);
     assert.equal(await detail.getByRole('button', { name: 'Clean up', exact: true }).count(), 0);
     await detail.locator('[data-task-workspace-link]').click();
     await page.waitForURL(/\/agents\/workspaces\/1$/);
@@ -199,6 +219,59 @@ try {
     await row.waitFor();
     assert.equal(await row.getByText('Task #1').count(), 0);
     await page.locator('[data-workspace-detail="1"]').getByRole('button', { name: 'Make a task' }).waitFor();
+  });
+
+  await step('canceling during the first turn stops it, keeping the agent', async () => {
+    const pane = ws.agent!.pane_id!;
+    const hold = path.join(agents, 'hold-implementer');
+    writeFileSync(hold, '');
+    const promoted = await rest('POST', '/api/workspaces/1/action', { type: 'promote', task: { title: 'Again', implementer: { cli: 'claude' }, stages: [] } });
+    assert.equal(promoted.status, 200, JSON.stringify(promoted.body));
+    const id = promoted.body.owner as number;
+    const again = await until(async () => await task(page, id), 'the task never showed');
+    assert(again.steps[0].adopted);
+    // Mid-turn, held before it changes anything.
+    await until(async () => (await chat(pane)).state.running && prompts().some((p) => p.includes(`is now btmux task ${id}`)), 'the turn never started');
+    const canceled = await rest('POST', `/api/tasks/${id}/action`, { type: 'cancel', keep_workspace: true });
+    assert(canceled.status < 300, JSON.stringify(canceled.body));
+    // Stopped by the time cancel returns, with its chat.
+    const after = await chat(pane);
+    assert(after.live && !after.state.running, JSON.stringify(after.state));
+    assert.equal(after.state.last_turn.reason, 'interrupted');
+    assert.equal((await rest('GET', '/api/workspaces/1')).body.owner, null);
+    rmSync(hold);
+    // absence: the interrupted turn would rename the branch within a second.
+    await Bun.sleep(1500);
+    assert.equal(git(worktree, 'branch', '--show-current'), '1-hello');
+    assert.equal((await chat(pane)).state.running, false);
+  });
+
+  await step('a planning first step commits the workspace’s changes and keeps its agent', async () => {
+    const created = await rest('POST', '/api/workspaces', { repo, prompt: 'look around' });
+    const id = created.body.id as number;
+    const planned = await until(async () => {
+      const ws = await workspace(page, id);
+      return ws?.phase === 'active' && ws.agent?.chat_id ? ws : undefined;
+    }, 'the workspace never set up');
+    const pane = planned.agent!.pane_id!;
+    await turnEnded(pane, 'its agent never answered');
+    writeFileSync(path.join(planned.worktree!, 'idea.txt'), 'An idea.\n');
+    const request = { title: 'Plan it', plan: { planner: { cli: 'claude' } }, implementer: { cli: 'claude' }, stages: [] };
+    const promoted = await rest('POST', `/api/workspaces/${id}/action`, { type: 'promote', task: request });
+    assert.equal(promoted.status, 200, JSON.stringify(promoted.body));
+    const owner = promoted.body.owner as number;
+    const implementing = await until(async () => {
+      const t = await task(page, owner);
+      return t && t.steps.length > 1 && t.implementer_pane ? t : undefined;
+    }, 'the implementation never started');
+    assert.equal(implementing.steps[0].kind, 'plan');
+    assert(implementing.steps[0].adopted);
+    assert.notEqual(implementing.implementer_pane, pane);
+    // Committed after the plan, before the implementer started.
+    assert.equal(git(planned.worktree!, 'status', '--porcelain', '--', 'idea.txt'), '');
+    assert.match(git(planned.worktree!, 'log', '-1', '--format=%s', '--', 'idea.txt'), new RegExp(`^Task ${owner}: work from W${id}$`));
+    assert((await panes(page)).includes(pane), 'the workspace’s agent was closed');
+    assert.equal((await chat(pane)).live, true);
   });
 
   await step('a detached checkout is refused until it is on a branch', async () => {

@@ -10916,6 +10916,10 @@
                 "type": "null"
               }
             ]
+          },
+          "promoted": {
+            "type": "boolean",
+            "description": "Made from a standalone workspace, whose changes its first step\ncommits, even a plan (see `promote`)."
           }
         }
       },
@@ -12261,7 +12265,7 @@
           },
           {
             "type": "object",
-            "description": "Make it task `task`'s, which then owns it: the task skips setup and\nworks on the workspace's branch, from its base (a detached one's,\nonce on a branch, is `task`'s `base` or the remote's default), and\nits first step goes to the workspace's agent if that is claude,\ncodex, agy, or grok, and idle, else to a new one. `task` takes\ncreate_task's fields; `repo` is the workspace's, and `title` its\ntitle unless given. Refused for a detached checkout until its\nworktree is on a branch, and from the panes of an unfinished task.",
+            "description": "Make it task `task`'s, which then owns it: the task skips setup and\nworks on the workspace's branch, from its base (a detached one's,\nonce on a branch, is `task`'s `base` or the remote's default), and\nits first step goes to the workspace's agent if that is an idle\nClaude Code or Codex chat, switched to the task's approval mode, else\nto a new one. `task` takes\ncreate_task's fields; `repo` is the workspace's, and `title` its\ntitle unless given. Refused for a detached checkout until its\nworktree is on a branch, and from the panes of an unfinished task.",
             "required": [
               "task",
               "type"

@@ -85,21 +85,34 @@ pull request goes to the branch the workspace started from. Reviews cover
 everything since the commit it started from, including what you and its
 agent did before.
 
-If the workspace's agent is Claude Code, Codex, Antigravity CLI, or Grok
-Build and is idle, it takes the task's first step (planning or implementing)
-as a follow-up, keeping what it knows, and the task's other agents run as it
-does, as a chat or in a terminal. Otherwise a new agent takes it. Uncommitted
-changes are committed with the first step's work.
+If the workspace's agent is an idle Claude Code or Codex chat, it takes the
+task's first step (planning or implementing) as a follow-up, keeping what it
+knows, and the task's other agents run as chats too. It's switched to the
+task's [approval mode](tasks.md#approval-mode) first. btmux can't tell or set
+the mode of an agent in a terminal, or of Antigravity CLI and Grok Build in a
+chat, so those stay as they are and a new agent takes the step, as it does
+when the agent is busy. Uncommitted changes are committed with the first
+step's work, even a plan's. The task closes the workspace's agent only when
+it cleans up the workspace: when the plan goes to another implementer, or a
+step is restarted, the agent stays.
 
-A `ws-N` branch is renamed after the task, as a task's `task-N` branch is;
-a branch you named or checked out keeps its name.
+A branch btmux named, such as `ws-12`, is renamed after the task, as a task's
+`task-N` branch is. A branch you asked for, checked out, or renamed keeps its
+name, even one that looks like btmux's.
 
 A detached checkout has no branch for a pull request: switch its worktree to
 one first (`git switch -c NAME`). **Base branch** then says where the pull
-request goes, the remote's default branch if empty.
+request goes, the remote's default branch if empty. Reviews still start at
+the ref it was checked out from, so its branch must contain that commit; if
+the ref isn't on the base branch, the pull request also shows the commits
+between the two.
 
 The workspace moves to the **Tasks'** group. Canceling the task with **Keep
-the workspace** hands it back as a standalone workspace.
+the workspace** hands it back as a standalone workspace: its agent's turn
+for the task is stopped and prompts queued for it are dropped, but the agent
+and its chat stay. Cleanup, promotion, and keeping a workspace wait for each
+other, so a cleanup started before the cancel can't remove a workspace you
+kept.
 
 ```sh
 btmux workspace promote 12 --title "Speed up the build" --review codex

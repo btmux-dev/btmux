@@ -533,14 +533,15 @@ const QUESTION_OPTIONS = [
 ];
 
 /** The agent in a workspace that may take a promoted task's first step, as the server picks it. */
-function useWorkspaceAgent(ws: Workspace | null | undefined): AgentCli | null {
+function useWorkspaceAgent(ws: Workspace | null | undefined): { cli: AgentCli; borrowable: boolean } | null {
   const allSessions = useStore((s) => s.allSessions);
   if (!ws) return null;
   const panes = allSessions.flatMap((s) => s.windows).flatMap((w) => w.panes);
   for (const id of [ws.agent?.pane_id, ws.shell_pane]) {
-    const name = panes.find((p) => p.id === id)?.agent_status?.agent;
-    const cli = AGENT_CLIS.find((c) => c.value === name)?.value;
-    if (cli) return cli;
+    const status = panes.find((p) => p.id === id)?.agent_status;
+    const cli = AGENT_CLIS.find((c) => c.value === status?.agent)?.value;
+    // Only chats that switch approval modes: see `agrees` in promote.rs.
+    if (cli) return { cli, borrowable: status?.source === 'chat' && (cli === 'claude' || cli === 'codex') };
   }
   return null;
 }
@@ -857,13 +858,15 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete, promo
                 <VStack gap={1} data-promote-place>
                   <Text type="supporting" color="secondary">
                     {promote.detached
-                      ? `It works in W${promote.id}'s worktree, on the branch checked out there, which must be a branch by then.`
+                      ? `It works in W${promote.id}'s worktree, on the branch checked out there, which must be a branch by then. Reviews cover everything since the ref it started from.`
                       : `It works in W${promote.id}'s worktree, on ${promote.branch ?? 'its branch'}, and its pull request goes to ${promote.base ?? 'its base'}. Reviews cover everything since the workspace started.`}
                   </Text>
                   <Text type="supporting" color="secondary" data-promote-agent>
-                    {workspaceAgent
-                      ? `W${promote.id}'s agent (${cliLabel(workspaceAgent)}) takes the first step if it's idle, keeping what it knows, and the task's agents run as it does; otherwise a new agent does.`
-                      : 'A new agent takes the first step.'}
+                    {workspaceAgent?.borrowable
+                      ? `W${promote.id}'s agent (${cliLabel(workspaceAgent.cli)}) takes the first step if it's idle, switched to the task's approval mode, keeping what it knows, and the task's agents run as chats; otherwise a new agent does.`
+                      : workspaceAgent
+                        ? `A new agent takes the first step: btmux can't set the approval mode of W${promote.id}'s agent (${cliLabel(workspaceAgent.cli)}), which stays as it is.`
+                        : 'A new agent takes the first step.'}
                   </Text>
                 </VStack>
               ) : (
