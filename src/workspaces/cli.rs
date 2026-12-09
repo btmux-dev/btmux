@@ -169,15 +169,14 @@ async fn this_or(profile: Option<&str>, id: Option<WorkspaceId>) -> Result<Works
         return Ok(id);
     }
     let pane = pane().map_err(|_| "name a workspace; this isn't a btmux pane".to_string())?;
-    let body = request(
-        profile,
-        Method::GET,
-        &format!("/api/panes/{pane}/workspace"),
-        None,
-        TIMEOUT,
-    )
-    .await
-    .map_err(|_| "name a workspace; this pane is in none".to_string())?;
+    let path = format!("/api/panes/{pane}/workspace");
+    let body = match request_with_status(profile, Method::GET, &path, None, TIMEOUT).await? {
+        (status, body) if status.is_success() => body,
+        (reqwest::StatusCode::NOT_FOUND, _) => {
+            return Err("name a workspace; this pane is in none".into())
+        }
+        (_, body) => return Err(body),
+    };
     serde_json::from_str::<serde_json::Value>(&body)
         .ok()
         .and_then(|ws| ws["id"].as_u64())
