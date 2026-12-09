@@ -286,6 +286,24 @@ or start tasks: do the work in yours, create a draft for the user to start, or
 suggest others in your report. Don't get around
 that through another pane.
 
+## Workspaces
+
+A workspace is an isolated worktree and window btmux tracks, for work outside
+a task: no review or pull request is expected. Create one when the user asks
+for a separate checkout or another agent working apart from you:
+
+```sh
+id=$(btmux workspace new --repo "$PWD" --agent codex 'Find out why the build is slow')
+btmux workspace new --branch fix/login --interface none   # an existing or new branch, no agent
+btmux workspace new --ref v1.2.0 --interface terminal     # a detached checkout
+btmux workspace list                # every workspace, as JSON
+btmux workspace show                # this pane's
+btmux workspace rm "$id"            # refused, with reasons, if it would lose work
+```
+
+Clean up (`rm`, `--force`, `--keep-branch`) only when the user asked. The
+context hook names the workspace you are in.
+
 ## Notifying the user
 
 ```sh

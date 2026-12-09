@@ -451,8 +451,6 @@ Commands:
   doctor            Diagnose local Codex installation, config, auth, and runtime health
   sandbox           Run commands within a Codex-provided sandbox
   debug             Debugging tools
-  apply             Apply the latest diff produced by Codex agent as a `git apply` to your local
-                    working tree [aliases: a]
   resume            Resume a previous interactive session (picker by default; use --last to continue
                     the most recent)
   queue             Queue a message for an existing session
@@ -463,7 +461,6 @@ Commands:
   unarchive         Unarchive a saved session by id or session name
   fork              Fork a previous interactive session (picker by default; use --last to fork the
                     most recent)
-  cloud             [EXPERIMENTAL] Browse tasks from Codex Cloud and apply changes locally
   exec-server       [EXPERIMENTAL] Run the standalone exec-server service
   features          Inspect feature flags
   help              Print this message or the help of the given subcommand(s)
@@ -474,18 +471,16 @@ Arguments:
 
 Options:
   -c, --config <key=value>
-          Override a configuration value that would otherwise be loaded from `~/.codex/config.toml`.
-          Use a dotted path (`foo.bar.baz`) to override nested values. The `value` portion is parsed
-          as TOML. If it fails to parse as TOML, the raw string is used as a literal.
+          Deprecated. Override a legacy configuration key.
 
-          Examples: - `-c model="o3"` - `-c 'sandbox_permissions=["disk-full-read-access"]'` - `-c
-          shell_environment_policy.inherit=all`
+          Prefer a dedicated flag or set the key in `config.toml`. Use dotted paths for nested keys.
+          Values are parsed as TOML or, if parsing fails, as literal strings.
 
       --enable <FEATURE>
-          Enable a feature (repeatable). Equivalent to `-c features.<name>=true`
+          Enable a feature (repeatable)
 
       --disable <FEATURE>
-          Disable a feature (repeatable). Equivalent to `-c features.<name>=false`
+          Disable a feature (repeatable)
 
       --remote <ADDR>
           Connect the TUI to a remote app server endpoint.
@@ -528,7 +523,9 @@ Options:
           [possible values: read-only, workspace-write, danger-full-access]
 
       --approve-for-me
-          Route approval requests through automatic review using the workspace-write sandbox
+          Route approval requests through automatic review using the workspace-write sandbox.
+          Applies to the initial conversation only. With `codex agents`, applies throughout the
+          session.
 
       --dangerously-bypass-approvals-and-sandbox
           Skip all confirmation prompts and execute commands without sandboxing. EXTREMELY
@@ -1491,6 +1488,121 @@ Arguments:
 Options:
       --summary <SUMMARY>  A one-line summary
       --step <STEP>        The step's number, as in its prompt; refused once another is underway
+```
+
+### `btmux workspace`
+
+Create and manage workspaces: isolated worktrees, each on its own branch with a window and usually an agent, that btmux tracks and cleans up
+
+```text
+Usage: btmux workspace <COMMAND>
+
+Commands:
+  new     Create a workspace and print its number: a worktree on a new branch (`ws-N`), a named branch, or a detached checkout of `--ref`, with a window in the repository's session and an agent given PROMPT. Refused in the panes of an unfinished task
+  list    Print every workspace as JSON
+  show    Print a workspace as JSON
+  open    Open a window on the workspace's worktree again if its own was closed, and print the workspace as JSON
+  rm      Clean a workspace up: stop its agents, close its panes, and remove its worktree, window, and branch (only one btmux created). Refused, with what would be lost, while it has uncommitted changes, commits that no other branch, tag, or remote branch has, on the branch it deletes or a detached HEAD, or programs running (but this command)
+  delete  Remove a cleaned-up workspace from the list
+  help    Print this message or the help of the given subcommand(s)
+```
+
+#### `btmux workspace new`
+
+Create a workspace and print its number: a worktree on a new branch (`ws-N`), a named branch, or a detached checkout of `--ref`, with a window in the repository's session and an agent given PROMPT. Refused in the panes of an unfinished task
+
+```text
+Usage: btmux workspace new [OPTIONS] [PROMPT]
+
+Arguments:
+  [PROMPT]
+          The agent's first prompt, sent as written. Read from stdin if `-`, or if omitted and stdin isn't a terminal
+
+Options:
+      --repo <REPO>
+          A directory in a Git repository, or a URL to clone; by default the current directory
+
+      --base <BASE>
+          The branch to start from; by default the remote's default branch
+
+      --ref <REF>
+          Check out this tag, branch, or commit detached, with no branch
+
+      --branch <BRANCH>
+          The branch: a local one to work on (never deleted on cleanup), else the remote's, through a local branch tracking it that btmux makes (and cleanup deletes, keeping the remote's), else a new one; by default a new `ws-N`
+
+      --agent <AGENT>
+          AGENT[,model=MODEL][,effort=EFFORT], where AGENT is claude, codex, agy, or grok; by default `[chat] default-agent`
+
+      --interface <INTERFACE>
+          Run the agent as a chat, in a terminal, or not at all; by default `[workspaces] interface`, else `[tasks] interface`'s
+
+          Possible values:
+          - chat:     Headless, shown as a chat over the shell's pane
+          - terminal: The agent's own interface, in the shell's pane
+          - none:     No agent: just the shell
+
+      --title <TITLE>
+          A short name; by default the prompt's first line, else the branch
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+#### `btmux workspace list`
+
+Print every workspace as JSON
+
+```text
+Usage: btmux workspace list
+```
+
+#### `btmux workspace show`
+
+Print a workspace as JSON
+
+```text
+Usage: btmux workspace show [ID]
+
+Arguments:
+  [ID]  The workspace's number (`12` or `W12`); by default this pane's
+```
+
+#### `btmux workspace open`
+
+Open a window on the workspace's worktree again if its own was closed, and print the workspace as JSON
+
+```text
+Usage: btmux workspace open [ID]
+
+Arguments:
+  [ID]  The workspace's number; by default this pane's
+```
+
+#### `btmux workspace rm`
+
+Clean a workspace up: stop its agents, close its panes, and remove its worktree, window, and branch (only one btmux created). Refused, with what would be lost, while it has uncommitted changes, commits that no other branch, tag, or remote branch has, on the branch it deletes or a detached HEAD, or programs running (but this command)
+
+```text
+Usage: btmux workspace rm [OPTIONS] [ID]
+
+Arguments:
+  [ID]  The workspace's number; by default this pane's
+
+Options:
+      --force        Clean up anyway, losing what the refusal lists
+      --keep-branch  Keep the branch, so its commits don't refuse it
+```
+
+#### `btmux workspace delete`
+
+Remove a cleaned-up workspace from the list
+
+```text
+Usage: btmux workspace delete [ID]
+
+Arguments:
+  [ID]  The workspace's number; by default this pane's
 ```
 
 ### `btmux events`

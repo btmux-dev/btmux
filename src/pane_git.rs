@@ -2,6 +2,8 @@
 //! from the filesystem (no `git` subprocess) on a worker thread and cached per
 //! directory, revalidated after `REVALIDATE`; each worktree's `HEAD` is watched
 //! for branch switches. Changes signal `meta_tx`, which rebroadcasts state.
+//! Any change in a worktree's git dir or its repository's common dir (a
+//! commit, `git add`, a fetch) is published on `touched`.
 use notify::{RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -28,6 +30,9 @@ pub struct PaneGit {
 /// When a cached directory is resolved again, for repo boundaries that
 /// changed (`git init`, a removed `.git`).
 const REVALIDATE: Duration = Duration::from_secs(10);
+/// How long a worktree's git dirs must be quiet before it's reported
+/// touched: one Git command changes many files, each its own event.
+const TOUCH_QUIET: Duration = Duration::from_millis(100);
 /// Cached directories before the cache is cleared.
 const MAX_DIRS: usize = 4096;
 
@@ -58,18 +63,23 @@ enum Job {
 pub struct GitTracker {
     state: Arc<Mutex<State>>,
     jobs: mpsc::Sender<Job>,
+    touched: tokio::sync::broadcast::Sender<PathBuf>,
 }
 
 impl GitTracker {
     pub fn new(changed: UnboundedSender<()>) -> Self {
         let state = Arc::new(Mutex::new(State::default()));
         let (jobs, rx) = mpsc::channel();
+        let (touched, _) = tokio::sync::broadcast::channel(256);
         let worker = Worker {
             state: state.clone(),
             changed,
+            touched: touched.clone(),
             jobs: jobs.clone(),
             watcher: None,
             watched: HashSet::new(),
+            touched_roots: HashSet::new(),
+            report_at: None,
         };
         if let Err(e) = std::thread::Builder::new()
             .name("pane-git".into())
@@ -77,7 +87,16 @@ impl GitTracker {
         {
             tracing::warn!("failed to start pane git tracker: {e}");
         }
-        Self { state, jobs }
+        Self {
+            state,
+            jobs,
+            touched,
+        }
+    }
+
+    /// The roots of tracked worktrees whose git dir or common dir changed.
+    pub fn touched(&self) -> tokio::sync::broadcast::Receiver<PathBuf> {
+        self.touched.subscribe()
     }
 
     /// The cached identity of `cwd`. A miss queues resolution and returns
@@ -123,14 +142,35 @@ impl Drop for GitTracker {
 struct Worker {
     state: Arc<Mutex<State>>,
     changed: UnboundedSender<()>,
+    touched: tokio::sync::broadcast::Sender<PathBuf>,
     jobs: mpsc::Sender<Job>,
     watcher: Option<notify::RecommendedWatcher>,
     watched: HashSet<PathBuf>,
+    /// Worktrees touched, reported once quiet until `report_at`.
+    touched_roots: HashSet<PathBuf>,
+    report_at: Option<Instant>,
 }
 
 impl Worker {
     fn run(mut self, rx: mpsc::Receiver<Job>) {
-        while let Ok(job) = rx.recv() {
+        loop {
+            let job = match self.report_at {
+                Some(at) => match rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
+                    Ok(job) => job,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        self.report_at = None;
+                        for root in std::mem::take(&mut self.touched_roots) {
+                            let _ = self.touched.send(root);
+                        }
+                        continue;
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                },
+                None => match rx.recv() {
+                    Ok(job) => job,
+                    Err(_) => return,
+                },
+            };
             match job {
                 Job::Resolve(cwd) => self.resolve(cwd),
                 Job::Changed(paths) => self.refresh(paths),
@@ -183,6 +223,16 @@ impl Worker {
         let mut changed = false;
         let mut state = self.state.lock().unwrap();
         let State { dirs, worktrees } = &mut *state;
+        let touched: Vec<PathBuf> = worktrees
+            .iter()
+            .filter(|(_, w)| {
+                paths.iter().any(|path| {
+                    path.parent()
+                        .is_some_and(|dir| dir == w.git_dir || dir == Path::new(&w.git.repo_id))
+                })
+            })
+            .map(|(root, _)| root.clone())
+            .collect();
         worktrees.retain(|_, worktree| {
             if !affects(&worktree.git_dir) {
                 return true;
@@ -215,6 +265,10 @@ impl Worker {
         for dir in gone {
             self.unwatch(&dir);
         }
+        if !touched.is_empty() {
+            self.touched_roots.extend(touched);
+            self.report_at = Some(Instant::now() + TOUCH_QUIET);
+        }
         if changed {
             let _ = self.changed.send(());
         }
@@ -226,11 +280,18 @@ impl Worker {
         }
         if self.watcher.is_none() {
             let jobs = self.jobs.clone();
-            match notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-                if let Ok(event) = res {
-                    let _ = jobs.send(Job::Changed(event.paths));
+            let handler = move |res: notify::Result<notify::Event>| {
+                // Reads aren't changes, and checks read these files.
+                match res {
+                    Ok(event) if !event.kind.is_access() => {
+                        let _ = jobs.send(Job::Changed(event.paths));
+                    }
+                    _ => {}
                 }
-            }) {
+            };
+            // Linux reports opens by default.
+            let config = notify::Config::default().with_event_kinds(notify::EventKindMask::CORE);
+            match notify::RecommendedWatcher::new(handler, config) {
                 Ok(watcher) => self.watcher = Some(watcher),
                 Err(e) => {
                     tracing::warn!("failed to create git HEAD watcher: {e}");
@@ -469,6 +530,37 @@ mod tests {
                 break;
             }
         }
+    }
+
+    #[tokio::test]
+    async fn reports_index_changes_and_commits() {
+        let repo = Repo::new();
+        let linked = repo.worktree("feat");
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let tracker = GitTracker::new(tx);
+        let mut touched = tracker.touched();
+        let cwd = linked.to_str().unwrap();
+        tracker.lookup(cwd);
+        changed(&mut rx).await;
+        let touch = async |touched: &mut tokio::sync::broadcast::Receiver<PathBuf>| {
+            while touched.try_recv().is_ok() {}
+            tokio::time::timeout(Duration::from_secs(5), touched.recv())
+                .await
+                .expect("not reported")
+                .unwrap()
+        };
+        std::fs::write(linked.join("a"), "a").unwrap();
+        // The branch stays the same throughout.
+        let added = async { git(&linked, &["add", "a"]) };
+        let (root, ()) = tokio::join!(touch(&mut touched), added);
+        assert_eq!(root, linked);
+        let commit = async { git(&linked, &["commit", "-q", "-m", "a"]) };
+        let (root, ()) = tokio::join!(touch(&mut touched), commit);
+        assert_eq!(root, linked);
+        // Once for all of the commit's changes.
+        let again = tokio::time::timeout(TOUCH_QUIET * 5, touched.recv()).await;
+        assert!(again.is_err(), "{again:?}");
+        assert_eq!(tracker.lookup(cwd).unwrap().branch.as_deref(), Some("feat"));
     }
 
     #[tokio::test]

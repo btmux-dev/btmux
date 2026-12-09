@@ -42,6 +42,7 @@ use crate::{
         (name = "Pane I/O", description = "Type into panes and read their screens."),
         (name = "Agents", description = "Coding agents running in panes."),
         (name = "Tasks", description = "Changes agents carry out from a description to a pull request."),
+        (name = "Workspaces", description = "Isolated worktrees with a window and usually an agent, that btmux tracks and cleans up."),
         (name = "Worktrees", description = "Git worktrees, each with its own window."),
         (name = "Popups", description = "Programs in a popup over a pane."),
         (name = "Events", description = "Changes to sessions, windows, panes, and agents, as they happen."),
@@ -102,6 +103,11 @@ use crate::{
         tasks::api::save_profile,
         tasks::api::get_profile,
         tasks::api::delete_profile,
+        crate::workspaces::api::list_workspaces,
+        crate::workspaces::api::create_workspace,
+        crate::workspaces::api::get_workspace,
+        crate::workspaces::api::workspace_action,
+        crate::workspaces::api::pane_workspace,
         worktrees::api_create_worktree,
         worktrees::api_remove_worktree,
         popup::api_popup,
@@ -274,6 +280,8 @@ const UNDOCUMENTED: &[&str] = &[
     "/api/widgets/{id}",
     // `btmux agent-host`, in a chat's pane.
     "/api/panes/{pane_id}/chat-launch",
+    // `btmux workspace run-agent`, in a workspace's shell.
+    "/api/panes/{pane_id}/workspace-agent",
     // `btmux task report` and `run-agent`, in a task's panes.
     "/api/panes/{pane_id}/task-agent",
     "/api/panes/{pane_id}/task-report",
@@ -1098,6 +1106,66 @@ mod tests {
                 action,
                 "/api/tasks/2/action",
                 Some(json!({"type": "cancel"})),
+            ),
+        ];
+        for (status, method, template, uri, body) in calls {
+            check.expect(status, method, template, uri, body).await;
+        }
+
+        let workspace = json!({
+            "repo": std::env::temp_dir().join("nonexistent"),
+            "prompt": "Try it\nout",
+            "interface": "none",
+        });
+        let (workspaces, one) = ("/api/workspaces", "/api/workspaces/{workspace_id}");
+        let action = "/api/workspaces/{workspace_id}/action";
+        assert!(check.accepts(&M::POST, workspaces, &workspace));
+        let created = check
+            .expect(S::OK, M::POST, workspaces, workspaces, Some(workspace))
+            .await;
+        assert_eq!(created["title"], "Try it");
+        let id = created["id"].as_u64().unwrap();
+        let both = json!({"repo": "/tmp", "ref": "v1", "branch": "b"});
+        let calls = [
+            (S::BAD_REQUEST, M::POST, workspaces, workspaces, Some(both)),
+            (S::OK, M::GET, workspaces, workspaces, None),
+            (S::OK, M::GET, one, &format!("/api/workspaces/{id}"), None),
+            (S::NOT_FOUND, M::GET, one, "/api/workspaces/99", None),
+            (S::BAD_REQUEST, M::GET, one, "/api/workspaces/x", None),
+            (
+                S::CONFLICT,
+                M::POST,
+                action,
+                &format!("/api/workspaces/{id}/action"),
+                Some(json!({"type": "delete"})),
+            ),
+            (
+                S::OK,
+                M::POST,
+                action,
+                &format!("/api/workspaces/{id}/action"),
+                Some(json!({"type": "clean_up"})),
+            ),
+            (
+                S::NO_CONTENT,
+                M::POST,
+                action,
+                &format!("/api/workspaces/{id}/action"),
+                Some(json!({"type": "delete"})),
+            ),
+            (
+                S::NOT_FOUND,
+                M::POST,
+                action,
+                "/api/workspaces/99/action",
+                Some(json!({"type": "open"})),
+            ),
+            (
+                S::NOT_FOUND,
+                M::GET,
+                "/api/panes/{pane_id}/workspace",
+                &format!("/api/panes/{NIL}/workspace"),
+                None,
             ),
         ];
         for (status, method, template, uri, body) in calls {

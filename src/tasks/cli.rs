@@ -304,7 +304,7 @@ fn parse_spec(spec: &str, key: Option<&str>) -> Result<(AgentSpec, Option<String
     Ok((agent, extra))
 }
 
-fn parse_agent(spec: &str) -> Result<AgentSpec, String> {
+pub(crate) fn parse_agent(spec: &str) -> Result<AgentSpec, String> {
     parse_spec(spec, None).map(|(agent, _)| agent)
 }
 
@@ -467,7 +467,7 @@ async fn print(profile: Option<&str>, path: &str) -> i32 {
 }
 
 /// `repo` as the server can resolve it: a URL as is, a path made absolute.
-fn absolute_repo(repo: &str) -> Result<String, String> {
+pub(crate) fn absolute_repo(repo: &str) -> Result<String, String> {
     if super::git::is_url(repo) || repo == "~" || repo.starts_with("~/") {
         return Ok(repo.into());
     }
@@ -681,14 +681,14 @@ async fn wait(profile: Option<&str>, id: TaskId, states: &[TaskState], timeout: 
     }
 }
 
-fn pane() -> Result<uuid::Uuid, String> {
+pub(crate) fn pane() -> Result<uuid::Uuid, String> {
     std::env::var("BTMUX_PANE_ID")
         .ok()
         .and_then(|id| uuid::Uuid::parse_str(&id).ok())
         .ok_or_else(|| "not in a btmux pane".into())
 }
 
-fn text_or_stdin(text: &Option<String>) -> Result<String, String> {
+pub(crate) fn text_or_stdin(text: &Option<String>) -> Result<String, String> {
     match text.as_deref() {
         Some(text) if text != "-" => Ok(text.to_string()),
         _ => {
@@ -701,7 +701,7 @@ fn text_or_stdin(text: &Option<String>) -> Result<String, String> {
     }
 }
 
-fn fail(error: &str) -> i32 {
+pub(crate) fn fail(error: &str) -> i32 {
     eprintln!("btmux: {error}");
     1
 }

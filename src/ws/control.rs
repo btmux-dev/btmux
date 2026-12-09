@@ -344,6 +344,18 @@ async fn handle_command(
             .await
             .map(|_| ());
     }
+    if let ClientMessage::CreateWorkspace { workspace } = cmd {
+        return crate::workspaces::control::create(state, caller, *workspace)
+            .await
+            .map(|_| ())
+            .map_err(|error| error.message());
+    }
+    if let ClientMessage::WorkspaceAction { id, action } = cmd {
+        return crate::workspaces::control::act(state, id, action, Default::default())
+            .await
+            .map(|_| ())
+            .map_err(|error| error.message());
+    }
     if let ClientMessage::SaveTaskProfile { profile } = &cmd {
         let mgr = state.read().await;
         return mgr
@@ -654,6 +666,8 @@ async fn handle_command(
         | ClientMessage::RemoveWorktree { .. }
         | ClientMessage::CreateTask { .. }
         | ClientMessage::TaskAction { .. }
+        | ClientMessage::CreateWorkspace { .. }
+        | ClientMessage::WorkspaceAction { .. }
         | ClientMessage::SaveTaskProfile { .. }
         | ClientMessage::DeleteTaskProfile { .. }
         | ClientMessage::UpdateConfig { .. }
@@ -1283,6 +1297,15 @@ pub(crate) enum ClientMessage {
         #[cfg_attr(test, ts(type = "number"))]
         id: u64,
         action: crate::tasks::TaskAction,
+    },
+    /// Create a standalone workspace and start setting it up.
+    CreateWorkspace {
+        workspace: Box<crate::workspaces::control::NewWorkspace>,
+    },
+    WorkspaceAction {
+        #[cfg_attr(test, ts(type = "number"))]
+        id: u64,
+        action: crate::workspaces::control::WorkspaceAction,
     },
     /// Save a task profile, replacing one of the same name.
     SaveTaskProfile {

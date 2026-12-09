@@ -1,0 +1,148 @@
+---
+title: "Workspaces"
+sidebar:
+  order: 4
+---
+
+A workspace is an isolated worktree and window that btmux tracks. Use one to
+try a change, review a branch, or let an agent explore without touching your
+checkout: btmux creates the worktree on a branch of its own, opens a window
+on it in the repository's session, starts an agent there if you like, and
+later removes it all again, checking first that nothing would be lost.
+
+Every [task](tasks.md) runs in a workspace too. Those come and go with their
+task; the ones you create yourself are **standalone**: no task, no review,
+and no pull request unless you open one.
+
+## Creating a workspace
+
+**New workspace** on the **Workspaces** tab of the
+[Agents view](index.md#agents-view) opens the form. So does the
+`new-workspace` action, which is unbound: run it from the command palette or
+[bind a key](../configuration/keybindings.md). It fills in the repository of
+the pane you were in.
+
+| Field       | What it does                                                                                       |
+| ----------- | -------------------------------------------------------------------------------------------------- |
+| Repository  | A directory in a Git repository, or a URL to clone                                                 |
+| Check out   | A new branch, a branch by name, or a ref (a tag, branch, or commit) checked out with no branch     |
+| Base branch | Where a new branch starts; empty, the remote's default branch                                      |
+| First agent | A chat, a terminal running the agent's own interface, or no agent; and which agent, model, effort  |
+| Prompt      | The agent's first prompt, sent as written; without one, the agent waits for you                    |
+| Title       | How the list shows it; empty, the prompt's first line, else the branch                             |
+
+A new branch is named `ws-N` after the workspace's number (`W12` is on
+`ws-12`). A branch by name checks out that branch if it exists, locally or on
+`origin`, and creates it from the base branch if not. A local branch that
+already existed is yours: cleanup never deletes it. For a branch only on
+`origin`, such as a pull request's to review, btmux makes a local branch
+tracking it, which is btmux's and cleanup deletes; the branch on `origin`
+stays.
+
+The worktree goes where `worktree-path` says, as for
+[worktrees you create](../features/files-and-git.md#worktrees), and the window opens in
+the repository's session, which is created if needed.
+
+From a shell:
+
+```sh
+btmux workspace new "Find out why the build is slow"
+btmux workspace new --branch fix/login --agent codex,effort=high < prompt.md
+btmux workspace new --ref v1.2.0 --interface none
+```
+
+`--repo` defaults to the current directory. The command prints the new
+workspace's number.
+
+## The Workspaces tab
+
+The list shows each workspace's title, number, repository, branch, and Git
+state: uncommitted changes, commits not pushed anywhere, and whether its
+branch is merged, and its first agent's status, as the pane shows it, or
+that the agent's pane was closed. A commit or a change to the index rechecks its Git state;
+selecting one checks it again too. `Up` and `Down`,
+or `j` and `k`, select the next or previous one.
+
+| Group      | Workspaces                                                     |
+| ---------- | -------------------------------------------------------------- |
+| Active     | Standalone workspaces in use, newest first                     |
+| Tasks'     | Workspaces of tasks, with a link to the task                   |
+| Stale      | Standalone workspaces that are [probably done](#stale-workspaces) |
+| Cleaned up | Removed, kept in the list until you delete them                |
+
+The detail shows the first prompt, the agent's chat or terminal, where the
+worktree is, and the branch it started from. **Open** goes to its window,
+opening a new one on the worktree if you closed it: closing the window
+doesn't end the workspace. A task's detail links to its workspace.
+
+## Cleaning up
+
+**Clean up** (`btmux workspace rm [ID]`) stops the workspace's agents, closes
+its panes, and removes its worktree, its window, and the branch if btmux
+created it. **Keep the branch** (`--keep-branch`) leaves the branch.
+
+Cleanup is refused while it would lose something:
+
+- uncommitted changes in the worktree, untracked files included;
+- commits on the branch it would delete that no other branch, tag, or
+  remote branch has (none if you keep the branch, or it isn't btmux's);
+- commits on a detached HEAD in the worktree that no branch or tag has, even
+  if you keep the branch;
+- programs running in its window or in panes under its worktree. An agent
+  that is idle or done doesn't count, nor does `btmux workspace rm` run
+  from one of its panes;
+- Git failing to check any of these.
+
+Nothing is stopped or closed until these checks pass. The refusal lists
+them, and **Clean up anyway** (`--force`) cleans up regardless, except for a
+locked worktree, which Git refuses to remove. A workspace whose worktree was removed outside btmux is only
+forgotten, and its branch kept.
+
+A cleaned-up workspace stays in the list until **Delete**
+(`btmux workspace delete [ID]`). A task's workspace is cleaned up with the
+task.
+
+## Stale workspaces
+
+A standalone workspace is **stale** once its branch has been merged and its
+worktree clean for `[workspaces] stale-after-days` (3 by default). Merged
+means its pull request was merged, or its commits are on its base branch; for
+a detached checkout, that it has no new commits or they are on a remote
+branch. Stale ones sort after the
+others, and **Clean up stale** cleans them all up; any that would lose
+something are listed for you to decide.
+
+```toml
+[workspaces]
+stale-after-days = 3   # 0 turns marking off; 0.5 is 12 hours
+interface = "chat"     # the first agent: "chat", "terminal", or "none"
+```
+
+`interface` unset, new workspaces run their agent as `[tasks] interface`
+says.
+
+## Agents in a workspace
+
+Agents in a standalone workspace learn which workspace they're in from
+btmux's context hook (see [Skills](index.md#skills)), and that no task or
+pull request is expected of them. Unlike a task's agents, they may create
+tasks and workspaces.
+
+## Automation
+
+`btmux workspace` takes these commands, each defaulting `ID` to the
+workspace of the pane it runs in:
+
+| Command                        | What it does                                         |
+| ------------------------------ | ---------------------------------------------------- |
+| `new [PROMPT]`                 | Creates one and prints its number                    |
+| `list`                         | Prints every workspace as JSON                       |
+| `show [ID]`                    | Prints one as JSON                                   |
+| `open [ID]`                    | Opens its window again if it was closed              |
+| `rm [ID] [--force] [--keep-branch]` | Cleans it up                                    |
+| `delete [ID]`                  | Removes a cleaned-up one from the list               |
+
+The REST API has the same under `/api/workspaces` (see the
+[API reference](/automation/api/)), where a refused cleanup answers 409
+with its reasons. MCP has `create_workspace`, `list_workspaces`, and
+`clean_up_workspace`.

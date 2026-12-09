@@ -811,6 +811,15 @@ task_interface: Interface,
  */
 task_permissions: Permissions,
 /**
+ * `[workspaces] interface`, else `[tasks] interface`'s: how new
+ * workspaces run their first agent.
+ */
+workspace_interface: WorkspaceInterface,
+/**
+ * `[workspaces] stale-after-days`; 0 turns marking off.
+ */
+workspace_stale_after_days: number,
+/**
  * `[native-editor] virtual-text`.
  */
 virtual_text: boolean,
@@ -1515,6 +1524,51 @@ on_cancel: OnCancel, };
 export type WorkspacePhase = "setup" | "active" | "error" | "cleaned_up";
 
 // prettier-ignore
+export type WorkspaceInterface = "chat" | "terminal" | "none";
+
+// prettier-ignore
+export type WorkspaceAgent = {
+/**
+ * Chat or terminal.
+ */
+interface: WorkspaceInterface, cli: AgentCli, model: string | null, effort: string | null,
+/**
+ * Its first prompt, as given.
+ */
+prompt: string | null,
+/**
+ * Where it runs, once launched: the shell's pane.
+ */
+pane_id: string | null,
+/**
+ * Its chat, for a chat.
+ */
+chat_id: string | null,
+/**
+ * Why it couldn't start.
+ */
+error: string | null, };
+
+// prettier-ignore
+export type WorkspaceGit = {
+/**
+ * Files with uncommitted or untracked changes.
+ */
+changed: number,
+/**
+ * Commits since it started.
+ */
+ahead: number,
+/**
+ * Commits in neither the base nor any remote branch.
+ */
+unpushed: number,
+/**
+ * Its branch was merged (see `stale.rs`).
+ */
+merged: boolean, };
+
+// prettier-ignore
 export type Workspace = { id: number, title: string,
 /**
  * As submitted: a directory in a repository, or a URL to clone.
@@ -1536,7 +1590,24 @@ base: string | null,
 /**
  * The commit it started from, which reviews diff against.
  */
-base_commit: string | null, branch: string | null, worktree: string | null, session_id: string | null,
+base_commit: string | null,
+/**
+ * `None` before setup creates it, and for a detached checkout.
+ */
+branch: string | null,
+/**
+ * The branch name asked for, which may name an existing branch.
+ */
+requested_branch: string | null,
+/**
+ * A detached checkout of `base`, a ref such as a tag, with no branch.
+ */
+detached: boolean,
+/**
+ * Setup created `branch` (perhaps tracking `origin`'s), so cleanup may
+ * delete it; an existing local branch it checked out is never deleted.
+ */
+own_branch: boolean, worktree: string | null, session_id: string | null,
 /**
  * The session was created for it, and goes with it if empty.
  */
@@ -1552,7 +1623,92 @@ owner: number | null, phase: WorkspacePhase,
 /**
  * Why setup failed.
  */
-error: string | null, created_at: number, cleaned_up_at: number | null, };
+error: string | null, created_at: number, cleaned_up_at: number | null,
+/**
+ * Since when its branch has been merged and its worktree clean, as
+ * last checked; stale after `[workspaces] stale-after-days`.
+ */
+quiet_since: number | null,
+/**
+ * The agent it started with.
+ */
+agent: WorkspaceAgent | null,
+/**
+ * Its Git state, from the last check; standalone workspaces only.
+ */
+git: WorkspaceGit | null,
+/**
+ * Its worktree's directory is gone, so cleanup only forgets it.
+ */
+missing: boolean, };
+
+// prettier-ignore
+export type NewWorkspace = {
+/**
+ * A directory in a Git repository (absolute), or a URL to clone.
+ */
+repo: string,
+/**
+ * A short name; by default the prompt's first line, else the branch.
+ */
+title?: string,
+/**
+ * The first agent's first prompt, sent as written; nothing about
+ * reports or pull requests is added.
+ */
+prompt?: string,
+/**
+ * The branch to start from; by default the remote's default branch.
+ */
+base?: string,
+/**
+ * A tag, branch, or commit to check out detached, with no branch,
+ * instead of a branch from `base`.
+ */
+ref?: string,
+/**
+ * The branch: a local one to work on, which cleanup never deletes;
+ * else `origin`'s, through a local branch tracking it that cleanup
+ * deletes (keeping `origin`'s); else a new one; by default a new `ws-N`.
+ */
+branch?: string,
+/**
+ * How the first agent runs: chat, terminal, or none; by default
+ * `[workspaces] interface`, else `[tasks] interface`'s.
+ */
+interface?: WorkspaceInterface,
+/**
+ * claude, codex, agy, or grok; by default `[chat] default-agent`.
+ */
+agent?: AgentCli,
+/**
+ * The agent's model; by default the CLI's.
+ */
+model?: string,
+/**
+ * The agent's effort; by default the CLI's.
+ */
+effort?: string, };
+
+// prettier-ignore
+export type WorkspaceAction = { "type": "open" } | { "type": "retry" } | { "type": "refresh" } | { "type": "clean_up", force?: boolean, keep_branch?: boolean, } | { "type": "delete" };
+
+// prettier-ignore
+export type RunningProgram = { pane_id: string, program: string, };
+
+// prettier-ignore
+export type CleanupReason = { "kind": "changes", count: number,
+/**
+ * The first few, as `git status` names them.
+ */
+files: Array<string>, } | { "kind": "commits", count: number,
+/**
+ * `None` for a detached checkout, whose commits no branch keeps.
+ */
+branch: string | null, } | { "kind": "programs", programs: Array<RunningProgram>, } | { "kind": "unverified", error: string, };
+
+// prettier-ignore
+export type WorkspaceError = { error: string, reasons: Array<CleanupReason>, };
 
 // prettier-ignore
 export type Task = { id: number, title: string, body: string,
@@ -1778,7 +1934,7 @@ folder: string | null, } | { "type": "editor_view", pane_id: string, op: EditorV
 /**
  * Tasks it waits for once started.
  */
-dependencies?: Array<Dependency>, } | { "type": "task_action", id: number, action: TaskAction, } | { "type": "save_task_profile", profile: TaskProfile, } | { "type": "delete_task_profile", name: string, } | { "type": "update_config", update: ConfigUpdate, } | { "type": "save_config", update: ConfigUpdate, } | { "type": "reset_config" };
+dependencies?: Array<Dependency>, } | { "type": "task_action", id: number, action: TaskAction, } | { "type": "create_workspace", workspace: NewWorkspace, } | { "type": "workspace_action", id: number, action: WorkspaceAction, } | { "type": "save_task_profile", profile: TaskProfile, } | { "type": "delete_task_profile", name: string, } | { "type": "update_config", update: ConfigUpdate, } | { "type": "save_config", update: ConfigUpdate, } | { "type": "reset_config" };
 
 // prettier-ignore
 export type ServerMessage = { "type": "agent_telemetry", panes: Array<AgentTelemetry>, removed_panes: Array<string>, replace: boolean, } | { "type": "command_result", request_id: string | null, error: string | null, } | { "type": "state", sessions: Array<SessionSummary>, all_sessions: Array<SessionSnapshot>, agent_panes: Array<string>, } | { "type": "config", config: ClientConfig, } | { "type": "toast", message: string, level: NotificationLevel,

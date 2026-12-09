@@ -35,8 +35,8 @@ pub use runner::spawn;
 pub type TaskId = u64;
 
 /// Titles and bodies longer than this are refused.
-const MAX_TITLE: usize = 200;
-const MAX_BODY: usize = 64 * 1024;
+pub(crate) const MAX_TITLE: usize = 200;
+pub(crate) const MAX_BODY: usize = 64 * 1024;
 /// Report summaries and findings longer than this are cut.
 pub(crate) const MAX_REPORT: usize = 64 * 1024;
 const MAX_STAGES: usize = 8;
@@ -1854,7 +1854,7 @@ fn now_millis() -> u64 {
         .unwrap_or(0)
 }
 
-fn trimmed(text: &str, max: usize) -> String {
+pub(crate) fn trimmed(text: &str, max: usize) -> String {
     let text = text.trim();
     if text.len() <= max {
         return text.to_string();
@@ -1897,7 +1897,7 @@ fn check_stage(stage: &ReviewStage) -> Result<ReviewStage, String> {
     })
 }
 
-fn check_repo(repo: &str) -> Result<String, String> {
+pub(crate) fn check_repo(repo: &str) -> Result<String, String> {
     let repo = repo.trim().to_string();
     if repo.starts_with('-') {
         return Err(format!("Invalid repository: {repo:?}"));
@@ -1922,7 +1922,7 @@ pub(crate) fn repo_name(repo: &str) -> Option<String> {
 }
 
 /// The base branch, `None` if empty.
-fn check_base(base: Option<&str>) -> Result<Option<String>, String> {
+pub(crate) fn check_base(base: Option<&str>) -> Result<Option<String>, String> {
     let base = base.map(str::trim).filter(|b| !b.is_empty());
     if base.is_some_and(|b| b.starts_with('-')) {
         return Err("Invalid base branch".into());

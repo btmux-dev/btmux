@@ -1,7 +1,7 @@
 ---
 title: "Orchestrating agents"
 sidebar:
-  order: 5
+  order: 6
 ---
 
 Scripts and agents can submit prompts and wait for an agent to reach a

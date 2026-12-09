@@ -69,6 +69,7 @@ import {
   matchesTaskFilter,
   taskWorkspace,
   mergeSummary,
+  paneRole,
   permissionsLabel,
   rowStage,
   rowTiming,
@@ -98,6 +99,8 @@ import { TaskTimeline, TaskTimelineRow, type TimelineKeys } from './TaskTimeline
 import type { Segment } from '../../lib/taskTimeline';
 import { FORGES, changeRef } from '../ForgeBadge';
 import { TaskAgent } from './TaskAgent';
+import { RouterLink } from '../RouterLink';
+import { workspacePath } from '../../lib/views';
 
 interface Props {
   send: (msg: ClientMessage) => void;
@@ -997,7 +1000,13 @@ function TaskDetail({
       {/* Under what it may be asking while stacked, so it has the width to draw; keyed, so another step's pane gets its own. */}
       {agentPane && (
         <div className="order-1 flex min-w-0 flex-col">
-          <TaskAgent key={agentPane} task={task} paneId={agentPane} send={send} onGoToPane={onGoToPane} />
+          <TaskAgent
+            key={agentPane}
+            {...paneRole(task, workspace, agentPane)}
+            paneId={agentPane}
+            send={send}
+            onGoToPane={onGoToPane}
+          />
         </div>
       )}
     </div>
@@ -1126,6 +1135,14 @@ function TaskFacts({ task, now, act, isBusy }: { task: Task; now: number } & Pic
     ],
     ['Branch', branch && `${branch}${base ? ` from ${base}` : ''}`],
     ['Worktree', !cleanedUp && workspace?.worktree],
+    [
+      'Workspace',
+      workspace && (
+        <Link key="workspace" href={workspacePath(workspace.id)} as={RouterLink} data-task-workspace-link>
+          W{workspace.id}
+        </Link>
+      ),
+    ],
     [
       task.pr?.forge === 'gitlab' ? 'Merge request' : 'Pull request',
       task.pr && (
@@ -1303,7 +1320,7 @@ function StepReport({ report, step }: { report: Report; step: string }) {
 }
 
 /** Text showing its first line until expanded, then `details` below it. */
-function CollapsibleText({
+export function CollapsibleText({
   text,
   type,
   name,

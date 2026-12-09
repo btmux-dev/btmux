@@ -299,6 +299,12 @@ Every option with its default, as `btmux generate-config` prints it. Uncomment a
 # fix-checks = 3   # times the implementer may fix failed checks before asking you; 0 is off
 # interface = "chat"   # "chat" runs agents as chats over their panes, "tui" in terminals
 
+# Workspaces in the Agents view: an isolated worktree on its own branch, with a window and
+# usually an agent, that btmux tracks until you clean it up (`btmux workspace`).
+# [workspaces]
+# interface = "chat"   # the first agent: "chat", "terminal", or "none"; unset, as [tasks] interface says
+# stale-after-days = 3   # days until a merged, clean workspace is marked stale (0.5 is 12 hours); 0 is off
+
 # Chats: Claude Code, Codex, Antigravity CLI, or Grok Build run headless in a pane and shown
 # as a chat over it (`btmux chat`, the chat button, or the new-chat key binding).
 # [chat]

@@ -90,6 +90,8 @@ interface AppStore {
   switcherOpen: boolean;
   // The new-task action asked for the New task dialog, which the Agents view opens once its Tasks tab shows.
   newTaskRequested: boolean;
+  // The new-workspace action, likewise for the Workspaces tab, with the repository to start from.
+  newWorkspaceRequested: { repo: string } | null;
   // The phone-width sidebar drawer, opened from the status bar.
   mobileNavOpen: boolean;
   // Neovim surface (prefix + e with editor = neovim), pinned over nvimPaneId.
@@ -173,6 +175,7 @@ interface AppStore {
   setPaneNumbersVisible: (visible: boolean) => void;
   setSwitcherOpen: (open: boolean) => void;
   setNewTaskRequested: (requested: boolean) => void;
+  setNewWorkspaceRequested: (requested: { repo: string } | null) => void;
   setMobileNavOpen: (open: boolean) => void;
   showToast: (
     message: string,
@@ -359,6 +362,7 @@ export const useStore = create<AppStore>((set, get) => ({
   paneNumbersVisible: false,
   switcherOpen: false,
   newTaskRequested: false,
+  newWorkspaceRequested: null,
   mobileNavOpen: false,
   nvimOpen: false,
   nvimPaneId: null,
@@ -470,6 +474,7 @@ export const useStore = create<AppStore>((set, get) => ({
   setPaneNumbersVisible: (visible) => set({ paneNumbersVisible: visible }),
   setSwitcherOpen: (open) => set({ switcherOpen: open }),
   setNewTaskRequested: (newTaskRequested) => set({ newTaskRequested }),
+  setNewWorkspaceRequested: (newWorkspaceRequested) => set({ newWorkspaceRequested }),
   setMobileNavOpen: (open) => set({ mobileNavOpen: open }),
   // One surface per pane: opening one over another's pane closes the other.
   setNvimOpen: (open, paneId) =>

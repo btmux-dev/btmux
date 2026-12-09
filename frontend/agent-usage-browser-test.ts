@@ -307,6 +307,8 @@ try {
   await page.getByText('next tab', { exact: true }).click();
   assert.equal(await selectedView(), 'Tasks');
   await page.getByText('next tab', { exact: true }).click();
+  assert.equal(await selectedView(), 'Workspaces');
+  await page.getByText('next tab', { exact: true }).click();
   assert.equal(await selectedView(), 'Live panes');
   await page.getByText('next tab', { exact: true }).click();
   assert.equal(await selectedView(), 'Usage');
@@ -328,7 +330,10 @@ try {
   // Higher values are lower on the chart.
   const rising = await page.evaluate(() =>
     [...document.querySelectorAll<SVGPolylineElement>('[data-agent-chart] polyline')].map((line) => {
-      const ys = line.getAttribute('points')!.split(' ').map((point) => Number(point.split(',')[1]));
+      const ys = line
+        .getAttribute('points')!
+        .split(' ')
+        .map((point) => Number(point.split(',')[1]));
       return {
         line: line.dataset.line,
         neverFalls: ys.every((y, i) => i === 0 || y <= ys[i - 1]),
@@ -336,7 +341,10 @@ try {
       };
     }),
   );
-  assert(rising.every((line) => line.neverFalls && line.rises), `charts must only rise: ${JSON.stringify(rising)}`);
+  assert(
+    rising.every((line) => line.neverFalls && line.rises),
+    `charts must only rise: ${JSON.stringify(rising)}`,
+  );
   const linesOf = (chart: string, target = page) =>
     target
       .locator(`[data-agent-chart="${chart}"] polyline`)

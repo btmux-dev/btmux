@@ -10,6 +10,14 @@ actions, saved state, and API types can change in any release.
 
 ### Added
 
+- Standalone workspaces: a worktree and window btmux tracks for work outside
+  a task, on a new `ws-N` branch, a branch you name, or a detached ref, with
+  an optional first agent as a chat or in a terminal. The Agents view's new
+  **Workspaces** tab, `btmux workspace`, REST, and MCP create, open, and clean
+  them up; cleanup is refused while it would lose changes, unpushed commits,
+  or running programs, and merged, clean ones are marked stale after
+  `[workspaces] stale-after-days`
+  ([#323](https://github.com/btmux-dev/btmux/pull/323)).
 - **Dismiss all** above two or more notification toasts, also the
   `dismiss-notifications` action, clears them all, including those waiting
   behind the five shown.

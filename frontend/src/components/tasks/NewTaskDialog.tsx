@@ -279,7 +279,7 @@ interface SameAgent {
   onSelect: () => void;
 }
 
-function AgentFields({
+export function AgentFields({
   label,
   agent,
   same,
@@ -416,6 +416,50 @@ export function StageFields({
   );
 }
 
+/** A repository's directory or URL, with a menu of the repositories panes are in. */
+export function RepoField({ value, onChange }: { value: string; onChange: (repo: string) => void }) {
+  const allSessions = useStore((s) => s.allSessions);
+  // Main worktrees of panes' repos, for picking one quickly.
+  const knownRepos = useMemo(() => {
+    const roots = new Set<string>();
+    for (const session of allSessions)
+      for (const window of session.windows)
+        for (const pane of window.panes) if (pane.git?.main_worktree) roots.add(pane.git.worktree_root);
+    return [...roots].sort();
+  }, [allSessions]);
+  return (
+    <HStack gap={2} vAlign="end" wrap="wrap">
+      <TextInput
+        label="Repository"
+        isRequired
+        labelTooltip="A directory in a Git repository, or a URL to clone into the clone directory ([tasks] clone-dir)."
+        value={value}
+        onChange={onChange}
+        placeholder="~/src/project or https://github.com/owner/project"
+        width="100%"
+        containerClassName="min-w-0 flex-1"
+        controlClassName="btm-mono"
+      />
+      {knownRepos.length > 0 && (
+        <Selector
+          label="Known repositories"
+          isLabelHidden
+          variant="secondary"
+          placeholder="Open repositories"
+          hasSearch
+          options={knownRepos.map((root) => ({
+            value: root,
+            label: root.split(/[\\/]/).pop() || root,
+            description: root,
+          }))}
+          value={knownRepos.includes(value) ? value : undefined}
+          onChange={onChange}
+        />
+      )}
+    </HStack>
+  );
+}
+
 /** Each listed CLI's models, asked for once while `isOpen`. */
 export function useAgentModels(isOpen: boolean, clis: AgentCli[]) {
   const [models, setModels] = useState<Partial<Record<AgentCli, AgentModels>>>({});
@@ -497,18 +541,8 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete }: Pro
   const [submitting, setSubmitting] = useState<'start' | 'draft' | null>(null);
   const [error, setError] = useState<{ title: string; description: string } | null>(null);
   const titleRef = useRef<HTMLDivElement>(null);
-  const allSessions = useStore((s) => s.allSessions);
   const defaultInterface = useStore((s) => s.config?.task_interface ?? 'chat');
   const defaultPermissions = useStore((s) => s.config?.task_permissions ?? 'auto');
-
-  // Main worktrees of panes' repos, for picking one quickly.
-  const knownRepos = useMemo(() => {
-    const roots = new Set<string>();
-    for (const session of allSessions)
-      for (const window of session.windows)
-        for (const pane of window.panes) if (pane.git?.main_worktree) roots.add(pane.git.worktree_root);
-    return [...roots].sort();
-  }, [allSessions]);
 
   // The planner's agent when it implements.
   const implementer = spec.implementer ?? spec.plan?.planner ?? defaultAgent();
@@ -764,35 +798,7 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete }: Pro
                 onChange={(body) => update({ body })}
                 rows={8}
               />
-              <HStack gap={2} vAlign="end" wrap="wrap">
-                <TextInput
-                  label="Repository"
-                  isRequired
-                  labelTooltip="A directory in a Git repository, or a URL to clone into the clone directory ([tasks] clone-dir)."
-                  value={spec.repo}
-                  onChange={(repo) => update({ repo })}
-                  placeholder="~/src/project or https://github.com/owner/project"
-                  width="100%"
-                  containerClassName="min-w-0 flex-1"
-                  controlClassName="btm-mono"
-                />
-                {knownRepos.length > 0 && (
-                  <Selector
-                    label="Known repositories"
-                    isLabelHidden
-                    variant="secondary"
-                    placeholder="Open repositories"
-                    hasSearch
-                    options={knownRepos.map((root) => ({
-                      value: root,
-                      label: root.split(/[\\/]/).pop() || root,
-                      description: root,
-                    }))}
-                    value={knownRepos.includes(spec.repo) ? spec.repo : undefined}
-                    onChange={(repo) => update({ repo })}
-                  />
-                )}
-              </HStack>
+              <RepoField value={spec.repo} onChange={(repo) => update({ repo })} />
               <HStack gap={2} vAlign="end" wrap="wrap">
                 <TextInput
                   label="Base branch"

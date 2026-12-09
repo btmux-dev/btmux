@@ -40,6 +40,7 @@ import { usePressHint } from '../hooks/usePressHint';
 import { chromePalette } from '../lib/chrome-colors';
 import { AgentUsageView } from './AgentUsageView';
 import { TasksLayoutSwitch, TasksView, useTasksLayout, type TasksKeys, type TasksLayout } from './tasks/TasksView';
+import { WorkspacesView, type WorkspacesKeys } from './tasks/WorkspacesView';
 import { layerTakesEscape } from '../lib/layerEscape';
 import { needsYouCount } from '../lib/tasks';
 import { Badge } from '@astryxdesign/core/Badge';
@@ -48,7 +49,7 @@ import { cycleTabs, enterTabPanel, TABLIST } from '../lib/tabKeys';
 import { NARROW_QUERY } from '../lib/touch';
 import { ChatContext } from './ChatContext';
 import { RouterLink } from './RouterLink';
-import { AGENTS_TABS, agentsTabPath, taskPath, type AgentsRoute, type AgentsTab } from '../lib/views';
+import { AGENTS_TABS, agentsTabPath, taskPath, workspacePath, type AgentsRoute, type AgentsTab } from '../lib/views';
 
 interface Props {
   /** What the URL shows; null while the Panes view is shown, which keeps this mounted but hidden. */
@@ -276,11 +277,20 @@ export function AgentsView({ route, send, request }: Props) {
   const open = route !== null;
   // Hidden, it keeps showing the tab it showed last.
   const [lastRoute, setLastRoute] = useState<AgentsRoute>(route ?? { tab: 'tasks', taskId: null });
-  if (route && (route.tab !== lastRoute.tab || route.taskId !== lastRoute.taskId)) setLastRoute(route);
+  if (
+    route &&
+    (route.tab !== lastRoute.tab ||
+      route.taskId !== lastRoute.taskId ||
+      (route.workspaceId ?? null) !== (lastRoute.workspaceId ?? null))
+  )
+    setLastRoute(route);
   const { tab: view, taskId } = route ?? lastRoute;
-  // The task the Tasks tab showed last, which its tab link returns to.
+  const workspaceId = (route ?? lastRoute).workspaceId ?? null;
+  // The task the Tasks tab showed last, which its tab link returns to; likewise the workspace.
   const [lastTaskId, setLastTaskId] = useState(taskId);
   if (view === 'tasks' && taskId !== lastTaskId) setLastTaskId(taskId);
+  const [lastWorkspaceId, setLastWorkspaceId] = useState(workspaceId);
+  if (view === 'workspaces' && workspaceId !== lastWorkspaceId) setLastWorkspaceId(workspaceId);
   const needsYou = useStore((s) => needsYouCount(s.tasks));
   const allSessions = useStore((s) => s.allSessions);
   const agentPanes = useStore((s) => s.agentPanes);
@@ -453,6 +463,10 @@ export function AgentsView({ route, send, request }: Props) {
   const [creatingTask, setCreatingTask] = useState(false);
   // Leaving the tab unmounts the dialog: don't reopen it on return.
   if (creatingTask && (!open || view !== 'tasks')) setCreatingTask(false);
+  const workspacesKeys = useRef<WorkspacesKeys>(null);
+  // The New workspace dialog's repository while it's open.
+  const [creatingWorkspace, setCreatingWorkspace] = useState<string | null>(null);
+  if (creatingWorkspace !== null && (!open || view !== 'workspaces')) setCreatingWorkspace(null);
   const wasOpen = useRef(false);
 
   // Closing a modal over the view gives the keyboard back to it. The switcher
@@ -569,7 +583,11 @@ export function AgentsView({ route, send, request }: Props) {
   };
 
   const tabPath = (tab: AgentsTab) =>
-    tab === 'tasks' && lastTaskId !== null ? taskPath(lastTaskId) : agentsTabPath(tab);
+    tab === 'tasks' && lastTaskId !== null
+      ? taskPath(lastTaskId)
+      : tab === 'workspaces' && lastWorkspaceId !== null
+        ? workspacePath(lastWorkspaceId)
+        : agentsTabPath(tab);
   const changeView = (value: AgentsTab) => {
     navigate(tabPath(value));
     // A tab keeping focus would take the view's keys.
@@ -582,6 +600,27 @@ export function AgentsView({ route, send, request }: Props) {
     },
     [taskId, navigate],
   );
+
+  const selectWorkspace = useCallback(
+    (id: number | null, replace = false) => {
+      if (id !== workspaceId) navigate(id === null ? agentsTabPath('workspaces') : workspacePath(id), { replace });
+    },
+    [workspaceId, navigate],
+  );
+  const createWorkspace = useCallback(
+    (repo: string) => {
+      focusDialog();
+      setCreatingWorkspace(repo);
+    },
+    [focusDialog],
+  );
+  // The new-workspace action, once the Workspaces tab shows.
+  const newWorkspaceRequested = useStore((s) => s.newWorkspaceRequested);
+  useEffect(() => {
+    if (!newWorkspaceRequested || !open || view !== 'workspaces') return;
+    useStore.getState().setNewWorkspaceRequested(null);
+    createWorkspace(newWorkspaceRequested.repo);
+  }, [newWorkspaceRequested, open, view, createWorkspace]);
 
   const changeTasksLayout = (layout: TasksLayout) => {
     setTasksLayout(layout);
@@ -613,6 +652,7 @@ export function AgentsView({ route, send, request }: Props) {
       // From the tab strip, Down still enters the panel.
       const inTabs = !!(e.target as Element).closest(TABLIST);
       if (view === 'tasks' && !inTabs && tasksKeys.current?.keyDown(e)) return;
+      if (view === 'workspaces' && !inTabs && workspacesKeys.current?.keyDown(e)) return;
       enterTabPanel(e);
       return;
     }
@@ -1099,6 +1139,7 @@ export function AgentsView({ route, send, request }: Props) {
                   as={RouterLink}
                   endContent={needsYou > 0 ? <Badge variant="warning" label={needsYou} /> : undefined}
                 />
+                <Tab value="workspaces" label="Workspaces" href={tabPath('workspaces')} as={RouterLink} />
                 <Tab value="live" label="Live panes" href={tabPath('live')} as={RouterLink} />
                 <Tab value="usage" label="Usage" href={tabPath('usage')} as={RouterLink} />
               </TabList>
@@ -1126,6 +1167,28 @@ export function AgentsView({ route, send, request }: Props) {
                     />
                   ) : (
                     <Button label="New task" icon={<Plus />} variant="primary" size="sm" onClick={createTask} />
+                  )}
+                </HStack>
+              )}
+              {view === 'workspaces' && (
+                <HStack gap={2} vAlign="center" className="shrink-0">
+                  {isNarrow ? (
+                    <IconButton
+                      label="New workspace"
+                      tooltip="New workspace"
+                      icon={<Plus />}
+                      variant="primary"
+                      size="sm"
+                      onClick={() => createWorkspace('')}
+                    />
+                  ) : (
+                    <Button
+                      label="New workspace"
+                      icon={<Plus />}
+                      variant="primary"
+                      size="sm"
+                      onClick={() => createWorkspace('')}
+                    />
                   )}
                 </HStack>
               )}
@@ -1187,6 +1250,19 @@ export function AgentsView({ route, send, request }: Props) {
                 />
               </VStack>
             )}
+            {view === 'workspaces' && open && (
+              <VStack id="agents-workspaces" data-tab-panel role="region" aria-label="Workspaces" className="h-full">
+                <WorkspacesView
+                  send={send}
+                  onGoToPane={goToPane}
+                  keys={workspacesKeys}
+                  selectedId={workspaceId}
+                  onSelect={selectWorkspace}
+                  creating={creatingWorkspace}
+                  onCreatingChange={setCreatingWorkspace}
+                />
+              </VStack>
+            )}
             {view === 'usage' && open && (
               <VStack id="agents-usage" data-tab-panel role="region" aria-label="Usage" className="h-full">
                 <AgentUsageView />
@@ -1200,11 +1276,13 @@ export function AgentsView({ route, send, request }: Props) {
             <HStack gap={4} wrap="wrap" className="gap-y-1">
               {(view === 'tasks'
                 ? TASK_HINTS
-                : view !== 'live' || !allEntries.length
-                  ? TAB_HINTS
-                  : entries.length
-                    ? HINTS
-                    : SESSION_HINTS
+                : view === 'workspaces'
+                  ? WORKSPACE_HINTS
+                  : view !== 'live' || !allEntries.length
+                    ? TAB_HINTS
+                    : entries.length
+                      ? HINTS
+                      : SESSION_HINTS
               ).map(([keys, label]) => (
                 <KeyHint key={label} keys={keys} label={label} onPress={pressHint} />
               ))}
@@ -1233,6 +1311,11 @@ const HINTS: [string[], string][] = [
 const TASK_HINTS: [string[], string][] = [
   [['tab'], 'next tab'],
   [['up', 'down'], 'select task'],
+];
+
+const WORKSPACE_HINTS: [string[], string][] = [
+  [['tab'], 'next tab'],
+  [['up', 'down'], 'select workspace'],
 ];
 
 const TAB_HINTS: [string[], string][] = [[['tab'], 'next tab']];

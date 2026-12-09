@@ -1,6 +1,6 @@
 import { Layout, LayoutContent, LayoutFooter, VStack } from '@astryxdesign/core/Layout';
 import { Spinner } from './components/Spinner';
-import { WorkspaceShell } from './components/WorkspaceShell';
+import { AppFrame } from './components/AppFrame';
 import { useCallback, useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route, useNavigate, useLocation } from 'react-router-dom';
 import { useStore } from './state/store';
@@ -238,7 +238,7 @@ function AppInner({
   // SessionView used to own, hoisted up one level so it survives navigation and
   // the keep-alive pool persists across session switches.
   return (
-    <WorkspaceShell send={send}>
+    <AppFrame send={send}>
       {hasShaderWallpaper(wallpaperShaders) ? (
         <ShaderWallpaper
           image={wallpaper}
@@ -351,7 +351,7 @@ function AppInner({
           ) : undefined
         }
       />
-    </WorkspaceShell>
+    </AppFrame>
   );
 }
 

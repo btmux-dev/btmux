@@ -396,8 +396,8 @@ try {
   await page.keyboard.press('ArrowLeft');
   assert.equal(await selectedTile(), rowIds[0], 'arrow keys on a focused tab belong to the tabs');
   await page.keyboard.press('Enter');
-  await page.getByRole('heading', { name: 'No tasks yet' }).waitFor();
-  await page.waitForURL(/\/agents\/tasks$/);
+  await page.getByRole('heading', { name: 'No workspaces yet' }).waitFor();
+  await page.waitForURL(/\/agents\/workspaces$/);
   await page.keyboard.press('2');
   assert.equal(await selectedTile(), rowIds[0], 'grid keys must not move the hidden selection');
   await page.locator('[data-tab-strip]').getByRole('link', { name: 'Live panes', exact: true }).focus();
@@ -415,8 +415,13 @@ try {
   await page.getByRole('heading', { name: 'No tasks yet' }).waitFor();
   assert.equal(await selectedView(), 'Tasks');
   await page.keyboard.press('Tab');
+  await page.getByRole('heading', { name: 'No workspaces yet' }).waitFor();
+  assert.equal(await selectedView(), 'Workspaces');
+  await page.keyboard.press('Tab');
   await replaysShown(page, 4);
   assert.equal(await selectedView(), 'Live panes');
+  await page.keyboard.press('Shift+Tab');
+  await page.getByRole('heading', { name: 'No workspaces yet' }).waitFor();
   await page.keyboard.press('Shift+Tab');
   await page.getByRole('heading', { name: 'No tasks yet' }).waitFor();
   assert.equal(await selectedView(), 'Tasks');

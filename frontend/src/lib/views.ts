@@ -3,30 +3,34 @@ import type { SessionState } from '../state/types';
 import { getSessionMruOrder } from '../state/sessionMru';
 
 /** The Agents view's tabs, in order; Tasks is the default. */
-export const AGENTS_TABS = ['tasks', 'live', 'usage'] as const;
+export const AGENTS_TABS = ['tasks', 'workspaces', 'live', 'usage'] as const;
 export type AgentsTab = (typeof AGENTS_TABS)[number];
 
 export interface AgentsRoute {
   tab: AgentsTab;
   /** The task `/agents/tasks/:id` selects. */
   taskId: number | null;
+  /** The workspace `/agents/workspaces/:id` selects. */
+  workspaceId?: number | null;
 }
 
 export const AGENTS_PATH = '/agents';
 
 export const isAgentsPath = (pathname: string) => pathname === AGENTS_PATH || pathname.startsWith(`${AGENTS_PATH}/`);
 
-/** The tab and task an Agents path shows; null for other paths and unknown ones. */
+/** The tab and task or workspace an Agents path shows; null for other paths and unknown ones. */
 export function parseAgentsPath(pathname: string): AgentsRoute | null {
-  const match = /^\/agents\/(tasks|live|usage)(?:\/(\d+))?\/?$/.exec(pathname);
+  const match = /^\/agents\/(tasks|workspaces|live|usage)(?:\/(\d+))?\/?$/.exec(pathname);
   if (!match) return null;
   const tab = match[1] as AgentsTab;
-  if (match[2] !== undefined && tab !== 'tasks') return null;
-  return { tab, taskId: match[2] !== undefined ? Number(match[2]) : null };
+  const id = match[2] !== undefined ? Number(match[2]) : null;
+  if (id !== null && tab !== 'tasks' && tab !== 'workspaces') return null;
+  return { tab, taskId: tab === 'tasks' ? id : null, workspaceId: tab === 'workspaces' ? id : null };
 }
 
 export const agentsTabPath = (tab: AgentsTab) => `${AGENTS_PATH}/${tab}`;
 export const taskPath = (id: number) => `${AGENTS_PATH}/tasks/${id}`;
+export const workspacePath = (id: number) => `${AGENTS_PATH}/workspaces/${id}`;
 
 // The tab `/agents` opens, per browser.
 const TAB_KEY = 'btmux-agents-tab';

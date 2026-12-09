@@ -413,19 +413,21 @@ impl TaskCaller {
 }
 
 /// The unfinished task `pane` belongs to: one of its agents', or the owner
-/// of the workspace it's in (its window, or its shell in the worktree).
+/// of the workspace the pane is in (its window, or its shell in the
+/// worktree). Panes of a standalone workspace belong to no task.
 fn task_of_pane(mgr: &SessionManager, pane: Uuid) -> Option<TaskId> {
-    let window = crate::workspaces::window_of(mgr, pane);
-    let cwd = mgr.find_pane(pane).and_then(|p| p.pty.local_cwd());
-    mgr.tasks.list_placed().into_iter().find_map(|task| {
-        let within = active(&task)
-            && (task.agent_panes().contains(&pane)
-                || task
-                    .workspace
-                    .as_ref()
-                    .is_some_and(|w| w.holds(window, cwd.as_deref())));
-        within.then_some(task.id)
-    })
+    let tasks = mgr.tasks.list_placed();
+    if let Some(task) = tasks
+        .iter()
+        .find(|task| active(task) && task.agent_panes().contains(&pane))
+    {
+        return Some(task.id);
+    }
+    let owner = crate::workspaces::control::of_pane(mgr, pane)?.owner?;
+    tasks
+        .iter()
+        .any(|task| task.id == owner && active(task))
+        .then_some(owner)
 }
 
 /// Started and not finished.
@@ -438,16 +440,26 @@ fn unfinished(tasks: &Tasks) -> bool {
 }
 
 /// Refuses a caller in a task's pane, so tasks' agents don't start tasks.
-/// The pane is the one the CLI names, or the one the process at the other
-/// end of a local connection runs in, for MCP clients and `curl`.
 async fn refuse_agents(state: &AppState, caller: TaskCaller) -> Result<(), String> {
-    let refuse = |id: TaskId| {
-        Err(format!(
+    refuse_task_agents(state, caller, |id| {
+        format!(
             "This pane belongs to task {id}, and a task's agents can't create or start tasks. Do \
 the work as part of the task, create a draft task (`--draft`) for the user to start, or suggest \
 a new task in your report."
-        ))
-    };
+        )
+    })
+    .await
+}
+
+/// Refuses a caller in an unfinished task's pane with `refusal`'s message.
+/// The pane is the one the CLI names, or the one the process at the other
+/// end of a local connection runs in, for MCP clients and `curl`.
+pub(crate) async fn refuse_task_agents(
+    state: &AppState,
+    caller: TaskCaller,
+    refusal: impl Fn(TaskId) -> String,
+) -> Result<(), String> {
+    let refuse = |id: TaskId| Err(refusal(id));
     let (shells, port) = {
         let mgr = state.read().await;
         if !unfinished(&mgr.tasks) {

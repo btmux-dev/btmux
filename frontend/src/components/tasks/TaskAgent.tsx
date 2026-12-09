@@ -3,7 +3,6 @@ import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Button } from '@astryxdesign/core/Button';
 import { Text } from '@astryxdesign/core/Text';
 import clsx from 'clsx';
-import type { TaskView as Task } from '../../generated/protocol';
 import type { ClientMessage } from '../../protocol/messages';
 import { useStore } from '../../state/store';
 import { paneIdsInOrder } from '../../state/layout';
@@ -13,7 +12,6 @@ import type { LayoutRect, PaneState, SessionState } from '../../state/types';
 import { usePaneTerminal } from '../../hooks/usePaneTerminal';
 import { CONNECTION_STATE_LABEL } from '../../lib/connectionState';
 import { workspaceFolder } from '../../lib/vscodeFolder';
-import { paneRole, taskWorkspace } from '../../lib/tasks';
 import { terminalTransparency, useTerminalOptions } from '../TerminalPane';
 import { ChatSurface } from '../ChatSurface';
 
@@ -31,7 +29,10 @@ function panePlace(sessions: SessionState[], paneId: string) {
 const FULL: LayoutRect = { paneId: '', top: 0, left: 0, width: 100, height: 100 };
 
 interface Props {
-  task: Task;
+  /** What the agent does, such as "Implementer". */
+  role: string;
+  /** Its CLI and model, if known. */
+  agent: string | null;
   paneId: string;
   send: (msg: ClientMessage) => void;
   /** Shows the pane in the Panes view. */
@@ -39,18 +40,16 @@ interface Props {
 }
 
 /**
- * The task's agent, to answer or steer it here: its pane's terminal, an
+ * A task's or workspace's agent, to answer or steer it here: its pane's terminal, an
  * ordinary viewer of the pane, or its chat. Keys go to it while it has focus;
  * the Agents view leaves keys from `[data-task-agent]` alone.
  */
-export function TaskAgent({ task, paneId, send, onGoToPane }: Props) {
+export function TaskAgent({ role, agent, paneId, send, onGoToPane }: Props) {
   const sessions = useStore((s) => s.allSessions);
   const place = panePlace(sessions, paneId);
   const chatHidden = useStore((s) => s.chatHidden.has(paneId));
   const chat = place?.pane.chat ?? null;
   const showChat = !!chat && !chatHidden;
-  const workspace = useStore((s) => taskWorkspace(task, s.workspaces));
-  const { role, agent } = paneRole(task, workspace, paneId);
   const background = useStore((s) => s.config?.theme?.background) ?? STARTUP_THEME.background;
   const [claim, setClaim] = useState<{ fit: () => void } | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);

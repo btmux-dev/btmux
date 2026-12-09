@@ -22,7 +22,7 @@ import { isAgentsPath, lastAgentsPath, panesPath } from '../lib/views';
 import { APPEARANCES } from '../lib/appearance';
 import type { ClientMessage } from '../protocol/messages';
 
-/** Least room the session list keeps below a pinned Workspace section, else it scrolls with them. */
+/** Least room the session list keeps below the pinned Views and Navigate sections, else it scrolls with them. */
 const MIN_SESSION_LIST_HEIGHT = 120;
 /** Extra room needed to pin again, so the section doesn't flip at the threshold. */
 const PIN_HYSTERESIS = 24;
@@ -30,7 +30,7 @@ const PIN_HYSTERESIS = 24;
 let mruVersion = 0;
 for (const event of [SESSION_MRU_EVENT, WINDOW_MRU_EVENT]) window.addEventListener(event, () => mruVersion++);
 
-export function WorkspaceShell({ children, send }: { children: ReactNode; send: (message: ClientMessage) => void }) {
+export function AppFrame({ children, send }: { children: ReactNode; send: (message: ClientMessage) => void }) {
   const sessions = useStore((state) => state.allSessions);
   const config = useStore((state) => state.config);
   const setOverlay = useStore((state) => state.setOverlay);
@@ -84,27 +84,27 @@ export function WorkspaceShell({ children, send }: { children: ReactNode; send: 
     closeSurfaces();
     setOverlay({ mode: 'prompt', title: 'New session', value: '', action: 'new-session' });
   };
-  const [pinWorkspace, setPinWorkspace] = useState(true);
-  const [workspaceEl, setWorkspaceEl] = useState<HTMLDivElement | null>(null);
+  const [pinTop, setPinTop] = useState(true);
+  const [topEl, setTopEl] = useState<HTMLDivElement | null>(null);
   const [scroller, setScroller] = useState<HTMLElement | null>(null);
   // The marker is display: contents; its parent is SideNav's scroller.
   const sessionsRef = useCallback((el: HTMLDivElement | null) => setScroller(el?.parentElement ?? null), []);
   useEffect(() => {
-    if (!scroller || !workspaceEl) return;
+    if (!scroller || !topEl) return;
     const measure = () => {
-      // The list's room with Workspace pinned: unpinned, it shares the scroller.
-      const room = pinWorkspace ? scroller.clientHeight : scroller.clientHeight - workspaceEl.offsetHeight;
-      setPinWorkspace(room >= MIN_SESSION_LIST_HEIGHT + (pinWorkspace ? 0 : PIN_HYSTERESIS));
+      // The list's room with them pinned: unpinned, it shares the scroller.
+      const room = pinTop ? scroller.clientHeight : scroller.clientHeight - topEl.offsetHeight;
+      setPinTop(room >= MIN_SESSION_LIST_HEIGHT + (pinTop ? 0 : PIN_HYSTERESIS));
     };
     const observer = new ResizeObserver(measure);
     observer.observe(scroller);
-    observer.observe(workspaceEl);
+    observer.observe(topEl);
     return () => observer.disconnect();
-  }, [scroller, workspaceEl, pinWorkspace]);
+  }, [scroller, topEl, pinTop]);
   const agentsShown = isAgentsPath(location.pathname);
   const needsYou = useNeedsYou();
-  const workspace = (
-    <div ref={setWorkspaceEl}>
+  const top = (
+    <div ref={setTopEl}>
       <SideNavSection title="Views">
         <SideNavItem
           label="Panes"
@@ -116,7 +116,7 @@ export function WorkspaceShell({ children, send }: { children: ReactNode; send: 
         />
         <AgentsNavItem needsYou={needsYou} isSelected={agentsShown} onClick={() => closeSurfaces()} />
       </SideNavSection>
-      <SideNavSection title="Workspace">
+      <SideNavSection title="Navigate">
         <SideNavItem
           label="Switch session"
           icon={Search}
@@ -176,7 +176,7 @@ export function WorkspaceShell({ children, send }: { children: ReactNode; send: 
           // Collapsed, the iconless heading renders nothing but SideNav would still pad it.
           header={collapsed ? undefined : <SideNavHeading heading="btmux" className="btm-brand" />}
           // Pinned above the scrolling session list while that leaves it room.
-          topContent={pinWorkspace ? workspace : undefined}
+          topContent={pinTop ? top : undefined}
           footerIcons={
             <>
               <IconButton
@@ -238,7 +238,7 @@ export function WorkspaceShell({ children, send }: { children: ReactNode; send: 
             </>
           }
         >
-          {!pinWorkspace && workspace}
+          {!pinTop && top}
           <div ref={sessionsRef} className="btm-nav-sessions contents">
             <SideNavSection
               title="Sessions"

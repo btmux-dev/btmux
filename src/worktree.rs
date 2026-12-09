@@ -337,11 +337,56 @@ pub async fn create_in(
         return Err(Error::Conflict("The session no longer exists".into()));
     }
     let (path, branch) = add_async(state, dir, branch, track).await?;
-    mount_in_sandbox(state, session_id, &path).await?;
-    let name = crate::git::sanitize_name(&branch);
+    open_in(state, session_id, &path, &branch, select).await
+}
+
+/// A detached checkout of `commit` in the repo of `dir`, in a worktree named
+/// `name` as a branch would be, with a window in `session_id`.
+pub async fn create_detached_in(
+    state: &AppState,
+    session_id: Uuid,
+    dir: &Path,
+    name: &str,
+    commit: &str,
+    select: bool,
+) -> Result<Created, Error> {
+    if !state.read().await.has_session(session_id) {
+        return Err(Error::Conflict("The session no longer exists".into()));
+    }
+    let template = state.read().await.worktree_path_template();
+    let (dir, name_owned, commit) = (dir.to_path_buf(), name.to_string(), commit.to_string());
+    let path = tokio::task::spawn_blocking(move || {
+        let path = planned_path(&dir, &name_owned, &template)?;
+        if path.exists() {
+            return Err(Error::Conflict(format!(
+                "{} already exists",
+                path.display()
+            )));
+        }
+        git(
+            &dir,
+            &[&"worktree", &"add", &"--detach", &"--", &path, &commit],
+        )?;
+        Ok(path)
+    })
+    .await
+    .map_err(|e| Error::Failed(e.to_string()))??;
+    open_in(state, session_id, &path, name, select).await
+}
+
+/// Opens a window in `session_id` on the worktree at `path`, named `name`.
+pub async fn open_in(
+    state: &AppState,
+    session_id: Uuid,
+    path: &Path,
+    name: &str,
+    select: bool,
+) -> Result<Created, Error> {
+    mount_in_sandbox(state, session_id, path).await?;
+    let window = crate::git::sanitize_name(name);
     let mut mgr = state.write().await;
     let pane_id = mgr
-        .create_window_named(session_id, Some(name), Some(path.clone()), select)
+        .create_window_named(session_id, Some(window), Some(path.to_path_buf()), select)
         .await
         .ok_or_else(|| Error::Conflict("The session no longer exists".into()))?;
     broadcast_state(&mgr);
@@ -349,8 +394,32 @@ pub async fn create_in(
         session_id,
         pane_id,
         path: path.to_string_lossy().into_owned(),
-        branch,
+        branch: name.to_string(),
     })
+}
+
+/// Where a worktree for `branch` in the repo of `dir` goes, by the
+/// configured template.
+pub async fn path_for(state: &AppState, dir: &Path, branch: &str) -> Result<PathBuf, Error> {
+    let template = state.read().await.worktree_path_template();
+    let (dir, branch) = (dir.to_path_buf(), branch.to_string());
+    tokio::task::spawn_blocking(move || planned_path(&dir, &branch, &template))
+        .await
+        .map_err(|e| Error::Failed(e.to_string()))?
+}
+
+fn planned_path(dir: &Path, branch: &str, template: &str) -> Result<PathBuf, Error> {
+    let common = git(
+        dir,
+        &[&"rev-parse", &"--path-format=absolute", &"--git-common-dir"],
+    )?;
+    let main = records(dir)?
+        .into_iter()
+        .next()
+        .ok_or("git listed no worktrees")?
+        .path;
+    let repo = crate::pane_git::repo_name(Path::new(&common));
+    Ok(worktree_path(template, Path::new(&main), &repo, branch))
 }
 
 /// [`add`] off the lock, with the configured path template.
@@ -431,6 +500,16 @@ pub async fn remove(state: &AppState, pane_id: Uuid) -> Result<Removed, Error> {
     remove_at(state, Path::new(&cwd), false).await
 }
 
+/// What [`remove_at`] would refuse (the main worktree, a locked one, and
+/// unless `force`, changes or submodules), checked before anything stops.
+pub async fn check_removable(dir: &Path, force: bool) -> Result<(), Error> {
+    let dir = dir.to_path_buf();
+    tokio::task::spawn_blocking(move || removable(&dir, force))
+        .await
+        .map_err(|e| Error::Failed(e.to_string()))?
+        .map(drop)
+}
+
 /// [`remove`] for the worktree containing `dir`. `force` also removes one
 /// with uncommitted changes or submodules.
 pub async fn remove_at(state: &AppState, dir: &Path, force: bool) -> Result<Removed, Error> {
@@ -496,17 +575,7 @@ fn add(
     }
     let branch = git(dir, &[&"check-ref-format", &"--branch", &branch])
         .map_err(|_| Error::Invalid(format!("Invalid branch name: {branch:?}")))?;
-    let common = git(
-        dir,
-        &[&"rev-parse", &"--path-format=absolute", &"--git-common-dir"],
-    )?;
-    let main = records(dir)?
-        .into_iter()
-        .next()
-        .ok_or("git listed no worktrees")?
-        .path;
-    let repo = crate::pane_git::repo_name(Path::new(&common));
-    let path = worktree_path(template, Path::new(&main), &repo, &branch);
+    let path = planned_path(dir, &branch, template)?;
     if path.exists() {
         return Err(Error::Conflict(format!(
             "{} already exists",
