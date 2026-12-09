@@ -48,6 +48,7 @@ type Task = {
   attention: { reason: string; message: string | null } | null;
   steps: { kind: string; head: string | null; launched: boolean }[];
   check_rounds: { after: number; state: string }[];
+  /** Its workspace's. */
   worktree: string | null;
   merge: 'auto' | 'manual';
   merge_requested_at: number | null;
@@ -56,7 +57,11 @@ type Task = {
 const taskOf = (page: Page, id: number) =>
   page.evaluate(async (id) => {
     const { useStore } = await import('/src/state/store.tsx' as string);
-    return (useStore.getState().tasks as Task[]).find((task) => task.id === id) ?? null;
+    const { tasks, workspaces } = useStore.getState();
+    const task = tasks.find((task: { id: number }) => task.id === id);
+    if (!task) return null;
+    const workspace = workspaces.find((w: { id: number }) => w.id === task.workspace);
+    return { ...task, worktree: workspace?.worktree ?? null } as Task;
   }, id);
 
 // Agents run in terminals here; chats are the default.

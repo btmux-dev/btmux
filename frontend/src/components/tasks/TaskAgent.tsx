@@ -13,7 +13,7 @@ import type { LayoutRect, PaneState, SessionState } from '../../state/types';
 import { usePaneTerminal } from '../../hooks/usePaneTerminal';
 import { CONNECTION_STATE_LABEL } from '../../lib/connectionState';
 import { workspaceFolder } from '../../lib/vscodeFolder';
-import { paneRole } from '../../lib/tasks';
+import { paneRole, taskWorkspace } from '../../lib/tasks';
 import { terminalTransparency, useTerminalOptions } from '../TerminalPane';
 import { ChatSurface } from '../ChatSurface';
 
@@ -49,7 +49,8 @@ export function TaskAgent({ task, paneId, send, onGoToPane }: Props) {
   const chatHidden = useStore((s) => s.chatHidden.has(paneId));
   const chat = place?.pane.chat ?? null;
   const showChat = !!chat && !chatHidden;
-  const { role, agent } = paneRole(task, paneId);
+  const workspace = useStore((s) => taskWorkspace(task, s.workspaces));
+  const { role, agent } = paneRole(task, workspace, paneId);
   const background = useStore((s) => s.config?.theme?.background) ?? STARTUP_THEME.background;
   const [claim, setClaim] = useState<{ fit: () => void } | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);

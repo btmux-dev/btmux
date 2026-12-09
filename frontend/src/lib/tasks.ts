@@ -16,6 +16,7 @@ import type {
   TaskRequest,
   TaskSpec,
   Wait,
+  Workspace,
 } from '../generated/protocol';
 import { formatCost, formatTokens } from './agentUsage';
 
@@ -712,9 +713,18 @@ export function taskAgentPane(tasks: Task[], paneId: string): boolean {
   );
 }
 
+/** The workspace the task owns: its repository, branch, worktree, and window. */
+export function taskWorkspace(task: Task, workspaces: Workspace[]): Workspace | null {
+  return task.workspace == null ? null : (workspaces.find((w) => w.id === task.workspace) ?? null);
+}
+
 /** The agent in `paneId` and what it does for the task, as of its last step there. */
-export function paneRole(task: Task, paneId: string): { role: string; agent: string | null } {
-  if (paneId === task.shell_pane) return { role: 'Shell', agent: null };
+export function paneRole(
+  task: Task,
+  workspace: Workspace | null,
+  paneId: string,
+): { role: string; agent: string | null } {
+  if (paneId === workspace?.shell_pane) return { role: 'Shell', agent: null };
   const step = [...task.steps].reverse().find((s) => s.pane_id === paneId);
   if (step) return { role: STEP_ROLES[step.kind], agent: agentLabel(step.agent, step.models, step.launched) };
   // The planner's pane is the implementer's too when the planner implements.
@@ -739,10 +749,10 @@ const STEP_ROLES: Record<Step['kind'], string> = {
 };
 
 /** The pane the task most wants the user to see. */
-export function focusPane(task: Task): string | null {
+export function focusPane(task: Task, workspace: Workspace | null): string | null {
   if (task.attention?.pane_id) return task.attention.pane_id;
   const step = task.phase === 'running' ? task.steps[task.steps.length - 1] : undefined;
-  return step?.pane_id ?? task.implementer_pane ?? task.shell_pane;
+  return step?.pane_id ?? task.implementer_pane ?? workspace?.shell_pane ?? null;
 }
 
 export const defaultAgent = (cli: AgentCli = 'claude'): AgentSpec => ({ cli, model: null, effort: null });
@@ -881,10 +891,11 @@ export function draftView(task: Task, profiles: TaskProfile[], defaultPermission
 }
 
 /** Whether the task matches a filter: every word is in its number (`#12` or `12`), title, repository, or branch. */
-export function matchesTaskFilter(task: Task, query: string): boolean {
+export function matchesTaskFilter(task: Task, workspace: Workspace | null, query: string): boolean {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return true;
-  const text = [task.title, task.repo_name ?? '', task.repo, task.branch ?? ''].join('\n').toLowerCase();
+  const repoName = workspace?.repo_name ?? task.repo_name ?? '';
+  const text = [task.title, repoName, task.repo, workspace?.branch ?? ''].join('\n').toLowerCase();
   return words.every((word) => {
     const number = /^#?(\d+)$/.exec(word);
     return (number && task.id === Number(number[1])) || (!word.startsWith('#') && text.includes(word));

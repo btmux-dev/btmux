@@ -786,7 +786,7 @@ impl BtmuxMcpServer {
         description = "List tasks, without descriptions and step reports. state is draft (saved, not started), blocked (started, waiting for its dependencies to be merged), running, attention (waiting for the user; attention says why), ready (waiting for a merge or cleanup), or finished (done or canceled)."
     )]
     async fn list_tasks(&self) -> Result<CallToolResult, ErrorData> {
-        let tasks = self.state.read().await.tasks.list();
+        let tasks = self.state.read().await.tasks.list_placed();
         ok_json(
             tasks
                 .iter()

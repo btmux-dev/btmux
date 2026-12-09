@@ -1,0 +1,305 @@
+//! Workspaces: tracked, isolated places to work in a repository, each a
+//! linked Git worktree on its own branch with a window for it in the
+//! repository's local session. Tasks own one each (`Task::workspace`), set up
+//! in their setup phase and cleaned up with them. Saved to `workspaces.json`
+//! beside `tasks.json` and broadcast to control sockets on every change.
+
+pub mod git;
+pub(crate) mod lifecycle;
+pub use lifecycle::{clean_up, owns_branch, reopen_window, setup, window_of, Cleanup};
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use serde::{Deserialize, Serialize};
+use tokio::sync::broadcast;
+use uuid::Uuid;
+
+use crate::tasks::TaskId;
+
+pub type WorkspaceId = u64;
+
+pub const FILE_NAME: &str = "workspaces.json";
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
+pub enum WorkspacePhase {
+    /// Resolving the repository and creating the branch, worktree, and window.
+    Setup,
+    /// Ready to work in.
+    Active,
+    /// Setup failed; `error` says why. It can be retried or cleaned up.
+    Error,
+    /// The worktree and window were removed; kept for its history.
+    CleanedUp,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
+pub struct Workspace {
+    #[cfg_attr(test, ts(type = "number"))]
+    pub id: WorkspaceId,
+    pub title: String,
+    /// As submitted: a directory in a repository, or a URL to clone.
+    pub repo: String,
+    /// The repository's main worktree, once resolved.
+    pub repo_root: Option<String>,
+    /// The repository's name: its main worktree's, not a linked one's.
+    pub repo_name: Option<String>,
+    /// The branch it starts from: as asked for (`None` for the remote's
+    /// default) until setup resolves it.
+    pub base: Option<String>,
+    /// The commit it started from, which reviews diff against.
+    pub base_commit: Option<String>,
+    pub branch: Option<String>,
+    pub worktree: Option<String>,
+    pub session_id: Option<Uuid>,
+    /// The session was created for it, and goes with it if empty.
+    pub created_session: bool,
+    pub window_id: Option<Uuid>,
+    /// The window's first pane, a shell in the worktree.
+    pub shell_pane: Option<Uuid>,
+    /// The task it belongs to, which decides when it's cleaned up.
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub owner: Option<TaskId>,
+    pub phase: WorkspacePhase,
+    /// Why setup failed.
+    pub error: Option<String>,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub created_at: u64,
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub cleaned_up_at: Option<u64>,
+}
+
+impl Workspace {
+    /// A workspace about to be set up.
+    pub fn new(id: WorkspaceId, title: String, repo: String, owner: Option<TaskId>) -> Self {
+        Self {
+            id,
+            title,
+            repo,
+            repo_root: None,
+            repo_name: None,
+            base: None,
+            base_commit: None,
+            branch: None,
+            worktree: None,
+            session_id: None,
+            created_session: false,
+            window_id: None,
+            shell_pane: None,
+            owner,
+            phase: WorkspacePhase::Setup,
+            error: None,
+            created_at: crate::tasks::now(),
+            cleaned_up_at: None,
+        }
+    }
+
+    pub fn cleaned_up(&self) -> bool {
+        self.phase == WorkspacePhase::CleanedUp
+    }
+
+    /// Where Git commands about it run: the worktree while it's there, else
+    /// the repository.
+    pub fn dir(&self) -> Option<PathBuf> {
+        self.worktree
+            .as_deref()
+            .filter(|w| Path::new(w).is_dir())
+            .or(self.repo_root.as_deref())
+            .map(PathBuf::from)
+    }
+
+    /// Whether a pane in `window`, with `cwd`, is in it: in its window, or
+    /// with its shell in its worktree.
+    pub fn holds(&self, window: Option<Uuid>, cwd: Option<&str>) -> bool {
+        if self.cleaned_up() {
+            return false;
+        }
+        (window.is_some() && self.window_id == window)
+            || self
+                .worktree
+                .as_ref()
+                .zip(cwd)
+                .is_some_and(|(worktree, cwd)| Path::new(cwd).starts_with(worktree))
+    }
+}
+
+/// What `workspaces.json` holds.
+#[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
+pub struct Saved {
+    #[serde(default)]
+    pub next_id: WorkspaceId,
+    #[serde(default)]
+    pub workspaces: Vec<Workspace>,
+}
+
+impl Saved {
+    pub fn get(&self, id: WorkspaceId) -> Option<&Workspace> {
+        self.workspaces.iter().find(|w| w.id == id)
+    }
+
+    pub fn get_mut(&mut self, id: WorkspaceId) -> Option<&mut Workspace> {
+        self.workspaces.iter_mut().find(|w| w.id == id)
+    }
+
+    /// Adds the workspace `make` returns, given its number.
+    pub fn insert(&mut self, make: impl FnOnce(WorkspaceId) -> Workspace) -> WorkspaceId {
+        let id = self.next_id.max(1);
+        self.next_id = id + 1;
+        self.workspaces.push(make(id));
+        id
+    }
+
+    pub fn remove(&mut self, id: WorkspaceId) -> Option<Workspace> {
+        let index = self.workspaces.iter().position(|w| w.id == id)?;
+        Some(self.workspaces.remove(index))
+    }
+
+    pub(crate) fn read(path: &Path) -> Self {
+        match std::fs::read(path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|error| {
+                tracing::warn!("ignoring {}: {error}", path.display());
+                Self::default()
+            }),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Self::default(),
+            Err(error) => {
+                tracing::warn!("cannot read {}: {error}", path.display());
+                Self::default()
+            }
+        }
+    }
+
+    pub(crate) fn write(&self, path: &Path) -> std::io::Result<()> {
+        let json = serde_json::to_vec_pretty(self).unwrap();
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, json).and_then(|()| std::fs::rename(&tmp, path))
+    }
+}
+
+#[derive(Default)]
+struct Inner {
+    saved: Saved,
+    path: Option<PathBuf>,
+}
+
+/// Every workspace, saved on each change and broadcast to control sockets.
+/// Its lock is taken after the tasks', never before, so a task and the
+/// workspace it owns change together.
+pub struct Workspaces {
+    inner: Mutex<Inner>,
+    events: broadcast::Sender<String>,
+}
+
+impl Workspaces {
+    pub fn new(events: broadcast::Sender<String>) -> Self {
+        Self {
+            inner: Mutex::default(),
+            events,
+        }
+    }
+
+    /// Takes `saved` as loaded from `path`, and saves changes there from now on.
+    pub(crate) fn set_loaded(&self, path: PathBuf, saved: Saved) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.saved = saved;
+        inner.path = Some(path);
+        drop(inner);
+        self.publish();
+    }
+
+    pub fn list(&self) -> Vec<Workspace> {
+        self.inner.lock().unwrap().saved.workspaces.clone()
+    }
+
+    pub fn get(&self, id: WorkspaceId) -> Option<Workspace> {
+        self.inner.lock().unwrap().saved.get(id).cloned()
+    }
+
+    /// Changes a workspace, then saves and broadcasts if `f` changed it.
+    pub fn update<R>(&self, id: WorkspaceId, f: impl FnOnce(&mut Workspace) -> R) -> Option<R> {
+        self.transact(|saved| saved.get_mut(id).map(f))
+    }
+
+    /// Changes any workspaces under one lock, then saves and broadcasts if
+    /// they changed.
+    pub(crate) fn transact<R>(&self, f: impl FnOnce(&mut Saved) -> R) -> R {
+        let mut inner = self.inner.lock().unwrap();
+        let before = inner.saved.clone();
+        let result = f(&mut inner.saved);
+        if inner.saved != before {
+            Self::save(&inner);
+            drop(inner);
+            self.publish();
+        }
+        result
+    }
+
+    /// `ServerMessage::Workspaces` with every workspace.
+    pub fn message(&self) -> String {
+        serde_json::to_string(&crate::ws::control::ServerMessage::Workspaces {
+            workspaces: self.list(),
+        })
+        .unwrap()
+    }
+
+    fn publish(&self) {
+        let _ = self.events.send(self.message());
+    }
+
+    fn save(inner: &Inner) {
+        let Some(path) = &inner.path else { return };
+        if let Err(error) = inner.saved.write(path) {
+            tracing::warn!("cannot save {}: {error}", path.display());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_from_one_and_saves_changes() {
+        let dir = std::env::temp_dir().join(format!("btmux-ws-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(FILE_NAME);
+        let (events, mut rx) = broadcast::channel(16);
+        let workspaces = Workspaces::new(events);
+        workspaces.set_loaded(path.clone(), Saved::default());
+        let id = workspaces.transact(|saved| {
+            saved.insert(|id| Workspace::new(id, "t".into(), "/r".into(), Some(4)))
+        });
+        assert_eq!(id, 1);
+        workspaces.update(id, |w| w.branch = Some("task-4".into()));
+        let saved = Saved::read(&path);
+        assert_eq!(saved.next_id, 2);
+        assert_eq!(saved.workspaces[0].branch.as_deref(), Some("task-4"));
+        assert_eq!(saved.workspaces[0].owner, Some(4));
+        let mut last = None;
+        while let Ok(message) = rx.try_recv() {
+            last = Some(message);
+        }
+        let message: serde_json::Value = serde_json::from_str(&last.unwrap()).unwrap();
+        assert_eq!(message["type"], "workspaces");
+        assert_eq!(message["workspaces"][0]["phase"], "setup");
+        // No change, no message.
+        workspaces.update(id, |w| w.branch = Some("task-4".into()));
+        assert!(rx.try_recv().is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn holds_panes_in_its_window_or_worktree() {
+        let mut ws = Workspace::new(1, "t".into(), "/r".into(), None);
+        let window = Uuid::new_v4();
+        ws.window_id = Some(window);
+        ws.worktree = Some("/r-task-1".into());
+        assert!(ws.holds(Some(window), None));
+        assert!(ws.holds(None, Some("/r-task-1/src")));
+        assert!(!ws.holds(Some(Uuid::new_v4()), Some("/r")));
+        ws.phase = WorkspacePhase::CleanedUp;
+        assert!(!ws.holds(Some(window), None));
+    }
+}

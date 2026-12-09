@@ -62,6 +62,7 @@ mod upgrade_status;
 mod vscode;
 mod wallpaper;
 mod widget;
+mod workspaces;
 mod worktree;
 mod ws;
 

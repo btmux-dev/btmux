@@ -330,6 +330,8 @@ export function useControlSocket() {
         } else if (msg.type === 'tasks') {
           useStore.getState().setTasks(msg.tasks);
           clearTaskToasts(msg.tasks);
+        } else if (msg.type === 'workspaces') {
+          useStore.getState().setWorkspaces(msg.workspaces);
         } else if (msg.type === 'task_profiles') {
           useStore.getState().setTaskProfiles(msg.profiles);
         }

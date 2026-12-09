@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    Attention, Dependency, MergeMode, Phase, StepKind, Task, TaskAction, TaskId, TaskPr,
+    Attention, Dependency, MergeMode, Phase, Placed, StepKind, Task, TaskAction, TaskId, TaskPr,
     TaskRequest, Tasks,
 };
 use crate::session::manager::SessionManager;
@@ -115,19 +115,20 @@ pub struct TaskSummary {
     pub usage: Option<crate::telemetry::AgentUsage>,
 }
 
-impl From<&Task> for TaskSummary {
-    fn from(task: &Task) -> Self {
+impl From<&Placed> for TaskSummary {
+    fn from(task: &Placed) -> Self {
+        let workspace = task.workspace.as_ref();
         Self {
             id: task.id,
             title: task.title.clone(),
             state: TaskState::of(task),
             phase: task.phase,
-            repo: task.repo_root.as_ref().unwrap_or(&task.repo).clone(),
-            base: task.base.clone(),
-            branch: task.branch.clone(),
-            worktree: task.worktree.clone(),
-            session_id: task.session_id,
-            window_id: task.window_id,
+            repo: task.repo_root().unwrap_or(&task.repo).to_owned(),
+            base: task.base().map(str::to_owned),
+            branch: task.branch().map(str::to_owned),
+            worktree: task.worktree().map(str::to_owned),
+            session_id: workspace.and_then(|w| w.session_id),
+            window_id: task.window_id(),
             step: task.current_step().map(|step| CurrentStep {
                 number: task.steps.len(),
                 kind: step.kind,
@@ -283,7 +284,7 @@ pub async fn create(
     let id = super::submit(&mgr, request, dependencies, draft).map_err(CreateError::Invalid)?;
     let task = mgr
         .tasks
-        .get(id)
+        .placed(id)
         .ok_or_else(|| CreateError::Invalid("The task was deleted".into()))?;
     Ok((&task).into())
 }
@@ -313,7 +314,7 @@ pub async fn act(
     let Some(created) = super::act(state, id, action).await? else {
         return Ok(None);
     };
-    let task = state.read().await.tasks.get(created);
+    let task = state.read().await.tasks.placed(created);
     Ok(task.map(|task| (&task).into()))
 }
 
@@ -330,7 +331,7 @@ pub async fn wait(
     loop {
         // Before reading, so a change after it isn't missed.
         changed.borrow_and_update();
-        let task = state.read().await.tasks.get(id)?;
+        let task = state.read().await.tasks.placed(id)?;
         let draft = task.phase == Phase::Draft;
         let reached = states.contains(&TaskState::of(&task));
         if reached || draft || tokio::time::Instant::now() >= deadline {
@@ -361,27 +362,18 @@ impl TaskCaller {
     }
 }
 
-/// The unfinished task `pane` belongs to: one of its agents', in its window,
-/// or with its shell in its worktree.
+/// The unfinished task `pane` belongs to: one of its agents', or the owner
+/// of the workspace it's in (its window, or its shell in the worktree).
 fn task_of_pane(mgr: &SessionManager, pane: Uuid) -> Option<TaskId> {
-    let window = mgr
-        .sessions
-        .iter()
-        .flat_map(|s| &s.windows)
-        .find(|w| w.panes.iter().any(|p| p.id == pane))
-        .map(|w| w.id);
+    let window = crate::workspaces::window_of(mgr, pane);
     let cwd = mgr.find_pane(pane).and_then(|p| p.pty.local_cwd());
-    mgr.tasks.list().into_iter().find_map(|task| {
+    mgr.tasks.list_placed().into_iter().find_map(|task| {
         let within = active(&task)
             && (task.agent_panes().contains(&pane)
-                || (window.is_some() && task.window_id == window)
                 || task
-                    .worktree
+                    .workspace
                     .as_ref()
-                    .zip(cwd.as_ref())
-                    .is_some_and(|(worktree, cwd)| {
-                        std::path::Path::new(cwd).starts_with(worktree)
-                    }));
+                    .is_some_and(|w| w.holds(window, cwd.as_deref())));
         within.then_some(task.id)
     })
 }
@@ -587,11 +579,12 @@ mod tests {
         let error = refuse_agents(&state, caller).await.unwrap_err();
         assert!(error.contains(&format!("task {id}")), "{error}");
         let window = state.read().await.sessions.last().unwrap().windows[0].id;
-        set(Box::new(move |t| {
-            t.implementer_pane = None;
-            t.window_id = Some(window);
-        }))
-        .await;
+        set(Box::new(move |t| t.implementer_pane = None)).await;
+        state
+            .read()
+            .await
+            .tasks
+            .set_workspace(id, |w| w.window_id = Some(window));
         assert!(refuse_agents(&state, caller).await.is_err());
 
         set(Box::new(|t| t.phase = Phase::Canceled)).await;

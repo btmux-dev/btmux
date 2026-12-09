@@ -53,7 +53,7 @@ fn no_task(id: TaskId) -> Response {
     ),
 ))]
 pub(crate) async fn list_tasks(State(state): State<AppState>) -> Response {
-    let tasks = state.read().await.tasks.list();
+    let tasks = state.read().await.tasks.list_placed();
     Json(tasks.iter().map(TaskSummary::from).collect::<Vec<_>>()).into_response()
 }
 
@@ -519,7 +519,11 @@ pub fn launch_args(
 async fn agent(State(state): State<AppState>, Path(pane_id): Path<Uuid>) -> Response {
     let (task, index, config) = {
         let mgr = state.read().await;
-        let Some((task, index)) = mgr.tasks.step_of_pane(pane_id) else {
+        let Some((task, index)) = mgr
+            .tasks
+            .step_of_pane(pane_id)
+            .and_then(|(task, index)| Some((mgr.tasks.placed(task.id)?, index)))
+        else {
             return (
                 StatusCode::NOT_FOUND,
                 "No task step runs in this pane".to_string(),
@@ -529,7 +533,7 @@ async fn agent(State(state): State<AppState>, Path(pane_id): Path<Uuid>) -> Resp
         (task, index, mgr.tasks_config().clone())
     };
     let step = &task.steps[index];
-    let agy_settings = match (&task.worktree, dirs::home_dir()) {
+    let agy_settings = match (task.worktree(), dirs::home_dir()) {
         (Some(worktree), Some(home))
             if step.agent.cli == AgentCli::Agy && config.trust_worktrees =>
         {

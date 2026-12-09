@@ -2402,9 +2402,11 @@ mod pane_notification_tests {
         let (agent, window_id) = (window.panes[0].id, window.id);
         let other = manager.split_pane(agent, "v", None, false).await.unwrap();
         let id = crate::tasks::create(&manager, crate::tasks::tests::spec()).unwrap();
+        manager
+            .tasks
+            .set_workspace(id, |w| w.window_id = Some(window_id));
         manager.tasks.update(id, |task| {
             task.phase = crate::tasks::Phase::Running;
-            task.window_id = Some(window_id);
             let mut step = crate::tasks::Step::new(
                 crate::tasks::StepKind::Implement,
                 None,

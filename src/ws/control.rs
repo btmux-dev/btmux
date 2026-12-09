@@ -142,6 +142,7 @@ fn initial_messages(mgr: &crate::session::manager::SessionManager) -> Vec<String
         .unwrap(),
     );
     messages.push(mgr.tasks.message());
+    messages.push(mgr.workspaces.message());
     messages.push(mgr.tasks.profiles.message());
     messages
 }
@@ -1429,6 +1430,10 @@ pub enum ServerMessage {
     Tasks {
         tasks: Vec<crate::tasks::Task>,
     },
+    /// Every workspace; sent on connect and on change.
+    Workspaces {
+        workspaces: Vec<crate::workspaces::Workspace>,
+    },
     /// Every task profile; sent on connect and on change.
     TaskProfiles {
         profiles: Vec<crate::tasks::profiles::TaskProfile>,
@@ -1580,10 +1585,10 @@ mod tests {
             Err(tokio::sync::broadcast::error::RecvError::Lagged(_))
         ));
         let state = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
-        let [config, snapshot, update, sandbox, github, popups, widgets, contexts, tasks, profiles] =
+        let [config, snapshot, update, sandbox, github, popups, widgets, contexts, tasks, workspaces, profiles] =
             &resynchronize(&mut events, &state).await[..]
         else {
-            panic!("expected config, state, update, sandbox, github, popups, widgets, chat contexts, tasks, and task profiles");
+            panic!("expected config, state, update, sandbox, github, popups, widgets, chat contexts, tasks, workspaces, and task profiles");
         };
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(contexts).unwrap(),
@@ -1592,6 +1597,10 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(tasks).unwrap(),
             serde_json::json!({"type": "tasks", "tasks": []})
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(workspaces).unwrap(),
+            serde_json::json!({"type": "workspaces", "workspaces": []})
         );
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(profiles).unwrap(),

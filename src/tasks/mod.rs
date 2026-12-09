@@ -9,7 +9,8 @@ pub mod cli;
 pub mod control;
 mod deps;
 pub use deps::{Dependency, OnCancel};
-mod git;
+pub(crate) mod git;
+mod migrate;
 pub(crate) use git::merge_conflicts;
 pub mod profiles;
 mod prompts;
@@ -25,6 +26,7 @@ use tokio::sync::{broadcast, watch, Notify};
 use uuid::Uuid;
 
 use crate::telemetry::{Accepted, AgentUsage};
+use crate::workspaces::{Workspace, WorkspaceId, Workspaces};
 use crate::AppState;
 
 pub use crate::chat::drivers::Permissions;
@@ -788,16 +790,15 @@ pub struct Task {
     pub id: TaskId,
     pub title: String,
     pub body: String,
-    /// As submitted; `repo_root` once resolved.
+    /// As submitted; its workspace has it resolved.
     pub repo: String,
-    pub repo_root: Option<String>,
-    /// The repository's name: its main worktree's, not a linked one's.
+    /// The name of the repository `repo` names, for drafts and blocked
+    /// tasks; its workspace has it once resolved.
     #[serde(default)]
     pub repo_name: Option<String>,
-    /// The base branch, once resolved.
+    /// The base branch asked for, `None` for the remote's default; its
+    /// workspace has the one it started from.
     pub base: Option<String>,
-    /// What the worktree started from, which reviews diff against.
-    pub base_commit: Option<String>,
     #[serde(default)]
     pub plan: Option<PlanStage>,
     /// The planner's agent when it implements.
@@ -824,19 +825,15 @@ pub struct Task {
     pub finished_at: Option<u64>,
     pub phase: Phase,
     pub steps: Vec<Step>,
-    pub session_id: Option<Uuid>,
-    pub window_id: Option<Uuid>,
-    /// The window's first pane, a shell in the worktree.
-    pub shell_pane: Option<Uuid>,
+    /// Where it works: its worktree, branch, and window, created in setup.
+    #[serde(default)]
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub workspace: Option<WorkspaceId>,
     /// The pane the planner runs in, for revisions.
     #[serde(default)]
     pub planner_pane: Option<Uuid>,
     /// The pane the implementer runs in, for fixes.
     pub implementer_pane: Option<Uuid>,
-    pub worktree: Option<String>,
-    pub branch: Option<String>,
-    /// The session was created for this task, and goes with it if empty.
-    pub created_session: bool,
     pub pr: Option<TaskPr>,
     /// Unix seconds when the forge accepted a merge, which may only queue it
     /// or turn on auto-merge; the task is merged once the forge says so.
@@ -868,8 +865,6 @@ pub struct Task {
     /// The sum of its steps' usage; `None` if none reported any.
     #[serde(default)]
     pub usage: Option<AgentUsage>,
-    /// The worktree and window were removed.
-    pub cleaned_up: bool,
     /// The pull request's checks each time the task was ready, oldest first.
     #[serde(default)]
     pub check_rounds: Vec<ChecksRound>,
@@ -1119,6 +1114,76 @@ impl Task {
     }
 }
 
+/// A task with the workspace it owns, as one snapshot.
+#[derive(Clone, Debug)]
+pub struct Placed {
+    pub task: Task,
+    pub workspace: Option<Workspace>,
+}
+
+impl std::ops::Deref for Placed {
+    type Target = Task;
+
+    fn deref(&self) -> &Task {
+        &self.task
+    }
+}
+
+impl std::ops::DerefMut for Placed {
+    fn deref_mut(&mut self) -> &mut Task {
+        &mut self.task
+    }
+}
+
+impl Placed {
+    pub fn worktree(&self) -> Option<&str> {
+        self.workspace.as_ref()?.worktree.as_deref()
+    }
+
+    pub fn branch(&self) -> Option<&str> {
+        self.workspace.as_ref()?.branch.as_deref()
+    }
+
+    /// The base branch: the one it started from, else the one asked for.
+    pub fn base(&self) -> Option<&str> {
+        self.workspace
+            .as_ref()
+            .and_then(|w| w.base.as_deref())
+            .or(self.task.base.as_deref())
+    }
+
+    /// What the worktree started from, which reviews diff against.
+    pub fn base_commit(&self) -> Option<&str> {
+        self.workspace.as_ref()?.base_commit.as_deref()
+    }
+
+    pub fn repo_root(&self) -> Option<&str> {
+        self.workspace.as_ref()?.repo_root.as_deref()
+    }
+
+    pub fn window_id(&self) -> Option<Uuid> {
+        self.workspace.as_ref()?.window_id
+    }
+
+    /// The window's first pane, a shell in the worktree.
+    pub fn shell_pane(&self) -> Option<Uuid> {
+        self.workspace.as_ref()?.shell_pane
+    }
+
+    /// The worktree and window were removed.
+    pub fn cleaned_up(&self) -> bool {
+        self.workspace.as_ref().is_some_and(Workspace::cleaned_up)
+    }
+
+    /// Where Git and forge commands about it run.
+    pub fn dir(&self) -> Result<PathBuf, String> {
+        self.workspace
+            .as_ref()
+            .and_then(Workspace::dir)
+            .ok_or_else(|| "The task has no repository".into())
+    }
+}
+
 /// What can be done to a task.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -1205,6 +1270,9 @@ struct Inner {
 /// and broadcast to control sockets.
 pub struct Tasks {
     inner: Mutex<Inner>,
+    /// Where tasks work; locked after `inner`, so a task and its workspace
+    /// change together.
+    workspaces: Arc<Workspaces>,
     events: broadcast::Sender<String>,
     wake: Arc<Notify>,
     /// Sent on every change.
@@ -1214,9 +1282,10 @@ pub struct Tasks {
 }
 
 impl Tasks {
-    pub fn new(events: broadcast::Sender<String>) -> Self {
+    pub fn new(events: broadcast::Sender<String>, workspaces: Arc<Workspaces>) -> Self {
         Self {
             inner: Mutex::default(),
+            workspaces,
             profiles: profiles::Profiles::new(events.clone()),
             events,
             wake: Arc::default(),
@@ -1224,30 +1293,56 @@ impl Tasks {
         }
     }
 
-    /// Loads the saved tasks, and the profiles beside them, and saves changes
-    /// to `path` from now on.
+    /// Loads the saved tasks, and the workspaces and profiles beside them,
+    /// and saves changes to `path` from now on. Tasks saved before
+    /// workspaces get theirs (`migrate`).
     pub fn load(&self, path: PathBuf) {
-        let saved = match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice::<Saved>(&bytes).unwrap_or_else(|error| {
-                tracing::warn!("ignoring {}: {error}", path.display());
-                Saved::default()
-            }),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Saved::default(),
+        let raw = match std::fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes)
+                .map_err(|error| tracing::warn!("ignoring {}: {error}", path.display()))
+                .ok(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(error) => {
                 tracing::warn!("cannot read {}: {error}", path.display());
-                Saved::default()
+                None
             }
         };
+        let mut saved = raw
+            .as_ref()
+            .and_then(|raw| {
+                Saved::deserialize(raw)
+                    .map_err(|error| tracing::warn!("ignoring {}: {error}", path.display()))
+                    .ok()
+            })
+            .unwrap_or_default();
+        let workspaces_path = path.with_file_name(crate::workspaces::FILE_NAME);
+        let mut workspaces = crate::workspaces::Saved::read(&workspaces_path);
+        let converted = raw
+            .as_ref()
+            .is_some_and(|raw| migrate::convert(raw, &mut saved.tasks, &mut workspaces));
+        // Workspaces first: an old tasks.json beside them reuses them.
+        let converted = converted && {
+            tracing::info!("giving tasks in {} their workspaces", path.display());
+            let written = workspaces.write(&workspaces_path);
+            if let Err(error) = &written {
+                tracing::warn!("cannot save {}: {error}", workspaces_path.display());
+            }
+            written.is_ok()
+        };
+        self.workspaces.set_loaded(workspaces_path, workspaces);
         self.profiles.load(path.with_file_name(profiles::FILE_NAME));
         let mut inner = self.inner.lock().unwrap();
         inner.saved = saved;
         inner.stopped_at = inner.saved.stopped_at.take();
         for task in &mut inner.saved.tasks {
             if task.repo_name.is_none() {
-                task.repo_name = repo_name(task.repo_root.as_ref().unwrap_or(&task.repo));
+                task.repo_name = repo_name(&task.repo);
             }
         }
         inner.path = Some(path);
+        if converted {
+            Self::save(&mut inner);
+        }
         drop(inner);
         self.publish();
     }
@@ -1284,6 +1379,77 @@ impl Tasks {
     pub fn get(&self, id: TaskId) -> Option<Task> {
         let inner = self.inner.lock().unwrap();
         inner.saved.tasks.iter().find(|t| t.id == id).cloned()
+    }
+
+    fn place(&self, task: &Task) -> Placed {
+        Placed {
+            task: task.clone(),
+            workspace: task.workspace.and_then(|id| self.workspaces.get(id)),
+        }
+    }
+
+    /// Gives task `id` a workspace if it has none, active, then changes it.
+    #[cfg(test)]
+    pub(crate) fn set_workspace(&self, id: TaskId, f: impl FnOnce(&mut Workspace)) -> WorkspaceId {
+        let mut inner = self.inner.lock().unwrap();
+        let task = inner.saved.tasks.iter_mut().find(|t| t.id == id).unwrap();
+        let workspace = match task.workspace {
+            Some(workspace) => workspace,
+            None => self.workspaces.transact(|saved| {
+                saved.insert(|ws| Workspace {
+                    phase: crate::workspaces::WorkspacePhase::Active,
+                    ..Workspace::new(ws, task.title.clone(), task.repo.clone(), Some(id))
+                })
+            }),
+        };
+        task.workspace = Some(workspace);
+        Self::save(&mut inner);
+        drop(inner);
+        self.publish();
+        self.workspaces.update(workspace, f);
+        workspace
+    }
+
+    /// Task `id` with its workspace.
+    pub fn placed(&self, id: TaskId) -> Option<Placed> {
+        let inner = self.inner.lock().unwrap();
+        let task = inner.saved.tasks.iter().find(|t| t.id == id)?;
+        Some(self.place(task))
+    }
+
+    /// Every task with its workspace.
+    pub fn list_placed(&self) -> Vec<Placed> {
+        let inner = self.inner.lock().unwrap();
+        inner.saved.tasks.iter().map(|t| self.place(t)).collect()
+    }
+
+    /// The workspace task `id` owns, created for it while it sets up.
+    pub fn own_workspace(&self, id: TaskId) -> Result<WorkspaceId, String> {
+        let mut inner = self.inner.lock().unwrap();
+        let task = inner
+            .saved
+            .tasks
+            .iter_mut()
+            .find(|t| t.id == id)
+            .ok_or_else(|| format!("No task #{id}"))?;
+        if let Some(workspace) = task.workspace {
+            return Ok(workspace);
+        }
+        if task.phase != Phase::Setup {
+            return Err("The task isn't setting up".into());
+        }
+        let workspace = self.workspaces.transact(|saved| {
+            saved.insert(|ws| Workspace {
+                repo_name: task.repo_name.clone(),
+                base: task.base.clone(),
+                ..Workspace::new(ws, task.title.clone(), task.repo.clone(), Some(id))
+            })
+        });
+        task.workspace = Some(workspace);
+        Self::save(&mut inner);
+        drop(inner);
+        self.publish();
+        Ok(workspace)
     }
 
     /// Changes a task, then saves and broadcasts if `f` changed it.
@@ -1360,6 +1526,9 @@ impl Tasks {
                 return Err("Cancel the task first".into());
             }
             deps::forget(id, tasks);
+            if let Some(workspace) = tasks[index].workspace {
+                self.workspaces.transact(|saved| saved.remove(workspace));
+            }
             tasks.remove(index);
             Ok(())
         };
@@ -1615,7 +1784,7 @@ fn check_repo(repo: &str) -> Result<String, String> {
 
 /// The name of the repository `repo` (a clone URL or a directory in it)
 /// names, as its main worktree has it.
-fn repo_name(repo: &str) -> Option<String> {
+pub(crate) fn repo_name(repo: &str) -> Option<String> {
     if git::is_url(repo) {
         return git::clone_name(repo);
     }
@@ -1705,9 +1874,7 @@ fn checked(spec: TaskSpec, config: &crate::config::TasksConfig) -> Result<Task, 
         body,
         repo_name: repo_name(&repo),
         repo,
-        repo_root: None,
         base,
-        base_commit: None,
         planner_implements,
         plan,
         implementer,
@@ -1722,14 +1889,9 @@ fn checked(spec: TaskSpec, config: &crate::config::TasksConfig) -> Result<Task, 
         finished_at: None,
         phase: Phase::Setup,
         steps: Vec::new(),
-        session_id: None,
-        window_id: None,
-        shell_pane: None,
+        workspace: None,
         planner_pane: None,
         implementer_pane: None,
-        worktree: None,
-        branch: None,
-        created_session: false,
         pr: None,
         merge_requested_at: None,
         merge_duration: None,
@@ -1739,7 +1901,6 @@ fn checked(spec: TaskSpec, config: &crate::config::TasksConfig) -> Result<Task, 
         attention: None,
         waits: Vec::new(),
         usage: None,
-        cleaned_up: false,
         check_rounds: Vec::new(),
         request: None,
         dependencies: Vec::new(),
@@ -1748,12 +1909,16 @@ fn checked(spec: TaskSpec, config: &crate::config::TasksConfig) -> Result<Task, 
 }
 
 /// A task's settings as it ran, spelled out, for a new draft like it.
-fn spec_of(task: &Task) -> TaskSpec {
+fn spec_of(task: &Task, workspace: Option<&Workspace>) -> TaskSpec {
     TaskSpec {
         title: task.title.clone(),
         body: task.body.clone(),
-        repo: task.repo_root.clone().unwrap_or_else(|| task.repo.clone()),
-        base: task.base.clone(),
+        repo: workspace
+            .and_then(|w| w.repo_root.clone())
+            .unwrap_or_else(|| task.repo.clone()),
+        base: workspace
+            .and_then(|w| w.base.clone())
+            .or_else(|| task.base.clone()),
         plan: task.plan.clone(),
         implementer: (!task.planner_implements).then(|| task.implementer.clone()),
         stages: task.stages.clone(),
@@ -1936,7 +2101,7 @@ async fn act_inner(
         .read()
         .await
         .tasks
-        .get(id)
+        .placed(id)
         .ok_or_else(|| format!("No task #{id}"))?;
     let done: Result<(), String> = match action {
         TaskAction::Cancel => {
@@ -1965,9 +2130,13 @@ async fn act_inner(
                     task.request = None;
                     Ok((task.clone(), asked))
                 });
-                let (task, asked) = canceled.ok_or_else(|| format!("No task #{id}"))??;
+                let (canceled, asked) = canceled.ok_or_else(|| format!("No task #{id}"))??;
+                let task = Placed {
+                    task: canceled,
+                    ..task
+                };
                 for pane in task.agent_panes() {
-                    if Some(pane) != task.shell_pane && mgr.find_pane(pane).is_some() {
+                    if Some(pane) != task.shell_pane() && mgr.find_pane(pane).is_some() {
                         close_agent_pane(state, &mut mgr, pane);
                     }
                 }
@@ -1980,10 +2149,8 @@ async fn act_inner(
             // Auto-merge that btmux turned on; a merge queue keeps its entry.
             if let Some(pr) = requested {
                 let shell = state.read().await.shell().to_owned();
-                if let Some(dir) = task.worktree.as_deref().or(task.repo_root.as_deref()) {
-                    if let Err(error) =
-                        git::pr_disable_auto(&shell, std::path::Path::new(dir), pr.forge, &pr.url)
-                            .await
+                if let Ok(dir) = task.dir() {
+                    if let Err(error) = git::pr_disable_auto(&shell, &dir, pr.forge, &pr.url).await
                     {
                         tracing::warn!("task #{id}: {error}");
                     }
@@ -2221,6 +2388,7 @@ async fn act_inner(
             false => Err("The task isn't ready to merge".into()),
         },
         TaskAction::SetMerge { merge } => {
+            let cleaned_up = task.cleaned_up();
             let mgr = state.read().await;
             let claimed = mgr.tasks.update(id, |task| {
                 if task.phase == Phase::Draft {
@@ -2229,7 +2397,7 @@ async fn act_inner(
                 if task.phase == Phase::Blocked {
                     return Err(BLOCKED);
                 }
-                if task.phase.finished() || task.phase == Phase::Merged || task.cleaned_up {
+                if task.phase.finished() || task.phase == Phase::Merged || cleaned_up {
                     return Err("The task has finished");
                 }
                 if task.merge_in_flight {
@@ -2252,8 +2420,12 @@ async fn act_inner(
             let claimed = claimed.ok_or_else(|| format!("No task #{id}"))??;
             mgr.tasks.wake();
             drop(mgr);
-            let Some(task) = claimed else {
+            let Some(claimed) = claimed else {
                 return Ok(None);
+            };
+            let task = Placed {
+                task: claimed,
+                ..task
             };
             let withdrawn = runner::withdraw_merge(state, &task).await;
             let mgr = state.read().await;
@@ -2284,7 +2456,7 @@ async fn act_inner(
             ) {
                 return Err("Cancel the task first".into());
             }
-            if task.cleaned_up {
+            if task.cleaned_up() {
                 return Err("Already cleaned up".into());
             }
             if task.merge_in_flight {
@@ -2381,7 +2553,7 @@ async fn act_inner(
                 }
                 task.phase = Phase::Draft;
                 if task.request.is_none() {
-                    task.request = Some(TaskRequest::Explicit(spec_of(task)));
+                    task.request = Some(TaskRequest::Explicit(spec_of(task, None)));
                 }
                 Ok(())
             });
@@ -2409,7 +2581,9 @@ fn duplicate(mgr: &crate::session::manager::SessionManager, id: TaskId) -> Resul
         if !task.phase.finished() {
             return Err("Only a finished task can be duplicated".into());
         }
-        let draft = draft_of(profiles, TaskRequest::Explicit(spec_of(task)), config)?;
+        let workspace = task.workspace.and_then(|w| mgr.workspaces.get(w));
+        let spec = spec_of(task, workspace.as_ref());
+        let draft = draft_of(profiles, TaskRequest::Explicit(spec), config)?;
         let dependencies = task
             .dependencies
             .iter()
@@ -3319,17 +3493,18 @@ pub(crate) mod tests {
             let refused = set(MergeMode::Auto).await.unwrap_err();
             assert!(refused.contains("finished"), "{refused}");
         }
-        update(&|task| {
-            task.phase = Phase::Ready;
-            task.cleaned_up = true;
-        })
-        .await;
+        update(&|task| task.phase = Phase::Ready).await;
+        let cleaned = |phase| {
+            let state = state.clone();
+            async move {
+                let mgr = state.read().await;
+                mgr.tasks.set_workspace(id, |w| w.phase = phase);
+            }
+        };
+        cleaned(crate::workspaces::WorkspacePhase::CleanedUp).await;
         assert!(set(MergeMode::Auto).await.is_err());
-        update(&|task| {
-            task.phase = Phase::Draft;
-            task.cleaned_up = false;
-        })
-        .await;
+        cleaned(crate::workspaces::WorkspacePhase::Active).await;
+        update(&|task| task.phase = Phase::Draft).await;
         let refused = set(MergeMode::Auto).await.unwrap_err();
         assert!(refused.contains("draft"), "{refused}");
         assert_eq!(get().await.merge, MergeMode::Manual);
@@ -3435,7 +3610,6 @@ esac
         mgr.tasks.update(id, |task| {
             task.phase = Phase::Ready;
             task.merge = MergeMode::Auto;
-            task.repo_root = Some(gh.dir.to_string_lossy().into_owned());
             task.merge_requested_at = Some(1);
             task.merge_armed = true;
             task.pr = Some(TaskPr {
@@ -3452,6 +3626,9 @@ esac
                 checks_done: 0,
                 checks_total: 0,
             });
+        });
+        mgr.tasks.set_workspace(id, |w| {
+            w.repo_root = Some(gh.dir.to_string_lossy().into_owned());
         });
         (std::sync::Arc::new(tokio::sync::RwLock::new(mgr)), id)
     }
@@ -3542,7 +3719,7 @@ esac
                 }
             });
             if disarming {
-                let task = state.read().await.tasks.get(id).unwrap();
+                let task = state.read().await.tasks.placed(id).unwrap();
                 runner::disarm(&state, &task).await.unwrap();
             } else {
                 let manual = TaskAction::SetMerge {
@@ -4189,8 +4366,12 @@ esac
             fixer: Fixer::Implementer,
         };
         let root = std::env::temp_dir().join("repo-root").display().to_string();
+        state
+            .read()
+            .await
+            .tasks
+            .set_workspace(original, |w| w.repo_root = Some(root.clone()));
         state.read().await.tasks.update(original, |t| {
-            t.repo_root = Some(root.clone());
             t.base = Some("develop".into());
             t.stages.push(stage.clone());
             t.interface = Interface::Tui;

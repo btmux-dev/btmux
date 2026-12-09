@@ -1,6 +1,6 @@
 // Run with `just test-frontend` (bun test).
 import { expect, test } from 'bun:test';
-import type { Task } from './src/generated/protocol';
+import type { Task, Workspace } from './src/generated/protocol';
 import {
   agentLabel,
   applyProfile,
@@ -45,9 +45,8 @@ function task(id: number, change: Partial<Task> = {}): Task {
     title: `Task ${id}`,
     body: '',
     repo: '/r',
-    repo_root: '/r',
+    repo_name: null,
     base: 'main',
-    base_commit: null,
     plan: null,
     implementer: spec.implementer!,
     planner_implements: false,
@@ -60,14 +59,9 @@ function task(id: number, change: Partial<Task> = {}): Task {
     finished_at: null,
     phase: 'running',
     steps: [],
-    session_id: null,
-    window_id: null,
-    shell_pane: 'shell',
+    workspace: 1,
     planner_pane: null,
     implementer_pane: null,
-    worktree: '/r-task',
-    branch: null,
-    created_session: false,
     pr: null,
     merge_requested_at: null,
     merge_duration: null,
@@ -76,11 +70,34 @@ function task(id: number, change: Partial<Task> = {}): Task {
     attention: null,
     waits: [],
     usage: null,
-    cleaned_up: false,
     check_rounds: [],
     request: null,
     dependencies: [],
     cancel_reason: null,
+    ...change,
+  };
+}
+
+function workspace(change: Partial<Workspace> = {}): Workspace {
+  return {
+    id: 1,
+    title: 'Task 1',
+    repo: '/r',
+    repo_root: '/r',
+    repo_name: 'r',
+    base: 'main',
+    base_commit: null,
+    branch: null,
+    worktree: '/r-task',
+    session_id: null,
+    created_session: false,
+    window_id: null,
+    shell_pane: 'shell',
+    owner: 1,
+    phase: 'active',
+    error: null,
+    created_at: 0,
+    cleaned_up_at: null,
     ...change,
   };
 }
@@ -152,7 +169,7 @@ test('plans a fix after each stage whose findings go to the implementer', () => 
 });
 
 test('goes to the pane the task waits in, else the current agent, else the shell', () => {
-  expect(focusPane(task(1, { attention }))).toBe('agent');
+  expect(focusPane(task(1, { attention }), workspace())).toBe('agent');
   const step = {
     kind: 'review' as const,
     stage: 0,
@@ -166,9 +183,9 @@ test('goes to the pane the task waits in, else the current agent, else the shell
     head: null,
     restarted: false,
   };
-  expect(focusPane(task(1, { steps: [step], implementer_pane: 'impl' }))).toBe('reviewer');
-  expect(focusPane(task(1, { phase: 'ready', implementer_pane: 'impl' }))).toBe('impl');
-  expect(focusPane(task(1))).toBe('shell');
+  expect(focusPane(task(1, { steps: [step], implementer_pane: 'impl' }), workspace())).toBe('reviewer');
+  expect(focusPane(task(1, { phase: 'ready', implementer_pane: 'impl' }), workspace())).toBe('impl');
+  expect(focusPane(task(1), workspace())).toBe('shell');
   expect(taskStatus(task(1, { steps: [step] }))).toBe('Review 1: working');
   expect(taskStatus(task(1, { attention }))).toBe('Waiting for an answer');
   const pr = {
@@ -662,25 +679,25 @@ test('names the agent in a pane by its last step there', () => {
   const at = (kind: Task['steps'][number]['kind'], pane: string) => ({ ...step(kind), pane_id: pane });
   // The planner implements in its own pane, so the pane is both.
   const both = { plan, planner_implements: true, planner_pane: 'p', implementer_pane: 'p' };
-  expect(paneRole(task(1, { ...both, steps: [at('plan', 'p')] }), 'p').role).toBe('Planner');
+  expect(paneRole(task(1, { ...both, steps: [at('plan', 'p')] }), null, 'p').role).toBe('Planner');
   for (const kind of ['implement', 'self_review', 'fix', 'fix_checks', 'resolve_conflicts'] as const) {
-    expect(paneRole(task(1, { ...both, steps: [at('plan', 'p'), at(kind, 'p')] }), 'p').role).toBe('Implementer');
+    expect(paneRole(task(1, { ...both, steps: [at('plan', 'p'), at(kind, 'p')] }), null, 'p').role).toBe('Implementer');
   }
-  expect(paneRole(task(1, { ...both, steps: [at('plan', 'p'), at('revise', 'p')] }), 'p').role).toBe('Planner');
-  expect(paneRole(task(1, { steps: [at('plan_review', 'r')] }), 'r').role).toBe('Plan reviewer');
-  expect(paneRole(task(1, { steps: [at('review', 'r')] }), 'r')).toEqual({
+  expect(paneRole(task(1, { ...both, steps: [at('plan', 'p'), at('revise', 'p')] }), null, 'p').role).toBe('Planner');
+  expect(paneRole(task(1, { steps: [at('plan_review', 'r')] }), null, 'r').role).toBe('Plan reviewer');
+  expect(paneRole(task(1, { steps: [at('review', 'r')] }), null, 'r')).toEqual({
     role: 'Reviewer',
     agent: agentLabel(codex, [], true),
   });
   // Without a step there: the implementer's pane first, with the planner's agent if it implements.
-  expect(paneRole(task(1, { ...both, phase: 'ready' }), 'p')).toEqual({
+  expect(paneRole(task(1, { ...both, phase: 'ready' }), null, 'p')).toEqual({
     role: 'Implementer',
     agent: agentLabel(agy),
   });
-  expect(paneRole(task(1, { plan, planner_pane: 'p' }), 'p')).toEqual({ role: 'Planner', agent: agentLabel(agy) });
-  expect(paneRole(task(1, { implementer_pane: 'i' }), 'i')).toEqual({
+  expect(paneRole(task(1, { plan, planner_pane: 'p' }), null, 'p')).toEqual({ role: 'Planner', agent: agentLabel(agy) });
+  expect(paneRole(task(1, { implementer_pane: 'i' }), null, 'i')).toEqual({
     role: 'Implementer',
     agent: agentLabel(emptySpec().implementer!),
   });
-  expect(paneRole(task(1), 'shell')).toEqual({ role: 'Shell', agent: null });
+  expect(paneRole(task(1), workspace(), 'shell')).toEqual({ role: 'Shell', agent: null });
 });

@@ -10101,9 +10101,7 @@
           "merge",
           "created_at",
           "phase",
-          "steps",
-          "created_session",
-          "cleaned_up"
+          "steps"
         ],
         "properties": {
           "id": {
@@ -10117,34 +10115,21 @@
           },
           "repo": {
             "type": "string",
-            "description": "As submitted; `repo_root` once resolved."
-          },
-          "repo_root": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "description": "As submitted; its workspace has it resolved."
           },
           "repo_name": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The repository's name: its main worktree's, not a linked one's."
+            "description": "The name of the repository `repo` names, for drafts and blocked\ntasks; its workspace has it once resolved."
           },
           "base": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The base branch, once resolved."
-          },
-          "base_commit": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "What the worktree started from, which reviews diff against."
+            "description": "The base branch asked for, `None` for the remote's default; its\nworkspace has the one it started from."
           },
           "plan": {
             "oneOf": [
@@ -10211,27 +10196,16 @@
               "$ref": "#/components/schemas/Step"
             }
           },
-          "session_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
-          },
-          "window_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
-          },
-          "shell_pane": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "The window's first pane, a shell in the worktree."
+          "workspace": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/u64",
+                "description": "Where it works: its worktree, branch, and window, created in setup."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "planner_pane": {
             "type": [
@@ -10248,22 +10222,6 @@
             ],
             "format": "uuid",
             "description": "The pane the implementer runs in, for fixes."
-          },
-          "worktree": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "branch": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "created_session": {
-            "type": "boolean",
-            "description": "The session was created for this task, and goes with it if empty."
           },
           "pr": {
             "oneOf": [
@@ -10331,10 +10289,6 @@
                 "type": "null"
               }
             ]
-          },
-          "cleaned_up": {
-            "type": "boolean",
-            "description": "The worktree and window were removed."
           },
           "check_rounds": {
             "type": "array",

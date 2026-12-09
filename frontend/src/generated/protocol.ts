@@ -1512,23 +1512,64 @@ task: number,
 on_cancel: OnCancel, };
 
 // prettier-ignore
-export type Task = { id: number, title: string, body: string,
+export type WorkspacePhase = "setup" | "active" | "error" | "cleaned_up";
+
+// prettier-ignore
+export type Workspace = { id: number, title: string,
 /**
- * As submitted; `repo_root` once resolved.
+ * As submitted: a directory in a repository, or a URL to clone.
  */
-repo: string, repo_root: string | null,
+repo: string,
+/**
+ * The repository's main worktree, once resolved.
+ */
+repo_root: string | null,
 /**
  * The repository's name: its main worktree's, not a linked one's.
  */
 repo_name: string | null,
 /**
- * The base branch, once resolved.
+ * The branch it starts from: as asked for (`None` for the remote's
+ * default) until setup resolves it.
  */
 base: string | null,
 /**
- * What the worktree started from, which reviews diff against.
+ * The commit it started from, which reviews diff against.
  */
-base_commit: string | null, plan: PlanStage | null,
+base_commit: string | null, branch: string | null, worktree: string | null, session_id: string | null,
+/**
+ * The session was created for it, and goes with it if empty.
+ */
+created_session: boolean, window_id: string | null,
+/**
+ * The window's first pane, a shell in the worktree.
+ */
+shell_pane: string | null,
+/**
+ * The task it belongs to, which decides when it's cleaned up.
+ */
+owner: number | null, phase: WorkspacePhase,
+/**
+ * Why setup failed.
+ */
+error: string | null, created_at: number, cleaned_up_at: number | null, };
+
+// prettier-ignore
+export type Task = { id: number, title: string, body: string,
+/**
+ * As submitted; its workspace has it resolved.
+ */
+repo: string,
+/**
+ * The name of the repository `repo` names, for drafts and blocked
+ * tasks; its workspace has it once resolved.
+ */
+repo_name: string | null,
+/**
+ * The base branch asked for, `None` for the remote's default; its
+ * workspace has the one it started from.
+ */
+base: string | null, plan: PlanStage | null,
 /**
  * The planner's agent when it implements.
  */
@@ -1540,11 +1581,11 @@ planner_implements: boolean, stages: Array<ReviewStage>, merge: MergeMode, plann
 /**
  * When its agents ask before acting.
  */
-permissions: Permissions, created_at: number, finished_at: number | null, phase: Phase, steps: Array<Step>, session_id: string | null, window_id: string | null,
+permissions: Permissions, created_at: number, finished_at: number | null, phase: Phase, steps: Array<Step>,
 /**
- * The window's first pane, a shell in the worktree.
+ * Where it works: its worktree, branch, and window, created in setup.
  */
-shell_pane: string | null,
+workspace: number | null,
 /**
  * The pane the planner runs in, for revisions.
  */
@@ -1552,11 +1593,7 @@ planner_pane: string | null,
 /**
  * The pane the implementer runs in, for fixes.
  */
-implementer_pane: string | null, worktree: string | null, branch: string | null,
-/**
- * The session was created for this task, and goes with it if empty.
- */
-created_session: boolean, pr: TaskPr | null,
+implementer_pane: string | null, pr: TaskPr | null,
 /**
  * Unix seconds when the forge accepted a merge, which may only queue it
  * or turn on auto-merge; the task is merged once the forge says so.
@@ -1585,10 +1622,6 @@ waits: Array<Wait>,
  * The sum of its steps' usage; `None` if none reported any.
  */
 usage: AgentUsage | null,
-/**
- * The worktree and window were removed.
- */
-cleaned_up: boolean,
 /**
  * The pull request's checks each time the task was ready, oldest first.
  */
@@ -1686,7 +1719,7 @@ os_client: number | null,
 /**
  * The task it is about, which a click shows.
  */
-task_id: number | null, } | { "type": "client", id: number, } | { "type": "open_file_browser", pane_id: string, path: string, mode: FileBrowserMode, focus_file: string | null, } | { "type": "focus_pane", pane_id: string, } | { "type": "editor_reveal", pane_id: string, path: string, line: number, } | { "type": "open_nvim", pane_id: string, } | { "type": "open_vscode", pane_id: string, path: string | null, line: number | null, explicit: boolean, } | { "type": "editor_shut_down", editor: Editor, id: string | null, replay: boolean, } | { "type": "tailscale", status: TailscaleStatus, } | { "type": "update", status: UpdateStatus | null, } | { "type": "connect", status: ConnectStatus, } | { "type": "chat_contexts", contexts: Array<PaneContext>, replace: boolean, } | { "type": "widgets", widgets: Array<WidgetSummary>, } | { "type": "popups", popups: Array<PopupSummary>, } | { "type": "sandbox", health: SandboxHealth | null, } | { "type": "forge", statuses: Array<ForgeStatus>, } | { "type": "tasks", tasks: Array<Task>, } | { "type": "task_profiles", profiles: Array<TaskProfile>, };
+task_id: number | null, } | { "type": "client", id: number, } | { "type": "open_file_browser", pane_id: string, path: string, mode: FileBrowserMode, focus_file: string | null, } | { "type": "focus_pane", pane_id: string, } | { "type": "editor_reveal", pane_id: string, path: string, line: number, } | { "type": "open_nvim", pane_id: string, } | { "type": "open_vscode", pane_id: string, path: string | null, line: number | null, explicit: boolean, } | { "type": "editor_shut_down", editor: Editor, id: string | null, replay: boolean, } | { "type": "tailscale", status: TailscaleStatus, } | { "type": "update", status: UpdateStatus | null, } | { "type": "connect", status: ConnectStatus, } | { "type": "chat_contexts", contexts: Array<PaneContext>, replace: boolean, } | { "type": "widgets", widgets: Array<WidgetSummary>, } | { "type": "popups", popups: Array<PopupSummary>, } | { "type": "sandbox", health: SandboxHealth | null, } | { "type": "forge", statuses: Array<ForgeStatus>, } | { "type": "tasks", tasks: Array<Task>, } | { "type": "workspaces", workspaces: Array<Workspace>, } | { "type": "task_profiles", profiles: Array<TaskProfile>, };
 
 // prettier-ignore
 export type FileBrowserMode = "files" | "git" | "process";

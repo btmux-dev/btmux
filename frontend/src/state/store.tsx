@@ -12,6 +12,7 @@ import type {
   PaneContext,
   Task,
   TaskProfile,
+  Workspace,
   PopupSummary,
   TailscaleStatus,
   SandboxHealth,
@@ -61,6 +62,8 @@ interface AppStore {
   /** Every task, as the server last sent them. */
   tasks: Task[];
   setTasks: (tasks: Task[]) => void;
+  workspaces: Workspace[];
+  setWorkspaces: (workspaces: Workspace[]) => void;
   taskProfiles: TaskProfile[];
   setTaskProfiles: (taskProfiles: TaskProfile[]) => void;
   setForges: (statuses: ForgeStatus[]) => void;
@@ -329,6 +332,8 @@ export const useStore = create<AppStore>((set, get) => ({
   forges: new Map(),
   tasks: [],
   setTasks: (tasks) => set({ tasks }),
+  workspaces: [],
+  setWorkspaces: (workspaces) => set({ workspaces }),
   taskProfiles: [],
   setTaskProfiles: (taskProfiles) => set({ taskProfiles }),
   setForges: (statuses) => set({ forges: new Map(statuses.map((s) => [forgeKey(s.repo_id, s.branch), s])) }),

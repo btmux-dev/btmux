@@ -303,7 +303,21 @@ and touch screens get a `MobileKeyBar` inside it, since the dialog is modal.
 `src/tasks/` runs the Agents view's Tasks tab: a task (`TaskSpec`: title, body,
 repo path or clone URL, optional plan stage, implementer, review stages, merge
 mode) is carried out by agents in panes of a worktree window, in a session
-named after the repo.
+named after the repo. That place is the task's workspace (`src/workspaces/`,
+`Task::workspace`, `Workspace::owner`): its repository root and name, base and
+base commit, branch, worktree, session, window, and shell pane, in a
+`Workspaces` store saved to `workspaces.json` and broadcast as
+`ServerMessage::Workspaces` on connect and every change. Its lock is taken
+after the tasks' (`Tasks` holds the store too), so a task and its workspace
+change together; readers take both as one snapshot (`Placed`, from
+`Tasks::placed`/`list_placed`). `workspaces::setup` (resolve, clone, branch,
+session, `worktree::create_in`), `reopen_window`, and `clean_up` (worktree,
+window, branch, session, `owns_branch`) do the work, given what the owner
+still wants (`Wanted`), checked under the state lock before anything is
+recorded; a cleaned-up workspace stays listed for the task's history until the
+task is deleted. A `tasks.json` from before workspaces is converted on load
+(`tasks/migrate.rs`), writing `workspaces.json` first and reusing workspaces
+a task already owns, so a crash between the writes is harmless.
 `Tasks` (on `SessionManager`) keeps them in `tasks.json` beside the state file
 and broadcasts `ServerMessage::Tasks` on every change; `create_task` and
 `task_action` are control commands. The WebSocket, REST (`tasks/api.rs`), and
