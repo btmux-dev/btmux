@@ -338,3 +338,69 @@ pub async fn clean_up(state: &AppState, id: WorkspaceId, how: Cleanup) -> Result
     });
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn sets_up_after_a_failure_then_cleans_up() {
+        let parent = std::env::temp_dir().join(format!("btmux-ws-life-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&parent).unwrap();
+        let parent = crate::pane_git::real_path(&parent);
+        let repo = parent.join("proj");
+        let mut mgr = crate::tasks::tests::manager();
+        // The last session is never closed.
+        mgr.create_session(Some("other".into())).await;
+        let id = mgr.workspaces.transact(|saved| {
+            saved.insert(|id| Workspace::new(id, "t".into(), repo.display().to_string(), None))
+        });
+        let state: AppState = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
+        let get = async || state.read().await.workspaces.get(id).unwrap();
+        let yes = |_: &SessionManager| true;
+
+        // No repository yet.
+        assert!(setup(&state, id, "ws-1", false, &yes).await.is_err());
+        let failed = get().await;
+        assert_eq!(failed.phase, WorkspacePhase::Error);
+        assert!(failed.error.is_some());
+
+        std::fs::create_dir_all(&repo).unwrap();
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["config", "user.name", "t"],
+            &["config", "user.email", "t@t"],
+            &["commit", "-q", "--allow-empty", "-m", "a"],
+        ] {
+            git::git(&repo, args).await.unwrap();
+        }
+        setup(&state, id, "ws-1", false, &yes).await.unwrap();
+        let ws = get().await;
+        assert_eq!(ws.phase, WorkspacePhase::Active);
+        assert_eq!(ws.error, None);
+        assert_eq!(ws.repo_name.as_deref(), Some("proj"));
+        assert_eq!(ws.base.as_deref(), Some("main"));
+        assert_eq!(ws.branch.as_deref(), Some("ws-1"));
+        assert!(ws.created_session && ws.window_id.is_some());
+        let worktree = PathBuf::from(ws.worktree.clone().unwrap());
+        assert!(worktree.is_dir());
+        {
+            let mgr = state.read().await;
+            assert_eq!(window_of(&mgr, ws.shell_pane.unwrap()), ws.window_id);
+        }
+        // Done: a second setup changes nothing.
+        setup(&state, id, "ws-1", false, &yes).await.unwrap();
+        assert_eq!(get().await, ws);
+
+        clean_up(&state, id, Cleanup::default()).await.unwrap();
+        let cleaned = get().await;
+        assert!(cleaned.cleaned_up() && cleaned.cleaned_up_at.is_some());
+        assert!(!worktree.exists());
+        let branches = git::git(&repo, &["branch"]).await.unwrap();
+        assert!(!branches.contains("ws-1"), "{branches}");
+        let gone = !state.read().await.has_session(ws.session_id.unwrap());
+        assert!(gone, "the session made for it goes with it");
+        assert!(setup(&state, id, "ws-1", false, &yes).await.is_err());
+        let _ = std::fs::remove_dir_all(parent);
+    }
+}
