@@ -280,11 +280,18 @@ impl Worker {
         }
         if self.watcher.is_none() {
             let jobs = self.jobs.clone();
-            match notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-                if let Ok(event) = res {
-                    let _ = jobs.send(Job::Changed(event.paths));
+            let handler = move |res: notify::Result<notify::Event>| {
+                // Reads aren't changes, and checks read these files.
+                match res {
+                    Ok(event) if !event.kind.is_access() => {
+                        let _ = jobs.send(Job::Changed(event.paths));
+                    }
+                    _ => {}
                 }
-            }) {
+            };
+            // Linux reports opens by default.
+            let config = notify::Config::default().with_event_kinds(notify::EventKindMask::CORE);
+            match notify::RecommendedWatcher::new(handler, config) {
                 Ok(watcher) => self.watcher = Some(watcher),
                 Err(e) => {
                     tracing::warn!("failed to create git HEAD watcher: {e}");
