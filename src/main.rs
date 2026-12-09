@@ -224,6 +224,9 @@ async fn main() {
         Some(config::SubCommand::Task { command }) => {
             std::process::exit(tasks::cli::run(args.profile.as_deref(), command).await)
         }
+        Some(config::SubCommand::Workspace { command }) => {
+            std::process::exit(workspaces::cli::run(args.profile.as_deref(), command).await)
+        }
         Some(config::SubCommand::Agents) => {
             std::process::exit(agent_cli::agents(args.profile.as_deref()).await)
         }
@@ -566,6 +569,7 @@ async fn main() {
         chat::store::spawn_saver(state.clone());
     }
     tasks::spawn(state.clone());
+    workspaces::spawn(state.clone());
     multipass::spawn_heartbeat(state.clone());
     vscode::find_program(state.clone());
     chat::agents::find_programs(state.clone());

@@ -1191,6 +1191,11 @@ impl SessionManager {
             .unwrap_or_else(|| crate::worktree::DEFAULT_PATH.to_string())
     }
 
+    /// The Git identity of `dir`, as panes' is cached: `None` until resolved.
+    pub fn git_identity(&self, dir: &str) -> Option<crate::pane_git::PaneGit> {
+        self.git.lookup(dir)
+    }
+
     /// The folder an editor opens for `pane`: its worktree's root, else its
     /// cwd, unless that's on another host. Mirrors `workspaceFolder` in the frontend.
     pub fn editor_folder(&self, pane: &Pane) -> Option<String> {

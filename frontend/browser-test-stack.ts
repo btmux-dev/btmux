@@ -10,7 +10,9 @@
  * unless the file has a `// browser-test-stack: animations` line or
  * `BTMUX_TEST_ANIMATIONS=1` is set; tests rewrite it with `writeConfig`
  * (`browser-test-utils.ts`), which keeps that. Vite gets `VITE_BTMUX_TEST`, which
- * installs the page's test hook (`settled`, `command`).
+ * installs the page's test hook (`settled`, `command`). A file with a
+ * `// browser-test-stack: restarts` line (and the chat test) gets its backend
+ * started again after `POST /api/server/shutdown`.
  *
  * Usage: bun browser-test-stack.ts [--jobs N] [--shard I/N] [--repeat N] <test.ts>...
  * `--jobs` runs that many files at once (default `BTMUX_TEST_JOBS`, else 1 in
@@ -47,9 +49,7 @@ const root = path.dirname(frontend);
 
 function usage(message?: string): never {
   if (message) console.error(message);
-  console.error(
-    'usage: bun browser-test-stack.ts [--jobs N] [--shard I/N] [--repeat N] <test.ts>...',
-  );
+  console.error('usage: bun browser-test-stack.ts [--jobs N] [--shard I/N] [--repeat N] <test.ts>...');
   process.exit(2);
 }
 
@@ -158,6 +158,8 @@ async function withStack(
   run: (url: string, backendUrl: string, token: string, configHome: string) => Promise<number>,
   chatTest: boolean,
   baseConfig: string,
+  /** Start the backend again after it exits cleanly (`POST /api/server/shutdown`). */
+  restarts: boolean,
 ) {
   const [backendPort, vitePort] = [await freePort(), await freePort()];
   const token = randomBytes(18).toString('base64url');
@@ -235,15 +237,15 @@ async function withStack(
     );
   let backend = launchBackend();
   let stopping = false;
-  if (chatTest) {
-    const initial = backend;
-    void exited(initial).then((code) => {
+  const restart = (current: ChildProcess) =>
+    void exited(current).then((code) => {
       if (!stopping && !interrupted && code === 0) {
-        live.delete(initial);
+        live.delete(current);
         backend = launchBackend();
+        restart(backend);
       }
     });
-  }
+  if (restarts) restart(backend);
   const vite = start('bunx', ['vite', '--port', String(vitePort), '--strictPort', '--bypass-lock'], {
     cwd: frontend,
     // `VITE_BTMUX_TEST` installs the page's test hook (`settled`).
@@ -328,9 +330,8 @@ async function runFile(index: number, entry: Run) {
   if (streaming) console.log(`\n=== ${label(entry)}`);
   const startedAt = Date.now();
   // Motion is off unless the file asks for it, or `BTMUX_TEST_ANIMATIONS=1` for every file.
-  const animations =
-    process.env.BTMUX_TEST_ANIMATIONS === '1' ||
-    /^\/\/ browser-test-stack: animations$/m.test(readFileSync(path.resolve(frontend, test), 'utf8'));
+  const source = readFileSync(path.resolve(frontend, test), 'utf8');
+  const animations = process.env.BTMUX_TEST_ANIMATIONS === '1' || /^\/\/ browser-test-stack: animations$/m.test(source);
   const baseConfig = animations ? '' : 'animations = false\n';
   let code: number;
   let error = '';
@@ -387,6 +388,7 @@ async function runFile(index: number, entry: Run) {
       },
       path.basename(test) === 'chat-browser-test.ts',
       baseConfig,
+      path.basename(test) === 'chat-browser-test.ts' || /^\/\/ browser-test-stack: restarts$/m.test(source),
     );
   } catch (caught) {
     error = String(caught);

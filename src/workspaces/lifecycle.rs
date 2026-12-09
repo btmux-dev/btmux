@@ -18,15 +18,27 @@ fn missing(id: WorkspaceId) -> String {
     format!("No workspace W{id}")
 }
 
+/// What a workspace checks out.
+#[derive(Clone, Copy, Debug)]
+pub enum Start<'a> {
+    /// A new branch from the base, named this (or this-2, …).
+    New(&'a str),
+    /// This branch: an existing local one, else the remote's (as a local
+    /// branch tracking it), else a new one from the base.
+    Named(&'a str),
+    /// A detached checkout of the base, a ref such as a tag or commit; the
+    /// worktree is named this.
+    Detached(&'a str),
+}
+
 /// Resolves the repository (cloning a URL into `[tasks] clone-dir`) and the
-/// base, creates the branch (`branch`, or `branch-2`, …), the worktree, and
-/// a window for it in the repository's session. With `fetched`, a failed
-/// fetch of the base is an error rather than a warning. Nothing is recorded
-/// once `wanted` says no.
+/// base, creates or finds the branch, the worktree, and a window for it in
+/// the repository's session. With `fetched`, a failed fetch of the base is
+/// an error rather than a warning. Nothing is recorded once `wanted` says no.
 pub async fn setup(
     state: &AppState,
     id: WorkspaceId,
-    branch: &str,
+    start: Start<'_>,
     fetched: bool,
     wanted: Wanted<'_>,
 ) -> Result<(), String> {
@@ -41,7 +53,7 @@ pub async fn setup(
         WorkspacePhase::CleanedUp => return Err(format!("Workspace W{id} was cleaned up")),
         WorkspacePhase::Setup | WorkspacePhase::Error => {}
     }
-    let result = set_up(state, &ws, branch, fetched, wanted).await;
+    let result = set_up(state, &ws, start, fetched, wanted).await;
     let mgr = state.read().await;
     mgr.workspaces.update(id, |ws| match &result {
         Ok(()) => ws.error = None,
@@ -54,10 +66,58 @@ pub async fn setup(
     result
 }
 
+/// The base commit, the branch (`None` when detached), and whether setup
+/// created it.
+async fn checkout(
+    root: &Path,
+    base: &str,
+    start: Start<'_>,
+    fetched: bool,
+) -> Result<(String, Option<String>, bool), String> {
+    let commit_of =
+        async |start: &str| git::git(root, &["rev-parse", &format!("{start}^{{commit}}")]).await;
+    match start {
+        Start::Detached(_) => Ok((git::resolve_ref(root, base).await?, None, false)),
+        Start::New(name) => {
+            let start = git::start_point(root, base, fetched).await?;
+            let commit = commit_of(&start).await?;
+            let branch = git::create_branch(root, name, &commit).await?;
+            Ok((commit, Some(branch), true))
+        }
+        Start::Named(name) => {
+            let start = git::start_point(root, base, fetched).await?;
+            let base_commit = commit_of(&start).await?;
+            match git::existing_branch(root, name).await {
+                Some(git::Existing::Local) => {
+                    // Where it left the base, for what it changed since.
+                    let fork = git::git(
+                        root,
+                        &["merge-base", &base_commit, &format!("refs/heads/{name}")],
+                    )
+                    .await
+                    .unwrap_or(base_commit);
+                    Ok((fork, Some(name.to_string()), false))
+                }
+                Some(git::Existing::Remote(remote)) => {
+                    git::git(root, &["branch", "--track", "--", name, &remote]).await?;
+                    let fork = git::git(root, &["merge-base", &base_commit, &remote])
+                        .await
+                        .unwrap_or(base_commit);
+                    Ok((fork, Some(name.to_string()), true))
+                }
+                None => {
+                    git::git(root, &["branch", "--no-track", "--", name, &base_commit]).await?;
+                    Ok((base_commit, Some(name.to_string()), true))
+                }
+            }
+        }
+    }
+}
+
 async fn set_up(
     state: &AppState,
     ws: &Workspace,
-    branch: &str,
+    start: Start<'_>,
     fetched: bool,
     wanted: Wanted<'_>,
 ) -> Result<(), String> {
@@ -77,14 +137,10 @@ async fn set_up(
         Some(base) => base.clone(),
         None => git::default_branch(&root).await?,
     };
-    let (base_commit, branch) = match (&ws.base_commit, &ws.branch) {
-        (Some(commit), Some(branch)) => (commit.clone(), branch.clone()),
-        _ => {
-            let start = git::start_point(&root, &base, fetched).await?;
-            let commit = git::git(&root, &["rev-parse", &format!("{start}^{{commit}}")]).await?;
-            let branch = git::create_branch(&root, branch, &commit).await?;
-            (commit, branch)
-        }
+    let (base_commit, branch, own_branch) = match (&ws.base_commit, &ws.branch) {
+        (Some(commit), Some(branch)) => (commit.clone(), Some(branch.clone()), ws.own_branch),
+        (Some(commit), None) if ws.detached => (commit.clone(), None, false),
+        _ => checkout(&root, &base, start, fetched).await?,
     };
     let root_text = root.to_string_lossy().into_owned();
     let name = crate::tasks::repo_name(&root_text);
@@ -99,7 +155,8 @@ async fn set_up(
                 w.repo_name = name.clone().or(w.repo_name.take());
                 w.base = Some(base.clone());
                 w.base_commit = Some(base_commit.clone());
-                w.branch = Some(branch.clone());
+                w.branch = branch.clone();
+                w.own_branch = own_branch;
                 true
             }) == Some(true)
     };
@@ -119,9 +176,32 @@ async fn set_up(
         w.created_session = created;
     });
 
-    let created = crate::worktree::create_in(state, session_id, &root, &branch, None, false)
-        .await
-        .map_err(|e| e.to_string())?;
+    let label = match (&branch, start) {
+        (Some(branch), _) => branch.clone(),
+        (None, Start::Detached(name) | Start::New(name) | Start::Named(name)) => name.to_string(),
+    };
+    // Saved first, so a restart while it's added finds it.
+    let path = match &ws.worktree {
+        Some(path) => PathBuf::from(path),
+        None => {
+            let path = crate::worktree::path_for(state, &root, &label)
+                .await
+                .map_err(|e| e.to_string())?;
+            state.read().await.workspaces.update(ws.id, |w| {
+                w.worktree = Some(path.to_string_lossy().into_owned());
+            });
+            path
+        }
+    };
+    let created = if path.is_dir() && git::is_worktree(&root, &path).await {
+        crate::worktree::open_in(state, session_id, &path, &label, false).await
+    } else if let Some(branch) = &branch {
+        crate::worktree::create_in(state, session_id, &root, branch, None, false).await
+    } else {
+        crate::worktree::create_detached_in(state, session_id, &root, &label, &base_commit, false)
+            .await
+    }
+    .map_err(|e| e.to_string())?;
     let window_id = {
         let mgr = state.read().await;
         window_of(&mgr, created.pane_id)
@@ -233,9 +313,10 @@ pub fn window_of(mgr: &SessionManager, pane_id: Uuid) -> Option<Uuid> {
 }
 
 /// Whether `branch` is the workspace's: the one it has, or, when
-/// `renamable`, that renamed, which its reflog says.
+/// `renamable`, that renamed, which its reflog says. A branch it checked out
+/// but didn't create is never its own.
 pub async fn owns_branch(repo: &Path, ws: &Workspace, branch: &str, renamable: bool) -> bool {
-    let Some(own) = ws.branch.as_deref() else {
+    let Some(own) = ws.branch.as_deref().filter(|_| ws.own_branch) else {
         return false;
     };
     branch == own
@@ -273,13 +354,14 @@ pub async fn clean_up(state: &AppState, id: WorkspaceId, how: Cleanup) -> Result
     }
     let root = ws.repo_root.as_deref().map(Path::new);
     let mut checked_out = None;
-    if let Some(worktree) = ws.worktree.as_deref().map(Path::new) {
-        if worktree.exists() {
+    if let (Some(worktree), Some(root)) = (ws.worktree.as_deref().map(Path::new), root) {
+        // Only the repository's: setup names the path before adding it.
+        if worktree.exists() && git::is_worktree(root, worktree).await {
             checked_out = crate::worktree::remove_at(state, worktree, how.force)
                 .await
                 .map_err(|e| e.to_string())?
                 .branch;
-        } else if let Some(root) = root {
+        } else if !worktree.exists() {
             checked_out = git::forget_worktree(root, worktree).await;
         }
     }
@@ -300,7 +382,8 @@ pub async fn clean_up(state: &AppState, id: WorkspaceId, how: Cleanup) -> Result
             branch = Some(found);
         }
     }
-    if let (Some(root), Some(branch), false) = (root, branch.as_deref(), how.keep_branch) {
+    let delete = !how.keep_branch && ws.own_branch;
+    if let (Some(root), Some(branch), true) = (root, branch.as_deref(), delete) {
         if let Err(error) = git::git(root, &["branch", "-D", "--", branch]).await {
             tracing::warn!("workspace W{id}: {error}");
         }
@@ -360,7 +443,9 @@ mod tests {
         let yes = |_: &SessionManager| true;
 
         // No repository yet.
-        assert!(setup(&state, id, "ws-1", false, &yes).await.is_err());
+        assert!(setup(&state, id, Start::New("ws-1"), false, &yes)
+            .await
+            .is_err());
         let failed = get().await;
         assert_eq!(failed.phase, WorkspacePhase::Error);
         assert!(failed.error.is_some());
@@ -374,7 +459,9 @@ mod tests {
         ] {
             git::git(&repo, args).await.unwrap();
         }
-        setup(&state, id, "ws-1", false, &yes).await.unwrap();
+        setup(&state, id, Start::New("ws-1"), false, &yes)
+            .await
+            .unwrap();
         let ws = get().await;
         assert_eq!(ws.phase, WorkspacePhase::Active);
         assert_eq!(ws.error, None);
@@ -389,7 +476,9 @@ mod tests {
             assert_eq!(window_of(&mgr, ws.shell_pane.unwrap()), ws.window_id);
         }
         // Done: a second setup changes nothing.
-        setup(&state, id, "ws-1", false, &yes).await.unwrap();
+        setup(&state, id, Start::New("ws-1"), false, &yes)
+            .await
+            .unwrap();
         assert_eq!(get().await, ws);
 
         clean_up(&state, id, Cleanup::default()).await.unwrap();
@@ -400,7 +489,9 @@ mod tests {
         assert!(!branches.contains("ws-1"), "{branches}");
         let gone = !state.read().await.has_session(ws.session_id.unwrap());
         assert!(gone, "the session made for it goes with it");
-        assert!(setup(&state, id, "ws-1", false, &yes).await.is_err());
+        assert!(setup(&state, id, Start::New("ws-1"), false, &yes)
+            .await
+            .is_err());
         let _ = std::fs::remove_dir_all(parent);
     }
 }

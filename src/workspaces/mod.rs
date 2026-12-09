@@ -1,12 +1,18 @@
 //! Workspaces: tracked, isolated places to work in a repository, each a
 //! linked Git worktree on its own branch with a window for it in the
 //! repository's local session. Tasks own one each (`Task::workspace`), set up
-//! in their setup phase and cleaned up with them. Saved to `workspaces.json`
+//! in their setup phase and cleaned up with them; users create standalone
+//! ones (`control.rs`), usually with an agent. Saved to `workspaces.json`
 //! beside `tasks.json` and broadcast to control sockets on every change.
 
+pub mod api;
+pub mod cli;
+pub mod control;
 pub mod git;
 pub(crate) mod lifecycle;
-pub use lifecycle::{clean_up, owns_branch, reopen_window, setup, window_of, Cleanup};
+mod stale;
+pub use control::spawn;
+pub use lifecycle::{clean_up, owns_branch, reopen_window, setup, window_of, Cleanup, Start};
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -35,6 +41,54 @@ pub enum WorkspacePhase {
     CleanedUp,
 }
 
+/// How a workspace's first agent runs.
+#[derive(
+    Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, clap::ValueEnum, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
+pub enum WorkspaceInterface {
+    /// Headless, shown as a chat over the shell's pane.
+    Chat,
+    /// The agent's own interface, in the shell's pane.
+    Terminal,
+    /// No agent: just the shell.
+    None,
+}
+
+/// The agent a workspace started with, for display and to resume its chat.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
+pub struct WorkspaceAgent {
+    /// Chat or terminal.
+    pub interface: WorkspaceInterface,
+    pub cli: crate::tasks::AgentCli,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    /// Its first prompt, as given.
+    pub prompt: Option<String>,
+    /// Where it runs, once launched: the shell's pane.
+    pub pane_id: Option<Uuid>,
+    /// Its chat, for a chat.
+    pub chat_id: Option<Uuid>,
+    /// Why it couldn't start.
+    pub error: Option<String>,
+}
+
+/// What Git says about a workspace's worktree and branch, from its last check.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, Default)]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
+pub struct WorkspaceGit {
+    /// Files with uncommitted or untracked changes.
+    pub changed: u32,
+    /// Commits since it started.
+    pub ahead: u32,
+    /// Commits in neither the base nor any remote branch.
+    pub unpushed: u32,
+    /// Its branch was merged (see `stale.rs`).
+    pub merged: bool,
+}
+
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 pub struct Workspace {
@@ -52,7 +106,18 @@ pub struct Workspace {
     pub base: Option<String>,
     /// The commit it started from, which reviews diff against.
     pub base_commit: Option<String>,
+    /// `None` before setup creates it, and for a detached checkout.
     pub branch: Option<String>,
+    /// The branch name asked for, which may name an existing branch.
+    #[serde(default)]
+    pub requested_branch: Option<String>,
+    /// A detached checkout of `base`, a ref such as a tag, with no branch.
+    #[serde(default)]
+    pub detached: bool,
+    /// Setup created `branch`, so cleanup may delete it; an existing
+    /// branch it checked out is never deleted.
+    #[serde(default = "own_branch")]
+    pub own_branch: bool,
     pub worktree: Option<String>,
     pub session_id: Option<Uuid>,
     /// The session was created for it, and goes with it if empty.
@@ -70,6 +135,24 @@ pub struct Workspace {
     pub created_at: u64,
     #[cfg_attr(test, ts(type = "number | null"))]
     pub cleaned_up_at: Option<u64>,
+    /// Since when its branch has been merged and its worktree clean, as
+    /// last checked; stale after `[workspaces] stale-after-days`.
+    #[serde(default)]
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub quiet_since: Option<u64>,
+    /// The agent it started with.
+    #[serde(default)]
+    pub agent: Option<WorkspaceAgent>,
+    /// Its Git state, from the last check; standalone workspaces only.
+    #[serde(default)]
+    pub git: Option<WorkspaceGit>,
+    /// Its worktree's directory is gone, so cleanup only forgets it.
+    #[serde(default)]
+    pub missing: bool,
+}
+
+fn own_branch() -> bool {
+    true
 }
 
 impl Workspace {
@@ -84,6 +167,9 @@ impl Workspace {
             base: None,
             base_commit: None,
             branch: None,
+            requested_branch: None,
+            detached: false,
+            own_branch: true,
             worktree: None,
             session_id: None,
             created_session: false,
@@ -94,7 +180,22 @@ impl Workspace {
             error: None,
             created_at: crate::tasks::now(),
             cleaned_up_at: None,
+            quiet_since: None,
+            agent: None,
+            git: None,
+            missing: false,
         }
+    }
+
+    /// Stale: standalone and active, its branch merged and its worktree
+    /// clean for `days` (0: never).
+    pub fn stale(&self, days: f64, now: u64) -> bool {
+        self.owner.is_none()
+            && self.phase == WorkspacePhase::Active
+            && days > 0.0
+            && self
+                .quiet_since
+                .is_some_and(|since| now as f64 >= since as f64 + days * 86_400.0)
     }
 
     pub fn cleaned_up(&self) -> bool {
@@ -187,6 +288,24 @@ struct Inner {
 pub struct Workspaces {
     inner: Mutex<Inner>,
     events: broadcast::Sender<String>,
+    /// Standalone workspaces being set up or cleaned up, so a second
+    /// request waits its turn rather than racing it.
+    busy: Mutex<std::collections::HashSet<WorkspaceId>>,
+    /// Workspaces whose Git state to check soon, and what wakes the checker.
+    checks: Mutex<std::collections::HashSet<WorkspaceId>>,
+    check_wake: tokio::sync::Notify,
+}
+
+/// Holds a workspace busy until dropped.
+pub struct Busy {
+    workspaces: std::sync::Arc<Workspaces>,
+    id: WorkspaceId,
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        self.workspaces.busy.lock().unwrap().remove(&self.id);
+    }
 }
 
 impl Workspaces {
@@ -194,7 +313,47 @@ impl Workspaces {
         Self {
             inner: Mutex::default(),
             events,
+            busy: Mutex::default(),
+            checks: Mutex::default(),
+            check_wake: tokio::sync::Notify::new(),
         }
+    }
+
+    /// Marks workspace `id` busy, unless it already is.
+    pub fn claim(self: &std::sync::Arc<Self>, id: WorkspaceId) -> Option<Busy> {
+        self.busy.lock().unwrap().insert(id).then(|| Busy {
+            workspaces: self.clone(),
+            id,
+        })
+    }
+
+    /// Asks the checker to check workspace `id`'s Git state soon.
+    pub fn request_check(&self, id: WorkspaceId) {
+        self.checks.lock().unwrap().insert(id);
+        self.check_wake.notify_one();
+    }
+
+    /// The checks asked for since the last call.
+    pub(crate) fn take_checks(&self) -> Vec<WorkspaceId> {
+        self.checks.lock().unwrap().drain().collect()
+    }
+
+    pub(crate) async fn checks_requested(&self) {
+        self.check_wake.notified().await;
+    }
+
+    /// Forgets workspace `id`, unless `allowed` refuses.
+    pub fn remove(
+        &self,
+        id: WorkspaceId,
+        allowed: impl FnOnce(&Workspace) -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.transact(|saved| {
+            let ws = saved.get(id).ok_or_else(|| format!("No workspace W{id}"))?;
+            allowed(ws)?;
+            saved.workspaces.retain(|w| w.id != id);
+            Ok(())
+        })
     }
 
     /// Takes `saved` as loaded from `path`, and saves changes there from

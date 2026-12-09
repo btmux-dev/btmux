@@ -46,6 +46,16 @@ fn automation_error(error: automation::Error) -> Result<CallToolResult, ErrorDat
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct CleanUpWorkspaceParams {
+    /// The workspace's number.
+    workspace_id: crate::workspaces::WorkspaceId,
+    /// Clean up anyway, losing what a refusal would list.
+    force: Option<bool>,
+    /// Keep the branch, so its commits don't refuse it.
+    keep_branch: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct GetSessionParams {
     session_id: String,
 }
@@ -903,6 +913,65 @@ impl BtmuxMcpServer {
             Ok(None) => ok_text("ok"),
             Ok(Some(created)) => ok_json(created),
             Err(error) => tool_error(error),
+        }
+    }
+
+    #[tool(
+        description = "Create a workspace: an isolated Git worktree on a new branch (ws-N by default, or `branch`), an existing branch (which cleanup never deletes), or a detached checkout of `ref`, with a window in the repository's session and, unless interface is none, an agent started with `prompt` as written. Unlike a task, its agent isn't told to report or open a pull request: use it to investigate, explore, or reproduce. Setup runs after the reply; list_workspaces shows its phase. Refused from the panes of an unfinished task. Create one only when the user asked for it."
+    )]
+    async fn create_workspace(
+        &self,
+        Extension(request): Extension<axum::http::request::Parts>,
+        Parameters(new): Parameters<crate::workspaces::control::NewWorkspace>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let peer = request
+            .extensions
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+            .map(|peer| peer.0);
+        let caller = control::TaskCaller::from_request(&request.headers, peer);
+        match crate::workspaces::control::create(&self.state, caller, new).await {
+            Ok(ws) => ok_json(ws),
+            Err(error) => tool_error(error.message()),
+        }
+    }
+
+    #[tool(
+        description = "List workspaces: standalone ones and tasks' (owner is the task's id), cleaned-up ones included until deleted. phase is setup, active, error, or cleaned_up; git is the last check of uncommitted files (changed), commits since it started (ahead), commits on no remote (unpushed), and whether its branch was merged; stale means merged and clean long enough to clean up safely."
+    )]
+    async fn list_workspaces(&self) -> Result<CallToolResult, ErrorData> {
+        let mgr = self.state.read().await;
+        let list: Vec<_> = mgr
+            .workspaces
+            .list()
+            .into_iter()
+            .map(|ws| crate::workspaces::control::WorkspaceSummary::of(&mgr, ws))
+            .collect();
+        ok_json(list)
+    }
+
+    #[tool(
+        description = "Clean up a standalone workspace: stop its agents, close its panes, and remove its worktree, window, and branch (only one btmux created). Refused, listing what would be lost, while it has uncommitted changes, commits in neither its base nor any remote branch (unless keep_branch), or programs running in its panes; force cleans up anyway. Clean up only when the user asked for it, and force only when they accepted the loss."
+    )]
+    async fn clean_up_workspace(
+        &self,
+        Parameters(CleanUpWorkspaceParams {
+            workspace_id,
+            force,
+            keep_branch,
+        }): Parameters<CleanUpWorkspaceParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let action = crate::workspaces::control::WorkspaceAction::CleanUp {
+            force: force.unwrap_or(false),
+            keep_branch: keep_branch.unwrap_or(false),
+        };
+        match crate::workspaces::control::act(&self.state, workspace_id, action).await {
+            Ok(_) => ok_text("cleaned up"),
+            Err(crate::workspaces::control::ActError::Refused(refusal))
+                if !refusal.reasons.is_empty() =>
+            {
+                Ok(CallToolResult::error(vec![ContentBlock::json(refusal)?]))
+            }
+            Err(error) => tool_error(error.message()),
         }
     }
 

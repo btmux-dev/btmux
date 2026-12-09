@@ -835,8 +835,21 @@ async fn context(profile: Option<&str>, agent: Option<Agent>) -> i32 {
     .and_then(|body| serde_json::from_str::<Vec<Value>>(&body).ok())
     .unwrap_or_default();
     let place = panes.iter().find(|p| p["pane_id"] == pane.to_string());
+    let workspace = crate::api_client::request(
+        profile,
+        Method::GET,
+        &format!("/api/panes/{pane}/workspace"),
+        None,
+        Duration::from_secs(2),
+    )
+    .await
+    .ok()
+    .and_then(|body| serde_json::from_str::<Value>(&body).ok());
     let outdated = agent.is_some_and(incomplete);
-    let text = context_text(pane, place, agent.map(Agent::invocation), outdated);
+    let mut text = context_text(pane, place, agent.map(Agent::invocation), outdated);
+    if let Some(workspace) = &workspace {
+        text.push_str(&workspace_text(workspace));
+    }
     println!("{}", context_output(agent, text));
     0
 }
@@ -893,6 +906,31 @@ fn context_text(
             "\nThe btmux setup for this agent is out of date or incomplete. Suggest \
              running `btmux skill setup` to update it.\n",
         );
+    }
+    text
+}
+
+/// Where the pane's workspace is, for agents in it: its branch, base, and
+/// worktree, and whether a task owns it.
+fn workspace_text(ws: &Value) -> String {
+    let id = ws["id"].as_u64().unwrap_or_default();
+    let checkout = match (ws["branch"].as_str(), ws["base"].as_str()) {
+        (Some(branch), Some(base)) => format!("branch {branch:?}, from {base:?}"),
+        (Some(branch), None) => format!("branch {branch:?}"),
+        (None, Some(base)) => format!("a detached checkout of {base:?}"),
+        (None, None) => "no branch yet".into(),
+    };
+    let mut text = format!(
+        "\nThis pane is in btmux workspace W{id} ({:?}): a Git worktree at {} on {checkout}.",
+        ws["title"].as_str().unwrap_or_default(),
+        ws["worktree"].as_str().unwrap_or("(not yet created)"),
+    );
+    match ws["owner"].as_u64() {
+        Some(task) => text.push_str(&format!(" It belongs to btmux task {task}.\n")),
+        None => text.push_str(
+            " It is standalone: no task or pull request is expected; commit on its branch \
+             as the user asks. `btmux workspace show` prints it.\n",
+        ),
     }
     text
 }
@@ -1176,5 +1214,24 @@ mod tests {
         assert!(text.contains(&format!("BTMUX_PANE_ID={pane}")));
         assert!(text.contains("(/btmux)"));
         assert!(text.contains("out of date"));
+    }
+
+    #[test]
+    fn context_names_the_workspace() {
+        let text = workspace_text(&json!({
+            "id": 12, "title": "Why it crashes", "branch": "ws-12", "base": "main",
+            "worktree": "/src/repo-ws-12", "owner": null,
+        }));
+        assert!(
+            text.contains("workspace W12 (\"Why it crashes\")"),
+            "{text}"
+        );
+        assert!(text.contains("at /src/repo-ws-12 on branch \"ws-12\", from \"main\""));
+        assert!(text.contains("standalone"));
+        let text = workspace_text(&json!({
+            "id": 3, "title": "t", "branch": null, "base": "v1.0", "worktree": "/w", "owner": 7,
+        }));
+        assert!(text.contains("a detached checkout of \"v1.0\""), "{text}");
+        assert!(text.contains("task 7"));
     }
 }

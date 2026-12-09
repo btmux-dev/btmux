@@ -540,6 +540,7 @@ const EITHER_VIEW = new Set([
   'agents',
   'panes',
   'new-task',
+  'new-workspace',
   'command-palette',
   'list-keys',
   'toggle-key-overlay',
@@ -754,6 +755,16 @@ export function runAction(
       }
       store.setNewTaskRequested(true);
       break;
+    case 'new-workspace': {
+      // As new-task, from the repository of this session's active pane.
+      const pane = session?.windows.flatMap((w) => w.panes).find((p) => p.id === paneId);
+      if (parseAgentsPath(window.location.pathname)?.tab !== 'workspaces') {
+        if (!store.navigateFn) break;
+        store.navigateFn(agentsTabPath('workspaces'));
+      }
+      store.setNewWorkspaceRequested({ repo: pane?.git?.worktree_root ?? (pane?.cwd_remote ? '' : (pane?.cwd ?? '')) });
+      break;
+    }
     case 'rename-session':
       openOverlay({
         mode: 'prompt',

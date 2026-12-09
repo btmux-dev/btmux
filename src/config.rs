@@ -177,6 +177,7 @@ const UNBOUND_ACTIONS: &[&str] = &[
     "shut-down-vscode",
     "toggle-chat",
     "dismiss-notifications",
+    "new-workspace",
     // The native editor's commands (`EDITOR_COMMANDS` in `registry.ts`).
     "editor-quick-open",
     "editor-go-to-definition",
@@ -581,6 +582,13 @@ pub enum SubCommand {
     Task {
         #[command(subcommand)]
         command: crate::tasks::cli::TaskCommand,
+    },
+    /// Create and manage workspaces: isolated worktrees, each on its own
+    /// branch with a window and usually an agent, that btmux tracks and
+    /// cleans up.
+    Workspace {
+        #[command(subcommand)]
+        command: crate::workspaces::cli::WorkspaceCommand,
     },
     /// Print the panes running a coding agent, with their states, as JSON.
     /// Inside a btmux pane this targets that pane's server; otherwise the
@@ -1078,6 +1086,38 @@ impl Default for TasksConfig {
     }
 }
 
+/// `[workspaces]`: isolated worktrees with an agent, created in the Agents
+/// view or with `btmux workspace new`.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
+pub struct WorkspacesConfig {
+    /// How a new workspace's first agent runs: a chat, a terminal, or none;
+    /// unset, as `[tasks] interface` says.
+    pub interface: Option<crate::workspaces::WorkspaceInterface>,
+    /// Days a workspace's branch must stay merged and its worktree clean
+    /// before it's marked stale (fractions too); 0 turns marking off.
+    pub stale_after_days: f64,
+}
+
+impl Default for WorkspacesConfig {
+    fn default() -> Self {
+        Self {
+            interface: None,
+            stale_after_days: 3.0,
+        }
+    }
+}
+
+impl WorkspacesConfig {
+    /// `interface`, else `[tasks] interface`'s.
+    pub fn interface(&self, tasks: &TasksConfig) -> crate::workspaces::WorkspaceInterface {
+        self.interface.unwrap_or(match tasks.interface {
+            crate::tasks::Interface::Chat => crate::workspaces::WorkspaceInterface::Chat,
+            crate::tasks::Interface::Tui => crate::workspaces::WorkspaceInterface::Terminal,
+        })
+    }
+}
+
 /// `[chat]`: agents run headless and shown as a chat over their pane.
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
@@ -1410,6 +1450,8 @@ pub struct FileConfig {
     pub gitea: ForgeConfig,
     /// Tasks in the Agents view.
     pub tasks: TasksConfig,
+    /// Workspaces in the Agents view.
+    pub workspaces: WorkspacesConfig,
     /// Agents as chats.
     pub chat: ChatConfig,
     /// The native editor.
@@ -1509,6 +1551,7 @@ impl Default for FileConfig {
             gitlab: ForgeConfig::default(),
             gitea: ForgeConfig::default(),
             tasks: TasksConfig::default(),
+            workspaces: WorkspacesConfig::default(),
             chat: ChatConfig::default(),
             native_editor: NativeEditorConfig::default(),
             key_overlay: KeyOverlayConfig::default(),
@@ -2044,6 +2087,11 @@ pub struct ClientConfig {
     pub task_interface: crate::tasks::Interface,
     /// `[tasks] permissions`, which new tasks start with.
     pub task_permissions: crate::chat::drivers::Permissions,
+    /// `[workspaces] interface`, else `[tasks] interface`'s: how new
+    /// workspaces run their first agent.
+    pub workspace_interface: crate::workspaces::WorkspaceInterface,
+    /// `[workspaces] stale-after-days`; 0 turns marking off.
+    pub workspace_stale_after_days: f64,
     /// `[native-editor] virtual-text`.
     pub virtual_text: bool,
     /// `[native-editor] soft-wrap`.
@@ -2715,6 +2763,12 @@ pub fn generate_config_toml() -> String {
 # fix-checks = 3   # times the implementer may fix failed checks before asking you; 0 is off
 # interface = "chat"   # "chat" runs agents as chats over their panes, "tui" in terminals
 
+# Workspaces in the Agents view: an isolated worktree on its own branch, with a window and
+# usually an agent, that btmux tracks until you clean it up (`btmux workspace`).
+# [workspaces]
+# interface = "chat"   # the first agent: "chat", "terminal", or "none"; unset, as [tasks] interface says
+# stale-after-days = 3   # days until a merged, clean workspace is marked stale (0.5 is 12 hours); 0 is off
+
 # Chats: Claude Code, Codex, Antigravity CLI, or Grok Build run headless in a pane and shown
 # as a chat over it (`btmux chat`, the chat button, or the new-chat key binding).
 # [chat]
@@ -3090,6 +3144,8 @@ pub fn resolve_binds(file: &FileConfig, system: ColorMode) -> ClientConfig {
         chat_agents: crate::chat::agents::installed(),
         task_interface: file.tasks.interface,
         task_permissions: file.tasks.permissions,
+        workspace_interface: file.workspaces.interface(&file.tasks),
+        workspace_stale_after_days: file.workspaces.stale_after_days,
         chat_permissions: file.chat.permissions,
         chat_prompt_suggestions: file.chat.prompt_suggestions,
         virtual_text: file.native_editor.virtual_text,

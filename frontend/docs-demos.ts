@@ -536,7 +536,8 @@ const scripts: Record<Demo, () => Promise<void>> = {
     // then jump to Claude and approve.
     await prefix('a');
     await pace(1);
-    await press('Tab', 1, 1);
+    // Past Workspaces.
+    await press('Tab', 2, 1);
     await pace(1);
     await press('o', 2, 1);
     await pace(1.5);

@@ -1164,7 +1164,9 @@ async fn setup(state: &AppState, task: &Placed) -> Result<(), String> {
     };
     // A task that waited for others needs their merged work.
     let fetched = !task.dependencies.is_empty();
-    workspaces::setup(state, workspace, &format!("task-{id}"), fetched, &wanted).await?;
+    let branch = format!("task-{id}");
+    let start = workspaces::Start::New(&branch);
+    workspaces::setup(state, workspace, start, fetched, &wanted).await?;
     let mgr = state.read().await;
     let active = mgr
         .workspaces

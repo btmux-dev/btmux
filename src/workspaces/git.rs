@@ -190,6 +190,166 @@ pub async fn branch(worktree: &Path) -> Result<String, String> {
         .ok_or_else(|| "The worktree isn't on a branch".to_string())
 }
 
+/// The commit `name` (a branch, tag, or commit) names in `repo`, else
+/// `origin`'s branch of that name, else what fetching it from `origin` gets.
+pub async fn resolve_ref(repo: &Path, name: &str) -> Result<String, String> {
+    let commit = async |name: &str| {
+        git(
+            repo,
+            &[
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                &format!("{name}^{{commit}}"),
+            ],
+        )
+        .await
+        .ok()
+    };
+    if let Some(commit) = commit(name).await {
+        return Ok(commit);
+    }
+    if let Some(commit) = commit(&format!("refs/remotes/origin/{name}")).await {
+        return Ok(commit);
+    }
+    if has_origin(repo).await && git(repo, &["fetch", "origin", "--", name]).await.is_ok() {
+        if let Some(commit) = commit("FETCH_HEAD").await {
+            return Ok(commit);
+        }
+    }
+    Err(format!("No branch, tag, or commit {name}"))
+}
+
+/// Where a branch of that name already is.
+#[derive(Debug, PartialEq)]
+pub enum Existing {
+    Local,
+    /// `origin`'s, by its full ref.
+    Remote(String),
+}
+
+/// Whether branch `name` exists locally, else on `origin` (fetched first).
+pub async fn existing_branch(repo: &Path, name: &str) -> Option<Existing> {
+    let exists = async |full: &str| {
+        git(repo, &["show-ref", "--verify", "--quiet", full])
+            .await
+            .is_ok()
+    };
+    if exists(&format!("refs/heads/{name}")).await {
+        return Some(Existing::Local);
+    }
+    if !has_origin(repo).await {
+        return None;
+    }
+    if let Err(error) = git(repo, &["fetch", "origin", "--", name]).await {
+        tracing::debug!("workspace: {error}");
+    }
+    let remote = format!("refs/remotes/origin/{name}");
+    exists(&remote).await.then_some(Existing::Remote(remote))
+}
+
+/// Whether `path` is one of `repo`'s worktrees.
+pub async fn is_worktree(repo: &Path, path: &Path) -> bool {
+    let dir = repo.to_path_buf();
+    let Ok(Ok(records)) = tokio::task::spawn_blocking(move || crate::worktree::records(&dir)).await
+    else {
+        return false;
+    };
+    let path = crate::pane_git::real_path(path);
+    records
+        .iter()
+        .any(|record| crate::pane_git::real_path(Path::new(&record.path)) == path)
+}
+
+/// Files with uncommitted or untracked changes in `worktree`, as `git
+/// status` lists them. Explicit about untracked files, which removal
+/// deletes, and without taking the index lock, as checks run unasked.
+pub async fn changed_files(worktree: &Path) -> Result<Vec<String>, String> {
+    let status = git(
+        worktree,
+        &[
+            "--no-optional-locks",
+            "status",
+            "--porcelain",
+            "--untracked-files=normal",
+        ],
+    )
+    .await?;
+    Ok(status
+        .lines()
+        .filter(|line| line.len() > 3)
+        .map(|line| line[3..].to_string())
+        .collect())
+}
+
+/// Commits from `tip` in neither `base_commit`, the base (local or
+/// `origin`'s), nor any remote branch: what deleting the branch would lose.
+pub async fn unpushed(
+    repo: &Path,
+    tip: &str,
+    base: &str,
+    base_commit: &str,
+) -> Result<u32, String> {
+    let mut args = vec![
+        "rev-list".to_string(),
+        "--count".into(),
+        tip.into(),
+        "--not".into(),
+        base_commit.into(),
+    ];
+    for full in [
+        format!("refs/heads/{base}"),
+        format!("refs/remotes/origin/{base}"),
+    ] {
+        if git(repo, &["show-ref", "--verify", "--quiet", &full])
+            .await
+            .is_ok()
+        {
+            args.push(full);
+        }
+    }
+    args.push("--remotes".into());
+    let count = git(repo, &args).await?;
+    count.parse().map_err(|_| format!("git rev-list: {count}"))
+}
+
+/// Commits from `tip` since `base_commit`.
+pub async fn ahead(repo: &Path, tip: &str, base_commit: &str) -> Result<u32, String> {
+    let count = git(
+        repo,
+        &["rev-list", "--count", &format!("{base_commit}..{tip}")],
+    )
+    .await?;
+    count.parse().map_err(|_| format!("git rev-list: {count}"))
+}
+
+/// Whether `commit` is in `full`, a full ref, which must exist.
+pub async fn contains(repo: &Path, full: &str, commit: &str) -> bool {
+    git(repo, &["show-ref", "--verify", "--quiet", full])
+        .await
+        .is_ok()
+        && git(repo, &["merge-base", "--is-ancestor", commit, full])
+            .await
+            .is_ok()
+}
+
+/// Whether any remote branch has `commit`.
+pub async fn on_a_remote(repo: &Path, commit: &str) -> bool {
+    git(
+        repo,
+        &[
+            "for-each-ref",
+            "--count=1",
+            "--contains",
+            commit,
+            "--format=x",
+            "refs/remotes",
+        ],
+    )
+    .await
+    .is_ok_and(|found| !found.is_empty())
+}
+
 /// Whether `to` is `from` renamed, perhaps more than once, by its reflog.
 pub async fn renamed(repo: &Path, from: &str, to: &str) -> bool {
     let entry = format!("Branch: renamed refs/heads/{from} to ");

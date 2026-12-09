@@ -4060,6 +4060,392 @@
         }
       }
     },
+    "/api/workspaces": {
+      "get": {
+        "tags": [
+          "Workspaces"
+        ],
+        "summary": "List workspaces",
+        "description": "Every workspace, oldest first: standalone ones and tasks' (`owner`), cleaned-up ones included until deleted.",
+        "operationId": "list-workspaces",
+        "responses": {
+          "200": {
+            "description": "Every workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WorkspaceSummary"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong access token",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Workspaces"
+        ],
+        "summary": "Create a workspace",
+        "description": "Creates a worktree on a new branch (`ws-N` by default, or `branch`), an existing branch, or a detached checkout of `ref`, with a window in the repository's session, and starts its first agent with `prompt`. Setup runs after the reply: follow `phase` with the workspace's route. Refused from the panes of an unfinished task.",
+        "operationId": "create-a-workspace",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewWorkspace"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The new workspace, setting up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid workspace; or a malformed JSON body",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong access token",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+          },
+          "409": {
+            "description": "The caller is in a task's pane",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "A body over the size limit",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "No `Content-Type: application/json`",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A body that doesn't match its schema",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workspaces/{workspace_id}": {
+      "get": {
+        "tags": [
+          "Workspaces"
+        ],
+        "summary": "Get a workspace",
+        "operationId": "get-a-workspace",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "description": "Workspace number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A malformed ID",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong access token",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+          },
+          "404": {
+            "description": "No such workspace",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workspaces/{workspace_id}/action": {
+      "post": {
+        "tags": [
+          "Workspaces"
+        ],
+        "summary": "Act on a workspace",
+        "description": "Opens its window again, retries its setup or agent, checks its Git state, cleans it up, or deletes a cleaned-up one. A cleanup is refused while it has uncommitted changes, commits in neither its base nor any remote branch (unless `keep_branch`), or programs running in its panes, unless `force`: the refusal lists them. A task's workspace takes only `open` and `refresh`.",
+        "operationId": "act-on-a-workspace",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "description": "Workspace number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceAction"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The workspace after it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceSummary"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Deleted"
+          },
+          "400": {
+            "description": "A malformed ID or JSON body",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong access token",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+          },
+          "404": {
+            "description": "No such workspace",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Refused, with what a cleanup would lose, or Git failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "A body over the size limit",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "No `Content-Type: application/json`",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A body that doesn't match its schema",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/panes/{pane_id}/workspace": {
+      "get": {
+        "tags": [
+          "Workspaces"
+        ],
+        "summary": "Get a pane's workspace",
+        "description": "The workspace whose window the pane is in, else the one whose worktree holds its directory.",
+        "operationId": "get-a-panes-workspace",
+        "parameters": [
+          {
+            "name": "pane_id",
+            "in": "path",
+            "description": "Pane ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A malformed ID",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong access token",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+          },
+          "404": {
+            "description": "The pane is in no workspace",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/panes/{pane_id}/worktree": {
       "post": {
         "tags": [
@@ -6195,6 +6581,90 @@
           "failure"
         ]
       },
+      "CleanupReason": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Uncommitted or untracked changes, which removing the worktree deletes.",
+            "required": [
+              "count",
+              "files",
+              "kind"
+            ],
+            "properties": {
+              "count": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "files": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The first few, as `git status` names them."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "changes"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Commits in neither the base nor any remote branch, which deleting\nthe branch (or a detached checkout) loses.",
+            "required": [
+              "count",
+              "kind"
+            ],
+            "properties": {
+              "count": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "branch": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "`None` for a detached checkout, whose commits no branch keeps."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "commits"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Programs running in the workspace's panes; idle agents don't count.",
+            "required": [
+              "programs",
+              "kind"
+            ],
+            "properties": {
+              "programs": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/RunningProgram"
+                }
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "programs"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Why a cleanup was refused."
+      },
       "ContextUsage": {
         "type": "object",
         "description": "How full the agent's context window is.",
@@ -8071,6 +8541,91 @@
         ],
         "description": "A task to create: its settings or a profile, whether it's a draft, and the tasks it waits for."
       },
+      "NewWorkspace": {
+        "type": "object",
+        "description": "A workspace to create.",
+        "required": [
+          "repo"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "description": "A directory in a Git repository (absolute), or a URL to clone."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A short name; by default the prompt's first line, else the branch."
+          },
+          "prompt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The first agent's first prompt, sent as written; nothing about\nreports or pull requests is added."
+          },
+          "base": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The branch to start from; by default the remote's default branch."
+          },
+          "ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A tag, branch, or commit to check out detached, with no branch,\ninstead of a branch from `base`."
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The branch: an existing one (local, else `origin`'s) to work on,\nwhich cleanup never deletes, or a new one's name; by default a new\n`ws-N`."
+          },
+          "interface": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceInterface",
+                "description": "How the first agent runs: chat, terminal, or none; by default\n`[workspaces] interface`, else `[tasks] interface`'s."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "agent": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentCli",
+                "description": "claude, codex, agy, or grok; by default `[chat] default-agent`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The agent's model; by default the CLI's."
+          },
+          "effort": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The agent's effort; by default the CLI's."
+          }
+        },
+        "additionalProperties": false
+      },
       "NotificationLevel": {
         "type": "string",
         "enum": [
@@ -9329,6 +9884,22 @@
           "reviewer",
           "planner"
         ]
+      },
+      "RunningProgram": {
+        "type": "object",
+        "required": [
+          "pane_id",
+          "program"
+        ],
+        "properties": {
+          "pane_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "program": {
+            "type": "string"
+          }
+        }
       },
       "Runtime": {
         "oneOf": [
@@ -11400,6 +11971,416 @@
           }
         }
       },
+      "Workspace": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "repo",
+          "created_session",
+          "phase",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/u64"
+          },
+          "title": {
+            "type": "string"
+          },
+          "repo": {
+            "type": "string",
+            "description": "As submitted: a directory in a repository, or a URL to clone."
+          },
+          "repo_root": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The repository's main worktree, once resolved."
+          },
+          "repo_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The repository's name: its main worktree's, not a linked one's."
+          },
+          "base": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The branch it starts from: as asked for (`None` for the remote's\ndefault) until setup resolves it."
+          },
+          "base_commit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The commit it started from, which reviews diff against."
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`None` before setup creates it, and for a detached checkout."
+          },
+          "requested_branch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The branch name asked for, which may name an existing branch."
+          },
+          "detached": {
+            "type": "boolean",
+            "description": "A detached checkout of `base`, a ref such as a tag, with no branch."
+          },
+          "own_branch": {
+            "type": "boolean",
+            "description": "Setup created `branch`, so cleanup may delete it; an existing\nbranch it checked out is never deleted."
+          },
+          "worktree": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "session_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "created_session": {
+            "type": "boolean",
+            "description": "The session was created for it, and goes with it if empty."
+          },
+          "window_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "shell_pane": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The window's first pane, a shell in the worktree."
+          },
+          "owner": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/u64",
+                "description": "The task it belongs to, which decides when it's cleaned up."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "phase": {
+            "$ref": "#/components/schemas/WorkspacePhase"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why setup failed."
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "cleaned_up_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "quiet_since": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Since when its branch has been merged and its worktree clean, as\nlast checked; stale after `[workspaces] stale-after-days`.",
+            "minimum": 0
+          },
+          "agent": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceAgent",
+                "description": "The agent it started with."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "git": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceGit",
+                "description": "Its Git state, from the last check; standalone workspaces only."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "missing": {
+            "type": "boolean",
+            "description": "Its worktree's directory is gone, so cleanup only forgets it."
+          }
+        }
+      },
+      "WorkspaceAction": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Open a window on the worktree again if its own was closed.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "open"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Set it up again after an error, or start its agent again after that\nfailed.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "retry"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Check its Git state now.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "refresh"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Remove its worktree, window, and branch (only one setup created).\nRefused while it has uncommitted changes, commits in neither its base\nnor any remote branch (unless `keep_branch`), or programs running in\nits window, unless `force`; the refusal lists them.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "force": {
+                "type": "boolean"
+              },
+              "keep_branch": {
+                "type": "boolean"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "clean_up"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Forget a cleaned-up workspace.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "delete"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "What can be done to a workspace."
+      },
+      "WorkspaceAgent": {
+        "type": "object",
+        "description": "The agent a workspace started with, for display and to resume its chat.",
+        "required": [
+          "interface",
+          "cli"
+        ],
+        "properties": {
+          "interface": {
+            "$ref": "#/components/schemas/WorkspaceInterface",
+            "description": "Chat or terminal."
+          },
+          "cli": {
+            "$ref": "#/components/schemas/AgentCli"
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "effort": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prompt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its first prompt, as given."
+          },
+          "pane_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Where it runs, once launched: the shell's pane."
+          },
+          "chat_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Its chat, for a chat."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it couldn't start."
+          }
+        }
+      },
+      "WorkspaceError": {
+        "type": "object",
+        "description": "A refused action: why, and for a refused cleanup, what would be lost.",
+        "required": [
+          "error",
+          "reasons"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CleanupReason"
+            }
+          }
+        }
+      },
+      "WorkspaceGit": {
+        "type": "object",
+        "description": "What Git says about a workspace's worktree and branch, from its last check.",
+        "required": [
+          "changed",
+          "ahead",
+          "unpushed",
+          "merged"
+        ],
+        "properties": {
+          "changed": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Files with uncommitted or untracked changes.",
+            "minimum": 0
+          },
+          "ahead": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Commits since it started.",
+            "minimum": 0
+          },
+          "unpushed": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Commits in neither the base nor any remote branch.",
+            "minimum": 0
+          },
+          "merged": {
+            "type": "boolean",
+            "description": "Its branch was merged (see `stale.rs`)."
+          }
+        }
+      },
+      "WorkspaceInterface": {
+        "type": "string",
+        "description": "How a workspace's first agent runs.",
+        "enum": [
+          "chat",
+          "terminal",
+          "none"
+        ]
+      },
+      "WorkspacePhase": {
+        "type": "string",
+        "enum": [
+          "setup",
+          "active",
+          "error",
+          "cleaned_up"
+        ]
+      },
+      "WorkspaceSummary": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Workspace"
+          },
+          {
+            "type": "object",
+            "required": [
+              "stale"
+            ],
+            "properties": {
+              "stale": {
+                "type": "boolean",
+                "description": "Merged and clean for `[workspaces] stale-after-days`: safe to clean up."
+              }
+            }
+          }
+        ],
+        "description": "A workspace with what's derived from it."
+      },
       "u64": {
         "type": "integer",
         "format": "int64",
@@ -11445,6 +12426,10 @@
     {
       "name": "Tasks",
       "description": "Changes agents carry out from a description to a pull request."
+    },
+    {
+      "name": "Workspaces",
+      "description": "Isolated worktrees with a window and usually an agent, that btmux tracks and cleans up."
     },
     {
       "name": "Worktrees",
