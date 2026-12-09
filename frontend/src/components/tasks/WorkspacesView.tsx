@@ -65,9 +65,9 @@ const OWN_KEYS =
 
 /** A cleanup refused, for the user to force or leave. */
 interface Refusal {
-  ids: number[];
   title: string;
-  reasons: CleanupReason[];
+  /** Each refused workspace with what it would lose. */
+  refused: { id: number; reasons: CleanupReason[] }[];
   keepBranch: boolean;
 }
 
@@ -150,12 +150,11 @@ export function WorkspacesView({ send, onGoToPane, keys, selectedId, onSelect, c
     for (const r of refused.filter((r) => r.reasons.length === 0)) useStore.getState().showToast(r.error, 'error');
     if (forceable.length === 0) return;
     setRefusal({
-      ids: forceable.map((r) => r.id),
+      refused: forceable.map(({ id, reasons }) => ({ id, reasons })),
       title:
         forceable.length === 1
           ? `W${forceable[0].id} wasn’t cleaned up`
           : `${forceable.length} workspaces weren’t cleaned up`,
-      reasons: forceable.flatMap((r) => r.reasons),
       keepBranch,
     });
   };
@@ -323,7 +322,12 @@ export function WorkspacesView({ send, onGoToPane, keys, selectedId, onSelect, c
         refusal={refusal}
         onClose={() => setRefusal(null)}
         onForce={() => {
-          if (refusal) void cleanUp(refusal.ids, true, refusal.keepBranch);
+          if (refusal)
+            void cleanUp(
+              refusal.refused.map((r) => r.id),
+              true,
+              refusal.keepBranch,
+            );
           setRefusal(null);
         }}
       />
@@ -694,20 +698,23 @@ function RefusalDialog({
         content={
           <LayoutContent padding={4}>
             <VStack gap={3} data-workspace-refusal>
-              <Text>Cleaning up would lose:</Text>
-              <VStack gap={2}>
-                {refusal?.reasons.map((reason, index) => (
-                  <VStack key={index} gap={0.5}>
-                    <Text data-workspace-reason={reason.kind}>{describeReason(reason)}</Text>
-                    {reason.kind === 'changes' && reason.files.length > 0 && (
-                      <Text type="supporting" color="secondary" className="btm-mono break-all">
-                        {reason.files.join(', ')}
-                        {reason.count > reason.files.length && ', …'}
-                      </Text>
-                    )}
-                  </VStack>
-                ))}
-              </VStack>
+              <Text>Cleaning up would lose or stop:</Text>
+              {refusal?.refused.map(({ id, reasons }) => (
+                <VStack key={id} gap={2} data-workspace-refused={id}>
+                  {refusal.refused.length > 1 && <Text type="label">W{id}</Text>}
+                  {reasons.map((reason, index) => (
+                    <VStack key={index} gap={0.5}>
+                      <Text data-workspace-reason={reason.kind}>{describeReason(reason)}</Text>
+                      {reason.kind === 'changes' && reason.files.length > 0 && (
+                        <Text type="supporting" color="secondary" className="btm-mono break-all">
+                          {reason.files.join(', ')}
+                          {reason.count > reason.files.length && ', …'}
+                        </Text>
+                      )}
+                    </VStack>
+                  ))}
+                </VStack>
+              ))}
             </VStack>
           </LayoutContent>
         }
