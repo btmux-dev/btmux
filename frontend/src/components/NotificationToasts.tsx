@@ -159,8 +159,14 @@ function DismissAll({ count }: { count: number }) {
   if (!viewport) return null;
   return createPortal(
     // The viewport stacks top toasts in reverse; order -1 puts this last.
-    <HStack justify="end" className="pointer-events-auto order-[-1] mt-2 w-full max-w-[400px]" data-btm-dismiss-all>
-      <Button label={`Dismiss all (${count})`} size="sm" elevation="med" onClick={() => dismissAllNotifications()} />
+    <HStack justify="end" className="order-[-1] mt-2 w-full max-w-[400px]" data-btm-dismiss-all>
+      <Button
+        label={`Dismiss all (${count})`}
+        className="pointer-events-auto"
+        size="sm"
+        elevation="med"
+        onClick={() => dismissAllNotifications()}
+      />
     </HStack>,
     viewport,
   );
