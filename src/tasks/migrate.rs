@@ -110,7 +110,7 @@ pub(super) fn convert(raw: &serde_json::Value, tasks: &mut [Task], workspaces: &
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{manager, spec};
+    use super::super::tests::{loaded_from, manager, spec};
     use super::super::*;
     use crate::workspaces::{WorkspacePhase, FILE_NAME};
 
@@ -215,16 +215,10 @@ mod tests {
         }
     }
 
-    fn loaded(dir: &std::path::Path) -> crate::session::manager::SessionManager {
-        let mgr = manager();
-        mgr.tasks.load(dir.join("tasks.json"));
-        mgr
-    }
-
     #[test]
     fn gives_old_tasks_their_workspaces() {
         let old = old_file();
-        let mgr = loaded(&old.dir);
+        let mgr = loaded_from(&old.dir);
         let placed = |id| mgr.tasks.placed(id).unwrap();
 
         // Drafts and blocked tasks have no place yet, and keep what they asked for.
@@ -287,7 +281,7 @@ mod tests {
             serde_json::from_slice(&std::fs::read(old.dir.join("tasks.json")).unwrap()).unwrap();
         let first = &tasks["tasks"][old.running as usize - 1];
         assert!(first.get("worktree").is_none() && first.get("cleaned_up").is_none());
-        let again = loaded(&old.dir);
+        let again = loaded_from(&old.dir);
         assert_eq!(again.workspaces.list(), mgr.workspaces.list());
         assert_eq!(again.tasks.list(), mgr.tasks.list());
         std::fs::remove_dir_all(old.dir).unwrap();
@@ -297,11 +291,11 @@ mod tests {
     fn reuses_workspaces_written_before_a_crash() {
         let old = old_file();
         let tasks_json = std::fs::read(old.dir.join("tasks.json")).unwrap();
-        let first = loaded(&old.dir);
+        let first = loaded_from(&old.dir);
         let workspaces = first.workspaces.list();
         // As if the server stopped before it wrote tasks.json.
         std::fs::write(old.dir.join("tasks.json"), tasks_json).unwrap();
-        let again = loaded(&old.dir);
+        let again = loaded_from(&old.dir);
         assert_eq!(again.workspaces.list(), workspaces);
         for id in [old.running, old.cleaned, old.kept, old.unplaced] {
             assert_eq!(
@@ -323,7 +317,7 @@ mod tests {
         // workspaces.json can't be written.
         let blocker = old.dir.join(format!("{FILE_NAME}.tmp"));
         std::fs::create_dir(&blocker).unwrap();
-        let mgr = loaded(&old.dir);
+        let mgr = loaded_from(&old.dir);
         assert!(mgr.tasks.placed(old.kept).unwrap().worktree().is_some());
         mgr.tasks
             .update(old.running, |t| t.title = "Renamed".into());
@@ -334,7 +328,7 @@ mod tests {
         // Saved once it can be: workspaces.json first.
         std::fs::remove_dir(&blocker).unwrap();
         mgr.tasks.stop();
-        let again = loaded(&old.dir);
+        let again = loaded_from(&old.dir);
         let kept = again.tasks.placed(old.kept).unwrap();
         let worktree = format!("/src/repo-task-{}", old.kept);
         assert_eq!(kept.worktree(), Some(worktree.as_str()));

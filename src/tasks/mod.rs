@@ -4120,7 +4120,7 @@ esac
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    fn loaded_from(dir: &std::path::Path) -> crate::session::manager::SessionManager {
+    pub(crate) fn loaded_from(dir: &std::path::Path) -> crate::session::manager::SessionManager {
         let mgr = manager();
         mgr.tasks.load(dir.join("tasks.json"));
         mgr
