@@ -10,7 +10,7 @@ actions, saved state, and API types can change in any release.
 
 ### Added
 
-- **Dismiss all** below two or more notification toasts, also the
+- **Dismiss all** above two or more notification toasts, also the
   `dismiss-notifications` action, clears them all, including those waiting
   behind the five shown.
 

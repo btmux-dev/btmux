@@ -234,7 +234,7 @@ the task notifies when it needs you.
 - **A toast**, unless you are already looking at that pane. A pane has one
   toast at a time, and it goes away in every client once the pane is viewed
   in any of them or its agent is working again. With two or more toasts,
-  **Dismiss all** below them, or `dismiss-notifications` in the command
+  **Dismiss all** above them, or `dismiss-notifications` in the command
   palette, clears them all.
 - **An OS notification** while the btmux window is hidden or unfocused. The
   first one offers to enable them, because browsers only grant the permission
