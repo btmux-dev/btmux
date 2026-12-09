@@ -106,8 +106,9 @@ task.
 
 A standalone workspace is **stale** once its branch has been merged and its
 worktree clean for `[workspaces] stale-after-days` (3 by default). Merged
-means its pull request was merged, or its commits are on its base branch, or
-on any remote branch for a detached checkout. Stale ones sort after the
+means its pull request was merged, or its commits are on its base branch; for
+a detached checkout, that it has no new commits or they are on a remote
+branch. Stale ones sort after the
 others, and **Clean up stale** cleans them all up; any that would lose
 something are listed for you to decide.
 

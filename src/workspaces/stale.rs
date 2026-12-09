@@ -178,7 +178,7 @@ async fn inspect(ws: &Workspace) -> Option<WorkspaceGit> {
 /// A branch is merged once its pull request is (as the forge reported to
 /// panes), or its tip is in the base (`origin`'s or local), which a branch
 /// with no commits of its own is. A detached checkout is once a remote
-/// branch has its commit.
+/// branch has its commit, or it has none since its base.
 async fn merged(ws: &Workspace, worktree: &Path, tip: &str, base: &str, base_commit: &str) -> bool {
     let identity = {
         let worktree = worktree.to_path_buf();
@@ -188,7 +188,9 @@ async fn merged(ws: &Workspace, worktree: &Path, tip: &str, base: &str, base_com
             .flatten()
     };
     let Some(branch) = identity.as_ref().and_then(|(git, _)| git.branch.clone()) else {
-        return ws.branch.is_none() && git::on_a_remote(worktree, tip).await;
+        return ws.branch.is_none()
+            && (is_ancestor(worktree, tip, base_commit).await
+                || git::on_a_remote(worktree, tip).await);
     };
     let repo_id = identity.map(|(git, _)| git.repo_id).unwrap_or_default();
     let pr_merged = crate::forge::status::statuses().iter().any(|status| {
@@ -200,16 +202,46 @@ async fn merged(ws: &Workspace, worktree: &Path, tip: &str, base: &str, base_com
                 .is_some_and(|pr| pr.state == crate::forge::status::PrState::Merged)
     });
     pr_merged
-        || git::git(worktree, &["merge-base", "--is-ancestor", tip, base_commit])
-            .await
-            .is_ok()
+        || is_ancestor(worktree, tip, base_commit).await
         || git::contains(worktree, &format!("refs/remotes/origin/{base}"), tip).await
         || git::contains(worktree, &format!("refs/heads/{base}"), tip).await
+}
+
+async fn is_ancestor(repo: &Path, commit: &str, of: &str) -> bool {
+    git::git(repo, &["merge-base", "--is-ancestor", commit, of])
+        .await
+        .is_ok()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn detached_checkouts_are_merged_until_they_have_commits() {
+        let dir = std::env::temp_dir().join(format!("btmux-stale-{}", uuid::Uuid::new_v4()));
+        let repo = dir.join("proj");
+        std::fs::create_dir_all(&repo).unwrap();
+        let run = async |dir: &Path, args: &[&str]| {
+            let mut all = vec!["-c", "user.name=t", "-c", "user.email=t@t"];
+            all.extend(args);
+            git::git(dir, &all).await.unwrap()
+        };
+        run(&repo, &["init", "-q", "-b", "main"]).await;
+        run(&repo, &["commit", "-q", "--allow-empty", "-m", "a"]).await;
+        let v1 = run(&repo, &["rev-parse", "HEAD"]).await;
+        let worktree = dir.join("detached");
+        let path = worktree.to_str().unwrap();
+        run(&repo, &["worktree", "add", "-q", "--detach", path, &v1]).await;
+        let mut ws = Workspace::new(1, "t".into(), "/r".into(), None);
+        ws.detached = true;
+        ws.base_commit = Some(v1.clone());
+        assert!(merged(&ws, &worktree, &v1, "v1", &v1).await);
+        run(&worktree, &["commit", "-q", "--allow-empty", "-m", "b"]).await;
+        let tip = run(&worktree, &["rev-parse", "HEAD"]).await;
+        assert!(!merged(&ws, &worktree, &tip, "v1", &v1).await);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn quiet_starts_once_merged_and_clean_and_ends_with_either() {
