@@ -182,7 +182,7 @@ export function NewWorkspaceDialog({ isOpen, repo: initialRepo, onClose, onCreat
                   <TextInput
                     label="Branch"
                     isRequired
-                    labelTooltip="An existing branch (local, else the remote's) to work on, which cleanup never deletes; or a new branch's name."
+                    labelTooltip="A branch to work on: a local one, which cleanup never deletes; else the remote's, through a local branch tracking it that btmux makes and cleanup deletes, keeping the remote's; else a new branch of that name."
                     value={branch}
                     onChange={setBranch}
                     width={240}

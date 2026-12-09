@@ -19,7 +19,7 @@ import clsx from 'clsx';
 import { NARROW_QUERY } from '../../lib/touch';
 import { useAlertWidth, dialogSize } from '../../lib/dialogSize';
 import { layerTakesEscape } from '../../lib/layerEscape';
-import type { CleanupReason, Workspace, WorkspaceAction } from '../../generated/protocol';
+import type { AgentStatus, CleanupReason, PaneSnapshot, Workspace, WorkspaceAction } from '../../generated/protocol';
 import type { ClientMessage } from '../../protocol/messages';
 import { useStore } from '../../state/store';
 import { formatSince } from '../../lib/agentGroups';
@@ -40,6 +40,7 @@ import { NewWorkspaceDialog } from './NewWorkspaceDialog';
 import { TaskAgent } from './TaskAgent';
 import { CollapsibleText } from './TasksView';
 import { RouterLink } from '../RouterLink';
+import { AgentStatusBadge } from '../PaneTitleBar';
 
 interface Props {
   send: (msg: ClientMessage) => void;
@@ -103,8 +104,14 @@ export function WorkspacesView({ send, onGoToPane, keys, selectedId, onSelect, c
   const showList = !narrow || (!selected && workspaces.length > 0);
   const showDetail = !narrow || !!selected || workspaces.length === 0;
 
-  const paneExists = (paneId: string | null | undefined) =>
-    !!paneId && allSessions.some((s) => s.windows.some((w) => w.panes.some((p) => p.id === paneId)));
+  const findPane = (paneId: string | null | undefined) =>
+    paneId
+      ? allSessions
+          .flatMap((s) => s.windows)
+          .flatMap((w) => w.panes)
+          .find((p) => p.id === paneId)
+      : undefined;
+  const paneExists = (paneId: string | null | undefined) => !!findPane(paneId);
 
   // Actions awaiting their result, so a second click doesn't send another.
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
@@ -284,6 +291,7 @@ export function WorkspacesView({ send, onGoToPane, keys, selectedId, onSelect, c
                 ws={ws}
                 now={now}
                 stale={group === 'stale'}
+                agent={agentOf(ws, findPane)}
                 isSelected={ws === selected}
                 onSelect={() => onSelect(ws.id)}
               />
@@ -372,16 +380,45 @@ export function WorkspacesView({ send, onGoToPane, keys, selectedId, onSelect, c
   );
 }
 
+/** Its first agent's live status, or that its pane closed. */
+type RowAgent = { status: AgentStatus } | 'closed' | null;
+
+function agentOf(ws: Workspace, findPane: (id: string | null | undefined) => PaneSnapshot | undefined): RowAgent {
+  const paneId = ws.agent?.pane_id;
+  if (!paneId || ws.phase === 'cleaned_up') return null;
+  const pane = findPane(paneId);
+  return pane ? { status: pane.agent_status } : 'closed';
+}
+
+function RowAgentStatus({ agent }: { agent: RowAgent }) {
+  if (!agent) return null;
+  if (agent === 'closed') {
+    return (
+      <span data-workspace-agent="closed">
+        <Badge label="Agent closed" variant="neutral" />
+      </span>
+    );
+  }
+  const state = agent.status?.state ?? 'unknown';
+  return (
+    <span data-workspace-agent={state} className="flex">
+      {state === 'unknown' ? <Badge label="Agent" variant="neutral" /> : <AgentStatusBadge status={agent.status} />}
+    </span>
+  );
+}
+
 function WorkspaceRow({
   ws,
   now,
   stale,
+  agent,
   isSelected,
   onSelect,
 }: {
   ws: Workspace;
   now: number;
   stale: boolean;
+  agent: RowAgent;
   isSelected: boolean;
   onSelect: () => void;
 }) {
@@ -402,6 +439,7 @@ function WorkspaceRow({
       description={
         <VStack gap={0.5}>
           <HStack gap={1.5} vAlign="center">
+            <RowAgentStatus agent={agent} />
             {stale && <Badge label="Stale" variant="neutral" />}
             {ws.owner != null && <Badge label={`Task #${ws.owner}`} variant="purple" />}
             <Text type="supporting" maxLines={1} data-workspace-status>

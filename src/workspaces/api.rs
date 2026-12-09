@@ -123,7 +123,7 @@ pub(crate) async fn get_workspace(
     tag = "Workspaces",
     operation_id = "act-on-a-workspace",
     summary = "Act on a workspace",
-    description = "Opens its window again, retries its setup or agent, checks its Git state, cleans it up, or deletes a cleaned-up one. A cleanup is refused while it has uncommitted changes, commits in neither its base nor any remote branch (unless `keep_branch`), or programs running in its panes, unless `force`: the refusal lists them. A task's workspace takes only `open` and `refresh`.",
+    description = "Opens its window again, retries its setup or agent, checks its Git state, cleans it up, or deletes a cleaned-up one. A cleanup is refused while it has uncommitted changes, commits no other branch, tag, or remote branch has on the branch it would delete (none with `keep_branch`) or on a detached HEAD, programs running in its panes (but the CLI that asks), or Git can't check, unless `force`: the refusal lists them. A task's workspace takes only `open` and `refresh`.",
     params(
         ("workspace_id" = u64, Path, description = "Workspace number"),
     ),
@@ -138,9 +138,16 @@ pub(crate) async fn get_workspace(
 pub(crate) async fn workspace_action(
     State(state): State<AppState>,
     Path(id): Path<WorkspaceId>,
+    headers: HeaderMap,
     Json(action): Json<WorkspaceAction>,
 ) -> Response {
-    match control::act(&state, id, action).await {
+    let caller = control::Caller::from_headers(&headers);
+    // Its own task, so a cleanup that closes the caller's pane finishes.
+    let acting = tokio::spawn(async move { control::act(&state, id, action, caller).await });
+    let Ok(result) = acting.await else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    match result {
         Ok(Some(ws)) => Json(ws).into_response(),
         Ok(None) => StatusCode::NO_CONTENT.into_response(),
         Err(ActError::Missing(id)) => no_workspace(id),

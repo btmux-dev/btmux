@@ -294,6 +294,8 @@ pub struct Workspaces {
     /// Workspaces whose Git state to check soon, and what wakes the checker.
     checks: Mutex<std::collections::HashSet<WorkspaceId>>,
     check_wake: tokio::sync::Notify,
+    /// Held while a window is opened for a workspace.
+    pub(super) opening: tokio::sync::Mutex<()>,
 }
 
 /// Holds a workspace busy until dropped.
@@ -316,6 +318,7 @@ impl Workspaces {
             busy: Mutex::default(),
             checks: Mutex::default(),
             check_wake: tokio::sync::Notify::new(),
+            opening: tokio::sync::Mutex::new(()),
         }
     }
 

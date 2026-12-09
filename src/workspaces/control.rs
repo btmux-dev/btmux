@@ -126,8 +126,8 @@ pub enum CleanupReason {
         /// The first few, as `git status` names them.
         files: Vec<String>,
     },
-    /// Commits in neither the base nor any remote branch, which deleting
-    /// the branch (or a detached checkout) loses.
+    /// Commits no other branch, tag, or remote branch has, which deleting
+    /// the branch, or removing a detached checkout, loses.
     Commits {
         count: u32,
         /// `None` for a detached checkout, whose commits no branch keeps.
@@ -135,6 +135,8 @@ pub enum CleanupReason {
     },
     /// Programs running in the workspace's panes; idle agents don't count.
     Programs { programs: Vec<RunningProgram> },
+    /// Git couldn't tell what cleaning up would lose.
+    Unverified { error: String },
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -175,6 +177,34 @@ impl ActError {
 
 pub use crate::tasks::control::CreateError;
 
+/// The process group the CLI runs in, sent with its pane.
+pub const PGRP_HEADER: &str = "x-btmux-pgrp";
+
+/// Who asks: the CLI names its pane and process group, which a cleanup
+/// doesn't count as a program running in the workspace.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Caller {
+    pub pane: Option<Uuid>,
+    pub pgrp: Option<crate::process::Pid>,
+}
+
+impl Caller {
+    pub fn from_headers(headers: &axum::http::HeaderMap) -> Self {
+        let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+        Self {
+            pane: header(crate::tasks::control::PANE_HEADER).and_then(|v| v.parse().ok()),
+            pgrp: header(PGRP_HEADER).and_then(|v| v.parse().ok()),
+        }
+    }
+
+    /// Whether `pane`'s foreground program is the caller.
+    fn runs_in(&self, mgr: &SessionManager, pane: Uuid) -> bool {
+        self.pane == Some(pane)
+            && self.pgrp.is_some()
+            && mgr.find_pane(pane).and_then(|p| p.pty.foreground_pgrp()) == self.pgrp
+    }
+}
+
 const MAX_NAME: usize = 200;
 /// Files a refusal names.
 const MAX_FILES: usize = 20;
@@ -208,12 +238,8 @@ fn checked(
     }
     let model = checked_name(new.model.as_deref(), "model")?;
     let effort = checked_name(new.effort.as_deref(), "effort")?;
-    let prompt = new
-        .prompt
-        .as_deref()
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .map(str::to_owned);
+    // As written: trimmed only to tell a blank one.
+    let prompt = new.prompt.filter(|p| !p.trim().is_empty());
     if prompt
         .as_ref()
         .is_some_and(|p| p.len() > crate::tasks::MAX_BODY)
@@ -280,26 +306,31 @@ work as part of the task, or suggest it in your report."
         .get(id)
         .ok_or_else(|| CreateError::Invalid("The workspace was deleted".into()))?;
     let summary = WorkspaceSummary::of(&mgr, ws);
+    let workspaces = mgr.workspaces.clone();
     drop(mgr);
-    spawn_setup(state, id);
+    spawn_setup(state, &workspaces, id);
     Ok(summary)
 }
 
-fn spawn_setup(state: &AppState, id: WorkspaceId) {
+/// Sets the workspace up in the background, unless a setup or cleanup has it.
+fn spawn_setup(state: &AppState, workspaces: &std::sync::Arc<super::Workspaces>, id: WorkspaceId) {
+    if let Some(busy) = workspaces.claim(id) {
+        spawn_claimed(state, id, busy);
+    }
+}
+
+fn spawn_claimed(state: &AppState, id: WorkspaceId, busy: super::Busy) {
     let state = state.clone();
     tokio::spawn(async move {
-        if let Err(error) = set_up(&state, id).await {
+        if let Err(error) = set_up(&state, id, busy).await {
             tracing::warn!("workspace W{id}: {error}");
         }
     });
 }
 
 /// Sets a standalone workspace up, then starts its agent.
-async fn set_up(state: &AppState, id: WorkspaceId) -> Result<(), String> {
+async fn set_up(state: &AppState, id: WorkspaceId, _busy: super::Busy) -> Result<(), String> {
     let workspaces = state.read().await.workspaces.clone();
-    let Some(_busy) = workspaces.claim(id) else {
-        return Err(format!("W{id} is busy"));
-    };
     let ws = workspaces
         .get(id)
         .ok_or_else(|| format!("No workspace W{id}"))?;
@@ -402,10 +433,10 @@ async fn launch_agent(state: &AppState, id: WorkspaceId) {
 /// After a restart: goes on with setups it interrupted and starts agents
 /// it didn't.
 pub(super) async fn resume(state: &AppState) {
-    let workspaces = state.read().await.workspaces.list();
-    for ws in workspaces.into_iter().filter(|w| w.owner.is_none()) {
+    let workspaces = state.read().await.workspaces.clone();
+    for ws in workspaces.list().into_iter().filter(|w| w.owner.is_none()) {
         match ws.phase {
-            WorkspacePhase::Setup => spawn_setup(state, ws.id),
+            WorkspacePhase::Setup => spawn_setup(state, &workspaces, ws.id),
             WorkspacePhase::Active => launch_agent(state, ws.id).await,
             WorkspacePhase::Error | WorkspacePhase::CleanedUp => {}
         }
@@ -442,6 +473,7 @@ pub async fn act(
     state: &AppState,
     id: WorkspaceId,
     action: WorkspaceAction,
+    caller: Caller,
 ) -> Result<Option<WorkspaceSummary>, ActError> {
     let ws = state
         .read()
@@ -461,7 +493,7 @@ pub async fn act(
         WorkspaceAction::Retry => retry(state, &ws).await?,
         WorkspaceAction::Refresh => state.read().await.workspaces.request_check(id),
         WorkspaceAction::CleanUp { force, keep_branch } => {
-            clean_up(state, id, force, keep_branch).await?
+            clean_up(state, id, force, keep_branch, caller).await?
         }
         WorkspaceAction::Delete => {
             state
@@ -493,14 +525,32 @@ async fn open(state: &AppState, ws: &Workspace) -> Result<(), ActError> {
             _ => format!("W{} isn't set up", ws.id),
         }));
     }
-    let open = {
-        let mgr = state.read().await;
-        ws.window_id.is_some() && ws.shell_pane.is_some_and(|p| mgr.find_pane(p).is_some())
-    };
-    if open {
-        return Ok(());
-    }
     let id = ws.id;
+    let workspaces = state.read().await.workspaces.clone();
+    // One at a time, so two can't each open a window.
+    let _opening = workspaces.opening.lock().await;
+    let ws = workspaces.get(id).ok_or(ActError::Missing(id))?;
+    {
+        let mgr = state.read().await;
+        let window = mgr
+            .sessions
+            .iter()
+            .flat_map(|s| &s.windows)
+            .find(|w| Some(w.id) == ws.window_id);
+        if let Some(window) = window {
+            // Its shell, else the pane the window shows.
+            let live = |pane: &Uuid| window.panes.iter().any(|p| p.id == *pane);
+            let pane = ws
+                .shell_pane
+                .filter(live)
+                .or_else(|| window.panes.get(window.active_pane).map(|p| p.id))
+                .or_else(|| window.panes.first().map(|p| p.id));
+            if let Some(pane) = pane {
+                workspaces.update(id, |w| w.shell_pane = Some(pane));
+                return Ok(());
+            }
+        }
+    }
     let wanted =
         move |mgr: &SessionManager| mgr.workspaces.get(id).is_some_and(|w| !w.cleaned_up());
     lifecycle::reopen_window(state, id, &wanted)
@@ -515,8 +565,23 @@ async fn retry(state: &AppState, ws: &Workspace) -> Result<(), ActError> {
         WorkspacePhase::Error | WorkspacePhase::Setup => {
             let workspaces = state.read().await.workspaces.clone();
             // Not while a setup runs; it ends in an error or active.
-            drop(workspaces.claim(ws.id).ok_or_else(|| busy(ws.id))?);
-            spawn_setup(state, ws.id);
+            let claimed = workspaces.claim(ws.id).ok_or_else(|| busy(ws.id))?;
+            // Saved before it starts, so a restart goes on with it.
+            let setting_up = workspaces.update(ws.id, |w| {
+                let retried = matches!(w.phase, WorkspacePhase::Error | WorkspacePhase::Setup);
+                if retried {
+                    w.phase = WorkspacePhase::Setup;
+                    w.error = None;
+                }
+                retried
+            });
+            if setting_up != Some(true) {
+                return Err(ActError::conflict(format!(
+                    "W{} has nothing to retry",
+                    ws.id
+                )));
+            }
+            spawn_claimed(state, ws.id, claimed);
             Ok(())
         }
         WorkspacePhase::Active if ws.agent.as_ref().is_some_and(|a| a.error.is_some()) => {
@@ -555,33 +620,19 @@ fn panes_of(mgr: &SessionManager, ws: &Workspace) -> Vec<Uuid> {
     panes
 }
 
-/// What cleaning the workspace up would lose, or stop.
-pub async fn holds(state: &AppState, ws: &Workspace, keep_branch: bool) -> Vec<CleanupReason> {
-    let mut reasons = Vec::new();
-    let worktree = ws.worktree.as_deref().map(Path::new).filter(|w| w.is_dir());
-    if let Some(worktree) = worktree {
-        match git::changed_files(worktree).await {
-            Ok(files) if !files.is_empty() => reasons.push(CleanupReason::Changes {
-                count: files.len() as u32,
-                files: files.into_iter().take(MAX_FILES).collect(),
-            }),
-            Ok(_) => {}
-            Err(error) => tracing::warn!("workspace W{}: {error}", ws.id),
-        }
-    }
-    let detached = ws.branch.is_none();
-    if detached || (ws.own_branch && !keep_branch) {
-        if let Some(count) = unpushed(ws, worktree).await.filter(|n| *n > 0) {
-            reasons.push(CleanupReason::Commits {
-                count,
-                branch: ws.branch.clone(),
-            });
-        }
-    }
+/// What cleaning the workspace up would lose, or stop. The caller's own
+/// program doesn't count.
+pub async fn holds(
+    state: &AppState,
+    ws: &Workspace,
+    keep_branch: bool,
+    caller: Caller,
+) -> Vec<CleanupReason> {
+    let mut reasons = git_holds(ws, keep_branch).await;
     let mgr = state.read().await;
     let programs: Vec<RunningProgram> = panes_of(&mgr, ws)
         .into_iter()
-        .filter(|pane| !idle_agent(&mgr, *pane))
+        .filter(|pane| !idle_agent(&mgr, *pane) && !caller.runs_in(&mgr, *pane))
         .filter_map(|pane_id| {
             let pane = mgr.find_pane(pane_id)?;
             let program = match &pane.chat {
@@ -601,33 +652,86 @@ pub async fn holds(state: &AppState, ws: &Workspace, keep_branch: bool) -> Vec<C
     reasons
 }
 
-/// Commits that deleting the branch or worktree would lose.
-async fn unpushed(ws: &Workspace, worktree: Option<&Path>) -> Option<u32> {
-    let root = Path::new(ws.repo_root.as_deref()?);
-    let base_commit = ws.base_commit.as_deref()?;
-    let base = ws.base.as_deref().unwrap_or_default();
-    let tip = match (worktree, &ws.branch) {
-        (Some(worktree), _) => git::git(worktree, &["rev-parse", "HEAD"]).await.ok()?,
-        (None, Some(branch)) => git::git(
-            root,
-            &[
-                "rev-parse",
-                "--verify",
-                "--quiet",
-                &format!("refs/heads/{branch}"),
-            ],
-        )
-        .await
-        .ok()?,
-        (None, None) => return None,
+/// What removing the worktree and deleting the branch cleanup deletes
+/// would lose: changes, that branch's commits, and a detached HEAD's.
+async fn git_holds(ws: &Workspace, keep_branch: bool) -> Vec<CleanupReason> {
+    let mut reasons = Vec::new();
+    let unverified = |error: String| {
+        tracing::warn!("workspace W{}: {error}", ws.id);
+        CleanupReason::Unverified { error }
     };
-    match git::unpushed(root, &tip, base, base_commit).await {
-        Ok(count) => Some(count),
-        Err(error) => {
-            tracing::warn!("workspace W{}: {error}", ws.id);
-            None
+    let Some(root) = ws.repo_root.as_deref().map(Path::new) else {
+        return reasons;
+    };
+    let worktree = ws.worktree.as_deref().map(Path::new).filter(|w| w.is_dir());
+    let mut current = None;
+    let mut detached = false;
+    if let Some(worktree) = worktree {
+        match git::changed_files(worktree).await {
+            Ok(files) if !files.is_empty() => reasons.push(CleanupReason::Changes {
+                count: files.len() as u32,
+                files: files.into_iter().take(MAX_FILES).collect(),
+            }),
+            Ok(_) => {}
+            Err(error) => reasons.push(unverified(error)),
+        }
+        match git::head_branch(worktree).await {
+            Ok(branch) => {
+                detached = branch.is_none();
+                current = branch;
+            }
+            Err(error) => {
+                reasons.push(unverified(error));
+                return reasons;
+            }
         }
     }
+    let base_commit = ws.base_commit.as_deref();
+    let target = match keep_branch {
+        true => None,
+        false => lifecycle::deletion_target(root, ws, current.as_deref(), true).await,
+    };
+    if let Some(target) = &target {
+        let full = format!("refs/heads/{target}");
+        let tip = git::git(
+            root,
+            &["for-each-ref", "--format=%(refname) %(objectname)", &full],
+        )
+        .await
+        .map(|out| {
+            out.lines()
+                .find_map(|l| l.strip_prefix(&format!("{full} ")).map(str::to_owned))
+        });
+        match tip {
+            // Gone already: nothing to delete.
+            Ok(None) => {}
+            Ok(Some(tip)) => match git::lost_commits(root, &tip, Some(target), base_commit).await {
+                Ok(0) => {}
+                Ok(count) => reasons.push(CleanupReason::Commits {
+                    count,
+                    branch: Some(target.clone()),
+                }),
+                Err(error) => reasons.push(unverified(error)),
+            },
+            Err(error) => reasons.push(unverified(error)),
+        }
+    }
+    // Removing the worktree drops a detached HEAD, kept branch or not.
+    if let (Some(worktree), true) = (worktree, detached) {
+        let lost = match git::git(worktree, &["rev-parse", "HEAD"]).await {
+            Ok(head) => git::lost_commits(root, &head, target.as_deref(), base_commit).await,
+            Err(error) => Err(error),
+        };
+        match lost {
+            Ok(0) => {}
+            Ok(count) => reasons.push(CleanupReason::Commits {
+                count,
+                branch: None,
+            }),
+            Err(error) => reasons.push(unverified(error)),
+        }
+    }
+    reasons
 }
 
 fn describe(id: WorkspaceId, reasons: &[CleanupReason]) -> String {
@@ -645,14 +749,17 @@ fn describe(id: WorkspaceId, reasons: &[CleanupReason]) -> String {
                 };
                 match branch {
                     Some(branch) => format!(
-                        "{commits} on {branch} are in neither its base nor any remote branch"
+                        "{commits} on {branch}, which cleanup deletes, are on no other branch, tag, or remote branch"
                     ),
-                    None => format!("{commits} on its detached checkout are on no branch"),
+                    None => format!("{commits} on its detached HEAD are on no branch"),
                 }
             }
             CleanupReason::Programs { programs } => {
                 let names: Vec<&str> = programs.iter().map(|p| p.program.as_str()).collect();
                 format!("its panes run {}", names.join(", "))
+            }
+            CleanupReason::Unverified { error } => {
+                format!("Git couldn't check what it would lose ({error})")
             }
         })
         .collect();
@@ -671,6 +778,7 @@ pub async fn clean_up(
     id: WorkspaceId,
     force: bool,
     keep_branch: bool,
+    caller: Caller,
 ) -> Result<(), ActError> {
     let workspaces = state.read().await.workspaces.clone();
     let Some(_busy) = workspaces.claim(id) else {
@@ -680,17 +788,28 @@ pub async fn clean_up(
     if ws.cleaned_up() {
         return Ok(());
     }
-    let missing = ws
-        .worktree
-        .as_deref()
-        .is_some_and(|w| !Path::new(w).exists());
+    let refuse = |reasons: Vec<CleanupReason>| {
+        Err(ActError::Refused(WorkspaceError {
+            error: describe(id, &reasons),
+            reasons,
+        }))
+    };
+    let worktree = ws.worktree.as_deref().map(Path::new);
+    let missing = worktree.is_some_and(|w| !w.exists());
     if !force && !missing {
-        let reasons = holds(state, &ws, keep_branch).await;
+        let reasons = holds(state, &ws, keep_branch, caller).await;
         if !reasons.is_empty() {
-            return Err(ActError::Refused(WorkspaceError {
-                error: describe(id, &reasons),
-                reasons,
-            }));
+            return refuse(reasons);
+        }
+    }
+    // What removal itself refuses, before anything stops.
+    if let (Some(worktree), Some(root), false) =
+        (worktree, ws.repo_root.as_deref().map(Path::new), missing)
+    {
+        if git::is_worktree(root, worktree).await {
+            crate::worktree::check_removable(worktree, force)
+                .await
+                .map_err(|e| ActError::conflict(format!("W{id} wasn't cleaned up: {e}")))?;
         }
     }
     let panes = {
@@ -714,6 +833,13 @@ pub async fn clean_up(
             }
         }
         broadcast_state(&mgr);
+    }
+    // Again, as what ran there may have changed it meanwhile.
+    if !force && !missing {
+        let reasons = git_holds(&ws, keep_branch).await;
+        if !reasons.is_empty() {
+            return refuse(reasons);
+        }
     }
     let how = Cleanup {
         keep_branch: keep_branch || missing,
@@ -770,10 +896,24 @@ mod tests {
             .await
             .workspaces
             .transact(|saved| saved.insert(make));
-        set_up(state, id).await.unwrap();
+        set_up_now(state, id).await.unwrap();
         let ws = state.read().await.workspaces.get(id).unwrap();
         assert_eq!(ws.phase, WorkspacePhase::Active, "{:?}", ws.error);
         ws
+    }
+
+    async fn set_up_now(state: &AppState, id: WorkspaceId) -> Result<(), String> {
+        let busy = state.read().await.workspaces.claim(id).unwrap();
+        set_up(state, id, busy).await
+    }
+
+    async fn clean(
+        state: &AppState,
+        id: WorkspaceId,
+        force: bool,
+        keep: bool,
+    ) -> Result<(), ActError> {
+        clean_up(state, id, force, keep, Caller::default()).await
     }
 
     fn reasons(result: Result<(), ActError>) -> Vec<CleanupReason> {
@@ -799,7 +939,7 @@ mod tests {
 
         std::fs::write(worktree.join("new.txt"), "x").unwrap();
         assert_eq!(
-            reasons(clean_up(&state, ws.id, false, false).await),
+            reasons(clean(&state, ws.id, false, false).await),
             [CleanupReason::Changes {
                 count: 1,
                 files: vec!["new.txt".into()],
@@ -808,7 +948,7 @@ mod tests {
         run(&worktree, &["add", "new.txt"]).await;
         run(&worktree, &["commit", "-q", "-m", "new"]).await;
         assert_eq!(
-            reasons(clean_up(&state, ws.id, false, false).await),
+            reasons(clean(&state, ws.id, false, false).await),
             [CleanupReason::Commits {
                 count: 1,
                 branch: Some("ws-1".into()),
@@ -838,7 +978,25 @@ mod tests {
         })
         .await
         .unwrap();
-        let held = reasons(clean_up(&state, ws.id, false, true).await);
+        // Not the CLI that asks, from that pane's foreground.
+        let pgrp = state
+            .read()
+            .await
+            .find_pane(pane)
+            .unwrap()
+            .pty
+            .foreground_pgrp();
+        let asking = Caller {
+            pane: Some(pane),
+            pgrp,
+        };
+        assert_eq!(holds(&state, &ws, true, asking).await, []);
+        let other = Caller {
+            pane: Some(pane),
+            pgrp: Some(1),
+        };
+        assert_eq!(holds(&state, &ws, true, other).await.len(), 1);
+        let held = reasons(clean(&state, ws.id, false, true).await);
         let [CleanupReason::Programs { programs }] = held.as_slice() else {
             panic!("{held:?}");
         };
@@ -848,14 +1006,14 @@ mod tests {
         assert!(worktree.exists() && branches(&repo).await.contains("ws-1"));
 
         // Forced, it all goes.
-        clean_up(&state, ws.id, true, false).await.ok().unwrap();
+        clean(&state, ws.id, true, false).await.ok().unwrap();
         let cleaned = state.read().await.workspaces.get(ws.id).unwrap();
         assert!(cleaned.cleaned_up());
         assert!(!worktree.exists());
         assert!(state.read().await.find_pane(pane).is_none());
         assert!(!branches(&repo).await.contains("ws-1"));
         // Only then can it be deleted.
-        act(&state, ws.id, WorkspaceAction::Delete)
+        act(&state, ws.id, WorkspaceAction::Delete, Caller::default())
             .await
             .ok()
             .unwrap();
@@ -876,8 +1034,8 @@ mod tests {
         let root = Path::new(ws.repo_root.as_deref().unwrap());
         assert!(!lifecycle::owns_branch(root, &ws, "theirs", true).await);
         // Its commits are someone's branch's, not lost with the worktree.
-        assert_eq!(holds(&state, &ws, false).await, []);
-        clean_up(&state, ws.id, false, false).await.ok().unwrap();
+        assert_eq!(holds(&state, &ws, false, Caller::default()).await, []);
+        clean(&state, ws.id, false, false).await.ok().unwrap();
         assert!(branches(&repo).await.contains("theirs"));
 
         // A new branch of the name asked for is its own.
@@ -886,7 +1044,7 @@ mod tests {
         assert!(ws.own_branch);
         let root = Path::new(ws.repo_root.as_deref().unwrap());
         assert!(lifecycle::owns_branch(root, &ws, "fix/new", true).await);
-        clean_up(&state, ws.id, false, false).await.ok().unwrap();
+        clean(&state, ws.id, false, false).await.ok().unwrap();
         assert!(!branches(&repo).await.contains("fix/new"));
     }
 
@@ -905,13 +1063,13 @@ mod tests {
         run(&worktree, &["commit", "-q", "--allow-empty", "-m", "c"]).await;
         // No branch would keep them.
         assert_eq!(
-            reasons(clean_up(&state, ws.id, false, true).await),
+            reasons(clean(&state, ws.id, false, true).await),
             [CleanupReason::Commits {
                 count: 1,
                 branch: None,
             }]
         );
-        clean_up(&state, ws.id, true, true).await.ok().unwrap();
+        clean(&state, ws.id, true, true).await.ok().unwrap();
         assert!(!worktree.exists());
     }
 
@@ -929,7 +1087,7 @@ mod tests {
                 w.shell_pane = None;
             });
         }
-        set_up(&state, ws.id).await.unwrap();
+        set_up_now(&state, ws.id).await.unwrap();
         let resumed = state.read().await.workspaces.get(ws.id).unwrap();
         assert_eq!(resumed.phase, WorkspacePhase::Active, "{:?}", resumed.error);
         assert_eq!(resumed.worktree, ws.worktree);
@@ -942,12 +1100,199 @@ mod tests {
             broadcast_state(&mgr);
             mgr.workspaces.forget_closed(&mgr);
         }
-        let opened = act(&state, ws.id, WorkspaceAction::Open)
+        let opened = act(&state, ws.id, WorkspaceAction::Open, Caller::default())
             .await
             .ok()
             .unwrap()
             .unwrap();
         assert!(opened.workspace.shell_pane.is_some());
+    }
+
+    #[tokio::test]
+    async fn refused_cleanups_check_git_first_and_close_nothing() {
+        let (state, repo) = repo().await;
+        std::fs::write(repo.join("a"), "1").unwrap();
+        run(&repo, &["add", "a"]).await;
+        run(&repo, &["commit", "-q", "-m", "a"]).await;
+        let ws = standalone(&state, &repo, |_| {}).await;
+        let worktree = PathBuf::from(ws.worktree.clone().unwrap());
+        // ` M a`: the status's first line starts with a space.
+        std::fs::write(worktree.join("a"), "2").unwrap();
+        assert_eq!(
+            reasons(clean(&state, ws.id, false, false).await),
+            [CleanupReason::Changes {
+                count: 1,
+                files: vec!["a".into()],
+            }]
+        );
+        let mgr = state.read().await;
+        assert!(mgr.find_pane(ws.shell_pane.unwrap()).is_some());
+        assert!(mgr
+            .sessions
+            .iter()
+            .flat_map(|s| &s.windows)
+            .any(|w| Some(w.id) == ws.window_id));
+        drop(mgr);
+        // Removal's own refusals come before anything closes too.
+        run(
+            &repo,
+            &["worktree", "lock", &worktree.display().to_string()],
+        )
+        .await;
+        assert!(clean(&state, ws.id, true, false).await.is_err());
+        assert!(state
+            .read()
+            .await
+            .find_pane(ws.shell_pane.unwrap())
+            .is_some());
+    }
+
+    #[tokio::test]
+    async fn cleanup_checks_the_branch_it_deletes_and_a_detached_head() {
+        let (state, repo) = repo().await;
+        let ws = standalone(&state, &repo, |_| {}).await;
+        let worktree = PathBuf::from(ws.worktree.clone().unwrap());
+        run(&worktree, &["commit", "-q", "--allow-empty", "-m", "b"]).await;
+        run(&worktree, &["checkout", "-q", "--detach", "main"]).await;
+        // HEAD is main's, but deleting ws-1 loses its commit.
+        assert_eq!(
+            reasons(clean(&state, ws.id, false, false).await),
+            [CleanupReason::Commits {
+                count: 1,
+                branch: Some("ws-1".into()),
+            }]
+        );
+        // A commit on the detached HEAD is lost even with the branch kept.
+        run(&worktree, &["commit", "-q", "--allow-empty", "-m", "c"]).await;
+        assert_eq!(
+            reasons(clean(&state, ws.id, false, true).await),
+            [CleanupReason::Commits {
+                count: 1,
+                branch: None,
+            }]
+        );
+        // A tag keeps it.
+        run(&worktree, &["tag", "kept"]).await;
+        clean(&state, ws.id, false, true).await.ok().unwrap();
+        assert!(!worktree.exists() && branches(&repo).await.contains("ws-1"));
+    }
+
+    #[tokio::test]
+    async fn setup_never_takes_a_worktree_it_didnt_add() {
+        let (state, repo) = repo().await;
+        run(&repo, &["branch", "theirs"]).await;
+        let first = standalone(&state, &repo, |n| n.branch = Some("theirs".into())).await;
+        let worktree = PathBuf::from(first.worktree.clone().unwrap());
+        // The same branch again plans the same path.
+        let make = checked(
+            NewWorkspace {
+                repo: repo.display().to_string(),
+                interface: Some(WorkspaceInterface::None),
+                branch: Some("theirs".into()),
+                ..NewWorkspace::default()
+            },
+            &crate::config::FileConfig::default(),
+        )
+        .unwrap();
+        let id = state
+            .read()
+            .await
+            .workspaces
+            .transact(|saved| saved.insert(make));
+        let error = set_up_now(&state, id).await.unwrap_err();
+        assert!(error.contains("already exists"), "{error}");
+        let second = state.read().await.workspaces.get(id).unwrap();
+        assert_eq!(second.phase, WorkspacePhase::Error);
+        assert_eq!(second.worktree, None);
+        clean(&state, id, false, false).await.ok().unwrap();
+        assert!(worktree.exists());
+        let first = state.read().await.workspaces.get(first.id).unwrap();
+        assert_eq!(first.phase, WorkspacePhase::Active);
+
+        // Nor a directory left where the worktree goes.
+        let make = checked(
+            NewWorkspace {
+                repo: repo.display().to_string(),
+                interface: Some(WorkspaceInterface::None),
+                ..NewWorkspace::default()
+            },
+            &crate::config::FileConfig::default(),
+        )
+        .unwrap();
+        let id = state
+            .read()
+            .await
+            .workspaces
+            .transact(|saved| saved.insert(make));
+        let planned = worktree.with_file_name(format!("proj-ws-{id}"));
+        std::fs::create_dir(&planned).unwrap();
+        assert!(set_up_now(&state, id)
+            .await
+            .unwrap_err()
+            .contains("already exists"));
+        // Retried, it's saved as setting up before it runs.
+        std::fs::remove_dir(&planned).unwrap();
+        let retry = WorkspaceAction::Retry;
+        act(&state, id, retry, Caller::default())
+            .await
+            .ok()
+            .unwrap();
+        // Recorded (and so saved) before the setup task runs.
+        let retried = state.read().await.workspaces.get(id).unwrap();
+        assert_eq!(
+            (retried.phase, retried.error),
+            (WorkspacePhase::Setup, None)
+        );
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                loop {
+                    let ws = state.read().await.workspaces.get(id).unwrap();
+                    if ws.phase != WorkspacePhase::Setup {
+                        return ws.phase;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap()
+                == WorkspacePhase::Active
+        );
+    }
+
+    #[tokio::test]
+    async fn open_shows_a_surviving_pane_of_its_window() {
+        let (state, repo) = repo().await;
+        let ws = standalone(&state, &repo, |_| {}).await;
+        let shell = ws.shell_pane.unwrap();
+        let survivor = {
+            let mut mgr = state.write().await;
+            let survivor = mgr
+                .split_pane(shell, "vertical", None, false)
+                .await
+                .unwrap();
+            let _ = mgr.kill_pane_by_id(shell);
+            broadcast_state(&mgr);
+            mgr.workspaces.forget_closed(&mgr);
+            survivor
+        };
+        assert_eq!(
+            state.read().await.workspaces.get(ws.id).unwrap().shell_pane,
+            None
+        );
+        let windows = || async {
+            let mgr = state.read().await;
+            mgr.sessions.iter().map(|s| s.windows.len()).sum::<usize>()
+        };
+        let before = windows().await;
+        // Concurrent opens find the same window.
+        let open = || act(&state, ws.id, WorkspaceAction::Open, Caller::default());
+        let (a, b) = tokio::join!(open(), open());
+        for opened in [a, b] {
+            let opened = opened.ok().unwrap().unwrap().workspace;
+            assert_eq!(opened.window_id, ws.window_id);
+            assert_eq!(opened.shell_pane, Some(survivor));
+        }
+        assert_eq!(windows().await, before);
     }
 
     #[test]
@@ -975,6 +1320,13 @@ mod tests {
         .unwrap();
         assert_eq!(ws.title, "Why does it crash?");
         assert_eq!(ws.agent, None);
+        // Sent as written.
+        let prompt = "  indented\n\tcode  \n";
+        let ws = new(&|n| n.prompt = Some(prompt.into())).unwrap();
+        assert_eq!(ws.title, "indented");
+        assert_eq!(ws.agent.unwrap().prompt.as_deref(), Some(prompt));
+        let ws = new(&|n| n.prompt = Some(" \n ".into())).unwrap();
+        assert_eq!(ws.agent.unwrap().prompt, None);
         let ws = new(&|n| n.git_ref = Some("v1.2".into())).unwrap();
         assert!(ws.detached);
         assert_eq!(ws.base.as_deref(), Some("v1.2"));

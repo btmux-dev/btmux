@@ -964,7 +964,9 @@ impl BtmuxMcpServer {
             force: force.unwrap_or(false),
             keep_branch: keep_branch.unwrap_or(false),
         };
-        match crate::workspaces::control::act(&self.state, workspace_id, action).await {
+        match crate::workspaces::control::act(&self.state, workspace_id, action, Default::default())
+            .await
+        {
             Ok(_) => ok_text("cleaned up"),
             Err(crate::workspaces::control::ActError::Refused(refusal))
                 if !refusal.reasons.is_empty() =>

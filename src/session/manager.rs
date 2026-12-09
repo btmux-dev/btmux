@@ -1196,6 +1196,11 @@ impl SessionManager {
         self.git.lookup(dir)
     }
 
+    /// Roots of worktrees panes are in whose Git state changed on disk.
+    pub fn git_touched(&self) -> tokio::sync::broadcast::Receiver<std::path::PathBuf> {
+        self.git.touched()
+    }
+
     /// The folder an editor opens for `pane`: its worktree's root, else its
     /// cwd, unless that's on another host. Mirrors `workspaceFolder` in the frontend.
     pub fn editor_folder(&self, pane: &Pane) -> Option<String> {

@@ -1705,7 +1705,7 @@ files: Array<string>, } | { "kind": "commits", count: number,
 /**
  * `None` for a detached checkout, whose commits no branch keeps.
  */
-branch: string | null, } | { "kind": "programs", programs: Array<RunningProgram>, };
+branch: string | null, } | { "kind": "programs", programs: Array<RunningProgram>, } | { "kind": "unverified", error: string, };
 
 // prettier-ignore
 export type WorkspaceError = { error: string, reasons: Array<CleanupReason>, };

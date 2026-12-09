@@ -502,6 +502,16 @@ pub async fn remove(state: &AppState, pane_id: Uuid) -> Result<Removed, Error> {
 
 /// [`remove`] for the worktree containing `dir`. `force` also removes one
 /// with uncommitted changes or submodules.
+/// What [`remove_at`] would refuse (the main worktree, a locked one,
+/// submodules, and unless `force`, changes), checked before anything stops.
+pub async fn check_removable(dir: &Path, force: bool) -> Result<(), Error> {
+    let dir = dir.to_path_buf();
+    tokio::task::spawn_blocking(move || removable(&dir, force))
+        .await
+        .map_err(|e| Error::Failed(e.to_string()))?
+        .map(drop)
+}
+
 pub async fn remove_at(state: &AppState, dir: &Path, force: bool) -> Result<Removed, Error> {
     let dir = dir.to_path_buf();
     let target = tokio::task::spawn_blocking(move || removable(&dir, force))

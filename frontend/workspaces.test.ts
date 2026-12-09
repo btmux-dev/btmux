@@ -102,6 +102,10 @@ test('filters by number, title, repository, and branch', () => {
 
 test('reasons read as sentences', () => {
   expect(describeReason({ kind: 'changes', count: 1, files: ['a'] })).toBe('1 uncommitted change');
-  expect(describeReason({ kind: 'commits', count: 2, branch: null })).toBe('2 commits on no branch');
+  expect(describeReason({ kind: 'commits', count: 2, branch: null })).toBe('2 commits on its detached HEAD and no branch');
+  expect(describeReason({ kind: 'commits', count: 1, branch: 'ws-1' })).toBe(
+    '1 commit only on ws-1, which cleanup deletes',
+  );
+  expect(describeReason({ kind: 'unverified', error: 'boom' })).toBe("Git couldn't check what it would lose: boom");
   expect(describeReason({ kind: 'programs', programs: [{ pane_id: 'p', program: 'vim' }] })).toBe('vim still running');
 });

@@ -1502,7 +1502,7 @@ Commands:
   list    Print every workspace as JSON
   show    Print a workspace as JSON
   open    Open a window on the workspace's worktree again if its own was closed, and print the workspace as JSON
-  rm      Clean a workspace up: stop its agents, close its panes, and remove its worktree, window, and branch (only one btmux created). Refused, with what would be lost, while it has uncommitted changes, commits in neither its base nor any remote branch, or programs running
+  rm      Clean a workspace up: stop its agents, close its panes, and remove its worktree, window, and branch (only one btmux created). Refused, with what would be lost, while it has uncommitted changes, commits that no other branch, tag, or remote branch has, on the branch it deletes or a detached HEAD, or programs running (but this command)
   delete  Remove a cleaned-up workspace from the list
   help    Print this message or the help of the given subcommand(s)
 ```
@@ -1529,7 +1529,7 @@ Options:
           Check out this tag, branch, or commit detached, with no branch
 
       --branch <BRANCH>
-          The branch: an existing one to work on (never deleted on cleanup), or a new one's name; by default a new `ws-N`
+          The branch: a local one to work on (never deleted on cleanup), else the remote's, through a local branch tracking it that btmux makes (and cleanup deletes, keeping the remote's), else a new one; by default a new `ws-N`
 
       --agent <AGENT>
           AGENT[,model=MODEL][,effort=EFFORT], where AGENT is claude, codex, agy, or grok; by default `[chat] default-agent`
@@ -1581,7 +1581,7 @@ Arguments:
 
 #### `btmux workspace rm`
 
-Clean a workspace up: stop its agents, close its panes, and remove its worktree, window, and branch (only one btmux created). Refused, with what would be lost, while it has uncommitted changes, commits in neither its base nor any remote branch, or programs running
+Clean a workspace up: stop its agents, close its panes, and remove its worktree, window, and branch (only one btmux created). Refused, with what would be lost, while it has uncommitted changes, commits that no other branch, tag, or remote branch has, on the branch it deletes or a detached HEAD, or programs running (but this command)
 
 ```text
 Usage: btmux workspace rm [OPTIONS] [ID]

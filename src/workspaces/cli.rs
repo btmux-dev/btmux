@@ -37,8 +37,9 @@ pub enum WorkspaceCommand {
     },
     /// Clean a workspace up: stop its agents, close its panes, and remove
     /// its worktree, window, and branch (only one btmux created). Refused,
-    /// with what would be lost, while it has uncommitted changes, commits in
-    /// neither its base nor any remote branch, or programs running.
+    /// with what would be lost, while it has uncommitted changes, commits
+    /// that no other branch, tag, or remote branch has, on the branch it
+    /// deletes or a detached HEAD, or programs running (but this command).
     Rm {
         /// The workspace's number; by default this pane's.
         #[arg(value_parser = parse_id)]
@@ -76,8 +77,10 @@ pub struct NewArgs {
     /// Check out this tag, branch, or commit detached, with no branch.
     #[arg(long = "ref", value_name = "REF", conflicts_with_all = ["base", "branch"])]
     git_ref: Option<String>,
-    /// The branch: an existing one to work on (never deleted on cleanup),
-    /// or a new one's name; by default a new `ws-N`.
+    /// The branch: a local one to work on (never deleted on cleanup), else
+    /// the remote's, through a local branch tracking it that btmux makes
+    /// (and cleanup deletes, keeping the remote's), else a new one; by
+    /// default a new `ws-N`.
     #[arg(long)]
     branch: Option<String>,
     /// AGENT[,model=MODEL][,effort=EFFORT], where AGENT is claude, codex,

@@ -10,7 +10,17 @@ use tokio::process::Command;
 const GIT_TIMEOUT: Duration = Duration::from_secs(120);
 const CLONE_TIMEOUT: Duration = Duration::from_secs(1800);
 
-async fn output(mut command: Command, what: &str, timeout: Duration) -> Result<String, String> {
+async fn output(command: Command, what: &str, timeout: Duration) -> Result<String, String> {
+    let out = raw_output(command, what, timeout).await?;
+    Ok(String::from_utf8_lossy(&out).trim().to_string())
+}
+
+/// Stdout as is, for output whose leading spaces mean something.
+async fn raw_output(
+    mut command: Command,
+    what: &str,
+    timeout: Duration,
+) -> Result<Vec<u8>, String> {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -22,7 +32,7 @@ async fn output(mut command: Command, what: &str, timeout: Duration) -> Result<S
         .map_err(|_| format!("{what} timed out"))?
         .map_err(|e| format!("Could not run {what}: {e}"))?;
     if output.status.success() {
-        return Ok(String::from_utf8_lossy(&output.stdout).trim().to_string());
+        return Ok(output.stdout);
     }
     let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
     Err(if message.is_empty() {
@@ -36,6 +46,13 @@ pub async fn git<S: AsRef<OsStr>>(dir: &Path, args: &[S]) -> Result<String, Stri
     let mut command = Command::new("git");
     command.arg("-C").arg(dir).args(args);
     output(command, "git", GIT_TIMEOUT).await
+}
+
+/// `git`, with stdout untrimmed.
+pub async fn git_raw<S: AsRef<OsStr>>(dir: &Path, args: &[S]) -> Result<Vec<u8>, String> {
+    let mut command = Command::new("git");
+    command.arg("-C").arg(dir).args(args);
+    raw_output(command, "git", GIT_TIMEOUT).await
 }
 
 /// The main worktree of the repository containing `dir`.
@@ -265,21 +282,69 @@ pub async fn is_worktree(repo: &Path, path: &Path) -> bool {
 /// status` lists them. Explicit about untracked files, which removal
 /// deletes, and without taking the index lock, as checks run unasked.
 pub async fn changed_files(worktree: &Path) -> Result<Vec<String>, String> {
-    let status = git(
+    let status = git_raw(
         worktree,
         &[
             "--no-optional-locks",
             "status",
-            "--porcelain",
+            "--porcelain=v1",
+            "-z",
             "--untracked-files=normal",
         ],
     )
     .await?;
-    Ok(status
-        .lines()
-        .filter(|line| line.len() > 3)
-        .map(|line| line[3..].to_string())
-        .collect())
+    Ok(status_paths(&status))
+}
+
+/// The paths `git status --porcelain=v1 -z` lists: `XY path`, a rename's
+/// or copy's followed by its source, which is skipped.
+fn status_paths(status: &[u8]) -> Vec<String> {
+    let mut paths = Vec::new();
+    let mut entries = status.split(|b| *b == 0).filter(|e| !e.is_empty());
+    while let Some(entry) = entries.next() {
+        if entry.len() < 4 {
+            continue;
+        }
+        paths.push(String::from_utf8_lossy(&entry[3..]).into_owned());
+        if matches!(entry[0], b'R' | b'C') {
+            entries.next();
+        }
+    }
+    paths
+}
+
+/// The branch the worktree has checked out; `None` when HEAD is detached.
+pub async fn head_branch(worktree: &Path) -> Result<Option<String>, String> {
+    let head = git(worktree, &["rev-parse", "--symbolic-full-name", "HEAD"]).await?;
+    if head == "HEAD" {
+        return Ok(None);
+    }
+    head.strip_prefix("refs/heads/")
+        .map(|b| Some(b.to_owned()))
+        .ok_or_else(|| format!("HEAD is {head}"))
+}
+
+/// Commits from `tip` that no branch but `deleted`, no tag, no remote
+/// branch, and not `base_commit` has: what removing `tip` and deleting
+/// `deleted` would lose.
+pub async fn lost_commits(
+    repo: &Path,
+    tip: &str,
+    deleted: Option<&str>,
+    base_commit: Option<&str>,
+) -> Result<u32, String> {
+    let mut args = vec![
+        "rev-list".to_string(),
+        "--count".into(),
+        tip.into(),
+        "--not".into(),
+    ];
+    args.extend(base_commit.map(str::to_owned));
+    // Branch names can't hold glob characters.
+    args.extend(deleted.map(|b| format!("--exclude={b}")));
+    args.extend(["--branches".into(), "--tags".into(), "--remotes".into()]);
+    let count = git(repo, &args).await?;
+    count.parse().map_err(|_| format!("git rev-list: {count}"))
 }
 
 /// Commits from `tip` in neither `base_commit`, the base (local or
@@ -412,6 +477,12 @@ pub async fn holds_branch(repo: &Path, branch: &str, head: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn status_keeps_the_leading_space() {
+        let status = b" M a\0R  new name\0old name\0?? b c\0";
+        assert_eq!(status_paths(status), ["a", "new name", "b c"]);
+    }
 
     #[test]
     fn tells_urls_from_paths() {

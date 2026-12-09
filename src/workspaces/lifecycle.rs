@@ -180,20 +180,26 @@ async fn set_up(
         (Some(branch), _) => branch.clone(),
         (None, Start::Detached(name) | Start::New(name) | Start::Named(name)) => name.to_string(),
     };
-    // Saved first, so a restart while it's added finds it.
+    // Reserved first, so a restart while it's added finds it, and no other
+    // workspace takes it.
     let path = match &ws.worktree {
         Some(path) => PathBuf::from(path),
         None => {
             let path = crate::worktree::path_for(state, &root, &label)
                 .await
                 .map_err(|e| e.to_string())?;
-            state.read().await.workspaces.update(ws.id, |w| {
-                w.worktree = Some(path.to_string_lossy().into_owned());
-            });
+            reserve(&state.read().await.workspaces, ws.id, &path)?;
             path
         }
     };
-    let created = if path.is_dir() && git::is_worktree(&root, &path).await {
+    // It was free when reserved, so what's there now this workspace added.
+    let created = if path.symlink_metadata().is_ok() {
+        if !(git::is_worktree(&root, &path).await && checked_out(&path, branch.as_deref()).await) {
+            return Err(format!(
+                "{} isn't the worktree this workspace added",
+                path.display()
+            ));
+        }
         crate::worktree::open_in(state, session_id, &path, &label, false).await
     } else if let Some(branch) = &branch {
         crate::worktree::create_in(state, session_id, &root, branch, None, false).await
@@ -215,6 +221,52 @@ async fn set_up(
         }
     });
     Ok(())
+}
+
+/// `path` canonical, as far as it exists.
+fn canonical(path: &Path) -> PathBuf {
+    match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) if !path.exists() => {
+            crate::pane_git::real_path(parent).join(name)
+        }
+        _ => crate::pane_git::real_path(path),
+    }
+}
+
+/// The live workspace other than `id` whose worktree is `path`.
+fn holder(list: &[Workspace], id: WorkspaceId, path: &Path) -> Option<WorkspaceId> {
+    let path = canonical(path);
+    list.iter()
+        .filter(|w| w.id != id && !w.cleaned_up())
+        .find(|w| {
+            w.worktree
+                .as_deref()
+                .is_some_and(|t| canonical(Path::new(t)) == path)
+        })
+        .map(|w| w.id)
+}
+
+/// Records `path` as workspace `id`'s worktree, unless something is there
+/// already or another workspace has it.
+fn reserve(workspaces: &super::Workspaces, id: WorkspaceId, path: &Path) -> Result<(), String> {
+    workspaces.transact(|saved| {
+        if path.symlink_metadata().is_ok() {
+            return Err(format!("{} already exists", path.display()));
+        }
+        if let Some(other) = holder(&saved.workspaces, id, path) {
+            return Err(format!("{} is W{other}'s worktree", path.display()));
+        }
+        let ws = saved.get_mut(id).ok_or_else(|| missing(id))?;
+        ws.worktree = Some(path.to_string_lossy().into_owned());
+        Ok(())
+    })
+}
+
+/// Whether the worktree has `branch` checked out, or is detached for `None`.
+async fn checked_out(worktree: &Path, branch: Option<&str>) -> bool {
+    git::head_branch(worktree)
+        .await
+        .is_ok_and(|head| head.as_deref() == branch)
 }
 
 /// The repository's session, by name, and whether it was made for the
@@ -325,6 +377,26 @@ pub async fn owns_branch(repo: &Path, ws: &Workspace, branch: &str, renamable: b
             && git::renamed(repo, own, branch).await)
 }
 
+/// The branch cleanup deletes: the worktree's `current` one if it's the
+/// workspace's own (perhaps renamed), else the one recorded, if setup
+/// created it.
+pub async fn deletion_target(
+    repo: &Path,
+    ws: &Workspace,
+    current: Option<&str>,
+    renamable: bool,
+) -> Option<String> {
+    if !ws.own_branch {
+        return None;
+    }
+    if let Some(current) = current {
+        if owns_branch(repo, ws, current, renamable).await {
+            return Some(current.to_owned());
+        }
+    }
+    ws.branch.clone()
+}
+
 /// How to clean a workspace up.
 #[derive(Clone, Copy, Default)]
 pub struct Cleanup {
@@ -354,8 +426,22 @@ pub async fn clean_up(state: &AppState, id: WorkspaceId, how: Cleanup) -> Result
     }
     let root = ws.repo_root.as_deref().map(Path::new);
     let mut checked_out = None;
-    if let (Some(worktree), Some(root)) = (ws.worktree.as_deref().map(Path::new), root) {
-        // Only the repository's: setup names the path before adding it.
+    // Never another workspace's, as older records may share one.
+    let list = state.read().await.workspaces.list();
+    let shared = ws
+        .worktree
+        .as_deref()
+        .and_then(|t| holder(&list, id, Path::new(t)));
+    if let Some(other) = shared {
+        tracing::warn!("workspace W{id}: its worktree is W{other}'s too; left in place");
+    }
+    let worktree = ws
+        .worktree
+        .as_deref()
+        .map(Path::new)
+        .filter(|_| shared.is_none());
+    if let (Some(worktree), Some(root)) = (worktree, root) {
+        // Only the repository's: setup reserves the path before adding it.
         if worktree.exists() && git::is_worktree(root, worktree).await {
             checked_out = crate::worktree::remove_at(state, worktree, how.force)
                 .await
@@ -377,12 +463,14 @@ pub async fn clean_up(state: &AppState, id: WorkspaceId, how: Cleanup) -> Result
     }
     // An agent may have renamed it. Never a branch that isn't its own.
     let mut branch = ws.branch.clone();
-    if let (Some(root), Some(found)) = (root, checked_out) {
-        if owns_branch(root, &ws, &found, how.renamable).await {
-            branch = Some(found);
+    if let Some(root) = root {
+        if let Some(target) =
+            deletion_target(root, &ws, checked_out.as_deref(), how.renamable).await
+        {
+            branch = Some(target);
         }
     }
-    let delete = !how.keep_branch && ws.own_branch;
+    let delete = !how.keep_branch && ws.own_branch && shared.is_none();
     if let (Some(root), Some(branch), true) = (root, branch.as_deref(), delete) {
         if let Err(error) = git::git(root, &["branch", "-D", "--", branch]).await {
             tracing::warn!("workspace W{id}: {error}");

@@ -2,6 +2,8 @@
 //! from the filesystem (no `git` subprocess) on a worker thread and cached per
 //! directory, revalidated after `REVALIDATE`; each worktree's `HEAD` is watched
 //! for branch switches. Changes signal `meta_tx`, which rebroadcasts state.
+//! Any change in a worktree's git dir or its repository's common dir (a
+//! commit, `git add`, a fetch) is published on `touched`.
 use notify::{RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -58,15 +60,18 @@ enum Job {
 pub struct GitTracker {
     state: Arc<Mutex<State>>,
     jobs: mpsc::Sender<Job>,
+    touched: tokio::sync::broadcast::Sender<PathBuf>,
 }
 
 impl GitTracker {
     pub fn new(changed: UnboundedSender<()>) -> Self {
         let state = Arc::new(Mutex::new(State::default()));
         let (jobs, rx) = mpsc::channel();
+        let (touched, _) = tokio::sync::broadcast::channel(256);
         let worker = Worker {
             state: state.clone(),
             changed,
+            touched: touched.clone(),
             jobs: jobs.clone(),
             watcher: None,
             watched: HashSet::new(),
@@ -77,7 +82,16 @@ impl GitTracker {
         {
             tracing::warn!("failed to start pane git tracker: {e}");
         }
-        Self { state, jobs }
+        Self {
+            state,
+            jobs,
+            touched,
+        }
+    }
+
+    /// The roots of tracked worktrees whose git dir or common dir changed.
+    pub fn touched(&self) -> tokio::sync::broadcast::Receiver<PathBuf> {
+        self.touched.subscribe()
     }
 
     /// The cached identity of `cwd`. A miss queues resolution and returns
@@ -123,6 +137,7 @@ impl Drop for GitTracker {
 struct Worker {
     state: Arc<Mutex<State>>,
     changed: UnboundedSender<()>,
+    touched: tokio::sync::broadcast::Sender<PathBuf>,
     jobs: mpsc::Sender<Job>,
     watcher: Option<notify::RecommendedWatcher>,
     watched: HashSet<PathBuf>,
@@ -183,6 +198,16 @@ impl Worker {
         let mut changed = false;
         let mut state = self.state.lock().unwrap();
         let State { dirs, worktrees } = &mut *state;
+        let touched: Vec<PathBuf> = worktrees
+            .iter()
+            .filter(|(_, w)| {
+                paths.iter().any(|path| {
+                    path.parent()
+                        .is_some_and(|dir| dir == w.git_dir || dir == Path::new(&w.git.repo_id))
+                })
+            })
+            .map(|(root, _)| root.clone())
+            .collect();
         worktrees.retain(|_, worktree| {
             if !affects(&worktree.git_dir) {
                 return true;
@@ -214,6 +239,9 @@ impl Worker {
         );
         for dir in gone {
             self.unwatch(&dir);
+        }
+        for root in touched {
+            let _ = self.touched.send(root);
         }
         if changed {
             let _ = self.changed.send(());
@@ -469,6 +497,34 @@ mod tests {
                 break;
             }
         }
+    }
+
+    #[tokio::test]
+    async fn reports_index_changes_and_commits() {
+        let repo = Repo::new();
+        let linked = repo.worktree("feat");
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let tracker = GitTracker::new(tx);
+        let mut touched = tracker.touched();
+        let cwd = linked.to_str().unwrap();
+        tracker.lookup(cwd);
+        changed(&mut rx).await;
+        let touch = async |touched: &mut tokio::sync::broadcast::Receiver<PathBuf>| {
+            while touched.try_recv().is_ok() {}
+            tokio::time::timeout(Duration::from_secs(5), touched.recv())
+                .await
+                .expect("not reported")
+                .unwrap()
+        };
+        std::fs::write(linked.join("a"), "a").unwrap();
+        // The branch stays the same throughout.
+        let added = async { git(&linked, &["add", "a"]) };
+        let (root, ()) = tokio::join!(touch(&mut touched), added);
+        assert_eq!(root, linked);
+        let commit = async { git(&linked, &["commit", "-q", "-m", "a"]) };
+        let (root, ()) = tokio::join!(touch(&mut touched), commit);
+        assert_eq!(root, linked);
+        assert_eq!(tracker.lookup(cwd).unwrap().branch.as_deref(), Some("feat"));
     }
 
     #[tokio::test]

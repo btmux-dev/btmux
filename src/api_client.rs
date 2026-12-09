@@ -47,6 +47,13 @@ pub async fn request_with_status(
         .and_then(|pane| pane.parse::<uuid::Uuid>().ok())
     {
         request = request.header(crate::tasks::control::PANE_HEADER, pane.to_string());
+        // And its process group, which a workspace cleanup it asks for
+        // doesn't count as a program running there.
+        #[cfg(unix)]
+        {
+            let pgrp = unsafe { libc::getpgrp() };
+            request = request.header(crate::workspaces::control::PGRP_HEADER, pgrp.to_string());
+        }
     }
     if let Some(body) = body {
         request = request

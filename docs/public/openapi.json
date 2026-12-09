@@ -4264,7 +4264,7 @@
           "Workspaces"
         ],
         "summary": "Act on a workspace",
-        "description": "Opens its window again, retries its setup or agent, checks its Git state, cleans it up, or deletes a cleaned-up one. A cleanup is refused while it has uncommitted changes, commits in neither its base nor any remote branch (unless `keep_branch`), or programs running in its panes, unless `force`: the refusal lists them. A task's workspace takes only `open` and `refresh`.",
+        "description": "Opens its window again, retries its setup or agent, checks its Git state, cleans it up, or deletes a cleaned-up one. A cleanup is refused while it has uncommitted changes, commits no other branch, tag, or remote branch has on the branch it would delete (none with `keep_branch`) or on a detached HEAD, programs running in its panes (but the CLI that asks), or Git can't check, unless `force`: the refusal lists them. A task's workspace takes only `open` and `refresh`.",
         "operationId": "act-on-a-workspace",
         "parameters": [
           {
@@ -6614,7 +6614,7 @@
           },
           {
             "type": "object",
-            "description": "Commits in neither the base nor any remote branch, which deleting\nthe branch (or a detached checkout) loses.",
+            "description": "Commits no other branch, tag, or remote branch has, which deleting\nthe branch, or removing a detached checkout, loses.",
             "required": [
               "count",
               "kind"
@@ -6658,6 +6658,25 @@
                 "type": "string",
                 "enum": [
                   "programs"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Git couldn't tell what cleaning up would lose.",
+            "required": [
+              "error",
+              "kind"
+            ],
+            "properties": {
+              "error": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "unverified"
                 ]
               }
             }

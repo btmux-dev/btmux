@@ -105,11 +105,13 @@ export function describeReason(reason: CleanupReason): string {
     case 'commits': {
       const commits = `${reason.count} ${reason.count === 1 ? 'commit' : 'commits'}`;
       return reason.branch
-        ? `${commits} on ${reason.branch} not on its base or any remote branch`
-        : `${commits} on no branch`;
+        ? `${commits} only on ${reason.branch}, which cleanup deletes`
+        : `${commits} on its detached HEAD and no branch`;
     }
     case 'programs':
       return `${reason.programs.map((p) => p.program).join(', ')} still running`;
+    case 'unverified':
+      return `Git couldn't check what it would lose: ${reason.error}`;
   }
 }
 

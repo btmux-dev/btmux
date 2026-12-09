@@ -1,11 +1,13 @@
 //! Checks standalone workspaces' Git state: what the list shows, and
 //! whether one is stale, its branch merged and its worktree clean for
 //! `[workspaces] stale-after-days`. Checked hourly, when the forge's
-//! statuses or a worktree's branch change, and when asked; btmux doesn't
-//! fetch for it, and Git runs off the lock.
+//! statuses change, when Git changes a worktree's git dir or its
+//! repository's (a commit, `git add`, a checkout, a fetch; as `GitTracker`
+//! sees them while a pane is in it), and when asked; btmux doesn't fetch for
+//! it, and Git runs off the lock.
 
-use std::collections::HashMap;
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use tokio::sync::broadcast::error::RecvError;
@@ -14,6 +16,8 @@ use super::{git, Workspace, WorkspaceGit, WorkspaceId, WorkspacePhase};
 use crate::AppState;
 
 const EVERY: Duration = Duration::from_secs(3600);
+/// How long Git must leave a worktree alone before it's checked.
+const SETTLE: Duration = Duration::from_millis(500);
 
 /// When the workspace has been quiet since: kept while its branch stays
 /// merged and its worktree clean, from `now` when both first hold, and
@@ -33,13 +37,18 @@ fn checked(ws: &Workspace) -> bool {
 }
 
 pub(super) async fn run(state: AppState) {
-    let (mut events, workspaces) = {
+    let (mut events, mut touched, workspaces) = {
         let mgr = state.read().await;
-        (mgr.events().subscribe(), mgr.workspaces.clone())
+        (
+            mgr.events().subscribe(),
+            mgr.git_touched(),
+            mgr.workspaces.clone(),
+        )
     };
-    // Each worktree's branch, as panes' Git identities last showed it.
-    let mut branches: HashMap<WorkspaceId, Option<String>> = HashMap::new();
     let mut next = tokio::time::Instant::now();
+    // Worktrees touched on disk, checked once Git has been quiet a moment.
+    let mut pending: HashSet<PathBuf> = HashSet::new();
+    let mut settle = None;
     loop {
         let all = || {
             workspaces
@@ -49,17 +58,44 @@ pub(super) async fn run(state: AppState) {
                 .map(|w| w.id)
                 .collect::<Vec<_>>()
         };
+        let settled = async {
+            match settle {
+                Some(at) => tokio::time::sleep_until(at).await,
+                None => std::future::pending().await,
+            }
+        };
         let due = tokio::select! {
             () = tokio::time::sleep_until(next) => {
                 next = tokio::time::Instant::now() + EVERY;
                 all()
             }
             () = workspaces.checks_requested() => workspaces.take_checks(),
+            root = touched.recv() => {
+                match root {
+                    Ok(root) => {
+                        pending.insert(root);
+                    }
+                    // Missed some: check them all.
+                    Err(RecvError::Lagged(_)) => {
+                        pending.clear();
+                        settle = None;
+                        for id in all() {
+                            check(&state, id).await;
+                        }
+                        continue;
+                    }
+                    Err(RecvError::Closed) => return,
+                }
+                settle = Some(tokio::time::Instant::now() + SETTLE);
+                continue;
+            }
+            () = settled => {
+                settle = None;
+                let roots = std::mem::take(&mut pending);
+                touching(&workspaces.list(), &roots)
+            }
             message = events.recv() => match message {
                 Ok(json) if json.starts_with(r#"{"type":"forge""#) => all(),
-                Ok(json) if json.starts_with(r#"{"type":"state""#) => {
-                    moved(&state, &mut branches).await
-                }
                 Ok(_) | Err(RecvError::Lagged(_)) => continue,
                 Err(RecvError::Closed) => return,
             },
@@ -70,26 +106,21 @@ pub(super) async fn run(state: AppState) {
     }
 }
 
-/// Workspaces whose worktree changed branch since last seen.
-async fn moved(
-    state: &AppState,
-    branches: &mut HashMap<WorkspaceId, Option<String>>,
-) -> Vec<WorkspaceId> {
-    let mgr = state.read().await;
-    let list = mgr.workspaces.list();
-    branches.retain(|id, _| list.iter().any(|w| w.id == *id && checked(w)));
-    let mut due = Vec::new();
-    for ws in list.iter().filter(|w| checked(w)) {
-        let Some(worktree) = &ws.worktree else {
-            continue;
-        };
-        let branch = mgr.git_identity(worktree).and_then(|git| git.branch);
-        match branches.insert(ws.id, branch.clone()) {
-            Some(before) if before != branch => due.push(ws.id),
-            _ => {}
-        }
-    }
-    due
+/// Checked workspaces whose worktree is one of `roots`.
+fn touching(list: &[Workspace], roots: &HashSet<PathBuf>) -> Vec<WorkspaceId> {
+    let roots: HashSet<PathBuf> = roots
+        .iter()
+        .map(|r| crate::pane_git::real_path(r))
+        .collect();
+    list.iter()
+        .filter(|w| checked(w))
+        .filter(|w| {
+            w.worktree
+                .as_deref()
+                .is_some_and(|t| roots.contains(&crate::pane_git::real_path(Path::new(t))))
+        })
+        .map(|w| w.id)
+        .collect()
 }
 
 /// Checks workspace `id`'s Git state and saves it.

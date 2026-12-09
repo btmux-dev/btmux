@@ -33,8 +33,11 @@ the pane you were in.
 
 A new branch is named `ws-N` after the workspace's number (`W12` is on
 `ws-12`). A branch by name checks out that branch if it exists, locally or on
-`origin`, and creates it from the base branch if not. A branch that already
-existed is yours: cleanup never deletes it.
+`origin`, and creates it from the base branch if not. A local branch that
+already existed is yours: cleanup never deletes it. For a branch only on
+`origin`, such as a pull request's to review, btmux makes a local branch
+tracking it, which is btmux's and cleanup deletes; the branch on `origin`
+stays.
 
 The worktree goes where `worktree-path` says, as for
 [worktrees you create](../features/files-and-git.md#worktrees), and the window opens in
@@ -55,7 +58,9 @@ workspace's number.
 
 The list shows each workspace's title, number, repository, branch, and Git
 state: uncommitted changes, commits not pushed anywhere, and whether its
-branch is merged. Selecting one checks its Git state again. `Up` and `Down`,
+branch is merged, and its first agent's status, as the pane shows it, or
+that the agent's pane was closed. A commit or a change to the index rechecks its Git state;
+selecting one checks it again too. `Up` and `Down`,
 or `j` and `k`, select the next or previous one.
 
 | Group      | Workspaces                                                     |
@@ -79,13 +84,18 @@ created it. **Keep the branch** (`--keep-branch`) leaves the branch.
 Cleanup is refused while it would lose something:
 
 - uncommitted changes in the worktree, untracked files included;
-- commits on its branch that are on neither its base branch nor any remote
-  branch, unless you keep the branch; on a detached checkout, any new commit;
+- commits on the branch it would delete that no other branch, tag, or
+  remote branch has (none if you keep the branch, or it isn't btmux's);
+- commits on a detached HEAD in the worktree that no branch or tag has, even
+  if you keep the branch;
 - programs running in its window or in panes under its worktree. An agent
-  that is idle or done doesn't count.
+  that is idle or done doesn't count, nor does `btmux workspace rm` run
+  from one of its panes;
+- Git failing to check any of these.
 
-The refusal lists them, and **Clean up anyway** (`--force`) cleans up
-regardless. A workspace whose worktree was removed outside btmux is only
+Nothing is stopped or closed until these checks pass. The refusal lists
+them, and **Clean up anyway** (`--force`) cleans up regardless, except for a
+locked worktree, which Git refuses to remove. A workspace whose worktree was removed outside btmux is only
 forgotten, and its branch kept.
 
 A cleaned-up workspace stays in the list until **Delete**
