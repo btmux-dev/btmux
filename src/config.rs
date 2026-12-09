@@ -176,6 +176,7 @@ const UNBOUND_ACTIONS: &[&str] = &[
     "shut-down-neovim",
     "shut-down-vscode",
     "toggle-chat",
+    "dismiss-notifications",
     // The native editor's commands (`EDITOR_COMMANDS` in `registry.ts`).
     "editor-quick-open",
     "editor-go-to-definition",

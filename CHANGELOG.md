@@ -8,6 +8,19 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Added
+
+- **Dismiss all** below two or more notification toasts, also the
+  `dismiss-notifications` action, clears them all, including those waiting
+  behind the five shown.
+
+### Fixed
+
+- Toasts no longer pile up in an idle client: a pane's toast goes away in
+  every client once the pane is viewed in any of them or its agent is working
+  again, a task's once it no longer needs you, and a pane shows one toast at
+  a time.
+
 ## [0.0.245] - 2026-12-08
 
 ### Added

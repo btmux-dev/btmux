@@ -2,12 +2,13 @@ import { useEffect, useRef, useCallback } from 'react';
 import { useStore } from '../state/store';
 import { taskPath } from '../lib/views';
 import { ClientMessage, NotificationLevel, ServerMessage } from '../protocol/messages';
+import type { PaneSnapshot, SessionSnapshot, Task } from '../generated/protocol';
 import { windowAttended } from '../lib/windowAttention';
 import { needsPasskey } from '../components/AuthGate';
 import { openInEditor } from '../lib/openInEditor';
 import { revealInEditor } from '../lib/nativeEditor/reveal';
 import { vscodeRequestEditor } from '../lib/vscodeFallback';
-import { atLeast } from '../lib/notifications';
+import { atLeast, dismissNotification } from '../lib/notifications';
 import { SYSTEM_LIGHT_QUERY, systemColorMode } from '../state/startupTheme';
 import { onWake, PING, resuming, watchSocket } from '../lib/liveness';
 import { outageLost, type ControlOutage } from '../lib/connectionState';
@@ -22,6 +23,50 @@ const notSent = () => {
 };
 const RECONNECT_GRACE_MS = 3000;
 let osNotificationsOffered = false;
+
+// Shown toasts of panes and tasks that need the user, dismissed once they
+// don't, whichever client dealt with them. By pane: whether its agent was
+// working when last seen, and its task.
+const paneToasts = new Map<string, { working: boolean; taskId?: number }>();
+const taskToasts = new Set<number>();
+const paneToastId = (paneId: string) => `pane-${paneId}`;
+const taskToastId = (taskId: number) => `task-${taskId}`;
+
+function findPane(sessions: SessionSnapshot[], paneId: string): PaneSnapshot | undefined {
+  for (const session of sessions)
+    for (const window of session.windows) {
+      const pane = window.panes.find((p) => p.id === paneId);
+      if (pane) return pane;
+    }
+  return undefined;
+}
+
+/** Dismisses pane toasts once the pane is gone, acknowledged, or working again. */
+function clearPaneToasts(sessions: SessionSnapshot[]) {
+  for (const [paneId, seen] of paneToasts) {
+    const pane = findPane(sessions, paneId);
+    const working = pane?.agent_status.state === 'working';
+    if (!pane || pane.unread == null || (working && !seen.working)) {
+      paneToasts.delete(paneId);
+      dismissNotification(paneToastId(paneId));
+    } else seen.working = working;
+  }
+}
+
+/** Dismisses task toasts once the task no longer needs the user. */
+function clearTaskToasts(tasks: Task[]) {
+  const attention = new Set(tasks.filter((task) => task.attention != null).map((task) => task.id));
+  for (const taskId of taskToasts)
+    if (!attention.has(taskId)) {
+      taskToasts.delete(taskId);
+      dismissNotification(taskToastId(taskId));
+    }
+  for (const [paneId, seen] of paneToasts)
+    if (seen.taskId != null && !attention.has(seen.taskId)) {
+      paneToasts.delete(paneId);
+      dismissNotification(paneToastId(paneId));
+    }
+}
 
 // Browsers ignore permission requests outside a user gesture, so ask from a toast button.
 function offerOsNotifications(showToast: ReturnType<typeof useStore.getState>['showToast']) {
@@ -155,6 +200,7 @@ export function useControlSocket() {
           setSessions(msg.sessions);
           setAllSessions(msg.all_sessions);
           setAgentPanes(msg.agent_panes);
+          clearPaneToasts(msg.all_sessions);
           established = true;
           outage = null;
           clearGrace();
@@ -201,11 +247,15 @@ export function useControlSocket() {
               : null;
             if ((away || msg.pane_id !== focusedPaneId) && !taskShown(taskId, away)) {
               const label = msg.title || msg.event;
+              // One per pane: a newer one replaces it, as the OS notification's tag does.
               showToast(label, msg.level, {
                 body: msg.body ?? undefined,
                 paneId: msg.pane_id,
                 taskId,
+                id: paneToastId(paneId),
               });
+              const working = findPane(state.allSessions, paneId)?.agent_status.state === 'working';
+              paneToasts.set(paneId, { working, taskId });
             }
           }
         } else if (msg.type === 'notification') {
@@ -216,8 +266,14 @@ export function useControlSocket() {
             undefined,
             taskId != null ? () => useStore.getState().navigateToTask(taskId) : undefined,
           );
-          if (!taskShown(taskId, !windowAttended()))
-            showToast(msg.title, msg.level, { body: msg.body ?? undefined, taskId });
+          if (!taskShown(taskId, !windowAttended())) {
+            showToast(msg.title, msg.level, {
+              body: msg.body ?? undefined,
+              taskId,
+              ...(taskId != null && { id: taskToastId(taskId) }),
+            });
+            if (taskId != null) taskToasts.add(taskId);
+          }
         } else if (msg.type === 'focus_pane') {
           useStore.getState().navigateToPane(msg.pane_id);
         } else if (msg.type === 'open_file_browser') {
@@ -258,6 +314,7 @@ export function useControlSocket() {
           useStore.getState().setForges(msg.statuses);
         } else if (msg.type === 'tasks') {
           useStore.getState().setTasks(msg.tasks);
+          clearTaskToasts(msg.tasks);
         } else if (msg.type === 'task_profiles') {
           useStore.getState().setTaskProfiles(msg.profiles);
         }
