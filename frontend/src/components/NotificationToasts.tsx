@@ -60,10 +60,31 @@ function toastViewport(): HTMLElement | null {
   return document.querySelector('[data-btm-toast]')?.closest('[data-toast-id]')?.parentElement ?? null;
 }
 
+// Where focus was before it entered the toasts, for Dismiss all to give it
+// back: Astryx hands focus off only from a dismissed toast's own row.
+let focusBefore: HTMLElement | null = null;
+
+function noteFocusEntry(event: FocusEvent) {
+  const viewport = toastViewport();
+  const from = event.relatedTarget;
+  if (
+    viewport &&
+    event.target instanceof Node &&
+    viewport.contains(event.target) &&
+    from instanceof HTMLElement &&
+    !viewport.contains(from)
+  )
+    focusBefore = from;
+}
+
 export function NotificationToasts() {
   const toast = useToast();
   // Toasts shown or queued past `maxVisible`, oldest first.
   const [count, setCount] = useState(0);
+  useEffect(() => {
+    document.addEventListener('focusin', noteFocusEntry);
+    return () => document.removeEventListener('focusin', noteFocusEntry);
+  }, []);
   useEffect(() => {
     // Dismissers of every shown toast, by key, and keys of those with an id.
     const shown = new Map<string, () => void>();
@@ -141,7 +162,8 @@ export function NotificationToasts() {
 
 /**
  * Astryx has no control for all toasts, so this goes into its viewport,
- * which keeps it above modals, inside the safe area, and below the stack.
+ * which keeps it above modals and inside the safe area. Above the stack,
+ * it stays on screen however tall the stack grows.
  */
 function DismissAll({ count }: { count: number }) {
   const [viewport, setViewport] = useState<HTMLElement | null>(null);
@@ -158,14 +180,20 @@ function DismissAll({ count }: { count: number }) {
   }, [viewport, count]);
   if (!viewport) return null;
   return createPortal(
-    // The viewport stacks top toasts in reverse; order -1 puts this last.
-    <HStack justify="end" className="order-[-1] mt-2 w-full max-w-[400px]" data-btm-dismiss-all>
+    // The viewport stacks top toasts in reverse; order 1 puts this first.
+    <HStack justify="end" className="order-1 mb-2 w-full max-w-[400px]" data-btm-dismiss-all>
       <Button
         label={`Dismiss all (${count})`}
         className="pointer-events-auto"
         size="sm"
         elevation="med"
-        onClick={() => dismissAllNotifications()}
+        onClick={() => {
+          // The button goes too: give focus back rather than drop it to the body.
+          const inside = viewport.contains(document.activeElement);
+          const back = focusBefore;
+          dismissAllNotifications();
+          if (inside && back?.isConnected) back.focus({ preventScroll: true });
+        }}
       />
     </HStack>,
     viewport,

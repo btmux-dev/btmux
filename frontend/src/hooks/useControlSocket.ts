@@ -2,7 +2,7 @@ import { useEffect, useRef, useCallback } from 'react';
 import { useStore } from '../state/store';
 import { taskPath } from '../lib/views';
 import { ClientMessage, NotificationLevel, ServerMessage } from '../protocol/messages';
-import type { PaneSnapshot, SessionSnapshot, Task } from '../generated/protocol';
+import type { PaneAlert, PaneSnapshot, SessionSnapshot, Task } from '../generated/protocol';
 import { windowAttended } from '../lib/windowAttention';
 import { needsPasskey } from '../components/AuthGate';
 import { openInEditor } from '../lib/openInEditor';
@@ -26,8 +26,8 @@ let osNotificationsOffered = false;
 
 // Shown toasts of panes and tasks that need the user, dismissed once they
 // don't, whichever client dealt with them. By pane: whether its agent was
-// working when last seen, and its task.
-const paneToasts = new Map<string, { working: boolean; taskId?: number }>();
+// working when last seen, its task, and the unread alert the toast is for.
+const paneToasts = new Map<string, { working: boolean; taskId?: number; alert: PaneAlert | null }>();
 const taskToasts = new Set<number>();
 const paneToastId = (paneId: string) => `pane-${paneId}`;
 const taskToastId = (taskId: number) => `task-${taskId}`;
@@ -41,12 +41,25 @@ function findPane(sessions: SessionSnapshot[], paneId: string): PaneSnapshot | u
   return undefined;
 }
 
-/** Dismisses pane toasts once the pane is gone, acknowledged, or working again. */
-function clearPaneToasts(sessions: SessionSnapshot[]) {
+const sameAlert = (a: PaneAlert | null, b: PaneAlert | null) =>
+  a?.level === b?.level && a?.title === b?.title && a?.body === b?.body;
+
+/**
+ * Dismisses pane toasts once the pane is gone, acknowledged, or working again.
+ * After a reconnect (`resync`), also those whose alert was replaced meanwhile:
+ * it was acknowledged while this client missed it. Live, a new alert's state
+ * comes just before its notification, which replaces the toast.
+ */
+function clearPaneToasts(sessions: SessionSnapshot[], resync: boolean) {
   for (const [paneId, seen] of paneToasts) {
     const pane = findPane(sessions, paneId);
     const working = pane?.agent_status.state === 'working';
-    if (!pane || pane.unread == null || (working && !seen.working)) {
+    if (
+      !pane ||
+      pane.unread == null ||
+      (working && !seen.working) ||
+      (resync && seen.alert && !sameAlert(pane.unread, seen.alert))
+    ) {
       paneToasts.delete(paneId);
       dismissNotification(paneToastId(paneId));
     } else seen.working = working;
@@ -200,7 +213,7 @@ export function useControlSocket() {
           setSessions(msg.sessions);
           setAllSessions(msg.all_sessions);
           setAgentPanes(msg.agent_panes);
-          clearPaneToasts(msg.all_sessions);
+          clearPaneToasts(msg.all_sessions, !established);
           established = true;
           outage = null;
           clearGrace();
@@ -254,8 +267,10 @@ export function useControlSocket() {
                 taskId,
                 id: paneToastId(paneId),
               });
-              const working = findPane(state.allSessions, paneId)?.agent_status.state === 'working';
-              paneToasts.set(paneId, { working, taskId });
+              // The pane's state, sent just before, has the alert it keeps.
+              const pane = findPane(state.allSessions, paneId);
+              const working = pane?.agent_status.state === 'working';
+              paneToasts.set(paneId, { working, taskId, alert: pane?.unread ?? null });
             }
           }
         } else if (msg.type === 'notification') {
