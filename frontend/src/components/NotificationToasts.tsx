@@ -67,14 +67,10 @@ let focusBefore: HTMLElement | null = null;
 function noteFocusEntry(event: FocusEvent) {
   const viewport = toastViewport();
   const from = event.relatedTarget;
-  if (
-    viewport &&
-    event.target instanceof Node &&
-    viewport.contains(event.target) &&
-    from instanceof HTMLElement &&
-    !viewport.contains(from)
-  )
-    focusBefore = from;
+  if (!viewport || !(event.target instanceof Node) || !viewport.contains(event.target)) return;
+  if (from instanceof Node && viewport.contains(from)) return;
+  // Entered from nowhere (the body, another window): an older entry is stale.
+  focusBefore = from instanceof HTMLElement ? from : null;
 }
 
 export function NotificationToasts() {
