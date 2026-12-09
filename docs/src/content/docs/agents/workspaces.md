@@ -75,6 +75,38 @@ worktree is, and the branch it started from. **Open** goes to its window,
 opening a new one on the worktree if you closed it: closing the window
 doesn't end the workspace. A task's detail links to its workspace.
 
+## Making it a task
+
+When work in a workspace should end in a reviewed pull request, make it a
+[task](tasks.md). **Make a task** in a standalone workspace's detail opens
+the new task form without the repository: the task takes the workspace as it
+is. Setup is skipped, the task works on the workspace's branch, and its
+pull request goes to the branch the workspace started from. Reviews cover
+everything since the commit it started from, including what you and its
+agent did before.
+
+If the workspace's agent is Claude Code, Codex, Antigravity CLI, or Grok
+Build and is idle, it takes the task's first step (planning or implementing)
+as a follow-up, keeping what it knows, and the task's other agents run as it
+does, as a chat or in a terminal. Otherwise a new agent takes it. Uncommitted
+changes are committed with the first step's work.
+
+A `ws-N` branch is renamed after the task, as a task's `task-N` branch is;
+a branch you named or checked out keeps its name.
+
+A detached checkout has no branch for a pull request: switch its worktree to
+one first (`git switch -c NAME`). **Base branch** then says where the pull
+request goes, the remote's default branch if empty.
+
+The workspace moves to the **Tasks'** group. Canceling the task with **Keep
+the workspace** hands it back as a standalone workspace.
+
+```sh
+btmux workspace promote 12 --title "Speed up the build" --review codex
+```
+
+`promote` takes the settings `btmux task create` takes, or `--profile`.
+
 ## Cleaning up
 
 **Clean up** (`btmux workspace rm [ID]`) stops the workspace's agents, closes
@@ -100,7 +132,7 @@ forgotten, and its branch kept.
 
 A cleaned-up workspace stays in the list until **Delete**
 (`btmux workspace delete [ID]`). A task's workspace is cleaned up with the
-task.
+task, unless the task was canceled with **Keep the workspace**.
 
 ## Stale workspaces
 
@@ -139,10 +171,12 @@ workspace of the pane it runs in:
 | `list`                         | Prints every workspace as JSON                       |
 | `show [ID]`                    | Prints one as JSON                                   |
 | `open [ID]`                    | Opens its window again if it was closed              |
+| `promote [ID]`                 | Makes it a task's and prints the task's number      |
 | `rm [ID] [--force] [--keep-branch]` | Cleans it up                                    |
 | `delete [ID]`                  | Removes a cleaned-up one from the list               |
 
 The REST API has the same under `/api/workspaces` (see the
 [API reference](/automation/api/)), where a refused cleanup answers 409
-with its reasons. MCP has `create_workspace`, `list_workspaces`, and
-`clean_up_workspace`.
+with its reasons, and `promote` takes a `task` as `POST /api/tasks` does,
+without `repo`. MCP has `create_workspace`, `list_workspaces`,
+`clean_up_workspace`, and `promote_workspace`.

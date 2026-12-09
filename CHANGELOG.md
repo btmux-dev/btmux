@@ -18,6 +18,11 @@ actions, saved state, and API types can change in any release.
   or running programs, and merged, clean ones are marked stale after
   `[workspaces] stale-after-days`
   ([#323](https://github.com/btmux-dev/btmux/pull/323)).
+- Make a standalone workspace a task (**Make a task**, `btmux workspace
+  promote`, REST, MCP `promote_workspace`): the task works on its branch from
+  its base, its idle agent takes the first step, and reviews cover everything
+  since it started. Canceling a task can **Keep the workspace** as a
+  standalone one.
 - **Dismiss all** above two or more notification toasts, also the
   `dismiss-notifications` action, clears them all, including those waiting
   behind the five shown.

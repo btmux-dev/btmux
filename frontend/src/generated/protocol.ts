@@ -1239,13 +1239,18 @@ export type Questions = "ask" | "decide";
 export type Interface = "tui" | "chat";
 
 // prettier-ignore
-export type TaskSpec = { title: string,
+export type TaskSpec = {
+/**
+ * Required, but when promoting a workspace, whose title it takes.
+ */
+title: string,
 /**
  * What should be accomplished; agents read it as written.
  */
 body: string,
 /**
- * A directory in a Git repository (absolute, or `~/…`), or a URL to clone.
+ * A directory in a Git repository (absolute, or `~/…`), or a URL to
+ * clone. Required, but when promoting a workspace, which has its own.
  */
 repo: string,
 /**
@@ -1274,7 +1279,11 @@ interface: Interface | null,
 permissions: Permissions | null, };
 
 // prettier-ignore
-export type ProfileTaskSpec = { title: string,
+export type ProfileTaskSpec = {
+/**
+ * Required, but when promoting a workspace, whose title it takes.
+ */
+title: string,
 /**
  * What should be accomplished; agents read it as written.
  */
@@ -1386,6 +1395,11 @@ models: Array<string>,
  * The chat the step's agent ran in, with `interface: chat`.
  */
 chat: PaneChat | null,
+/**
+ * It goes to the agent already in the workspace the task was promoted
+ * from, which keeps its context.
+ */
+adopted: boolean,
 /**
  * What the step's agents used, earlier attempts included, from their
  * telemetry; `None` if none reported any.
@@ -1691,7 +1705,7 @@ model?: string,
 effort?: string, };
 
 // prettier-ignore
-export type WorkspaceAction = { "type": "open" } | { "type": "retry" } | { "type": "refresh" } | { "type": "clean_up", force?: boolean, keep_branch?: boolean, } | { "type": "delete" };
+export type WorkspaceAction = { "type": "open" } | { "type": "retry" } | { "type": "refresh" } | { "type": "clean_up", force?: boolean, keep_branch?: boolean, } | { "type": "delete" } | { "type": "promote", task: TaskRequest, };
 
 // prettier-ignore
 export type RunningProgram = { pane_id: string, program: string, };
@@ -1790,7 +1804,11 @@ dependencies: Array<Dependency>,
 /**
  * Why btmux canceled it, as when a task it depends on was.
  */
-cancel_reason: string | null, };
+cancel_reason: string | null,
+/**
+ * The workspace it handed back when canceled, now a standalone one.
+ */
+released_workspace: number | null, };
 
 // prettier-ignore
 export type TaskView = {
@@ -1877,10 +1895,14 @@ dependencies: Array<Dependency>,
 /**
  * Why btmux canceled it, as when a task it depends on was.
  */
-cancel_reason: string | null, };
+cancel_reason: string | null,
+/**
+ * The workspace it handed back when canceled, now a standalone one.
+ */
+released_workspace: number | null, };
 
 // prettier-ignore
-export type TaskAction = { "type": "cancel" } | { "type": "retry" } | { "type": "restart_step" } | { "type": "mark_done", summary: string | null, } | { "type": "nudge" } | { "type": "dismiss" } | { "type": "fix_checks" } | { "type": "resolve_conflicts" } | { "type": "merge" } | { "type": "set_merge", merge: MergeMode, } | { "type": "add_stages", stages: Array<ReviewStage>, } | { "type": "remove_stage", index: number,
+export type TaskAction = { "type": "cancel", keep_workspace?: boolean, } | { "type": "retry" } | { "type": "restart_step" } | { "type": "mark_done", summary: string | null, } | { "type": "nudge" } | { "type": "dismiss" } | { "type": "fix_checks" } | { "type": "resolve_conflicts" } | { "type": "merge" } | { "type": "set_merge", merge: MergeMode, } | { "type": "add_stages", stages: Array<ReviewStage>, } | { "type": "remove_stage", index: number,
 /**
  * The stage list the caller selected from, if it has one.
  */

@@ -527,8 +527,13 @@ mod tests {
                 .unwrap_err()
                 .to_string()
         };
-        let missing = error(json!({"title": "t"}));
-        assert!(missing.contains("missing field `repo`"), "{missing}");
+        // Promotion leaves the repo out; creating refuses it.
+        let Ok(TaskRequest::Explicit(missing)) = serde_json::from_value(json!({"title": "t"}))
+        else {
+            panic!("no repo is refused");
+        };
+        let missing = super::super::checked(missing, &Default::default()).unwrap_err();
+        assert_eq!(missing, "The task needs a repository");
         let typo = error(json!({"title": "t", "repo": "/r", "stagez": []}));
         assert!(typo.contains("unknown field `stagez`"), "{typo}");
         let explicit = json!({"title": "t", "repo": "/r", "profile": null});

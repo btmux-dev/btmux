@@ -1281,10 +1281,13 @@ Options:
 Stop a task's agents, keeping its worktree, branch, and pull request
 
 ```text
-Usage: btmux task cancel <ID>
+Usage: btmux task cancel [OPTIONS] <ID>
 
 Arguments:
   <ID>
+
+Options:
+      --keep-workspace  Hand its workspace back as a standalone one, which you clean up (`btmux workspace rm`), rather than the task
 ```
 
 #### `btmux task retry`
@@ -1498,13 +1501,14 @@ Create and manage workspaces: isolated worktrees, each on its own branch with a 
 Usage: btmux workspace <COMMAND>
 
 Commands:
-  new     Create a workspace and print its number: a worktree on a new branch (`ws-N`), a named branch, or a detached checkout of `--ref`, with a window in the repository's session and an agent given PROMPT. Refused in the panes of an unfinished task
-  list    Print every workspace as JSON
-  show    Print a workspace as JSON
-  open    Open a window on the workspace's worktree again if its own was closed, and print the workspace as JSON
-  rm      Clean a workspace up: stop its agents, close its panes, and remove its worktree, window, and branch (only one btmux created). Refused, with what would be lost, while it has uncommitted changes, commits that no other branch, tag, or remote branch has, on the branch it deletes or a detached HEAD, or programs running (but this command)
-  delete  Remove a cleaned-up workspace from the list
-  help    Print this message or the help of the given subcommand(s)
+  new      Create a workspace and print its number: a worktree on a new branch (`ws-N`), a named branch, or a detached checkout of `--ref`, with a window in the repository's session and an agent given PROMPT. Refused in the panes of an unfinished task
+  list     Print every workspace as JSON
+  show     Print a workspace as JSON
+  open     Open a window on the workspace's worktree again if its own was closed, and print the workspace as JSON
+  rm       Clean a workspace up: stop its agents, close its panes, and remove its worktree, window, and branch (only one btmux created). Refused, with what would be lost, while it has uncommitted changes, commits that no other branch, tag, or remote branch has, on the branch it deletes or a detached HEAD, or programs running (but this command)
+  promote  Make a workspace a task's and print the task's number. The task works on the workspace's branch from its base, skipping setup, and its first step goes to the workspace's agent if that is claude, codex, agy, or grok, and idle, else to a new agent. Takes `btmux task create`'s settings. Refused for a detached checkout until its worktree is on a branch
+  delete   Remove a cleaned-up workspace from the list
+  help     Print this message or the help of the given subcommand(s)
 ```
 
 #### `btmux workspace new`
@@ -1592,6 +1596,94 @@ Arguments:
 Options:
       --force        Clean up anyway, losing what the refusal lists
       --keep-branch  Keep the branch, so its commits don't refuse it
+```
+
+#### `btmux workspace promote`
+
+Make a workspace a task's and print the task's number. The task works on the workspace's branch from its base, skipping setup, and its first step goes to the workspace's agent if that is claude, codex, agy, or grok, and idle, else to a new agent. Takes `btmux task create`'s settings. Refused for a detached checkout until its worktree is on a branch
+
+```text
+Usage: btmux workspace promote [OPTIONS] [ID]
+
+Arguments:
+  [ID]
+          The workspace's number; by default this pane's
+
+Options:
+      --title <TITLE>
+          The task's title; by default the workspace's
+
+      --body <BODY>
+          What should be accomplished; agents read it as written. Read from stdin if `-`
+
+      --base <BASE>
+          For a workspace that started as a detached checkout: the branch its pull request goes to; by default the remote's default branch. Others keep the base they started from
+
+      --profile <PROFILE>
+          Take the agents, stages, questions, and merging from a saved task profile (see `btmux task profile`)
+
+      --plan <AGENT>
+          Plan first: AGENT[,model=MODEL][,effort=EFFORT], where AGENT is claude, codex, agy, or grok
+
+      --plan-review <AGENT>
+          A review of the plan: AGENT[,model=MODEL][,effort=EFFORT][,reviser=REVISER], where REVISER is reviewer (default) or planner
+
+      --implementer <AGENT>
+          AGENT[,model=MODEL][,effort=EFFORT], where AGENT is claude, codex, agy, or grok; or `planner`, for the planner to implement its plan
+
+          [default: claude]
+
+      --review <AGENT>
+          A review stage: AGENT[,model=MODEL][,effort=EFFORT][,fixer=FIXER], where FIXER is reviewer (default) or implementer; or `self`, for the implementer to review its own work. Repeatable
+
+      --auto-merge
+          Merge once checks pass, rather than when the user says so
+
+      --planner-questions <PLANNER_QUESTIONS>
+          Whether the planner asks the user questions or decides itself
+
+          Possible values:
+          - ask:    Ask the user
+          - decide: Decide and say so in the report; a reviewer whose findings the implementer fixes passes them on as findings
+
+          [default: ask]
+
+      --implementer-questions <IMPLEMENTER_QUESTIONS>
+          Whether the implementer asks the user questions or decides itself
+
+          Possible values:
+          - ask:    Ask the user
+          - decide: Decide and say so in the report; a reviewer whose findings the implementer fixes passes them on as findings
+
+          [default: ask]
+
+      --reviewer-questions <REVIEWER_QUESTIONS>
+          Whether reviewers ask the user questions or decide themselves
+
+          Possible values:
+          - ask:    Ask the user
+          - decide: Decide and say so in the report; a reviewer whose findings the implementer fixes passes them on as findings
+
+          [default: decide]
+
+      --interface <INTERFACE>
+          Run agents in terminals (tui) or as chats; by default `[tasks] interface`
+
+          Possible values:
+          - tui:  The agent's own TUI, in a terminal
+          - chat: Headless, shown as a chat over its pane
+
+      --permissions <PERMISSIONS>
+          When agents ask before acting: ask (every tool call stalls the step until answered), accept-edits, auto, or bypass (no sandbox, on the host); by default the profile's, else `[tasks] permissions`
+
+          Possible values:
+          - ask:          Ask before edits and commands
+          - accept-edits: Edit files without asking; ask before commands
+          - auto:         The agent decides what needs approval, as its auto mode does
+          - bypass:       Never ask
+
+  -h, --help
+          Print help (see a summary with '-h')
 ```
 
 #### `btmux workspace delete`

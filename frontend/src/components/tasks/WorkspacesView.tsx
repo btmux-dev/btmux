@@ -37,6 +37,8 @@ import {
   workspaceStatus,
 } from '../../lib/workspaces';
 import { NewWorkspaceDialog } from './NewWorkspaceDialog';
+import { NewTaskDialog } from './NewTaskDialog';
+import { useNavigate } from 'react-router-dom';
 import { TaskAgent } from './TaskAgent';
 import { CollapsibleText } from './TasksView';
 import { RouterLink } from '../RouterLink';
@@ -44,6 +46,7 @@ import { AgentStatusBadge } from '../PaneTitleBar';
 
 interface Props {
   send: (msg: ClientMessage) => void;
+  request: (msg: ClientMessage) => Promise<string | null>;
   /** Shows the pane in the Panes view. */
   onGoToPane: (paneId: string) => void;
   keys?: Ref<WorkspacesKeys>;
@@ -89,7 +92,17 @@ function useNow(wake: (now: number) => number | null) {
 }
 
 /** Workspaces in the Agents view: worktrees and windows btmux tracks, standalone ones and tasks'. */
-export function WorkspacesView({ send, onGoToPane, keys, selectedId, onSelect, creating, onCreatingChange }: Props) {
+export function WorkspacesView({
+  send,
+  request,
+  onGoToPane,
+  keys,
+  selectedId,
+  onSelect,
+  creating,
+  onCreatingChange,
+}: Props) {
+  const navigate = useNavigate();
   const workspaces = useStore((s) => s.workspaces);
   const allSessions = useStore((s) => s.allSessions);
   const staleDays = useStore((s) => s.config?.workspace_stale_after_days ?? 3);
@@ -120,6 +133,8 @@ export function WorkspacesView({ send, onGoToPane, keys, selectedId, onSelect, c
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   // A workspace whose window is being reopened, to go to once its shell shows.
   const [opening, setOpening] = useState<number | null>(null);
+  // The workspace being made a task.
+  const [promoting, setPromoting] = useState<number | null>(null);
 
   const act = async (id: number, action: WorkspaceAction) => {
     const key = `${id}:${action.type}`;
@@ -331,6 +346,13 @@ export function WorkspacesView({ send, onGoToPane, keys, selectedId, onSelect, c
           setRefusal(null);
         }}
       />
+      <NewTaskDialog
+        isOpen={promoting !== null}
+        promote={workspaces.find((ws) => ws.id === promoting) ?? null}
+        onClose={() => setPromoting(null)}
+        onPromoted={(task) => navigate(taskPath(task))}
+        request={request}
+      />
       <NewWorkspaceDialog
         isOpen={creating !== null}
         repo={creating}
@@ -355,6 +377,7 @@ export function WorkspacesView({ send, onGoToPane, keys, selectedId, onSelect, c
                 selected.phase === 'active' && paneExists(selected.agent?.pane_id) ? selected.agent!.pane_id : null
               }
               onOpen={() => void open(selected)}
+              onPromote={() => setPromoting(selected.id)}
               onRetry={() => void simple(selected.id, { type: 'retry' })}
               onCleanUp={(keepBranch) => void cleanUp([selected.id], false, keepBranch)}
               onDelete={() => void simple(selected.id, { type: 'delete' }).then(() => onSelect(null, true))}
@@ -478,6 +501,7 @@ interface DetailProps {
   isBusy: (type: WorkspaceAction['type']) => boolean;
   agentPane: string | null;
   onOpen: () => void;
+  onPromote: () => void;
   onRetry: () => void;
   onCleanUp: (keepBranch: boolean) => void;
   onDelete: () => void;
@@ -493,6 +517,7 @@ function WorkspaceDetail({
   isBusy,
   agentPane,
   onOpen,
+  onPromote,
   onRetry,
   onCleanUp,
   onDelete,
@@ -615,6 +640,20 @@ function WorkspaceDetail({
         <HStack gap={2} wrap="wrap" vAlign="center">
           {ws.phase === 'active' && !ws.missing && (
             <Button label="Open" size="sm" variant="primary" isDisabled={isBusy('open')} onClick={onOpen} />
+          )}
+          {standalone && ws.phase === 'active' && !ws.missing && (
+            <Button
+              label="Make a task"
+              size="sm"
+              variant="secondary"
+              tooltip={
+                ws.detached
+                  ? 'A task needs a branch: switch the worktree to one first.'
+                  : 'Hands the workspace to a new task, which carries on from its branch and ends in a pull request. Its agent takes the first step if it can.'
+              }
+              isDisabled={isBusy('promote')}
+              onClick={onPromote}
+            />
           )}
           {standalone && (ws.phase === 'error' || (ws.phase === 'active' && !!ws.agent?.error)) && (
             <Button label="Retry" size="sm" variant="secondary" isDisabled={isBusy('retry')} onClick={onRetry} />

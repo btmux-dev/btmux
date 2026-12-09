@@ -397,10 +397,10 @@ pub async fn wait(
 /// Names the pane a CLI command runs in.
 pub const PANE_HEADER: &str = "x-btmux-pane";
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct TaskCaller {
-    pane: Option<Uuid>,
-    peer: Option<SocketAddr>,
+    pub(crate) pane: Option<Uuid>,
+    pub(crate) peer: Option<SocketAddr>,
 }
 
 impl TaskCaller {
@@ -607,7 +607,13 @@ mod tests {
         mgr.tasks
             .update(id, |task| task.implementer_pane = Some(pane));
         {
-            let request = super::super::act(&state, id, super::super::TaskAction::Cancel);
+            let request = super::super::act(
+                &state,
+                id,
+                super::super::TaskAction::Cancel {
+                    keep_workspace: false,
+                },
+            );
             tokio::pin!(request);
             assert!(futures_util::poll!(request).is_pending());
         }
@@ -728,7 +734,16 @@ mod tests {
         assert_eq!(outcome.task.state, TaskState::Draft);
         assert!(!outcome.timed_out);
         // Nor can it be canceled or have its stages changed.
-        assert!(act(&state, caller, id, TaskAction::Cancel).await.is_err());
+        assert!(act(
+            &state,
+            caller,
+            id,
+            TaskAction::Cancel {
+                keep_workspace: false
+            }
+        )
+        .await
+        .is_err());
         let stages = TaskAction::AddStages {
             stages: super::super::tests::spec().stages,
         };

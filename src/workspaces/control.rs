@@ -94,6 +94,17 @@ pub enum WorkspaceAction {
     },
     /// Forget a cleaned-up workspace.
     Delete,
+    /// Make it task `task`'s, which then owns it: the task skips setup and
+    /// works on the workspace's branch, from its base (a detached one's,
+    /// once on a branch, is `task`'s `base` or the remote's default), and
+    /// its first step goes to the workspace's agent if that is claude,
+    /// codex, agy, or grok, and idle, else to a new one. `task` takes
+    /// create_task's fields; `repo` is the workspace's, and `title` its
+    /// title unless given. Refused for a detached checkout until its
+    /// worktree is on a branch, and from the panes of an unfinished task.
+    Promote {
+        task: Box<crate::tasks::TaskRequest>,
+    },
 }
 
 /// A workspace with what's derived from it.
@@ -182,19 +193,41 @@ pub use crate::tasks::control::CreateError;
 pub const PGRP_HEADER: &str = "x-btmux-pgrp";
 
 /// Who asks: the CLI names its pane and process group, which a cleanup
-/// doesn't count as a program running in the workspace.
+/// doesn't count as a program running in the workspace; a promotion checks
+/// the caller isn't a task's agent.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Caller {
     pub pane: Option<Uuid>,
     pub pgrp: Option<crate::process::Pid>,
+    pub peer: Option<std::net::SocketAddr>,
 }
 
 impl Caller {
-    pub fn from_headers(headers: &axum::http::HeaderMap) -> Self {
+    pub fn from_request(
+        headers: &axum::http::HeaderMap,
+        peer: Option<std::net::SocketAddr>,
+    ) -> Self {
         let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
         Self {
             pane: header(crate::tasks::control::PANE_HEADER).and_then(|v| v.parse().ok()),
             pgrp: header(PGRP_HEADER).and_then(|v| v.parse().ok()),
+            peer,
+        }
+    }
+
+    /// A control socket's or MCP's caller, which names no process group.
+    pub fn of_task_caller(caller: TaskCaller) -> Self {
+        Self {
+            pane: caller.pane,
+            pgrp: None,
+            peer: caller.peer,
+        }
+    }
+
+    fn task_caller(&self) -> TaskCaller {
+        TaskCaller {
+            pane: self.pane,
+            peer: self.peer,
         }
     }
 
@@ -483,6 +516,11 @@ pub async fn act(
         .get(id)
         .ok_or(ActError::Missing(id))?;
     if let Some(task) = ws.owner {
+        if matches!(action, WorkspaceAction::Promote { .. }) {
+            return Err(ActError::conflict(format!(
+                "W{id} already belongs to task {task}"
+            )));
+        }
         if !matches!(action, WorkspaceAction::Open | WorkspaceAction::Refresh) {
             return Err(ActError::conflict(format!(
                 "W{id} belongs to task {task}, which cleans it up; act on the task instead"
@@ -499,6 +537,23 @@ pub async fn act(
             tokio::spawn(async move { clean_up(&state, id, force, keep_branch, caller).await })
                 .await
                 .map_err(|e| ActError::conflict(format!("W{id}'s cleanup failed: {e}")))??
+        }
+        WorkspaceAction::Promote { task } => {
+            crate::tasks::control::refuse_task_agents(state, caller.task_caller(), |task| {
+                format!(
+                    "This pane belongs to task {task}, and a task's agents can't promote \
+workspaces. Suggest it in your report instead."
+                )
+            })
+            .await
+            .map_err(ActError::conflict)?;
+            // Its own task, so it finishes when the caller goes.
+            let state = state.clone();
+            let task = *task;
+            tokio::spawn(async move { crate::tasks::promote(&state, id, task).await })
+                .await
+                .map_err(|e| ActError::conflict(format!("W{id}'s promotion failed: {e}")))?
+                .map_err(ActError::conflict)?;
         }
         WorkspaceAction::Delete => {
             state
@@ -1011,11 +1066,13 @@ mod tests {
         let asking = Caller {
             pane: Some(pane),
             pgrp,
+            peer: None,
         };
         assert_eq!(holds(&state, &ws, true, asking).await, []);
         let other = Caller {
             pane: Some(pane),
             pgrp: Some(1),
+            peer: None,
         };
         assert_eq!(holds(&state, &ws, true, other).await.len(), 1);
         let held = reasons(clean(&state, ws.id, false, true).await);
@@ -1315,6 +1372,139 @@ mod tests {
             assert_eq!(opened.shell_pane, Some(survivor));
         }
         assert_eq!(windows().await, before);
+    }
+
+    fn promotion(title: &str) -> WorkspaceAction {
+        let spec = crate::tasks::TaskSpec {
+            title: title.into(),
+            repo: String::new(),
+            stages: Vec::new(),
+            ..crate::tasks::tests::spec()
+        };
+        WorkspaceAction::Promote {
+            task: Box::new(crate::tasks::TaskRequest::Explicit(spec)),
+        }
+    }
+
+    async fn promote(state: &AppState, id: WorkspaceId, title: &str) -> Result<u64, String> {
+        match act(state, id, promotion(title), Caller::default()).await {
+            Ok(ws) => Ok(ws.unwrap().workspace.owner.unwrap()),
+            Err(error) => Err(error.message()),
+        }
+    }
+
+    #[tokio::test]
+    async fn promotion_keeps_the_branch_base_and_idle_agent() {
+        let (state, repo) = repo().await;
+        let ws = standalone(&state, &repo, |_| {}).await;
+        let worktree = PathBuf::from(ws.worktree.clone().unwrap());
+        run(&worktree, &["commit", "-q", "--allow-empty", "-m", "work"]).await;
+        // An idle agent in its shell takes the first step.
+        let pane = ws.shell_pane.unwrap();
+        let status = crate::session::AgentStatus {
+            state: crate::session::AgentState::Idle,
+            agent: Some("codex".into()),
+            ..Default::default()
+        };
+        state.write().await.set_agent_status(pane, status);
+        let task = promote(&state, ws.id, "").await.unwrap();
+        let placed = state.read().await.tasks.placed(task).unwrap();
+        assert_eq!(placed.phase, crate::tasks::Phase::Running);
+        assert_eq!(placed.title, ws.title, "the workspace's title");
+        assert_eq!(placed.branch(), Some("ws-1"));
+        assert_eq!(placed.base(), Some("main"));
+        assert_eq!(placed.base_commit(), ws.base_commit.as_deref());
+        assert_eq!(placed.repo, ws.repo_root.clone().unwrap());
+        let step = &placed.steps[0];
+        assert!(step.adopted);
+        assert_eq!(step.agent.cli, AgentCli::Codex);
+        assert_eq!(placed.implementer_pane, Some(pane));
+        let owned = state.read().await.workspaces.get(ws.id).unwrap();
+        assert_eq!(owned.owner, Some(task));
+        // Once.
+        assert!(promote(&state, ws.id, "again")
+            .await
+            .unwrap_err()
+            .contains("belongs to task"));
+
+        // Released, it's standalone again, and the task's cleanup leaves it.
+        crate::tasks::act(
+            &state,
+            task,
+            crate::tasks::TaskAction::Cancel {
+                keep_workspace: true,
+            },
+        )
+        .await
+        .unwrap();
+        let kept = state.read().await.workspaces.get(ws.id).unwrap();
+        assert_eq!((kept.owner, kept.phase), (None, WorkspacePhase::Active));
+        let canceled = state.read().await.tasks.get(task).unwrap();
+        assert_eq!(canceled.phase, crate::tasks::Phase::Canceled);
+        assert_eq!(
+            (canceled.workspace, canceled.released_workspace),
+            (None, Some(ws.id))
+        );
+        assert!(state.read().await.find_pane(pane).is_some());
+        let cleanup = crate::tasks::TaskAction::CleanUp { keep_branch: true };
+        assert!(crate::tasks::act(&state, task, cleanup).await.is_err());
+        assert!(worktree.exists());
+        // Deleting the task keeps it.
+        crate::tasks::act(&state, task, crate::tasks::TaskAction::Delete)
+            .await
+            .unwrap();
+        assert!(state.read().await.workspaces.get(ws.id).is_some());
+        // And it can be promoted again, to a new agent as it's busy.
+        state.write().await.set_agent_status(
+            pane,
+            crate::session::AgentStatus {
+                state: crate::session::AgentState::Working,
+                agent: Some("codex".into()),
+                ..Default::default()
+            },
+        );
+        let again = promote(&state, ws.id, "Again").await.unwrap();
+        let placed = state.read().await.tasks.placed(again).unwrap();
+        assert!(!placed.steps[0].adopted);
+        assert_eq!(placed.implementer_pane, None);
+    }
+
+    #[tokio::test]
+    async fn detached_checkouts_are_promoted_once_on_a_branch() {
+        let (state, repo) = repo().await;
+        run(&repo, &["tag", "v1"]).await;
+        let v1 = run(&repo, &["rev-parse", "v1"]).await;
+        run(&repo, &["commit", "-q", "--allow-empty", "-m", "b"]).await;
+        let ws = standalone(&state, &repo, |n| n.git_ref = Some("v1".into())).await;
+        let error = promote(&state, ws.id, "Fix").await.unwrap_err();
+        assert!(error.contains("detached"), "{error}");
+        let worktree = PathBuf::from(ws.worktree.clone().unwrap());
+        run(&worktree, &["switch", "-q", "-c", "fix-v1"]).await;
+        run(&worktree, &["commit", "-q", "--allow-empty", "-m", "fix"]).await;
+        let task = promote(&state, ws.id, "Fix").await.unwrap();
+        let placed = state.read().await.tasks.placed(task).unwrap();
+        // The pull request goes to the default branch; reviews start where
+        // the branch left it.
+        assert_eq!(placed.branch(), Some("fix-v1"));
+        assert_eq!(placed.base(), Some("main"));
+        assert_eq!(placed.base_commit(), Some(v1.as_str()));
+        let owned = placed.workspace.clone().unwrap();
+        assert!(!owned.detached && !owned.own_branch);
+    }
+
+    #[tokio::test]
+    async fn promotion_refuses_the_base_branch() {
+        let (state, repo) = repo().await;
+        let ws = standalone(&state, &repo, |_| {}).await;
+        let worktree = PathBuf::from(ws.worktree.clone().unwrap());
+        run(&repo, &["switch", "-q", "--detach"]).await;
+        run(&worktree, &["switch", "-q", "main"]).await;
+        let error = promote(&state, ws.id, "Fix").await.unwrap_err();
+        assert!(error.contains("merges into"), "{error}");
+        assert_eq!(
+            state.read().await.workspaces.get(ws.id).unwrap().owner,
+            None
+        );
     }
 
     #[test]

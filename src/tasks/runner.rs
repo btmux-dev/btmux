@@ -1445,8 +1445,12 @@ async fn finish(state: &AppState, task: &Placed, index: usize) -> Result<(), Str
     // Before committing: another branch, such as the base, isn't the task's
     // to push. Before its pull request, which tracks the name, the agent may
     // rename it.
+    // A workspace's branch is its task's, as promotion keeps one it checked out.
     let owned = match &task.workspace {
-        Some(ws) => workspaces::owns_branch(&worktree, ws, &branch, task.pr.is_none()).await,
+        Some(ws) => {
+            ws.branch.as_deref() == Some(branch.as_str())
+                || workspaces::owns_branch(&worktree, ws, &branch, task.pr.is_none()).await
+        }
         None => false,
     };
     if !owned {
@@ -1811,6 +1815,7 @@ mod tests {
             request: None,
             dependencies: Vec::new(),
             cancel_reason: None,
+            released_workspace: None,
         }
     }
 

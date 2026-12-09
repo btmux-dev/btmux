@@ -56,6 +56,14 @@ struct CleanUpWorkspaceParams {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct PromoteWorkspaceParams {
+    /// The workspace's number.
+    workspace_id: crate::workspaces::WorkspaceId,
+    /// The task, as create_task takes it without `draft` and `dependencies`; `repo` is the workspace's, `title` defaults to the workspace's, and `base` counts only for a workspace that started as a detached checkout.
+    task: tasks::TaskRequest,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct GetSessionParams {
     session_id: String,
 }
@@ -124,7 +132,7 @@ struct WaitForTaskParams {
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 enum TaskActionName {
-    /// Stop its agents, keeping the worktree, branch, and pull request.
+    /// Stop its agents, keeping the worktree, branch, and pull request; with `keep_workspace`, hand its workspace back as a standalone one.
     Cancel,
     /// Try again after an error.
     Retry,
@@ -173,6 +181,8 @@ struct TaskActionParams {
     summary: Option<String>,
     /// For clean_up: also delete the local branch, and the remote branch if merged. Default false.
     delete_branch: Option<bool>,
+    /// For cancel: keep its workspace (worktree, branch, and window) as a standalone one, which the user cleans up, rather than the task. Default false.
+    keep_workspace: Option<bool>,
     /// For add_stages: the review stages to add, as in create_task.
     stages: Option<Vec<tasks::ReviewStage>>,
     /// For remove_stage: the stage's index from 0, as steps' `stage` gives it.
@@ -852,6 +862,7 @@ impl BtmuxMcpServer {
             action,
             summary,
             delete_branch,
+            keep_workspace,
             stages,
             stage_index,
             expected_stages,
@@ -861,7 +872,9 @@ impl BtmuxMcpServer {
         }): Parameters<TaskActionParams>,
     ) -> Result<CallToolResult, ErrorData> {
         let action = match action {
-            TaskActionName::Cancel => TaskAction::Cancel,
+            TaskActionName::Cancel => TaskAction::Cancel {
+                keep_workspace: keep_workspace.unwrap_or(false),
+            },
             TaskActionName::Retry => TaskAction::Retry,
             TaskActionName::RestartStep => TaskAction::RestartStep,
             TaskActionName::MarkDone => TaskAction::MarkDone { summary },
@@ -973,6 +986,32 @@ impl BtmuxMcpServer {
             {
                 Ok(CallToolResult::error(vec![ContentBlock::json(refusal)?]))
             }
+            Err(error) => tool_error(error.message()),
+        }
+    }
+
+    #[tool(
+        description = "Promote a standalone workspace to a task, which then owns it: the task skips setup and works on the workspace's branch from its base, its first step goes to the workspace's agent if that is claude, codex, agy, or grok and idle (keeping its context), else to a new agent, and it ends in a pull request as tasks do. Refused for a detached checkout until its worktree is on a branch, and from the panes of an unfinished task. Returns the workspace, whose owner is the new task's id; follow it with wait_for_task. Promote only when the user asked for it."
+    )]
+    async fn promote_workspace(
+        &self,
+        Extension(parts): Extension<axum::http::request::Parts>,
+        Parameters(PromoteWorkspaceParams { workspace_id, task }): Parameters<
+            PromoteWorkspaceParams,
+        >,
+    ) -> Result<CallToolResult, ErrorData> {
+        let peer = parts
+            .extensions
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+            .map(|peer| peer.0);
+        let caller = crate::workspaces::control::Caller::of_task_caller(
+            control::TaskCaller::from_request(&parts.headers, peer),
+        );
+        let action = crate::workspaces::control::WorkspaceAction::Promote {
+            task: Box::new(task),
+        };
+        match crate::workspaces::control::act(&self.state, workspace_id, action, caller).await {
+            Ok(ws) => ok_json(ws),
             Err(error) => tool_error(error.message()),
         }
     }

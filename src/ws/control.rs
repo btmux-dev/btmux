@@ -351,7 +351,8 @@ async fn handle_command(
             .map_err(|error| error.message());
     }
     if let ClientMessage::WorkspaceAction { id, action } = cmd {
-        return crate::workspaces::control::act(state, id, action, Default::default())
+        let caller = crate::workspaces::control::Caller::of_task_caller(caller);
+        return crate::workspaces::control::act(state, id, action, caller)
             .await
             .map(|_| ())
             .map_err(|error| error.message());
