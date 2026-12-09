@@ -917,7 +917,7 @@ impl BtmuxMcpServer {
     }
 
     #[tool(
-        description = "Create a workspace: an isolated Git worktree on a new branch (ws-N by default, or `branch`), an existing branch (which cleanup never deletes), or a detached checkout of `ref`, with a window in the repository's session and, unless interface is none, an agent started with `prompt` as written. Unlike a task, its agent isn't told to report or open a pull request: use it to investigate, explore, or reproduce. Setup runs after the reply; list_workspaces shows its phase. Refused from the panes of an unfinished task. Create one only when the user asked for it."
+        description = "Create a workspace: an isolated Git worktree on a new branch (ws-N by default, or `branch`), an existing local branch (which cleanup never deletes), origin's branch (through a local tracking branch cleanup deletes, keeping origin's), or a detached checkout of `ref`, with a window in the repository's session and, unless interface is none, an agent started with `prompt` as written. Unlike a task, its agent isn't told to report or open a pull request: use it to investigate, explore, or reproduce. Setup runs after the reply; list_workspaces shows its phase. Refused from the panes of an unfinished task. Create one only when the user asked for it."
     )]
     async fn create_workspace(
         &self,
@@ -950,7 +950,7 @@ impl BtmuxMcpServer {
     }
 
     #[tool(
-        description = "Clean up a standalone workspace: stop its agents, close its panes, and remove its worktree, window, and branch (only one btmux created). Refused, listing what would be lost, while it has uncommitted changes, commits in neither its base nor any remote branch (unless keep_branch), or programs running in its panes; force cleans up anyway. Clean up only when the user asked for it, and force only when they accepted the loss."
+        description = "Clean up a standalone workspace: stop its agents, close its panes, and remove its worktree, window, and branch (only one btmux created). Refused, listing what would be lost, while it has uncommitted changes, commits no other branch, tag, or remote branch has on the branch it deletes (none with keep_branch) or on a detached HEAD, programs running in its panes, or Git can't tell; force cleans up anyway. Clean up only when the user asked for it, and force only when they accepted the loss."
     )]
     async fn clean_up_workspace(
         &self,

@@ -114,8 +114,8 @@ pub struct Workspace {
     /// A detached checkout of `base`, a ref such as a tag, with no branch.
     #[serde(default)]
     pub detached: bool,
-    /// Setup created `branch`, so cleanup may delete it; an existing
-    /// branch it checked out is never deleted.
+    /// Setup created `branch` (perhaps tracking `origin`'s), so cleanup may
+    /// delete it; an existing local branch it checked out is never deleted.
     #[serde(default = "own_branch")]
     pub own_branch: bool,
     pub worktree: Option<String>,

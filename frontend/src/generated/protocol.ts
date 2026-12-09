@@ -1604,8 +1604,8 @@ requested_branch: string | null,
  */
 detached: boolean,
 /**
- * Setup created `branch`, so cleanup may delete it; an existing
- * branch it checked out is never deleted.
+ * Setup created `branch` (perhaps tracking `origin`'s), so cleanup may
+ * delete it; an existing local branch it checked out is never deleted.
  */
 own_branch: boolean, worktree: string | null, session_id: string | null,
 /**
@@ -1667,9 +1667,9 @@ base?: string,
  */
 ref?: string,
 /**
- * The branch: an existing one (local, else `origin`'s) to work on,
- * which cleanup never deletes, or a new one's name; by default a new
- * `ws-N`.
+ * The branch: a local one to work on, which cleanup never deletes;
+ * else `origin`'s, through a local branch tracking it that cleanup
+ * deletes (keeping `origin`'s); else a new one; by default a new `ws-N`.
  */
 branch?: string,
 /**

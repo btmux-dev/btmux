@@ -8604,7 +8604,7 @@
               "string",
               "null"
             ],
-            "description": "The branch: an existing one (local, else `origin`'s) to work on,\nwhich cleanup never deletes, or a new one's name; by default a new\n`ws-N`."
+            "description": "The branch: a local one to work on, which cleanup never deletes;\nelse `origin`'s, through a local branch tracking it that cleanup\ndeletes (keeping `origin`'s); else a new one; by default a new `ws-N`."
           },
           "interface": {
             "oneOf": [
@@ -12059,7 +12059,7 @@
           },
           "own_branch": {
             "type": "boolean",
-            "description": "Setup created `branch`, so cleanup may delete it; an existing\nbranch it checked out is never deleted."
+            "description": "Setup created `branch` (perhaps tracking `origin`'s), so cleanup may\ndelete it; an existing local branch it checked out is never deleted."
           },
           "worktree": {
             "type": [
@@ -12213,7 +12213,7 @@
           },
           {
             "type": "object",
-            "description": "Remove its worktree, window, and branch (only one setup created).\nRefused while it has uncommitted changes, commits in neither its base\nnor any remote branch (unless `keep_branch`), or programs running in\nits window, unless `force`; the refusal lists them.",
+            "description": "Remove its worktree, window, and branch (only one setup created).\nRefused while it has uncommitted changes, commits no other branch,\ntag, or remote branch has on the branch it deletes (none with\n`keep_branch`) or a detached HEAD, programs running in its panes, or\nGit can't tell, unless `force`; the refusal lists them.",
             "required": [
               "type"
             ],

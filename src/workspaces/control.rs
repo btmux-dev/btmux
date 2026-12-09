@@ -42,9 +42,9 @@ pub struct NewWorkspace {
     #[cfg_attr(test, schema(rename = "ref"))]
     #[schemars(rename = "ref")]
     pub git_ref: Option<String>,
-    /// The branch: an existing one (local, else `origin`'s) to work on,
-    /// which cleanup never deletes, or a new one's name; by default a new
-    /// `ws-N`.
+    /// The branch: a local one to work on, which cleanup never deletes;
+    /// else `origin`'s, through a local branch tracking it that cleanup
+    /// deletes (keeping `origin`'s); else a new one; by default a new `ws-N`.
     #[serde(default)]
     #[cfg_attr(test, ts(optional))]
     pub branch: Option<String>,
@@ -80,9 +80,10 @@ pub enum WorkspaceAction {
     /// Check its Git state now.
     Refresh,
     /// Remove its worktree, window, and branch (only one setup created).
-    /// Refused while it has uncommitted changes, commits in neither its base
-    /// nor any remote branch (unless `keep_branch`), or programs running in
-    /// its window, unless `force`; the refusal lists them.
+    /// Refused while it has uncommitted changes, commits no other branch,
+    /// tag, or remote branch has on the branch it deletes (none with
+    /// `keep_branch`) or a detached HEAD, programs running in its panes, or
+    /// Git can't tell, unless `force`; the refusal lists them.
     CleanUp {
         #[serde(default)]
         #[cfg_attr(test, ts(as = "Option<bool>", optional))]
