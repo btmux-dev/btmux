@@ -27,7 +27,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { homedir, userInfo } from 'node:os';
+import { homedir, tmpdir, userInfo } from 'node:os';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { waitForAsync } from './browser-test-utils';
@@ -809,10 +809,15 @@ for (const [found, pathname = '/'] of json.matchAll(stackUrl)) {
 json = json.replace(stackUrl, (found) => assets.get(found)!);
 // Vite's inline source maps.
 json = json.replace(/\/\*# sourceMappingURL=data:[^*]*\*\//g, '');
+// Attributes (tooltips, tab values) skip the text scrub.
+for (const dir of [...new Set([home, playground.home])].sort((a, b) => b.length - a.length))
+  json = json.replaceAll(dir, '~');
 
 for (const [secret, what] of [
   [token, 'the access token'],
   [homedir(), 'the home directory'],
+  [realpathSync(tmpdir()), 'the temporary directory'],
+  [tmpdir(), 'the temporary directory'],
   [new RegExp(`\\b${userInfo().username}\\b`), "the user's name"],
 ] as const) {
   const at = typeof secret === 'string' ? json.indexOf(secret) : json.search(secret);
