@@ -79,6 +79,8 @@ pub struct SessionManager {
     pub events_feed: std::sync::OnceLock<std::sync::Arc<crate::events::Feed>>,
     pub exits: crate::pane_exit::PaneExits,
     pub tasks: crate::tasks::Tasks,
+    /// Where tasks work; also held by `tasks`.
+    pub workspaces: std::sync::Arc<crate::workspaces::Workspaces>,
     pub chats: crate::chat::store::Chats,
     shell: String,
     cli_shell: Option<String>,
@@ -167,7 +169,8 @@ impl SessionManager {
         pty_env.palette.set(Palette::from_theme(&config.theme));
         crate::vscode::configure(&config);
         crate::native_editor::lsp::config::configure(&file_config, &shell);
-        let tasks = crate::tasks::Tasks::new(events.clone());
+        let workspaces = std::sync::Arc::new(crate::workspaces::Workspaces::new(events.clone()));
+        let tasks = crate::tasks::Tasks::new(events.clone(), workspaces.clone());
         Self {
             sessions: Vec::new(),
             telemetry: crate::telemetry::TelemetryStore::default(),
@@ -196,6 +199,7 @@ impl SessionManager {
             popups: Default::default(),
             exits: Default::default(),
             tasks,
+            workspaces,
             chats: Default::default(),
             git: GitTracker::new(pty_env.meta_tx.clone()),
             pty_env,

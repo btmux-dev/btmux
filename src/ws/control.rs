@@ -63,6 +63,7 @@ pub(crate) fn broadcast_state(mgr: &crate::session::manager::SessionManager) {
         agent_panes: mgr.running_agent_panes(),
     };
     let _ = mgr.events().send(serde_json::to_string(&msg).unwrap());
+    mgr.workspaces.forget_closed(mgr);
     // Language servers for sandboxed files run in the guest.
     crate::native_editor::lsp::config::set_sandboxes(mgr.sandbox_mounts());
     if mgr.statuses().receiver_count() > 0 {
@@ -142,6 +143,7 @@ fn initial_messages(mgr: &crate::session::manager::SessionManager) -> Vec<String
         .unwrap(),
     );
     messages.push(mgr.tasks.message());
+    messages.push(mgr.workspaces.message());
     messages.push(mgr.tasks.profiles.message());
     messages
 }
@@ -1427,7 +1429,11 @@ pub enum ServerMessage {
     },
     /// Every task; sent on connect and on change.
     Tasks {
-        tasks: Vec<crate::tasks::Task>,
+        tasks: Vec<crate::tasks::TaskView>,
+    },
+    /// Every workspace; sent on connect and on change.
+    Workspaces {
+        workspaces: Vec<crate::workspaces::Workspace>,
     },
     /// Every task profile; sent on connect and on change.
     TaskProfiles {
@@ -1580,10 +1586,10 @@ mod tests {
             Err(tokio::sync::broadcast::error::RecvError::Lagged(_))
         ));
         let state = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
-        let [config, snapshot, update, sandbox, github, popups, widgets, contexts, tasks, profiles] =
+        let [config, snapshot, update, sandbox, github, popups, widgets, contexts, tasks, workspaces, profiles] =
             &resynchronize(&mut events, &state).await[..]
         else {
-            panic!("expected config, state, update, sandbox, github, popups, widgets, chat contexts, tasks, and task profiles");
+            panic!("expected config, state, update, sandbox, github, popups, widgets, chat contexts, tasks, workspaces, and task profiles");
         };
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(contexts).unwrap(),
@@ -1592,6 +1598,10 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(tasks).unwrap(),
             serde_json::json!({"type": "tasks", "tasks": []})
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(workspaces).unwrap(),
+            serde_json::json!({"type": "workspaces", "workspaces": []})
         );
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(profiles).unwrap(),

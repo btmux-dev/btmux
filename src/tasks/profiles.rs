@@ -390,7 +390,7 @@ mod tests {
         })
         .unwrap();
         assert_eq!(task.repo, spec().repo);
-        assert_eq!(task.base.as_deref(), Some("main"));
+        assert_eq!(task.requested_base.as_deref(), Some("main"));
         assert!(task.planner_implements);
         assert_eq!(task.stages, profile().stages);
         assert_eq!(task.merge, MergeMode::Auto);
@@ -404,7 +404,7 @@ mod tests {
         };
         let task = queue(own).unwrap();
         assert_eq!(task.repo, "~/elsewhere");
-        assert_eq!(task.base.as_deref(), Some("dev"));
+        assert_eq!(task.requested_base.as_deref(), Some("dev"));
 
         let error = queue(bare("Missing")).unwrap_err();
         assert!(error.contains("No task profile"), "{error}");
@@ -412,7 +412,7 @@ mod tests {
             base: Some(String::new()),
             ..bare("Thorough")
         };
-        assert_eq!(queue(cleared).unwrap().base, None);
+        assert_eq!(queue(cleared).unwrap().requested_base, None);
 
         let without_repo = TaskProfile {
             name: "nowhere".into(),

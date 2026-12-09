@@ -1,6 +1,6 @@
 // Run with `just test-frontend` (bun test).
 import { expect, test } from 'bun:test';
-import type { Step, Task } from './src/generated/protocol';
+import type { Step, TaskView as Task, Workspace } from './src/generated/protocol';
 import { emptySpec, matchesTaskFilter } from './src/lib/tasks';
 import {
   BREAK_PX,
@@ -59,10 +59,8 @@ function task(change: Partial<Task> = {}): Task {
     title: 'Add a timeline',
     body: '',
     repo: '/r',
-    repo_root: '/r',
-    repo_name: 'btmux',
-    base: 'main',
-    base_commit: null,
+    repo_name: null,
+    requested_base: 'main',
     plan: null,
     implementer: spec.implementer!,
     planner_implements: false,
@@ -77,14 +75,9 @@ function task(change: Partial<Task> = {}): Task {
     finished_at: null,
     phase: 'running',
     steps: [],
-    session_id: null,
-    window_id: null,
-    shell_pane: null,
+    workspace: 1,
     planner_pane: null,
     implementer_pane: null,
-    worktree: null,
-    branch: '50-task-timeline',
-    created_session: false,
     pr: null,
     merge_requested_at: null,
     merge_duration: null,
@@ -93,7 +86,6 @@ function task(change: Partial<Task> = {}): Task {
     attention: null,
     waits: [],
     usage: null,
-    cleaned_up: false,
     check_rounds: [],
     request: null,
     dependencies: [],
@@ -220,13 +212,14 @@ test('wall-clock ticks mark day boundaries', () => {
 
 test('filters by number, title, repository, and branch', () => {
   const t = task({ id: 12 });
-  expect(matchesTaskFilter(t, '')).toBe(true);
-  expect(matchesTaskFilter(t, '#12')).toBe(true);
-  expect(matchesTaskFilter(t, '12')).toBe(true);
-  expect(matchesTaskFilter(t, '1')).toBe(false);
-  expect(matchesTaskFilter(t, 'timeline btmux')).toBe(true);
-  expect(matchesTaskFilter(t, '50-task')).toBe(true);
-  expect(matchesTaskFilter(t, 'login')).toBe(false);
+  const workspace = { repo_name: 'btmux', branch: '50-task-timeline' } as Workspace;
+  expect(matchesTaskFilter(t, workspace, '')).toBe(true);
+  expect(matchesTaskFilter(t, workspace, '#12')).toBe(true);
+  expect(matchesTaskFilter(t, workspace, '12')).toBe(true);
+  expect(matchesTaskFilter(t, workspace, '1')).toBe(false);
+  expect(matchesTaskFilter(t, workspace, 'timeline btmux')).toBe(true);
+  expect(matchesTaskFilter(t, workspace, '50-task')).toBe(true);
+  expect(matchesTaskFilter(t, workspace, 'login')).toBe(false);
 });
 
 test('a long merge queue keeps a break of its own', () => {

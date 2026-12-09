@@ -53,7 +53,7 @@ fn no_task(id: TaskId) -> Response {
     ),
 ))]
 pub(crate) async fn list_tasks(State(state): State<AppState>) -> Response {
-    let tasks = state.read().await.tasks.list();
+    let tasks = state.read().await.tasks.list_placed();
     Json(tasks.iter().map(TaskSummary::from).collect::<Vec<_>>()).into_response()
 }
 
@@ -99,12 +99,12 @@ pub(crate) async fn create_task(
         ("task_id" = u64, Path, description = "Task number"),
     ),
     responses(
-        (status = 200, description = "The task", body = super::Task),
+        (status = 200, description = "The task", body = control::TaskDetail),
         (status = 404, description = "No such task", body = String, content_type = "text/plain"),
     ),
 ))]
 pub(crate) async fn get_task(State(state): State<AppState>, Path(id): Path<TaskId>) -> Response {
-    let task = state.read().await.tasks.get(id);
+    let task = control::TaskDetail::of(&state.read().await.tasks, id);
     task.map_or_else(|| no_task(id), |task| Json(task).into_response())
 }
 
@@ -519,7 +519,11 @@ pub fn launch_args(
 async fn agent(State(state): State<AppState>, Path(pane_id): Path<Uuid>) -> Response {
     let (task, index, config) = {
         let mgr = state.read().await;
-        let Some((task, index)) = mgr.tasks.step_of_pane(pane_id) else {
+        let Some((task, index)) = mgr
+            .tasks
+            .step_of_pane(pane_id)
+            .and_then(|(task, index)| Some((mgr.tasks.placed(task.id)?, index)))
+        else {
             return (
                 StatusCode::NOT_FOUND,
                 "No task step runs in this pane".to_string(),
@@ -529,7 +533,7 @@ async fn agent(State(state): State<AppState>, Path(pane_id): Path<Uuid>) -> Resp
         (task, index, mgr.tasks_config().clone())
     };
     let step = &task.steps[index];
-    let agy_settings = match (&task.worktree, dirs::home_dir()) {
+    let agy_settings = match (task.worktree(), dirs::home_dir()) {
         (Some(worktree), Some(home))
             if step.agent.cli == AgentCli::Agy && config.trust_worktrees =>
         {
@@ -620,6 +624,49 @@ async fn report(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn task_details_say_where_it_works() {
+        use super::super::tests::{manager, spec};
+        let mgr = manager();
+        let id = super::super::create(&mgr, spec()).unwrap();
+        let draft = super::super::create(&mgr, spec()).unwrap();
+        mgr.tasks
+            .update(draft, |t| t.requested_base = Some("dev".into()));
+        mgr.tasks.set_workspace(id, |w| {
+            w.repo_root = Some("/src/repo".into());
+            w.repo_name = Some("repo".into());
+            w.base = Some("main".into());
+            w.base_commit = Some("abc".into());
+            w.branch = Some("task-1".into());
+            w.worktree = Some("/src/repo-task-1".into());
+            w.phase = crate::workspaces::WorkspacePhase::CleanedUp;
+        });
+        let state: AppState = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
+        let detail = async |id| {
+            let response = get_task(State(state.clone()), Path(id)).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+                .await
+                .unwrap();
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap()
+        };
+        let task = detail(id).await;
+        assert_eq!(task["id"], id);
+        assert_eq!(task["repo_root"], "/src/repo");
+        assert_eq!(task["repo_name"], "repo");
+        assert_eq!(task["base"], "main");
+        assert_eq!(task["base_commit"], "abc");
+        assert_eq!(task["branch"], "task-1");
+        assert_eq!(task["worktree"], "/src/repo-task-1");
+        assert_eq!(task["cleaned_up"], true);
+        assert_eq!(task["workspace"], 1);
+        // Before setup: what it asked for.
+        let draft = detail(draft).await;
+        assert_eq!(draft["base"], "dev");
+        assert_eq!(draft["branch"], serde_json::Value::Null);
+        assert_eq!(draft["cleaned_up"], false);
+    }
 
     fn launch(
         config: &TasksConfig,

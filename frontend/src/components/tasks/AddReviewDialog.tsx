@@ -5,7 +5,7 @@ import { Layout, LayoutContent, LayoutFooter, HStack, VStack } from '@astryxdesi
 import { Button } from '@astryxdesign/core/Button';
 import { Text } from '@astryxdesign/core/Text';
 import { Banner } from '@astryxdesign/core/Banner';
-import type { ReviewStage, Task } from '../../generated/protocol';
+import type { ReviewStage, TaskView as Task } from '../../generated/protocol';
 import { layerTakesEscape } from '../../lib/layerEscape';
 import { defaultAgent } from '../../lib/tasks';
 import { StageFields, useAgentModels } from './NewTaskDialog';

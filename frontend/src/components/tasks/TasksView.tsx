@@ -33,7 +33,15 @@ import { ArrowLeft, ChevronDown, ChevronUp, ListTodo, Plus, X } from 'lucide-rea
 import clsx from 'clsx';
 import { NARROW_QUERY } from '../../lib/touch';
 import { getAnimations } from '../../state/configDefaults';
-import type { ChecksRound, FailedCheck, MergeMode, Report, Step, Task, TaskAction } from '../../generated/protocol';
+import type {
+  ChecksRound,
+  FailedCheck,
+  MergeMode,
+  Report,
+  Step,
+  TaskView as Task,
+  TaskAction,
+} from '../../generated/protocol';
 import type { ClientMessage } from '../../protocol/messages';
 import { useStore } from '../../state/store';
 import { formatSince } from '../../lib/agentGroups';
@@ -59,6 +67,7 @@ import {
   formatTimeSpent,
   groupTasks,
   matchesTaskFilter,
+  taskWorkspace,
   mergeSummary,
   permissionsLabel,
   rowStage,
@@ -186,6 +195,11 @@ export function TasksLayoutSwitch({
 }
 
 /** Set on what moves while agents work, unless animations are off. */
+/** The workspace the task owns, as last pushed. */
+function useTaskWorkspace(task: Task) {
+  return useStore((s) => taskWorkspace(task, s.workspaces));
+}
+
 function useAnimate(task: Task) {
   const animations = useStore((s) => getAnimations(s.config));
   return (animations && taskIsActive(task)) || undefined;
@@ -233,11 +247,15 @@ export function TasksView({
     [stored, profiles, defaultPermissions],
   );
   const allSessions = useStore((s) => s.allSessions);
+  const workspaces = useStore((s) => s.workspaces);
   const now = useNow(15_000);
   const [filter, setFilter] = useState('');
   const timelineKeys = useRef<TimelineKeys>(null);
   const timeline = layout === 'timeline';
-  const shown = useMemo(() => tasks.filter((task) => matchesTaskFilter(task, filter)), [tasks, filter]);
+  const shown = useMemo(
+    () => tasks.filter((task) => matchesTaskFilter(task, taskWorkspace(task, workspaces), filter)),
+    [tasks, workspaces, filter],
+  );
   const allGroups = useMemo(() => groupTasks(shown), [shown]);
   // The finished group grows without bound: the list renders it a batch at a time.
   const [finishedLimit, setFinishedLimit] = useState(FINISHED_BATCH);
@@ -602,6 +620,7 @@ function TaskRow({
   onSelect: () => void;
 }) {
   const animate = useAnimate(task);
+  const workspace = useTaskWorkspace(task);
   const stage = currentStage(task);
   const waiting = waitingSummary(task, tasks);
   const blocks = dependents(task, tasks);
@@ -642,11 +661,11 @@ function TaskRow({
             </Text>
           )}
           <Text type="supporting" maxLines={1} className="btm-mono">
-            {task.repo_name ?? task.repo}
-            {task.branch && (
+            {workspace?.repo_name ?? task.repo_name ?? task.repo}
+            {workspace?.branch && (
               <Text type="inherit" color="secondary">
                 {' '}
-                {task.branch}
+                {workspace.branch}
               </Text>
             )}
           </Text>
@@ -697,7 +716,8 @@ function TaskDetail({
   const isDraft = task.phase === 'draft';
   const finished = task.phase === 'done' || task.phase === 'canceled';
   const current = task.phase === 'running' ? task.steps[task.steps.length - 1] : undefined;
-  const pane = focusPane(task);
+  const workspace = useTaskWorkspace(task);
+  const pane = focusPane(task, workspace);
   // A finished task's agents are done; the pane may stay until cleanup.
   const agentPane = !finished && paneExists(pane) ? pane : null;
   const attention = task.attention;
@@ -867,25 +887,27 @@ function TaskDetail({
           onClick={() => void act({ type: 'duplicate' })}
         />
       )}
-      {(finished || task.phase === 'ready' || task.phase === 'merged') && !task.cleaned_up && task.worktree && (
-        <Button
-          label="Clean up"
-          size="sm"
-          variant="secondary"
-          isDisabled={isBusy('clean_up')}
-          onClick={() =>
-            confirm({
-              title: 'Remove the worktree?',
-              description:
-                `Removes ${task.worktree}, its window, and uncommitted changes in it. The branch ${task.branch ?? ''} stays.` +
-                // Unmerged, the task ends as if canceled.
-                (task.phase === 'ready' && task.pr?.status !== 'merged' ? dependentsNote(task, tasks) : ''),
-              actionLabel: 'Remove worktree',
-              action: { type: 'clean_up', keep_branch: true },
-            })
-          }
-        />
-      )}
+      {(finished || task.phase === 'ready' || task.phase === 'merged') &&
+        workspace?.worktree &&
+        workspace.phase !== 'cleaned_up' && (
+          <Button
+            label="Clean up"
+            size="sm"
+            variant="secondary"
+            isDisabled={isBusy('clean_up')}
+            onClick={() =>
+              confirm({
+                title: 'Remove the worktree?',
+                description:
+                  `Removes ${workspace.worktree}, its window, and uncommitted changes in it. The branch ${workspace.branch ?? ''} stays.` +
+                  // Unmerged, the task ends as if canceled.
+                  (task.phase === 'ready' && task.pr?.status !== 'merged' ? dependentsNote(task, tasks) : ''),
+                actionLabel: 'Remove worktree',
+                action: { type: 'clean_up', keep_branch: true },
+              })
+            }
+          />
+        )}
       {finished && (
         <Button
           label="Delete"
@@ -1089,14 +1111,21 @@ const USAGE_TIP =
 
 function TaskFacts({ task, now, act, isBusy }: { task: Task; now: number } & Pick<DetailProps, 'act' | 'isBusy'>) {
   const time = taskTime(task, now);
-  const switchable = !['draft', 'blocked', 'merged', 'done', 'canceled'].includes(task.phase) && !task.cleaned_up;
+  const workspace = useTaskWorkspace(task);
+  const cleanedUp = workspace?.phase === 'cleaned_up';
+  const switchable = !['draft', 'blocked', 'merged', 'done', 'canceled'].includes(task.phase) && !cleanedUp;
   const profile = task.request && 'profile' in task.request ? task.request.profile.trim() : null;
+  const branch = workspace?.branch;
+  const base = workspace?.base ?? task.requested_base;
   const facts: [string, React.ReactNode][] = [
     ['Profile', profile],
-    ['Repository', task.repo_root ?? task.repo],
-    ['Base branch', (task.phase === 'draft' || task.phase === 'blocked') && (task.base ?? 'The remote’s default')],
-    ['Branch', task.branch && `${task.branch}${task.base ? ` from ${task.base}` : ''}`],
-    ['Worktree', !task.cleaned_up && task.worktree],
+    ['Repository', workspace?.repo_root ?? task.repo],
+    [
+      'Base branch',
+      (task.phase === 'draft' || task.phase === 'blocked') && (task.requested_base ?? 'The remote’s default'),
+    ],
+    ['Branch', branch && `${branch}${base ? ` from ${base}` : ''}`],
+    ['Worktree', !cleanedUp && workspace?.worktree],
     [
       task.pr?.forge === 'gitlab' ? 'Merge request' : 'Pull request',
       task.pr && (

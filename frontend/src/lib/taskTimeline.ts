@@ -1,4 +1,4 @@
-import type { AgentUsage, ChecksRound, Step, Task, Wait } from '../generated/protocol';
+import type { AgentUsage, ChecksRound, Step, TaskView as Task, Wait } from '../generated/protocol';
 import { ATTENTION_LABELS, stepLabel } from './tasks';
 
 /** What a timeline segment shows, colored by role rather than stage. */

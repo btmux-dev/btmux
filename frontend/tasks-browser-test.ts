@@ -48,6 +48,7 @@ type Task = {
   title: string;
   phase: string;
   attention: { reason: string } | null;
+  /** Its workspace's. */
   worktree: string | null;
   steps: {
     reminded: boolean;
@@ -59,7 +60,11 @@ type Task = {
 const tasks = (page: Page) =>
   page.evaluate(async () => {
     const { useStore } = await import('/src/state/store.tsx' as string);
-    return useStore.getState().tasks as Task[];
+    const { tasks, workspaces } = useStore.getState();
+    return tasks.map((task: { workspace: number | null }) => ({
+      ...task,
+      worktree: workspaces.find((w: { id: number }) => w.id === task.workspace)?.worktree ?? null,
+    })) as Task[];
   });
 
 /** Shows the Agents view, at the tab and task shown last, or goes back to the panes. */

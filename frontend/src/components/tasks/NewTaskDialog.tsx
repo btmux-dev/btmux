@@ -33,7 +33,7 @@ import type {
   Questions,
   ReviewStage,
   Reviser,
-  Task,
+  TaskView as Task,
   TaskProfile,
   TaskRequest,
   TaskSpec,

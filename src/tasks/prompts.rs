@@ -1,21 +1,21 @@
 //! What agents are told at each step. They end every step with
 //! `btmux task report`, which is how the runner knows a step is done.
 
-use super::{trimmed, Questions, Reviser, Step, StepKind, Task};
+use super::{trimmed, Placed, Questions, Reviser, Step, StepKind};
 use crate::forge::Forge;
 
 /// The current step's number, so a late report can't end a later one.
-fn report_done(task: &Task) -> String {
+fn report_done(task: &Placed) -> String {
     let step = task.steps.len();
     format!("btmux task report done --step {step} <<'EOF'\n<summary>\nEOF")
 }
 
-fn report_findings(task: &Task) -> String {
+fn report_findings(task: &Placed) -> String {
     let step = task.steps.len();
     format!("btmux task report findings --step {step} <<'EOF'\n<findings>\nEOF")
 }
 
-fn header(task: &Task, role: &str) -> String {
+fn header(task: &Placed, role: &str) -> String {
     let mut text = format!(
         "You are the {role} for btmux task {}: {}\n\n",
         task.id, task.title
@@ -30,13 +30,13 @@ fn header(task: &Task, role: &str) -> String {
     text
 }
 
-fn place(task: &Task, step: &Step) -> String {
+fn place(task: &Placed, step: &Step) -> String {
     let mut text = format!(
         "You work in the Git worktree {}, on branch {}, which started from {} ({}).",
-        task.worktree.as_deref().unwrap_or("?"),
-        task.branch.as_deref().unwrap_or("?"),
-        task.base.as_deref().unwrap_or("?"),
-        short(task.base_commit.as_deref()),
+        task.worktree().unwrap_or("?"),
+        task.branch().unwrap_or("?"),
+        task.base().unwrap_or("?"),
+        short(task.base_commit()),
     );
     if step.restarted && step.kind.plans() {
         text.push_str(
@@ -73,7 +73,7 @@ planner to settle. Stop to ask only if you can't go on without the user, such as
 access.";
 
 /// What the step's agent is told to do with questions.
-fn questions(task: &Task, step: &Step) -> &'static str {
+fn questions(task: &Placed, step: &Step) -> &'static str {
     match task.questions(step) {
         Questions::Ask => ASK,
         Questions::Decide if step.kind == StepKind::PlanReview && reports_findings(task, step) => {
@@ -85,7 +85,7 @@ fn questions(task: &Task, step: &Step) -> &'static str {
 }
 
 /// Whether the step is a review whose findings another agent fixes.
-fn reports_findings(task: &Task, step: &Step) -> bool {
+fn reports_findings(task: &Placed, step: &Step) -> bool {
     task.reports_findings(step)
 }
 
@@ -93,7 +93,7 @@ fn reports_findings(task: &Task, step: &Step) -> bool {
 const MAX_PLAN: usize = 32 * 1024;
 const MAX_PLAN_FINDINGS: usize = 16 * 1024;
 
-fn plan_report_block(task: &Task, tag: &str, text: &str, max: usize) -> String {
+fn plan_report_block(task: &Placed, tag: &str, text: &str, max: usize) -> String {
     let excerpt = trimmed(text, max);
     let mut block = format!("<{tag}>\n{excerpt}\n</{tag}>");
     if text.trim().len() > max {
@@ -105,7 +105,7 @@ fn plan_report_block(task: &Task, tag: &str, text: &str, max: usize) -> String {
     block
 }
 
-fn plan_block(task: &Task) -> Option<String> {
+fn plan_block(task: &Placed) -> Option<String> {
     Some(plan_report_block(task, "plan", task.plan_text()?, MAX_PLAN))
 }
 
@@ -113,7 +113,7 @@ fn plan_block(task: &Task) -> Option<String> {
 const MAX_SUMMARY: usize = 8 * 1024;
 
 /// What the implementer reported, for reviewers.
-fn summary(task: &Task) -> Option<String> {
+fn summary(task: &Placed) -> Option<String> {
     task.steps
         .iter()
         .find(|s| s.kind == StepKind::Implement)
@@ -130,16 +130,16 @@ const TAIL: &str = "Stay on the task's branch: don't create or switch to another
 it isn't on PATH. The report is how btmux knows you're finished, so always end with it, then \
 stop.";
 
-fn diff(task: &Task) -> String {
+fn diff(task: &Placed) -> String {
     format!(
         "Review the changes since the base: `git diff {}...HEAD` and `git log {}..HEAD`.",
-        short(task.base_commit.as_deref()),
-        short(task.base_commit.as_deref()),
+        short(task.base_commit()),
+        short(task.base_commit()),
     )
 }
 
 /// The prompt that starts `step`'s agent.
-pub fn start(task: &Task, step: &Step) -> String {
+pub fn start(task: &Placed, step: &Step) -> String {
     match step.kind {
         StepKind::Plan => plan(task, step),
         StepKind::PlanReview => plan_review(task, step),
@@ -171,7 +171,7 @@ pub fn start(task: &Task, step: &Step) -> String {
 }
 
 /// What a follow-up step sends the implementer.
-pub fn follow_up(task: &Task, step: &Step) -> String {
+pub fn follow_up(task: &Placed, step: &Step) -> String {
     match step.kind {
         StepKind::Implement => implement_planned(task, step),
         StepKind::Revise => revise(task, step),
@@ -186,7 +186,7 @@ pub fn follow_up(task: &Task, step: &Step) -> String {
 const MAX_CHECKS: usize = 20;
 
 /// Sent to the implementer when the pull request's checks fail.
-fn fix_checks(task: &Task, step: &Step) -> String {
+fn fix_checks(task: &Placed, step: &Step) -> String {
     let done = report_done(task);
     let ask = questions(task, step);
     let (forge, number, url, failed) = match &task.pr {
@@ -260,13 +260,13 @@ When you're finished, report what you found and fixed:\n\n{done}\n\n{TAIL}\n",
 
 /// The pull request's base branch: the one it has now, which may have been
 /// changed since the task began, else the task's.
-pub fn pr_base(task: &Task) -> Option<&str> {
+pub fn pr_base(task: &Placed) -> Option<&str> {
     let current = task.pr.as_ref().and_then(|pr| pr.base.as_deref());
-    current.or(task.base.as_deref())
+    current.or(task.base())
 }
 
 /// Sent to the implementer when the pull request conflicts with its base.
-fn resolve_conflicts(task: &Task, step: &Step) -> String {
+fn resolve_conflicts(task: &Placed, step: &Step) -> String {
     let done = report_done(task);
     let ask = questions(task, step);
     let (change, forge) = match &task.pr {
@@ -291,7 +291,7 @@ When you're finished, report how you resolved the conflicts:\n\n{done}\n\n{TAIL}
     )
 }
 
-fn implement(task: &Task, step: &Step) -> String {
+fn implement(task: &Placed, step: &Step) -> String {
     let mut text = header(task, "implementer");
     text.push('\n');
     text.push_str(&place(task, step));
@@ -307,7 +307,7 @@ where the code calls for it, and say where you did in your summary:\n\n{plan}"
 }
 
 /// Sent to the planner to implement its plan.
-fn implement_planned(task: &Task, step: &Step) -> String {
+fn implement_planned(task: &Placed, step: &Step) -> String {
     let mut text = format!("Now implement your plan for task {}.", task.id);
     match plan_block(task) {
         Some(plan) => text.push_str(&format!(
@@ -321,7 +321,7 @@ the code calls for it, and say where you did in your summary:\n\n{plan}\n\n"
 }
 
 /// How to carry out and report the implementation.
-fn implement_steps(task: &Task, step: &Step) -> String {
+fn implement_steps(task: &Placed, step: &Step) -> String {
     let done = report_done(task);
     let ask = questions(task, step);
     let next = if task.stages.is_empty() {
@@ -344,7 +344,7 @@ request description:\n\n{done}\n\n{TAIL}{next}\n",
 const PLAN_CRITERIA: &str = "the approach and where the changes go, in what order, how it \
 will be tested, and what could go wrong";
 
-fn plan(task: &Task, step: &Step) -> String {
+fn plan(task: &Placed, step: &Step) -> String {
     let done = report_done(task);
     let ask = questions(task, step);
     let review = task.plan.as_ref().and_then(|p| p.review.as_ref());
@@ -373,7 +373,7 @@ When you're finished, report the plan as your summary:\n\n{done}\n\n{next} {TAIL
     text
 }
 
-fn plan_review(task: &Task, step: &Step) -> String {
+fn plan_review(task: &Placed, step: &Step) -> String {
     let (done, findings) = (report_done(task), report_findings(task));
     let ask = questions(task, step);
     let mut text = header(task, "plan reviewer");
@@ -409,7 +409,7 @@ end:\n\n{done}\n\n{TAIL}\n"
 }
 
 /// Sent to the planner with its plan review's findings.
-fn revise(task: &Task, step: &Step) -> String {
+fn revise(task: &Placed, step: &Step) -> String {
     let done = report_done(task);
     let ask = questions(task, step);
     let settle = match task.reviewer_questions {
@@ -435,7 +435,7 @@ When you're finished, report the whole plan, revised, as your summary:\n\n{done}
     )
 }
 
-fn review(task: &Task, step: &Step) -> String {
+fn review(task: &Placed, step: &Step) -> String {
     let (done, findings) = (report_done(task), report_findings(task));
     let stage = step.stage.unwrap_or(0);
     let ask = questions(task, step);
@@ -480,7 +480,7 @@ When you're finished, report what you found and fixed:\n\n{done}\n\n{TAIL}\n"
 }
 
 /// Sent to the implementer to review its own work.
-fn self_review(task: &Task, step: &Step) -> String {
+fn self_review(task: &Placed, step: &Step) -> String {
     let done = report_done(task);
     let ask = questions(task, step);
     format!(
@@ -497,7 +497,7 @@ When you're finished, report what you found and fixed:\n\n{done}\n\n{TAIL}\n",
 }
 
 /// Sent to the implementer with a review stage's findings.
-pub fn fix(task: &Task, step: &Step) -> String {
+pub fn fix(task: &Placed, step: &Step) -> String {
     let done = report_done(task);
     let ask = questions(task, step);
     let settle = match task.reviewer_questions {
@@ -526,7 +526,7 @@ When you're finished, report what you fixed and what you declined:\n\n{done}\n\n
 }
 
 /// Reminds an agent that stopped without reporting.
-pub fn nudge(task: &Task, step: &Step) -> String {
+pub fn nudge(task: &Placed, step: &Step) -> String {
     let (done, findings) = (report_done(task), report_findings(task));
     let report = if reports_findings(task, step) {
         format!("`{findings}` with your findings, or `{done}` if there are none")
@@ -549,21 +549,18 @@ mod tests {
     use super::super::*;
     use super::*;
 
-    fn task(fixer: Fixer) -> Task {
+    fn task(fixer: Fixer) -> Placed {
         let agent = AgentSpec {
             cli: AgentCli::Codex,
             model: None,
             effort: None,
         };
-        Task {
+        let task = Task {
             id: 12,
             title: "Fix login".into(),
             body: "Logins time out.".into(),
             repo: "/r".into(),
-            repo_root: Some("/r".into()),
-            repo_name: None,
-            base: Some("main".into()),
-            base_commit: Some("0123456789abcdef".into()),
+            requested_base: Some("main".into()),
             plan: None,
             implementer: agent.clone(),
             planner_implements: false,
@@ -581,14 +578,9 @@ mod tests {
             finished_at: None,
             phase: Phase::Running,
             steps: Vec::new(),
-            session_id: None,
-            window_id: None,
-            shell_pane: None,
+            workspace: Some(1),
             planner_pane: None,
             implementer_pane: None,
-            worktree: Some("/r-task-12".into()),
-            branch: Some("task-12".into()),
-            created_session: false,
             pr: None,
             merge_requested_at: None,
             merge_duration: None,
@@ -598,11 +590,23 @@ mod tests {
             attention: None,
             waits: Vec::new(),
             usage: None,
-            cleaned_up: false,
             check_rounds: Vec::new(),
             request: None,
             dependencies: Vec::new(),
             cancel_reason: None,
+        };
+        let workspace = crate::workspaces::Workspace {
+            repo_root: Some("/r".into()),
+            base: Some("main".into()),
+            base_commit: Some("0123456789abcdef".into()),
+            worktree: Some("/r-task-12".into()),
+            branch: Some("task-12".into()),
+            phase: crate::workspaces::WorkspacePhase::Active,
+            ..crate::workspaces::Workspace::new(1, task.title.clone(), task.repo.clone(), Some(12))
+        };
+        Placed {
+            task,
+            workspace: Some(workspace),
         }
     }
 
@@ -645,7 +649,11 @@ mod tests {
 
     #[test]
     fn reviewers_report_findings_only_when_the_implementer_fixes() {
-        let step = Step::new(StepKind::Review, Some(0), task(Fixer::Reviewer).implementer);
+        let step = Step::new(
+            StepKind::Review,
+            Some(0),
+            task(Fixer::Reviewer).task.implementer,
+        );
         let own = start(&task(Fixer::Reviewer), &step);
         assert!(own.contains("fix what you found") && !own.contains("report findings"));
         assert!(own.contains("git diff 0123456789ab...HEAD"));
@@ -704,7 +712,7 @@ mod tests {
     #[test]
     fn conflict_resolutions_merge_the_base() {
         let mut task = task(Fixer::Reviewer);
-        task.base = Some("trunk".into());
+        task.workspace.as_mut().unwrap().base = Some("trunk".into());
         let step = Step::new(StepKind::ResolveConflicts, None, task.implementer.clone());
         let text = follow_up(&task, &step);
         // The fetched commit: `origin/trunk` may not be a tracked ref.
@@ -806,7 +814,7 @@ mod tests {
         assert!(start(&task, &step).contains("was stopped before it finished"));
     }
 
-    fn planned(reviser: Option<Reviser>, planner_implements: bool) -> Task {
+    fn planned(reviser: Option<Reviser>, planner_implements: bool) -> Placed {
         let mut task = task(Fixer::Reviewer);
         task.plan = Some(PlanStage {
             planner: task.implementer.clone(),
