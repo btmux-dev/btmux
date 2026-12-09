@@ -16,7 +16,7 @@ macOS, Linux, and Windows. Powered by
 [First steps](https://btmux-dev.github.io/btmux/start/first-steps/) ·
 [Changelog](https://btmux-dev.github.io/btmux/project/changelog/)
 
-<https://github.com/user-attachments/assets/0de7c12a-b7b3-4151-859e-c44684bc1472>
+<https://github.com/user-attachments/assets/e0586716-98fd-4586-960a-423ef9bd2485>
 
 ## Highlights
 
