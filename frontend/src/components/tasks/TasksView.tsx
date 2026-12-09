@@ -33,7 +33,15 @@ import { ArrowLeft, ChevronDown, ChevronUp, ListTodo, Plus, X } from 'lucide-rea
 import clsx from 'clsx';
 import { NARROW_QUERY } from '../../lib/touch';
 import { getAnimations } from '../../state/configDefaults';
-import type { ChecksRound, FailedCheck, MergeMode, Report, Step, Task, TaskAction } from '../../generated/protocol';
+import type {
+  ChecksRound,
+  FailedCheck,
+  MergeMode,
+  Report,
+  Step,
+  TaskView as Task,
+  TaskAction,
+} from '../../generated/protocol';
 import type { ClientMessage } from '../../protocol/messages';
 import { useStore } from '../../state/store';
 import { formatSince } from '../../lib/agentGroups';
@@ -1108,11 +1116,14 @@ function TaskFacts({ task, now, act, isBusy }: { task: Task; now: number } & Pic
   const switchable = !['draft', 'blocked', 'merged', 'done', 'canceled'].includes(task.phase) && !cleanedUp;
   const profile = task.request && 'profile' in task.request ? task.request.profile.trim() : null;
   const branch = workspace?.branch;
-  const base = workspace?.base ?? task.base;
+  const base = workspace?.base ?? task.requested_base;
   const facts: [string, React.ReactNode][] = [
     ['Profile', profile],
     ['Repository', workspace?.repo_root ?? task.repo],
-    ['Base branch', (task.phase === 'draft' || task.phase === 'blocked') && (task.base ?? 'The remote’s default')],
+    [
+      'Base branch',
+      (task.phase === 'draft' || task.phase === 'blocked') && (task.requested_base ?? 'The remote’s default'),
+    ],
     ['Branch', branch && `${branch}${base ? ` from ${base}` : ''}`],
     ['Worktree', !cleanedUp && workspace?.worktree],
     [

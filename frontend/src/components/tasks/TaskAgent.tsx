@@ -3,7 +3,7 @@ import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Button } from '@astryxdesign/core/Button';
 import { Text } from '@astryxdesign/core/Text';
 import clsx from 'clsx';
-import type { Task } from '../../generated/protocol';
+import type { TaskView as Task } from '../../generated/protocol';
 import type { ClientMessage } from '../../protocol/messages';
 import { useStore } from '../../state/store';
 import { paneIdsInOrder } from '../../state/layout';

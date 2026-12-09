@@ -802,7 +802,8 @@ impl BtmuxMcpServer {
         &self,
         Parameters(TaskRefParams { task_id }): Parameters<TaskRefParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        match self.state.read().await.tasks.get(task_id) {
+        let task = crate::tasks::control::TaskDetail::of(&self.state.read().await.tasks, task_id);
+        match task {
             Some(task) => ok_json(task),
             None => tool_error(format!("no task {task_id}")),
         }

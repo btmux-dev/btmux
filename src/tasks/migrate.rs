@@ -17,7 +17,6 @@ struct OldPlace {
     id: TaskId,
     repo_root: Option<String>,
     repo_name: Option<String>,
-    base: Option<String>,
     base_commit: Option<String>,
     branch: Option<String>,
     worktree: Option<String>,
@@ -29,10 +28,11 @@ struct OldPlace {
 }
 
 impl OldPlace {
-    /// Whether setup got anywhere. A draft's or blocked task's base is
-    /// only asked for, and stays the task's.
+    /// Whether setup got anywhere, or the task was cleaned up without it.
+    /// A draft's or blocked task's base is only asked for.
     fn is_set(&self) -> bool {
-        self.repo_root.is_some()
+        self.cleaned_up
+            || self.repo_root.is_some()
             || self.base_commit.is_some()
             || self.branch.is_some()
             || self.worktree.is_some()
@@ -42,9 +42,25 @@ impl OldPlace {
     }
 }
 
+/// Renames the fields of tasks in `raw`, the saved file, that `Task`
+/// names differently now.
+pub(super) fn rename_fields(raw: &mut serde_json::Value) {
+    let Some(tasks) = raw.get_mut("tasks").and_then(|t| t.as_array_mut()) else {
+        return;
+    };
+    for task in tasks.iter_mut().filter_map(|t| t.as_object_mut()) {
+        if !task.contains_key("requested_base") {
+            if let Some(base) = task.remove("base") {
+                task.insert("requested_base".into(), base);
+            }
+        }
+    }
+}
+
 /// Gives each task of `raw`, the saved file, that kept its own place the
-/// workspace holding it, or the one it already owns after a crash between
-/// writing `workspaces` and the tasks. Returns whether any task changed.
+/// workspace holding it. Tasks that own one already (`reattach`, after a
+/// crash between writing `workspaces` and the tasks) keep it. Returns
+/// whether any task changed.
 pub(super) fn convert(raw: &serde_json::Value, tasks: &mut [Task], workspaces: &mut Saved) -> bool {
     let Some(old) = raw.get("tasks").and_then(|t| t.as_array()) else {
         return false;
@@ -61,14 +77,6 @@ pub(super) fn convert(raw: &serde_json::Value, tasks: &mut [Task], workspaces: &
             continue;
         };
         changed = true;
-        if let Some(owned) = workspaces
-            .workspaces
-            .iter()
-            .find(|w| w.owner == Some(task.id))
-        {
-            task.workspace = Some(owned.id);
-            continue;
-        }
         let phase = if place.cleaned_up {
             WorkspacePhase::CleanedUp
         } else if place.worktree.is_some() {
@@ -78,8 +86,9 @@ pub(super) fn convert(raw: &serde_json::Value, tasks: &mut [Task], workspaces: &
         };
         let id = workspaces.insert(|id| Workspace {
             repo_root: place.repo_root,
-            repo_name: place.repo_name.or_else(|| task.repo_name.clone()),
-            base: place.base.or_else(|| task.base.clone()),
+            repo_name: place.repo_name,
+            // Setup set the task's base to the one it resolved.
+            base: task.requested_base.clone(),
             base_commit: place.base_commit,
             branch: place.branch,
             worktree: place.worktree,
@@ -112,6 +121,7 @@ mod tests {
         running: TaskId,
         cleaned: TaskId,
         kept: TaskId,
+        unplaced: TaskId,
         window: Uuid,
         shell: Uuid,
         session: Uuid,
@@ -127,14 +137,17 @@ mod tests {
         let running = create(&mgr, spec()).unwrap();
         let cleaned = create(&mgr, spec()).unwrap();
         let kept = create(&mgr, spec()).unwrap();
+        let unplaced = create(&mgr, spec()).unwrap();
         let (window, shell, session) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
         let mut file = serde_json::json!({
-            "next_id": 6,
+            "next_id": 7,
             "tasks": mgr.tasks.list(),
         });
         for task in file["tasks"].as_array_mut().unwrap() {
             let task = task.as_object_mut().unwrap();
             task.remove("workspace");
+            let base = task.remove("requested_base").unwrap();
+            task.insert("base".into(), base);
             let id = task["id"].as_u64().unwrap();
             let old = |set: &[(&str, serde_json::Value)]| {
                 let mut fields = serde_json::json!({
@@ -152,6 +165,10 @@ mod tests {
             } else if id == blocked {
                 task.insert("phase".into(), "blocked".into());
                 old(&[])
+            } else if id == unplaced {
+                // Canceled while blocked, then cleaned up.
+                task.insert("phase".into(), "canceled".into());
+                old(&[("cleaned_up", true.into())])
             } else {
                 let mut place = old(&[
                     ("repo_root", "/src/repo".into()),
@@ -191,6 +208,7 @@ mod tests {
             running,
             cleaned,
             kept,
+            unplaced,
             window,
             shell,
             session,
@@ -213,7 +231,7 @@ mod tests {
         let draft = placed(old.drafts);
         assert_eq!(draft.phase, Phase::Draft);
         assert_eq!(draft.workspace, None);
-        assert_eq!(draft.task.base.as_deref(), Some("dev"));
+        assert_eq!(draft.task.requested_base.as_deref(), Some("dev"));
         assert_eq!(placed(old.blocked).workspace, None);
 
         // A running task keeps its worktree, branch, session, window, and shell.
@@ -253,11 +271,16 @@ mod tests {
         );
         assert!(!kept.cleaned_up());
 
+        // One cleaned up before it had a place stays cleaned up.
+        let unplaced = placed(old.unplaced);
+        assert!(unplaced.cleaned_up());
+        assert_eq!(unplaced.branch(), None);
+
         // Ids carry over; workspaces count from 1.
         let mut ids: Vec<_> = mgr.workspaces.list().iter().map(|w| w.id).collect();
         ids.sort();
-        assert_eq!(ids, [1, 2, 3]);
-        assert_eq!(create(&mgr, spec()).unwrap(), 6);
+        assert_eq!(ids, [1, 2, 3, 4]);
+        assert_eq!(create(&mgr, spec()).unwrap(), 7);
 
         // Both files are in the new shape, and loading them changes nothing.
         let tasks: serde_json::Value =
@@ -280,7 +303,7 @@ mod tests {
         std::fs::write(old.dir.join("tasks.json"), tasks_json).unwrap();
         let again = loaded(&old.dir);
         assert_eq!(again.workspaces.list(), workspaces);
-        for id in [old.running, old.cleaned, old.kept] {
+        for id in [old.running, old.cleaned, old.kept, old.unplaced] {
             assert_eq!(
                 again.tasks.get(id).unwrap().workspace,
                 first.tasks.get(id).unwrap().workspace
@@ -288,7 +311,34 @@ mod tests {
         }
         let saved: crate::workspaces::Saved =
             serde_json::from_slice(&std::fs::read(old.dir.join(FILE_NAME)).unwrap()).unwrap();
-        assert_eq!(saved.workspaces.len(), 3);
+        assert_eq!(saved.workspaces.len(), 4);
+        std::fs::remove_dir_all(old.dir).unwrap();
+    }
+
+    #[test]
+    fn keeps_the_old_file_until_workspaces_are_saved() {
+        let old = old_file();
+        let tasks_json = old.dir.join("tasks.json");
+        let before = std::fs::read(&tasks_json).unwrap();
+        // workspaces.json can't be written.
+        let blocker = old.dir.join(format!("{FILE_NAME}.tmp"));
+        std::fs::create_dir(&blocker).unwrap();
+        let mgr = loaded(&old.dir);
+        assert!(mgr.tasks.placed(old.kept).unwrap().worktree().is_some());
+        mgr.tasks
+            .update(old.running, |t| t.title = "Renamed".into());
+        mgr.tasks.stop();
+        assert_eq!(std::fs::read(&tasks_json).unwrap(), before);
+        assert!(!old.dir.join(FILE_NAME).exists());
+
+        // Saved once it can be: workspaces.json first.
+        std::fs::remove_dir(&blocker).unwrap();
+        mgr.tasks.stop();
+        let again = loaded(&old.dir);
+        let kept = again.tasks.placed(old.kept).unwrap();
+        let worktree = format!("/src/repo-task-{}", old.kept);
+        assert_eq!(kept.worktree(), Some(worktree.as_str()));
+        assert_eq!(again.tasks.get(old.running).unwrap().title, "Renamed");
         std::fs::remove_dir_all(old.dir).unwrap();
     }
 }

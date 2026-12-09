@@ -1737,7 +1737,7 @@ pub async fn clean_up(
         broadcast_state(&mgr);
     }
     let Some(workspace) = &task.workspace else {
-        return Ok(());
+        return state.read().await.tasks.cleaned_up_unplaced(task.id);
     };
     let merged = task
         .pr
@@ -1772,8 +1772,7 @@ mod tests {
             title: "t".into(),
             body: String::new(),
             repo: "/r".into(),
-            repo_name: None,
-            base: None,
+            requested_base: None,
             plan: None,
             implementer: agent(AgentCli::Claude),
             planner_implements: false,
@@ -2689,7 +2688,7 @@ mod tests {
         });
         mgr.tasks.update(id, |t| {
             t.phase = Phase::Running;
-            t.base = Some("main".into());
+            t.requested_base = Some("main".into());
             t.steps = vec![reported(
                 Step::new(StepKind::Implement, None, t.implementer.clone()),
                 ReportKind::Done,
@@ -2913,7 +2912,13 @@ mod tests {
         {
             let mut mgr = state.write().await;
             mgr.kill_pane_by_id(seen.shell_pane().unwrap()).unwrap();
+            broadcast_state(&mgr);
         }
+        // The workspace forgets the window but stays active.
+        let closed = get(&state, id).await;
+        assert_eq!((closed.window_id(), closed.shell_pane()), (None, None));
+        let phase = closed.workspace.as_ref().unwrap().phase;
+        assert_eq!(phase, crate::workspaces::WorkspacePhase::Active);
         let workspace = seen.task.workspace.unwrap();
         let running = move |mgr: &SessionManager| {
             mgr.tasks.get(id).is_some_and(|t| t.phase == Phase::Running)
@@ -3214,7 +3219,7 @@ mod tests {
     fn conflicts_go_back_to_the_implementer_a_few_times() {
         let judge_conflicts = |task: &Task| super::judge_conflicts(&unplaced(task.clone()));
         let mut task = ready_task();
-        task.base = Some("main".into());
+        task.requested_base = Some("main".into());
         assert_eq!(judge_conflicts(&task), Ok(()));
         let mut started = task.clone();
         resolve_conflicts(&mut started);

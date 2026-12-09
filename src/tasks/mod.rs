@@ -26,7 +26,7 @@ use tokio::sync::{broadcast, watch, Notify};
 use uuid::Uuid;
 
 use crate::telemetry::{Accepted, AgentUsage};
-use crate::workspaces::{Workspace, WorkspaceId, Workspaces};
+use crate::workspaces::{Workspace, WorkspaceId, WorkspacePhase, Workspaces};
 use crate::AppState;
 
 pub use crate::chat::drivers::Permissions;
@@ -792,13 +792,9 @@ pub struct Task {
     pub body: String,
     /// As submitted; its workspace has it resolved.
     pub repo: String,
-    /// The name of the repository `repo` names, for drafts and blocked
-    /// tasks; its workspace has it once resolved.
-    #[serde(default)]
-    pub repo_name: Option<String>,
     /// The base branch asked for, `None` for the remote's default; its
     /// workspace has the one it started from.
-    pub base: Option<String>,
+    pub requested_base: Option<String>,
     #[serde(default)]
     pub plan: Option<PlanStage>,
     /// The planner's agent when it implements.
@@ -1149,7 +1145,7 @@ impl Placed {
         self.workspace
             .as_ref()
             .and_then(|w| w.base.as_deref())
-            .or(self.task.base.as_deref())
+            .or(self.task.requested_base.as_deref())
     }
 
     /// What the worktree started from, which reviews diff against.
@@ -1182,6 +1178,17 @@ impl Placed {
             .and_then(Workspace::dir)
             .ok_or_else(|| "The task has no repository".into())
     }
+}
+
+/// A task as control sockets get it.
+#[derive(Serialize, Clone, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct TaskView {
+    #[serde(flatten)]
+    pub task: Task,
+    /// The name of the repository `repo` names, for tasks whose workspace
+    /// hasn't resolved it.
+    pub repo_name: Option<String>,
 }
 
 /// What can be done to a task.
@@ -1264,6 +1271,9 @@ struct Inner {
     unsaved: bool,
     /// When the previous server shut down, if it did so cleanly.
     stopped_at: Option<u64>,
+    /// Repositories' names by `Task::repo`, for tasks without a workspace
+    /// that has one.
+    labels: HashMap<String, Option<String>>,
 }
 
 /// Every task, saved to `tasks.json` beside the state file on each change
@@ -1297,7 +1307,7 @@ impl Tasks {
     /// and saves changes to `path` from now on. Tasks saved before
     /// workspaces get theirs (`migrate`).
     pub fn load(&self, path: PathBuf) {
-        let raw = match std::fs::read(&path) {
+        let mut raw = match std::fs::read(&path) {
             Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes)
                 .map_err(|error| tracing::warn!("ignoring {}: {error}", path.display()))
                 .ok(),
@@ -1307,41 +1317,43 @@ impl Tasks {
                 None
             }
         };
-        let mut saved = raw
-            .as_ref()
-            .and_then(|raw| {
-                Saved::deserialize(raw)
-                    .map_err(|error| tracing::warn!("ignoring {}: {error}", path.display()))
-                    .ok()
-            })
-            .unwrap_or_default();
+        if let Some(raw) = &mut raw {
+            migrate::rename_fields(raw);
+        }
+        let parsed = raw.as_ref().and_then(|raw| {
+            Saved::deserialize(raw)
+                .map_err(|error| tracing::warn!("ignoring {}: {error}", path.display()))
+                .ok()
+        });
+        let loaded = parsed.is_some();
+        let mut saved = parsed.unwrap_or_default();
         let workspaces_path = path.with_file_name(crate::workspaces::FILE_NAME);
         let mut workspaces = crate::workspaces::Saved::read(&workspaces_path);
-        let converted = raw
+        let before = workspaces.clone();
+        let mut changed = reattach(&mut saved.tasks, &workspaces);
+        if raw
             .as_ref()
-            .is_some_and(|raw| migrate::convert(raw, &mut saved.tasks, &mut workspaces));
-        // Workspaces first: an old tasks.json beside them reuses them.
-        let converted = converted && {
+            .is_some_and(|raw| migrate::convert(raw, &mut saved.tasks, &mut workspaces))
+        {
             tracing::info!("giving tasks in {} their workspaces", path.display());
-            let written = workspaces.write(&workspaces_path);
-            if let Err(error) = &written {
-                tracing::warn!("cannot save {}: {error}", workspaces_path.display());
-            }
-            written.is_ok()
-        };
-        self.workspaces.set_loaded(workspaces_path, workspaces);
+            changed = true;
+        }
+        if loaded {
+            drop_orphans(&saved.tasks, &mut workspaces);
+        }
+        // Saved before tasks.json, which names them (`save`).
+        let unsaved = workspaces != before;
+        self.workspaces
+            .set_loaded(workspaces_path, workspaces, unsaved);
         self.profiles.load(path.with_file_name(profiles::FILE_NAME));
         let mut inner = self.inner.lock().unwrap();
         inner.saved = saved;
         inner.stopped_at = inner.saved.stopped_at.take();
-        for task in &mut inner.saved.tasks {
-            if task.repo_name.is_none() {
-                task.repo_name = repo_name(&task.repo);
-            }
-        }
         inner.path = Some(path);
-        if converted {
-            Self::save(&mut inner);
+        if changed {
+            self.save(&mut inner);
+        } else if unsaved {
+            self.workspaces.ensure_saved();
         }
         drop(inner);
         self.publish();
@@ -1360,6 +1372,52 @@ impl Tasks {
 
     pub fn list(&self) -> Vec<Task> {
         self.inner.lock().unwrap().saved.tasks.clone()
+    }
+
+    /// Every task as control sockets get it.
+    pub fn views(&self) -> Vec<TaskView> {
+        let tasks = self.list();
+        self.learn_labels(tasks.iter().map(|t| t.repo.as_str()));
+        let inner = self.inner.lock().unwrap();
+        tasks
+            .into_iter()
+            .map(|task| TaskView {
+                repo_name: inner.labels.get(&task.repo).cloned().flatten(),
+                task,
+            })
+            .collect()
+    }
+
+    /// The name of the repository `repo` names, as a label until its
+    /// workspace resolves it.
+    pub fn label(&self, repo: &str) -> Option<String> {
+        self.learn_labels([repo]);
+        self.inner
+            .lock()
+            .unwrap()
+            .labels
+            .get(repo)
+            .cloned()
+            .flatten()
+    }
+
+    /// Finds the names of repositories it hasn't yet, off the lock.
+    fn learn_labels<'a>(&self, repos: impl IntoIterator<Item = &'a str>) {
+        let missing: Vec<&str> = {
+            let inner = self.inner.lock().unwrap();
+            repos
+                .into_iter()
+                .filter(|repo| !inner.labels.contains_key(*repo))
+                .collect()
+        };
+        if missing.is_empty() {
+            return;
+        }
+        let found: Vec<_> = missing
+            .into_iter()
+            .map(|repo| (repo.to_owned(), repo_name(repo)))
+            .collect();
+        self.inner.lock().unwrap().labels.extend(found);
     }
 
     /// Records the chat a step's agent runs in, as its pane's host says.
@@ -1403,7 +1461,7 @@ impl Tasks {
             }),
         };
         task.workspace = Some(workspace);
-        Self::save(&mut inner);
+        self.save(&mut inner);
         drop(inner);
         self.publish();
         self.workspaces.update(workspace, f);
@@ -1425,6 +1483,29 @@ impl Tasks {
 
     /// The workspace task `id` owns, created for it while it sets up.
     pub fn own_workspace(&self, id: TaskId) -> Result<WorkspaceId, String> {
+        self.attach(id, WorkspacePhase::Setup, |task| {
+            if task.phase == Phase::Setup {
+                Ok(())
+            } else {
+                Err("The task isn't setting up".into())
+            }
+        })
+    }
+
+    /// Records that task `id`, which never got a workspace, was cleaned up.
+    pub fn cleaned_up_unplaced(&self, id: TaskId) -> Result<(), String> {
+        self.attach(id, WorkspacePhase::CleanedUp, |_| Ok(()))
+            .map(drop)
+    }
+
+    /// Gives task `id` a workspace in `phase` if `allowed`, unless it has
+    /// one. A workspace naming it as owner (saved before a crash) is its.
+    fn attach(
+        &self,
+        id: TaskId,
+        phase: WorkspacePhase,
+        allowed: impl FnOnce(&Task) -> Result<(), String>,
+    ) -> Result<WorkspaceId, String> {
         let mut inner = self.inner.lock().unwrap();
         let task = inner
             .saved
@@ -1435,18 +1516,20 @@ impl Tasks {
         if let Some(workspace) = task.workspace {
             return Ok(workspace);
         }
-        if task.phase != Phase::Setup {
-            return Err("The task isn't setting up".into());
-        }
+        allowed(task)?;
         let workspace = self.workspaces.transact(|saved| {
+            if let Some(owned) = saved.workspaces.iter().find(|w| w.owner == Some(id)) {
+                return owned.id;
+            }
             saved.insert(|ws| Workspace {
-                repo_name: task.repo_name.clone(),
-                base: task.base.clone(),
+                base: task.requested_base.clone(),
+                phase,
+                cleaned_up_at: (phase == WorkspacePhase::CleanedUp).then(now),
                 ..Workspace::new(ws, task.title.clone(), task.repo.clone(), Some(id))
             })
         });
         task.workspace = Some(workspace);
-        Self::save(&mut inner);
+        self.save(&mut inner);
         drop(inner);
         self.publish();
         Ok(workspace)
@@ -1465,7 +1548,7 @@ impl Tasks {
             ..before
         } != *task;
         if changed {
-            Self::save(&mut inner);
+            self.save(&mut inner);
             drop(inner);
             self.publish();
         }
@@ -1489,7 +1572,7 @@ impl Tasks {
             }
         }
         if changed {
-            Self::save(&mut inner);
+            self.save(&mut inner);
             drop(inner);
             self.publish();
         }
@@ -1506,7 +1589,7 @@ impl Tasks {
         let task = make(id, &inner.saved.tasks)?;
         inner.saved.next_id = id + 1;
         inner.saved.tasks.push(task);
-        Self::save(&mut inner);
+        self.save(&mut inner);
         drop(inner);
         self.publish();
         self.wake();
@@ -1526,13 +1609,17 @@ impl Tasks {
                 return Err("Cancel the task first".into());
             }
             deps::forget(id, tasks);
-            if let Some(workspace) = tasks[index].workspace {
-                self.workspaces.transact(|saved| saved.remove(workspace));
-            }
             tasks.remove(index);
             Ok(())
         };
         let removed = self.try_update_all(remove);
+        if removed.is_ok() {
+            // After tasks.json, so a crash leaves only an orphan, which
+            // `load` drops.
+            self.workspaces.transact(|saved| {
+                saved.workspaces.retain(|w| w.owner != Some(id));
+            });
+        }
         self.wake();
         removed
     }
@@ -1633,7 +1720,7 @@ impl Tasks {
             changed |= step.models != before;
         }
         if changed {
-            Self::save(&mut inner);
+            self.save(&mut inner);
             drop(inner);
             self.publish();
         }
@@ -1663,7 +1750,7 @@ impl Tasks {
         if !inner.unsaved {
             return;
         }
-        Self::save(&mut inner);
+        self.save(&mut inner);
         drop(inner);
         // Not a change the runner or waiters need.
         let _ = self.events.send(self.message());
@@ -1673,7 +1760,7 @@ impl Tasks {
     pub fn stop(&self) {
         let mut inner = self.inner.lock().unwrap();
         inner.saved.stopped_at = Some(now());
-        Self::save(&mut inner);
+        self.save(&mut inner);
     }
 
     /// When the previous server shut down, if it did so cleanly.
@@ -1692,8 +1779,10 @@ impl Tasks {
 
     /// `ServerMessage::Tasks` with every task.
     pub fn message(&self) -> String {
-        serde_json::to_string(&crate::ws::control::ServerMessage::Tasks { tasks: self.list() })
-            .unwrap()
+        serde_json::to_string(&crate::ws::control::ServerMessage::Tasks {
+            tasks: self.views(),
+        })
+        .unwrap()
     }
 
     pub fn changes(&self) -> watch::Receiver<()> {
@@ -1705,9 +1794,16 @@ impl Tasks {
         let _ = self.events.send(self.message());
     }
 
-    fn save(inner: &mut Inner) {
+    /// Writes tasks.json once workspaces.json holds every workspace it
+    /// names; until then it's retried with the next change or `flush`.
+    fn save(&self, inner: &mut Inner) {
         inner.unsaved = false;
         let Some(path) = &inner.path else { return };
+        if !self.workspaces.ensure_saved() {
+            tracing::warn!("not saving {} before its workspaces", path.display());
+            inner.unsaved = true;
+            return;
+        }
         let json = serde_json::to_vec_pretty(&inner.saved).unwrap();
         let tmp = path.with_extension("json.tmp");
         let result = std::fs::write(&tmp, json).and_then(|()| std::fs::rename(&tmp, path));
@@ -1715,6 +1811,32 @@ impl Tasks {
             tracing::warn!("cannot save {}: {error}", path.display());
         }
     }
+}
+
+/// Gives tasks the workspaces naming them as owner that they lost to a
+/// crash before tasks.json was saved. Returns whether any changed.
+fn reattach(tasks: &mut [Task], workspaces: &crate::workspaces::Saved) -> bool {
+    let mut changed = false;
+    for task in tasks.iter_mut().filter(|t| t.workspace.is_none()) {
+        if let Some(owned) = workspaces
+            .workspaces
+            .iter()
+            .find(|w| w.owner == Some(task.id))
+        {
+            task.workspace = Some(owned.id);
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Drops the workspaces of deleted tasks, which a crash after deleting
+/// one left.
+fn drop_orphans(tasks: &[Task], workspaces: &mut crate::workspaces::Saved) {
+    workspaces.workspaces.retain(|w| {
+        w.owner
+            .is_none_or(|owner| tasks.iter().any(|t| t.id == owner))
+    });
 }
 
 pub(crate) fn now() -> u64 {
@@ -1872,9 +1994,8 @@ fn checked(spec: TaskSpec, config: &crate::config::TasksConfig) -> Result<Task, 
         id: 0,
         title,
         body,
-        repo_name: repo_name(&repo),
         repo,
-        base,
+        requested_base: base,
         planner_implements,
         plan,
         implementer,
@@ -1918,7 +2039,7 @@ fn spec_of(task: &Task, workspace: Option<&Workspace>) -> TaskSpec {
             .unwrap_or_else(|| task.repo.clone()),
         base: workspace
             .and_then(|w| w.base.clone())
-            .or_else(|| task.base.clone()),
+            .or_else(|| task.requested_base.clone()),
         plan: task.plan.clone(),
         implementer: (!task.planner_implements).then(|| task.implementer.clone()),
         stages: task.stages.clone(),
@@ -2827,7 +2948,7 @@ pub(crate) mod tests {
         assert_eq!(create(&mgr, spec()).unwrap(), 2);
         let task = mgr.tasks.get(1).unwrap();
         assert_eq!(task.title, "Fix it");
-        assert_eq!(task.base, None);
+        assert_eq!(task.requested_base, None);
         assert_eq!(task.implementer.model.as_deref(), Some("opus"));
         assert_eq!(task.phase, Phase::Setup);
         let message: serde_json::Value = serde_json::from_str(&events.try_recv().unwrap()).unwrap();
@@ -3995,6 +4116,68 @@ esac
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    fn loaded_from(dir: &std::path::Path) -> crate::session::manager::SessionManager {
+        let mgr = manager();
+        mgr.tasks.load(dir.join("tasks.json"));
+        mgr
+    }
+
+    #[test]
+    fn setup_reattaches_a_workspace_saved_before_a_crash() {
+        let dir = std::env::temp_dir().join(format!("btmux-tasks-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mgr = loaded_from(&dir);
+        let id = create(&mgr, spec()).unwrap();
+        let before = std::fs::read(dir.join("tasks.json")).unwrap();
+        assert_eq!(mgr.tasks.own_workspace(id), Ok(1));
+        // As if it stopped before it wrote tasks.json.
+        std::fs::write(dir.join("tasks.json"), before).unwrap();
+        let again = loaded_from(&dir);
+        assert_eq!(again.tasks.get(id).unwrap().workspace, Some(1));
+        assert_eq!(again.tasks.own_workspace(id), Ok(1));
+        assert_eq!(again.workspaces.list().len(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn deleting_drops_the_workspace_even_after_a_crash() {
+        let dir = std::env::temp_dir().join(format!("btmux-tasks-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mgr = loaded_from(&dir);
+        let id = create(&mgr, spec()).unwrap();
+        let kept = create(&mgr, spec()).unwrap();
+        mgr.tasks.own_workspace(id).unwrap();
+        mgr.tasks.own_workspace(kept).unwrap();
+        mgr.tasks.update(id, |t| t.phase = Phase::Canceled);
+        let workspaces = dir.join(crate::workspaces::FILE_NAME);
+        let before = std::fs::read(&workspaces).unwrap();
+        mgr.tasks.remove(id).unwrap();
+        assert_eq!(mgr.workspaces.list().len(), 1);
+        // As if it stopped before it wrote workspaces.json.
+        std::fs::write(&workspaces, before).unwrap();
+        let again = loaded_from(&dir);
+        let left: Vec<_> = again.workspaces.list().iter().map(|w| w.owner).collect();
+        assert_eq!(left, [Some(kept)]);
+        let saved = crate::workspaces::Saved::read(&workspaces);
+        assert_eq!(saved.workspaces.len(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn cleaning_up_a_task_without_a_workspace_is_recorded() {
+        let mgr = manager();
+        let id = create(&mgr, spec()).unwrap();
+        mgr.tasks.update(id, |t| t.phase = Phase::Canceled);
+        let state: crate::AppState = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
+        let clean_up = TaskAction::CleanUp { keep_branch: false };
+        act(&state, id, clean_up.clone()).await.unwrap();
+        let task = state.read().await.tasks.placed(id).unwrap();
+        assert!(task.cleaned_up());
+        assert_eq!(task.workspace.unwrap().owner, Some(id));
+        let again = act(&state, id, clean_up).await.unwrap_err();
+        assert!(again.contains("Already cleaned up"), "{again}");
+    }
+
     fn reviewer(cli: AgentCli) -> ReviewStage {
         ReviewStage {
             reviewer: Some(AgentSpec {
@@ -4372,7 +4555,7 @@ esac
             .tasks
             .set_workspace(original, |w| w.repo_root = Some(root.clone()));
         state.read().await.tasks.update(original, |t| {
-            t.base = Some("develop".into());
+            t.requested_base = Some("develop".into());
             t.stages.push(stage.clone());
             t.interface = Interface::Tui;
             t.phase = Phase::Canceled;

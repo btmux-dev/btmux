@@ -17,7 +17,7 @@ import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/Segme
 import { Button } from '@astryxdesign/core/Button';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
-import type { Task } from '../../generated/protocol';
+import type { TaskView as Task } from '../../generated/protocol';
 import { PHONE_QUERY } from '../../lib/touch';
 import { agentLabel, checksSummary, formatDuration, formatStepUsage, stepLabel, taskStatus } from '../../lib/tasks';
 import {

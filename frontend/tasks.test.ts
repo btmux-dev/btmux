@@ -1,6 +1,6 @@
 // Run with `just test-frontend` (bun test).
 import { expect, test } from 'bun:test';
-import type { Task, Workspace } from './src/generated/protocol';
+import type { TaskView as Task, Workspace } from './src/generated/protocol';
 import {
   agentLabel,
   applyProfile,
@@ -46,7 +46,7 @@ function task(id: number, change: Partial<Task> = {}): Task {
     body: '',
     repo: '/r',
     repo_name: null,
-    base: 'main',
+    requested_base: 'main',
     plan: null,
     implementer: spec.implementer!,
     planner_implements: false,

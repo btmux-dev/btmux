@@ -1,6 +1,6 @@
 // Run with `just test-frontend` (bun test).
 import { expect, test } from 'bun:test';
-import type { Step, Task, Workspace } from './src/generated/protocol';
+import type { Step, TaskView as Task, Workspace } from './src/generated/protocol';
 import { emptySpec, matchesTaskFilter } from './src/lib/tasks';
 import {
   BREAK_PX,
@@ -60,7 +60,7 @@ function task(change: Partial<Task> = {}): Task {
     body: '',
     repo: '/r',
     repo_name: null,
-    base: 'main',
+    requested_base: 'main',
     plan: null,
     implementer: spec.implementer!,
     planner_implements: false,

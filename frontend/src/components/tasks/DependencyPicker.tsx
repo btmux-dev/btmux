@@ -4,7 +4,7 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { Text } from '@astryxdesign/core/Text';
 import { Badge } from '@astryxdesign/core/Badge';
 import { X } from 'lucide-react';
-import type { Dependency, OnCancel, Task } from '../../generated/protocol';
+import type { Dependency, OnCancel, TaskView as Task } from '../../generated/protocol';
 import { useState } from 'react';
 import { dependencyCandidates, dependencyLinks, endedUnmerged, type DependencyLink } from '../../lib/tasks';
 

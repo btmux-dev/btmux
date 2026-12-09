@@ -83,6 +83,56 @@ pub struct CurrentStep {
     pub pane_id: Option<Uuid>,
 }
 
+/// A task with where it works, from its workspace.
+#[derive(Serialize, Debug)]
+#[cfg_attr(test, derive(utoipa::ToSchema))]
+pub struct TaskDetail {
+    #[serde(flatten)]
+    pub task: Task,
+    /// The repository's main worktree, once resolved.
+    pub repo_root: Option<String>,
+    pub repo_name: Option<String>,
+    /// The branch it started from, else the one asked for.
+    pub base: Option<String>,
+    /// The commit it started from.
+    pub base_commit: Option<String>,
+    pub branch: Option<String>,
+    pub worktree: Option<String>,
+    pub session_id: Option<Uuid>,
+    /// The session was created for it.
+    pub created_session: bool,
+    pub window_id: Option<Uuid>,
+    /// The window's first pane, a shell in the worktree.
+    pub shell_pane: Option<Uuid>,
+    /// The worktree and window were removed.
+    pub cleaned_up: bool,
+}
+
+impl TaskDetail {
+    /// Task `id`, if there is one.
+    pub fn of(tasks: &Tasks, id: TaskId) -> Option<Self> {
+        let placed = tasks.placed(id)?;
+        let ws = placed.workspace.as_ref();
+        let repo_name = ws
+            .and_then(|w| w.repo_name.clone())
+            .or_else(|| tasks.label(&placed.repo));
+        Some(Self {
+            repo_root: placed.repo_root().map(str::to_owned),
+            repo_name,
+            base: placed.base().map(str::to_owned),
+            base_commit: placed.base_commit().map(str::to_owned),
+            branch: placed.branch().map(str::to_owned),
+            worktree: placed.worktree().map(str::to_owned),
+            session_id: ws.and_then(|w| w.session_id),
+            created_session: ws.is_some_and(|w| w.created_session),
+            window_id: placed.window_id(),
+            shell_pane: placed.shell_pane(),
+            cleaned_up: placed.cleaned_up(),
+            task: placed.task,
+        })
+    }
+}
+
 /// A task without its description and step reports.
 #[derive(Serialize, Debug)]
 #[cfg_attr(test, derive(utoipa::ToSchema))]

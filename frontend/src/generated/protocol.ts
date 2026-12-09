@@ -1561,15 +1561,97 @@ export type Task = { id: number, title: string, body: string,
  */
 repo: string,
 /**
- * The name of the repository `repo` names, for drafts and blocked
- * tasks; its workspace has it once resolved.
+ * The base branch asked for, `None` for the remote's default; its
+ * workspace has the one it started from.
  */
-repo_name: string | null,
+requested_base: string | null, plan: PlanStage | null,
+/**
+ * The planner's agent when it implements.
+ */
+implementer: AgentSpec,
+/**
+ * The planner implements its plan, in its session.
+ */
+planner_implements: boolean, stages: Array<ReviewStage>, merge: MergeMode, planner_questions: Questions, implementer_questions: Questions, reviewer_questions: Questions, interface: Interface,
+/**
+ * When its agents ask before acting.
+ */
+permissions: Permissions, created_at: number, finished_at: number | null, phase: Phase, steps: Array<Step>,
+/**
+ * Where it works: its worktree, branch, and window, created in setup.
+ */
+workspace: number | null,
+/**
+ * The pane the planner runs in, for revisions.
+ */
+planner_pane: string | null,
+/**
+ * The pane the implementer runs in, for fixes.
+ */
+implementer_pane: string | null, pr: TaskPr | null,
+/**
+ * Unix seconds when the forge accepted a merge, which may only queue it
+ * or turn on auto-merge; the task is merged once the forge says so.
+ */
+merge_requested_at: number | null,
+/**
+ * Seconds from the accepted request until btmux saw the merge.
+ */
+merge_duration: number | null,
+/**
+ * A merge btmux asked for may have turned on the forge's auto-merge,
+ * which outlasts failed checks and pushes.
+ */
+merge_armed: boolean,
+/**
+ * btmux marked the pull request ready, or is about to. Older tasks
+ * didn't record this.
+ */
+marked_ready: boolean | null, attention: Attention | null,
+/**
+ * When the task waited for the user outside its steps, as when its
+ * pull request's checks failed, oldest first.
+ */
+waits: Array<Wait>,
+/**
+ * The sum of its steps' usage; `None` if none reported any.
+ */
+usage: AgentUsage | null,
+/**
+ * The pull request's checks each time the task was ready, oldest first.
+ */
+check_rounds: Array<ChecksRound>,
+/**
+ * A draft's request as given, resolved again when it starts; kept
+ * while blocked, for going back to a draft, then `None`. Its other
+ * fields are as resolved when it was saved or started.
+ */
+request: TaskRequest | null,
+/**
+ * Tasks to wait for: it starts once they are merged.
+ */
+dependencies: Array<Dependency>,
+/**
+ * Why btmux canceled it, as when a task it depends on was.
+ */
+cancel_reason: string | null, };
+
+// prettier-ignore
+export type TaskView = {
+/**
+ * The name of the repository `repo` names, for tasks whose workspace
+ * hasn't resolved it.
+ */
+repo_name: string | null, id: number, title: string, body: string,
+/**
+ * As submitted; its workspace has it resolved.
+ */
+repo: string,
 /**
  * The base branch asked for, `None` for the remote's default; its
  * workspace has the one it started from.
  */
-base: string | null, plan: PlanStage | null,
+requested_base: string | null, plan: PlanStage | null,
 /**
  * The planner's agent when it implements.
  */
@@ -1719,7 +1801,7 @@ os_client: number | null,
 /**
  * The task it is about, which a click shows.
  */
-task_id: number | null, } | { "type": "client", id: number, } | { "type": "open_file_browser", pane_id: string, path: string, mode: FileBrowserMode, focus_file: string | null, } | { "type": "focus_pane", pane_id: string, } | { "type": "editor_reveal", pane_id: string, path: string, line: number, } | { "type": "open_nvim", pane_id: string, } | { "type": "open_vscode", pane_id: string, path: string | null, line: number | null, explicit: boolean, } | { "type": "editor_shut_down", editor: Editor, id: string | null, replay: boolean, } | { "type": "tailscale", status: TailscaleStatus, } | { "type": "update", status: UpdateStatus | null, } | { "type": "connect", status: ConnectStatus, } | { "type": "chat_contexts", contexts: Array<PaneContext>, replace: boolean, } | { "type": "widgets", widgets: Array<WidgetSummary>, } | { "type": "popups", popups: Array<PopupSummary>, } | { "type": "sandbox", health: SandboxHealth | null, } | { "type": "forge", statuses: Array<ForgeStatus>, } | { "type": "tasks", tasks: Array<Task>, } | { "type": "workspaces", workspaces: Array<Workspace>, } | { "type": "task_profiles", profiles: Array<TaskProfile>, };
+task_id: number | null, } | { "type": "client", id: number, } | { "type": "open_file_browser", pane_id: string, path: string, mode: FileBrowserMode, focus_file: string | null, } | { "type": "focus_pane", pane_id: string, } | { "type": "editor_reveal", pane_id: string, path: string, line: number, } | { "type": "open_nvim", pane_id: string, } | { "type": "open_vscode", pane_id: string, path: string | null, line: number | null, explicit: boolean, } | { "type": "editor_shut_down", editor: Editor, id: string | null, replay: boolean, } | { "type": "tailscale", status: TailscaleStatus, } | { "type": "update", status: UpdateStatus | null, } | { "type": "connect", status: ConnectStatus, } | { "type": "chat_contexts", contexts: Array<PaneContext>, replace: boolean, } | { "type": "widgets", widgets: Array<WidgetSummary>, } | { "type": "popups", popups: Array<PopupSummary>, } | { "type": "sandbox", health: SandboxHealth | null, } | { "type": "forge", statuses: Array<ForgeStatus>, } | { "type": "tasks", tasks: Array<TaskView>, } | { "type": "workspaces", workspaces: Array<Workspace>, } | { "type": "task_profiles", profiles: Array<TaskProfile>, };
 
 // prettier-ignore
 export type FileBrowserMode = "files" | "git" | "process";

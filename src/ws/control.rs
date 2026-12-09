@@ -63,6 +63,7 @@ pub(crate) fn broadcast_state(mgr: &crate::session::manager::SessionManager) {
         agent_panes: mgr.running_agent_panes(),
     };
     let _ = mgr.events().send(serde_json::to_string(&msg).unwrap());
+    mgr.workspaces.forget_closed(mgr);
     // Language servers for sandboxed files run in the guest.
     crate::native_editor::lsp::config::set_sandboxes(mgr.sandbox_mounts());
     if mgr.statuses().receiver_count() > 0 {
@@ -1428,7 +1429,7 @@ pub enum ServerMessage {
     },
     /// Every task; sent on connect and on change.
     Tasks {
-        tasks: Vec<crate::tasks::Task>,
+        tasks: Vec<crate::tasks::TaskView>,
     },
     /// Every workspace; sent on connect and on change.
     Workspaces {

@@ -182,6 +182,7 @@ fn generated_protocol_is_current() {
         crate::workspaces::WorkspacePhase::decl(&config),
         crate::workspaces::Workspace::decl(&config),
         crate::tasks::Task::decl(&config),
+        crate::tasks::TaskView::decl(&config),
         crate::tasks::TaskAction::decl(&config),
         ConfigUpdate::decl(&config),
         ClientMessage::decl(&config),

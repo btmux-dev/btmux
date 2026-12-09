@@ -3547,7 +3547,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Task"
+                  "$ref": "#/components/schemas/TaskDetail"
                 }
               }
             }
@@ -10117,14 +10117,7 @@
             "type": "string",
             "description": "As submitted; its workspace has it resolved."
           },
-          "repo_name": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The name of the repository `repo` names, for drafts and blocked\ntasks; its workspace has it once resolved."
-          },
-          "base": {
+          "requested_base": {
             "type": [
               "string",
               "null"
@@ -10670,6 +10663,92 @@
           }
         ],
         "description": "What can be done to a task."
+      },
+      "TaskDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Task"
+          },
+          {
+            "type": "object",
+            "required": [
+              "created_session",
+              "cleaned_up"
+            ],
+            "properties": {
+              "repo_root": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The repository's main worktree, once resolved."
+              },
+              "repo_name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "base": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The branch it started from, else the one asked for."
+              },
+              "base_commit": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The commit it started from."
+              },
+              "branch": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "worktree": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "session_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              },
+              "created_session": {
+                "type": "boolean",
+                "description": "The session was created for it."
+              },
+              "window_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              },
+              "shell_pane": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "The window's first pane, a shell in the worktree."
+              },
+              "cleaned_up": {
+                "type": "boolean",
+                "description": "The worktree and window were removed."
+              }
+            }
+          }
+        ],
+        "description": "A task with where it works, from its workspace."
       },
       "TaskPr": {
         "type": "object",

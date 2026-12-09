@@ -315,9 +315,17 @@ session, `worktree::create_in`), `reopen_window`, and `clean_up` (worktree,
 window, branch, session, `owns_branch`) do the work, given what the owner
 still wants (`Wanted`), checked under the state lock before anything is
 recorded; a cleaned-up workspace stays listed for the task's history until the
-task is deleted. A `tasks.json` from before workspaces is converted on load
-(`tasks/migrate.rs`), writing `workspaces.json` first and reusing workspaces
-a task already owns, so a crash between the writes is harmless.
+task is deleted. A closed window leaves it active: `broadcast_state` clears
+references to windows and shell panes that are gone (`forget_closed`), and the
+runner reopens one when a step needs it. `tasks.json` is written only once
+`workspaces.json` holds every workspace it names (`ensure_saved`); a workspace
+is removed only after its task, and `load` gives tasks back workspaces naming
+them as owner and drops those of deleted tasks, so a crash between the writes
+is harmless. A `tasks.json` from before workspaces is converted on load
+(`tasks/migrate.rs`). Tasks reach tabs as `TaskView`, with the name of the
+repository they ask for (`Tasks::label`, kept in memory) until their workspace
+resolves it, and REST and MCP details as `TaskDetail`, with their workspace's
+place.
 `Tasks` (on `SessionManager`) keeps them in `tasks.json` beside the state file
 and broadcasts `ServerMessage::Tasks` on every change; `create_task` and
 `task_action` are control commands. The WebSocket, REST (`tasks/api.rs`), and

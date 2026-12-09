@@ -2,7 +2,7 @@ import { useEffect, useRef, useCallback } from 'react';
 import { useStore } from '../state/store';
 import { taskPath } from '../lib/views';
 import { ClientMessage, NotificationLevel, ServerMessage } from '../protocol/messages';
-import type { PaneAlert, PaneSnapshot, SessionSnapshot, Task } from '../generated/protocol';
+import type { PaneAlert, PaneSnapshot, SessionSnapshot, TaskView as Task } from '../generated/protocol';
 import { windowAttended } from '../lib/windowAttention';
 import { needsPasskey } from '../components/AuthGate';
 import { openInEditor } from '../lib/openInEditor';

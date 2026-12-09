@@ -10,7 +10,7 @@ import type {
   Editor,
   ForgeStatus,
   PaneContext,
-  Task,
+  TaskView as Task,
   TaskProfile,
   Workspace,
   PopupSummary,

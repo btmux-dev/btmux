@@ -152,11 +152,6 @@ impl Saved {
         id
     }
 
-    pub fn remove(&mut self, id: WorkspaceId) -> Option<Workspace> {
-        let index = self.workspaces.iter().position(|w| w.id == id)?;
-        Some(self.workspaces.remove(index))
-    }
-
     pub(crate) fn read(path: &Path) -> Self {
         match std::fs::read(path) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|error| {
@@ -182,6 +177,8 @@ impl Saved {
 struct Inner {
     saved: Saved,
     path: Option<PathBuf>,
+    /// The last save failed, so the file lacks changes.
+    unsaved: bool,
 }
 
 /// Every workspace, saved on each change and broadcast to control sockets.
@@ -200,13 +197,64 @@ impl Workspaces {
         }
     }
 
-    /// Takes `saved` as loaded from `path`, and saves changes there from now on.
-    pub(crate) fn set_loaded(&self, path: PathBuf, saved: Saved) {
+    /// Takes `saved` as loaded from `path`, and saves changes there from
+    /// now on; `changed` if it differs from the file, for `ensure_saved`.
+    pub(crate) fn set_loaded(&self, path: PathBuf, saved: Saved, changed: bool) {
         let mut inner = self.inner.lock().unwrap();
         inner.saved = saved;
         inner.path = Some(path);
+        inner.unsaved = changed;
         drop(inner);
         self.publish();
+    }
+
+    /// Saves what the file lacks. Returns whether it holds every workspace,
+    /// which tasks.json, naming them, waits for.
+    pub(crate) fn ensure_saved(&self) -> bool {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.unsaved {
+            Self::save(&mut inner);
+        }
+        !inner.unsaved
+    }
+
+    /// Forgets windows and shell panes that were closed, as the state
+    /// `mgr` broadcasts no longer has them; the workspaces stay active.
+    pub fn forget_closed(&self, mgr: &crate::session::manager::SessionManager) {
+        let windows: std::collections::HashSet<Uuid> = mgr
+            .sessions
+            .iter()
+            .flat_map(|s| &s.windows)
+            .map(|w| w.id)
+            .collect();
+        let panes: std::collections::HashSet<Uuid> = mgr
+            .sessions
+            .iter()
+            .flat_map(|s| &s.windows)
+            .flat_map(|w| &w.panes)
+            .map(|p| p.id)
+            .collect();
+        let closed = |w: &Workspace| {
+            w.window_id.is_some_and(|id| !windows.contains(&id))
+                || w.shell_pane.is_some_and(|id| !panes.contains(&id))
+        };
+        if !self
+            .inner
+            .lock()
+            .unwrap()
+            .saved
+            .workspaces
+            .iter()
+            .any(closed)
+        {
+            return;
+        }
+        self.transact(|saved| {
+            for w in saved.workspaces.iter_mut() {
+                w.window_id = w.window_id.filter(|id| windows.contains(id));
+                w.shell_pane = w.shell_pane.filter(|id| panes.contains(id));
+            }
+        });
     }
 
     pub fn list(&self) -> Vec<Workspace> {
@@ -229,7 +277,7 @@ impl Workspaces {
         let before = inner.saved.clone();
         let result = f(&mut inner.saved);
         if inner.saved != before {
-            Self::save(&inner);
+            Self::save(&mut inner);
             drop(inner);
             self.publish();
         }
@@ -248,11 +296,13 @@ impl Workspaces {
         let _ = self.events.send(self.message());
     }
 
-    fn save(inner: &Inner) {
+    fn save(inner: &mut Inner) {
         let Some(path) = &inner.path else { return };
-        if let Err(error) = inner.saved.write(path) {
+        let result = inner.saved.write(path);
+        if let Err(error) = &result {
             tracing::warn!("cannot save {}: {error}", path.display());
         }
+        inner.unsaved = result.is_err();
     }
 }
 
@@ -267,7 +317,7 @@ mod tests {
         let path = dir.join(FILE_NAME);
         let (events, mut rx) = broadcast::channel(16);
         let workspaces = Workspaces::new(events);
-        workspaces.set_loaded(path.clone(), Saved::default());
+        workspaces.set_loaded(path.clone(), Saved::default(), false);
         let id = workspaces.transact(|saved| {
             saved.insert(|id| Workspace::new(id, "t".into(), "/r".into(), Some(4)))
         });
