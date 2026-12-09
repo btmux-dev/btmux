@@ -30,6 +30,9 @@ pub struct PaneGit {
 /// When a cached directory is resolved again, for repo boundaries that
 /// changed (`git init`, a removed `.git`).
 const REVALIDATE: Duration = Duration::from_secs(10);
+/// How long a worktree's git dirs must be quiet before it's reported
+/// touched: one Git command changes many files, each its own event.
+const TOUCH_QUIET: Duration = Duration::from_millis(100);
 /// Cached directories before the cache is cleared.
 const MAX_DIRS: usize = 4096;
 
@@ -75,6 +78,8 @@ impl GitTracker {
             jobs: jobs.clone(),
             watcher: None,
             watched: HashSet::new(),
+            touched_roots: HashSet::new(),
+            report_at: None,
         };
         if let Err(e) = std::thread::Builder::new()
             .name("pane-git".into())
@@ -141,11 +146,31 @@ struct Worker {
     jobs: mpsc::Sender<Job>,
     watcher: Option<notify::RecommendedWatcher>,
     watched: HashSet<PathBuf>,
+    /// Worktrees touched, reported once quiet until `report_at`.
+    touched_roots: HashSet<PathBuf>,
+    report_at: Option<Instant>,
 }
 
 impl Worker {
     fn run(mut self, rx: mpsc::Receiver<Job>) {
-        while let Ok(job) = rx.recv() {
+        loop {
+            let job = match self.report_at {
+                Some(at) => match rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
+                    Ok(job) => job,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        self.report_at = None;
+                        for root in std::mem::take(&mut self.touched_roots) {
+                            let _ = self.touched.send(root);
+                        }
+                        continue;
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                },
+                None => match rx.recv() {
+                    Ok(job) => job,
+                    Err(_) => return,
+                },
+            };
             match job {
                 Job::Resolve(cwd) => self.resolve(cwd),
                 Job::Changed(paths) => self.refresh(paths),
@@ -240,8 +265,9 @@ impl Worker {
         for dir in gone {
             self.unwatch(&dir);
         }
-        for root in touched {
-            let _ = self.touched.send(root);
+        if !touched.is_empty() {
+            self.touched_roots.extend(touched);
+            self.report_at = Some(Instant::now() + TOUCH_QUIET);
         }
         if changed {
             let _ = self.changed.send(());
@@ -524,6 +550,9 @@ mod tests {
         let commit = async { git(&linked, &["commit", "-q", "-m", "a"]) };
         let (root, ()) = tokio::join!(touch(&mut touched), commit);
         assert_eq!(root, linked);
+        // Once for all of the commit's changes.
+        let again = tokio::time::timeout(TOUCH_QUIET * 5, touched.recv()).await;
+        assert!(again.is_err(), "{again:?}");
         assert_eq!(tracker.lookup(cwd).unwrap().branch.as_deref(), Some("feat"));
     }
 
