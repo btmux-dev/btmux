@@ -452,7 +452,7 @@ task's name sits above its bar.
 ## When a task needs you
 
 A task that waits for you moves to **Needs you** and sends a notification,
-and **Needs you** in the side nav counts the tasks and agents waiting. The task sends its
+and **Needs you** in the side nav counts the tasks waiting. The task sends its
 agents' notifications: the agent working on the current step doesn't notify on
 its own, such as for a finished turn or a permission prompt, so you hear once,
 and only when the task needs you. A notification about an agent marks its pane

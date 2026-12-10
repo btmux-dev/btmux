@@ -17,8 +17,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useStore } from '../state/store';
-import { useNeedsYou } from '../hooks/useNeedsYou';
-import { taskGroup } from '../lib/tasks';
+import { needsYouCount, taskGroup } from '../lib/tasks';
 import { epicStatus, epicTasks, unfinished, type EpicStatus } from '../lib/epics';
 import { useRecentItems } from '../lib/recentAgents';
 import {
@@ -56,9 +55,12 @@ function newLabel(tab: AgentsTab | undefined): string {
   return tab === 'epics' ? 'New epic' : tab === 'workspaces' ? 'New workspace' : 'New task';
 }
 
-/** Each page's count: what it lists that is still open; Usage has none. */
+/**
+ * Each page's count: what it lists that is still open; Usage has none. Needs you counts
+ * only tasks, as it lists; the Agents item's badge also counts blocked agents.
+ */
 function usePageCounts(): Partial<Record<AgentsTab, number>> {
-  const needsYou = useNeedsYou();
+  const needsYou = useStore((s) => needsYouCount(s.tasks));
   const epics = useStore((s) => s.epics.filter((epic) => epic.state !== 'closed').length);
   const tasks = useStore((s) => s.tasks.filter(unfinished).length);
   const workspaces = useStore((s) => s.workspaces.filter((ws) => ws.phase === 'active').length);

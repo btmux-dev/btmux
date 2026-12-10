@@ -892,6 +892,13 @@ try {
   await page.reload();
   await page.locator('[data-task-detail="2"]').waitFor({ timeout: 15_000 });
   assert.match(page.url(), /\/agents\/tasks\/2$/);
+  // Needs you on a task that no longer needs you moves to Tasks, and on an unknown one to its list.
+  await page.goto(`${url}/agents/needs-you/2`);
+  await page.waitForURL(/\/agents\/tasks\/2$/, { timeout: 15_000 });
+  await page.goto(`${url}/agents/needs-you/999`);
+  await page.waitForURL(/\/agents\/needs-you$/, { timeout: 15_000 });
+  await page.goto(`${url}/agents/tasks/2`);
+  await page.locator('[data-task-detail="2"]').waitFor({ timeout: 15_000 });
   // A long description starts collapsed to its first line.
   const canceledDetail = page.locator('[data-task-detail="2"]');
   const longDescription = canceledDetail.locator('[data-task-description]');

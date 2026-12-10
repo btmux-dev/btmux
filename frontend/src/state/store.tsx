@@ -63,6 +63,8 @@ interface AppStore {
   /** Every task, as the server last sent them. */
   tasks: Task[];
   setTasks: (tasks: Task[]) => void;
+  /** The server has sent the tasks since this page loaded. */
+  tasksLoaded: boolean;
   workspaces: Workspace[];
   setWorkspaces: (workspaces: Workspace[]) => void;
   epics: EpicView[];
@@ -345,7 +347,8 @@ export const useStore = create<AppStore>((set, get) => ({
   popupShown: null,
   forges: new Map(),
   tasks: [],
-  setTasks: (tasks) => set({ tasks }),
+  tasksLoaded: false,
+  setTasks: (tasks) => set({ tasks, tasksLoaded: true }),
   workspaces: [],
   setWorkspaces: (workspaces) => set({ workspaces }),
   epics: [],

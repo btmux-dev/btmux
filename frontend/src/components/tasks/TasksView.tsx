@@ -3,6 +3,7 @@ import {
   useEffect,
   useId,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -10,6 +11,7 @@ import {
   type ReactNode,
   type Ref,
 } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Button } from '@astryxdesign/core/Button';
@@ -106,7 +108,7 @@ import { FORGES, changeRef } from '../ForgeBadge';
 import { TaskAgent } from './TaskAgent';
 import { EpicBadge } from './EpicBadge';
 import { RouterLink } from '../RouterLink';
-import { epicPath, workspacePath } from '../../lib/views';
+import { agentsTabPath, epicPath, taskPath, workspacePath } from '../../lib/views';
 import { EpicTokens } from './EpicPage';
 import { formatTokens } from '../../lib/epics';
 
@@ -343,6 +345,16 @@ export function TasksView({
   const fallback = narrow || timeline ? undefined : ordered[0];
   const selected = tasks.find((task) => task.id === selectedId) ?? fallback;
   const nothing = listed.length === 0;
+  // Needs you shows only what still needs you: a task that no longer does moves to its
+  // Tasks address, keeping its detail, and one that is gone goes back to the list.
+  const navigate = useNavigate();
+  const tasksLoaded = useStore((s) => s.tasksLoaded);
+  const leaving = needsYou && selectedId !== null && !listed.some((task) => task.id === selectedId);
+  useLayoutEffect(() => {
+    if (!leaving || !tasksLoaded || selectedId === null) return;
+    const exists = tasks.some((task) => task.id === selectedId);
+    navigate(exists ? taskPath(selectedId) : agentsTabPath('needs-you'), { replace: true });
+  }, [leaving, tasksLoaded, tasks, selectedId, navigate]);
   const showList = !timeline && (!narrow || (!selected && !nothing));
   // The timeline keeps its toolbar with no tasks: narrow screens switch the layout back there.
   const showTimeline = timeline && !selected;
