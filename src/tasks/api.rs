@@ -613,7 +613,8 @@ async fn agent(State(state): State<AppState>, Path(pane_id): Path<Uuid>) -> Resp
         .into_response();
     }
     // Past what one argument may hold, through a file in the epic's folder.
-    if let Some(dir) = epic_dir.filter(|_| prompt.len() > crate::epics::context::MAX_ARGUMENT) {
+    let fits = crate::epics::context::fits_argument(&prompt, cfg!(windows));
+    if let Some(dir) = epic_dir.filter(|_| !fits) {
         match crate::epics::context::prompt_file(&dir, task.id, index + 1, &prompt).await {
             Ok(short) => prompt = short,
             Err(error) => return (StatusCode::CONFLICT, error).into_response(),

@@ -20,9 +20,22 @@ pub struct Context {
 
 /// Diffs longer than this name the changed docs instead.
 const MAX_DIFF: usize = 32 * 1024;
-/// Terminal agents get longer prompts through a file (see `prompt_file`):
-/// Linux limits one argument to 128 KiB.
-pub const MAX_ARGUMENT: usize = 100 * 1024;
+/// Whether a terminal agent may take `prompt` as one argument, else it goes
+/// through a file (see `prompt_file`). Linux limits one argument to 128 KiB;
+/// Windows a whole command line to 32,767 UTF-16 units, and cmd.exe, which
+/// runs npm's `.cmd` shims, to 8,191 characters, so room is left there for
+/// the program, its flags, and quoting's escapes.
+pub fn fits_argument(prompt: &str, windows: bool) -> bool {
+    if windows {
+        let escapes = prompt
+            .chars()
+            .filter(|c| matches!(c, '"' | '\\' | '%' | '^'))
+            .count();
+        prompt.encode_utf16().count() + escapes <= 6 * 1024
+    } else {
+        prompt.len() <= 100 * 1024
+    }
+}
 
 /// The docs as of one commit, and the epic's other tasks.
 pub struct Snapshot {
@@ -285,4 +298,21 @@ pub async fn current(state: &AppState, id: EpicId) -> Result<(String, u64, Strin
         snapshot.tokens(),
         snapshot.commit.clone(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fits_argument;
+
+    #[test]
+    fn windows_prompts_go_through_a_file_sooner() {
+        let prompt = "a".repeat(40 * 1024);
+        assert!(fits_argument(&prompt, false));
+        assert!(!fits_argument(&prompt, true));
+        assert!(fits_argument(&"a".repeat(6 * 1024), true));
+        // Characters outside the BMP take two UTF-16 units; quotes an escape.
+        assert!(!fits_argument(&"😀".repeat(3 * 1024 + 1), true));
+        assert!(!fits_argument(&"\"".repeat(3 * 1024 + 1), true));
+        assert!(!fits_argument(&"a".repeat(100 * 1024 + 1), false));
+    }
 }

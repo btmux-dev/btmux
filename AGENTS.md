@@ -448,7 +448,8 @@ quotes (`Step::epic_commit`, kept across restarts, cleared by
 `restart-step`), and a follow-up carries only the docs' diff since its
 agent's last prompt. Agents get the folder through `--add-dir` (Codex chats:
 the sandbox's `writableRoots`; Grok chats: ACP `additionalDirectories`). A
-terminal prompt over `MAX_ARGUMENT` goes through a file in `.prompts/`. Each
+terminal prompt too long for one argument (`fits_argument`, smaller on
+Windows) goes through a file in `.prompts/`. Each
 runner pass first appends finished tasks to `log.md` (`log.rs`,
 `Task::epic_logged`) and skips tasks whose dependencies aren't logged yet.
 `control.rs` serves the control commands (`create_epic`, `epic_action`),
