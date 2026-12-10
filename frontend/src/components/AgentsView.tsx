@@ -1363,6 +1363,8 @@ function KeyHintsButton({ hints, onPress }: { hints: [string[], string][]; onPre
       placement="below"
       alignment="end"
       hasAutoFocus={false}
+      // Its keys act on the page behind it.
+      isModal={false}
       content={
         <VStack gap={2} data-agents-hints>
           {hints.map(([keys, label]) => (
