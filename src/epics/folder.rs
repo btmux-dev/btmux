@@ -22,6 +22,23 @@ fn command(dir: &Path) -> Command {
     let mut command = Command::new("git");
     // No user or system config: no signing, hooks, or templates.
     let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
+    // Not a repository the server's environment names.
+    for name in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_COMMON_DIR",
+        "GIT_NAMESPACE",
+        "GIT_CEILING_DIRECTORIES",
+        "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+        "GIT_CONFIG",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_CONFIG_COUNT",
+    ] {
+        command.env_remove(name);
+    }
     command
         .arg("-C")
         .arg(dir)
