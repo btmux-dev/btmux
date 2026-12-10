@@ -143,12 +143,12 @@ function AppInner({
   // Mounted on first show and kept, hidden, like the session pool.
   const [agentsMounted, setAgentsMounted] = useState(agentsRoute !== null);
   if (agentsRoute && !agentsMounted) setAgentsMounted(true);
-  // The overview is a mode of the panes view.
+  // The recent windows view is a mode of the panes view.
   const agentsShown = agentsRoute !== null;
-  const overviewOpen = useStore((s) => s.overviewOpen);
+  const recentWindowsOpen = useStore((s) => s.recentWindowsOpen);
   useEffect(() => {
-    if (agentsShown && overviewOpen) useStore.getState().setOverviewOpen(false);
-  }, [agentsShown, overviewOpen]);
+    if (agentsShown && recentWindowsOpen) useStore.getState().setRecentWindowsOpen(false);
+  }, [agentsShown, recentWindowsOpen]);
 
   const currentSessionNameMatch = location.pathname.match(/^\/s\/([^/]+)/);
   const currentSessionName = currentSessionNameMatch ? decodeURIComponent(currentSessionNameMatch[1]) : null;
@@ -267,7 +267,7 @@ function AppInner({
         header={config?.config_error ? <ConfigErrorBanner /> : undefined}
         content={
           <LayoutContent isScrollable={false} padding={0} className="relative min-h-0 overflow-hidden">
-            {/* The panes view, with its overview (prefix + w). */}
+            {/* The panes view, with its recent windows view (prefix + w). */}
             <PanesView shown={!agentsRoute} shownWindowId={activeWindow?.id ?? null} send={send}>
               <SessionPool send={send} request={request} />
               {(nvimOpen || nvimMounted) && (

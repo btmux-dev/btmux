@@ -13,7 +13,7 @@ interface Props {
   /** Optional draft config used by the settings-page preview. */
   config?: ClientConfig | null;
   /**
-   * Whether the thumbnail is on-screen (the overview is open). A mirror stays
+   * Whether the thumbnail is on-screen (the recent windows view is open). A mirror stays
    * mounted and streaming while hidden so reopening is instant, but pauses
    * painting (~0 CPU) — the same warm pattern as TerminalPane. On the way
    * back in we resume and recompute the fit-scale (offsetWidth is 0 while hidden).
@@ -24,7 +24,7 @@ interface Props {
 }
 
 /**
- * A read-only, scaled-down live mirror of a pane, used as an overview thumbnail.
+ * A read-only, scaled-down live mirror of a pane, used as a recent windows thumbnail.
  *
  * Unlike TerminalPane it never sends input or resizes the PTY: a PTY has a single
  * shared size, so a thumbnail must adopt the pane's *real* cols×rows (pushed by

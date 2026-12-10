@@ -212,9 +212,9 @@ try {
       2000,
     );
     await shot(
-      'overview',
-      () => store('setOverviewOpen(true)'),
-      () => store('setOverviewOpen(false)'),
+      'recent-windows',
+      () => store('setRecentWindowsOpen(true)'),
+      () => store('setRecentWindowsOpen(false)'),
       2500,
     );
     await shot(

@@ -123,8 +123,8 @@ Every option with its default, as `btmux generate-config` prints it. Uncomment a
 #   (prefix + [ runs $EDITOR in a popup).
 # editor = "native"
 
-# How many recently-viewed windows the overview (prefix + w) shows as live
-# thumbnails, laid out on a square-ish grid.
+# How many live thumbnails of recently viewed windows Recent windows
+# (prefix + w) shows, laid out on a square-ish grid.
 # window-grid-count = 4
 
 # Show the dark or light color scheme; "auto" follows the system setting.
@@ -169,11 +169,11 @@ Every option with its default, as `btmux generate-config` prints it. Uncomment a
 # next-pane = "o"
 # next-session = ")"
 # next-window = "n"
-# overview = "w"
 # paste-clipboard = "]"
 # prev-session = "("
 # prev-window = "p"
 # process-view = "t"
+# recent-windows = "w"
 # remove-worktree = "X"
 # rename-session = "$"
 # rename-window = ","

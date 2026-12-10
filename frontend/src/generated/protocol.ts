@@ -904,7 +904,8 @@ multipass: boolean,
  */
 multipass_shell: GuestShell,
 /**
- * How many recently-viewed windows the overview (`prefix + w`) shows.
+ * How many live thumbnails of recently viewed windows Recent windows
+ * (`prefix + w`) shows.
  */
 window_grid_count: number,
 /**

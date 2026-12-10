@@ -633,7 +633,7 @@ export class PaneTerminal {
     return width > 0 && height > 0 ? { width, height } : null;
   }
 
-  /** Grid that fits the host element, unscaled, as while the overview zooms it. */
+  /** Grid that fits the host element, unscaled, as while the recent windows view zooms it. */
   proposeDimensions(): { cols: number; rows: number } | null {
     const cell = this.measureCell();
     const rect = this.element.getBoundingClientRect();

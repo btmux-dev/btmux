@@ -21,7 +21,7 @@ import {
 } from '../state/layout';
 import { animateGhost } from '../lib/paneMotion';
 import { ClientMessage } from '../protocol/messages';
-import { forgeKey, overviewCovers, useStore } from '../state/store';
+import { forgeKey, recentWindowsCover, useStore } from '../state/store';
 import { STARTUP_THEME } from '../state/startupTheme';
 import { recordWindowMruVisit } from '../state/windowMru';
 import { useWindowAttended } from '../lib/windowAttention';
@@ -56,8 +56,8 @@ interface Props {
 export function SessionPane({ sessionId, isActiveSession, previewConfig, send, request }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const overlay = useStore((s) => s.overlay);
-  // The overview owns the keyboard from opening until the panes show again.
-  const overviewCovered = useStore(overviewCovers);
+  // The recent windows view owns the keyboard from opening until the panes show again.
+  const recentWindowsCovered = useStore(recentWindowsCover);
   const switcherOpen = useStore((s) => s.switcherOpen);
   const settingsOpen = useStore((s) => s.settingsOpen);
   const paneNumbersVisible = useStore((s) => s.paneNumbersVisible);
@@ -140,12 +140,12 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
   // so the newly-shown session re-asserts focus.
   // A config update also rebuilds every Terminal (see TerminalPane's termOptions
   // effect), so re-run for it even when activePaneId is unchanged.
-  // While a modal or the overview is open it owns the keyboard, so don't focus
-  // a pane or mark it seen; the overview hides the panes until the picked
+  // While a modal or the recent windows view is open it owns the keyboard, so don't focus
+  // a pane or mark it seen; the recent windows view hides the panes until the picked
   // window shows. The switcher dialog stays mounted and closes in its own
   // effect, which restores focus to <body> (TerminalPane blurred before it
   // opened), so focus after it.
-  const dialogOpen = overviewCovered || switcherOpen;
+  const dialogOpen = recentWindowsCovered || switcherOpen;
   const prevDialogOpen = useRef(dialogOpen);
   useEffect(() => {
     const dialogClosed = prevDialogOpen.current && !dialogOpen;
@@ -163,7 +163,7 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
     if (
       settingsOpen ||
       overlay ||
-      overviewCovered ||
+      recentWindowsCovered ||
       switcherOpen ||
       browserOwnsActivePane ||
       nvimOwnsActivePane ||
@@ -186,7 +186,7 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
     activePaneId,
     zoomedPaneId,
     overlay,
-    overviewCovered,
+    recentWindowsCovered,
     switcherOpen,
     fileBrowserOpen,
     fileBrowserPaneId,

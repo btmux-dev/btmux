@@ -162,7 +162,7 @@ derived from each browser tab's URL, so session navigation is per-tab.
 
 2. **`/ws/pane/{pane_id}?cols=&rows=`** (`src/ws/pane_io.rs`) — one socket **per visible pane**, carrying raw terminal bytes. Binary frames = PTY I/O; a JSON text frame `{type:"resize",cols,rows}` reports the viewer's size, `{type:"claim"}` makes it the size owner, and `{type:"watch_input",on}` asks for `input_mode` reports (see *Key overlay*); other text frames are ignored. The server sends `{type:"owner",owner}` before the replay and whenever ownership changes. On connect, a checkpoint and journal are replayed, followed by `ready`. The browser accepts input only after this initial replay completes. Runs of output go out merged, up to 1 MiB per frame (`coalesce`). On relayed sockets (btmux connect), output is compressed: a `{type:"compression",format:"deflate-raw"}` frame comes first, then each binary frame is a u32 uncompressed length plus the next sync-flushed piece of one deflate stream (`connect::PaneDeflater`), which `lib/paneSocket.ts` inflates in order with the text frames.
 
-   `?mirror=1` creates a read-only attachment for overview and Agents view thumbnails. Mirrors receive output and ordered size frames but never resize or write to the PTY. A `{type:"current_size",cols,rows}` frame precedes the replay, whose `size` frames walk the pane's resize history; the Agents view lays out tiles from that frame and `size` frames after `ready`.
+   `?mirror=1` creates a read-only attachment for Recent windows and Agents view thumbnails. Mirrors receive output and ordered size frames but never resize or write to the PTY. A `{type:"current_size",cols,rows}` frame precedes the replay, whose `size` frames walk the pane's resize history; the Agents view lays out tiles from that frame and `size` frames after `ready`.
 
 3. **`/ws/files`** (`src/ws/files.rs`) — correlated JSON request/response messages for the file browser. It supports directory/file metadata, tree and content search, rich previews, Git status/diff/stage/unstage/discard, rename, copy, move, trash, and delete. Commit and file diffs (`git_commit_diff`, `git_diff`) cap the lines and bytes they send, commit diffs also the files, with exact totals; `DiffRows` draws row chunks as they near the viewport. `search_files` (`file_search.rs`) fuzzy-matches paths with nucleo over a `FileIndex`: `fd` (else `find`) lists for up to 4 roots, least recently searched dropped first, and roots not searched for 10 minutes. A search of a list older than 5 s, or four times as long as listing it took, serves it while the root is listed again in the background and says so (`refreshing`); clients repeat it with `fresh` (`searchFiles` in `file-messages.ts`), which waits for that listing. An empty query only starts a first listing. Replies name the root searched with symlinks resolved, which result paths start with; results carry nucleo's score plus any `boost` the request gives their path, and matched code point indices (nucleo's own haystack counts graphemes, or bytes). Opening a binary file (NUL or invalid UTF-8 in its first 8 KiB) runs `open`/`xdg-open` on the server host (`open_if_binary`) instead of the editor. `prefix + f` opens file mode; `prefix + g` opens Git mode. Git mode's magit-style popups (`b` branch, `f` fetch, `F` pull, `P` push, `z` stash, `%` worktree) send `git_refs`/`git_run`; `file_git_ops.rs` maps a structured op to `git` CLI arguments (so credentials and hooks apply) and rejects option-like values. The worktree popup lists `git_refs`' worktrees and sends `git_worktree` (`worktree::Op`: add, open, remove, lock, unlock, prune), which reaches the `SessionManager` through `FilesState` to open windows and close panes as `prefix + W`/`X` do; visiting a worktree with panes navigates to one instead. Keep filesystem access behind the authenticated route and preserve path validation in `fs_ops.rs`. HTML previews load in an iframe from `/api/preview/<path>`, a path URL so relative assets resolve; `v` shows the source instead. They keep the app's origin so assets get the auth cookie, which is safe only because the iframe's `sandbox` and the route's CSP allow no scripts, forms, `<a ping>`, or requests to other origins. Preview keys are replayed to the file browser, as in `VscodeSurface`, from when the frame takes focus, not just once it loads; WebKit runs no listeners on a sandboxed document, so there the frame gives up focus instead, as it does everywhere when a nested frame takes it or a link is followed (the new page would take keys until it loads). The UTF-8 charset header is decided from the file's first 1 MiB.
 
@@ -939,18 +939,19 @@ into the Zustand store. `App.tsx` derives the active session/window route from
 `/s/<session>/w/<window>`; there is no server-side current session. The session
 pool keeps up to four recently visited sessions mounted, while hidden panes are
 suspended rather than torn down. `PanesView` wraps the pool and the surfaces
-over panes in a stage beside the overview (`prefix + w`, `Overview.tsx`), the
-panes view's zoomed-out mode: tiles of recent windows with `mirror=1` pane
+over panes in a stage beside Recent windows (`prefix + w`,
+`RecentWindows.tsx`, toggled by the Panes nav's item below Switch session and
+`PhoneDock`), the panes view's zoomed-out mode: tiles of recent windows with `mirror=1` pane
 sockets, mounted on first open and kept. Opening it shrinks the stage into
 the shown window's tile with a transform (`animateZoom` in
 `lib/paneMotion.ts`), then hides it (`inert`, transparent), never
 unmounting it; closing grows the stage out of the picked window's tile once
-that window shows (`overviewTarget`). `proposeDimensions` divides out the
+that window shows (`recentWindowsTarget`). `proposeDimensions` divides out the
 transform, so terminals that fit meanwhile keep their size. Until then the
-stage stays hidden (`panesHidden`), so what yields to the overview (focus,
+stage stays hidden (`panesHidden`), so what yields to Recent windows (focus,
 popups, modal prompts inside the stage, which would make it inert) checks
-`overviewCovers`, not `overviewOpen`. Modal surfaces (`Overlay`, the session
-switcher, and file browser) and the overview own keyboard input while open.
+`recentWindowsCover`, not `recentWindowsOpen`. Modal surfaces (`Overlay`, the session
+switcher, and file browser) and Recent windows own keyboard input while open.
 
 `/agents/{needs-you,epics,tasks,workspaces,live,usage}` (and `/agents/tasks/<id>`)
 show the Agents view (`AgentsView.tsx`, `lib/views.ts`) in place of the

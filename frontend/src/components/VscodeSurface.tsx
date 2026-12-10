@@ -9,7 +9,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { Spinner } from './Spinner';
 import type { VscodeStatus } from '../generated/protocol';
 import { ClientConfig, LayoutRect } from '../state/types';
-import { overviewCovers, useStore } from '../state/store';
+import { recentWindowsCover, useStore } from '../state/store';
 import { STARTUP_THEME } from '../state/startupTheme';
 import { paneRectStyle } from '../state/layout';
 import { usePaneMotion } from '../lib/paneMotion';
@@ -126,7 +126,7 @@ export function VscodeSurface({
   const onActivateRef = useRef(onActivate);
   onActivateRef.current = onActivate;
   const modalOpen = useStore(
-    (s) => !!s.overlay || s.settingsOpen || s.fileBrowserOpen || s.switcherOpen || overviewCovers(s),
+    (s) => !!s.overlay || s.settingsOpen || s.fileBrowserOpen || s.switcherOpen || recentWindowsCover(s),
   );
   const theme = config?.theme ?? STARTUP_THEME;
 

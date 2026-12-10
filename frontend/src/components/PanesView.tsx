@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { useStore } from '../state/store';
 import { animateZoom } from '../lib/paneMotion';
 import type { ClientMessage } from '../protocol/messages';
-import { Overview } from './Overview';
+import { RecentWindows } from './RecentWindows';
 
 /** How long a zoom in waits for the picked window to show. */
 const WINDOW_WAIT_MS = 1000;
@@ -15,8 +15,8 @@ interface Zoom {
 
 /**
  * The panes view: the shown window's panes and the surfaces over them (the
- * stage), and the overview (prefix + w), its zoomed-out mode. Opening the
- * overview shrinks the stage into the window's tile; closing it grows the
+ * stage), and recent windows (prefix + w), its zoomed-out mode. Opening
+ * recent windows shrinks the stage into the window's tile; closing it grows the
  * stage out of the picked window's tile, once that window shows. The stage
  * is only hidden meanwhile, so its terminals keep running and never replay.
  */
@@ -32,11 +32,11 @@ export function PanesView({
   send: (msg: ClientMessage) => void;
   children: ReactNode;
 }) {
-  const open = useStore((s) => s.overviewOpen);
-  const target = useStore((s) => s.overviewTarget);
-  const mounted = useStore((s) => s.overviewMounted);
+  const open = useStore((s) => s.recentWindowsOpen);
+  const target = useStore((s) => s.recentWindowsTarget);
+  const mounted = useStore((s) => s.recentWindowsMounted);
   const stageRef = useRef<HTMLDivElement>(null);
-  const overviewRef = useRef<HTMLDivElement>(null);
+  const recentWindowsRef = useRef<HTMLDivElement>(null);
 
   const [zoom, setZoom] = useState<Zoom | null>(null);
   const [wasOpen, setWasOpen] = useState(open);
@@ -46,8 +46,8 @@ export function PanesView({
   }
   const waiting = zoom?.direction === 'in' && zoom.windowId !== shownWindowId;
   const stageHidden = (open && zoom?.direction !== 'out') || waiting;
-  const overviewShown = shown && (open || zoom?.direction === 'in');
-  // Panes focus once shown, which may be after the overview closes.
+  const recentWindowsShown = shown && (open || zoom?.direction === 'in');
+  // Panes focus once shown, which may be after the recent windows view closes.
   useEffect(() => useStore.getState().setPanesHidden(stageHidden), [stageHidden]);
 
   useLayoutEffect(() => {
@@ -58,14 +58,16 @@ export function PanesView({
       return () => window.clearTimeout(id);
     }
     const stage = stageRef.current;
-    const overview = overviewRef.current;
+    const recentWindows = recentWindowsRef.current;
     const tile =
-      zoom.windowId === null ? null : overview?.querySelector(`[data-overview-window="${CSS.escape(zoom.windowId)}"]`);
-    if (!stage || !overview || !tile) {
+      zoom.windowId === null
+        ? null
+        : recentWindows?.querySelector(`[data-recent-window="${CSS.escape(zoom.windowId)}"]`);
+    if (!stage || !recentWindows || !tile) {
       setZoom(null);
       return;
     }
-    return animateZoom(stage, overview, tile.getBoundingClientRect(), zoom.direction, () => setZoom(null));
+    return animateZoom(stage, recentWindows, tile.getBoundingClientRect(), zoom.direction, () => setZoom(null));
   }, [zoom, waiting]);
 
   return (
@@ -80,7 +82,9 @@ export function PanesView({
         {children}
       </div>
       {/* After the panes, so "the first terminal" is still a pane's; the zoom raises the stage over it. */}
-      {mounted && <Overview ref={overviewRef} shown={overviewShown} shownWindowId={shownWindowId} send={send} />}
+      {mounted && (
+        <RecentWindows ref={recentWindowsRef} shown={recentWindowsShown} shownWindowId={shownWindowId} send={send} />
+      )}
     </>
   );
 }

@@ -531,18 +531,18 @@ try {
     const { useStore } = await import('/src/state/store.tsx' as string);
     const state = useStore.getState();
     state.showToast('Task needs you', 'attention', { taskId: 1, persistent: true });
-    state.setOverviewOpen(true);
+    state.setRecentWindowsOpen(true);
   });
-  await page.locator('[data-overview]').waitFor();
+  await page.locator('[data-recent-windows]').waitFor();
   // The task's own attention toast may still show too; this one is newest.
   await page.getByRole('button', { name: 'View task', exact: true }).last().click();
   await page.waitForURL(/\/agents\/tasks\/1$/);
-  await page.locator('[data-overview]').waitFor({ state: 'detached' });
+  await page.locator('[data-recent-windows]').waitFor({ state: 'detached' });
   await page.locator('[data-task-detail="1"]').waitFor();
   assert.equal(
     await page.evaluate(async () => {
       const { useStore } = await import('/src/state/store.tsx' as string);
-      return useStore.getState().overviewOpen;
+      return useStore.getState().recentWindowsOpen;
     }),
     false,
   );

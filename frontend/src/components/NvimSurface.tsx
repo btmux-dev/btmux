@@ -6,7 +6,7 @@ import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
 import { Spinner } from './Spinner';
 import { ClientConfig, LayoutRect } from '../state/types';
-import { overviewCovers, useStore } from '../state/store';
+import { recentWindowsCover, useStore } from '../state/store';
 import { STARTUP_THEME } from '../state/startupTheme';
 import { paneRectStyle } from '../state/layout';
 import { usePaneMotion } from '../lib/paneMotion';
@@ -119,7 +119,7 @@ export function NvimSurface({
   const [floats, setFloats] = useState<FloatFrame[]>([]);
   const [titles, setTitles] = useState<Record<number, string>>({});
   const modalOpen = useStore(
-    (s) => !!s.overlay || s.settingsOpen || s.fileBrowserOpen || s.switcherOpen || overviewCovers(s),
+    (s) => !!s.overlay || s.settingsOpen || s.fileBrowserOpen || s.switcherOpen || recentWindowsCover(s),
   );
   const selectRef = useRef<(index: number) => void>(() => {});
   const dismissPanelRef = useRef<() => void>(() => {});

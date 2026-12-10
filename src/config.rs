@@ -265,6 +265,16 @@ fn parse_root_keys(raw: BTreeMap<String, String>) -> Result<BTreeMap<String, Str
     Ok(keys)
 }
 
+/// Validate `[keys]`: known actions only, so a renamed or removed one is an
+/// error rather than a dead binding.
+fn keys<'de, D: Deserializer<'de>>(deserializer: D) -> Result<BTreeMap<String, String>, D::Error> {
+    let keys = BTreeMap::<String, String>::deserialize(deserializer)?;
+    match keys.keys().find(|action| !known_action(action)) {
+        Some(action) => Err(D::Error::custom(format!("keys: unknown action {action:?}"))),
+        None => Ok(keys),
+    }
+}
+
 fn root_keys<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<BTreeMap<String, String>, D::Error> {
@@ -1533,11 +1543,12 @@ pub struct FileConfig {
     /// the same name and are matched first.
     #[serde(rename = "language")]
     pub languages: Vec<LanguageConfig>,
-    /// How many of the most-recently-viewed windows the overview
-    /// (`prefix + w`) shows as live thumbnails. Defaults to 4.
+    /// How many live thumbnails of recently viewed windows Recent windows
+    /// (`prefix + w`) shows. Defaults to 4.
     #[serde(rename = "window-grid-count")]
     pub window_grid_count: Option<u32>,
     /// Per-action key overrides: action name (kebab-case) -> key string.
+    #[serde(deserialize_with = "keys")]
     pub keys: BTreeMap<String, String>,
     /// Keys without the prefix (tmux `bind -n`): action name -> canonical key.
     #[serde(rename = "root-keys", deserialize_with = "root_keys")]
@@ -2196,7 +2207,8 @@ pub struct ClientConfig {
     #[serde(skip)]
     #[cfg_attr(test, ts(skip))]
     pub vscode: VscodeConfig,
-    /// How many recently-viewed windows the overview (`prefix + w`) shows.
+    /// How many live thumbnails of recently viewed windows Recent windows
+    /// (`prefix + w`) shows.
     pub window_grid_count: u32,
     /// btmux version (compile-time `CARGO_PKG_VERSION`), shown in the UI.
     pub version: String,
@@ -2255,7 +2267,7 @@ const DEFAULT_BINDS: &[(&str, &str)] = &[
     ("X", "remove-worktree"),
     ("C", "new-session"),
     ("s", "choose-session"),
-    ("w", "overview"),
+    ("w", "recent-windows"),
     ("a", "agents"),
     ("T", "new-task"),
     (")", "next-session"),
@@ -2708,8 +2720,8 @@ pub fn generate_config_toml() -> String {
 #   (prefix + [ runs $EDITOR in a popup).
 # editor = "native"
 
-# How many recently-viewed windows the overview (prefix + w) shows as live
-# thumbnails, laid out on a square-ish grid.
+# How many live thumbnails of recently viewed windows Recent windows
+# (prefix + w) shows, laid out on a square-ish grid.
 # window-grid-count = {DEFAULT_WINDOW_GRID_COUNT}
 
 # Show the dark or light color scheme; "auto" follows the system setting.
@@ -3004,7 +3016,8 @@ pub fn resolve_binds(file: &FileConfig, system: ColorMode) -> ClientConfig {
         .map(|(k, a)| (a.to_string(), k.to_string()))
         .collect();
 
-    for (action, key) in &file.keys {
+    // Session overrides aren't parsed, so check them here too.
+    for (action, key) in file.keys.iter().filter(|(action, _)| known_action(action)) {
         by_action.insert(action.clone(), key.clone());
     }
 
@@ -4320,6 +4333,31 @@ palette:
         let file: FileConfig = toml::from_str("prefix = \"c-space\"").unwrap();
         assert_eq!(file.prefix.as_deref(), Some("C-Space"));
         assert!(toml::from_str::<FileConfig>("prefix = \"C-spacex\"").is_err());
+    }
+
+    #[test]
+    fn keys_reject_unknown_actions() {
+        let Err(err) = toml::from_str::<FileConfig>("[keys]\noverview = \"g\"\n") else {
+            panic!("an unknown action parsed");
+        };
+        assert!(
+            err.to_string()
+                .contains("keys: unknown action \"overview\""),
+            "{err}"
+        );
+        let file: FileConfig =
+            toml::from_str("[keys]\nrecent-windows = \"W\"\nresize-pane-up-3 = \"F2\"\n").unwrap();
+        assert_eq!(file.keys.len(), 2);
+
+        // Session overrides skip the parser; unknown ones bind nothing.
+        let mut file = FileConfig::default();
+        file.keys.insert("overview".into(), "g".into());
+        let resolved = resolve_binds(&file, ColorMode::Dark);
+        assert!(resolved.binds.iter().all(|bind| bind.action != "overview"));
+        assert!(resolved
+            .binds
+            .iter()
+            .any(|bind| bind.key == "g" && bind.action == "git-view"));
     }
 
     #[test]

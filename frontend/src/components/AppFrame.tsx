@@ -7,7 +7,19 @@ import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Icon } from '@astryxdesign/core/Icon';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
-import { Bot, Command, Plus, Search, Settings2, Keyboard, Info, SquareTerminal, Zap, ZapOff } from 'lucide-react';
+import {
+  Bot,
+  Command,
+  Grid2X2,
+  Plus,
+  Search,
+  Settings2,
+  Keyboard,
+  Info,
+  SquareTerminal,
+  Zap,
+  ZapOff,
+} from 'lucide-react';
 import { useStore } from '../state/store';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
 import { NARROW_QUERY, PHONE_QUERY } from '../lib/touch';
@@ -50,6 +62,7 @@ export function AppFrame({ children, send }: { children: ReactNode; send: (messa
   const setSettingsOpen = useStore((state) => state.setSettingsOpen);
   const setSwitcherOpen = useStore((state) => state.setSwitcherOpen);
   const mobileNavOpen = useStore((state) => state.mobileNavOpen);
+  const recentWindowsOpen = useStore((state) => state.recentWindowsOpen);
   const phone = useMediaQuery(PHONE_QUERY);
   const shortRail = useMediaQuery(SHORT_RAIL_QUERY);
   const shortNav = useMediaQuery(SHORT_NAV_QUERY);
@@ -78,13 +91,13 @@ export function AppFrame({ children, send }: { children: ReactNode; send: (messa
   });
   const currentName = location.pathname.match(/^\/s\/([^/]+)/)?.[1];
   const active = sessions.find((session) => session.name === (currentName ? decodeURIComponent(currentName) : null));
-  /** Closes what covers the panes; a closing overview zooms into `windowId`, else the shown window. */
+  /** Closes what covers the panes; a closing recent windows view zooms into `windowId`, else the shown window. */
   const closeSurfaces = (windowId?: string) => {
     const state = useStore.getState();
     state.setOverlay(null);
     state.setSettingsOpen(false);
     state.setSwitcherOpen(false);
-    state.setOverviewOpen(false, windowId);
+    state.setRecentWindowsOpen(false, windowId);
     state.setFileBrowserOpen(false);
     state.setMobileNavOpen(false);
   };
@@ -305,6 +318,18 @@ export function AppFrame({ children, send }: { children: ReactNode; send: (messa
                     onClick={() => {
                       closeSurfaces();
                       setSwitcherOpen(true);
+                    }}
+                  />
+                  {/* A toggle, not a page: isSelected would mark it the current page. */}
+                  <SideNavItem
+                    label="Recent windows"
+                    icon={<Icon icon={Grid2X2} size="sm" color={recentWindowsOpen ? 'inherit' : 'secondary'} />}
+                    aria-pressed={recentWindowsOpen}
+                    data-nav-toggle
+                    onClick={() => {
+                      // Closing it too, like the other items, as the drawer goes.
+                      closeSurfaces();
+                      if (!recentWindowsOpen) useStore.getState().setRecentWindowsOpen(true);
                     }}
                   />
                   {/* Session and window names are identifiers. */}

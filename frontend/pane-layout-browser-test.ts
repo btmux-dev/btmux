@@ -137,7 +137,7 @@ try {
     return id!;
   };
   /** Pauses motions with `id` as they start, at `progress` of their duration if given. */
-  const pauseNext = (id: 'pane-motion' | 'overview-zoom', progress?: number) =>
+  const pauseNext = (id: 'pane-motion' | 'recent-windows-zoom', progress?: number) =>
     page.evaluate(([id, progress]) => ((window as any).__pauseMotion = { id, progress }), [id, progress] as const);
   /** Waits for a paused motion with `id`, on `selector`'s element if given. */
   const motionPaused = (id: string, selector?: string) =>
@@ -383,14 +383,14 @@ try {
   await settled();
   console.log('PASS a slow pane connection shows its label');
 
-  // The overview shrinks the shown window into its tile and grows the picked
+  // The recent windows view shrinks the shown window into its tile and grows the picked
   // one out of its own, keeping terminals: no new connection, replay, or resize.
   await settled();
   const stage = page.locator('[data-panes-stage]');
-  const overview = page.locator('[data-overview]');
+  const recentWindows = page.locator('[data-recent-windows]');
   const toggle = page
-    .getByRole('toolbar', { name: 'Terminal controls' })
-    .getByRole('button', { name: 'Overview', exact: true });
+    .getByRole('navigation')
+    .getByRole('button', { name: 'Recent windows', exact: true });
   const zoomed = await shown();
   for (const id of zoomed.panes) await countResizes(id);
   await page.evaluate(async (ids) => {
@@ -407,15 +407,15 @@ try {
   /** Seeks the stage's paused zoom to `progress`, giving its width there. */
   const zoomWidthAt = (progress: number) =>
     stage.evaluate((el, progress) => {
-      const zoom = el.getAnimations().find((animation) => animation.id === 'overview-zoom')!;
+      const zoom = el.getAnimations().find((animation) => animation.id === 'recent-windows-zoom')!;
       zoom.currentTime = (zoom.effect!.getComputedTiming().duration as number) * progress;
       return el.getBoundingClientRect().width;
     }, progress);
-  await pauseNext('overview-zoom');
+  await pauseNext('recent-windows-zoom');
   await toggle.click();
-  await overview.waitFor();
-  await motionPaused('overview-zoom');
-  const tile = (await page.locator(`[data-overview-window="${zoomed.windowId}"]`).boundingBox())!;
+  await recentWindows.waitFor();
+  await motionPaused('recent-windows-zoom');
+  const tile = (await page.locator(`[data-recent-window="${zoomed.windowId}"]`).boundingBox())!;
   const out = await zoomWidthAt(0.1);
   const end = await zoomWidthAt(0.999);
   assert((await resumeMotion()) > 0, "the zoom plays on");
@@ -425,12 +425,18 @@ try {
     `the window shrinks into its tile: ${Math.round(out)} (${Math.round(tile.width)}–${Math.round(fullStage.width)})`,
   );
   assert(end <= tile.width + 1 && end > tile.width / 2, `it ends on its tile: ${Math.round(end)}`);
-  assert.equal(await stage.getAttribute('inert'), '', 'the panes are hidden behind the overview');
+  assert.equal(await stage.getAttribute('inert'), '', 'the panes are hidden behind the recent windows view');
   assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
+  // A toggle, not a page: Panes stays the current page, and it looks selected.
+  assert.equal(await toggle.getAttribute('aria-current'), null);
+  const panesLink = page.getByRole('navigation').getByRole('link', { name: 'Panes', exact: true });
+  assert.equal(await panesLink.getAttribute('aria-current'), 'page');
+  const background = (el: Element) => getComputedStyle(el).backgroundColor;
+  assert.equal(await toggle.evaluate(background), await panesLink.evaluate(background));
   // Arrows move from the shown window, first, to the one before it.
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('Enter');
-  await overview.waitFor({ state: 'detached' });
+  await recentWindows.waitFor({ state: 'detached' });
   await waitForAsync(
     page,
     async (id) => {
@@ -448,15 +454,15 @@ try {
   // Back with a digit, from the key binding.
   await page.keyboard.press('Control+a');
   await page.keyboard.press('w');
-  await overview.waitFor();
+  await recentWindows.waitFor();
   await settled();
   await page.keyboard.press('2');
-  await pauseNext('overview-zoom');
+  await pauseNext('recent-windows-zoom');
   await page.keyboard.press('Enter');
-  await motionPaused('overview-zoom');
+  await motionPaused('recent-windows-zoom');
   const back = await zoomWidthAt(0.1);
   await resumeMotion();
-  await overview.waitFor({ state: 'detached' });
+  await recentWindows.waitFor({ state: 'detached' });
   await settled();
   assert.equal((await shown()).windowId, zoomed.windowId);
   assert(
@@ -466,46 +472,46 @@ try {
   // Esc zooms back into the shown window.
   await page.keyboard.press('Control+a');
   await page.keyboard.press('w');
-  await overview.waitFor();
+  await recentWindows.waitFor();
   await settled();
   await page.keyboard.press('Escape');
-  await overview.waitFor({ state: 'detached' });
+  await recentWindows.waitFor({ state: 'detached' });
   await settled();
   assert.equal((await shown()).windowId, zoomed.windowId);
   assert.equal(Math.round((await stage.boundingBox())!.width), Math.round(fullStage.width));
   assert(await sameTerminals(), 'the terminals are the same instances');
   assert.equal(paneSockets, socketsBefore, 'no pane reconnects');
   for (const id of zoomed.panes) assert.equal(await resizes(id), 0, 'no terminal resizes');
-  console.log('PASS the overview zooms windows out and in, keeping their terminals');
+  console.log('PASS the recent windows view zooms windows out and in, keeping their terminals');
 
-  // Mid-zoom, the shrinking window is over the overview; after it, the first
+  // Mid-zoom, the shrinking window is over the recent windows view; after it, the first
   // terminal in the page is still a pane's, not a thumbnail's.
-  await pauseNext('overview-zoom', 0.5);
+  await pauseNext('recent-windows-zoom', 0.5);
   await page.keyboard.press('Control+a');
   await page.keyboard.press('w');
-  await motionPaused('overview-zoom');
+  await motionPaused('recent-windows-zoom');
   assert(
     await stage.evaluate((el) => {
       const box = el.getBoundingClientRect();
       return el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
     }),
-    'the window shows over the overview while it zooms',
+    'the window shows over the recent windows view while it zooms',
   );
   await resumeMotion();
   await settled();
-  await page.waitForFunction(() => document.querySelector('[data-overview] [data-pane-terminal]'));
+  await page.waitForFunction(() => document.querySelector('[data-recent-windows] [data-pane-terminal]'));
   assert(await page.evaluate(() => !!document.querySelector('[data-pane-terminal]')?.closest('[data-panes-stage]')));
   await page.keyboard.press('Escape');
-  await overview.waitFor({ state: 'detached' });
+  await recentWindows.waitFor({ state: 'detached' });
   await settled();
-  console.log('PASS the zooming window shows over the overview, which comes after the panes');
+  console.log('PASS the zooming window shows over the recent windows view, which comes after the panes');
 
-  // With focus in the side nav or status bar, Esc and prefix + w still close it.
+  // With focus in the side nav, Esc and prefix + w still close it.
   const terminalFocused = () =>
     page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Terminal');
   await page.keyboard.press('Control+a');
   await page.keyboard.press('w');
-  await overview.waitFor();
+  await recentWindows.waitFor();
   await settled();
   await page.getByRole('navigation').getByRole('button', { name: 'Key bindings' }).focus();
   // The first Esc dismisses the button's tooltip.
@@ -513,33 +519,33 @@ try {
   await page.keyboard.press('Escape');
   await page.locator('[role="tooltip"]:popover-open').waitFor({ state: 'detached' });
   await page.keyboard.press('Escape');
-  await overview.waitFor({ state: 'detached' });
+  await recentWindows.waitFor({ state: 'detached' });
   await terminalFocused();
   await toggle.click();
-  await overview.waitFor();
+  await recentWindows.waitFor();
   await settled();
   await toggle.focus();
   await page.keyboard.press('Control+a');
   await page.keyboard.press('w');
-  await overview.waitFor({ state: 'detached' });
+  await recentWindows.waitFor({ state: 'detached' });
   await terminalFocused();
   await settled();
-  console.log('PASS Esc and prefix + w close the overview from the side nav and status bar');
+  console.log('PASS Esc and prefix + w close the recent windows view from the side nav');
 
-  // The file browser closes as the overview opens; its modal would make the overview inert.
+  // The file browser closes as the recent windows view opens; its modal would make the recent windows view inert.
   await page.keyboard.press('Control+a');
   await page.keyboard.press('f');
   await page.locator('dialog[open]').waitFor();
   await page.keyboard.press('Control+a');
   await page.keyboard.press('w');
-  await overview.waitFor();
+  await recentWindows.waitFor();
   await page.locator('dialog[open]').waitFor({ state: 'detached' });
-  await page.waitForFunction(() => document.activeElement?.closest('[data-overview]'));
+  await page.waitForFunction(() => document.activeElement?.closest('[data-recent-windows]'));
   await page.keyboard.press('Escape');
-  await overview.waitFor({ state: 'detached' });
+  await recentWindows.waitFor({ state: 'detached' });
   await terminalFocused();
   await settled();
-  console.log('PASS opening the overview closes the file browser');
+  console.log('PASS opening the recent windows view closes the file browser');
 
   // animations = false opens and closes it at once.
   const setAnimations = (on: boolean) =>
@@ -554,18 +560,18 @@ try {
   });
   await page.keyboard.press('Control+a');
   await page.keyboard.press('w');
-  await overview.waitFor();
+  await recentWindows.waitFor();
   assert.equal(await stage.getAttribute('inert'), '');
-  assert.equal(await page.evaluate(() => document.getAnimations().filter((a) => a.id === 'overview-zoom').length), 0);
+  assert.equal(await page.evaluate(() => document.getAnimations().filter((a) => a.id === 'recent-windows-zoom').length), 0);
   await page.keyboard.press('Escape');
-  await overview.waitFor({ state: 'detached' });
+  await recentWindows.waitFor({ state: 'detached' });
   assert.equal(await stage.getAttribute('inert'), null);
   await setAnimations(true);
   await waitForAsync(page, async () => {
     const { useStore } = await import('/src/state/store.tsx' as string);
     return useStore.getState().config.animations !== false;
   });
-  console.log('PASS animations = false opens and closes the overview at once');
+  console.log('PASS animations = false opens and closes the recent windows view at once');
 
   // On narrow screens its tiles scroll, keeping the selected one in view.
   const narrowSession = (await shown()).sessionId;
@@ -575,13 +581,13 @@ try {
   await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Terminal');
   await page.keyboard.press('Control+a');
   await page.keyboard.press('w');
-  await overview.waitFor();
+  await recentWindows.waitFor();
   await settled();
   const inView = (index: number) =>
     page.evaluate((index) => {
-      const tiles = [...document.querySelectorAll('[data-overview] [data-overview-window]')];
+      const tiles = [...document.querySelectorAll('[data-recent-windows] [data-recent-window]')];
       const tile = tiles[index]!.getBoundingClientRect();
-      const area = tiles[index]!.closest('[data-overview]')!.getBoundingClientRect();
+      const area = tiles[index]!.closest('[data-recent-windows]')!.getBoundingClientRect();
       return tiles.length > index && tile.top >= area.top && tile.bottom <= area.bottom;
     }, index);
   assert(await inView(0));
@@ -590,7 +596,7 @@ try {
   await page.keyboard.press('ArrowRight');
   assert(await inView(3), 'the selected tile scrolls into view');
   await page.keyboard.press('Escape');
-  await overview.waitFor({ state: 'detached' });
+  await recentWindows.waitFor({ state: 'detached' });
   await settled();
   await page.setViewportSize({ width: 1400, height: 900 });
   console.log('PASS narrow screens keep the selected tile in view');
@@ -604,16 +610,16 @@ try {
   );
   console.log('PASS reduced motion changes the layout at once');
 
-  // So does the overview.
+  // So does the recent windows view.
   await page.keyboard.press('Control+a');
   await page.keyboard.press('w');
-  await overview.waitFor();
+  await recentWindows.waitFor();
   assert.equal(await stage.getAttribute('inert'), '');
-  assert.equal(await page.evaluate(() => document.getAnimations().filter((a) => a.id === 'overview-zoom').length), 0);
+  assert.equal(await page.evaluate(() => document.getAnimations().filter((a) => a.id === 'recent-windows-zoom').length), 0);
   await page.keyboard.press('Escape');
-  await overview.waitFor({ state: 'detached' });
+  await recentWindows.waitFor({ state: 'detached' });
   assert.equal(await stage.getAttribute('inert'), null);
-  console.log('PASS reduced motion opens and closes the overview at once');
+  console.log('PASS reduced motion opens and closes the recent windows view at once');
 
   assert.deepEqual(errors, []);
 } finally {
