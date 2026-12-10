@@ -145,7 +145,7 @@ pub async fn locate(
 ) -> Option<(PathBuf, Option<OsString>)> {
     for program in config.programs() {
         if std::path::Path::new(program).is_absolute() {
-            if std::path::Path::new(program).is_file() {
+            if crate::agent_limits::is_executable(std::path::Path::new(program)) {
                 return Some((program.into(), None));
             }
             continue;
@@ -474,11 +474,16 @@ mod tests {
         // No shell asked, as the shell would fail.
         let found = locate(&config, "/btmux-no-such-shell").await;
         assert_eq!(found, Some((tool.clone(), None)));
-        let config = LanguageServerConfig {
-            command: dir.join("missing").to_str().unwrap().into(),
-            ..Default::default()
-        };
-        assert_eq!(locate(&config, "/btmux-no-such-shell").await, None);
+        // Missing, or not executable.
+        let (other, script) = crate::health::tests::test_script("exit 0", 0o644);
+        for path in [dir.join("missing"), script] {
+            let config = LanguageServerConfig {
+                command: path.to_str().unwrap().into(),
+                ..Default::default()
+            };
+            assert_eq!(locate(&config, "/btmux-no-such-shell").await, None);
+        }
+        std::fs::remove_dir_all(other).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }
 

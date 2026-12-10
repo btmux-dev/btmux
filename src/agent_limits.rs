@@ -362,7 +362,7 @@ fn on_path(program: &OsStr, path: &OsStr) -> bool {
 
 /// Whether exec would run it; its `PATH` search skips anything else.
 #[cfg(unix)]
-fn is_executable(file: &Path) -> bool {
+pub(crate) fn is_executable(file: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
     let Ok(path) = std::ffi::CString::new(file.as_os_str().as_bytes()) else {
         return false;
@@ -372,7 +372,7 @@ fn is_executable(file: &Path) -> bool {
 }
 
 #[cfg(not(unix))]
-fn is_executable(file: &Path) -> bool {
+pub(crate) fn is_executable(file: &Path) -> bool {
     file.is_file()
 }
 
