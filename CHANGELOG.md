@@ -61,6 +61,11 @@ actions, saved state, and API types can change in any release.
   switcher and side nav list system sessions in their own group with a
   **system** token, `next-session`/`prev-session` skip them, and they can't be
   renamed. Session listings (REST, MCP, `btmux ls`) report their `owner`.
+- Epic docs open on the epic's page, in the native editor, rather than over
+  your last pane in the Panes view. It is the editor of a `docs` window in
+  the epic's session, in its folder, so quick open finds the epic's docs;
+  btmux makes the window again if you close it. The `open_doc` epic action
+  opens a doc there.
 - **Dismiss all** above two or more notification toasts, also the
   `dismiss-notifications` action, clears them all, including those waiting
   behind the five shown.

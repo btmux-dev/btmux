@@ -193,6 +193,7 @@ mod agent_status_tests {
             windows: vec![WindowSnapshot {
                 id: Uuid::new_v4(),
                 name: "shell".to_string(),
+                tag: None,
                 panes: vec![PaneSnapshot {
                     id: pane_id,
                     title: None,
@@ -207,8 +208,10 @@ mod agent_status_tests {
                         shown: true,
                         files: vec!["/src/a.rs".into(), lookalike.clone(), capture.clone()],
                         active: Some(capture.clone()),
+                        root: None,
                     },
                     chat: None,
+                    tag: None,
                 }],
                 active_pane: 0,
                 layout: Layout::Leaf { pane_id },
@@ -235,6 +238,7 @@ mod agent_status_tests {
             windows: vec![WindowSnapshot {
                 id: Uuid::new_v4(),
                 name: "shell".to_string(),
+                tag: None,
                 panes: vec![PaneSnapshot {
                     id: pane_id,
                     title: None,
@@ -263,6 +267,7 @@ mod agent_status_tests {
                     }),
                     editor: Default::default(),
                     chat: None,
+                    tag: None,
                 }],
                 active_pane: 0,
                 layout: Layout::Leaf { pane_id },

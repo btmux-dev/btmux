@@ -94,8 +94,15 @@ function sendPrefix(sessionId: string, p: ParsedKey, send: (msg: ClientMessage) 
   if (paneId && text) send({ type: 'write_pane_input', session_id: sessionId, pane_id: paneId, text });
 }
 
-/** Sends the prefix to the Tasks tab's terminal or chat holding `target`, if one does. */
+/** Sends the prefix to the Agents view's terminal, chat, or editor holding `target`, if one does. */
 function sendPrefixToTaskAgent(target: EventTarget | null, p: ParsedKey, send: (msg: ClientMessage) => void) {
+  // An epic's page's editor.
+  const editor = target instanceof Element ? target.closest<HTMLElement>('[data-page-editor]') : null;
+  if (editor?.dataset.pageEditor) {
+    const input = nativeEditorInput(editor.dataset.pageEditor);
+    if (input) dispatchKey(input, p.key, { ctrlKey: p.ctrl, altKey: p.alt });
+    return true;
+  }
   const surface = target instanceof Element ? target.closest<HTMLElement>('[data-task-agent]') : null;
   const paneId = surface?.dataset.taskAgent;
   if (!surface || !paneId) return false;
@@ -147,7 +154,7 @@ function takesRootKeys(target: EventTarget | null): boolean {
   if ([...document.querySelectorAll('[role="menu"]')].some((menu) => menu.checkVisibility())) return false;
   if (document.activeElement?.matches('iframe')) return false;
   if (!(target instanceof Element) || target === document.body || target === document.documentElement) return true;
-  if (target.closest('[data-pane-widget], [data-task-agent]')) return false;
+  if (target.closest('[data-pane-widget], [data-task-agent], [data-page-editor]')) return false;
   return !!target.closest('[data-pane-terminal]') || target.matches('[data-popup]');
 }
 
@@ -565,6 +572,18 @@ function inAgentsDialog(e: KeyboardEvent): boolean {
   return isAgentsPath(window.location.pathname) && e.target instanceof Element && !!e.target.closest('dialog[open]');
 }
 
+/** Says what editor command `action` needed. */
+function editorCommandFailed(action: string) {
+  useStore
+    .getState()
+    .showToast(
+      LSP_COMMANDS.includes(action)
+        ? 'Needs a file with a language server open in the editor'
+        : 'Needs a file open in the editor',
+      'info',
+    );
+}
+
 /** Shows the Panes view if Agents is shown. */
 function leaveAgents() {
   const { navigateFn, allSessions } = useStore.getState();
@@ -578,6 +597,12 @@ export function runAction(
   onSwitchToSession: (sessionName: string) => void,
   target?: ActionTarget,
 ) {
+  // An epic's page showing an editor keeps its commands, and the Agents view.
+  const pageEditor = useStore.getState().pageEditorPaneId;
+  if (pageEditor && EDITOR_COMMANDS.includes(action) && isAgentsPath(window.location.pathname)) {
+    runEditorCommandWhenShown(pageEditor, action, () => editorCommandFailed(action));
+    return;
+  }
   if (!EITHER_VIEW.has(action)) leaveAgents();
   const store = useStore.getState();
   const paneId = target?.paneId ?? store.getActivePaneId(sessionId);
@@ -1016,15 +1041,7 @@ export function runAction(
       if (EDITOR_COMMANDS.includes(action)) {
         const win = session?.windows[session.active_window];
         const paneId = win?.zoomed_pane ?? win?.panes[win.active_pane]?.id ?? null;
-        const failed = () =>
-          useStore
-            .getState()
-            .showToast(
-              LSP_COMMANDS.includes(action)
-                ? 'Needs a file with a language server open in the editor'
-                : 'Needs a file open in the editor',
-              'info',
-            );
+        const failed = () => editorCommandFailed(action);
         if (!paneId || !nativeEditorOver(store, paneId)) failed();
         else runEditorCommand(paneId, action, failed);
         break;

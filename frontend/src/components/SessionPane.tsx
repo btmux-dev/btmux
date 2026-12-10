@@ -66,6 +66,7 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
   const vscodePaneId = useStore((s) => (s.vscodeOpen ? s.vscodePaneId : null));
   const browserPaneId = useStore((s) => (s.browserOpen ? s.browserPaneId : null));
   const chatHidden = useStore((s) => s.chatHidden);
+  const pageEditorPaneId = useStore((s) => s.pageEditorPaneId);
   const fileBrowserPaneId = useStore((s) => s.fileBrowserPaneId);
   const fileBrowserCwd = useStore((s) => s.fileBrowserCwd);
   const fileBrowserMode = useStore((s) => s.fileBrowserInitialMode);
@@ -331,7 +332,8 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
                 onActivate={() => send({ type: 'select_pane', session_id: sessionId, pane_id: pane.id })}
               />
             );
-            const editor = (pane.editor.shown || pane.editor.files.length > 0) && (
+            // An epic's page showing it holds the tab's one editor of the pane.
+            const editor = (pane.editor.shown || pane.editor.files.length > 0) && pane.id !== pageEditorPaneId && (
               <NativeEditor
                 key={`editor-${pane.id}`}
                 paneId={pane.id}

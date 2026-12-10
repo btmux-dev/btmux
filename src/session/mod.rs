@@ -35,6 +35,18 @@ pub enum SessionOwner {
     },
 }
 
+/// What btmux made a window or pane in a system session for. btmux finds
+/// them by their tag (never by name) and makes them again once closed.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, derive(utoipa::ToSchema))]
+pub enum SystemTag {
+    /// An epic's docs window, and the pane in it whose native editor edits
+    /// its docs.
+    Docs,
+}
+
 impl SessionOwner {
     /// The name the session is created with, made unique if taken.
     pub fn session_name(&self) -> String {
@@ -47,6 +59,8 @@ impl SessionOwner {
 pub struct Window {
     pub id: Uuid,
     pub name: String,
+    /// What btmux made the window for, in a system session.
+    pub tag: Option<SystemTag>,
     pub panes: Vec<Pane>,
     pub active_pane: usize,
     pub prev_pane: Option<usize>,
@@ -109,6 +123,8 @@ pub struct Pane {
     pub editor: PaneEditor,
     /// The chat its `btmux agent-host` runs, kept after the host exits.
     pub chat: Option<crate::chat::store::PaneChat>,
+    /// What btmux made the pane for, in a system session.
+    pub tag: Option<SystemTag>,
 }
 
 /// The native editor over a pane, the same in every tab.
@@ -120,6 +136,11 @@ pub struct PaneEditor {
     /// Open files (absolute paths), in tab order.
     pub files: Vec<String>,
     pub active: Option<String>,
+    /// The editor's workspace folder whatever the pane's cwd, as for an
+    /// epic's docs pane; else its worktree or cwd.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub root: Option<String>,
 }
 
 /// A change to a pane's editor.
@@ -276,6 +297,7 @@ impl Pane {
             prompt: Arc::default(),
             editor: PaneEditor::default(),
             chat: None,
+            tag: None,
         }
     }
 
@@ -395,6 +417,10 @@ pub struct PaneSnapshot {
     /// The chat shown over the pane.
     #[serde(default)]
     pub chat: Option<crate::chat::store::PaneChat>,
+    /// Set on a pane btmux made for a system session's owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub tag: Option<SystemTag>,
 }
 
 /// A pane running an agent, as listed to automation.

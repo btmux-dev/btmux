@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
 import { HStack, VStack, Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Button } from '@astryxdesign/core/Button';
@@ -23,7 +23,8 @@ import { useStore } from '../../state/store';
 import { dialogSize } from '../../lib/dialogSize';
 import { layerTakesEscape } from '../../lib/layerEscape';
 import { formatSince } from '../../lib/agentGroups';
-import { lastSession, showPanes, workspacePath } from '../../lib/views';
+import { parseAgentsPath, workspacePath } from '../../lib/views';
+import { NativeEditor } from '../NativeEditor';
 import { workspaceAgentLabel } from '../../lib/workspaces';
 import { RouterLink } from '../RouterLink';
 import { AgentStatusBadge } from '../PaneTitleBar';
@@ -34,7 +35,7 @@ import {
   PLANNER_STATE_LABELS,
   TOKENS_TIP,
   docName,
-  docPath,
+  docsPane,
   epicProgress,
   epicStatus,
   formatTokens,
@@ -188,6 +189,11 @@ export function EpicPage({ epic, tasks, now, request, send, taskRow, onNewTask, 
     });
   };
 
+  const editor = useDocsEditor(epic.id);
+  const openDoc = async (doc: string) => {
+    if (await act({ type: 'open_doc', doc }, `Can't open ${doc}`)) editor.open();
+  };
+
   const open = mine.filter(unfinished);
   const drafts = mine.filter((t) => t.phase === 'draft');
   const closed = epic.state === 'closed';
@@ -277,6 +283,49 @@ export function EpicPage({ epic, tasks, now, request, send, taskRow, onNewTask, 
       )}
     </HStack>
   );
+
+  if (editor.pane) {
+    const pane = editor.pane;
+    return (
+      <VStack gap={2} className="min-h-0 min-w-0 flex-1" data-epic-page={epic.id}>
+        {back}
+        <HStack gap={2} vAlign="center">
+          <Text type="large" hasTabularNumbers maxLines={1} className="min-w-0 flex-1">
+            E{epic.id} {epic.title}
+          </Text>
+          <Button
+            label="Go to window"
+            size="sm"
+            variant="ghost"
+            tooltip="Shows the epic's docs window in the Panes view, with this editor over it"
+            data-epic-docs-window={pane.id}
+            onClick={() => onGoToPane(pane.id)}
+          />
+          <Button
+            label="Close"
+            size="sm"
+            variant="secondary"
+            data-epic-editor-close
+            onClick={() => send({ type: 'editor_view', pane_id: pane.id, op: { kind: 'hide' } })}
+          />
+        </HStack>
+        {/* The Agents view leaves its keys to the editor; the prefix still works. */}
+        <div className="relative min-h-0 flex-1" data-page-editor={pane.id}>
+          {editor.held && (
+            <NativeEditor
+              paneId={pane.id}
+              state={pane.editor}
+              visible
+              focused
+              config={editor.config}
+              send={send}
+              onActivate={() => {}}
+            />
+          )}
+        </div>
+      </VStack>
+    );
+  }
 
   return (
     <VStack gap={4} className="min-h-0 min-w-0 flex-1 overflow-auto" data-epic-page={epic.id}>
@@ -368,7 +417,7 @@ export function EpicPage({ epic, tasks, now, request, send, taskRow, onNewTask, 
           <EpicDocs
             epic={epic}
             request={request}
-            send={send}
+            onOpen={(doc) => void openDoc(doc)}
             busy={isBusy('compact')}
             onCompact={(doc) => void compact(doc)}
             onCompactAll={compactAll}
@@ -598,37 +647,46 @@ function EpicConfirm({
   );
 }
 
-/** Opens `path` in the native editor over this tab's last pane, and shows it. */
-function useOpenDoc(send: (msg: ClientMessage) => void) {
-  const navigate = useNavigate();
-  return (path: string) => {
-    const store = useStore.getState();
-    const session = lastSession(store.allSessions);
-    const window = session?.windows[session.active_window];
-    const pane = window?.panes[window.active_pane];
-    if (!pane) {
-      store.showToast('No pane to open the doc over', 'error');
-      return;
-    }
-    send({ type: 'editor_view', pane_id: pane.id, op: { kind: 'open', path, line: null } });
-    // This tab's other surfaces over the pane would hide it.
-    store.hideEditorSurfaces(pane.id);
-    showPanes(navigate, store.allSessions);
-  };
+/**
+ * The native editor of the epic's docs window, shown on its page once a doc
+ * opens there, until the editor is hidden (in any tab) or the Epics tab is
+ * left. `pane` is set while shown; `held` once the Panes view left the pane's
+ * editor to the page, so the tab has one editor per pane.
+ */
+function useDocsEditor(id: number) {
+  const [editing, setEditing] = useState(false);
+  const pane = useStore((s) => docsPane(s.allSessions, id));
+  const config = useStore((s) => s.config);
+  const { pathname } = useLocation();
+  const shown = editing && parseAgentsPath(pathname)?.tab === 'epics' && !!pane?.editor.shown;
+  const paneId = shown ? pane?.id : undefined;
+  const held = useStore((s) => !!paneId && s.pageEditorPaneId === paneId);
+  useEffect(() => {
+    if (editing && !shown) setEditing(false);
+  }, [editing, shown]);
+  useEffect(() => {
+    if (!paneId) return;
+    useStore.getState().setPageEditorPaneId(paneId);
+    return () => {
+      if (useStore.getState().pageEditorPaneId === paneId) useStore.getState().setPageEditorPaneId(null);
+    };
+  }, [paneId]);
+  return { pane: shown ? pane : undefined, held, config, open: () => setEditing(true) };
 }
 
 /** The docs in prompt order, included ones apart from those by reference, each with its switch. */
 function EpicDocs({
   epic,
   request,
-  send,
+  onOpen,
   busy,
   onCompact,
   onCompactAll,
 }: {
   epic: EpicView;
   request: (msg: ClientMessage) => Promise<string | null>;
-  send: (msg: ClientMessage) => void;
+  /** Opens a doc in the editor on the page. */
+  onOpen: (doc: string) => void;
   /** A compaction is starting. */
   busy: boolean;
   onCompact: (doc: string) => void;
@@ -637,16 +695,12 @@ function EpicDocs({
   const compacting = epic.compaction
     ? `compact-${epic.compaction.number} is under way: accept or discard it in History first`
     : null;
-  const openDoc = useOpenDoc(send);
   const [creating, setCreating] = useState(false);
   // Docs whose switch awaits its result.
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
   const included = epic.docs.filter((d) => d.included);
   const referenced = epic.docs.filter((d) => !d.included);
-  const open = (doc: string) => {
-    const path = docPath(epic, doc);
-    if (path) openDoc(path);
-  };
+  const open = onOpen;
   const toggle = async (doc: Doc, include: boolean) => {
     setPending((prev) => new Set(prev).add(doc.path));
     const failure = await request({
@@ -710,8 +764,8 @@ function EpicDocs({
       />
       <HStack gap={2} vAlign="center" hAlign="between" wrap="wrap">
         <Text type="supporting" color="secondary" className="min-w-0 flex-1">
-          Click a doc to edit it in the native editor over your last pane. btmux commits edits once the folder is quiet
-          for 10 seconds.
+          Click a doc to edit it here, in the native editor of the epic's docs window. btmux commits edits once the
+          folder is quiet for 10 seconds.
         </Text>
         <Button label="New doc" icon={<Plus />} size="sm" variant="secondary" onClick={() => setCreating(true)} />
       </HStack>

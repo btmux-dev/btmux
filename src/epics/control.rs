@@ -253,6 +253,9 @@ pub enum EpicAction {
         #[cfg_attr(test, ts(type = "number"))]
         number: u64,
     },
+    /// Open a doc in the native editor over the epic's docs window, a
+    /// window in its session made (in its folder) when missing.
+    OpenDoc { doc: String },
 }
 
 /// Epic `id` as REST and the CLI list it.
@@ -473,6 +476,7 @@ async fn check_role(
             | EpicAction::NewDoc { .. }
             | EpicAction::Revert { .. }
             | EpicAction::Compact { .. }
+            | EpicAction::OpenDoc { .. }
     );
     let refuse = |role| {
         Err(format!(
@@ -532,6 +536,7 @@ fn verb(action: &EpicAction) -> &'static str {
         EpicAction::Compact { .. } => "compact the docs of",
         EpicAction::Accept { .. } => "accept the compaction of",
         EpicAction::Discard { .. } => "discard the compaction of",
+        EpicAction::OpenDoc { .. } => "open the docs of",
     }
 }
 
@@ -655,9 +660,75 @@ async fn act_inner(
         } => {
             planner::start(state, id, repo, planner_starts).await?;
         }
+        EpicAction::OpenDoc { doc } => open_doc(state, &epics, id, &doc).await?,
     }
     let mgr = state.read().await;
     Ok(summary(&mgr, &mgr.tasks.list(), id))
+}
+
+/// Opens `doc` in the native editor over epic `id`'s docs window.
+async fn open_doc(state: &AppState, epics: &Epics, id: EpicId, doc: &str) -> Result<(), String> {
+    let dir = epics.dir(id).ok_or("No folder for the epic")?;
+    let path = existing_doc(&dir, doc).await?;
+    let pane = docs_pane(state, id).await?;
+    let path = crate::fs_ops::client_path(&path);
+    let open = crate::session::EditorViewOp::Open { path, line: None };
+    crate::native_editor::view(state, pane, open).await
+}
+
+/// Doc `doc` in `dir`, as listed: a relative Markdown path, taken as it is
+/// (unlike a new doc's name), to a file inside the folder.
+async fn existing_doc(dir: &std::path::Path, doc: &str) -> Result<std::path::PathBuf, String> {
+    let relative = std::path::Path::new(doc);
+    let plain = !doc.is_empty()
+        && relative
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)));
+    if !plain {
+        return Err(format!("{doc:?} isn't a path in the epic's folder"));
+    }
+    if !doc.ends_with(".md") {
+        return Err(format!("{doc:?} isn't a Markdown doc (.md)"));
+    }
+    let (dir, path, doc) = (dir.to_path_buf(), dir.join(relative), doc.to_string());
+    tokio::task::spawn_blocking(move || {
+        let root = dir
+            .canonicalize()
+            .map_err(|e| format!("Can't read the epic's folder: {e}"))?;
+        let file = path
+            .canonicalize()
+            .map_err(|_| format!("No doc {doc:?} in the epic's folder"))?;
+        if !file.starts_with(&root) || !file.is_file() {
+            return Err(format!("{doc:?} isn't a doc in the epic's folder"));
+        }
+        Ok(path)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Epic `id`'s docs pane, made in its folder if missing, whose editor's
+/// workspace stays the folder wherever its shell goes.
+pub async fn docs_pane(state: &AppState, id: EpicId) -> Result<uuid::Uuid, String> {
+    let mut mgr = state.write().await;
+    // Not for an epic being deleted, whose session goes with it.
+    if mgr.epics.get(id).is_none() || mgr.epics.claimed(id) {
+        return Err(format!("No epic E{id}"));
+    }
+    let dir = mgr.epics.dir(id).ok_or("No folder for the epic")?;
+    let pane = mgr
+        .ensure_owned_pane(
+            crate::session::SessionOwner::Epic { id },
+            crate::session::SystemTag::Docs,
+            "docs",
+            Some(dir.clone()),
+        )
+        .await?;
+    if let Some(pane) = mgr.find_pane_mut(pane) {
+        pane.editor.root = Some(crate::fs_ops::client_path(&dir));
+    }
+    crate::ws::control::broadcast_state(&mgr);
+    Ok(pane)
 }
 
 /// Refuses the compaction's own agent: the user reviews what it did.
