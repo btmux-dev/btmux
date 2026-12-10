@@ -81,14 +81,20 @@ function usePanes(): Map<string, PaneSnapshot> {
   );
 }
 
-/** The epic's planner: its workspace, its agent's pane while that exists, and where it stands. */
-export function usePlanner(epic: EpicView) {
+/** The epic's planner's workspace and where the planner stands. */
+export function usePlannerState(epic: EpicView) {
   const workspaces = useStore((s) => s.workspaces);
   const ws = useMemo(() => plannerWorkspace(epic.id, workspaces), [epic.id, workspaces]);
+  return { ws, state: plannerState(epic, ws) };
+}
+
+/** The epic's planner: its workspace, its agent's pane while that exists, and where it stands. */
+function usePlanner(epic: EpicView) {
+  const { ws, state } = usePlannerState(epic);
   const panes = usePanes();
   const paneId = epic.planner_pane ?? ws?.agent?.pane_id;
   const pane = paneId ? panes.get(paneId) : undefined;
-  return { ws, pane, state: plannerState(epic, ws) };
+  return { ws, pane, state };
 }
 
 interface Confirm {

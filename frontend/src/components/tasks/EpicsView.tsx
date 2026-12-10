@@ -27,7 +27,7 @@ import {
   progressText,
   sortEpics,
 } from '../../lib/epics';
-import { EpicPage, EpicTokens, PLANNER_BADGE, usePlanner } from './EpicPage';
+import { EpicPage, EpicTokens, PLANNER_BADGE, usePlannerState } from './EpicPage';
 import { NewEpicDialog } from './NewEpicDialog';
 import { NewTaskDialog } from './NewTaskDialog';
 import { TaskListRow, useNow } from './TasksView';
@@ -289,7 +289,7 @@ function EpicRow({
 }) {
   const status = epicStatus(epic, tasks);
   const waiting = needsYou(tasks);
-  const planner = usePlanner(epic).state;
+  const planner = usePlannerState(epic).state;
   return (
     <ListItem
       data-epic-row={epic.id}
