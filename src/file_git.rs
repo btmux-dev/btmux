@@ -54,8 +54,10 @@ pub struct GitStatusResult {
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
+#[cfg_attr(test, derive(utoipa::ToSchema))]
 pub struct GitLogRef {
     pub name: String,
+    /// `branch`, `remote`, or `tag`.
     pub kind: String,
 }
 
@@ -66,33 +68,46 @@ const MAX_DIFF_BYTES: usize = 8 * 1024 * 1024;
 const MAX_DIFF_LINE_BYTES: usize = 4096;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
+#[cfg_attr(test, derive(utoipa::ToSchema))]
 pub struct GitLogCommit {
+    /// The full hash.
     pub id: String,
     pub short_id: String,
     pub parents: Vec<String>,
+    /// The message's first line.
     pub summary: String,
     pub author: String,
+    /// Unix seconds.
     pub timestamp: i64,
+    /// Branches and tags pointing at it.
     pub refs: Vec<GitLogRef>,
     pub is_head: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(test, derive(utoipa::ToSchema))]
 pub struct GitLogResult {
+    /// Newest first.
     pub commits: Vec<GitLogCommit>,
+    /// More commits than listed.
     pub truncated: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(test, derive(utoipa::ToSchema))]
 pub struct GitCommitDiff {
     pub commit_id: String,
+    /// Files changed, including any not in `files`.
     pub total_files: usize,
+    /// Lines added in all files.
     pub additions: usize,
     pub deletions: usize,
+    /// The first 1,000 files.
     pub files: Vec<CommitFileDiff>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(test, derive(utoipa::ToSchema))]
 pub struct CommitFileDiff {
     #[serde(flatten)]
     pub diff: FileDiff,
@@ -101,12 +116,16 @@ pub struct CommitFileDiff {
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
+#[cfg_attr(test, derive(utoipa::ToSchema))]
 pub struct DiffLine {
+    /// `+`, `-`, or a space for context.
+    #[cfg_attr(test, schema(value_type = String))]
     pub origin: char,
     pub content: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
+#[cfg_attr(test, derive(utoipa::ToSchema))]
 pub struct DiffHunk {
     pub header: String,
     pub old_start: u32,
@@ -115,11 +134,14 @@ pub struct DiffHunk {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(test, derive(utoipa::ToSchema))]
 pub struct FileDiff {
     pub path: String,
+    /// Its path before a rename.
     pub old_path: Option<String>,
     pub hunks: Vec<DiffHunk>,
     pub is_binary: bool,
+    /// Lines were left out or cut.
     pub truncated: bool,
 }
 
@@ -132,7 +154,15 @@ pub async fn git_status(root: &Path, include_diff_stats: bool) -> Result<GitStat
 
 pub async fn git_log(root: &Path, max_count: usize) -> Result<GitLogResult, String> {
     let root = root.to_path_buf();
-    tokio::task::spawn_blocking(move || git_log_sync(&root, max_count))
+    tokio::task::spawn_blocking(move || git_log_sync(&root, max_count, true))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Like `git_log`, but only HEAD's history.
+pub async fn git_head_log(root: &Path, max_count: usize) -> Result<GitLogResult, String> {
+    let root = root.to_path_buf();
+    tokio::task::spawn_blocking(move || git_log_sync(&root, max_count, false))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -388,7 +418,7 @@ fn git_status_sync(root: &Path, include_diff_stats: bool) -> Result<GitStatusRes
     })
 }
 
-fn git_log_sync(root: &Path, max_count: usize) -> Result<GitLogResult, String> {
+fn git_log_sync(root: &Path, max_count: usize, all_refs: bool) -> Result<GitLogResult, String> {
     let repo = open_repo(root)?;
     let max_count = max_count.max(1);
 
@@ -427,7 +457,7 @@ fn git_log_sync(root: &Path, max_count: usize) -> Result<GitLogResult, String> {
         .set_sorting(Sort::TOPOLOGICAL | Sort::TIME)
         .map_err(|e| format!("Failed to sort history: {}", e))?;
 
-    let has_refs = revwalk.push_glob("refs/*").is_ok();
+    let has_refs = all_refs && revwalk.push_glob("refs/*").is_ok();
     let has_head = if head_oid.is_some() {
         revwalk
             .push_head()
@@ -1447,7 +1477,7 @@ mod tests {
         let commit = repo.find_commit(oid).unwrap();
         repo.branch("feature", &commit, false).unwrap();
 
-        let log = git_log_sync(&root, 10).unwrap();
+        let log = git_log_sync(&root, 10, true).unwrap();
         assert_eq!(log.commits.len(), 1);
         assert!(!log.truncated);
         assert_eq!(log.commits[0].summary, "initial");

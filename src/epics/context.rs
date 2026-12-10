@@ -33,6 +33,10 @@ pub struct Quoted {
     pub commit: String,
     #[serde(default)]
     pub by_reference: BTreeSet<String>,
+    /// Estimated tokens of the docs it quoted in full.
+    #[serde(default)]
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub tokens: Option<u64>,
 }
 
 /// Follow-ups longer than this name the changed docs instead.
@@ -70,14 +74,18 @@ enum Shown<'a> {
     Listed(String),
 }
 
+/// Estimated tokens of `docs` but those in `by_reference`.
+fn included_tokens(docs: &BTreeMap<String, String>, by_reference: &BTreeSet<String>) -> u64 {
+    docs.iter()
+        .filter(|(path, _)| !by_reference.contains(*path))
+        .map(|(_, text)| docs::tokens(text))
+        .sum()
+}
+
 impl View {
     /// Estimated tokens of the included docs.
     pub fn tokens(&self) -> u64 {
-        self.docs
-            .iter()
-            .filter(|(path, _)| !self.quoted.by_reference.contains(*path))
-            .map(|(_, text)| docs::tokens(text))
-            .sum()
+        included_tokens(&self.docs, &self.quoted.by_reference)
     }
 
     fn shown(&self) -> BTreeMap<&str, Shown<'_>> {
@@ -195,10 +203,15 @@ pub async fn quote_now(state: &AppState, id: EpicId) -> Result<Quoted, String> {
     let commit = folder::head(&dir)
         .await
         .ok_or_else(|| format!("E{id}'s docs folder {} has no commit", dir.display()))?;
+    let docs = folder::docs_at(&dir, &commit)
+        .await
+        .map_err(|error| format!("Can't read E{id}'s docs: {error}"))?;
+    let tokens = included_tokens(&docs, &epic.by_reference);
     Ok(Quoted {
         epic: id,
         commit,
         by_reference: epic.by_reference,
+        tokens: Some(tokens),
     })
 }
 

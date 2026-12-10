@@ -929,6 +929,7 @@ impl BtmuxMcpServer {
             },
             TaskActionName::Start => TaskAction::Start {
                 request: draft.map(Box::new),
+                epic: None,
             },
             TaskActionName::SetDependencies => TaskAction::SetDependencies {
                 dependencies: dependencies.ok_or_else(|| {

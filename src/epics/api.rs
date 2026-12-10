@@ -21,7 +21,14 @@ pub fn routes() -> Router<AppState> {
         .route("/api/epics/{epic_id}", get(get_epic))
         .route("/api/epics/{epic_id}/context", get(epic_context))
         .route("/api/epics/{epic_id}/action", post(epic_action))
+        .route("/api/epics/{epic_id}/history", get(epic_history))
+        .route("/api/epics/{epic_id}/history/{commit}", get(epic_commit))
 }
+
+/// The most commits a history lists.
+const HISTORY: usize = 500;
+/// Lines of context around a commit's changes.
+const CONTEXT_LINES: u32 = 3;
 
 fn no_epic(id: EpicId) -> Response {
     (StatusCode::NOT_FOUND, format!("No epic E{id}")).into_response()
@@ -152,4 +159,88 @@ pub(crate) async fn epic_action(
         Ok(None) => StatusCode::NO_CONTENT.into_response(),
         Err(error) => (StatusCode::CONFLICT, error).into_response(),
     }
+}
+
+#[cfg_attr(test, utoipa::path(
+    get,
+    path = "/api/epics/{epic_id}/history",
+    tag = "Epics",
+    operation_id = "get-an-epics-history",
+    summary = "Get an epic's history",
+    description = "The commits of its docs folder's current branch (HEAD), newest first, at most 500: btmux's own (log entries) and the edits of people and agents, committed once the folder is quiet.",
+    params(
+        ("epic_id" = u64, Path, description = "Epic number"),
+    ),
+    responses(
+        (status = 200, description = "The commits", body = crate::file_git::GitLogResult),
+        (status = 404, description = "No such epic", body = String, content_type = "text/plain"),
+        (status = 409, description = "Its folder can't be read", body = String, content_type = "text/plain"),
+    ),
+))]
+pub(crate) async fn epic_history(
+    State(state): State<AppState>,
+    Path(id): Path<EpicId>,
+) -> Response {
+    let Some(dir) = folder(&state, id).await else {
+        return no_epic(id);
+    };
+    // Not a repository above it, which discovery would find.
+    if !dir.join(".git").exists() {
+        let error = format!("E{id}'s docs folder isn't a Git repository");
+        return (StatusCode::CONFLICT, error).into_response();
+    }
+    match crate::file_git::git_head_log(&dir, HISTORY).await {
+        Ok(log) => Json(log).into_response(),
+        Err(error) => (StatusCode::CONFLICT, error).into_response(),
+    }
+}
+
+#[cfg_attr(test, utoipa::path(
+    get,
+    path = "/api/epics/{epic_id}/history/{commit}",
+    tag = "Epics",
+    operation_id = "get-an-epic-commit",
+    summary = "Get a commit of an epic's docs",
+    description = "What a commit in its history changed, file by file. Long diffs are cut, with exact totals.",
+    params(
+        ("epic_id" = u64, Path, description = "Epic number"),
+        ("commit" = String, Path, description = "The commit's full hash"),
+    ),
+    responses(
+        (status = 200, description = "Its changes", body = crate::file_git::GitCommitDiff),
+        (status = 404, description = "No such epic or commit", body = String, content_type = "text/plain"),
+    ),
+))]
+pub(crate) async fn epic_commit(
+    State(state): State<AppState>,
+    Path((id, commit)): Path<(EpicId, String)>,
+) -> Response {
+    let Some(dir) = folder(&state, id)
+        .await
+        .filter(|dir| dir.join(".git").exists())
+    else {
+        return no_epic(id);
+    };
+    let missing = || {
+        (
+            StatusCode::NOT_FOUND,
+            format!("No commit {commit} in E{id}'s history"),
+        )
+            .into_response()
+    };
+    // Only what Revert accepts.
+    let Ok(full) = super::folder::in_history(&dir, &commit).await else {
+        return missing();
+    };
+    match crate::file_git::git_commit_diff(&dir, &full, CONTEXT_LINES).await {
+        Ok(diff) => Json(diff).into_response(),
+        Err(_) => missing(),
+    }
+}
+
+/// Epic `id`'s folder, if it exists.
+async fn folder(state: &AppState, id: EpicId) -> Option<std::path::PathBuf> {
+    let mgr = state.read().await;
+    mgr.epics.get(id)?;
+    mgr.epics.dir(id)
 }

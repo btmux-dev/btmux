@@ -4854,6 +4854,161 @@
         }
       }
     },
+    "/api/epics/{epic_id}/history": {
+      "get": {
+        "tags": [
+          "Epics"
+        ],
+        "summary": "Get an epic's history",
+        "description": "The commits of its docs folder's current branch (HEAD), newest first, at most 500: btmux's own (log entries) and the edits of people and agents, committed once the folder is quiet.",
+        "operationId": "get-an-epics-history",
+        "parameters": [
+          {
+            "name": "epic_id",
+            "in": "path",
+            "description": "Epic number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The commits",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitLogResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A malformed ID",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong access token",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+          },
+          "404": {
+            "description": "No such epic",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Its folder can't be read",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/epics/{epic_id}/history/{commit}": {
+      "get": {
+        "tags": [
+          "Epics"
+        ],
+        "summary": "Get a commit of an epic's docs",
+        "description": "What a commit in its history changed, file by file. Long diffs are cut, with exact totals.",
+        "operationId": "get-an-epic-commit",
+        "parameters": [
+          {
+            "name": "epic_id",
+            "in": "path",
+            "description": "Epic number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "commit",
+            "in": "path",
+            "description": "The commit's full hash",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Its changes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitCommitDiff"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A malformed ID",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong access token",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+          },
+          "404": {
+            "description": "No such epic or commit",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/panes/{pane_id}/worktree": {
       "post": {
         "tags": [
@@ -7092,6 +7247,30 @@
         ],
         "description": "Why a cleanup was refused."
       },
+      "CommitFileDiff": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/FileDiff"
+          },
+          {
+            "type": "object",
+            "required": [
+              "additions",
+              "deletions"
+            ],
+            "properties": {
+              "additions": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "deletions": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        ]
+      },
       "ContextUsage": {
         "type": "object",
         "description": "How full the agent's context window is.",
@@ -7422,6 +7601,52 @@
         },
         "additionalProperties": false
       },
+      "DiffHunk": {
+        "type": "object",
+        "required": [
+          "header",
+          "old_start",
+          "new_start",
+          "lines"
+        ],
+        "properties": {
+          "header": {
+            "type": "string"
+          },
+          "old_start": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "new_start": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiffLine"
+            }
+          }
+        }
+      },
+      "DiffLine": {
+        "type": "object",
+        "required": [
+          "origin",
+          "content"
+        ],
+        "properties": {
+          "origin": {
+            "type": "string",
+            "description": "`+`, `-`, or a space for context."
+          },
+          "content": {
+            "type": "string"
+          }
+        }
+      },
       "DiskInfo": {
         "type": "object",
         "required": [
@@ -7648,6 +7873,44 @@
                 "type": "string",
                 "enum": [
                   "reference"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Create a doc, headed by its name, and commit it.",
+            "required": [
+              "doc",
+              "type"
+            ],
+            "properties": {
+              "doc": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "new_doc"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Undo a commit of its folder with a new commit, after committing\npending edits. Refused for the first commit and when later edits\nconflict with it.",
+            "required": [
+              "commit",
+              "type"
+            ],
+            "properties": {
+              "commit": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "revert"
                 ]
               }
             }
@@ -8600,6 +8863,40 @@
           "process"
         ]
       },
+      "FileDiff": {
+        "type": "object",
+        "required": [
+          "path",
+          "hunks",
+          "is_binary",
+          "truncated"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "old_path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its path before a rename."
+          },
+          "hunks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiffHunk"
+            }
+          },
+          "is_binary": {
+            "type": "boolean"
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "Lines were left out or cut."
+          }
+        }
+      },
       "FileEdit": {
         "type": "object",
         "description": "One file's change: its text before and after, or a unified diff.",
@@ -8647,6 +8944,128 @@
           "gitlab",
           "gitea"
         ]
+      },
+      "GitCommitDiff": {
+        "type": "object",
+        "required": [
+          "commit_id",
+          "total_files",
+          "additions",
+          "deletions",
+          "files"
+        ],
+        "properties": {
+          "commit_id": {
+            "type": "string"
+          },
+          "total_files": {
+            "type": "integer",
+            "description": "Files changed, including any not in `files`.",
+            "minimum": 0
+          },
+          "additions": {
+            "type": "integer",
+            "description": "Lines added in all files.",
+            "minimum": 0
+          },
+          "deletions": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CommitFileDiff"
+            },
+            "description": "The first 1,000 files."
+          }
+        }
+      },
+      "GitLogCommit": {
+        "type": "object",
+        "required": [
+          "id",
+          "short_id",
+          "parents",
+          "summary",
+          "author",
+          "timestamp",
+          "refs",
+          "is_head"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The full hash."
+          },
+          "short_id": {
+            "type": "string"
+          },
+          "parents": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "summary": {
+            "type": "string",
+            "description": "The message's first line."
+          },
+          "author": {
+            "type": "string"
+          },
+          "timestamp": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "refs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GitLogRef"
+            },
+            "description": "Branches and tags pointing at it."
+          },
+          "is_head": {
+            "type": "boolean"
+          }
+        }
+      },
+      "GitLogRef": {
+        "type": "object",
+        "required": [
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`branch`, `remote`, or `tag`."
+          }
+        }
+      },
+      "GitLogResult": {
+        "type": "object",
+        "required": [
+          "commits",
+          "truncated"
+        ],
+        "properties": {
+          "commits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GitLogCommit"
+            },
+            "description": "Newest first."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "More commits than listed."
+          }
+        }
       },
       "GuestShell": {
         "type": "string",
@@ -10633,6 +11052,15 @@
               "type": "string"
             },
             "uniqueItems": true
+          },
+          "tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Estimated tokens of the docs it quoted in full.",
+            "minimum": 0
           }
         }
       },
@@ -12131,6 +12559,15 @@
                     "type": "null"
                   }
                 ]
+              },
+              "epic": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "Moves it into an epic (`null`: out of one) as it starts.",
+                "minimum": 0
               },
               "type": {
                 "type": "string",

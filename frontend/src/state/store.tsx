@@ -66,6 +66,8 @@ interface AppStore {
   workspaces: Workspace[];
   setWorkspaces: (workspaces: Workspace[]) => void;
   epics: EpicView[];
+  /** Whether the server has sent its epics yet. */
+  epicsLoaded: boolean;
   setEpics: (epics: EpicView[]) => void;
   taskProfiles: TaskProfile[];
   setTaskProfiles: (taskProfiles: TaskProfile[]) => void;
@@ -95,6 +97,8 @@ interface AppStore {
   newTaskRequested: boolean;
   // The new-workspace action, likewise for the Workspaces tab, with the repository to start from.
   newWorkspaceRequested: { repo: string } | null;
+  // The new-epic action, likewise for the New epic dialog on the Tasks tab, with the repository to start from.
+  newEpicRequested: { repo: string } | null;
   // The phone-width sidebar drawer, opened from the status bar.
   mobileNavOpen: boolean;
   // Neovim surface (prefix + e with editor = neovim), pinned over nvimPaneId.
@@ -179,6 +183,7 @@ interface AppStore {
   setSwitcherOpen: (open: boolean) => void;
   setNewTaskRequested: (requested: boolean) => void;
   setNewWorkspaceRequested: (requested: { repo: string } | null) => void;
+  setNewEpicRequested: (requested: { repo: string } | null) => void;
   setMobileNavOpen: (open: boolean) => void;
   showToast: (
     message: string,
@@ -341,7 +346,8 @@ export const useStore = create<AppStore>((set, get) => ({
   workspaces: [],
   setWorkspaces: (workspaces) => set({ workspaces }),
   epics: [],
-  setEpics: (epics) => set({ epics }),
+  epicsLoaded: false,
+  setEpics: (epics) => set({ epics, epicsLoaded: true }),
   taskProfiles: [],
   setTaskProfiles: (taskProfiles) => set({ taskProfiles }),
   setForges: (statuses) => set({ forges: new Map(statuses.map((s) => [forgeKey(s.repo_id, s.branch), s])) }),
@@ -368,6 +374,7 @@ export const useStore = create<AppStore>((set, get) => ({
   switcherOpen: false,
   newTaskRequested: false,
   newWorkspaceRequested: null,
+  newEpicRequested: null,
   mobileNavOpen: false,
   nvimOpen: false,
   nvimPaneId: null,
@@ -480,6 +487,7 @@ export const useStore = create<AppStore>((set, get) => ({
   setSwitcherOpen: (open) => set({ switcherOpen: open }),
   setNewTaskRequested: (newTaskRequested) => set({ newTaskRequested }),
   setNewWorkspaceRequested: (newWorkspaceRequested) => set({ newWorkspaceRequested }),
+  setNewEpicRequested: (newEpicRequested) => set({ newEpicRequested }),
   setMobileNavOpen: (open) => set({ mobileNavOpen: open }),
   // One surface per pane: opening one over another's pane closes the other.
   setNvimOpen: (open, paneId) =>

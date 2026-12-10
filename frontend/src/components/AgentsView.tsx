@@ -25,7 +25,7 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Selector, SelectorOption, type SelectorOptionData } from '@astryxdesign/core/Selector';
-import { Bot, Eye, EyeOff, MessagesSquare, Plus, RotateCcw, X } from 'lucide-react';
+import { Bot, Eye, EyeOff, Layers, MessagesSquare, Plus, RotateCcw, X } from 'lucide-react';
 import { forgeKey, useStore } from '../state/store';
 import { ClientMessage } from '../protocol/messages';
 import type { AgentStatus, PaneGit } from '../state/types';
@@ -49,7 +49,16 @@ import { cycleTabs, enterTabPanel, TABLIST } from '../lib/tabKeys';
 import { NARROW_QUERY } from '../lib/touch';
 import { ChatContext } from './ChatContext';
 import { RouterLink } from './RouterLink';
-import { AGENTS_TABS, agentsTabPath, taskPath, workspacePath, type AgentsRoute, type AgentsTab } from '../lib/views';
+import {
+  AGENTS_TABS,
+  agentsTabPath,
+  epicPath,
+  taskPath,
+  workspacePath,
+  type AgentsRoute,
+  type AgentsTab,
+} from '../lib/views';
+import { NewEpicDialog } from './tasks/NewEpicDialog';
 
 interface Props {
   /** What the URL shows; null while the Panes view is shown, which keeps this mounted but hidden. */
@@ -281,14 +290,18 @@ export function AgentsView({ route, send, request }: Props) {
     route &&
     (route.tab !== lastRoute.tab ||
       route.taskId !== lastRoute.taskId ||
-      (route.workspaceId ?? null) !== (lastRoute.workspaceId ?? null))
+      (route.workspaceId ?? null) !== (lastRoute.workspaceId ?? null) ||
+      (route.epicId ?? null) !== (lastRoute.epicId ?? null))
   )
     setLastRoute(route);
   const { tab: view, taskId } = route ?? lastRoute;
   const workspaceId = (route ?? lastRoute).workspaceId ?? null;
-  // The task the Tasks tab showed last, which its tab link returns to; likewise the workspace.
+  const epicId = (route ?? lastRoute).epicId ?? null;
+  // The task or epic the Tasks tab showed last, which its tab link returns to; likewise the workspace.
   const [lastTaskId, setLastTaskId] = useState(taskId);
   if (view === 'tasks' && taskId !== lastTaskId) setLastTaskId(taskId);
+  const [lastEpicId, setLastEpicId] = useState(epicId);
+  if (view === 'tasks' && epicId !== lastEpicId) setLastEpicId(epicId);
   const [lastWorkspaceId, setLastWorkspaceId] = useState(workspaceId);
   if (view === 'workspaces' && workspaceId !== lastWorkspaceId) setLastWorkspaceId(workspaceId);
   const needsYou = useStore((s) => needsYouCount(s.tasks));
@@ -463,6 +476,9 @@ export function AgentsView({ route, send, request }: Props) {
   const [creatingTask, setCreatingTask] = useState(false);
   // Leaving the tab unmounts the dialog: don't reopen it on return.
   if (creatingTask && (!open || view !== 'tasks')) setCreatingTask(false);
+  // The New epic dialog's primary repository while it's open.
+  const [creatingEpic, setCreatingEpic] = useState<string | null>(null);
+  if (creatingEpic !== null && (!open || view !== 'tasks')) setCreatingEpic(null);
   const workspacesKeys = useRef<WorkspacesKeys>(null);
   // The New workspace dialog's repository while it's open.
   const [creatingWorkspace, setCreatingWorkspace] = useState<string | null>(null);
@@ -583,11 +599,13 @@ export function AgentsView({ route, send, request }: Props) {
   };
 
   const tabPath = (tab: AgentsTab) =>
-    tab === 'tasks' && lastTaskId !== null
-      ? taskPath(lastTaskId)
-      : tab === 'workspaces' && lastWorkspaceId !== null
-        ? workspacePath(lastWorkspaceId)
-        : agentsTabPath(tab);
+    tab === 'tasks' && lastEpicId !== null
+      ? epicPath(lastEpicId)
+      : tab === 'tasks' && lastTaskId !== null
+        ? taskPath(lastTaskId)
+        : tab === 'workspaces' && lastWorkspaceId !== null
+          ? workspacePath(lastWorkspaceId)
+          : agentsTabPath(tab);
   const changeView = (value: AgentsTab) => {
     navigate(tabPath(value));
     // A tab keeping focus would take the view's keys.
@@ -596,9 +614,15 @@ export function AgentsView({ route, send, request }: Props) {
   // Selecting a task is a step in history; moving through the list with keys replaces it.
   const selectTask = useCallback(
     (id: number | null, replace = false) => {
-      if (id !== taskId) navigate(id === null ? agentsTabPath('tasks') : taskPath(id), { replace });
+      if (id !== taskId || epicId !== null) navigate(id === null ? agentsTabPath('tasks') : taskPath(id), { replace });
     },
-    [taskId, navigate],
+    [taskId, epicId, navigate],
+  );
+  const selectEpic = useCallback(
+    (id: number, replace = false) => {
+      if (id !== epicId) navigate(epicPath(id), { replace });
+    },
+    [epicId, navigate],
   );
 
   const selectWorkspace = useCallback(
@@ -632,6 +656,21 @@ export function AgentsView({ route, send, request }: Props) {
     focusDialog();
     setCreatingTask(true);
   }, [focusDialog]);
+  const createEpic = useCallback(
+    (repo: string) => {
+      focusDialog();
+      setCreatingEpic(repo);
+    },
+    [focusDialog],
+  );
+  // The new-epic action, likewise.
+  const newEpicRequested = useStore((s) => s.newEpicRequested);
+  useEffect(() => {
+    if (!newEpicRequested || !open || view !== 'tasks') return;
+    useStore.getState().setNewEpicRequested(null);
+    createEpic(newEpicRequested.repo);
+  }, [newEpicRequested, open, view, createEpic]);
+
   // The new-task action, once the Tasks tab shows; earlier, leaving the tab would close it.
   const newTaskRequested = useStore((s) => s.newTaskRequested);
   useEffect(() => {
@@ -1109,6 +1148,12 @@ export function AgentsView({ route, send, request }: Props) {
           }
         }}
       />
+      <NewEpicDialog
+        isOpen={open && creatingEpic !== null}
+        repo={creatingEpic ?? ''}
+        onClose={() => setCreatingEpic(null)}
+        onCreated={(id) => navigate(epicPath(id))}
+      />
       <AgentBroadcastDialog
         isOpen={open && broadcasting}
         targets={broadcastTargets}
@@ -1154,6 +1199,24 @@ export function AgentsView({ route, send, request }: Props) {
                         // A focused control in the header would take the view's keys.
                         focusDialog();
                       }}
+                    />
+                  )}
+                  {isNarrow ? (
+                    <IconButton
+                      label="New epic"
+                      tooltip="New epic"
+                      icon={<Layers />}
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => createEpic('')}
+                    />
+                  ) : (
+                    <Button
+                      label="New epic"
+                      icon={<Layers />}
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => createEpic('')}
                     />
                   )}
                   {isNarrow ? (
@@ -1243,6 +1306,8 @@ export function AgentsView({ route, send, request }: Props) {
                   keys={tasksKeys}
                   selectedId={taskId}
                   onSelect={selectTask}
+                  selectedEpicId={epicId}
+                  onSelectEpic={selectEpic}
                   layout={tasksLayout}
                   onLayoutChange={changeTasksLayout}
                   creating={creatingTask}

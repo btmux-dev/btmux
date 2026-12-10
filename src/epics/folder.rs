@@ -2,7 +2,7 @@
 //! it needs no user Git config. Run off every lock.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Component, Path};
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -220,6 +220,173 @@ pub async fn docs_at(dir: &Path, commit: &str) -> Result<BTreeMap<String, String
     Ok(docs)
 }
 
+/// What Git operation the folder is in the middle of, if any (a merge,
+/// rebase, cherry-pick, or revert, or unmerged paths), which btmux leaves
+/// to whoever started it.
+pub async fn busy(dir: &Path) -> Result<Option<&'static str>, String> {
+    let git_dir = dir.join(".git");
+    for (name, what) in [
+        ("MERGE_HEAD", "a merge"),
+        ("rebase-merge", "a rebase"),
+        ("rebase-apply", "a rebase"),
+        ("CHERRY_PICK_HEAD", "a cherry-pick"),
+        ("REVERT_HEAD", "a revert"),
+        ("sequencer", "a revert or cherry-pick"),
+    ] {
+        if tokio::fs::symlink_metadata(git_dir.join(name))
+            .await
+            .is_ok()
+        {
+            return Ok(Some(what));
+        }
+    }
+    let unmerged = git(dir, &["ls-files", "-u", "-z"]).await?;
+    Ok((!unmerged.is_empty()).then_some("a merge (unmerged paths)"))
+}
+
+/// The full hash of `commit` if it is in the folder's history (HEAD or
+/// an ancestor of it).
+pub async fn in_history(dir: &Path, commit: &str) -> Result<String, String> {
+    let commit = commit.trim();
+    if commit.len() < 4 || !commit.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(format!("{commit:?} isn't a commit"));
+    }
+    let missing = || format!("No commit {commit} in the epic's history");
+    let full = git(
+        dir,
+        &[
+            "rev-parse",
+            "--verify",
+            "-q",
+            &format!("{commit}^{{commit}}"),
+        ],
+    )
+    .await
+    .map_err(|_| missing())?;
+    let full = String::from_utf8_lossy(&full).trim().to_string();
+    let mut ancestor = command(dir);
+    ancestor.args(["merge-base", "--is-ancestor", &full, "HEAD"]);
+    if !run(ancestor).await?.status.success() {
+        return Err(missing());
+    }
+    Ok(full)
+}
+
+/// Reverts `commit` with a new commit: refused for the folder's first
+/// commit, one outside its history, and one later edits conflict with.
+/// Run under the folder's Git lock with no operation in progress (`busy`).
+pub async fn revert(dir: &Path, commit: &str) -> Result<(), String> {
+    let full = in_history(dir, commit).await?;
+    let parents = git(dir, &["rev-list", "--parents", "-n", "1", &full]).await?;
+    let parents = String::from_utf8_lossy(&parents).split_whitespace().count() - 1;
+    if parents == 0 {
+        return Err("The epic's first commit can't be reverted".into());
+    }
+    if let Some(what) = busy(dir).await? {
+        return Err(format!("The epic's folder is in the middle of {what}"));
+    }
+    let mut args = vec!["revert", "--no-edit"];
+    // A merge (an accepted compaction) reverts to its first parent.
+    if parents > 1 {
+        args.extend(["-m", "1"]);
+    }
+    args.push(&full);
+    if let Err(error) = git(dir, &args).await {
+        // Only the revert started here, as none was in progress.
+        if busy(dir).await.ok().flatten().is_some() {
+            let _ = git(dir, &["revert", "--abort"]).await;
+        }
+        return Err(format!(
+            "Can't revert {}: later edits conflict with it ({error})",
+            &full[..12]
+        ));
+    }
+    Ok(())
+}
+
+/// Creates the doc `doc` (a checked path in the folder), headed by its
+/// name, and commits it; refused if it exists or Git ignores it. Run under
+/// the folder's Git lock.
+pub async fn create_doc(dir: &Path, doc: &str) -> Result<(), String> {
+    let parts: Vec<&str> = doc.split('/').collect();
+    for part in &parts {
+        if part.starts_with('.') {
+            return Err(format!("{doc} is hidden: name it without a leading dot"));
+        }
+        // One plain name on this platform: no root, drive, or separator.
+        let mut components = Path::new(part).components();
+        let plain = matches!(
+            (components.next(), components.next()),
+            (Some(Component::Normal(name)), None) if name == std::ffi::OsStr::new(part)
+        );
+        if !plain {
+            return Err(format!("{doc:?} isn't a path in the epic's folder"));
+        }
+    }
+    let mut ignored = command(dir);
+    ignored.args(["check-ignore", "-q", "--", doc]);
+    match run(ignored).await?.status.code() {
+        Some(1) => {}
+        Some(0) => return Err(format!("{doc} is ignored by the folder's .gitignore")),
+        _ => return Err(format!("Can't tell whether Git ignores {doc}")),
+    }
+    // Folders one at a time, never through a symlink or out of the folder.
+    let mut path = dir.to_path_buf();
+    for part in &parts[..parts.len() - 1] {
+        path.push(part);
+        match tokio::fs::symlink_metadata(&path).await {
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => return Err(format!("{} isn't a folder", path.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                tokio::fs::create_dir(&path)
+                    .await
+                    .map_err(|e| format!("Can't create {}: {e}", path.display()))?;
+            }
+            Err(e) => return Err(format!("Can't read {}: {e}", path.display())),
+        }
+    }
+    let inside = match (
+        tokio::fs::canonicalize(&path).await,
+        tokio::fs::canonicalize(dir).await,
+    ) {
+        (Ok(parent), Ok(dir)) => parent.starts_with(dir),
+        _ => false,
+    };
+    if !inside {
+        return Err(format!("{doc} isn't in the epic's folder"));
+    }
+    path.push(parts[parts.len() - 1]);
+    let name = parts[parts.len() - 1].trim_end_matches(".md");
+    // Never an existing file or symlink.
+    let mut file = tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .await
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::AlreadyExists => format!("{doc} exists already"),
+            _ => format!("Can't create {doc}: {e}"),
+        })?;
+    file.write_all(format!("# {name}\n").as_bytes())
+        .await
+        .map_err(|e| format!("Can't write {doc}: {e}"))?;
+    drop(file);
+    let committed = match commit(dir, &format!("Add {doc}")).await {
+        Ok(committed) => committed,
+        Err(error) => {
+            let _ = tokio::fs::remove_file(&path).await;
+            return Err(error);
+        }
+    };
+    let mut tracked = command(dir);
+    tracked.args(["cat-file", "-e", &format!("HEAD:{doc}")]);
+    if committed && run(tracked).await?.status.success() {
+        return Ok(());
+    }
+    let _ = tokio::fs::remove_file(&path).await;
+    Err(format!("Git didn't commit {doc}"))
+}
+
 /// The diff of `paths` from commit `from` to `to`.
 pub async fn diff_paths(
     dir: &Path,
@@ -289,5 +456,31 @@ mod tests {
             .unwrap();
         assert!(diff.contains("+# API"), "{diff}");
         assert!(!diff.contains("image.png"), "{diff}");
+    }
+
+    #[tokio::test]
+    async fn history_is_head_only() {
+        let root = crate::epics::Scratch::new();
+        let dir = root.path().join("1");
+        let first = create(&dir, "Ship it", "").await.unwrap();
+        // A commit on another branch, as a compaction's would be.
+        git(&dir, &["checkout", "-q", "-b", "side"]).await.unwrap();
+        std::fs::write(dir.join("side.md"), "x").unwrap();
+        assert!(commit(&dir, "Side").await.unwrap());
+        let side = head(&dir).await.unwrap();
+        git(&dir, &["checkout", "-q", "main"]).await.unwrap();
+        assert_eq!(in_history(&dir, &first).await.unwrap(), first);
+        assert_eq!(in_history(&dir, &first[..8]).await.unwrap(), first);
+        for refused in [side.as_str(), "HEAD", "--all", "0123456789"] {
+            assert!(in_history(&dir, refused).await.is_err(), "{refused}");
+        }
+        assert!(revert(&dir, &side).await.is_err());
+        let ids = |log: crate::file_git::GitLogResult| {
+            log.commits.into_iter().map(|c| c.id).collect::<Vec<_>>()
+        };
+        let all = ids(crate::file_git::git_log(&dir, 10).await.unwrap());
+        assert_eq!(all, [side.clone(), first.clone()]);
+        let heads = ids(crate::file_git::git_head_log(&dir, 10).await.unwrap());
+        assert_eq!(heads, [first]);
     }
 }

@@ -733,7 +733,10 @@ mod tests {
         assert!(act(&state, caller, id, update(invalid.clone()))
             .await
             .is_err());
-        let start_with = |request| TaskAction::Start { request };
+        let start_with = |request| TaskAction::Start {
+            request,
+            epic: None,
+        };
         assert!(act(&state, caller, id, start_with(Some(Box::new(invalid))))
             .await
             .is_err());
@@ -833,6 +836,7 @@ mod tests {
             draft.id,
             TaskAction::Start {
                 request: Some(Box::new(request())),
+                epic: None,
             },
         )
         .await
@@ -858,7 +862,10 @@ mod tests {
             &state,
             anyone,
             draft.id,
-            TaskAction::Start { request: None },
+            TaskAction::Start {
+                request: None,
+                epic: None,
+            },
         )
         .await
         .unwrap();
