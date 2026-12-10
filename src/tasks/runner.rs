@@ -1207,8 +1207,19 @@ async fn launch(state: &AppState, task: &Placed, index: usize) -> Result<(), Str
     let quoted = crate::epics::context::quote_for(state, task, step).await?;
     if task.follows_up(step) {
         if let Some(pane) = task.follow_up_pane(step) {
-            let alive = agent_alive(&*state.read().await, task, pane)
-                && !replace_unrooted(state, task, step, pane, quoted.as_ref()).await;
+            let alive = agent_alive(&*state.read().await, task, pane);
+            let replaced =
+                alive && replace_unrooted(state, task, step, pane, quoted.as_ref()).await;
+            if replaced && step.adopted {
+                // A new agent takes it; the borrowed one's chat stays its workspace's.
+                state.read().await.tasks.update(task.id, |t| {
+                    if let Some(step) = t.steps.get_mut(index) {
+                        step.adopted = false;
+                        step.chat = None;
+                    }
+                });
+            }
+            let alive = alive && !replaced;
             let role = if step.kind.by_planner() {
                 "planner"
             } else {
