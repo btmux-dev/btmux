@@ -48,6 +48,18 @@
   text-overflow: ellipsis;
 }
 
+/* ChatLayout's dock blurs the transcript under it with a backdrop-filter layer
+   (before the composer), which Chrome lets smear the frame's rounded corners
+   and iOS paints over the composer. The dock's own background fades the
+   transcript out instead: a parent's background always paints under its
+   children. */
+[data-chat-scroller] > :last-child > :nth-last-child(2) {
+  display: none;
+}
+[data-chat-scroller] > :last-child {
+  background: linear-gradient(to bottom, transparent, var(--btm-chat-background) 24px);
+}
+
 /* Native color input drawn as a plain swatch. */
 .btm-color-swatch {
   appearance: none;

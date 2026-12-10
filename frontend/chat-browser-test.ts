@@ -452,8 +452,23 @@ try {
   await page.getByRole('button', { name: 'Show chat', exact: true }).first().click();
   await surface(page, claude).waitFor({ state: 'visible' });
 
-  // A reply while scrolled up shows New messages, which goes once scrolled back down.
   const scroller = surface(page, claude).locator('[data-chat-scroller]');
+  // ChatLayout's blur layer is hidden and the dock fades the transcript instead
+  // (index.css), so its selectors must still find them.
+  const dock = await scroller.evaluate((el) => {
+    const container = el.lastElementChild!;
+    const blur = container.children[container.children.length - 2];
+    return {
+      blur: getComputedStyle(blur).backdropFilter || getComputedStyle(blur).getPropertyValue('-webkit-backdrop-filter'),
+      shown: getComputedStyle(blur).display !== 'none',
+      fade: getComputedStyle(container).backgroundImage,
+      composer: !!container.querySelector('[contenteditable], textarea'),
+    };
+  });
+  assert(dock.blur.includes('blur') && !dock.shown, JSON.stringify(dock));
+  assert(dock.fade.includes('linear-gradient') && dock.composer, JSON.stringify(dock));
+
+  // A reply while scrolled up shows New messages, which goes once scrolled back down.
   const newMessages = surface(page, claude).getByRole('button', { name: 'New messages', exact: true });
   await until('a scrollable chat', () => scroller.evaluate((el) => el.scrollHeight > el.clientHeight + 200));
   // Scrolled directly: under the pointer, a code block or formula may take the wheel.

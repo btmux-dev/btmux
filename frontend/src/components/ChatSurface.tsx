@@ -205,6 +205,8 @@ export function ChatSurface({
         visibility: visible ? undefined : 'hidden',
         background: theme.background,
         color: theme.foreground,
+        // The dock's fade (index.css).
+        ['--btm-chat-background' as string]: theme.background,
       }}
     >
       <HStack gap={2} vAlign="start" className="shrink-0 px-2 py-1" data-chat-header>

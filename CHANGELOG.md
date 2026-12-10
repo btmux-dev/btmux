@@ -61,6 +61,9 @@ actions, saved state, and API types can change in any release.
   every client once the pane is viewed in any of them or its agent is working
   again, a task's once it no longer needs you, and a pane shows one toast at
   a time.
+- A chat's composer no longer blurs over the chat's rounded bottom corners
+  in Chrome or over its own buttons on iOS; messages fade out under it
+  instead.
 
 ## [0.0.245] - 2026-12-08
 
