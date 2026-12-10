@@ -1291,6 +1291,7 @@ mod tests {
         WindowSnapshot {
             id,
             name: name.into(),
+            tag: None,
             panes: panes.iter().map(|&p| pane(p)).collect(),
             active_pane: 0,
             layout: Layout::Leaf { pane_id: panes[0] },

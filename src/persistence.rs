@@ -193,6 +193,7 @@ mod agent_status_tests {
             windows: vec![WindowSnapshot {
                 id: Uuid::new_v4(),
                 name: "shell".to_string(),
+                tag: None,
                 panes: vec![PaneSnapshot {
                     id: pane_id,
                     title: None,
@@ -235,6 +236,7 @@ mod agent_status_tests {
             windows: vec![WindowSnapshot {
                 id: Uuid::new_v4(),
                 name: "shell".to_string(),
+                tag: None,
                 panes: vec![PaneSnapshot {
                     id: pane_id,
                     title: None,

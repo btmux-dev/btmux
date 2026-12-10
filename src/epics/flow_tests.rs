@@ -862,3 +862,62 @@ async fn resumed_chats_keep_their_epics_folder() {
     assert_eq!(super::context::agent_dirs(&mgr, pane), vec![dir]);
     assert!(super::context::agent_dirs(&mgr, borrowed).is_empty());
 }
+
+#[tokio::test]
+async fn docs_open_over_the_docs_window_made_again_when_closed() {
+    use crate::session::{SessionOwner, WindowTag};
+    let (state, _scratch) = app().await;
+    let id = epic(&state, "Goal").await;
+    let owner = SessionOwner::Epic { id };
+    let open = |doc: &str| EpicAction::OpenDoc { doc: doc.into() };
+    state.write().await.create_session(None).await;
+    let refused = control::act(&state, TaskCaller::default(), id, open("../x.md")).await;
+    assert!(refused.is_err());
+    assert_eq!(state.read().await.owned_session(owner), None);
+    control::act(&state, TaskCaller::default(), id, open("index.md"))
+        .await
+        .unwrap();
+    let dir = state.read().await.epics.dir(id).unwrap();
+    let pane = {
+        let mgr = state.read().await;
+        let pane = mgr.owned_window_pane(owner, WindowTag::Docs).unwrap();
+        let editor = &mgr.find_pane(pane).unwrap().editor;
+        assert!(editor.shown);
+        let index = crate::fs_ops::client_path(&dir.canonicalize().unwrap().join("index.md"));
+        assert_eq!(editor.active.as_deref(), Some(index.as_str()));
+        let cwd = mgr.find_pane(pane).unwrap().pty.effective_cwd();
+        assert_eq!(cwd, Some(crate::fs_ops::client_path(&dir)));
+        pane
+    };
+    // The same window opens the next.
+    write(&state, id, "notes.md", "# Notes\n").await;
+    control::act(&state, TaskCaller::default(), id, open("notes.md"))
+        .await
+        .unwrap();
+    {
+        let mgr = state.read().await;
+        assert_eq!(mgr.owned_window_pane(owner, WindowTag::Docs), Some(pane));
+        assert_eq!(mgr.find_pane(pane).unwrap().editor.files.len(), 2);
+        let session = mgr.owned_session(owner).unwrap();
+        let windows = mgr.sessions.iter().find(|s| s.id == session).unwrap();
+        assert_eq!(windows.windows.len(), 1);
+    }
+    // Closed, it's made again.
+    state.write().await.kill_pane_by_id(pane).unwrap();
+    control::act(&state, TaskCaller::default(), id, open("notes.md"))
+        .await
+        .unwrap();
+    let again = state
+        .read()
+        .await
+        .owned_window_pane(owner, WindowTag::Docs)
+        .unwrap();
+    assert_ne!(again, pane);
+    // Deleting the epic kills it with the session.
+    control::act(&state, TaskCaller::default(), id, EpicAction::Delete)
+        .await
+        .unwrap();
+    let mgr = state.read().await;
+    assert_eq!(mgr.owned_session(owner), None);
+    assert!(mgr.find_pane(again).is_none());
+}

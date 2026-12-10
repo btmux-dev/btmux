@@ -8343,6 +8343,25 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "Open a doc in the native editor over the epic's docs window, a\nwindow in its session made (in its folder) when missing.",
+            "required": [
+              "doc",
+              "type"
+            ],
+            "properties": {
+              "doc": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "open_doc"
+                ]
+              }
+            }
           }
         ],
         "description": "What can be done to an epic."
@@ -14023,6 +14042,17 @@
           "name": {
             "type": "string"
           },
+          "tag": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WindowTag",
+                "description": "Set on a window btmux made for a system session's owner."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "panes": {
             "type": "array",
             "items": {
@@ -14044,6 +14074,13 @@
             "format": "uuid"
           }
         }
+      },
+      "WindowTag": {
+        "type": "string",
+        "description": "What a window in a system session is for. btmux finds the window by its\ntag (never by name) and makes it again once closed.",
+        "enum": [
+          "docs"
+        ]
       },
       "Workspace": {
         "type": "object",

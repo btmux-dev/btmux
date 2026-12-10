@@ -253,6 +253,9 @@ pub enum EpicAction {
         #[cfg_attr(test, ts(type = "number"))]
         number: u64,
     },
+    /// Open a doc in the native editor over the epic's docs window, a
+    /// window in its session made (in its folder) when missing.
+    OpenDoc { doc: String },
 }
 
 /// Epic `id` as REST and the CLI list it.
@@ -473,6 +476,7 @@ async fn check_role(
             | EpicAction::NewDoc { .. }
             | EpicAction::Revert { .. }
             | EpicAction::Compact { .. }
+            | EpicAction::OpenDoc { .. }
     );
     let refuse = |role| {
         Err(format!(
@@ -532,6 +536,7 @@ fn verb(action: &EpicAction) -> &'static str {
         EpicAction::Compact { .. } => "compact the docs of",
         EpicAction::Accept { .. } => "accept the compaction of",
         EpicAction::Discard { .. } => "discard the compaction of",
+        EpicAction::OpenDoc { .. } => "open the docs of",
     }
 }
 
@@ -655,9 +660,42 @@ async fn act_inner(
         } => {
             planner::start(state, id, repo, planner_starts).await?;
         }
+        EpicAction::OpenDoc { doc } => open_doc(state, &epics, id, &doc).await?,
     }
     let mgr = state.read().await;
     Ok(summary(&mgr, &mgr.tasks.list(), id))
+}
+
+/// Opens `doc` in the native editor over epic `id`'s docs window.
+async fn open_doc(state: &AppState, epics: &Epics, id: EpicId, doc: &str) -> Result<(), String> {
+    let path = epics
+        .dir(id)
+        .ok_or("No folder for the epic")?
+        .join(check_doc(doc)?);
+    let pane = docs_pane(state, id).await?;
+    let path = crate::fs_ops::client_path(&path);
+    let open = crate::session::EditorViewOp::Open { path, line: None };
+    crate::native_editor::view(state, pane, open).await
+}
+
+/// The pane of epic `id`'s docs window, made in its folder if missing.
+pub async fn docs_pane(state: &AppState, id: EpicId) -> Result<uuid::Uuid, String> {
+    let mut mgr = state.write().await;
+    // Not for an epic being deleted, whose session goes with it.
+    if mgr.epics.get(id).is_none() || mgr.epics.claimed(id) {
+        return Err(format!("No epic E{id}"));
+    }
+    let dir = mgr.epics.dir(id).ok_or("No folder for the epic")?;
+    let pane = mgr
+        .ensure_owned_window(
+            crate::session::SessionOwner::Epic { id },
+            crate::session::WindowTag::Docs,
+            "docs",
+            Some(dir),
+        )
+        .await?;
+    crate::ws::control::broadcast_state(&mgr);
+    Ok(pane)
 }
 
 /// Refuses the compaction's own agent: the user reviews what it did.

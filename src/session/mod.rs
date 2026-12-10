@@ -35,6 +35,17 @@ pub enum SessionOwner {
     },
 }
 
+/// What a window in a system session is for. btmux finds the window by its
+/// tag (never by name) and makes it again once closed.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, derive(utoipa::ToSchema))]
+pub enum WindowTag {
+    /// An epic's docs window, whose pane's native editor edits its docs.
+    Docs,
+}
+
 impl SessionOwner {
     /// The name the session is created with, made unique if taken.
     pub fn session_name(&self) -> String {
@@ -47,6 +58,8 @@ impl SessionOwner {
 pub struct Window {
     pub id: Uuid,
     pub name: String,
+    /// What btmux made the window for, in a system session.
+    pub tag: Option<WindowTag>,
     pub panes: Vec<Pane>,
     pub active_pane: usize,
     pub prev_pane: Option<usize>,

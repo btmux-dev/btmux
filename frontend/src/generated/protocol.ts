@@ -411,7 +411,11 @@ agent_since: number | null, unread: PaneAlert | null, git: PaneGit | null, edito
 chat: PaneChat | null, };
 
 // prettier-ignore
-export type WindowSnapshot = { id: string, name: string, panes: Array<PaneSnapshot>, active_pane: number, layout: Layout, zoomed_pane: string | null, };
+export type WindowSnapshot = { id: string, name: string,
+/**
+ * Set on a window btmux made for a system session's owner.
+ */
+tag: WindowTag | null, panes: Array<PaneSnapshot>, active_pane: number, layout: Layout, zoomed_pane: string | null, };
 
 // prettier-ignore
 export type GuestShell = "bash" | "zsh" | "fish";
@@ -421,6 +425,9 @@ export type Runtime = { "type": "local" } | { "type": "multipass", mounts: Array
 
 // prettier-ignore
 export type SessionOwner = { "type": "epic", id: number, };
+
+// prettier-ignore
+export type WindowTag = "docs";
 
 // prettier-ignore
 export type InstanceStatus = { instance: string,
@@ -2011,7 +2018,7 @@ planner_starts?: boolean,
 from_workspace?: number, };
 
 // prettier-ignore
-export type EpicAction = { "type": "close", cancel_tasks?: boolean, force?: boolean, } | { "type": "reopen" } | { "type": "delete" } | { "type": "start_all" } | { "type": "cancel_all" } | { "type": "include", doc: string, } | { "type": "reference", doc: string, } | { "type": "start_planner", repo?: string, planner_starts?: boolean, } | { "type": "new_doc", doc: string, } | { "type": "revert", commit: string, } | { "type": "compact", doc?: string, } | { "type": "accept", number: number, head: string, current?: string, resolutions?: { [key in string]: Resolution }, } | { "type": "discard", number: number, };
+export type EpicAction = { "type": "close", cancel_tasks?: boolean, force?: boolean, } | { "type": "reopen" } | { "type": "delete" } | { "type": "start_all" } | { "type": "cancel_all" } | { "type": "include", doc: string, } | { "type": "reference", doc: string, } | { "type": "start_planner", repo?: string, planner_starts?: boolean, } | { "type": "new_doc", doc: string, } | { "type": "revert", commit: string, } | { "type": "compact", doc?: string, } | { "type": "accept", number: number, head: string, current?: string, resolutions?: { [key in string]: Resolution }, } | { "type": "discard", number: number, } | { "type": "open_doc", doc: string, };
 
 // prettier-ignore
 export type Task = { id: number, title: string, body: string,
