@@ -147,8 +147,9 @@ pub enum EpicCommand {
         #[arg(value_parser = parse_epic)]
         id: EpicId,
     },
-    /// Move an epic's docs folder to the trash and forget it; its tasks stay
-    /// and leave it. Refused while a task is unfinished.
+    /// Move an epic's docs folder to the trash and forget it, killing its
+    /// session with every window in it; its tasks stay and leave it.
+    /// Refused while a task is unfinished.
     Delete {
         #[arg(value_parser = parse_epic)]
         id: EpicId,

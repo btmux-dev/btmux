@@ -1746,7 +1746,7 @@ Commands:
   close       Close an epic, keeping its docs, and clean up its planner's workspace. Refused while a task is unfinished, or the workspace has uncommitted changes, unpushed commits, or programs running but the planner
   planner     Manage an epic's planner
   reopen      Open a closed epic again
-  delete      Move an epic's docs folder to the trash and forget it; its tasks stay and leave it. Refused while a task is unfinished
+  delete      Move an epic's docs folder to the trash and forget it, killing its session with every window in it; its tasks stay and leave it. Refused while a task is unfinished
   help        Print this message or the help of the given subcommand(s)
 ```
 
@@ -1938,7 +1938,7 @@ Arguments:
 
 #### `btmux epic delete`
 
-Move an epic's docs folder to the trash and forget it; its tasks stay and leave it. Refused while a task is unfinished
+Move an epic's docs folder to the trash and forget it, killing its session with every window in it; its tasks stay and leave it. Refused while a task is unfinished
 
 ```text
 Usage: btmux epic delete <ID>

@@ -258,14 +258,21 @@ export function EpicPage({ epic, tasks, now, request, send, taskRow, onNewTask, 
           size="sm"
           variant="ghost"
           isDisabled={isBusy('delete')}
-          onClick={() =>
+          onClick={() => {
+            const session = useStore
+              .getState()
+              .allSessions.find((s) => s.owner?.type === 'epic' && s.owner.id === epic.id);
+            const windows = session?.windows.length ?? 0;
+            const closes = session
+              ? ` Closes its session, ${session.name}, with ${windows === 1 ? 'its window' : `all ${windows} windows`}, including any you added.`
+              : '';
             setConfirm({
               title: `Delete E${epic.id}?`,
-              description: `Moves its docs folder to the trash. Its ${mine.length === 1 ? 'task stays and leaves' : 'tasks stay and leave'} the epic.`,
+              description: `Moves its docs folder to the trash.${closes} Its ${mine.length === 1 ? 'task stays and leaves' : 'tasks stay and leave'} the epic.`,
               actionLabel: 'Delete',
               action: () => ({ type: 'delete' }),
-            })
-          }
+            });
+          }}
         />
       )}
     </HStack>
