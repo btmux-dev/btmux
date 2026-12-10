@@ -366,7 +366,9 @@ try {
     await page1.locator('[data-epic-error]').getByText(/unfinished tasks/).waitFor();
     assert.equal((await epic(page))!.state, 'open');
     // Its toast would cover the list's controls until it hides.
-    await page.getByRole('button', { name: 'Dismiss notification' }).first().click();
+    const refusal = page.locator('.astryx-toast').filter({ hasText: /unfinished tasks/ });
+    await refusal.getByRole('button', { name: 'Dismiss notification' }).click();
+    await refusal.waitFor({ state: 'detached' });
     await actions.getByRole('button', { name: 'Close', exact: true }).click();
     confirm = page.getByRole('dialog', { name: 'Close E1?' });
     await confirm.getByRole('switch', { name: 'Cancel its unfinished tasks' }).click();
@@ -374,6 +376,15 @@ try {
     await poll(async () => (await epic(page))!.state === 'closed', { message: 'never closed' });
     await page1.locator('[data-epic-progress]').getByText('1 canceled').waitFor();
     await actions.getByRole('button', { name: 'Reopen' }).waitFor();
+    // No toast left to cover the view's controls.
+    await settled(page);
+    await page.evaluate(() => {
+      for (const button of document.querySelectorAll<HTMLButtonElement>(
+        '.astryx-toast button[aria-label="Dismiss notification"]',
+      ))
+        button.click();
+    });
+    await page.waitForFunction(() => !document.querySelector('.astryx-toast'));
   });
 
   await step('the timeline lists epics, closed ones behind a button', async () => {
