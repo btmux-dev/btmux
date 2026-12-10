@@ -73,9 +73,9 @@ function buildEntries(allSessions: SessionState[], limit: number): Entry[] {
  *
  * Mounted on first open and kept, so its mirrors stay warm.
  */
-export function Overview({ ref, shown, shownWindowId, send }: Props) {
-  const open = useStore((s) => s.overviewOpen);
-  const setOpen = useStore((s) => s.setOverviewOpen);
+export function RecentWindows({ ref, shown, shownWindowId, send }: Props) {
+  const open = useStore((s) => s.recentWindowsOpen);
+  const setOpen = useStore((s) => s.setRecentWindowsOpen);
   const allSessions = useStore((s) => s.allSessions);
   const config = useStore((s) => s.config);
   const navigate = useNavigate();
@@ -142,7 +142,7 @@ export function Overview({ ref, shown, shownWindowId, send }: Props) {
   useLayoutEffect(() => {
     if (!open || !selectedWindowId) return;
     rootRef.current
-      ?.querySelector(`[data-overview-window="${CSS.escape(selectedWindowId)}"]`)
+      ?.querySelector(`[data-recent-window="${CSS.escape(selectedWindowId)}"]`)
       ?.scrollIntoView({ block: 'nearest' });
     // Not on every update of the tiles, which would undo the user's scrolling.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -209,8 +209,8 @@ export function Overview({ ref, shown, shownWindowId, send }: Props) {
       }}
       tabIndex={-1}
       role="region"
-      aria-label="Overview"
-      data-overview={open ? '' : undefined}
+      aria-label="Recent windows"
+      data-recent-windows={open ? '' : undefined}
       className={`absolute inset-0 outline-none ${shown ? '' : 'hidden'}`}
       onKeyDown={onKeyDown}
       onFocus={(e) => {
@@ -248,7 +248,7 @@ export function Overview({ ref, shown, shownWindowId, send }: Props) {
                       </HStack>
                       <VStack
                         data-window-thumbnail
-                        data-overview-window={entry.windowId}
+                        data-recent-window={entry.windowId}
                         className="relative min-h-0 flex-1 overflow-hidden"
                       >
                         <WindowThumbnail

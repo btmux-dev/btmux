@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PaneTerminal, PaneTerminalOptions } from '../lib/paneTerminal';
 import { usePaneTerminal } from '../hooks/usePaneTerminal';
-import { chatOver, editorShown, overviewCovers, useStore } from '../state/store';
+import { chatOver, editorShown, recentWindowsCover, useStore } from '../state/store';
 import { AgentStatus, LayoutRect, ClientConfig } from '../state/types';
 import { ClientMessage } from '../protocol/messages';
 import { STARTUP_THEME } from '../state/startupTheme';
@@ -142,7 +142,7 @@ export function TerminalPane({
   const storeConfig = useStore((s) => s.config);
   const config = previewConfig ?? storeConfig;
   const overlay = useStore((s) => s.overlay);
-  const overviewCovered = useStore(overviewCovers);
+  const recentWindowsCovered = useStore(recentWindowsCover);
   const switcherOpen = useStore((s) => s.switcherOpen);
   const settingsOpen = useStore((s) => s.settingsOpen);
   // A popup over this pane's window owns the keyboard.
@@ -281,7 +281,7 @@ export function TerminalPane({
     const keyboardOwnedElsewhere =
       settingsOpen ||
       overlay ||
-      overviewCovered ||
+      recentWindowsCovered ||
       switcherOpen ||
       fileBrowserOpen ||
       popupShown ||
@@ -310,7 +310,7 @@ export function TerminalPane({
     isActive,
     settingsOpen,
     overlay,
-    overviewCovered,
+    recentWindowsCovered,
     switcherOpen,
     fileBrowserOpen,
     popupShown,

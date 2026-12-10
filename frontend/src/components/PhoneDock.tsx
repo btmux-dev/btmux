@@ -56,7 +56,7 @@ export function PhoneDock({ sessionId, send }: { sessionId: string; send: (messa
   const theme = useStore((state) => state.config?.theme) ?? STARTUP_THEME;
   const session = useStore((state) => state.allSessions.find((item) => item.id === sessionId));
   const chatMenu = useChatMenuState(session);
-  const overviewOpen = useStore((state) => state.overviewOpen);
+  const recentWindowsOpen = useStore((state) => state.recentWindowsOpen);
   const win = session?.windows[session.active_window];
   const [keysOpen, setKeysOpen] = useState(() => {
     try {
@@ -145,7 +145,7 @@ export function PhoneDock({ sessionId, send }: { sessionId: string; send: (messa
     state.setOverlay(null);
     state.setSettingsOpen(false);
     state.setSwitcherOpen(false);
-    state.setOverviewOpen(false);
+    state.setRecentWindowsOpen(false);
     state.setFileBrowserOpen(false);
     surface();
   };
@@ -185,18 +185,20 @@ export function PhoneDock({ sessionId, send }: { sessionId: string; send: (messa
   const surfaces = [
     action('Menu', <Menu />, () => open(() => useStore.getState().setMobileNavOpen(true))),
     action('Switch session', <Search />, () => open(() => useStore.getState().setSwitcherOpen(true))),
-    // A toggle, like the status bar's: phones may have no Esc key to close it.
+    // A toggle, like the side nav's: phones may have no Esc key to close it.
     <IconButton
-      key="Overview"
-      label="Overview"
-      variant={overviewOpen ? 'secondary' : 'ghost'}
+      key="Recent windows"
+      label="Recent windows"
+      variant={recentWindowsOpen ? 'secondary' : 'ghost'}
       size="lg"
       icon={<Grid2X2 />}
-      aria-pressed={overviewOpen}
+      aria-pressed={recentWindowsOpen}
       onClick={() =>
-        overviewOpen
-          ? useStore.getState().setOverviewOpen(false)
-          : open(() => runAction('overview', sessionId, send, (name) => navigate(`/s/${encodeURIComponent(name)}`)))
+        recentWindowsOpen
+          ? useStore.getState().setRecentWindowsOpen(false)
+          : open(() =>
+              runAction('recent-windows', sessionId, send, (name) => navigate(`/s/${encodeURIComponent(name)}`)),
+            )
       }
     />,
     <IconButton

@@ -37,7 +37,7 @@ modifiers. Setting a key replaces the action's default binding.
 | `c` `n` `p`             | `new-window`, `next-window`, `prev-window` |
 | `0`-`9`                 | Select a window (not rebindable)       |
 | `,` `&`                 | `rename-window`, `kill-window`         |
-| `w`                     | `overview`                             |
+| `w`                     | `recent-windows`                       |
 | `C` `s` `$`             | `new-session`, `choose-session`, `rename-session` |
 | `(` `)` `L`             | `prev-session`, `next-session`, `last-session` |
 | `W` `X`                 | `new-worktree`, `remove-worktree`      |

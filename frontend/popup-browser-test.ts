@@ -100,7 +100,7 @@ try {
   await popupShows('waiting');
   await page.reload();
   await popupShows('waiting');
-  // The overview closes its modal, which would make the overview inert, and
+  // The recent windows view closes its modal, which would make the recent windows view inert, and
   // keeps its terminal, showing it again once closed.
   await page.waitForFunction(() => document.activeElement?.closest('[data-popup] [data-pane-terminal]') != null);
   const popupTerminal = await page.evaluate(
@@ -112,10 +112,10 @@ try {
   );
   await page.keyboard.press('Control+a');
   await page.keyboard.press('w');
-  await page.waitForFunction(() => document.activeElement?.closest('[data-overview]'));
+  await page.waitForFunction(() => document.activeElement?.closest('[data-recent-windows]'));
   await page.waitForSelector('dialog[open]', { state: 'detached' });
   await page.keyboard.press('Escape');
-  await page.waitForSelector('[data-overview]', { state: 'detached' });
+  await page.waitForSelector('[data-recent-windows]', { state: 'detached' });
   await page.waitForSelector('dialog[open] [data-popup]');
   await popupShows('waiting');
   assert(popupTerminal);
@@ -137,7 +137,7 @@ try {
   await page.waitForSelector('dialog[open] [data-popup]');
   await page.keyboard.press('Control+a');
   await page.keyboard.press('w');
-  await page.waitForFunction(() => document.activeElement?.closest('[data-overview]'));
+  await page.waitForFunction(() => document.activeElement?.closest('[data-recent-windows]'));
   await page.waitForSelector('dialog[open]', { state: 'detached' });
   await page.evaluate(() => {
     (window as any).__popupOpened = false;
@@ -149,7 +149,7 @@ try {
   });
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('Enter');
-  await page.waitForSelector('[data-overview]', { state: 'detached' });
+  await page.waitForSelector('[data-recent-windows]', { state: 'detached' });
   await waitForAsync(page, async () => {
     const { useStore } = await import('/src/state/store.tsx' as string);
     const session = useStore.getState().allSessions[0];

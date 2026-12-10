@@ -337,7 +337,7 @@ const withTerms = (entry: Entry, terms: string): Entry => ({ ...entry, terms: `$
 const LOG_LEVEL_TIP =
   'Log levels include off, error, warn, info, debug, and trace. Tracing directives such as btmux=debug,tower_http=info also work. Changes apply after restart.';
 const TOOLBAR_TERMS = 'side bar sidebar status bar glass transparency';
-const WINDOW_GRID_TIP = 'How many recently viewed windows the overview (prefix + w) shows as live thumbnails.';
+const WINDOW_GRID_TIP = 'How many recently viewed windows Recent windows (prefix + w) shows as live thumbnails.';
 
 /** Config file names of the draft's fields, so a key pasted from config.toml or the docs finds its setting. */
 const OPTION_NAMES: Record<DraftKey, string> = {
@@ -979,10 +979,10 @@ export function ConfigPage({ config, send, request }: Props) {
       ),
       formEntry(
         'windowGridCount',
-        `Overview windows ${WINDOW_GRID_TIP}`,
+        `Recent windows shown ${WINDOW_GRID_TIP}`,
         <NumberInput
           key="windowGridCount"
-          label="Overview windows"
+          label="Recent windows shown"
           labelTooltip={WINDOW_GRID_TIP}
           value={draft.windowGridCount}
           min={1}

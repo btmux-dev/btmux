@@ -24,7 +24,7 @@ Most default keys match tmux. btmux uses `Ctrl+A` for the prefix. Set
 
 | Key     | tmux        | btmux                                             |
 | ------- | ----------- | ------------------------------------------------- |
-| `w`     | choose-tree | overview (live thumbnails)                        |
+| `w`     | choose-tree | recent windows (live thumbnails)                  |
 | `s`     | choose-tree | session/window switcher                           |
 | `t`     | clock       | process viewer                                    |
 | `f`     | find-window | file browser                                      |

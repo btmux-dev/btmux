@@ -367,7 +367,7 @@ async function warmEditor(page: Page) {
 }
 
 const scripts: Record<Demo, () => Promise<void>> = {
-  // Splits, resizing, zoom, layouts, windows, the overview, the session
+  // Splits, resizing, zoom, layouts, windows, the recent windows view, the session
   // picker, and the key bindings.
   async panes() {
     await line('echo "hello from btmux"');
@@ -414,7 +414,7 @@ const scripts: Record<Demo, () => Promise<void>> = {
     await pace(1.2);
     await prefix('n');
     await pace(1.2);
-    // The overview, back to the first window.
+    // The recent windows view, back to the first window.
     await prefix('w');
     await pace(2);
     await press('l', 1, 1);

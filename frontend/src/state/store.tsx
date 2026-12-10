@@ -39,13 +39,13 @@ interface AppStore {
   settingsOpen: boolean;
   prefixActive: boolean;
   overlay: Overlay | null;
-  // The panes view's overview (prefix + w). `overviewMounted` flips true on
+  // The panes view's recent windows (prefix + w). `recentWindowsMounted` flips true on
   // first open and stays true, so its thumbnail mirrors stay warm.
-  overviewOpen: boolean;
-  overviewMounted: boolean;
-  /** The window the overview zooms into as it closes; the shown one if null. */
-  overviewTarget: string | null;
-  /** Whether the overview hides the panes, which then can't take focus. */
+  recentWindowsOpen: boolean;
+  recentWindowsMounted: boolean;
+  /** The window the recent windows view zooms into as it closes; the shown one if null. */
+  recentWindowsTarget: string | null;
+  /** Whether the recent windows view hides the panes, which then can't take focus. */
   panesHidden: boolean;
   /** Panes whose agent hooks report a running session. */
   agentPanes: Set<string>;
@@ -92,7 +92,7 @@ interface AppStore {
   // pane by number (and any other key dismisses it); it auto-hides on a timer.
   paneNumbersVisible: boolean;
   // Session/window switcher modal (prefix + s / choose-tree). A centered modal
-  // with a session→window tree and a live pane preview. Like the overview it
+  // with a session→window tree and a live pane preview. Like the recent windows view it
   // takes over the keyboard while open (the keybinding hook early-returns).
   switcherOpen: boolean;
   // The new-task action asked for the New task dialog, which the Agents view opens once its Tasks tab shows.
@@ -174,7 +174,7 @@ interface AppStore {
   unregisterTerminal: (paneId: string, term: Terminal) => void;
   setPrefixActive: (active: boolean) => void;
   setOverlay: (overlay: Overlay | null) => void;
-  setOverviewOpen: (open: boolean, target?: string) => void;
+  setRecentWindowsOpen: (open: boolean, target?: string) => void;
   setPanesHidden: (hidden: boolean) => void;
   setAgentPanes: (paneIds: string[]) => void;
   setWidgets: (widgets: WidgetSummary[]) => void;
@@ -267,8 +267,8 @@ export const editorShown = (s: { allSessions: SessionState[] }, paneId: string |
 
 /** The native editor is what this tab shows over the pane: no local surface covers it. */
 /** Whether this tab shows the pane's chat over it. */
-/** Whether the overview has the keyboard: from opening until the panes show again. */
-export const overviewCovers = (s: AppStore) => s.overviewOpen || s.panesHidden;
+/** Whether the recent windows view has the keyboard: from opening until the panes show again. */
+export const recentWindowsCover = (s: AppStore) => s.recentWindowsOpen || s.panesHidden;
 
 export const chatOver = (s: AppStore, paneId: string | null | undefined) =>
   !!paneId &&
@@ -328,9 +328,9 @@ export const useStore = create<AppStore>((set, get) => ({
   settingsOpen: false,
   prefixActive: false,
   overlay: null,
-  overviewOpen: false,
-  overviewMounted: false,
-  overviewTarget: null,
+  recentWindowsOpen: false,
+  recentWindowsMounted: false,
+  recentWindowsTarget: null,
   panesHidden: false,
   agentPanes: new Set(),
   keyOverlay: initialKeyOverlay(),
@@ -470,15 +470,15 @@ export const useStore = create<AppStore>((set, get) => ({
       fileBrowserFocusFile: open ? focusFile : null,
       fileBrowserPaneId: paneId ?? null,
     }),
-  setOverviewOpen: (open, target) =>
+  setRecentWindowsOpen: (open, target) =>
     set((state) =>
-      state.overviewOpen === open
+      state.recentWindowsOpen === open
         ? state
         : {
-            overviewOpen: open,
-            overviewMounted: state.overviewMounted || open,
-            overviewTarget: target ?? null,
-            // Its dialog would cover the overview, hidden with the panes.
+            recentWindowsOpen: open,
+            recentWindowsMounted: state.recentWindowsMounted || open,
+            recentWindowsTarget: target ?? null,
+            // Its dialog would cover the recent windows view, hidden with the panes.
             ...(open && { fileBrowserOpen: false }),
           },
     ),
@@ -557,8 +557,8 @@ export const useStore = create<AppStore>((set, get) => ({
           controlSendFn({ type: 'switch_window', session_id: session.id, index: windowIndex });
           controlSendFn({ type: 'select_pane', session_id: session.id, pane_id: paneId });
           navigateFn(`/s/${encodeURIComponent(session.name)}/w/${encodeURIComponent(win.name)}`);
-          // The overview would cover the pane.
-          get().setOverviewOpen(false, win.id);
+          // The recent windows view would cover the pane.
+          get().setRecentWindowsOpen(false, win.id);
           return;
         }
       }
@@ -570,7 +570,7 @@ export const useStore = create<AppStore>((set, get) => ({
     set({
       overlay: null,
       settingsOpen: false,
-      overviewOpen: false,
+      recentWindowsOpen: false,
       switcherOpen: false,
       mobileNavOpen: false,
       fileBrowserOpen: false,

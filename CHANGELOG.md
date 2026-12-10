@@ -85,6 +85,9 @@ actions, saved state, and API types can change in any release.
   as its own dashed bar, **Waiting on tasks**, rather than as setup, and a
   task still blocked shows on the timeline with a bar that grows until it
   starts.
+- The overview is now **Recent windows**, and its button moved from the status
+  bar into the Panes nav, below **Switch session**; the phone dock keeps it.
+  The `overview` key action is now `recent-windows`.
 
 ### Fixed
 

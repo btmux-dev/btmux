@@ -224,7 +224,7 @@ export function useKeybindings(
   const prefixActive = useStore((s) => s.prefixActive);
   const setPrefixActive = useStore((s) => s.setPrefixActive);
   const overlay = useStore((s) => s.overlay);
-  const overviewOpen = useStore((s) => s.overviewOpen);
+  const recentWindowsOpen = useStore((s) => s.recentWindowsOpen);
   const switcherOpen = useStore((s) => s.switcherOpen);
   const settingsOpen = useStore((s) => s.settingsOpen);
   const searchOpen = useStore((s) => s.searchPaneId !== null);
@@ -255,7 +255,7 @@ export function useKeybindings(
   // without needing to re-register on every state change.
   const prefixActiveRef = useRef(prefixActive);
   const overlayRef = useRef(overlay);
-  const overviewOpenRef = useRef(overviewOpen);
+  const recentWindowsOpenRef = useRef(recentWindowsOpen);
   const switcherOpenRef = useRef(switcherOpen);
   const settingsOpenRef = useRef(settingsOpen);
   const searchOpenRef = useRef(searchOpen);
@@ -271,7 +271,7 @@ export function useKeybindings(
 
   prefixActiveRef.current = prefixActive;
   overlayRef.current = overlay;
-  overviewOpenRef.current = overviewOpen;
+  recentWindowsOpenRef.current = recentWindowsOpen;
   switcherOpenRef.current = switcherOpen;
   settingsOpenRef.current = settingsOpen;
   searchOpenRef.current = searchOpen;
@@ -316,7 +316,7 @@ export function useKeybindings(
           overlayRef.current ||
           settingsOpenRef.current ||
           searchOpenRef.current ||
-          overviewOpenRef.current ||
+          recentWindowsOpenRef.current ||
           switcherOpenRef.current ||
           paneNumbersVisibleRef.current ||
           useStore.getState().fileBrowserOpen ||
@@ -352,7 +352,7 @@ export function useKeybindings(
           overlayRef.current ||
           settingsOpenRef.current ||
           searchOpenRef.current ||
-          overviewOpenRef.current ||
+          recentWindowsOpenRef.current ||
           switcherOpenRef.current ||
           inAgentsDialog(e);
         if (!modal) {
@@ -388,20 +388,20 @@ export function useKeybindings(
       // While the session switcher is open it owns the keyboard (arrows/enter/
       // esc/digits navigate it); don't let pane binds fire.
       if (switcherOpenRef.current) return;
-      // So does the overview, but the side nav and status bar stay usable: from
+      // So does the recent windows view, but the side nav and status bar stay usable: from
       // them, Esc closes it, and the prefix runs only its binding, as from it.
-      if (overviewOpenRef.current) {
+      if (recentWindowsOpenRef.current) {
         const target = e.target instanceof Element ? e.target : null;
         if (target?.closest('dialog[open]')) return;
         if (!prefixActiveRef.current) {
-          if (e.key === 'Escape' && !target?.closest('[data-overview]') && !layerTakesEscape(e)) {
+          if (e.key === 'Escape' && !target?.closest('[data-recent-windows]') && !layerTakesEscape(e)) {
             e.preventDefault();
             e.stopPropagation();
-            useStore.getState().setOverviewOpen(false);
+            useStore.getState().setRecentWindowsOpen(false);
             return;
           }
           if (!matchesPrefix(e, prefixRef.current)) return;
-        } else if (!MODIFIER_KEYS.has(e.key) && bindFor(e, bindsRef.current) !== 'overview') {
+        } else if (!MODIFIER_KEYS.has(e.key) && bindFor(e, bindsRef.current) !== 'recent-windows') {
           e.preventDefault();
           e.stopPropagation();
           clearTimeout(timeoutRef.current);
@@ -761,9 +761,9 @@ export function runAction(
       // keyboard while open (the hook early-returns on switcherOpen below).
       store.setSwitcherOpen(true);
       break;
-    case 'overview':
-      // The overview owns the keyboard while open (the hook early-returns below).
-      store.setOverviewOpen(!store.overviewOpen);
+    case 'recent-windows':
+      // The recent windows view owns the keyboard while open (the hook early-returns below).
+      store.setRecentWindowsOpen(!store.recentWindowsOpen);
       break;
     case 'agents':
       // Toggles between the Agents view and this tab's last Panes route.

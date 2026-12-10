@@ -1533,7 +1533,7 @@ pub struct FileConfig {
     /// the same name and are matched first.
     #[serde(rename = "language")]
     pub languages: Vec<LanguageConfig>,
-    /// How many of the most-recently-viewed windows the overview
+    /// How many of the most-recently-viewed windows Recent windows
     /// (`prefix + w`) shows as live thumbnails. Defaults to 4.
     #[serde(rename = "window-grid-count")]
     pub window_grid_count: Option<u32>,
@@ -2196,7 +2196,7 @@ pub struct ClientConfig {
     #[serde(skip)]
     #[cfg_attr(test, ts(skip))]
     pub vscode: VscodeConfig,
-    /// How many recently-viewed windows the overview (`prefix + w`) shows.
+    /// How many recently-viewed windows Recent windows (`prefix + w`) shows.
     pub window_grid_count: u32,
     /// btmux version (compile-time `CARGO_PKG_VERSION`), shown in the UI.
     pub version: String,
@@ -2255,7 +2255,7 @@ const DEFAULT_BINDS: &[(&str, &str)] = &[
     ("X", "remove-worktree"),
     ("C", "new-session"),
     ("s", "choose-session"),
-    ("w", "overview"),
+    ("w", "recent-windows"),
     ("a", "agents"),
     ("T", "new-task"),
     (")", "next-session"),
@@ -2708,7 +2708,7 @@ pub fn generate_config_toml() -> String {
 #   (prefix + [ runs $EDITOR in a popup).
 # editor = "native"
 
-# How many recently-viewed windows the overview (prefix + w) shows as live
+# How many recently-viewed windows Recent windows (prefix + w) shows as live
 # thumbnails, laid out on a square-ish grid.
 # window-grid-count = {DEFAULT_WINDOW_GRID_COUNT}
 

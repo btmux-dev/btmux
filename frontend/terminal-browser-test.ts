@@ -426,7 +426,7 @@ try {
     );
   for (const [key, open] of [
     ['s', 'dialog[open]'],
-    ['w', '[data-overview]'],
+    ['w', '[data-recent-windows]'],
   ]) {
     await page.keyboard.press('Control+a');
     await page.keyboard.press(key);
@@ -435,7 +435,7 @@ try {
     await page.waitForFunction((open) => !document.querySelector(open), open);
     await paneFocused();
   }
-  console.log('PASS session switcher and overview return focus to the active pane');
+  console.log('PASS session switcher and recent windows return focus to the active pane');
 
   // prefix + a toggles the Agents view, which takes the keys, and back to the same pane.
   const panesUrl = new URL(page.url()).pathname;
@@ -473,13 +473,13 @@ try {
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => !document.querySelector('dialog[open]'));
   await page.waitForFunction(() => document.activeElement?.closest('[data-agents-view]'));
-  // The overview is a mode of the panes, which it goes back to.
+  // The recent windows view is a mode of the panes, which it goes back to.
   await page.keyboard.press('Control+a');
   await page.keyboard.press('w');
   await page.waitForURL((url) => url.pathname === panesUrl);
-  await page.waitForFunction(() => document.activeElement?.closest('[data-overview]'));
+  await page.waitForFunction(() => document.activeElement?.closest('[data-recent-windows]'));
   await page.keyboard.press('Escape');
-  await page.waitForFunction(() => !document.querySelector('[data-overview]'));
+  await page.waitForFunction(() => !document.querySelector('[data-recent-windows]'));
   // The split made another pane active.
   await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Terminal');
   await page.keyboard.press('Control+a');

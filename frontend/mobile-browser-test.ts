@@ -870,14 +870,14 @@ try {
       })
     ).ok,
   );
-  // The dock's Overview button opens the overview and closes it again.
-  const overviewButton = page.getByRole('toolbar', { name: 'Quick actions' }).getByRole('button', { name: 'Overview' });
-  await overviewButton.tap();
-  await page.locator('[data-overview]').waitFor();
-  assert.equal(await overviewButton.getAttribute('aria-pressed'), 'true');
-  await overviewButton.tap();
-  await page.locator('[data-overview]').waitFor({ state: 'detached' });
-  assert.equal(await overviewButton.getAttribute('aria-pressed'), 'false');
+  // The dock's Recent windows button opens the recent windows view and closes it again.
+  const recentWindowsButton = page.getByRole('toolbar', { name: 'Quick actions' }).getByRole('button', { name: 'Recent windows' });
+  await recentWindowsButton.tap();
+  await page.locator('[data-recent-windows]').waitFor();
+  assert.equal(await recentWindowsButton.getAttribute('aria-pressed'), 'true');
+  await recentWindowsButton.tap();
+  await page.locator('[data-recent-windows]').waitFor({ state: 'detached' });
+  assert.equal(await recentWindowsButton.getAttribute('aria-pressed'), 'false');
   await checkChatSheet(44);
   // Phones open it from the quick actions, opposite the minimap.
   await page.getByRole('toolbar', { name: 'Quick actions' }).getByRole('button', { name: 'Switch session' }).tap();

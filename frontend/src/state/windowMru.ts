@@ -1,6 +1,6 @@
 // Per-window most-recently-viewed order, persisted in localStorage. Mirrors the
 // session-level MRU in sessionMru.ts, but keyed by window id and
-// spanning all sessions — it drives the overview (prefix + w) ordering.
+// spanning all sessions — it drives the recent windows view (prefix + w) ordering.
 // Window ids are globally-unique UUIDs, so a single flat list across sessions is
 // collision-free. Stale ids (closed windows) are tolerated: the grid filters the
 // order against the live session list before rendering.

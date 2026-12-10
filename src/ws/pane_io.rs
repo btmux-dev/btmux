@@ -17,7 +17,7 @@ use crate::{config, AppState};
 pub struct PaneParams {
     cols: Option<u16>,
     rows: Option<u16>,
-    /// Read-only mirror attach for overview thumbnails. A mirror subscribes to
+    /// Read-only mirror attach for Recent windows thumbnails. A mirror subscribes to
     /// the pane's output and scrollback but never resizes the PTY and ignores all
     /// input — so it can attach alongside the real viewer without reflowing the
     /// live shell or clearing its scrollback. The PTY's size is pushed first as a

@@ -9,7 +9,7 @@ import { clsx } from 'clsx';
 import type { PopupSummary } from '../generated/protocol';
 import type { ClientMessage } from '../protocol/messages';
 import { usePaneTerminal } from '../hooks/usePaneTerminal';
-import { overviewCovers, useStore } from '../state/store';
+import { recentWindowsCover, useStore } from '../state/store';
 import { STARTUP_THEME } from '../state/startupTheme';
 import { getAnimations } from '../state/configDefaults';
 import { CONNECTION_STATE_LABEL } from '../lib/connectionState';
@@ -29,7 +29,7 @@ interface Props {
 
 /** Whether a modal surface, which a popup opened now would cover, is open. */
 function useOtherModalOpen() {
-  return useStore((s) => !!s.overlay || s.settingsOpen || s.switcherOpen || s.fileBrowserOpen || overviewCovers(s));
+  return useStore((s) => !!s.overlay || s.settingsOpen || s.switcherOpen || s.fileBrowserOpen || recentWindowsCover(s));
 }
 
 /**
@@ -97,11 +97,11 @@ function OpenPopupDialog({ popup, sessionId, send }: Props) {
   }, [term, initialReplayRendered, coveredByAnother, searchOpen, widgetId]);
 
   const background = config?.theme?.background ?? STARTUP_THEME.background;
-  // Modal, it would make the overview inert; closed, its terminal stays.
-  const overviewCovered = useStore(overviewCovers);
+  // Modal, it would make the recent windows view inert; closed, its terminal stays.
+  const recentWindowsCovered = useStore(recentWindowsCover);
   return (
     <Dialog
-      isOpen={!overviewCovered}
+      isOpen={!recentWindowsCovered}
       onOpenChange={() => {}}
       purpose="required"
       aria-label={popup.title}

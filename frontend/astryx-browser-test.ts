@@ -1245,12 +1245,12 @@ try {
   assert.equal(await page.evaluate(() => (window as any).paneTestInput), '');
   console.log('PASS prompt Enter stays out of the pane');
   await page
-    .getByRole('toolbar', { name: 'Terminal controls' })
-    .getByRole('button', { name: 'Overview', exact: true })
+    .getByRole('navigation')
+    .getByRole('button', { name: 'Recent windows', exact: true })
     .click();
-  await page.locator('[data-overview]').waitFor();
+  await page.locator('[data-recent-windows]').waitFor();
   await page.keyboard.press('Escape');
-  await page.locator('[data-overview]').waitFor({ state: 'detached' });
+  await page.locator('[data-recent-windows]').waitFor({ state: 'detached' });
 
   // Clicking a file focuses it, like moving to it with the keyboard.
   writeFileSync(path.join(repo, 'zz-clicked.txt'), 'clicked\n');
@@ -1348,7 +1348,7 @@ try {
   await page.keyboard.press('Escape');
   assert.deepEqual(errors, []);
   console.log(
-    'PASS Astryx colors, typography, modal focus, command confirmation, picker, overview, and compact layout',
+    'PASS Astryx colors, typography, modal focus, command confirmation, picker, recent windows, and compact layout',
   );
 } finally {
   await browser.close();

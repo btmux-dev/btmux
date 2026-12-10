@@ -182,8 +182,8 @@ export function animateGhost(el: HTMLElement, from: Bounds, to: Bounds, done: ()
   return () => animation.cancel();
 }
 
-/** Marks the overview's zoom animations. */
-export const OVERVIEW_ZOOM = 'overview-zoom';
+/** Marks the recent windows view's zoom animations. */
+export const RECENT_WINDOWS_ZOOM = 'recent-windows-zoom';
 
 /**
  * Zoom `el`, which fills its area, out into `box` or in from it with a
@@ -216,7 +216,7 @@ export function animateZoom(
   };
   const full: Keyframe = { zIndex: 1, transformOrigin: '0 0', transform: 'none' };
   const out = direction === 'out';
-  const options: KeyframeAnimationOptions = { ...m, fill: 'forwards', id: OVERVIEW_ZOOM };
+  const options: KeyframeAnimationOptions = { ...m, fill: 'forwards', id: RECENT_WINDOWS_ZOOM };
   const animations = [
     el.animate(out ? [full, zoomed] : [zoomed, full], options),
     behind.animate({ opacity: out ? [0, 1] : [1, 0] }, options),
