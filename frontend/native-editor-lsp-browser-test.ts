@@ -60,7 +60,9 @@ writeConfig(
     '[[language]]\nname = "drowsy"\nfile-types = ["drowsy"]\nlanguage-servers = ["drowsy"]\n' +
     // Versioned, 2 s late.
     '[language-server.tardy]\ncommand = "fake-lsp"\nargs = ["--slow-publish"]\n' +
-    '[[language]]\nname = "tardy"\nfile-types = ["tardy"]\nlanguage-servers = ["tardy"]\n',
+    '[[language]]\nname = "tardy"\nfile-types = ["tardy"]\nlanguage-servers = ["tardy"]\n' +
+    '[language-server.tsgo]\ncommand = "fake-lsp"\nargs = ["--typescript-go"]\n' +
+    '[[language]]\nname = "tsgo"\nfile-types = ["tsgo"]\nlanguage-servers = ["tsgo"]\n',
 );
 const log = () => {
   try {
@@ -687,6 +689,20 @@ try {
   assert(existsSync(join(dir, 'user_copy.fake')) && existsSync(join(dir, 'made_copy.fake')));
   console.log('PASS file browser operations');
 
+  // TypeScript 7 registers only file extensions, yet hears of renamed folders.
+  const tsgo = join(dir, 'tsgo');
+  mkdirSync(join(tsgo, 'helpers'), { recursive: true });
+  writeFileSync(join(tsgo, 'main.tsgo'), 'main\n');
+  const importer = join(tsgo, 'importer.fake');
+  writeFileSync(importer, 'use helpers/a.fake;\n');
+  await api(`/api/panes/${paneId}/open-editor`, 'POST', { path: join(tsgo, 'main.tsgo'), line: 1, editor: 'native' });
+  await until('the TypeScript 7 server', () => log().includes(`open ${join(tsgo, 'main.tsgo')} tsgo`));
+  const folder = await files('rename_file', { from: join(tsgo, 'helpers'), to: join(tsgo, 'shared') });
+  assert.equal(folder.type, 'rename_file_result');
+  await api(`/api/panes/${paneId}/open-editor`, 'POST', { path: importer, line: 1, editor: 'native' });
+  await until('the updated import', async () => (await lines(page, paneId)) === 'use shared/a.fake;\n');
+  console.log('PASS renamed folders for TypeScript 7');
+
   // Diagnostic tags fade unused code and strike deprecated code; codes link to their docs.
   const tags = join(dir, 'tags.fake');
   writeFileSync(tags, 'let unused = old;\n');
@@ -844,8 +860,9 @@ try {
 
   // A restarted server's watches work too.
   const count = (re: RegExp) => (log().match(re) ?? []).length;
+  const registered = count(/^answer client\/registerCapability/gm);
   writeFileSync(join(dir, 'crash.fake'), 'x\n');
-  await until('the restart', () => count(/^answer client\/registerCapability/gm) === 2);
+  await until('the restart', () => count(/^answer client\/registerCapability/gm) === registered + 1);
   writeFileSync(join(dir, 'after.fake'), 'x\n');
   await until('the watched file after the restart', () => /watched .*after\.fake/.test(log()));
   console.log('PASS watched files after a restart');

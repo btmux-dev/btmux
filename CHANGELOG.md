@@ -61,6 +61,9 @@ actions, saved state, and API types can change in any release.
 
 ### Fixed
 
+- The native editor runs TypeScript 7's own language server (`tsc --lsp`)
+  for projects with TypeScript 7, instead of typescript-language-server,
+  which can't use it and fell back to another TypeScript with a warning.
 - Toasts no longer pile up in an idle client: a pane's toast goes away in
   every client once the pane is viewed in any of them or its agent is working
   again, a task's once it no longer needs you, and a pane shows one toast at

@@ -176,6 +176,9 @@ const SERVERS: &[(&str, &str, &[&str])] = &[
         "typescript-language-server",
         &["--stdio"],
     ),
+    // TypeScript 7's own server, which replaces typescript-language-server in
+    // workspaces with TypeScript 7 (`typescript_7`).
+    ("tsc", "tsc", &["--lsp", "--stdio"]),
     ("ty", "ty", &["server"]),
     ("ruff", "ruff", &["server"]),
     ("gopls", "gopls", &[]),
@@ -248,6 +251,11 @@ pub struct LspConfig {
     pub servers: BTreeMap<String, LanguageServerConfig>,
     /// The pane shell, whose `PATH` finds servers missing from btmux's.
     pub shell: String,
+    /// Built-in languages whose typescript-language-server gives way to
+    /// `tsc` in workspaces with TypeScript 7; none if either is configured.
+    pub typescript_7: Vec<String>,
+    /// `tsc` is the built-in, so it runs the workspace's TypeScript 7.
+    tsc_builtin: bool,
 }
 
 impl LspConfig {
@@ -274,10 +282,16 @@ impl LspConfig {
             })
             .collect();
         servers.extend(file.language_servers.clone());
+        let tsc_builtin = !file.language_servers.contains_key(TSC);
+        let swap = tsc_builtin && !file.language_servers.contains_key(TS_LANGUAGE_SERVER);
+        let mut typescript_7 = Vec::new();
         let mut languages = file.languages.clone();
         for (name, id, types, roots, names) in LANGUAGES {
             if languages.iter().any(|l| l.name == *name) {
                 continue;
+            }
+            if swap && names.contains(&TS_LANGUAGE_SERVER) {
+                typescript_7.push(name.to_string());
             }
             languages.push(LanguageConfig {
                 name: name.to_string(),
@@ -296,6 +310,8 @@ impl LspConfig {
             languages,
             servers,
             shell: shell.to_owned(),
+            typescript_7,
+            tsc_builtin,
         }
     }
 
@@ -327,14 +343,23 @@ pub fn current() -> Arc<LspConfig> {
     CONFIG.read().unwrap().clone()
 }
 
-/// A file's language and the servers (with their roots) to give it.
+/// A file's language and the servers to give it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Target {
     pub language_id: String,
-    pub servers: Vec<(String, PathBuf)>,
+    pub servers: Vec<TargetServer>,
     /// The Multipass instance to run them in: the file is in a sandboxed
     /// session's mount, where its toolchain is.
     pub sandbox: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TargetServer {
+    pub name: String,
+    pub root: PathBuf,
+    /// The program to run instead of the configured command (the
+    /// workspace's TypeScript 7).
+    pub program: Option<PathBuf>,
 }
 
 /// Sandboxed sessions' mounts and their instance.
@@ -363,19 +388,146 @@ pub fn target(config: &LspConfig, path: &Path) -> Option<Target> {
     let language = config.language(path)?;
     let dir = path.parent()?;
     let root = find_root(dir, &language.roots);
+    let sandbox = sandbox(path);
+    let mut typescript = None;
+    let mut servers: Vec<TargetServer> = Vec::new();
+    for name in &language.language_servers {
+        if !config.servers.contains_key(name) {
+            continue;
+        }
+        let legacy = name == TS_LANGUAGE_SERVER && config.typescript_7.contains(&language.name);
+        let tsc = name == TSC && config.tsc_builtin;
+        let found = if legacy || tsc {
+            typescript
+                .get_or_insert_with(|| find_typescript(dir, &root, sandbox.is_some()))
+                .clone()
+        } else {
+            None
+        };
+        let server = match found {
+            Some(Typescript {
+                home,
+                native: Some(program),
+            }) => TargetServer {
+                name: TSC.into(),
+                root: home,
+                program: Some(program),
+            },
+            // Rooted where its TypeScript is, so it finds that one, and
+            // projects with their own share no server.
+            Some(Typescript { home, native: None }) if legacy => TargetServer {
+                name: name.clone(),
+                root: home,
+                program: None,
+            },
+            _ => TargetServer {
+                name: name.clone(),
+                root: root.clone(),
+                program: None,
+            },
+        };
+        if !servers.iter().any(|s| s.name == server.name) {
+            servers.push(server);
+        }
+    }
     Some(Target {
         language_id: language
             .language_id
             .clone()
             .unwrap_or_else(|| language.name.clone()),
-        servers: language
-            .language_servers
-            .iter()
-            .filter(|name| config.servers.contains_key(*name))
-            .map(|name| (name.clone(), root.clone()))
-            .collect(),
-        sandbox: sandbox(path),
+        servers,
+        sandbox,
     })
+}
+
+const TS_LANGUAGE_SERVER: &str = "typescript-language-server";
+const TSC: &str = "tsc";
+
+/// The TypeScript a file's project uses, found from its directory as Node
+/// resolves it.
+#[derive(Debug, Clone)]
+struct Typescript {
+    /// The outermost directory within the file's root whose `node_modules`
+    /// holds it (else that root): its servers' root.
+    home: PathBuf,
+    /// Its native `tsc`, which has its own server, if it is 7 or newer.
+    native: Option<PathBuf>,
+}
+
+/// `linux` picks a Multipass guest's binary. Reads the filesystem.
+fn find_typescript(dir: &Path, root: &Path, linux: bool) -> Option<Typescript> {
+    let (home, package) = dir.ancestors().find_map(|ancestor| {
+        let package = ancestor.join("node_modules/typescript");
+        package
+            .join("package.json")
+            .is_file()
+            .then_some((ancestor, package))
+    })?;
+    let home = if home.starts_with(root) {
+        // Projects above it linking the same package (pnpm links one into
+        // each) share its server.
+        let real = std::fs::canonicalize(&package).ok();
+        home.ancestors()
+            .take_while(|ancestor| ancestor.starts_with(root))
+            .filter(|ancestor| {
+                real.is_some()
+                    && std::fs::canonicalize(ancestor.join("node_modules/typescript")).ok() == real
+            })
+            .last()
+            .unwrap_or(home)
+    } else {
+        root
+    };
+    let native = typescript_major(&package)
+        .is_some_and(|major| major >= 7)
+        .then(|| native_tsc(&package, linux))
+        .flatten()
+        // A guest runs only what its mounts hold.
+        .filter(|program| !linux || sandbox(program).is_some());
+    Some(Typescript {
+        home: home.to_path_buf(),
+        native,
+    })
+}
+
+fn typescript_major(package: &Path) -> Option<u64> {
+    let manifest = std::fs::read_to_string(package.join("package.json")).ok()?;
+    let manifest: serde_json::Value = serde_json::from_str(&manifest).ok()?;
+    manifest["version"]
+        .as_str()?
+        .split('.')
+        .next()?
+        .parse()
+        .ok()
+}
+
+/// The binary `bin/tsc` runs: its platform's package, resolved from the
+/// package's real path (pnpm links it from its store), so Node isn't needed.
+fn native_tsc(package: &Path, linux: bool) -> Option<PathBuf> {
+    let platform = format!("node_modules/{}", native_tsc_path(linux));
+    let package = std::fs::canonicalize(package).ok()?;
+    package
+        .ancestors()
+        .map(|ancestor| ancestor.join(&platform))
+        .find(|program| crate::agent_limits::is_executable(program))
+}
+
+/// The native `tsc` in its platform package, as `getExePath.js` names it.
+fn native_tsc_path(linux: bool) -> String {
+    let os = match std::env::consts::OS {
+        _ if linux => "linux",
+        "macos" => "darwin",
+        "windows" => "win32",
+        os => os,
+    };
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        "x86_64" => "x64",
+        "x86" => "ia32",
+        arch => arch,
+    };
+    let exe = if os == "win32" { "tsc.exe" } else { "tsc" };
+    format!("@typescript/typescript-{os}-{arch}/lib/{exe}")
 }
 
 /// The outermost directory with one of `markers` (as in Helix, so a
@@ -556,6 +708,170 @@ mod tests {
         // A workspace's members share its root.
         std::fs::write(dir.join("repo/Cargo.toml"), "").unwrap();
         assert_eq!(find_root(&src, &markers), dir.join("repo"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn typescript_7_workspaces_run_its_own_server() {
+        let dir = std::env::temp_dir().join(format!("btmux-lsp-{}", uuid::Uuid::new_v4()));
+        let repo = dir.join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        // A project (package.json) with TypeScript `version`, and its native
+        // `tsc` (`Some(executable)`), which this returns.
+        let install = |project: &Path, version: &str, native: Option<bool>| {
+            std::fs::create_dir_all(project.join("src")).unwrap();
+            std::fs::write(project.join("package.json"), "{}").unwrap();
+            let package = project.join("node_modules/typescript");
+            std::fs::create_dir_all(&package).unwrap();
+            let manifest = format!(r#"{{"name":"typescript","version":"{version}"}}"#);
+            std::fs::write(package.join("package.json"), manifest).unwrap();
+            let program = project.join("node_modules").join(native_tsc_path(false));
+            if let Some(executable) = native {
+                std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+                std::fs::write(&program, "").unwrap();
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let mode = if executable { 0o755 } else { 0o644 };
+                    let permissions = std::fs::Permissions::from_mode(mode);
+                    std::fs::set_permissions(&program, permissions).unwrap();
+                }
+                #[cfg(not(unix))]
+                let _ = executable;
+            }
+            std::fs::canonicalize(project)
+                .unwrap()
+                .join(program.strip_prefix(project).unwrap())
+        };
+        // A monorepo with TypeScript 7 at its root, one package with its own
+        // TypeScript 5, and one without its own.
+        let program = install(&repo, "7.0.2", Some(true));
+        let new = repo.join("packages/new");
+        std::fs::create_dir_all(new.join("src")).unwrap();
+        std::fs::write(new.join("package.json"), "{}").unwrap();
+        let old = repo.join("packages/old");
+        install(&old, "5.9.3", Some(true));
+        // pnpm links the root's into each package that depends on it.
+        #[cfg(unix)]
+        let linked = {
+            let linked = repo.join("packages/linked");
+            std::fs::create_dir_all(linked.join("node_modules")).unwrap();
+            std::fs::write(linked.join("package.json"), "{}").unwrap();
+            std::os::unix::fs::symlink(
+                repo.join("node_modules/typescript"),
+                linked.join("node_modules/typescript"),
+            )
+            .unwrap();
+            linked
+        };
+        // Elsewhere, TypeScript 7 without a binary that would run.
+        let broken = dir.join("broken");
+        std::fs::create_dir_all(broken.join(".git")).unwrap();
+        install(&broken, "7.0.2", None);
+        let unrunnable = dir.join("unrunnable");
+        std::fs::create_dir_all(unrunnable.join(".git")).unwrap();
+        install(&unrunnable, "7.0.2", Some(false));
+
+        let builtin = LspConfig::resolve(&FileConfig::default(), "/bin/sh");
+        let servers = |config: &LspConfig, file: &Path| {
+            let target = target(config, file).unwrap();
+            target
+                .servers
+                .into_iter()
+                .map(|s| (s.name, s.root, s.program))
+                .collect::<Vec<_>>()
+        };
+        let tsc = |root: &Path, program: Option<&PathBuf>| {
+            vec![("tsc".to_string(), root.to_path_buf(), program.cloned())]
+        };
+        let language_server = |root: &Path| {
+            vec![(
+                "typescript-language-server".to_string(),
+                root.to_path_buf(),
+                None,
+            )]
+        };
+        for file in ["src/a.ts", "src/b.tsx", "src/c.js"] {
+            assert_eq!(
+                servers(&builtin, &repo.join(file)),
+                tsc(&repo, Some(&program))
+            );
+            assert_eq!(
+                servers(&builtin, &new.join(file)),
+                tsc(&repo, Some(&program))
+            );
+            // The nearest TypeScript, in its own server, though the root is
+            // the monorepo's.
+            assert_eq!(servers(&builtin, &old.join(file)), language_server(&old));
+        }
+        #[cfg(unix)]
+        assert_eq!(
+            servers(&builtin, &linked.join("src/a.ts")),
+            tsc(&repo, Some(&program))
+        );
+        // No binary for this platform, or one that won't run: `tsc` couldn't.
+        assert_eq!(
+            servers(&builtin, &broken.join("src/a.ts")),
+            language_server(&broken)
+        );
+        if cfg!(unix) {
+            assert_eq!(
+                servers(&builtin, &unrunnable.join("src/a.ts")),
+                language_server(&unrunnable)
+            );
+        }
+
+        // A configured server wins.
+        let file: FileConfig = toml::from_str(
+            r#"
+            [language-server.typescript-language-server]
+            command = "typescript-language-server"
+            args = ["--stdio"]
+            "#,
+        )
+        .unwrap();
+        let configured = LspConfig::resolve(&file, "/bin/sh");
+        assert_eq!(
+            servers(&configured, &new.join("src/a.ts")),
+            language_server(&repo)
+        );
+        assert_eq!(
+            servers(&configured, &old.join("src/a.ts")),
+            language_server(&repo)
+        );
+        // As does a configured language, which may name `tsc` itself.
+        let file: FileConfig = toml::from_str(
+            r#"
+            [[language]]
+            name = "typescript"
+            file-types = ["ts"]
+            roots = ["package.json"]
+            language-servers = ["typescript-language-server"]
+            [[language]]
+            name = "javascript"
+            file-types = ["js"]
+            roots = ["package.json"]
+            language-servers = ["tsc"]
+            "#,
+        )
+        .unwrap();
+        let configured = LspConfig::resolve(&file, "/bin/sh");
+        assert_eq!(
+            servers(&configured, &new.join("src/a.ts")),
+            language_server(&repo)
+        );
+        assert_eq!(
+            servers(&configured, &new.join("src/c.js")),
+            tsc(&repo, Some(&program))
+        );
+        assert_eq!(
+            servers(&configured, &old.join("src/c.js")),
+            tsc(&repo, None)
+        );
+        assert_eq!(
+            servers(&configured, &new.join("src/b.tsx")),
+            tsc(&repo, Some(&program))
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 

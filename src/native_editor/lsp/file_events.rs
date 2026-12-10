@@ -91,12 +91,23 @@ impl Filter {
 /// The params for the changes a server registered for (`init` is its
 /// `initialize` result), if any.
 pub fn params(init: &Value, kind: Kind, will: bool, changes: &[FileChange]) -> Option<Value> {
-    let filters: Vec<Filter> = init["capabilities"]["workspace"]["fileOperations"]
+    let mut filters: Vec<Filter> = init["capabilities"]["workspace"]["fileOperations"]
         [kind.capability(will)]["filters"]
         .as_array()?
         .iter()
         .filter_map(Filter::parse)
         .collect();
+    // TypeScript 7 registers only file extensions, yet updates imports of a
+    // renamed folder, as typescript-language-server does for its folders.
+    if init["serverInfo"]["name"] == "typescript-go"
+        && kind == Kind::Rename
+        && !filters.iter().any(|f| f.folder == Some(true))
+    {
+        filters.push(Filter {
+            glob: super::watch::glob_regex_with("**/*", false)?,
+            folder: Some(true),
+        });
+    }
     let files: Vec<Value> = changes
         .iter()
         .filter(|c| {
@@ -159,5 +170,37 @@ mod tests {
         let deleted = FileChange::new("/p/a.rs".into(), false);
         assert!(super::params(&init, Kind::Delete, false, &[deleted]).is_none());
         assert_eq!(Kind::Delete.method(false), "workspace/didDeleteFiles");
+    }
+
+    #[test]
+    fn typescript_7_hears_of_renamed_folders() {
+        // What TypeScript 7.0.2 registers.
+        let mut init = json!({
+            "capabilities": { "workspace": { "fileOperations": { "willRename": { "filters": [
+                { "scheme": "file", "pattern": { "glob": "**/*.{ts,tsx,js,jsx,cts,cjs,mts,mjs,json}" } },
+            ] } } } },
+            "serverInfo": { "name": "typescript-go", "version": "7.0.2" },
+        });
+        let changes = [
+            FileChange {
+                old: "/p/src/lib".into(),
+                new: "/p/src/util".into(),
+                dir: true,
+            },
+            FileChange {
+                old: "/p/notes.txt".into(),
+                new: "/p/notes.md".into(),
+                dir: false,
+            },
+        ];
+        assert_eq!(
+            params(&init, Kind::Rename, true, &changes).unwrap(),
+            json!({ "files": [
+                { "oldUri": "file:///p/src/lib", "newUri": "file:///p/src/util" },
+            ] })
+        );
+        assert!(params(&init, Kind::Rename, false, &changes).is_none());
+        init["serverInfo"]["name"] = json!("other");
+        assert!(params(&init, Kind::Rename, true, &changes).is_none());
     }
 }

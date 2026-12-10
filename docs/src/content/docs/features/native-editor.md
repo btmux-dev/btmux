@@ -222,6 +222,17 @@ restore and build can take minutes. btmux waits 120 seconds of silence during
 startup before marking Roslyn as failed. After startup, a request with no
 activity for 120 seconds marks it as unresponsive.
 
+TypeScript 7 has its own language server, and typescript-language-server
+can't use it. So when a TypeScript or JavaScript file's project has
+TypeScript 7 or newer in `node_modules`, btmux runs that TypeScript's server
+(`tsc --lsp --stdio`, the `tsc` server) instead, rooted at the outermost
+directory whose `node_modules` holds that TypeScript. Other projects keep
+typescript-language-server, rooted the same way, so a package with its own
+older TypeScript in a monorepo gets that TypeScript. A
+`[language-server.typescript-language-server]` or `[language-server.tsc]`
+table, or your own `[[language]]` for the file, turns this off; a language
+you list `tsc` for runs the project's TypeScript 7 when it has one.
+
 A file can have several servers, as Python has ty for types, completions,
 and navigation and ruff for linting and formatting. Each gives its own
 diagnostics, code actions, hovers, inlay hints, code lenses, and completions.
