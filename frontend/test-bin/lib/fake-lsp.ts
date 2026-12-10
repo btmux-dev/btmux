@@ -58,6 +58,8 @@
 //   "lint", a code action replacing it with "clean", "Second hover for WORD",
 //   formatting that uppercases every "fmt", completion failing 500 ms late, and
 //   diagnostics 1 s late after changes (once the editor synced)
+// - --typescript-go: named as TypeScript 7's server, with its file operations:
+//   only willRename, for files by extension
 import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
@@ -125,6 +127,7 @@ function send(message: unknown) {
 const SECOND = process.argv.includes('--second');
 const SLOW_PUBLISH = process.argv.includes('--slow-publish');
 const NO_VERSION = process.argv.includes('--no-version');
+const TYPESCRIPT_GO = process.argv.includes('--typescript-go');
 const LATE_PUBLISH = process.argv.includes('--late-publish');
 
 function publish(uri: string) {
@@ -250,14 +253,13 @@ function handle(msg: any): unknown {
           executeCommandProvider: { commands: ['fake.ask', 'fake.shout', 'fake.hint', 'fake.withdraw'] },
           workspace: {
             fileOperations: Object.fromEntries(
-              ['willRename', 'didRename', 'willCreate', 'didCreate', 'didDelete'].map((op) => [
-                op,
-                { filters: [{ scheme: 'file', pattern: { glob: '**/*.fake' } }] },
-              ]),
+              (TYPESCRIPT_GO ? ['willRename'] : ['willRename', 'didRename', 'willCreate', 'didCreate', 'didDelete']).map(
+                (op) => [op, { filters: [{ scheme: 'file', pattern: { glob: '**/*.fake' } }] }],
+              ),
             ),
           },
         },
-        serverInfo: { name: 'fake-lsp' },
+        serverInfo: { name: TYPESCRIPT_GO ? 'typescript-go' : 'fake-lsp' },
       };
     case 'shutdown':
       return null;
