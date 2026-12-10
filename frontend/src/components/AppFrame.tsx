@@ -10,7 +10,7 @@ import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Bot, Command, Plus, Search, Settings2, Keyboard, Info, SquareTerminal, Zap, ZapOff } from 'lucide-react';
 import { useStore } from '../state/store';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
-import { PHONE_QUERY } from '../lib/touch';
+import { NARROW_QUERY, PHONE_QUERY } from '../lib/touch';
 import { sortSessions, SESSION_MRU_EVENT } from '../state/sessionMru';
 import type { SessionState } from '../state/types';
 import { sortWindows, WINDOW_MRU_EVENT } from '../state/windowMru';
@@ -53,6 +53,8 @@ export function AppFrame({ children, send }: { children: ReactNode; send: (messa
   const phone = useMediaQuery(PHONE_QUERY);
   const shortRail = useMediaQuery(SHORT_RAIL_QUERY);
   const shortNav = useMediaQuery(SHORT_NAV_QUERY);
+  // AppShell's drawer breakpoint below.
+  const drawer = useMediaQuery(NARROW_QUERY) || phone;
   const setMobileNavOpen = useStore((state) => state.setMobileNavOpen);
   const location = useLocation();
   const navigate = useNavigate();
@@ -146,8 +148,8 @@ export function AppFrame({ children, send }: { children: ReactNode; send: (messa
   }, [scroller, topEl, pinTop]);
   const agentsShown = isAgentsPath(location.pathname);
   const agentsRoute = parseAgentsPath(location.pathname);
-  // The saved setting: the drawer is expanded either way, and is short only on phones.
-  const statusScrolls = collapsed ? shortRail : shortNav;
+  // The drawer is expanded whatever the saved setting.
+  const statusScrolls = collapsed && !drawer ? shortRail : shortNav;
   const needsYou = useNeedsYou();
   const top = (
     <div ref={setTopEl}>

@@ -1281,10 +1281,15 @@ try {
 
   // On narrow screens the nav is a drawer: a page picked there takes the keyboard
   // once it closes, so Tab moves on to the next page.
-  await page.setViewportSize({ width: 700, height: 800 });
+  // The drawer is expanded even with the rail saved, so at a height the rail's status
+  // would scroll at, it stays pinned.
+  await expanded(false);
+  await page.setViewportSize({ width: 700, height: 600 });
   const menu = page.locator('[data-agents-view]').getByRole('button', { name: 'Menu' });
   const drawer = page.locator('dialog.btm-side-nav');
   await menu.click();
+  await drawer.locator('[data-frame-status]').waitFor();
+  assert.equal(await drawer.locator('[data-frame-status] + .btm-nav-body, .btm-nav-body ~ [data-frame-status]').count(), 0, 'the drawer scrolls the status');
   await drawer.locator('a[data-agents-page="epics"]').focus();
   await page.keyboard.press('Enter');
   await page.waitForURL(/\/agents\/epics$/);
@@ -1299,6 +1304,7 @@ try {
   await drawer.waitFor({ state: 'hidden' });
   await waitForAsync(page, () => document.activeElement?.getAttribute('aria-label') === 'Menu');
   await page.setViewportSize({ width: 1440, height: 900 });
+  await expanded(true);
   await nav.locator('a[data-agents-page="live"]').click();
   await page.waitForURL(/\/agents\/live$/);
 
