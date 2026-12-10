@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{folder, planner, refresh, EpicId, EpicState, EpicView};
+use super::{folder, planner, refresh, EpicId, EpicState, EpicView, Epics};
 use crate::session::manager::SessionManager;
 use crate::tasks::control::{Role, TaskCaller, TaskSummary};
 use crate::tasks::{Phase, Task, TaskAction, TaskId};
@@ -212,6 +212,12 @@ pub enum EpicAction {
         #[cfg_attr(test, ts(optional))]
         planner_starts: Option<bool>,
     },
+    /// Create a doc, headed by its name, and commit it.
+    NewDoc { doc: String },
+    /// Undo a commit of its folder with a new commit, after committing
+    /// pending edits. Refused for the first commit and when later edits
+    /// conflict with it.
+    Revert { commit: String },
 }
 
 /// Epic `id` as REST and the CLI list it.
@@ -391,7 +397,10 @@ async fn check_role(
 ) -> Result<Option<Role>, String> {
     let docs = matches!(
         action,
-        EpicAction::Include { .. } | EpicAction::Reference { .. }
+        EpicAction::Include { .. }
+            | EpicAction::Reference { .. }
+            | EpicAction::NewDoc { .. }
+            | EpicAction::Revert { .. }
     );
     let refuse = |role| {
         Err(format!(
@@ -413,7 +422,7 @@ async fn check_role(
                 .get(id)
                 .is_some_and(|e| e.planner_starts);
             let allowed = match action {
-                EpicAction::Include { .. } | EpicAction::Reference { .. } => true,
+                _ if docs => true,
                 // What forcing loses is the user's to accept.
                 EpicAction::Close {
                     cancel_tasks,
@@ -443,7 +452,10 @@ fn verb(action: &EpicAction) -> &'static str {
         EpicAction::Delete => "delete",
         EpicAction::StartAll => "start the tasks of",
         EpicAction::CancelAll => "cancel the tasks of",
-        EpicAction::Include { .. } | EpicAction::Reference { .. } => "change the docs of",
+        EpicAction::Include { .. }
+        | EpicAction::Reference { .. }
+        | EpicAction::NewDoc { .. }
+        | EpicAction::Revert { .. } => "change the docs of",
         EpicAction::StartPlanner { .. } => "start a planner for",
     }
 }
@@ -476,6 +488,19 @@ async fn act_inner(
     match action {
         EpicAction::Include { doc } => set_included(&epics, id, &doc, true)?,
         EpicAction::Reference { doc } => set_included(&epics, id, &doc, false)?,
+        EpicAction::NewDoc { doc } => {
+            let doc = check_doc(&doc)?;
+            in_folder(&epics, id, |dir| async move {
+                folder::create_doc(&dir, &doc).await
+            })
+            .await?
+        }
+        EpicAction::Revert { commit } => {
+            in_folder(&epics, id, |dir| async move {
+                folder::revert(&dir, &commit).await
+            })
+            .await?
+        }
         EpicAction::Reopen => {
             let reopened = epics.update(id, |epic| {
                 if epic.state != EpicState::Closed {
@@ -542,7 +567,8 @@ async fn act_inner(
 
 /// A doc's path in the folder, checked: relative, inside it, and Markdown.
 pub fn check_doc(doc: &str) -> Result<String, String> {
-    let doc = doc.trim().trim_start_matches("./").replace('\\', "/");
+    let doc = doc.trim().replace('\\', "/");
+    let doc = doc.trim_start_matches("./").to_string();
     let inside = !doc.is_empty()
         && !doc.starts_with('/')
         && doc
@@ -557,7 +583,35 @@ pub fn check_doc(doc: &str) -> Result<String, String> {
     Ok(doc)
 }
 
-fn set_included(epics: &super::Epics, id: EpicId, doc: &str, included: bool) -> Result<(), String> {
+/// Runs `change` in epic `id`'s folder once pending edits are committed,
+/// all under the folder's Git lock, then recounts its docs. Refused while
+/// a Git operation is in progress there.
+async fn in_folder<F, Fut>(epics: &Epics, id: EpicId, change: F) -> Result<(), String>
+where
+    F: FnOnce(std::path::PathBuf) -> Fut,
+    Fut: std::future::Future<Output = Result<(), String>>,
+{
+    let changed = {
+        let _git = epics.git.lock().await;
+        let dir = epics
+            .dir(id)
+            .filter(|dir| dir.join(".git").exists())
+            .ok_or_else(|| format!("E{id}'s docs folder isn't a Git repository"))?;
+        if let Some(what) = folder::busy(&dir).await? {
+            return Err(format!(
+                "E{id}'s docs folder is in the middle of {what}: finish or abort it first"
+            ));
+        }
+        super::watch::commit_changes(&dir)
+            .await
+            .map_err(|error| format!("Can't commit E{id}'s pending edits: {error}"))?;
+        change(dir).await
+    };
+    refresh(epics, id).await;
+    changed
+}
+
+fn set_included(epics: &Epics, id: EpicId, doc: &str, included: bool) -> Result<(), String> {
     let doc = check_doc(doc)?;
     epics.update(id, |epic| {
         if included {
@@ -643,7 +697,10 @@ pub async fn start_all(state: &AppState, id: EpicId, planner: bool) -> Result<()
     };
     let mut errors = Vec::new();
     for task in drafts {
-        let start = TaskAction::Start { request: None };
+        let start = TaskAction::Start {
+            request: None,
+            epic: None,
+        };
         let within = crate::tasks::Within { epic: id, planner };
         if let Err(error) = crate::tasks::act_within(state, task, start, Some(within)).await {
             errors.push(format!("task {task}: {error}"));

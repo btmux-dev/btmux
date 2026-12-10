@@ -459,7 +459,10 @@ mod tests {
         };
         mgr.tasks.profiles.save(&manual).unwrap();
         let state = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
-        let start = super::super::TaskAction::Start { request: None };
+        let start = super::super::TaskAction::Start {
+            request: None,
+            epic: None,
+        };
         super::super::act(&state, id, start).await.unwrap();
         let task = state.read().await.tasks.get(id).unwrap();
         assert_eq!(task.merge, MergeMode::Manual);
@@ -475,7 +478,10 @@ mod tests {
         let id = super::super::create_draft(&mgr, request).unwrap();
         mgr.tasks.profiles.delete("Thorough").unwrap();
         let state = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
-        let start = super::super::TaskAction::Start { request: None };
+        let start = super::super::TaskAction::Start {
+            request: None,
+            epic: None,
+        };
         let error = super::super::act(&state, id, start).await.unwrap_err();
         assert!(error.contains("No task profile"), "{error}");
         let task = state.read().await.tasks.get(id).unwrap();

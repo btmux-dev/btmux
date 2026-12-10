@@ -174,7 +174,10 @@ async fn planners_draft_and_edit_in_their_epic_only() {
         let refused = task_act(&state, planner, id, action).await.unwrap_err();
         assert!(refused.contains("planner"), "{refused}");
     }
-    let start = TaskAction::Start { request: None };
+    let start = TaskAction::Start {
+        request: None,
+        epic: None,
+    };
     assert!(task_act(&state, planner, id, start.clone()).await.is_err());
     assert_eq!(
         state.read().await.tasks.get(id).unwrap().phase,
@@ -187,6 +190,27 @@ async fn planners_draft_and_edit_in_their_epic_only() {
         .await
         .epics
         .update(mine, |e| e.planner_starts = true);
+    // Nor out of its epic as it starts it.
+    let moving = TaskAction::Start {
+        request: None,
+        epic: Some(Some(other)),
+    };
+    let refused = task_act(&state, planner, id, moving.clone())
+        .await
+        .unwrap_err();
+    assert!(refused.contains("planner"), "{refused}");
+    let within = crate::tasks::Within {
+        epic: mine,
+        planner: true,
+    };
+    let refused = crate::tasks::act_within(&state, id, moving, Some(within))
+        .await
+        .unwrap_err();
+    assert!(refused.contains("leave epic E1"), "{refused}");
+    assert_eq!(
+        state.read().await.tasks.get(id).unwrap().phase,
+        Phase::Draft
+    );
     task_act(&state, planner, id, start.clone()).await.unwrap();
     assert_ne!(
         state.read().await.tasks.get(id).unwrap().phase,

@@ -33,6 +33,45 @@ follows. A draft created in a task's pane, as an agent may do, joins that
 task's epic, and one created by an epic's [planner](#the-planner) joins its
 epic. A closed epic takes no tasks.
 
+## In the Agents view
+
+The [Agents view](index.md#agents-view)'s Tasks tab lists epics above the
+other tasks, each folded to one row: where it stands, its tasks counted by
+phase ("2 merged, 1 running, 1 draft"), and the estimated tokens of its
+included docs. Unfold an epic to list its tasks under it; tasks without an
+epic are grouped as before. Closed epics wait behind **Show closed epics**.
+
+**New epic** in the tab's header, or the unbound `new-epic` action, asks for
+a title, the goal, which becomes `index.md`, and an optional primary
+repository. The New task form's **Epic** menu puts a task in any open epic.
+
+Click an epic to open its page (`/agents/epics/3`):
+
+- **Header**: its state, progress, and the included docs' tokens, in the
+  warning color past `[epics] context-warn-tokens` and the critical color
+  past twice it, since every agent of every task pays for them. **Start
+  all**, **Cancel all**, **Close**, **Reopen**, and **Delete** act on the
+  group. Close asks whether to cancel its unfinished tasks first; without,
+  it's refused while any is unfinished.
+- **Tasks**: the epic's tasks. **New task** opens the form with the epic
+  chosen.
+- **Docs**: the docs in the order prompts quote them, those included in full
+  apart from those by reference, each with its tokens and an **Included**
+  switch. **New doc** creates one and commits it, refused for a path Git
+  ignores. Click a doc to edit it in the
+  [native editor](../features/native-editor.md) over the pane you were last
+  in: btmux switches to the Panes view, and `<prefix> + a` brings you back.
+  Several people and agents can edit a doc at once.
+- **History**: the commits of the folder's current branch, newest first.
+  Click one for its diff; **Revert** undoes it with a new commit, refused
+  when later edits changed the same lines. New doc and Revert wait for you
+  to finish or abort a Git operation you started in the folder, such as a
+  merge.
+
+The Timeline layout lists epics above the timeline. A task's details link
+its epic and show the tokens its current step's prompt quoted when it
+launched; a finished task shows its last step's.
+
 ## The docs folder
 
 `btmux epic docs E3` prints the folder's path, in btmux's state directory
@@ -54,7 +93,8 @@ next step that would go to that agent starts a new one with access instead.
 
 The folder is a Git repository. btmux commits edits after 10 seconds without
 changes, and when a step starts, as `btmux`, so each step's agent sees a
-fixed version and its history shows who changed what. Run `git log` in it to read that history.
+fixed version and its history shows who changed what. The epic's page shows
+that history, or run `git log` in the folder.
 
 When a task finishes (merged, done, or canceled), btmux appends an entry to
 `log.md`: the task, its outcome, its pull request, and its implementer's
@@ -191,15 +231,19 @@ Planners may close only their own epic ([above](#what-a-planner-may-do)).
 | `btmux epic show`       | `show_epic`    | `GET /api/epics/<id>`         | Returns one with its tasks               |
 | `btmux epic context`    | `epic_context` | `GET /api/epics/<id>/context` | Returns the context prompts quote        |
 | `btmux epic close`, …   | `close_epic`   | `POST /api/epics/<id>/action` | Closes, reopens, deletes, starts, cancels |
+|                         |                | `GET /api/epics/<id>/history` | Lists the folder's commits               |
+|                         |                | `GET /api/epics/<id>/history/<commit>` | Returns a commit's diff         |
 | `btmux epic planner E3 start` | `start_epic_planner` | `POST /api/epics/<id>/action` | Starts its planner           |
 | `btmux task list --epic E3` |          | `GET /api/tasks?epic=3`       | Lists one epic's tasks                   |
 
 Actions over REST are `{"type": "close", "cancel_tasks": false, "force":
-false}`, `reopen`, `delete`, `start_all`, `cancel_all`, `include` and
-`reference` with a `doc`, and `start_planner` with an optional `repo` and
-`planner_starts`. `POST /api/epics` and `create_epic` take `planner`,
-`planner_starts`, and `from_workspace`. `POST /api/tasks` and `create_task` take `epic`, and the task action
-`set_epic` takes `epic` (`null` leaves).
+false}`, `reopen`, `delete`, `start_all`, `cancel_all`, `include`,
+`reference`, and `new_doc` with a `doc`, `revert` with a `commit`, and
+`start_planner` with an optional `repo` and `planner_starts`. `POST
+/api/epics` and `create_epic` take `planner`, `planner_starts`, and
+`from_workspace`. `POST /api/tasks` and `create_task` take `epic`, and the
+task action `set_epic` takes `epic` (`null` leaves), as do `update_draft` and
+`start`, which change it only if the rest succeeds.
 
 ## Configuration
 

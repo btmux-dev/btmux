@@ -541,6 +541,7 @@ const EITHER_VIEW = new Set([
   'panes',
   'new-task',
   'new-workspace',
+  'new-epic',
   'command-palette',
   'list-keys',
   'toggle-key-overlay',
@@ -763,6 +764,16 @@ export function runAction(
         store.navigateFn(agentsTabPath('workspaces'));
       }
       store.setNewWorkspaceRequested({ repo: pane?.git?.worktree_root ?? (pane?.cwd_remote ? '' : (pane?.cwd ?? '')) });
+      break;
+    }
+    case 'new-epic': {
+      // As new-workspace, on the Tasks tab, with the active pane's repository as its primary one.
+      const pane = session?.windows.flatMap((w) => w.panes).find((p) => p.id === paneId);
+      if (parseAgentsPath(window.location.pathname)?.tab !== 'tasks') {
+        if (!store.navigateFn) break;
+        store.navigateFn(agentsTabPath('tasks'));
+      }
+      store.setNewEpicRequested({ repo: pane?.git?.worktree_root ?? '' });
       break;
     }
     case 'rename-session':

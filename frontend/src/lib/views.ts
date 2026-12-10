@@ -12,14 +12,18 @@ export interface AgentsRoute {
   taskId: number | null;
   /** The workspace `/agents/workspaces/:id` selects. */
   workspaceId?: number | null;
+  /** The epic `/agents/epics/:id` shows, in the Tasks tab. */
+  epicId?: number | null;
 }
 
 export const AGENTS_PATH = '/agents';
 
 export const isAgentsPath = (pathname: string) => pathname === AGENTS_PATH || pathname.startsWith(`${AGENTS_PATH}/`);
 
-/** The tab and task or workspace an Agents path shows; null for other paths and unknown ones. */
+/** The tab and task, epic, or workspace an Agents path shows; null for other paths and unknown ones. */
 export function parseAgentsPath(pathname: string): AgentsRoute | null {
+  const epic = /^\/agents\/epics\/(\d+)\/?$/.exec(pathname);
+  if (epic) return { tab: 'tasks', taskId: null, epicId: Number(epic[1]) };
   const match = /^\/agents\/(tasks|workspaces|live|usage)(?:\/(\d+))?\/?$/.exec(pathname);
   if (!match) return null;
   const tab = match[1] as AgentsTab;
@@ -31,6 +35,7 @@ export function parseAgentsPath(pathname: string): AgentsRoute | null {
 export const agentsTabPath = (tab: AgentsTab) => `${AGENTS_PATH}/${tab}`;
 export const taskPath = (id: number) => `${AGENTS_PATH}/tasks/${id}`;
 export const workspacePath = (id: number) => `${AGENTS_PATH}/workspaces/${id}`;
+export const epicPath = (id: number) => `${AGENTS_PATH}/epics/${id}`;
 
 // The tab `/agents` opens, per browser.
 const TAB_KEY = 'btmux-agents-tab';

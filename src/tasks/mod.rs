@@ -1337,6 +1337,11 @@ pub enum TaskAction {
         #[serde(default)]
         #[cfg_attr(test, ts(optional))]
         request: Option<Box<TaskRequest>>,
+        /// Moves it into an epic (`null`: out of one) as it starts.
+        #[serde(default, with = "present", skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional, type = "number | null"))]
+        #[cfg_attr(test, schema(value_type = Option<u64>))]
+        epic: Option<Option<EpicId>>,
     },
     /// Replace the tasks a draft or blocked task waits for.
     SetDependencies { dependencies: Vec<Dependency> },
@@ -3065,7 +3070,7 @@ async fn act_inner(
             updated.ok_or_else(|| format!("No task #{id}"))??;
             Ok(())
         }
-        TaskAction::Start { request } => {
+        TaskAction::Start { request, epic } => {
             let mgr = state.read().await;
             let profiles = &mgr.tasks.profiles;
             let config = mgr.tasks_config();
@@ -3083,12 +3088,20 @@ async fn act_inner(
                     .map(|request| *request)
                     .or_else(|| task.request.clone())
                     .ok_or_else(|| "The draft has no request".to_string())?;
+                // Checked with the rest, so a refusal changes nothing.
+                let epic = epic.unwrap_or(task.epic);
+                if let Some(within) = within.filter(|w| epic != Some(w.epic)) {
+                    return Err(format!("It would leave epic E{}", within.epic));
+                }
+                if let Some(joined) = epic.filter(|e| task.epic != Some(*e)) {
+                    mgr.epics.check_joinable(joined)?;
+                }
                 // Profiles may have changed since it was saved.
                 let started = checked(request.clone().resolve(profiles)?, config)?;
                 let mut started = Task {
                     id,
                     dependencies: task.dependencies.clone(),
-                    epic: task.epic,
+                    epic,
                     ..started
                 };
                 begin(&mut started, request, tasks)?;
@@ -4859,9 +4872,16 @@ esac
         );
 
         // Started, it waits for the draft.
-        act(&state, second, TaskAction::Start { request: None })
-            .await
-            .unwrap();
+        act(
+            &state,
+            second,
+            TaskAction::Start {
+                request: None,
+                epic: None,
+            },
+        )
+        .await
+        .unwrap();
         assert_eq!(phase(&state, second).await, Phase::Blocked);
         assert!(!state.read().await.tasks.settle_dependencies());
         let blocked = state.read().await.tasks.get(second).unwrap();
@@ -4896,9 +4916,16 @@ esac
         .unwrap();
         let draft = state.read().await.tasks.get(second).unwrap();
         assert_eq!(draft.dependencies, [after(first, OnCancel::Cancel)]);
-        act(&state, second, TaskAction::Start { request: None })
-            .await
-            .unwrap();
+        act(
+            &state,
+            second,
+            TaskAction::Start {
+                request: None,
+                epic: None,
+            },
+        )
+        .await
+        .unwrap();
 
         // Merged, it starts.
         state.read().await.tasks.update(first, |task| {
@@ -4960,9 +4987,16 @@ esac
         );
         assert_eq!(get(fourth).phase, Phase::Setup);
         assert_eq!(get(draft).phase, Phase::Draft);
-        let refused = act(&state, draft, TaskAction::Start { request: None })
-            .await
-            .unwrap_err();
+        let refused = act(
+            &state,
+            draft,
+            TaskAction::Start {
+                request: None,
+                epic: None,
+            },
+        )
+        .await
+        .unwrap_err();
         assert!(refused.starts_with("#1 was canceled"), "{refused}");
         // Nor can such a link be added.
         let set = |on_cancel| TaskAction::SetDependencies {
@@ -4974,9 +5008,16 @@ esac
             dependencies: vec![after(first, OnCancel::Unblock)],
         };
         act(&state, draft, unblocked).await.unwrap();
-        act(&state, draft, TaskAction::Start { request: None })
-            .await
-            .unwrap();
+        act(
+            &state,
+            draft,
+            TaskAction::Start {
+                request: None,
+                epic: None,
+            },
+        )
+        .await
+        .unwrap();
         assert_eq!(phase(&state, draft).await, Phase::Setup);
     }
 

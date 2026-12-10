@@ -427,7 +427,13 @@ pub async fn run(profile: Option<&str>, command: &TaskCommand) -> i32 {
         TaskCommand::Create(args) => return create(profile, args).await,
         TaskCommand::Edit { id, request, epic } => return edit(profile, *id, request, *epic).await,
         TaskCommand::SetEpic { id, epic } => (id, TaskAction::SetEpic { epic: epic.0 }),
-        TaskCommand::Start { id } => (id, TaskAction::Start { request: None }),
+        TaskCommand::Start { id } => (
+            id,
+            TaskAction::Start {
+                request: None,
+                epic: None,
+            },
+        ),
         TaskCommand::Deps { id, dependencies } => {
             let dependencies = dependencies.clone();
             (id, TaskAction::SetDependencies { dependencies })
