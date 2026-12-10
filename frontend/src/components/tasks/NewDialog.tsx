@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Layout, LayoutHeader, VStack } from '@astryxdesign/core/Layout';
 import { Tab, TabList } from '@astryxdesign/core/TabList';
@@ -36,13 +36,20 @@ export function NewDialog({ opened, onClose, request, onTaskCreated, onEpicCreat
   const [start, setStart] = useState<NewRequest>({ kind: 'task' });
   // Set while rendering, so the forms open on it.
   const [last, setLast] = useState<NewRequest | null>(null);
+  // Each opening, so a form's success from an earlier one doesn't close or navigate this one.
+  const [session, setSession] = useState(0);
   if (opened !== last) {
     setLast(opened);
     if (opened) {
       setShown(opened.kind);
       setStart(opened);
+      setSession((n) => n + 1);
     }
   }
+  const live = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    live.current = isOpen ? session : null;
+  }, [isOpen, session]);
   const narrow = useMediaQuery(NARROW_QUERY);
 
   // Forms submitting, which keep it open.
@@ -58,9 +65,26 @@ export function NewDialog({ opened, onClose, request, onTaskCreated, onEpicCreat
       });
     return { task: change('task'), epic: change('epic'), workspace: change('workspace') };
   }, []);
+  // Dismissal: Cancel, the close button, Escape.
   const close = () => {
     if (busy.size === 0) onClose();
   };
+  // Success closes the opening the form was submitted in, if it's still open.
+  const created = useMemo(() => {
+    const mine = session;
+    const done =
+      <T extends unknown[]>(then: (...args: T) => void) =>
+      (...args: T) => {
+        if (live.current !== mine) return;
+        onClose();
+        then(...args);
+      };
+    return {
+      task: done(onTaskCreated),
+      epic: done(onEpicCreated),
+      workspace: done(onWorkspaceCreated),
+    };
+  }, [session, onClose, onTaskCreated, onEpicCreated, onWorkspaceCreated]);
 
   const panel = (form: NewKind, content: React.ReactNode) => (
     <VStack
@@ -104,7 +128,8 @@ export function NewDialog({ opened, onClose, request, onTaskCreated, onEpicCreat
               <LayoutHeader paddingBlockEnd={0}>
                 <TabList
                   value={shown}
-                  onChange={(value) => setShown(value as NewKind)}
+                  // The form submitting stays shown until its request settles.
+                  onChange={(value) => busy.size === 0 && setShown(value as NewKind)}
                   role="tablist"
                   hasDivider
                   isFullBleed
@@ -122,11 +147,11 @@ export function NewDialog({ opened, onClose, request, onTaskCreated, onEpicCreat
                   <NewTaskForm
                     isOpen={isOpen}
                     isActive={shown === 'task'}
-                    onClose={onClose}
+                    onClose={close}
                     onBusyChange={onBusy.task}
                     request={request}
                     epic={start.epic ?? null}
-                    onCreated={onTaskCreated}
+                    onDone={created.task}
                   />,
                 )}
                 {panel(
@@ -135,9 +160,9 @@ export function NewDialog({ opened, onClose, request, onTaskCreated, onEpicCreat
                     isOpen={isOpen}
                     isActive={shown === 'epic'}
                     repo={start.repo ?? ''}
-                    onClose={onClose}
+                    onClose={close}
                     onBusyChange={onBusy.epic}
-                    onCreated={onEpicCreated}
+                    onCreated={created.epic}
                   />,
                 )}
                 {panel(
@@ -146,9 +171,9 @@ export function NewDialog({ opened, onClose, request, onTaskCreated, onEpicCreat
                     isOpen={isOpen}
                     isActive={shown === 'workspace'}
                     repo={start.repo ?? ''}
-                    onClose={onClose}
+                    onClose={close}
                     onBusyChange={onBusy.workspace}
-                    onCreated={onWorkspaceCreated}
+                    onCreated={created.workspace}
                   />,
                 )}
               </>

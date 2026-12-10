@@ -1064,6 +1064,9 @@ try {
   await form.getByRole('combobox', { name: 'Stage 1 reviewer agent' }).getByText('Implementer').waitFor();
   assert.equal(await form.getByRole('button', { name: /^Remove stage/ }).count(), 1);
   await form.getByRole('button', { name: 'Add stage' }).click();
+  // With a title and repository, Ctrl+Enter in the profile's name saves only the profile.
+  await form.getByRole('textbox', { name: 'Title' }).fill('Not a task');
+  const tasksBefore = (await tasks(page)).length;
   await form.getByRole('button', { name: 'Save as profile' }).click();
   const naming = page.getByRole('dialog', { name: 'Save as profile' });
   const profileName = naming.getByRole('textbox', { name: 'Profile name' });
@@ -1071,8 +1074,11 @@ try {
   await naming.getByRole('button', { name: 'Replace' }).waitFor();
   await profileName.fill('Twice');
   await naming.getByRole('switch', { name: 'Include repository and base branch' }).click();
-  await naming.getByRole('button', { name: 'Save', exact: true }).click();
+  await profileName.press('Control+Enter');
   await naming.waitFor({ state: 'hidden' });
+  await settled(page);
+  assert(await form.isVisible(), 'Ctrl+Enter in the profile closed the task form');
+  assert.equal((await tasks(page)).length, tasksBefore, 'Ctrl+Enter in the profile created a task');
   const twice = JSON.parse(cli(['profile', 'show', 'Twice']).stdout);
   assert.equal(twice.repo, null);
   assert.equal(twice.merge, 'auto');

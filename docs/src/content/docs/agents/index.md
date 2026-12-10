@@ -178,6 +178,7 @@ a count of what it holds that's still open:
 Tasks, epics, and workspaces are created in one **New** dialog, with
 **Task**, **Epic**, and **Workspace** tabs above the form for each. What you
 type in one form stays while you switch to another, until the dialog closes.
+While something is being created, the dialog stays on its form and open.
 
 The **+** beside the nav's **Agents** heading opens it on what the page
 lists: a task on Tasks and Needs you, an epic on Epics, a task in the epic

@@ -1232,8 +1232,39 @@ try {
     await page.getByRole('dialog', { name: 'New workspace' }).getByRole('textbox', { name: 'Prompt' }).inputValue(),
     'Look around',
   );
+  await page.getByRole('dialog', { name: 'New workspace' }).getByRole('tab', { name: 'Task' }).click();
+  assert.equal(await taskForm.getByRole('textbox', { name: 'Title' }).inputValue(), 'A task');
   await page.keyboard.press('Escape');
-  await page.getByRole('dialog', { name: 'New workspace' }).waitFor({ state: 'hidden' });
+  await taskForm.waitFor({ state: 'hidden' });
+  // Each opening starts over.
+  await nav.getByRole('button', { name: 'New epic', exact: true }).click();
+  assert.equal(await newDialog.getByRole('textbox', { name: 'Title' }).inputValue(), '');
+  await newDialog.getByRole('tab', { name: 'Task' }).click();
+  assert.equal(await taskForm.getByRole('textbox', { name: 'Title' }).inputValue(), '');
+  // While an epic is created, the dialog stays on its form and open.
+  await taskForm.getByRole('tab', { name: 'Epic' }).click();
+  await newDialog.getByRole('textbox', { name: 'Title' }).fill('Held');
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/api/epics', async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    await held;
+    await route.fulfill({ status: 500, body: 'held, then refused' });
+  });
+  const posted = page.waitForRequest((r) => r.url().endsWith('/api/epics') && r.method() === 'POST');
+  await newDialog.getByRole('button', { name: 'Create epic' }).click();
+  await posted;
+  await newDialog.getByRole('tab', { name: 'Task' }).click();
+  await page.keyboard.press('Escape');
+  await newDialog.getByRole('button', { name: 'Close' }).click();
+  await settled(page);
+  await newDialog.getByRole('tab', { name: 'Epic', selected: true }).waitFor();
+  release();
+  await newDialog.getByText('held, then refused').waitFor();
+  await page.unroute('**/api/epics');
+  await newDialog.getByRole('tab', { name: 'Task' }).click();
+  await taskForm.getByRole('button', { name: 'Cancel' }).click();
+  await taskForm.waitFor({ state: 'hidden' });
   // Collapsed, the + is a nav item after Usage, as New session is after the sessions, and the stats
   // are a column of icons over small bars, each with its full numbers.
   await expanded(false);

@@ -73,10 +73,11 @@ actions, saved state, and API types can change in any release.
 ### Changed
 
 - Tasks, epics, and workspaces are created in one **New** dialog, with a
-  Task / Epic / Workspace switch that keeps what you typed in each form. The
-  Agents nav's **+**, the pages' New buttons, and the `new-task`,
-  `new-epic`, and `new-workspace` actions open it on the page's kind, and an
-  epic's page on a task in that epic.
+  Task / Epic / Workspace switch that keeps what you typed in each form
+  until it closes. The Agents nav's **+** opens it on what the page lists
+  (on an open epic's page, a task in that epic); the pages' New buttons and
+  the `new-task`, `new-epic`, and `new-workspace` actions open it on their
+  own kind.
 - Panes and Agents are peer views in one frame. The side nav keeps the
   views, Commands, the server's CPU, memory, disk, and network (moved from
   the status bar, also on the collapsed nav), the tailnet button, and the

@@ -43,7 +43,8 @@ matches titles and numbers (`E3`), and Up and Down (or `j` and `k`) move
 through the list. The page remembers the epic you last selected.
 
 **New epic** in the page's header, the **+** beside the side nav's
-**Agents** heading, or the unbound `new-epic` action opens the
+**Agents** heading on the Epics page (on an epic's page, it opens a task in
+that epic), or the unbound `new-epic` action opens the
 [New dialog](index.md#creating-tasks-epics-and-workspaces) on its **Epic**
 form, which asks for a title, the goal, which becomes `index.md`, and an optional primary repository. Once a repository is given, **Start a planner** starts the
 epic's [planner](#the-planner) there, and **Planner may start tasks** lets

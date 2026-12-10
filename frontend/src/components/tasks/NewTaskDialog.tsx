@@ -18,7 +18,7 @@ import { layerTakesEscape } from '../../lib/layerEscape';
 import { Plus, Trash2, X } from 'lucide-react';
 import { STAGE_ICONS } from './stageIcons';
 import { DependencyPicker } from './DependencyPicker';
-import { submitKey, type NewFormProps } from './newForm';
+import type { NewFormProps } from './newForm';
 import type {
   Interface,
   Permissions,
@@ -620,7 +620,7 @@ export function NewTaskDialog(props: Props) {
             onOpenChange={(value) => !value && close()}
           />
         }
-        content={<NewTaskForm {...props} isActive onBusyChange={setBusy} />}
+        content={<NewTaskForm {...props} onClose={close} onDone={onClose} isActive onBusyChange={setBusy} />}
       />
     </Dialog>
   );
@@ -638,8 +638,12 @@ export function NewTaskForm({
   promote,
   onPromoted,
   epic: presetEpic = null,
-  onCreated,
-}: Props & NewFormProps & { onCreated?: () => void }) {
+  onDone,
+}: Props &
+  NewFormProps & {
+    /** Called once the task is created, saved, started, or promoted, which closes the form. */
+    onDone: () => void;
+  }) {
   const [spec, setSpec] = useState<TaskSpec>(loadDefaults);
   // The profile last applied or saved.
   const [profileName, setProfileName] = useState('');
@@ -650,8 +654,6 @@ export function NewTaskForm({
   const tasks = useStore((s) => s.tasks);
   // The epic it joins.
   const [epic, setEpic] = useState<number | null>(null);
-  // What the form was last opened for: a draft's number, or null for a new task.
-  const shown = useRef<number | null>(null);
   const [submitting, setSubmitting] = useState<'start' | 'draft' | null>(null);
   const [error, setError] = useState<{ title: string; description: string } | null>(null);
   const titleRef = useRef<HTMLDivElement>(null);
@@ -711,15 +713,13 @@ export function NewTaskForm({
         setDependencies([]);
         setProfileName('');
         setLink(null);
-      } else if (shown.current !== null) {
-        // A new task after a draft starts from the defaults.
+      } else {
+        // Each new task starts from the defaults.
         setSpec({ ...loadDefaults(), title: '', body: '' });
         setDependencies([]);
         setProfileName('');
         setLink(null);
       }
-      // Negative: a promotion, after which a new task starts from the defaults.
-      shown.current = draft?.id ?? (promote ? -promote.id : null);
       if (isActive) requestAnimationFrame(() => titleRef.current?.querySelector('input')?.focus());
     }
     wasOpen.current = isOpen;
@@ -770,7 +770,7 @@ export function NewTaskForm({
       }
       const id = result.workspace ? ownerTask(result.workspace) : null;
       useStore.getState().showToast(`Task ${id != null ? `#${id} ` : ''}queued: ${task.title.trim()}`, 'success');
-      onClose();
+      onDone();
       if (id != null) onPromoted?.(id);
       return;
     }
@@ -817,13 +817,7 @@ export function NewTaskForm({
     if (!draft) saveDefaults(task);
     const title = task.title.trim();
     useStore.getState().showToast(mode === 'draft' ? `Draft saved: ${title}` : `Task queued: ${title}`, 'success');
-    setProfileName('');
-    setLink(null);
-    setSpec({ ...loadDefaults(), title: '', body: '' });
-    setDependencies([]);
-    shown.current = null;
-    onClose();
-    if (!draft) onCreated?.();
+    onDone();
   };
 
   const setStage = (index: number, change: { reviewer?: AgentSpec | null; fixer?: Fixer }) =>
@@ -879,7 +873,7 @@ export function NewTaskForm({
   const pickedProfile = profiles.some((p) => p.name === profileName) ? profileName : undefined;
 
   return (
-    <VStack className="h-full min-h-0" onKeyDown={submitKey(() => submit('start'))}>
+    <VStack className="h-full min-h-0">
       <Layout
         content={
           <LayoutContent padding={4}>

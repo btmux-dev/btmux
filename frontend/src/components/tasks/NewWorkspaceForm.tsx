@@ -14,7 +14,7 @@ import { submitKey, type NewFormProps } from './newForm';
 interface Props extends NewFormProps {
   /** The repository to start from, such as the active pane's. */
   repo: string;
-  /** Called with the new workspace's number. */
+  /** Called with the new workspace's number; the dialog closes. */
   onCreated: (id: number) => void;
 }
 
@@ -127,7 +127,6 @@ export function NewWorkspaceForm({ isOpen, isActive, repo: initialRepo, onClose,
       } catch {}
       useStore.getState().showToast(`Workspace W${created.id} setting up: ${created.title}`, 'success');
       onCreated(created.id);
-      onClose();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
     } finally {

@@ -14,7 +14,7 @@ import { submitKey, type NewFormProps } from './newForm';
 interface Props extends NewFormProps {
   /** The primary repository to start from, such as the active pane's. */
   repo: string;
-  /** Called with the new epic's number. */
+  /** Called with the new epic's number; the dialog closes. */
   onCreated: (id: number) => void;
 }
 
@@ -100,7 +100,6 @@ export function NewEpicForm({ isOpen, isActive, repo: initialRepo, onClose, onBu
       if (refused) showToast(refused, 'error', { persistent: true });
       else showToast(`Epic E${created} created: ${title.trim()}`, 'success');
       onCreated(created);
-      onClose();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
     } finally {

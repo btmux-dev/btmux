@@ -341,6 +341,7 @@ try {
     let form = page.getByRole('dialog', { name: 'New task' });
     await form.waitFor();
     await form.getByRole('combobox', { name: 'Epic' }).getByText('None').waitFor();
+    await form.getByRole('textbox', { name: 'Title' }).fill('Left behind');
     await page.keyboard.press('Escape');
     await form.waitFor({ state: 'hidden' });
     // The Epics nav item returns to the epic it showed last.
@@ -350,7 +351,9 @@ try {
     await page1.getByRole('button', { name: 'New task' }).click();
     form = page.getByRole('dialog', { name: 'New task' });
     await form.waitFor();
+    // A new opening starts over, in the page's epic.
     await form.getByRole('combobox', { name: 'Epic' }).getByText('E1 Storage').waitFor();
+    assert.equal(await form.getByRole('textbox', { name: 'Title' }).inputValue(), '');
     await page.keyboard.press('Escape');
     await form.waitFor({ state: 'hidden' });
     // So does the nav's +, which opens a new epic on the Epics page without one.
