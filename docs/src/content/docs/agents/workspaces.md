@@ -16,7 +16,7 @@ and no pull request unless you open one.
 
 ## Creating a workspace
 
-**New workspace** on the **Workspaces** tab of the
+**New workspace** on the **Workspaces** page of the
 [Agents view](index.md#agents-view) opens the form. So does the
 `new-workspace` action, which is unbound: run it from the command palette or
 [bind a key](../configuration/keybindings.md). It fills in the repository of
@@ -54,7 +54,7 @@ btmux workspace new --ref v1.2.0 --interface none
 `--repo` defaults to the current directory. The command prints the new
 workspace's number.
 
-## The Workspaces tab
+## The Workspaces page
 
 The list shows each workspace's title, number, repository, branch, and Git
 state: uncommitted changes, commits not pushed anywhere, and whether its

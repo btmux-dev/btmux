@@ -21,6 +21,15 @@ means the sequence you used in step 1.
 ![A btmux window split into three panes, with the sidebar on the left and the status bar below](../../../assets/screenshots/panes-dark.png)
 ![A btmux window split into three panes, with the sidebar on the left and the status bar below](../../../assets/screenshots/panes-light.png)
 
+The side nav on the left switches between the two views, **Panes** and
+[**Agents**](../agents/index.md#agents-view), and in Panes lists your
+sessions and windows. At its bottom are the server's CPU, memory, disk, and
+network use (hover one for its numbers), a reconnecting spinner and the
+[tailnet](../features/remote-access.mdx) button when they apply, and buttons
+for appearance, settings, key bindings, and About. Its arrow button collapses
+it to icons. The status bar below the panes holds the session button, the
+window tabs, and the pane tools.
+
 - `<prefix> + ?` lists every key binding.
 - `<prefix> + :` or `Cmd+Shift+P` (`Ctrl+Shift+P` on Windows and Linux)
   opens the command palette. Type to filter, Enter to run.

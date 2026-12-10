@@ -25,15 +25,26 @@ export function ConnectionBanner() {
 }
 
 /** A small, non-blocking note while a reconnect is still too short for the dialog. */
-export function ReconnectingIndicator({ className, style }: { className?: string; style?: CSSProperties }) {
+export function ReconnectingIndicator({
+  className,
+  style,
+  compact = false,
+}: {
+  className?: string;
+  style?: CSSProperties;
+  /** Only the spinner, as on the nav's rail. */
+  compact?: boolean;
+}) {
   const { reconnecting, blocking } = useControlReconnect();
   if (!reconnecting || blocking) return null;
   return (
     <span className={`inline-flex shrink-0 items-center gap-1.5 ${className ?? ''}`} style={style}>
       <Spinner size="sm" aria-label={CONNECTION_STATE_LABEL.reconnecting} />
-      <Text size="sm" color="secondary" aria-hidden>
-        {CONNECTION_STATE_LABEL.reconnecting}
-      </Text>
+      {!compact && (
+        <Text size="sm" color="secondary" aria-hidden>
+          {CONNECTION_STATE_LABEL.reconnecting}
+        </Text>
+      )}
     </span>
   );
 }

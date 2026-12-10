@@ -134,6 +134,14 @@ tasks and agents that need you. `<prefix> + a` switches between the two,
 back to the same session and window. Terminals keep running while the
 Agents view is shown.
 
+Both views share the side nav's header, its **Views**, the server's stats,
+and its footer buttons; the rest of the nav and the bottom of the screen
+belong to the shown view. Panes lists your sessions and windows above the
+status bar. Agents lists its pages instead and has no status bar: it takes
+the whole height. On a phone or narrow screen, the **Menu** button at the
+top left of the Agents view opens the nav. The keyboard button at the top
+right lists the page's keys; tapping one presses it.
+
 Dots on **Agents**, under its icon on the collapsed nav and before the badge
 when it's expanded, show your running tasks at a glance: one dot per started
 task that hasn't finished. A dot takes the color of the stage its task is in,
@@ -153,12 +161,34 @@ another is a hollow ring in the color of the stage it starts with, after the
 others. The item's tooltip and screen reader label count the tasks per stage
 and the blocked ones.
 
-The Agents view's tabs are [Epics](epics.md), [Tasks](tasks.md),
-[Workspaces](workspaces.md), **Live panes**, and [Usage](usage.md). Each has its own address, so back, forward, and reload
-work, and you can bookmark one:
+The Agents view's pages are listed in the nav's **Agents** section, each with
+a count of what it holds that's still open:
+
+| Page                       | Shows                                                    | Count                       |
+| -------------------------- | -------------------------------------------------------- | --------------------------- |
+| **Needs you**              | The tasks waiting on you: the Tasks page, filtered       | Tasks needing you           |
+| [Epics](epics.md)          | Groups of tasks with shared docs                         | Open epics                  |
+| [Tasks](tasks.md)          | Every task, with its steps and agents                    | Unfinished tasks            |
+| [Workspaces](workspaces.md) | Worktrees btmux set up for tasks, planners, and you     | Active workspaces           |
+| **Live panes**             | Every agent, with live tiles of the ones you pick        | Agents                      |
+| [Usage](usage.md)          | Tokens, cost, and plan limits                            |                             |
+
+The **+** beside the section's heading creates what the page's own **New**
+button does: a task on Tasks and Needs you, an epic on Epics, a workspace
+on Workspaces, and a task anywhere else. With the nav collapsed, it is the
+last item instead, and the counts are in each item's tooltip.
+
+Below, **Recent** lists the last tasks and epics you opened in this
+browser, with a dot for their state and their number, such as `#12` or
+`E3`.
+
+Each page has its own address, so back, forward, and reload work, and you
+can bookmark one:
 
 | Address              | Shows                                   |
 | -------------------- | --------------------------------------- |
+| `/agents/needs-you`  | The tasks that need you                 |
+| `/agents/needs-you/<id>` | One of them                         |
 | `/agents/epics`      | The epic list                           |
 | `/agents/epics/<id>` | One epic                                |
 | `/agents/tasks`      | The task list                           |
@@ -167,12 +197,12 @@ work, and you can bookmark one:
 | `/agents/workspaces/<id>` | One workspace                      |
 | `/agents/live`       | Live panes                              |
 | `/agents/usage`      | Usage and plan limits                   |
-| `/agents`            | The tab you showed last (Tasks at first) |
+| `/agents`            | The page you showed last (Tasks at first) |
 
 `start-view = "agents"` opens the Agents view when the address names no
 session or view, such as when you open btmux at `/`.
 
-The Live panes tab lists every agent on the server, grouped by state with the most urgent first: **blocked**, then
+The Live panes page lists every agent on the server, grouped by state with the most urgent first: **blocked**, then
 **done**, **working**, **waiting**, and **idle**. Within a group, the agent
 that has waited longest comes first.
 
@@ -185,7 +215,7 @@ To focus on one project, pick a session in the menu above the list, or press
 tiles, **Show all**, and broadcasts then cover only that session's agents.
 Each client remembers its choice, and a session that closes returns it to
 all sessions. The menu counts each session's agents by state, such as
-"(1 done, 2 working)". The Epics, Tasks, Workspaces, and Usage tabs always show every session.
+"(1 done, 2 working)". The other pages always show every session.
 
 ![The Agents view with three agents: working, blocked, and done](../../../assets/screenshots/agent-view-dark.png)
 ![The Agents view with three agents: working, blocked, and done](../../../assets/screenshots/agent-view-light.png)
@@ -202,7 +232,7 @@ all sessions. The menu counts each session's agents by state, such as
 | `r`                  | Reset the agent's state                         |
 | `x`                  | End the agent's session (asks first)            |
 | `b`                  | Send one prompt to several agents               |
-| `Tab`                | Switch to the next tab                          |
+| `Tab`                | Switch to the next page                         |
 
 ### Broadcasting a prompt
 

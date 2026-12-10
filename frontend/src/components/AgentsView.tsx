@@ -1,21 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
-import {
-  Layout,
-  LayoutContent,
-  LayoutFooter,
-  LayoutHeader,
-  LayoutPanel,
-  HStack,
-  VStack,
-} from '@astryxdesign/core/Layout';
+import { Layout, LayoutContent, LayoutHeader, LayoutPanel, HStack, VStack } from '@astryxdesign/core/Layout';
 import { Card } from '@astryxdesign/core/Card';
 import { Heading } from '@astryxdesign/core/Heading';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Button } from '@astryxdesign/core/Button';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
-import { TabList, Tab } from '@astryxdesign/core/TabList';
 import { SelectableCard } from '@astryxdesign/core/SelectableCard';
 import { Text } from '@astryxdesign/core/Text';
 import { Kbd } from '@astryxdesign/core/Kbd';
@@ -25,7 +16,8 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Selector, SelectorOption, type SelectorOptionData } from '@astryxdesign/core/Selector';
-import { Bot, Eye, EyeOff, MessagesSquare, Plus, RotateCcw, X } from 'lucide-react';
+import { Popover } from '@astryxdesign/core/Popover';
+import { Bot, Eye, EyeOff, Keyboard, Menu, MessagesSquare, Plus, RotateCcw, X } from 'lucide-react';
 import { forgeKey, useStore } from '../state/store';
 import { ClientMessage } from '../protocol/messages';
 import type { AgentStatus, PaneGit } from '../state/types';
@@ -39,21 +31,30 @@ import { KeyHint } from './KeyHint';
 import { usePressHint } from '../hooks/usePressHint';
 import { chromePalette } from '../lib/chrome-colors';
 import { AgentUsageView } from './AgentUsageView';
-import { TasksLayoutSwitch, TasksView, useTasksLayout, type TasksKeys, type TasksLayout } from './tasks/TasksView';
+import {
+  TasksFilter,
+  TasksLayoutSwitch,
+  TasksView,
+  useTasksLayout,
+  type TasksKeys,
+  type TasksLayout,
+} from './tasks/TasksView';
 import { WorkspacesView, type WorkspacesKeys } from './tasks/WorkspacesView';
 import { EpicsView, type EpicsKeys } from './tasks/EpicsView';
 import { layerTakesEscape } from '../lib/layerEscape';
-import { needsYouCount } from '../lib/tasks';
-import { Badge } from '@astryxdesign/core/Badge';
 import { AgentBroadcastDialog, type BroadcastTarget } from './AgentBroadcastDialog';
 import { cycleTabs, enterTabPanel, TABLIST } from '../lib/tabKeys';
-import { NARROW_QUERY } from '../lib/touch';
+import { NARROW_QUERY, PHONE_QUERY } from '../lib/touch';
+import { ReconnectingIndicator } from './ConnectionBanner';
 import { ChatContext } from './ChatContext';
-import { RouterLink } from './RouterLink';
 import {
+  AGENTS_PAGE_TITLES,
+  agentsPagePath,
   AGENTS_TABS,
   agentsTabPath,
   epicPath,
+  isTasksTab,
+  needsYouPath,
   taskPath,
   workspacePath,
   type AgentsRoute,
@@ -297,14 +298,6 @@ export function AgentsView({ route, send, request }: Props) {
   const { tab: view, taskId } = route ?? lastRoute;
   const workspaceId = (route ?? lastRoute).workspaceId ?? null;
   const epicId = (route ?? lastRoute).epicId ?? null;
-  // The task the Tasks tab showed last, which its tab link returns to; likewise the epic and the workspace.
-  const [lastTaskId, setLastTaskId] = useState(taskId);
-  if (view === 'tasks' && taskId !== lastTaskId) setLastTaskId(taskId);
-  const [lastEpicId, setLastEpicId] = useState(epicId);
-  if (view === 'epics' && epicId !== lastEpicId) setLastEpicId(epicId);
-  const [lastWorkspaceId, setLastWorkspaceId] = useState(workspaceId);
-  if (view === 'workspaces' && workspaceId !== lastWorkspaceId) setLastWorkspaceId(workspaceId);
-  const needsYou = useStore((s) => needsYouCount(s.tasks));
   const allSessions = useStore((s) => s.allSessions);
   const agentPanes = useStore((s) => s.agentPanes);
   const telemetry = useStore((s) => s.agentTelemetry);
@@ -313,6 +306,8 @@ export function AgentsView({ route, send, request }: Props) {
   const config = useStore((s) => s.config);
   const navigate = useNavigate();
   const isNarrow = useMediaQuery(NARROW_QUERY);
+  // The nav is a drawer here, and the view has no status bar to open it from.
+  const navDrawer = useMediaQuery(PHONE_QUERY) || isNarrow;
   const now = useNow(open);
   const allEntries = useMemo(() => buildEntries(allSessions, agentPanes), [allSessions, agentPanes]);
   // A stored session that is gone lists all, without forgetting it.
@@ -471,11 +466,12 @@ export function AgentsView({ route, send, request }: Props) {
   const focusDialog = useCallback(() => dialogRef.current?.focus(), []);
   const pressHint = usePressHint(dialogRef, focusDialog);
   const tasksKeys = useRef<TasksKeys>(null);
-  // The header shows these on the Tasks tab.
+  // The header shows these on the Tasks and Needs you pages.
   const [tasksLayout, setTasksLayout] = useTasksLayout();
+  const [taskFilter, setTaskFilter] = useState('');
   const [creatingTask, setCreatingTask] = useState(false);
-  // Leaving the tab unmounts the dialog: don't reopen it on return.
-  if (creatingTask && (!open || view !== 'tasks')) setCreatingTask(false);
+  // Leaving the page unmounts the dialog: don't reopen it on return.
+  if (creatingTask && (!open || !isTasksTab(view))) setCreatingTask(false);
   const epicsKeys = useRef<EpicsKeys>(null);
   // The New epic dialog's primary repository while it's open.
   const [creatingEpic, setCreatingEpic] = useState<string | null>(null);
@@ -516,6 +512,41 @@ export function AgentsView({ route, send, request }: Props) {
     }
     wasOpen.current = open;
   }, [open, entries, ordered, allSessions]);
+
+  // A page picked in the nav drawer takes the keyboard once the drawer has
+  // closed and given focus back to the Menu button.
+  const mobileNavOpen = useStore((s) => s.mobileNavOpen);
+  const menuRef = useRef<HTMLButtonElement>(null);
+  const drawerFrom = useRef<string | null>(null);
+  useEffect(() => {
+    if (mobileNavOpen) {
+      drawerFrom.current = window.location.pathname;
+      return;
+    }
+    const from = drawerFrom.current;
+    drawerFrom.current = null;
+    if (!open || from === null || from === window.location.pathname) return;
+    let frames = 0;
+    let id = 0;
+    const stop = () => {
+      cancelAnimationFrame(id);
+      window.removeEventListener('keydown', stop, true);
+    };
+    const refocus = () => {
+      const active = document.activeElement;
+      if (!active || active === document.body || active === menuRef.current) dialogRef.current?.focus();
+      id = ++frames < 60 ? requestAnimationFrame(refocus) : 0;
+      if (!id) stop();
+    };
+    window.addEventListener('keydown', stop, true);
+    refocus();
+    return stop;
+  }, [mobileNavOpen, open]);
+
+  // A page picked in the side nav takes the keyboard, as the tabs it replaced did.
+  useEffect(() => {
+    if (open && document.activeElement?.closest('.btm-side-nav')) dialogRef.current?.focus();
+  }, [open, view, taskId, epicId, workspaceId]);
 
   // Selection is by pane, over all agents; a gone agent falls back to the most urgent.
   const selectedIdx = Math.max(
@@ -599,25 +630,21 @@ export function AgentsView({ route, send, request }: Props) {
     setShown(alone ? entries.map((other) => other.paneId) : [entry.paneId]);
   };
 
-  const tabPath = (tab: AgentsTab) =>
-    tab === 'epics' && lastEpicId !== null
-      ? epicPath(lastEpicId)
-      : tab === 'tasks' && lastTaskId !== null
-        ? taskPath(lastTaskId)
-        : tab === 'workspaces' && lastWorkspaceId !== null
-          ? workspacePath(lastWorkspaceId)
-          : agentsTabPath(tab);
   const changeView = (value: AgentsTab) => {
-    navigate(tabPath(value));
-    // A tab keeping focus would take the view's keys.
+    navigate(agentsPagePath(value));
+    // A nav item keeping focus would take the view's keys.
     dialogRef.current?.focus();
   };
   // Selecting a task is a step in history; moving through the list with keys replaces it.
+  // Needs you keeps its own paths, so its nav item stays selected.
   const selectTask = useCallback(
     (id: number | null, replace = false) => {
-      if (id !== taskId) navigate(id === null ? agentsTabPath('tasks') : taskPath(id), { replace });
+      if (id === taskId) return;
+      const needs = view === 'needs-you';
+      const path = id === null ? agentsTabPath(needs ? 'needs-you' : 'tasks') : needs ? needsYouPath(id) : taskPath(id);
+      navigate(path, { replace });
     },
-    [taskId, navigate],
+    [taskId, view, navigate],
   );
   const selectEpic = useCallback(
     (id: number | null, replace = false) => {
@@ -672,10 +699,10 @@ export function AgentsView({ route, send, request }: Props) {
     createEpic(newEpicRequested.repo);
   }, [newEpicRequested, open, view, createEpic]);
 
-  // The new-task action, once the Tasks tab shows; earlier, leaving the tab would close it.
+  // The new-task action, once a tasks page shows; earlier, leaving the page would close it.
   const newTaskRequested = useStore((s) => s.newTaskRequested);
   useEffect(() => {
-    if (!newTaskRequested || !open || view !== 'tasks') return;
+    if (!newTaskRequested || !open || !isTasksTab(view)) return;
     useStore.getState().setNewTaskRequested(false);
     createTask();
   }, [newTaskRequested, open, view, createTask]);
@@ -693,10 +720,10 @@ export function AgentsView({ route, send, request }: Props) {
     if ((e.target as Element).closest('[role="combobox"], [role="listbox"]')) return;
     if (cycleTabs(e, AGENTS_TABS, view, changeView)) return;
     if (view !== 'live') {
-      // From the tab strip, Down still enters the panel.
+      // From a page's own tab strip, Down still enters the panel.
       const inTabs = !!(e.target as Element).closest(TABLIST);
       if (view === 'epics' && !inTabs && epicsKeys.current?.keyDown(e)) return;
-      if (view === 'tasks' && !inTabs && tasksKeys.current?.keyDown(e)) return;
+      if (isTasksTab(view) && !inTabs && tasksKeys.current?.keyDown(e)) return;
       if (view === 'workspaces' && !inTabs && workspacesKeys.current?.keyDown(e)) return;
       enterTabPanel(e);
       return;
@@ -1162,37 +1189,30 @@ export function AgentsView({ route, send, request }: Props) {
       />
       <Layout
         header={
-          <LayoutHeader padding={3} paddingBlockEnd={0} hasDivider>
-            {/* One row: the tabs dock on the header's divider. */}
+          <LayoutHeader padding={3} hasDivider>
             <HStack gap={3} vAlign="center">
-              <Heading level={4} accessibilityLevel={2} className="shrink-0">
-                Agents
-              </Heading>
-              {/* Route links: RouterLink navigates, and leaves modified clicks to the browser. */}
-              <TabList
-                value={view}
-                // A focused tab would take the view's keys.
-                onChange={focusDialog}
-                aria-label="Agents tabs"
-                data-tab-strip
-                className="min-w-0 flex-1 self-end"
-              >
-                <Tab value="epics" label="Epics" href={tabPath('epics')} as={RouterLink} />
-                <Tab
-                  value="tasks"
-                  label="Tasks"
-                  href={tabPath('tasks')}
-                  as={RouterLink}
-                  endContent={needsYou > 0 ? <Badge variant="warning" label={needsYou} /> : undefined}
+              {navDrawer && (
+                <IconButton
+                  ref={menuRef}
+                  label="Menu"
+                  tooltip="Menu"
+                  icon={<Menu />}
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => useStore.getState().setMobileNavOpen(true)}
                 />
-                <Tab value="workspaces" label="Workspaces" href={tabPath('workspaces')} as={RouterLink} />
-                <Tab value="live" label="Live panes" href={tabPath('live')} as={RouterLink} />
-                <Tab value="usage" label="Usage" href={tabPath('usage')} as={RouterLink} />
-              </TabList>
-              {view === 'tasks' && (
-                <HStack gap={2} vAlign="center" className="shrink-0">
-                  {/* Narrow screens switch the layout in the filter row. */}
-                  {!isNarrow && (
+              )}
+              <Heading level={4} accessibilityLevel={2} className="shrink-0" data-agents-title>
+                {AGENTS_PAGE_TITLES[view]}
+              </Heading>
+              {navDrawer && <ReconnectingIndicator />}
+              <HStack gap={2} vAlign="center" hAlign="end" className="min-w-0 flex-1">
+                {/* Narrow screens filter and switch the layout above the list. */}
+                {isTasksTab(view) && !isNarrow && (
+                  <>
+                    <div className="max-w-md min-w-0 flex-1">
+                      <TasksFilter filter={taskFilter} onChange={setTaskFilter} />
+                    </div>
                     <TasksLayoutSwitch
                       layout={tasksLayout}
                       onChange={(layout) => {
@@ -1201,65 +1221,30 @@ export function AgentsView({ route, send, request }: Props) {
                         focusDialog();
                       }}
                     />
-                  )}
-                  {isNarrow ? (
-                    <IconButton
-                      label="New task"
-                      tooltip="New task"
-                      icon={<Plus />}
-                      variant="primary"
-                      size="sm"
-                      onClick={createTask}
-                    />
-                  ) : (
-                    <Button label="New task" icon={<Plus />} variant="primary" size="sm" onClick={createTask} />
-                  )}
-                </HStack>
-              )}
-              {view === 'epics' && (
-                <HStack gap={2} vAlign="center" className="shrink-0">
-                  {isNarrow ? (
-                    <IconButton
-                      label="New epic"
-                      tooltip="New epic"
-                      icon={<Plus />}
-                      variant="primary"
-                      size="sm"
-                      onClick={() => createEpic('')}
-                    />
-                  ) : (
-                    <Button
-                      label="New epic"
-                      icon={<Plus />}
-                      variant="primary"
-                      size="sm"
-                      onClick={() => createEpic('')}
-                    />
-                  )}
-                </HStack>
-              )}
-              {view === 'workspaces' && (
-                <HStack gap={2} vAlign="center" className="shrink-0">
-                  {isNarrow ? (
-                    <IconButton
-                      label="New workspace"
-                      tooltip="New workspace"
-                      icon={<Plus />}
-                      variant="primary"
-                      size="sm"
-                      onClick={() => createWorkspace('')}
-                    />
-                  ) : (
-                    <Button
-                      label="New workspace"
-                      icon={<Plus />}
-                      variant="primary"
-                      size="sm"
-                      onClick={() => createWorkspace('')}
-                    />
-                  )}
-                </HStack>
-              )}
+                  </>
+                )}
+                <KeyHintsButton
+                  hints={
+                    view === 'epics'
+                      ? EPIC_HINTS
+                      : isTasksTab(view)
+                        ? TASK_HINTS
+                        : view === 'workspaces'
+                          ? WORKSPACE_HINTS
+                          : view !== 'live' || !allEntries.length
+                            ? TAB_HINTS
+                            : entries.length
+                              ? HINTS
+                              : SESSION_HINTS
+                  }
+                  onPress={pressHint}
+                />
+                {isTasksTab(view) && <NewButton label="New task" iconOnly={isNarrow} onClick={createTask} />}
+                {view === 'epics' && <NewButton label="New epic" iconOnly={isNarrow} onClick={() => createEpic('')} />}
+                {view === 'workspaces' && (
+                  <NewButton label="New workspace" iconOnly={isNarrow} onClick={() => createWorkspace('')} />
+                )}
+              </HStack>
             </HStack>
           </LayoutHeader>
         }
@@ -1316,8 +1301,14 @@ export function AgentsView({ route, send, request }: Props) {
                 />
               </VStack>
             )}
-            {view === 'tasks' && open && (
-              <VStack id="agents-tasks" data-tab-panel role="region" aria-label="Tasks" className="h-full">
+            {isTasksTab(view) && open && (
+              <VStack
+                id="agents-tasks"
+                data-tab-panel
+                role="region"
+                aria-label={AGENTS_PAGE_TITLES[view]}
+                className="h-full"
+              >
                 <TasksView
                   send={send}
                   request={request}
@@ -1329,6 +1320,9 @@ export function AgentsView({ route, send, request }: Props) {
                   onLayoutChange={changeTasksLayout}
                   creating={creatingTask}
                   onCreatingChange={setCreatingTask}
+                  filter={taskFilter}
+                  onFilterChange={setTaskFilter}
+                  needsYou={view === 'needs-you'}
                 />
               </VStack>
             )}
@@ -1353,34 +1347,54 @@ export function AgentsView({ route, send, request }: Props) {
             )}
           </LayoutContent>
         }
-        footer={
-          <LayoutFooter hasDivider padding={2}>
-            {/* Hints wrap beside the side nav; tight rows leave the tiles room. */}
-            <HStack gap={4} wrap="wrap" className="gap-y-1">
-              {(view === 'epics'
-                ? EPIC_HINTS
-                : view === 'tasks'
-                  ? TASK_HINTS
-                  : view === 'workspaces'
-                    ? WORKSPACE_HINTS
-                    : view !== 'live' || !allEntries.length
-                      ? TAB_HINTS
-                      : entries.length
-                        ? HINTS
-                        : SESSION_HINTS
-              ).map(([keys, label]) => (
-                <KeyHint key={label} keys={keys} label={label} onPress={pressHint} />
-              ))}
-            </HStack>
-          </LayoutFooter>
-        }
       />
     </Card>
   );
 }
 
+/**
+ * The page's keys, in a popover rather than a footer. It stays open while its
+ * keys are pressed, which focus the view, so `tab` can step through pages.
+ */
+function KeyHintsButton({ hints, onPress }: { hints: [string[], string][]; onPress: (keys: string) => void }) {
+  return (
+    <Popover
+      label="Keyboard shortcuts"
+      placement="below"
+      alignment="end"
+      hasAutoFocus={false}
+      // Its keys act on the page behind it.
+      isModal={false}
+      content={
+        <VStack gap={2} data-agents-hints>
+          {hints.map(([keys, label]) => (
+            <KeyHint key={label} keys={keys} label={label} onPress={onPress} />
+          ))}
+        </VStack>
+      }
+    >
+      <IconButton
+        label="Keyboard shortcuts"
+        tooltip="Keyboard shortcuts"
+        icon={<Keyboard />}
+        variant="ghost"
+        size="sm"
+      />
+    </Popover>
+  );
+}
+
+/** A page's primary New button; narrow screens show its icon. */
+function NewButton({ label, iconOnly, onClick }: { label: string; iconOnly: boolean; onClick: () => void }) {
+  return iconOnly ? (
+    <IconButton label={label} tooltip={label} icon={<Plus />} variant="primary" size="sm" onClick={onClick} />
+  ) : (
+    <Button label={label} icon={<Plus />} variant="primary" size="sm" onClick={onClick} />
+  );
+}
+
 const HINTS: [string[], string][] = [
-  [['tab'], 'next tab'],
+  [['tab'], 'next page'],
   [['up', 'down'], 'list'],
   [['left', 'right'], 'tiles'],
   [['1', '9'], 'select agent'],
@@ -1394,24 +1408,24 @@ const HINTS: [string[], string][] = [
 ];
 
 const TASK_HINTS: [string[], string][] = [
-  [['tab'], 'next tab'],
+  [['tab'], 'next page'],
   [['up', 'down'], 'select task'],
 ];
 
 const EPIC_HINTS: [string[], string][] = [
-  [['tab'], 'next tab'],
+  [['tab'], 'next page'],
   [['up', 'down'], 'select epic'],
 ];
 
 const WORKSPACE_HINTS: [string[], string][] = [
-  [['tab'], 'next tab'],
+  [['tab'], 'next page'],
   [['up', 'down'], 'select workspace'],
 ];
 
-const TAB_HINTS: [string[], string][] = [[['tab'], 'next tab']];
+const TAB_HINTS: [string[], string][] = [[['tab'], 'next page']];
 
 // A chosen session without agents.
 const SESSION_HINTS: [string[], string][] = [
-  [['tab'], 'next tab'],
+  [['tab'], 'next page'],
   [['s'], 'next session'],
 ];

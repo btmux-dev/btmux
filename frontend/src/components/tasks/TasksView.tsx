@@ -3,6 +3,7 @@ import {
   useEffect,
   useId,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -10,6 +11,7 @@ import {
   type ReactNode,
   type Ref,
 } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Button } from '@astryxdesign/core/Button';
@@ -70,6 +72,7 @@ import {
   formatStepUsage,
   formatTimeSpent,
   groupTasks,
+  taskGroup,
   matchesTaskFilter,
   taskWorkspace,
   mergeSummary,
@@ -105,7 +108,7 @@ import { FORGES, changeRef } from '../ForgeBadge';
 import { TaskAgent } from './TaskAgent';
 import { EpicBadge } from './EpicBadge';
 import { RouterLink } from '../RouterLink';
-import { epicPath, workspacePath } from '../../lib/views';
+import { agentsTabPath, epicPath, taskPath, workspacePath } from '../../lib/views';
 import { EpicTokens } from './EpicPage';
 import { formatTokens } from '../../lib/epics';
 
@@ -127,6 +130,11 @@ interface Props {
   /** Whether the New task dialog is open. */
   creating: boolean;
   onCreatingChange: (creating: boolean) => void;
+  /** The text filter; wider screens edit it in the Agents view's header (`TasksFilter`). */
+  filter: string;
+  onFilterChange: (filter: string) => void;
+  /** Lists only the tasks that need the user (the Needs you page). */
+  needsYou?: boolean;
 }
 
 export interface TasksKeys {
@@ -138,7 +146,8 @@ export interface TasksKeys {
 const OWN_KEYS =
   'input, textarea, select, [contenteditable="true"], [role="combobox"], [role="listbox"], [role="menu"]';
 
-const GROUP_DOT: Record<TaskGroup, 'warning' | 'accent' | 'success' | 'neutral'> = {
+/** Each group's status dot, also the Agents nav's for recent tasks. */
+export const GROUP_DOT: Record<TaskGroup, 'warning' | 'accent' | 'success' | 'neutral'> = {
   attention: 'warning',
   draft: 'neutral',
   blocked: 'neutral',
@@ -237,6 +246,29 @@ export function useNow(intervalMs: number | null) {
   return now;
 }
 
+/** The Tasks page's text filter. */
+export function TasksFilter({ filter, onChange }: { filter: string; onChange: (filter: string) => void }) {
+  return (
+    <TextInput
+      type="search"
+      label="Filter tasks"
+      isLabelHidden
+      placeholder="Filter by title, #number, E number, repository, or branch"
+      size="sm"
+      startIcon="search"
+      hasClear
+      value={filter}
+      onChange={onChange}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && filter) {
+          e.stopPropagation();
+          onChange('');
+        }
+      }}
+    />
+  );
+}
+
 /** Tasks in the Agents view: what each is doing, what it waits on, and its steps. */
 export function TasksView({
   send,
@@ -249,6 +281,9 @@ export function TasksView({
   onLayoutChange,
   creating,
   onCreatingChange: setCreating,
+  filter,
+  onFilterChange: setFilter,
+  needsYou = false,
 }: Props) {
   const stored = useStore((s) => s.tasks);
   const profiles = useStore((s) => s.taskProfiles);
@@ -261,12 +296,16 @@ export function TasksView({
   const allSessions = useStore((s) => s.allSessions);
   const workspaces = useStore((s) => s.workspaces);
   const now = useNow(15_000);
-  const [filter, setFilter] = useState('');
   const timelineKeys = useRef<TimelineKeys>(null);
   const timeline = layout === 'timeline';
+  // Needs you lists only what waits on the user; the rest still resolve dependencies.
+  const listed = useMemo(
+    () => (needsYou ? tasks.filter((task) => taskGroup(task) === 'attention') : tasks),
+    [tasks, needsYou],
+  );
   const shown = useMemo(
-    () => tasks.filter((task) => matchesTaskFilter(task, taskWorkspace(task, workspaces), filter)),
-    [tasks, workspaces, filter],
+    () => listed.filter((task) => matchesTaskFilter(task, taskWorkspace(task, workspaces), filter)),
+    [listed, workspaces, filter],
   );
   const allGroups = useMemo(() => groupTasks(shown), [shown]);
   // The finished group grows without bound: the list renders it a batch at a time.
@@ -305,7 +344,17 @@ export function TasksView({
   // The timeline shows a task only once one is chosen; the list on wide screens, the first.
   const fallback = narrow || timeline ? undefined : ordered[0];
   const selected = tasks.find((task) => task.id === selectedId) ?? fallback;
-  const nothing = tasks.length === 0;
+  const nothing = listed.length === 0;
+  // Needs you shows only what still needs you: a task that no longer does moves to its
+  // Tasks address, keeping its detail, and one that is gone goes back to the list.
+  const navigate = useNavigate();
+  const tasksLoaded = useStore((s) => s.tasksLoaded);
+  const leaving = needsYou && selectedId !== null && !listed.some((task) => task.id === selectedId);
+  useLayoutEffect(() => {
+    if (!leaving || !tasksLoaded || selectedId === null) return;
+    const exists = tasks.some((task) => task.id === selectedId);
+    navigate(exists ? taskPath(selectedId) : agentsTabPath('needs-you'), { replace: true });
+  }, [leaving, tasksLoaded, tasks, selectedId, navigate]);
   const showList = !timeline && (!narrow || (!selected && !nothing));
   // The timeline keeps its toolbar with no tasks: narrow screens switch the layout back there.
   const showTimeline = timeline && !selected;
@@ -386,47 +435,42 @@ export function TasksView({
     }
   };
 
-  const toolbar = (
+  const noMatch = shown.length === 0 && !nothing && (
+    <Text type="supporting" color="secondary">
+      No tasks match the filter.
+    </Text>
+  );
+  // Wider screens filter and switch the layout in the Agents view's header.
+  const toolbar = narrow ? (
     <VStack gap={2} className={timeline ? 'shrink-0' : undefined}>
-      {/* Wider screens switch the layout in the Agents view's header. */}
       <HStack gap={2} vAlign="center">
         <div className="min-w-0 flex-1">
-          <TextInput
-            type="search"
-            label="Filter tasks"
-            isLabelHidden
-            placeholder="Filter by title, #number, E number, repository, or branch"
-            size="sm"
-            startIcon="search"
-            hasClear
-            value={filter}
-            onChange={setFilter}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape' && filter) {
-                e.stopPropagation();
-                setFilter('');
-              }
-            }}
-          />
+          <TasksFilter filter={filter} onChange={setFilter} />
         </div>
-        {narrow && <TasksLayoutSwitch layout={layout} onChange={onLayoutChange} />}
+        <TasksLayoutSwitch layout={layout} onChange={onLayoutChange} />
       </HStack>
-      {shown.length === 0 && !nothing && (
-        <Text type="supporting" color="secondary">
-          No tasks match the filter.
-        </Text>
-      )}
+      {noMatch}
     </VStack>
+  ) : (
+    noMatch
   );
 
   const empty = (
     <VStack hAlign="center" vAlign="center" className="h-full">
-      <EmptyState
-        icon={<Icon icon={ListTodo} size="lg" color="secondary" />}
-        title="No tasks yet"
-        description="A task is carried out by an implementer agent in its own worktree, checked by review stages, and ends in a pull request."
-        actions={<Button label="New task" icon={<Plus />} onClick={() => setCreating(true)} />}
-      />
+      {needsYou ? (
+        <EmptyState
+          icon={<Icon icon={ListTodo} size="lg" color="secondary" />}
+          title="Nothing needs you"
+          description="Tasks that wait on you, such as a question from an agent or a pull request to merge, show here."
+        />
+      ) : (
+        <EmptyState
+          icon={<Icon icon={ListTodo} size="lg" color="secondary" />}
+          title="No tasks yet"
+          description="A task is carried out by an implementer agent in its own worktree, checked by review stages, and ends in a pull request."
+          actions={<Button label="New task" icon={<Plus />} onClick={() => setCreating(true)} />}
+        />
+      )}
     </VStack>
   );
 

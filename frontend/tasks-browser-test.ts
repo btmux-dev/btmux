@@ -198,8 +198,8 @@ try {
   await page.keyboard.press('Control+a');
   await page.keyboard.press('Shift+T');
   await closeToView();
-  // The palette runs it too, from another tab.
-  await page.locator('[data-agents-view] [data-tab-strip]').getByRole('link', { name: 'Usage' }).click();
+  // The palette runs it too, from another page.
+  await page.locator('a[data-agents-page="usage"]').click();
   await page.waitForURL(/\/agents\/usage$/);
   await page.keyboard.press('Control+a');
   await page.keyboard.press(':');
@@ -209,10 +209,10 @@ try {
 
   await setOpen(page, false);
 
-  // Tasks is the Agents view's default tab, which /agents opens.
+  // Tasks is the Agents view's default page, which /agents opens.
   await setOpen(page, true);
   await page.waitForURL(/\/agents\/tasks$/);
-  assert.equal(await page.locator('[data-agents-view] [data-tab-strip] [aria-current="true"]').innerText(), 'Tasks');
+  assert.equal(await page.locator('[data-agents-page][aria-current="page"]').getAttribute('data-agents-page'), 'tasks');
   await page.getByRole('heading', { name: 'No tasks yet' }).waitFor();
 
   // A task with three review stages: the implementer fixes the first one's findings,
@@ -386,13 +386,25 @@ try {
   await agentBox.locator('[data-pane-terminal]').evaluate((el) => ((el as any).__kept = true));
   const details = detail.locator('[data-task-details]');
   const isSplit = () => details.evaluate((el) => getComputedStyle(el).display !== 'contents');
-  const nav = page.getByRole('navigation', { name: 'Sessions and windows' });
+  const nav = page.getByRole('navigation', { name: 'Navigation' });
   const sidebar = async (expand: boolean) => {
     const toggle = nav.getByRole('button', { name: expand ? 'Expand sidebar' : 'Collapse sidebar' });
     if (await toggle.count()) await toggle.click();
     await nav.getByRole('button', { name: expand ? 'Collapse sidebar' : 'Expand sidebar' }).waitFor();
   };
   await sidebar(true);
+  // The nav lists recent tasks, without those that are gone.
+  await page.evaluate(() => {
+    const recent = [
+      { kind: 'task', id: 999 },
+      { kind: 'task', id: 1 },
+    ];
+    localStorage.setItem('btmux-recent-agents', JSON.stringify(recent));
+    window.dispatchEvent(new Event('btmux-recent-agents'));
+  });
+  const recentTask = nav.locator('[data-recent-item="task-1"]');
+  await recentTask.getByText('#1', { exact: true }).waitFor();
+  assert.equal(await nav.locator('[data-recent-item="task-999"]').count(), 0, 'a gone task stays recent');
   await page.setViewportSize({ width: 1470, height: 900 });
   await until(isSplit, 'the details never split');
   assert(await page.locator('[data-task-list]').isVisible(), 'the list is shown');
@@ -462,7 +474,22 @@ try {
   await tip.waitFor({ state: 'hidden' });
   assert(await detail.isVisible(), 'Escape on a pinned tip closed the Agents view');
   await page.locator('[data-task-group="attention"] [data-task-row="1"]').waitFor();
-  await page.locator('[data-tab-strip]').getByRole('link', { name: /Tasks/ }).getByText('1').waitFor();
+  // On the rail, the count rides in the item's name.
+  await page.locator('a[data-agents-page="needs-you"][aria-label="Needs you, 1"]').waitFor();
+  // Needs you lists only the tasks waiting on the user, and keeps its nav item selected.
+  const tasksUrl = page.url();
+  await page.locator('a[data-agents-page="needs-you"]').click();
+  await page.waitForURL(/\/agents\/needs-you$/);
+  await page.locator('[data-task-group="attention"] [data-task-row="1"]').click();
+  await page.waitForURL(/\/agents\/needs-you\/1$/);
+  assert.deepEqual(
+    await page.$$eval('[data-task-group]', (lists) => lists.map((list) => list.getAttribute('data-task-group'))),
+    ['attention'],
+  );
+  assert.equal(await page.locator('a[data-agents-page="needs-you"]').getAttribute('aria-current'), 'page');
+  // Tasks returns to what it showed.
+  await page.locator('a[data-agents-page="tasks"]').click();
+  await page.waitForURL(tasksUrl);
 
   // Open in Panes shows the reviewer in the task's window, in the repo's session.
   await panel.getByRole('button', { name: 'Open in Panes' }).click();
@@ -850,7 +877,14 @@ try {
   // Selecting a task is a step in history, which a reload keeps.
   await page.locator('[data-task-row="2"]').click();
   await page.waitForURL(/\/agents\/tasks\/2$/);
-  await page.locator('[data-tab-strip]').getByRole('link', { name: 'Usage' }).click();
+  // Needs you leaves out a canceled task, which Tasks lists.
+  await page.locator('a[data-agents-page="needs-you"]').click();
+  await page.waitForURL(/\/agents\/needs-you$/);
+  await page.locator('[data-agents-title]').getByText('Needs you').waitFor();
+  assert.equal(await page.locator('[data-task-row="2"]').count(), 0, 'Needs you lists a canceled task');
+  await page.goBack();
+  await page.waitForURL(/\/agents\/tasks\/2$/);
+  await page.locator('a[data-agents-page="usage"]').click();
   await page.waitForURL(/\/agents\/usage$/);
   await page.goBack();
   await page.waitForURL(/\/agents\/tasks\/2$/);
@@ -858,6 +892,13 @@ try {
   await page.reload();
   await page.locator('[data-task-detail="2"]').waitFor({ timeout: 15_000 });
   assert.match(page.url(), /\/agents\/tasks\/2$/);
+  // Needs you on a task that no longer needs you moves to Tasks, and on an unknown one to its list.
+  await page.goto(`${url}/agents/needs-you/2`);
+  await page.waitForURL(/\/agents\/tasks\/2$/, { timeout: 15_000 });
+  await page.goto(`${url}/agents/needs-you/999`);
+  await page.waitForURL(/\/agents\/needs-you$/, { timeout: 15_000 });
+  await page.goto(`${url}/agents/tasks/2`);
+  await page.locator('[data-task-detail="2"]').waitFor({ timeout: 15_000 });
   // A long description starts collapsed to its first line.
   const canceledDetail = page.locator('[data-task-detail="2"]');
   const longDescription = canceledDetail.locator('[data-task-description]');

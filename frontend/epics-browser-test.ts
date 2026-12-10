@@ -136,10 +136,14 @@ try {
     await page1.waitFor();
     assert.equal((await epic(page))?.repo, repo);
     await page1.locator('[data-epic-progress]').getByText('No tasks yet').waitFor();
-    // The Epics tab lists it, selected.
+    // The Epics page lists it, selected, and the nav keeps it as recent.
     await page.locator('[data-epic-list] [data-epic-row="1"] [aria-current="true"]').waitFor();
     await page.locator('[data-epic-row="1"]').getByText('Storage').waitFor();
-    assert.equal(await page.locator('[data-agents-view] [data-tab-strip] [aria-current="true"]').innerText(), 'Epics');
+    assert.equal(await page.locator('[data-agents-page][aria-current="page"]').getAttribute('data-agents-page'), 'epics');
+    assert.deepEqual(
+      await page.evaluate(() => JSON.parse(localStorage.getItem('btmux-recent-agents') ?? '[]')[0]),
+      { kind: 'epic', id: 1 },
+    );
   });
 
   await step('a new doc opens in the native editor on the epic page, whose edits reach the folder', async () => {
@@ -335,8 +339,8 @@ try {
     await form.getByRole('combobox', { name: 'Epic' }).getByText('None').waitFor();
     await page.keyboard.press('Escape');
     await form.waitFor({ state: 'hidden' });
-    // The Epics tab returns to the epic it showed last.
-    await page.locator('[data-tab-strip]').getByRole('link', { name: 'Epics', exact: true }).click();
+    // The Epics nav item returns to the epic it showed last.
+    await page.locator('a[data-agents-page="epics"]').click();
     await page.waitForURL(/\/agents\/epics\/1$/);
     await page1.getByRole('tab', { name: /Tasks/ }).click();
     await page1.getByRole('button', { name: 'New task' }).click();

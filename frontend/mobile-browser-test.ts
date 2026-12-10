@@ -961,7 +961,7 @@ try {
   await drawer.getByRole('button', { name: 'Close navigation' }).tap();
   await page.locator('dialog.btm-side-nav').waitFor({ state: 'hidden' });
 
-  // The dock and the drawer switch views; the Agents view is fullscreen, with no keys.
+  // The dock and the drawer switch views; the Agents view is fullscreen, with no dock.
   const panesUrl = new URL(page.url()).pathname;
   const quick = page.getByRole('toolbar', { name: 'Quick actions' });
   await quick.getByRole('button', { name: /^Agents/ }).tap();
@@ -969,7 +969,8 @@ try {
   const agentsView = page.locator('[data-agents-view]');
   const viewBox = (await agentsView.boundingBox())!;
   assert(viewBox.width >= (await page.evaluate(() => innerWidth)) - 16, 'the Agents view takes the width');
-  assert.equal(await quick.getByRole('button', { name: 'Keys' }).count(), 0, 'no keys in the Agents view');
+  assert.equal(await quick.count(), 0, 'no dock in the Agents view');
+  assert(viewBox.y + viewBox.height >= (await page.evaluate(() => innerHeight)) - 16, 'the Agents view takes the height');
   // The task timeline stacks each title over a full-width track, with no sideways scrolling; a tap on a row opens its task.
   await page.evaluate(async () => {
     const { useStore } = await import('/src/state/store.tsx' as string);
@@ -1325,8 +1326,20 @@ try {
     useStore.getState().navigateFn('/agents/tasks');
   });
   await page.waitForURL(/\/agents\/tasks$/);
-  await quick.getByRole('button', { name: 'Panes', exact: true }).tap();
+  // A page picked in the drawer by keyboard takes the keyboard once the drawer closes.
+  await keys('Menu').tap();
+  await drawer.locator('a[data-agents-page="epics"]').focus();
+  await page.keyboard.press('Enter');
+  await page.waitForURL(/\/agents\/epics$/);
+  await page.locator('dialog.btm-side-nav').waitFor({ state: 'hidden' });
+  await waitForAsync(page, () => document.activeElement?.matches('[data-agents-view]') ?? false);
+  await page.keyboard.press('Tab');
+  await page.waitForURL(/\/agents\/tasks$/);
+  // Its header's Menu opens the drawer, as the dock's does in Panes.
+  await keys('Menu').tap();
+  await drawer.getByRole('link', { name: 'Panes', exact: true }).tap();
   await page.waitForURL((u) => u.pathname === panesUrl);
+  await page.locator('dialog.btm-side-nav').waitFor({ state: 'hidden' });
   await agentsView.waitFor({ state: 'detached' });
   // The drawer is expanded even with the rail saved collapsed: the count sits at the row's end.
   const blockedPane = await page.evaluate(async () => {

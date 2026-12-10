@@ -25,6 +25,7 @@ import {
   rememberAgentsRoute,
   sessionPath,
 } from './lib/views';
+import { recordRecent } from './lib/recentAgents';
 import { SessionSwitcher } from './components/SessionSwitcher';
 import { ConnectionBanner } from './components/ConnectionBanner';
 import { ShaderWallpaper, WallpaperImage } from './components/ShaderWallpaper';
@@ -135,7 +136,9 @@ function AppInner({
   }, [agentsPathUnknown, navigate]);
   useEffect(() => {
     const route = parseAgentsPath(location.pathname);
-    if (route) rememberAgentsRoute(location.pathname, route);
+    if (!route) return;
+    rememberAgentsRoute(location.pathname, route);
+    recordRecent(route);
   }, [location.pathname]);
   // Mounted on first show and kept, hidden, like the session pool.
   const [agentsMounted, setAgentsMounted] = useState(agentsRoute !== null);
@@ -215,8 +218,8 @@ function AppInner({
     if (activeSessionId) recordSessionMruVisit(activeSessionId);
   }, [activeSessionId]);
 
-  // The Agents view keeps the last session's status bar or dock.
-  const footerSessionId = activeSessionId ?? (agentsRoute && keySessionId ? keySessionId : null);
+  // Only the Panes view has a status bar or dock; the Agents view has no footer.
+  const footerSessionId = agentsRoute ? null : activeSessionId;
 
   const effectiveConfig = settingsOpen ? (configPreview ?? config) : config;
   useModalBackdrop(effectiveConfig);
@@ -232,8 +235,8 @@ function AppInner({
   const wallpaperFollowsKeyboard = getWallpaperFollowsKeyboard(effectiveConfig);
 
   // Layout: a flex column owning the viewport. The pane region (flex:1) holds the
-  // persistent SessionPool underneath, route content or an in-place settings
-  // overlay on top, and the other modal surfaces. StatusBar sits below.
+  // persistent SessionPool underneath, the Agents view or an in-place settings
+  // overlay on top, and the other modal surfaces. In the Panes view, StatusBar sits below.
   // Flexbox gives the region exactly "viewport minus status bar" — the same shape
   // SessionView used to own, hoisted up one level so it survives navigation and
   // the keep-alive pool persists across session switches.
@@ -343,7 +346,7 @@ function AppInner({
                 <PhoneDock sessionId={footerSessionId} send={send} />
               ) : (
                 <>
-                  {touch && activeSessionId && <MobileKeyBar sessionId={activeSessionId} send={send} />}
+                  {touch && <MobileKeyBar sessionId={footerSessionId} send={send} />}
                   <StatusBar sessionId={footerSessionId} send={send} />
                 </>
               )}

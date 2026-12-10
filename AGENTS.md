@@ -166,7 +166,7 @@ derived from each browser tab's URL, so session navigation is per-tab.
 
 3. **`/ws/files`** (`src/ws/files.rs`) — correlated JSON request/response messages for the file browser. It supports directory/file metadata, tree and content search, rich previews, Git status/diff/stage/unstage/discard, rename, copy, move, trash, and delete. Commit and file diffs (`git_commit_diff`, `git_diff`) cap the lines and bytes they send, commit diffs also the files, with exact totals; `DiffRows` draws row chunks as they near the viewport. `search_files` (`file_search.rs`) fuzzy-matches paths with nucleo over a `FileIndex`: `fd` (else `find`) lists for up to 4 roots, least recently searched dropped first, and roots not searched for 10 minutes. A search of a list older than 5 s, or four times as long as listing it took, serves it while the root is listed again in the background and says so (`refreshing`); clients repeat it with `fresh` (`searchFiles` in `file-messages.ts`), which waits for that listing. An empty query only starts a first listing. Replies name the root searched with symlinks resolved, which result paths start with; results carry nucleo's score plus any `boost` the request gives their path, and matched code point indices (nucleo's own haystack counts graphemes, or bytes). Opening a binary file (NUL or invalid UTF-8 in its first 8 KiB) runs `open`/`xdg-open` on the server host (`open_if_binary`) instead of the editor. `prefix + f` opens file mode; `prefix + g` opens Git mode. Git mode's magit-style popups (`b` branch, `f` fetch, `F` pull, `P` push, `z` stash, `%` worktree) send `git_refs`/`git_run`; `file_git_ops.rs` maps a structured op to `git` CLI arguments (so credentials and hooks apply) and rejects option-like values. The worktree popup lists `git_refs`' worktrees and sends `git_worktree` (`worktree::Op`: add, open, remove, lock, unlock, prune), which reaches the `SessionManager` through `FilesState` to open windows and close panes as `prefix + W`/`X` do; visiting a worktree with panes navigates to one instead. Keep filesystem access behind the authenticated route and preserve path validation in `fs_ops.rs`. HTML previews load in an iframe from `/api/preview/<path>`, a path URL so relative assets resolve; `v` shows the source instead. They keep the app's origin so assets get the auth cookie, which is safe only because the iframe's `sandbox` and the route's CSP allow no scripts, forms, `<a ping>`, or requests to other origins. Preview keys are replayed to the file browser, as in `VscodeSurface`, from when the frame takes focus, not just once it loads; WebKit runs no listeners on a sandboxed document, so there the frame gives up focus instead, as it does everywhere when a nested frame takes it or a link is followed (the new page would take keys until it loads). The UTF-8 charset header is decided from the file's first 1 MiB.
 
-4. **`/ws/sysstat`** (`src/ws/sysstat.rs`) — emits one JSON frame per second with per-core CPU, memory, the home volume's space (from one shared blocking sampler, `statvfs`/`GetDiskFreeSpaceExW` on the home path, every 5 s; `null` when unknown or over 15 s old), and aggregate network rates for the StatusBar. The frontend reconnects this auxiliary socket independently.
+4. **`/ws/sysstat`** (`src/ws/sysstat.rs`) — emits one JSON frame per second with per-core CPU, memory, the home volume's space (from one shared blocking sampler, `statvfs`/`GetDiskFreeSpaceExW` on the home path, every 5 s; `null` when unknown or over 15 s old), and aggregate network rates for the side nav (`SysStatBar`). The frontend reconnects this auxiliary socket independently.
 
 5. **`/ws/nvim`** (`src/ws/nvim.rs`) — a byte proxy between the browser and a new connection to the shared built-in Neovim's RPC socket. The browser speaks msgpack-RPC itself; see *Built-in Neovim* below.
 
@@ -300,7 +300,7 @@ and touch screens get a `MobileKeyBar` inside it, since the dialog is modal.
 
 ### Tasks
 
-`src/tasks/` runs the Agents view's Tasks tab: a task (`TaskSpec`: title, body,
+`src/tasks/` runs the Agents view's Tasks page: a task (`TaskSpec`: title, body,
 repo path or clone URL, optional plan stage, implementer, review stages, merge
 mode) is carried out by agents in panes of a worktree window, in a session
 named after the repo. That place is the task's workspace (`src/workspaces/`,
@@ -471,8 +471,8 @@ claims the epic under the tasks lock (`Epics::claim`, which `check_joinable`
 refuses) until it's gone or trashing failed; a new epic is listed only after
 its folder's first commit (`reserve`, then `add`). Both run detached from
 the request, as task actions do.
-In the Agents view, the Tasks tab folds each epic's tasks under one row and
-`/agents/epics/<id>` (`EpicPage.tsx`, under the Tasks tab) shows its page;
+In the Agents view, the Tasks page folds each epic's tasks under one row and
+`/agents/epics/<id>` (`EpicPage.tsx`, under the Epics page) shows its page;
 progress and status are derived in `lib/epics.ts` as `Progress::of` does.
 Docs open on the page in the native editor of the epic's docs pane
 (`open_doc`, which takes a listed path as it is, unlike `new_doc`, and
@@ -952,10 +952,21 @@ popups, modal prompts inside the stage, which would make it inert) checks
 `overviewCovers`, not `overviewOpen`. Modal surfaces (`Overlay`, the session
 switcher, and file browser) and the overview own keyboard input while open.
 
-`/agents/{tasks,live,usage}` (and `/agents/tasks/<id>`) show the Agents view
-(`AgentsView.tsx`, `lib/views.ts`) in place of the session pool, which stays
-mounted with every pane hidden and suspended; the view stays mounted once
-shown. `useKeybindings` runs in `App.tsx` for this tab's last session, and
+`/agents/{needs-you,epics,tasks,workspaces,live,usage}` (and `/agents/tasks/<id>`)
+show the Agents view (`AgentsView.tsx`, `lib/views.ts`) in place of the
+session pool, which stays mounted with every pane hidden and suspended; the
+view stays mounted once shown. Panes and Agents are peers in one frame
+(`AppFrame.tsx`): the side nav's header, Views, and `footer` (`FrameStatus`:
+`TailscaleButton`, `ReconnectingIndicator`, `SysStatBar`) are shared, and its
+body is the view's: sessions and windows, or `AgentsNav.tsx`'s pages (with
+counts, a "+" that does what the page's New button does, and Recent, from
+`lib/recentAgents.ts` in `localStorage`). Only Panes has the app footer
+(status bar, key bar, `PhoneDock`); on narrow screens the Agents header has a
+Menu button for the nav drawer, which hands the keyboard to the page picked
+in it, and its key hints in a popover (no footer). Needs you is the Tasks page
+filtered to `attention` (`isTasksTab`), counting only tasks, and a task that
+leaves it moves its route to Tasks. On short windows the shared status
+scrolls with the nav body instead of staying above the footer icons. `useKeybindings` runs in `App.tsx` for this tab's last session, and
 actions outside `EITHER_VIEW` first leave Agents with `showPanes`, which
 navigates in `flushSync` (the router runs without transitions) so they find
 their panes shown. `start-view` picks what `/` opens.
@@ -1731,7 +1742,7 @@ up again if it's gone.
 Tailscale's identity headers are not trusted, since local processes can reach
 the loopback listener too.
 Its status (`TailscaleStatus`: starting, serving, error) is pushed to control
-sockets as `ServerMessage::Tailscale` and is in `/api/info`; the status bar's
+sockets as `ServerMessage::Tailscale` and is in `/api/info`; the side nav's
 `TailscaleButton` shows it, with a QR code of a pairing link while its
 popover is open and a button copying a link with a fresh code (issued in the
 click, a `ClipboardItem` promise, as Safari requires): `POST /api/pair` issues
