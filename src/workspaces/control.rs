@@ -448,13 +448,16 @@ pub(crate) async fn launch_agent_in(state: &AppState, id: WorkspaceId, target: O
         let (Some(agent), Some(pane)) = (ws.agent, target.or(ws.shell_pane)) else {
             return;
         };
+        let epic = ws.owner.and_then(Owner::epic);
+        // No planner for an epic that closed (its cleanup failed).
         if ws.phase != WorkspacePhase::Active
             || agent.pane_id.is_some()
             || mgr.find_pane(pane).is_none()
+            || epic.is_some_and(|epic| !crate::epics::planner::wanted(&mgr, epic))
         {
             return;
         }
-        (agent, pane, ws.owner.and_then(Owner::epic))
+        (agent, pane, epic)
     };
     let planner = match epic {
         Some(epic) => match crate::epics::planner::prompt(state, epic, "").await {
