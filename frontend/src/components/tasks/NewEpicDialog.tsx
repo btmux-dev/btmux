@@ -20,6 +20,23 @@ interface Props {
   onCreated: (id: number) => void;
 }
 
+/** Resolves once the store lists epic `id`, or after 5 s. */
+function listed(id: number): Promise<void> {
+  const has = () => useStore.getState().epics.some((epic) => epic.id === id);
+  if (has()) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      stop();
+      resolve();
+    };
+    const timer = setTimeout(done, 5000);
+    const stop = useStore.subscribe(() => {
+      if (has()) done();
+    });
+  });
+}
+
 /** An epic: a goal, which becomes its index.md, and an optional primary repository. */
 export function NewEpicDialog({ isOpen, repo: initialRepo, onClose, onCreated }: Props) {
   const [title, setTitle] = useState('');
@@ -63,6 +80,8 @@ export function NewEpicDialog({ isOpen, repo: initialRepo, onClose, onCreated }:
         return;
       }
       const created = (await response.json()) as EpicView;
+      // Its page shows once the broadcast listing it arrives, which may follow the reply.
+      await listed(created.id);
       useStore.getState().showToast(`Epic E${created.id} created: ${created.title}`, 'success');
       onCreated(created.id);
       onClose();
