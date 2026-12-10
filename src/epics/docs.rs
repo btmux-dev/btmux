@@ -45,63 +45,17 @@ pub fn order(docs: &BTreeMap<String, String>) -> Vec<String> {
     out
 }
 
-/// Link targets in Markdown `text`: inline links, autolinks, and reference
-/// definitions, outside fenced code.
+/// Link targets in Markdown `text`, in the order they occur: inline and
+/// reference links (where they're used, not where they're defined), never
+/// examples in code.
 fn links(text: &str) -> Vec<String> {
-    let mut found = Vec::new();
-    let mut fenced = false;
-    for line in text.lines() {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            fenced = !fenced;
-            continue;
-        }
-        if fenced {
-            continue;
-        }
-        // `[label]: target`
-        if let Some(rest) = trimmed.strip_prefix('[') {
-            if let Some((_, after)) = rest.split_once("]:") {
-                if let Some(target) = after.split_whitespace().next() {
-                    found.push(unbracket(target).to_string());
-                    continue;
-                }
-            }
-        }
-        let mut rest = line;
-        while let Some(at) = rest.find("](") {
-            let after = &rest[at + 2..];
-            let end = after.find(')').unwrap_or(after.len());
-            let inner = after[..end].trim();
-            let target = if let Some(bracketed) = inner.strip_prefix('<') {
-                bracketed.split('>').next().unwrap_or_default()
-            } else {
-                inner.split_whitespace().next().unwrap_or_default()
-            };
-            if !target.is_empty() {
-                found.push(target.to_string());
-            }
-            rest = &after[end..];
-        }
-        let mut rest = line;
-        while let Some(at) = rest.find('<') {
-            let after = &rest[at + 1..];
-            let Some(end) = after.find('>') else { break };
-            let target = &after[..end];
-            if target.ends_with(".md") && !target.contains(char::is_whitespace) {
-                found.push(target.to_string());
-            }
-            rest = &after[end..];
-        }
-    }
-    found
-}
-
-fn unbracket(target: &str) -> &str {
-    target
-        .strip_prefix('<')
-        .and_then(|t| t.strip_suffix('>'))
-        .unwrap_or(target)
+    use pulldown_cmark::{Event, Parser, Tag};
+    Parser::new(text)
+        .filter_map(|event| match event {
+            Event::Start(Tag::Link { dest_url, .. }) => Some(dest_url.into_string()),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The doc `target`, linked from `from`, names: a relative `.md` path in
@@ -175,7 +129,7 @@ mod tests {
             (
                 "index.md",
                 "# Goal\n\nSee [the design](design.md#top), [notes](<notes/a b.md>) and \
-[the log](./log.md).\n[spec]: specs/api.md\n",
+[the log](./log.md).\n\n[unused]: a.md\n",
             ),
             (
                 "design.md",
@@ -189,7 +143,7 @@ mod tests {
             ("log.md", ""),
             (
                 "zz.md",
-                "Links [y](zzz.md)\n```\n[fenced](fenced.md)\n```\n",
+                "Links `[code](fenced.md)` [y](zzz.md)\n```\n[fenced](fenced.md)\n```\n",
             ),
             ("fenced.md", "f"),
             ("zzz.md", "z"),
@@ -209,6 +163,20 @@ mod tests {
                 "zzz.md",
             ]
         );
+    }
+
+    #[test]
+    fn reference_links_count_where_used() {
+        let docs = docs(&[
+            (
+                "index.md",
+                "[Second][z], then [First][a], then [b].\n\n[a]: a.md\n[z]: z.md\n[b]: <b c.md>\n",
+            ),
+            ("a.md", "a"),
+            ("z.md", "z"),
+            ("b c.md", "b"),
+        ]);
+        assert_eq!(order(&docs), ["index.md", "z.md", "a.md", "b c.md"]);
     }
 
     #[test]
