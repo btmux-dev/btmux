@@ -713,10 +713,13 @@ impl PtyHandle {
                     Some(PtyInput::ShellCommand {
                         data,
                         shell_pid,
+                        unless_draft,
                         reply: sender,
                     }) => {
                         let foreground = probe_writer.lock().unwrap().as_ref().and_then(foreground);
-                        if foreground == Some(shell_pid) {
+                        if let Some(refusal) = super::Typed::refusal(&unless_draft) {
+                            let _ = sender.send(Err(refusal.into()));
+                        } else if foreground == Some(shell_pid) {
                             unwritten = data;
                             reply = Some(sender);
                         } else {

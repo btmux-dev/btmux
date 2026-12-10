@@ -649,8 +649,10 @@ from 1. Over REST and MCP, `add_stages` takes `stages` as in a new task, and
 A task's agents can't create more tasks, so one can't multiply. btmux refuses
 to create or start a task, or change a blocked task's dependencies, from a
 pane of an unfinished task: those its agents
-run in, any other in its window, and any in its worktree. They can create,
-amend, and delete drafts, which run nothing until you start them. The CLI names its pane, and
+run in, any other in its window, and any in its worktree. They can create
+drafts, which run nothing until you start them, and which join their task's
+epic if it has one, but can't edit, delete, cancel, or move tasks, nor
+promote a workspace. The CLI names its pane, and
 for other local connections, such as from an MCP client or `curl`, btmux
 looks up the connecting process when the operating system can identify it.
 Agents in panes share your access token, so a request forwarded through

@@ -67,6 +67,19 @@ struct CloseEpicParams {
     epic_id: crate::epics::EpicId,
     /// Cancel its unfinished tasks first, rather than being refused.
     cancel_tasks: Option<bool>,
+    /// Clean up its planner's workspace even with uncommitted changes,
+    /// unpushed commits, or programs running there.
+    force: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct StartEpicPlannerParams {
+    /// The epic's number (E3 is 3).
+    epic_id: crate::epics::EpicId,
+    /// Its primary repository (a directory or a URL), if it has none yet.
+    repo: Option<String>,
+    /// Let the planner start the tasks it creates; unset keeps the epic's setting.
+    planner_starts: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -986,13 +999,19 @@ impl BtmuxMcpServer {
     }
 
     #[tool(
-        description = "Create an epic: a group of tasks toward one outcome, sharing a folder of Markdown docs in btmux's state (a Git repository) that every prompt of its tasks' agents quotes. The body becomes the folder's index.md. Tasks join it with create_task's `epic`. Returns the epic, with its folder (`dir`). Create one only when the user asked for it."
+        description = "Create an epic: a group of tasks toward one outcome, sharing a folder of Markdown docs in btmux's state (a Git repository) that every prompt of its tasks' agents quotes. The body becomes the folder's index.md. Tasks join it with create_task's `epic`. With `planner`, an agent in a workspace in `repo` splits the goal into draft tasks (started by it only with `planner_starts`); `from_workspace` makes a standalone workspace's agent the planner instead. Returns the epic, with its folder (`dir`). Create one only when the user asked for it."
     )]
     async fn create_epic(
         &self,
+        Extension(parts): Extension<axum::http::request::Parts>,
         Parameters(new): Parameters<crate::epics::control::NewEpic>,
     ) -> Result<CallToolResult, ErrorData> {
-        match crate::epics::control::create(&self.state, new).await {
+        let peer = parts
+            .extensions
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+            .map(|peer| peer.0);
+        let caller = control::TaskCaller::from_request(&parts.headers, peer);
+        match crate::epics::control::create(&self.state, caller, new).await {
             Ok(epic) => ok_json(epic),
             Err(error) => tool_error(error),
         }
@@ -1032,7 +1051,7 @@ impl BtmuxMcpServer {
     }
 
     #[tool(
-        description = "Close an epic once its goal is met, keeping its docs. Refused while a task is unfinished (draft, blocked, running, or ready), unless cancel_tasks cancels them first. Close only when the user asked for it."
+        description = "Close an epic once its goal is met, keeping its docs. Refused while a task is unfinished (draft, blocked, running, or ready), unless cancel_tasks cancels them first. Its planner's workspace is cleaned up, which is refused while it has uncommitted changes, unpushed commits, or programs running but the planner, unless force. Close only when the user asked for it, or as the epic's planner once its goal is met."
     )]
     async fn close_epic(
         &self,
@@ -1040,6 +1059,7 @@ impl BtmuxMcpServer {
         Parameters(CloseEpicParams {
             epic_id,
             cancel_tasks,
+            force,
         }): Parameters<CloseEpicParams>,
     ) -> Result<CallToolResult, ErrorData> {
         let peer = parts
@@ -1049,10 +1069,39 @@ impl BtmuxMcpServer {
         let caller = control::TaskCaller::from_request(&parts.headers, peer);
         let action = crate::epics::control::EpicAction::Close {
             cancel_tasks: cancel_tasks.unwrap_or(false),
+            force: force.unwrap_or(false),
         };
         match crate::epics::control::act(&self.state, caller, epic_id, action).await {
             Ok(Some(epic)) => ok_json(epic),
             Ok(None) => ok_text("closed"),
+            Err(error) => tool_error(error),
+        }
+    }
+
+    #[tool(
+        description = "Start an open epic's planner: an agent in a workspace in its primary repository that splits the goal into draft tasks (started by it only with planner_starts), keeps the docs current, and hears when tasks finish. With a planner's workspace already there, starts a new agent in it if none runs. Refused from the panes of tasks' agents and planners. Start one only when the user asked for it."
+    )]
+    async fn start_epic_planner(
+        &self,
+        Extension(parts): Extension<axum::http::request::Parts>,
+        Parameters(StartEpicPlannerParams {
+            epic_id,
+            repo,
+            planner_starts,
+        }): Parameters<StartEpicPlannerParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let peer = parts
+            .extensions
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+            .map(|peer| peer.0);
+        let caller = control::TaskCaller::from_request(&parts.headers, peer);
+        let action = crate::epics::control::EpicAction::StartPlanner {
+            repo,
+            planner_starts,
+        };
+        match crate::epics::control::act(&self.state, caller, epic_id, action).await {
+            Ok(Some(epic)) => ok_json(epic),
+            Ok(None) => ok_text("started"),
             Err(error) => tool_error(error),
         }
     }
@@ -1086,7 +1135,7 @@ impl BtmuxMcpServer {
     }
 
     #[tool(
-        description = "Promote a standalone workspace to a task, which then owns it: the task skips setup and works on the workspace's branch from its base, its first step goes to the workspace's agent if that is an idle Claude Code or Codex chat and the task runs chats, switched to the task's approval mode (keeping its context), else to a new agent, and it ends in a pull request as tasks do. Refused for a detached checkout until its worktree is on a branch, and from the panes of an unfinished task. Returns the workspace, whose owner is the new task's id; follow it with wait_for_task. Promote only when the user asked for it."
+        description = "Promote a standalone workspace to a task, which then owns it: the task skips setup and works on the workspace's branch from its base, its first step goes to the workspace's agent if that is an idle Claude Code or Codex chat and the task runs chats, switched to the task's approval mode (keeping its context), else to a new agent, and it ends in a pull request as tasks do. Refused for a detached checkout until its worktree is on a branch, and from the panes of an unfinished task. Returns the workspace, whose owner names the new task; follow it with wait_for_task. Promote only when the user asked for it."
     )]
     async fn promote_workspace(
         &self,

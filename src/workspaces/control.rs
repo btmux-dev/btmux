@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::lifecycle::{self, Cleanup, Start};
-use super::{git, Workspace, WorkspaceAgent, WorkspaceId, WorkspaceInterface, WorkspacePhase};
+use super::{
+    git, Owner, Workspace, WorkspaceAgent, WorkspaceId, WorkspaceInterface, WorkspacePhase,
+};
 use crate::session::manager::SessionManager;
 use crate::tasks::control::TaskCaller;
 use crate::tasks::AgentCli;
@@ -116,11 +118,11 @@ pub struct WorkspaceSummary {
     pub workspace: Workspace,
     /// Merged and clean for `[workspaces] stale-after-days`: safe to clean up.
     pub stale: bool,
-    /// The epic its task belongs to.
+    /// The epic its task belongs to, or whose planner works in it.
     pub epic: Option<WorkspaceEpic>,
 }
 
-/// The epic a workspace's task belongs to, for its agents.
+/// The epic a workspace's task belongs to, or that owns it, for its agents.
 #[derive(Serialize, Debug)]
 #[cfg_attr(test, derive(utoipa::ToSchema))]
 pub struct WorkspaceEpic {
@@ -133,9 +135,12 @@ pub struct WorkspaceEpic {
 impl WorkspaceSummary {
     pub fn of(mgr: &SessionManager, workspace: Workspace) -> Self {
         let days = mgr.file_config().workspaces.stale_after_days;
-        let epic = workspace
-            .owner
-            .and_then(|task| mgr.tasks.get(task)?.epic)
+        let epic = match workspace.owner {
+            Some(Owner::Task(task)) => mgr.tasks.get(task).and_then(|t| t.epic),
+            Some(Owner::Epic(epic)) => Some(epic),
+            None => None,
+        };
+        let epic = epic
             .and_then(|id| mgr.epics.get(id))
             .map(|epic| WorkspaceEpic {
                 id: epic.id,
@@ -226,6 +231,9 @@ pub struct Caller {
     pub pane: Option<Uuid>,
     pub pgrp: Option<crate::process::Pid>,
     pub peer: Option<std::net::SocketAddr>,
+    /// A pane whose agent the cleanup ends on purpose, which doesn't count
+    /// as a program running: an epic's planner, as its epic closes.
+    pub ending: Option<Uuid>,
 }
 
 impl Caller {
@@ -238,6 +246,7 @@ impl Caller {
             pane: header(crate::tasks::control::PANE_HEADER).and_then(|v| v.parse().ok()),
             pgrp: header(PGRP_HEADER).and_then(|v| v.parse().ok()),
             peer,
+            ending: None,
         }
     }
 
@@ -247,6 +256,7 @@ impl Caller {
             pane: caller.pane,
             pgrp: None,
             peer: caller.peer,
+            ending: None,
         }
     }
 
@@ -318,6 +328,7 @@ fn checked(
         pane_id: None,
         chat_id: None,
         error: None,
+        launched_at: None,
     });
     let title = new
         .title
@@ -373,7 +384,11 @@ work as part of the task, or suggest it in your report."
 }
 
 /// Sets the workspace up in the background, unless a setup or cleanup has it.
-fn spawn_setup(state: &AppState, workspaces: &std::sync::Arc<super::Workspaces>, id: WorkspaceId) {
+pub(crate) fn spawn_setup(
+    state: &AppState,
+    workspaces: &std::sync::Arc<super::Workspaces>,
+    id: WorkspaceId,
+) {
     if let Some(busy) = workspaces.claim(id) {
         spawn_claimed(state, id, busy);
     }
@@ -388,13 +403,15 @@ fn spawn_claimed(state: &AppState, id: WorkspaceId, busy: super::Busy) {
     });
 }
 
-/// Sets a standalone workspace up, then starts its agent.
+/// Sets a standalone workspace or an epic's planner's up, then starts its
+/// agent.
 async fn set_up(state: &AppState, id: WorkspaceId, _busy: super::Busy) -> Result<(), String> {
     let workspaces = state.read().await.workspaces.clone();
     let ws = workspaces
         .get(id)
         .ok_or_else(|| format!("No workspace W{id}"))?;
-    if ws.owner.is_some() {
+    let owner = ws.owner;
+    if owner.is_some_and(|o| o.task().is_some()) {
         return Ok(());
     }
     let name = format!("ws-{id}");
@@ -403,34 +420,61 @@ async fn set_up(state: &AppState, id: WorkspaceId, _busy: super::Busy) -> Result
         (Some(branch), false) => Start::Named(branch),
         (None, false) => Start::New(&name),
     };
+    // A planner's only while its epic is open.
     let wanted = move |mgr: &SessionManager| {
-        mgr.workspaces
+        let open = owner
+            .and_then(Owner::epic)
+            .is_none_or(|epic| crate::epics::planner::wanted(mgr, epic));
+        open && mgr
+            .workspaces
             .get(id)
-            .is_some_and(|w| !w.cleaned_up() && w.owner.is_none())
+            .is_some_and(|w| !w.cleaned_up() && w.owner == owner)
     };
     lifecycle::setup(state, id, start, false, &wanted).await?;
-    launch_agent(state, id).await;
+    launch_agent_in(state, id, None).await;
     workspaces.request_check(id);
     Ok(())
 }
 
-/// Starts the workspace's first agent in its shell's pane, once.
-async fn launch_agent(state: &AppState, id: WorkspaceId) {
-    let (agent, pane) = {
+/// Starts the workspace's first agent in `target`, else its shell's pane,
+/// once. An epic's planner gets its job and the epic's context as its
+/// prompt, and the epic's folder.
+pub(crate) async fn launch_agent_in(state: &AppState, id: WorkspaceId, target: Option<Uuid>) {
+    let (agent, pane, epic) = {
         let mgr = state.read().await;
         let Some(ws) = mgr.workspaces.get(id) else {
             return;
         };
-        let (Some(agent), Some(pane)) = (ws.agent, ws.shell_pane) else {
+        let (Some(agent), Some(pane)) = (ws.agent, target.or(ws.shell_pane)) else {
             return;
         };
+        let epic = ws.owner.and_then(Owner::epic);
+        // No planner for an epic that closed (its cleanup failed).
         if ws.phase != WorkspacePhase::Active
             || agent.pane_id.is_some()
             || mgr.find_pane(pane).is_none()
+            || epic.is_some_and(|epic| !crate::epics::planner::wanted(&mgr, epic))
         {
             return;
         }
-        (agent, pane)
+        (agent, pane, epic)
+    };
+    let planner = match epic {
+        Some(epic) => match crate::epics::planner::prompt(state, epic, "").await {
+            Ok(prompt) => {
+                let dirs = crate::epics::planner::add_dirs(&*state.read().await, epic);
+                Some((prompt, dirs))
+            }
+            Err(error) => {
+                state.read().await.workspaces.update(id, |w| {
+                    if let Some(agent) = &mut w.agent {
+                        agent.error = Some(error);
+                    }
+                });
+                return;
+            }
+        },
+        None => None,
     };
     let chat = (agent.interface == WorkspaceInterface::Chat).then(Uuid::new_v4);
     // Recorded first, so the pane's `run-agent` finds it.
@@ -439,18 +483,23 @@ async fn launch_agent(state: &AppState, id: WorkspaceId) {
             agent.pane_id = Some(pane);
             agent.chat_id = chat;
             agent.error = None;
+            agent.launched_at = Some(crate::tasks::now());
         }
     });
     let result = match agent.interface {
         WorkspaceInterface::Chat => {
+            let (prompt, add_dirs) = match planner {
+                Some((prompt, dirs)) => (Some(prompt), dirs),
+                None => (agent.prompt.clone(), Vec::new()),
+            };
             let launch = crate::chat::store::Launch {
                 agent: agent.cli,
                 model: agent.model.clone(),
                 effort: agent.effort.clone(),
                 resume: None,
                 chat,
-                prompt: agent.prompt.clone(),
-                add_dirs: Vec::new(),
+                prompt,
+                add_dirs,
             };
             crate::chat::sockets::start(state, pane, launch).await
         }
@@ -463,19 +512,8 @@ async fn launch_agent(state: &AppState, id: WorkspaceId) {
                     None => return,
                 }
             };
-            crate::automation::send_keys(
-                state,
-                pane,
-                &command,
-                &["Enter"],
-                Some((
-                    crate::config::DEFAULT_PTY_COLS,
-                    crate::config::DEFAULT_PTY_ROWS,
-                )),
-            )
-            .await
-            .map(drop)
-            .map_err(|e| e.to_string())
+            // Never after a draft, or into a program, that came meanwhile.
+            crate::automation::run_in_shell(state, pane, &command).await
         }
         WorkspaceInterface::None => Ok(()),
     };
@@ -484,6 +522,7 @@ async fn launch_agent(state: &AppState, id: WorkspaceId) {
         state.read().await.workspaces.update(id, |w| {
             if let Some(agent) = &mut w.agent {
                 agent.pane_id = None;
+                agent.launched_at = None;
                 agent.chat_id = None;
                 agent.error = Some(error);
             }
@@ -495,10 +534,11 @@ async fn launch_agent(state: &AppState, id: WorkspaceId) {
 /// it didn't.
 pub(super) async fn resume(state: &AppState) {
     let workspaces = state.read().await.workspaces.clone();
-    for ws in workspaces.list().into_iter().filter(|w| w.owner.is_none()) {
+    let mine = |w: &Workspace| w.owner.is_none_or(|o| o.epic().is_some());
+    for ws in workspaces.list().into_iter().filter(mine) {
         match ws.phase {
             WorkspacePhase::Setup => spawn_setup(state, &workspaces, ws.id),
-            WorkspacePhase::Active => launch_agent(state, ws.id).await,
+            WorkspacePhase::Active => launch_agent_in(state, ws.id, None).await,
             WorkspacePhase::Error | WorkspacePhase::CleanedUp => {}
         }
     }
@@ -542,16 +582,32 @@ pub async fn act(
         .workspaces
         .get(id)
         .ok_or(ActError::Missing(id))?;
-    if let Some(task) = ws.owner {
+    if let Some(owner) = ws.owner {
         if matches!(action, WorkspaceAction::Promote { .. }) {
             return Err(ActError::conflict(format!(
-                "W{id} already belongs to task {task}"
+                "W{id} already belongs to {}",
+                owner.describe()
             )));
         }
-        if !matches!(action, WorkspaceAction::Open | WorkspaceAction::Refresh) {
-            return Err(ActError::conflict(format!(
-                "W{id} belongs to task {task}, which cleans it up; act on the task instead"
-            )));
+        // A planner's is retried while its epic is open, which starts its
+        // agent, and cleaned up only once it closed; deleted once cleaned up,
+        // as a standalone one is.
+        let allowed = match (owner, &action) {
+            (_, WorkspaceAction::Open | WorkspaceAction::Refresh) => true,
+            (Owner::Task(_), _) => false,
+            (Owner::Epic(_), WorkspaceAction::Delete) => true,
+            (Owner::Epic(epic), WorkspaceAction::Retry) => {
+                crate::epics::planner::wanted(&*state.read().await, epic)
+            }
+            (Owner::Epic(epic), _) => !crate::epics::planner::wanted(&*state.read().await, epic),
+        };
+        if !allowed {
+            return Err(ActError::conflict(match (owner, &action) {
+                (Owner::Epic(epic), WorkspaceAction::Retry) => {
+                    format!("E{epic} isn't open, so its planner doesn't start: clean W{id} up")
+                }
+                _ => owned_message(id, owner),
+            }));
         }
     }
     match action {
@@ -561,19 +617,30 @@ pub async fn act(
         WorkspaceAction::CleanUp { force, keep_branch } => {
             // Its own task, so it finishes when it closes the caller's pane.
             let state = state.clone();
-            tokio::spawn(async move { clean_up(&state, id, force, keep_branch, caller).await })
-                .await
-                .map_err(|e| ActError::conflict(format!("W{id}'s cleanup failed: {e}")))??
-        }
-        WorkspaceAction::Promote { task } => {
-            crate::tasks::control::refuse_task_agents(state, caller.task_caller(), |task| {
-                format!(
-                    "This pane belongs to task {task}, and a task's agents can't promote \
-workspaces. Suggest it in your report instead."
-                )
+            let owner = ws.owner;
+            tokio::spawn(async move {
+                clean_up_owned(&state, id, owner, force, keep_branch, caller).await
             })
             .await
-            .map_err(ActError::conflict)?;
+            .map_err(|e| ActError::conflict(format!("W{id}'s cleanup failed: {e}")))??
+        }
+        WorkspaceAction::Promote { task } => {
+            // A task starts, outside any epic: neither tasks' agents nor
+            // planners may.
+            let refusal = match crate::tasks::control::role_of(state, caller.task_caller()).await {
+                Some(crate::tasks::control::Role::Task(task)) => Some(format!(
+                    "This pane belongs to task {task}, and a task's agents can't promote \
+workspaces. Suggest it in your report instead."
+                )),
+                Some(crate::tasks::control::Role::Planner(epic)) => Some(format!(
+                    "This pane is epic E{epic}'s planner's, which can't promote workspaces: that \
+starts a task outside the epic. Suggest it to the user instead."
+                )),
+                None => None,
+            };
+            if let Some(refusal) = refusal {
+                return Err(ActError::conflict(refusal));
+            }
             // Its own task, so it finishes when the caller goes.
             let state = state.clone();
             let task = *task;
@@ -653,6 +720,17 @@ async fn open(state: &AppState, ws: &Workspace) -> Result<(), ActError> {
         .map_err(ActError::conflict)
 }
 
+/// Sets workspace `id` up again after an error.
+pub(crate) async fn retry_setup(state: &AppState, id: WorkspaceId) -> Result<(), ActError> {
+    let ws = state
+        .read()
+        .await
+        .workspaces
+        .get(id)
+        .ok_or(ActError::Missing(id))?;
+    retry(state, &ws).await
+}
+
 async fn retry(state: &AppState, ws: &Workspace) -> Result<(), ActError> {
     let busy = |id| ActError::conflict(format!("W{id} is busy"));
     match ws.phase {
@@ -679,7 +757,7 @@ async fn retry(state: &AppState, ws: &Workspace) -> Result<(), ActError> {
             Ok(())
         }
         WorkspacePhase::Active if ws.agent.as_ref().is_some_and(|a| a.error.is_some()) => {
-            launch_agent(state, ws.id).await;
+            launch_agent_in(state, ws.id, None).await;
             Ok(())
         }
         _ => Err(ActError::conflict(format!(
@@ -726,7 +804,9 @@ pub async fn holds(
     let mgr = state.read().await;
     let programs: Vec<RunningProgram> = panes_of(&mgr, ws)
         .into_iter()
-        .filter(|pane| !idle_agent(&mgr, *pane) && !caller.runs_in(&mgr, *pane))
+        .filter(|pane| {
+            !idle_agent(&mgr, *pane) && !caller.runs_in(&mgr, *pane) && caller.ending != Some(*pane)
+        })
         .filter_map(|pane_id| {
             let pane = mgr.find_pane(pane_id)?;
             let program = match &pane.chat {
@@ -828,7 +908,24 @@ async fn git_holds(ws: &Workspace, keep_branch: bool) -> Vec<CleanupReason> {
     reasons
 }
 
-fn describe(id: WorkspaceId, reasons: &[CleanupReason]) -> String {
+/// Why a workspace that belongs to `owner` refuses an action.
+fn owned_message(id: WorkspaceId, owner: Owner) -> String {
+    match owner {
+        Owner::Task(task) => {
+            format!("W{id} belongs to task {task}, which cleans it up; act on the task instead")
+        }
+        Owner::Epic(epic) => format!(
+            "W{id} belongs to epic E{epic}'s planner, and is cleaned up when the epic closes \
+(`btmux epic close E{epic}`)"
+        ),
+    }
+}
+
+fn describe_owner(owner: Option<Owner>) -> String {
+    owner.map_or_else(|| "no one".into(), Owner::describe)
+}
+
+pub(crate) fn describe(id: WorkspaceId, reasons: &[CleanupReason]) -> String {
     let lines: Vec<String> = reasons
         .iter()
         .map(|reason| match reason {
@@ -877,6 +974,7 @@ fn describe(id: WorkspaceId, reasons: &[CleanupReason]) -> String {
 /// stops its agents, closes its panes, and removes its worktree, window,
 /// and branch (unless `keep_branch`, or setup didn't create it). A
 /// workspace whose worktree is gone is only forgotten.
+#[cfg(test)]
 pub async fn clean_up(
     state: &AppState,
     id: WorkspaceId,
@@ -884,19 +982,53 @@ pub async fn clean_up(
     keep_branch: bool,
     caller: Caller,
 ) -> Result<(), ActError> {
+    clean_up_owned(state, id, None, force, keep_branch, caller).await
+}
+
+/// `clean_up` for a workspace that belongs to `expected`: `None` for a
+/// standalone one, an epic for its planner's.
+pub async fn clean_up_owned(
+    state: &AppState,
+    id: WorkspaceId,
+    expected: Option<Owner>,
+    force: bool,
+    keep_branch: bool,
+    caller: Caller,
+) -> Result<(), ActError> {
+    let then: Then = Box::new(|| Box::pin(async { Ok(()) }));
+    clean_up_owned_then(state, id, expected, force, keep_branch, caller, then).await
+}
+
+/// What runs once a cleanup's checks passed, before anything stops.
+pub(crate) type Then =
+    Box<dyn FnOnce() -> futures_util::future::BoxFuture<'static, Result<(), String>> + Send>;
+
+/// `clean_up_owned`, running `then` once the workspace is claimed and
+/// passed every check that comes before stopping anything (or is already
+/// cleaned up); its error refuses the cleanup.
+pub(crate) async fn clean_up_owned_then(
+    state: &AppState,
+    id: WorkspaceId,
+    expected: Option<Owner>,
+    force: bool,
+    keep_branch: bool,
+    caller: Caller,
+    then: Then,
+) -> Result<(), ActError> {
     let workspaces = state.read().await.workspaces.clone();
     let Some(_busy) = workspaces.claim(id) else {
         return Err(ActError::conflict(format!("W{id} is busy")));
     };
     let ws = workspaces.get(id).ok_or(ActError::Missing(id))?;
     if ws.cleaned_up() {
-        return Ok(());
+        return then().await.map_err(ActError::conflict);
     }
     // Checked again under the claim: a promotion may have come first.
-    if let Some(owner) = ws.owner {
-        return Err(ActError::conflict(format!(
-            "W{id} belongs to task {owner}, which cleans it up; act on the task instead"
-        )));
+    if ws.owner != expected {
+        return Err(ActError::conflict(match ws.owner {
+            Some(owner) => owned_message(id, owner),
+            None => format!("W{id} no longer belongs to {}", describe_owner(expected)),
+        }));
     }
     let refuse = |reasons: Vec<CleanupReason>| {
         Err(ActError::Refused(WorkspaceError {
@@ -922,6 +1054,7 @@ pub async fn clean_up(
                 .map_err(|e| ActError::conflict(format!("W{id} wasn't cleaned up: {e}")))?;
         }
     }
+    then().await.map_err(ActError::conflict)?;
     let panes = {
         let mgr = state.read().await;
         panes_of(&mgr, &ws)
@@ -1100,12 +1233,14 @@ mod tests {
             pane: Some(pane),
             pgrp,
             peer: None,
+            ending: None,
         };
         assert_eq!(holds(&state, &ws, true, asking).await, []);
         let other = Caller {
             pane: Some(pane),
             pgrp: Some(1),
             peer: None,
+            ending: None,
         };
         assert_eq!(holds(&state, &ws, true, other).await.len(), 1);
         let held = reasons(clean(&state, ws.id, false, true).await);
@@ -1421,7 +1556,7 @@ mod tests {
 
     async fn promote(state: &AppState, id: WorkspaceId, title: &str) -> Result<u64, String> {
         match act(state, id, promotion(title), Caller::default()).await {
-            Ok(ws) => Ok(ws.unwrap().workspace.owner.unwrap()),
+            Ok(ws) => Ok(ws.unwrap().workspace.owner.and_then(Owner::task).unwrap()),
             Err(error) => Err(error.message()),
         }
     }
@@ -1500,7 +1635,14 @@ mod tests {
             task: Box::new(crate::tasks::TaskRequest::Explicit(spec)),
         };
         let promoted = act(&state, ws.id, request, Caller::default()).await;
-        let task = promoted.ok().unwrap().unwrap().workspace.owner.unwrap();
+        let task = promoted
+            .ok()
+            .unwrap()
+            .unwrap()
+            .workspace
+            .owner
+            .and_then(Owner::task)
+            .unwrap();
         assert_eq!(
             *commands.lock().unwrap(),
             [HostCommand::SetMode {
@@ -1523,7 +1665,7 @@ mod tests {
         assert_eq!(placed.interface, crate::tasks::Interface::Chat);
         assert_eq!(placed.implementer_pane, Some(pane));
         let owned = state.read().await.workspaces.get(ws.id).unwrap();
-        assert_eq!(owned.owner, Some(task));
+        assert_eq!(owned.owner, Some(Owner::Task(task)));
         // Once.
         assert!(promote(&state, ws.id, "again")
             .await
@@ -1605,7 +1747,7 @@ mod tests {
         // Saved before workspaces.json: the task gets it back.
         let (tasks_after, workspaces_after) = (read("tasks.json"), read("workspaces.json"));
         write("workspaces.json", &workspaces_before);
-        assert_eq!(owner(&load().await).await, Some(task));
+        assert_eq!(owner(&load().await).await, Some(Owner::Task(task)));
         // A task tasks.json never had leaves it standalone.
         write("tasks.json", &tasks_before);
         write("workspaces.json", &workspaces_after);
@@ -1628,7 +1770,7 @@ mod tests {
             (running.phase, running.workspace),
             (crate::tasks::Phase::Running, Some(ws.id))
         );
-        assert_eq!(owner(&state).await, Some(task));
+        assert_eq!(owner(&state).await, Some(Owner::Task(task)));
         std::fs::remove_dir(&blocker).unwrap();
         // Saved before workspaces.json: the release goes on.
         let owned = read("workspaces.json");
@@ -1681,7 +1823,14 @@ mod tests {
             task: Box::new(crate::tasks::TaskRequest::Explicit(spec)),
         };
         let promoted = act(&state, ws.id, request, Caller::default()).await;
-        let task = promoted.ok().unwrap().unwrap().workspace.owner.unwrap();
+        let task = promoted
+            .ok()
+            .unwrap()
+            .unwrap()
+            .workspace
+            .owner
+            .and_then(Owner::task)
+            .unwrap();
         let placed = state.read().await.tasks.placed(task).unwrap();
         assert!(!placed.steps[0].adopted);
         assert_eq!(placed.interface, crate::tasks::Interface::Tui);

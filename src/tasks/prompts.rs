@@ -703,7 +703,12 @@ mod tests {
             worktree: Some("/r-task-12".into()),
             branch: Some("task-12".into()),
             phase: crate::workspaces::WorkspacePhase::Active,
-            ..crate::workspaces::Workspace::new(1, task.title.clone(), task.repo.clone(), Some(12))
+            ..crate::workspaces::Workspace::new(
+                1,
+                task.title.clone(),
+                task.repo.clone(),
+                Some(crate::workspaces::Owner::Task(12)),
+            )
         };
         Placed {
             task,

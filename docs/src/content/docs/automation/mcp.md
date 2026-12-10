@@ -22,8 +22,8 @@ cleanup would lose unless `force` is set, and `promote_workspace`, which
 [makes one a task](../agents/workspaces.md#making-it-a-task).
 
 For [epics](../agents/epics.md): `create_epic`, `list_epics`, `show_epic`,
-`epic_context`, which returns the context its tasks' prompts quote, and
-`close_epic`. `create_task` takes `epic` to join one.
+`epic_context`, which returns the context its tasks' prompts quote,
+`close_epic`, and `start_epic_planner`. `create_task` takes `epic` to join one.
 
 For [chats](../agents/chat.md): `create_chat` starts one in a new pane, and
 `read_chat` returns its conversation; `send_prompt` sends it a message.

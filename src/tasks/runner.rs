@@ -189,6 +189,7 @@ impl Watch {
 struct Runner {
     watches: HashMap<(TaskId, usize), Watch>,
     polled: HashMap<TaskId, Poll>,
+    planners: crate::epics::planner::Tending,
 }
 
 /// The last poll of a ready task's pull request.
@@ -212,6 +213,8 @@ impl Runner {
         state.read().await.tasks.settle_dependencies();
         // Before any step launches, so a dependent's prompt has the entry.
         crate::epics::log::log_finished(state).await;
+        // Planners hear of finished tasks once their entries are logged.
+        crate::epics::planner::tend(state, &mut self.planners).await;
         let tasks = state.read().await.tasks.list_placed();
         // From the list steps launch from: a task finished since the logging
         // above is unlogged here too.
@@ -1822,7 +1825,7 @@ pub async fn clean_up(
                 .claim(ws.id)
                 .ok_or_else(|| format!("W{} is busy", ws.id))?;
             let owner = workspaces.get(ws.id).and_then(|w| w.owner);
-            if owner != Some(task.id) {
+            if owner != Some(workspaces::Owner::Task(task.id)) {
                 return Err(format!("W{} no longer belongs to the task", ws.id));
             }
             Some(claim)
@@ -2105,9 +2108,9 @@ mod tests {
         let new = crate::epics::control::NewEpic {
             title: "Ship it".into(),
             body: String::new(),
-            repo: None,
+            ..Default::default()
         };
-        let epic = crate::epics::control::create(&state, new)
+        let epic = crate::epics::control::create(&state, Default::default(), new)
             .await
             .unwrap()
             .epic
@@ -2211,9 +2214,9 @@ mod tests {
         let new = crate::epics::control::NewEpic {
             title: "Ship it".into(),
             body: "Goal.".into(),
-            repo: None,
+            ..Default::default()
         };
-        let epic = crate::epics::control::create(&state, new)
+        let epic = crate::epics::control::create(&state, Default::default(), new)
             .await
             .unwrap()
             .epic

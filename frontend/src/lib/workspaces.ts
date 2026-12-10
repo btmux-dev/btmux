@@ -2,18 +2,29 @@ import type { CleanupReason, Workspace, WorkspaceAction, WorkspaceError } from '
 import { cliLabel } from './tasks';
 
 /** The Workspaces tab's groups, in order: stale ones sort after the rest still in use. */
-export type WorkspaceGroup = 'active' | 'tasks' | 'stale' | 'cleaned_up';
+export type WorkspaceGroup = 'active' | 'tasks' | 'planners' | 'stale' | 'cleaned_up';
 
 export const WORKSPACE_GROUP_LABELS: Record<WorkspaceGroup, string> = {
   active: 'Active',
   tasks: 'Tasks’',
+  planners: 'Epics’ planners',
   stale: 'Stale',
   cleaned_up: 'Cleaned up',
 };
 
+/** The task it belongs to, if any. */
+export function ownerTask(ws: Workspace): number | null {
+  return ws.owner && 'task' in ws.owner ? ws.owner.task : null;
+}
+
+/** The epic whose planner works in it, if any. */
+export function ownerEpic(ws: Workspace): number | null {
+  return ws.owner && 'epic' in ws.owner ? ws.owner.epic : null;
+}
+
 const DAY = 86_400;
 
-/** Merged and clean for `days` (0 is off), as `Workspace::stale` decides; never a task's. */
+/** Merged and clean for `days` (0 is off), as `Workspace::stale` decides; never a task's or a planner's. */
 export function isStale(ws: Workspace, days: number, now: number): boolean {
   return (
     ws.owner == null &&
@@ -37,6 +48,7 @@ export function nextStale(workspaces: Workspace[], days: number, now: number): n
 
 export function workspaceGroup(ws: Workspace, days: number, now: number): WorkspaceGroup {
   if (ws.phase === 'cleaned_up') return 'cleaned_up';
+  if (ownerEpic(ws) != null) return 'planners';
   if (ws.owner != null) return 'tasks';
   return isStale(ws, days, now) ? 'stale' : 'active';
 }

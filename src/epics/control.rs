@@ -3,9 +3,11 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{folder, refresh, EpicId, EpicState, EpicView, Epics};
-use crate::tasks::control::{TaskCaller, TaskSummary};
+use super::{folder, planner, refresh, EpicId, EpicState, EpicView, Epics};
+use crate::session::manager::SessionManager;
+use crate::tasks::control::{Role, TaskCaller, TaskSummary};
 use crate::tasks::{Phase, Task, TaskAction, TaskId};
+use crate::workspaces::{WorkspaceAgent, WorkspaceId, WorkspacePhase};
 use crate::AppState;
 
 /// Where an epic stands: open while a task is unfinished, idle once all
@@ -80,6 +82,8 @@ pub struct EpicSummary {
     pub status: EpicStatus,
     pub progress: Progress,
     pub tasks: Vec<TaskId>,
+    /// Its planner's workspace, while it has one.
+    pub planner_workspace: Option<PlannerWorkspace>,
 }
 
 /// An epic with its tasks.
@@ -91,6 +95,28 @@ pub struct EpicDetail {
     pub status: EpicStatus,
     pub progress: Progress,
     pub tasks: Vec<TaskSummary>,
+    /// Its planner's workspace, while it has one.
+    pub planner_workspace: Option<PlannerWorkspace>,
+}
+
+/// Where an epic's planner works.
+#[derive(Serialize, Debug)]
+#[cfg_attr(test, derive(utoipa::ToSchema))]
+pub struct PlannerWorkspace {
+    pub id: WorkspaceId,
+    pub phase: WorkspacePhase,
+    pub worktree: Option<String>,
+    /// Its agent: the planner, once started (`pane_id`).
+    pub agent: Option<WorkspaceAgent>,
+}
+
+fn planner_workspace(mgr: &SessionManager, id: EpicId) -> Option<PlannerWorkspace> {
+    planner::workspace(mgr, id).map(|ws| PlannerWorkspace {
+        id: ws.id,
+        phase: ws.phase,
+        worktree: ws.worktree,
+        agent: ws.agent,
+    })
 }
 
 /// The context prompts quote.
@@ -108,7 +134,7 @@ pub struct EpicContext {
 }
 
 /// An epic to create.
-#[derive(Deserialize, Debug, schemars::JsonSchema)]
+#[derive(Deserialize, Debug, Default, schemars::JsonSchema)]
 #[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct NewEpic {
@@ -122,6 +148,24 @@ pub struct NewEpic {
     #[serde(default)]
     #[cfg_attr(test, ts(optional))]
     pub repo: Option<String>,
+    /// Start its planner: an agent in a workspace in `repo` that splits the
+    /// goal into tasks and keeps the docs current. It runs as `[epics]
+    /// interface` and `agent` say.
+    #[serde(default)]
+    #[cfg_attr(test, ts(as = "Option<bool>", optional))]
+    pub planner: bool,
+    /// Its planner may start the tasks it creates; else they wait as drafts
+    /// for the user.
+    #[serde(default)]
+    #[cfg_attr(test, ts(as = "Option<bool>", optional))]
+    pub planner_starts: bool,
+    /// Make this standalone workspace its planner's, and its repository the
+    /// epic's: its agent becomes the planner, keeping its conversation, and
+    /// gets the planner's job once idle; without an agent btmux can prompt,
+    /// a new planner starts there.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional, type = "number"))]
+    pub from_workspace: Option<WorkspaceId>,
 }
 
 /// What can be done to an epic.
@@ -131,10 +175,16 @@ pub struct NewEpic {
 pub enum EpicAction {
     /// Close it, refused while a task is unfinished unless `cancel_tasks`
     /// cancels them first. Its docs stay.
+    /// Its planner's workspace is cleaned up, refused while it has
+    /// uncommitted changes, unpushed commits, or programs running (but the
+    /// planner) unless `force`.
     Close {
         #[serde(default)]
         #[cfg_attr(test, ts(as = "Option<bool>", optional))]
         cancel_tasks: bool,
+        #[serde(default)]
+        #[cfg_attr(test, ts(as = "Option<bool>", optional))]
+        force: bool,
     },
     /// Open a closed epic again.
     Reopen,
@@ -150,6 +200,18 @@ pub enum EpicAction {
     /// List a doc by path and first line in prompts, for agents to read
     /// when they need it.
     Reference { doc: String },
+    /// Start its planner in a new workspace in `repo`, which becomes its
+    /// primary repository (by default the epic's), or a new planner agent
+    /// in its workspace if the last one is gone. `planner_starts` sets
+    /// whether it may start tasks.
+    StartPlanner {
+        #[serde(default)]
+        #[cfg_attr(test, ts(optional))]
+        repo: Option<String>,
+        #[serde(default)]
+        #[cfg_attr(test, ts(optional))]
+        planner_starts: Option<bool>,
+    },
     /// Create a doc, headed by its name, and commit it.
     NewDoc { doc: String },
     /// Undo a commit of its folder with a new commit, after committing
@@ -159,14 +221,15 @@ pub enum EpicAction {
 }
 
 /// Epic `id` as REST and the CLI list it.
-pub fn summary(epics: &Epics, tasks: &[Task], id: EpicId) -> Option<EpicSummary> {
-    let epic = epics.get(id)?;
+pub fn summary(mgr: &SessionManager, tasks: &[Task], id: EpicId) -> Option<EpicSummary> {
+    let epic = mgr.epics.get(id)?;
     let mine: Vec<&Task> = tasks.iter().filter(|t| t.epic == Some(id)).collect();
     Some(EpicSummary {
         status: EpicStatus::of(epic.state, &mine),
         progress: Progress::of(&mine),
         tasks: mine.iter().map(|t| t.id).collect(),
-        epic: epics.view(epic),
+        planner_workspace: planner_workspace(mgr, id),
+        epic: mgr.epics.view(epic),
     })
 }
 
@@ -176,7 +239,7 @@ pub async fn list(state: &AppState) -> Vec<EpicSummary> {
     mgr.epics
         .list()
         .iter()
-        .filter_map(|e| summary(&mgr.epics, &tasks, e.id))
+        .filter_map(|e| summary(&mgr, &tasks, e.id))
         .collect()
 }
 
@@ -197,6 +260,7 @@ pub async fn detail(state: &AppState, id: EpicId) -> Option<EpicDetail> {
             .filter(|t| t.epic == Some(id))
             .map(TaskSummary::from)
             .collect(),
+        planner_workspace: planner_workspace(&mgr, id),
         epic: mgr.epics.view(epic),
     })
 }
@@ -218,13 +282,35 @@ pub async fn context(state: &AppState, id: EpicId) -> Result<EpicContext, String
     })
 }
 
-/// Creates an epic and its folder, with `index.md` from its body.
-pub async fn create(state: &AppState, new: NewEpic) -> Result<EpicSummary, String> {
+/// Creates an epic and its folder, with `index.md` from its body, and
+/// starts its planner if asked. A planner is refused from the panes of an
+/// unfinished task or another epic's planner.
+pub async fn create(
+    state: &AppState,
+    caller: TaskCaller,
+    new: NewEpic,
+) -> Result<EpicSummary, String> {
+    if new.planner || new.from_workspace.is_some() {
+        if let Some(role) = crate::tasks::control::role_of(state, caller).await {
+            return Err(format!(
+                "This pane is {}, which can't start an epic's planner. Suggest it to the user \
+instead.",
+                describe_role(role)
+            ));
+        }
+    }
     // A disconnected client mustn't leave it halfway.
     let state = state.clone();
     tokio::spawn(async move { create_inner(&state, new).await })
         .await
         .map_err(|error| format!("Creating the epic failed: {error}"))?
+}
+
+fn describe_role(role: Role) -> String {
+    match role {
+        Role::Task(id) => format!("task {id}'s"),
+        Role::Planner(id) => format!("epic E{id}'s planner's"),
+    }
 }
 
 async fn create_inner(state: &AppState, new: NewEpic) -> Result<EpicSummary, String> {
@@ -249,12 +335,20 @@ async fn create_inner(state: &AppState, new: NewEpic) -> Result<EpicSummary, Str
             crate::tasks::MAX_BODY / 1024
         ));
     }
-    let repo = new
+    let mut repo = new
         .repo
         .as_deref()
         .filter(|r| !r.trim().is_empty())
         .map(crate::tasks::check_repo)
         .transpose()?;
+    if let Some(ws) = new.from_workspace {
+        if new.repo.is_some() {
+            return Err("A planner from a workspace works in its repository: give no repo".into());
+        }
+        repo = Some(planner::adoptable(&*state.read().await, ws)?);
+    } else if new.planner && repo.is_none() {
+        return Err("A planner works in the epic's primary repository: give one".into());
+    }
     let epics = state.read().await.epics.clone();
     if epics.root().is_none() {
         return Err("btmux keeps no state here, so it has nowhere to keep an epic's docs".into());
@@ -272,21 +366,98 @@ async fn create_inner(state: &AppState, new: NewEpic) -> Result<EpicSummary, Str
         return Err(format!("Can't create the epic's docs: {error}"));
     }
     refresh(&epics, id).await;
-    epics.add(super::new_epic(id, title, repo));
+    epics.add(super::Epic {
+        planner_starts: new.planner_starts,
+        ..super::new_epic(id, title, repo)
+    });
+    let started = match new.from_workspace {
+        Some(ws) => planner::adopt(state, id, ws).await,
+        None if new.planner => planner::start(state, id, None, None).await.map(drop),
+        None => Ok(()),
+    };
+    if let Err(error) = started {
+        return Err(format!(
+            "E{id} was created, but its planner didn't start: {error}"
+        ));
+    }
     let mgr = state.read().await;
-    summary(&mgr.epics, &mgr.tasks.list(), id).ok_or_else(|| "The epic was deleted".into())
+    summary(&mgr, &mgr.tasks.list(), id).ok_or_else(|| "The epic was deleted".into())
 }
 
-/// Refuses a caller in an unfinished task's pane: group actions start,
-/// cancel, or delete tasks, which tasks' agents can't.
-async fn refuse_agents(state: &AppState, caller: TaskCaller) -> Result<(), String> {
-    crate::tasks::control::refuse_task_agents(state, caller, |id| {
-        format!(
-            "This pane belongs to task {id}, and a task's agents can't start, cancel, close, or \
-delete an epic's tasks."
-        )
-    })
-    .await
+/// Refuses `action` from a task's agents or an epic's planner where they
+/// may not: tasks' agents never start, cancel, close, or delete; a planner
+/// edits its own epic's docs, closes it (without canceling tasks or
+/// forcing), and
+/// starts its drafts only if the epic lets it. Returns the caller's role.
+async fn check_role(
+    state: &AppState,
+    caller: TaskCaller,
+    id: EpicId,
+    action: &EpicAction,
+) -> Result<Option<Role>, String> {
+    let docs = matches!(
+        action,
+        EpicAction::Include { .. }
+            | EpicAction::Reference { .. }
+            | EpicAction::NewDoc { .. }
+            | EpicAction::Revert { .. }
+    );
+    let refuse = |role| {
+        Err(format!(
+            "This pane is {}, which can't {} epic E{id}. Ask the user to.",
+            describe_role(role),
+            verb(action)
+        ))
+    };
+    let role = crate::tasks::control::role_of(state, caller).await;
+    match role {
+        Some(Role::Task(_)) if docs || matches!(action, EpicAction::Reopen) => Ok(role),
+        Some(role @ Role::Task(_)) => refuse(role),
+        Some(role @ Role::Planner(own)) if own != id => refuse(role),
+        Some(role @ Role::Planner(_)) => {
+            let starts = state
+                .read()
+                .await
+                .epics
+                .get(id)
+                .is_some_and(|e| e.planner_starts);
+            let allowed = match action {
+                _ if docs => true,
+                // What forcing loses is the user's to accept.
+                EpicAction::Close {
+                    cancel_tasks,
+                    force,
+                } => !cancel_tasks && !force,
+                EpicAction::StartAll => starts,
+                _ => false,
+            };
+            if allowed {
+                Ok(Some(role))
+            } else {
+                refuse(role)
+            }
+        }
+        None => Ok(None),
+    }
+}
+
+fn verb(action: &EpicAction) -> &'static str {
+    match action {
+        EpicAction::Close {
+            cancel_tasks: true, ..
+        } => "cancel the tasks of",
+        EpicAction::Close { force: true, .. } => "force the cleanup of",
+        EpicAction::Close { .. } => "close",
+        EpicAction::Reopen => "reopen",
+        EpicAction::Delete => "delete",
+        EpicAction::StartAll => "start the tasks of",
+        EpicAction::CancelAll => "cancel the tasks of",
+        EpicAction::Include { .. }
+        | EpicAction::Reference { .. }
+        | EpicAction::NewDoc { .. }
+        | EpicAction::Revert { .. } => "change the docs of",
+        EpicAction::StartPlanner { .. } => "start a planner for",
+    }
 }
 
 /// Runs an action on an epic; the epic after it, unless deleted.
@@ -313,6 +484,7 @@ async fn act_inner(
     if epics.get(id).is_none() {
         return Err(format!("No epic E{id}"));
     }
+    let role = check_role(state, caller, id, &action).await?;
     match action {
         EpicAction::Include { doc } => set_included(&epics, id, &doc, true)?,
         EpicAction::Reference { doc } => set_included(&epics, id, &doc, false)?,
@@ -340,29 +512,57 @@ async fn act_inner(
             });
             reopened.unwrap_or_else(|| Err(format!("No epic E{id}")))?;
         }
-        EpicAction::Close { cancel_tasks } => {
-            if cancel_tasks {
-                refuse_agents(state, caller).await?;
-                cancel_all(state, id).await?;
+        EpicAction::Close {
+            cancel_tasks,
+            force,
+        } => {
+            let cleanup = crate::workspaces::control::Caller {
+                pane: caller.pane,
+                pgrp: None,
+                peer: caller.peer,
+                ending: None,
+            };
+            // Closed already, it's closed again only to retry its
+            // planner's cleanup.
+            let closed = epics.get(id).is_some_and(|e| e.state == EpicState::Closed);
+            if closed && planner::workspace(&*state.read().await, id).is_none() {
+                return Err(format!("E{id} is already closed"));
             }
-            close(state, id).await?;
+            if !closed && !cancel_tasks {
+                refuse_unfinished(state, id).await?;
+            }
+            let closing_state = state.clone();
+            let closing: crate::workspaces::control::Then = Box::new(move || {
+                Box::pin(async move {
+                    if closed {
+                        return Ok(());
+                    }
+                    if cancel_tasks {
+                        cancel_all(&closing_state, id).await?;
+                    }
+                    close(&closing_state, id).await
+                })
+            });
+            planner::close(state, id, cleanup, force, closing).await?;
         }
         EpicAction::StartAll => {
-            refuse_agents(state, caller).await?;
-            start_all(state, id).await?;
+            let planner = matches!(role, Some(Role::Planner(_)));
+            start_all(state, id, planner).await?
         }
-        EpicAction::CancelAll => {
-            refuse_agents(state, caller).await?;
-            cancel_all(state, id).await?;
-        }
+        EpicAction::CancelAll => cancel_all(state, id).await?,
         EpicAction::Delete => {
-            refuse_agents(state, caller).await?;
             delete(state, id).await?;
             return Ok(None);
         }
+        EpicAction::StartPlanner {
+            repo,
+            planner_starts,
+        } => {
+            planner::start(state, id, repo, planner_starts).await?;
+        }
     }
     let mgr = state.read().await;
-    Ok(summary(&mgr.epics, &mgr.tasks.list(), id))
+    Ok(summary(&mgr, &mgr.tasks.list(), id))
 }
 
 /// A doc's path in the folder, checked: relative, inside it, and Markdown.
@@ -437,6 +637,18 @@ fn names(ids: &[TaskId]) -> String {
     names.join(", ")
 }
 
+/// Refuses while epic `id` has unfinished tasks, before slower checks.
+async fn refuse_unfinished(state: &AppState, id: EpicId) -> Result<(), String> {
+    let open = unfinished_list(&state.read().await.tasks.list(), id);
+    if open.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "E{id} has unfinished tasks ({}): cancel them, or close with --cancel-tasks",
+        names(&open)
+    ))
+}
+
 /// Closes epic `id`, refused while a task is unfinished; checked under the
 /// tasks' lock, so none joins or starts meanwhile.
 pub async fn close(state: &AppState, id: EpicId) -> Result<(), String> {
@@ -462,8 +674,10 @@ pub async fn close(state: &AppState, id: EpicId) -> Result<(), String> {
     })
 }
 
-/// Starts every draft in epic `id`, as one start each.
-pub async fn start_all(state: &AppState, id: EpicId) -> Result<(), String> {
+/// Starts every draft in epic `id`, as one start each, checking each is
+/// still in it as it starts; for its `planner`, only while it may start
+/// tasks.
+pub async fn start_all(state: &AppState, id: EpicId, planner: bool) -> Result<(), String> {
     let drafts: Vec<TaskId> = {
         let mgr = state.read().await;
         if mgr
@@ -487,7 +701,8 @@ pub async fn start_all(state: &AppState, id: EpicId) -> Result<(), String> {
             request: None,
             epic: None,
         };
-        if let Err(error) = crate::tasks::act(state, task, start).await {
+        let within = crate::tasks::Within { epic: id, planner };
+        if let Err(error) = crate::tasks::act_within(state, task, start, Some(within)).await {
             errors.push(format!("task {task}: {error}"));
         }
     }
@@ -536,8 +751,15 @@ fn joined(errors: Vec<String>) -> Result<(), String> {
 }
 
 /// Moves epic `id`'s folder to the trash and forgets it; its tasks stay and
-/// leave it. Refused while a task is unfinished.
+/// leave it, and its planners' cleaned-up workspaces go. Refused while a
+/// task is unfinished, or its planner's workspace is still there.
 pub async fn delete(state: &AppState, id: EpicId) -> Result<(), String> {
+    if let Some(ws) = planner::workspace(&*state.read().await, id) {
+        return Err(format!(
+            "E{id}'s planner works in W{}: close the epic first, which cleans it up",
+            ws.id
+        ));
+    }
     let refuse = |tasks: &[Task]| {
         let open = unfinished_list(tasks, id);
         if open.is_empty() {
@@ -570,7 +792,14 @@ pub async fn delete(state: &AppState, id: EpicId) -> Result<(), String> {
         }
         mgr.epics.remove(id);
         Ok(())
-    })
+    })?;
+    let owned = Some(crate::workspaces::Owner::Epic(id));
+    mgr.workspaces.transact(|saved| {
+        saved
+            .workspaces
+            .retain(|w| !(w.owner == owned && w.cleaned_up()));
+    });
+    Ok(())
 }
 
 async fn trash_folder(epics: &super::Epics, id: EpicId) -> Result<(), String> {

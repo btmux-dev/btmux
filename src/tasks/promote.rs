@@ -298,7 +298,7 @@ impl super::Tasks {
         }
         self.workspaces.update(ws, |w| {
             place(w);
-            w.owner = Some(id);
+            w.owner = Some(workspaces::Owner::Task(id));
         });
         drop(inner);
         self.publish();
@@ -311,7 +311,7 @@ impl super::Tasks {
 fn usable(ws: &Workspace) -> Result<(), String> {
     let id = ws.id;
     if let Some(owner) = ws.owner {
-        return Err(format!("W{id} already belongs to task {owner}"));
+        return Err(format!("W{id} already belongs to {}", owner.describe()));
     }
     match ws.phase {
         WorkspacePhase::Active if ws.missing => Err(format!("W{id}'s worktree is gone")),
