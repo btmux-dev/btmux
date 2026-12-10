@@ -24,6 +24,9 @@ pub enum EpicCommand {
         /// The goal, read from stdin if `-`, or if omitted and stdin isn't a
         /// terminal.
         body: Option<String>,
+        /// The goal, as the second argument gives it.
+        #[arg(long = "body", value_name = "TEXT", conflicts_with = "body")]
+        body_flag: Option<String>,
         /// The primary repository (a directory or a URL to clone).
         #[arg(long)]
         repo: Option<String>,
@@ -95,8 +98,19 @@ pub enum EpicCommand {
 
 pub async fn run(profile: Option<&str>, command: &EpicCommand) -> i32 {
     let (id, action) = match command {
-        EpicCommand::Create { title, body, repo } => {
-            return create(profile, title, body, repo.as_deref()).await
+        EpicCommand::Create {
+            title,
+            body,
+            body_flag,
+            repo,
+        } => {
+            return create(
+                profile,
+                title,
+                body.as_ref().or(body_flag.as_ref()),
+                repo.as_deref(),
+            )
+            .await
         }
         EpicCommand::List => return print(profile, "/api/epics").await,
         EpicCommand::Show { id } => return print(profile, &format!("/api/epics/{id}")).await,
@@ -150,13 +164,13 @@ async fn print(profile: Option<&str>, path: &str) -> i32 {
 async fn create(
     profile: Option<&str>,
     title: &str,
-    body: &Option<String>,
+    body: Option<&String>,
     repo: Option<&str>,
 ) -> i32 {
     use std::io::IsTerminal;
     let body = match body {
         None if std::io::stdin().is_terminal() => String::new(),
-        body => match text_or_stdin(body) {
+        body => match text_or_stdin(&body.cloned()) {
             Ok(body) => body,
             Err(error) => return fail(&error),
         },
@@ -263,9 +277,20 @@ mod tests {
             EpicCommand::Create {
                 title: "Ship it".into(),
                 body: Some("-".into()),
+                body_flag: None,
                 repo: Some("/r".into())
             }
         );
+        assert_eq!(
+            parse(&["create", "Ship it", "--body", "The goal"]).unwrap(),
+            EpicCommand::Create {
+                title: "Ship it".into(),
+                body: None,
+                body_flag: Some("The goal".into()),
+                repo: None
+            }
+        );
+        assert!(parse(&["create", "Ship it", "goal", "--body", "goal"]).is_err());
         assert!(parse(&["show", "W3"]).is_err());
         assert!(parse(&["start-all"]).is_err());
         for command in [

@@ -1758,6 +1758,7 @@ Arguments:
   [BODY]   The goal, read from stdin if `-`, or if omitted and stdin isn't a terminal
 
 Options:
+      --body <TEXT>  The goal, as the second argument gives it
       --repo <REPO>  The primary repository (a directory or a URL to clone)
 ```
 
