@@ -124,9 +124,15 @@ pub async fn append(dir: &Path, id: u64, outcome: &str, entry: &str) -> Result<(
     Ok(())
 }
 
+/// Whether finished task `task`'s entry is yet to be committed to its
+/// epic's log; its dependents wait until it is.
+pub fn unlogged(task: &Task) -> bool {
+    task.epic.is_some() && task.epic != task.epic_logged && outcome(task).is_some()
+}
+
 /// Appends and commits an entry for each task that finished in an epic
-/// whose log lacks it. Returns the tasks whose entry couldn't be written,
-/// whose dependents wait for it.
+/// whose log lacks it, marking it logged only once committed. Returns the
+/// tasks whose entry couldn't be written.
 pub async fn log_finished(state: &crate::AppState) -> std::collections::HashSet<u64> {
     let (pending, epics) = {
         let mgr = state.read().await;
@@ -134,7 +140,7 @@ pub async fn log_finished(state: &crate::AppState) -> std::collections::HashSet<
             .tasks
             .list_placed()
             .into_iter()
-            .filter(|t| t.epic.is_some() && t.epic != t.epic_logged && outcome(t).is_some())
+            .filter(|t| unlogged(t))
             .collect();
         (pending, mgr.epics.clone())
     };
@@ -143,19 +149,22 @@ pub async fn log_finished(state: &crate::AppState) -> std::collections::HashSet<
         let (Some(epic), Some(outcome)) = (task.epic, outcome(&task)) else {
             continue;
         };
-        // Nowhere to log it, as when the folder was removed.
-        let dir = epics
-            .dir(epic)
-            .filter(|dir| epics.get(epic).is_some() && dir.join(".git").exists());
+        // An epic btmux no longer has: there's no log to write.
+        let dir = epics.dir(epic).filter(|_| epics.get(epic).is_some());
         if let Some(dir) = dir {
             let date = date(task.finished_at.unwrap_or_else(crate::tasks::now));
             let text = entry(&task, outcome, &date);
-            let appended = {
+            let appended = if dir.join(".git").is_dir() {
                 let _git = epics.git.lock().await;
                 append(&dir, task.id, outcome, &text).await
+            } else {
+                Err(format!("{} is no Git repository", dir.display()))
             };
             if let Err(error) = appended {
-                tracing::warn!("epic E{epic}: cannot log task {}: {error}", task.id);
+                warn_once(
+                    task.id,
+                    &format!("epic E{epic}: can't log task {}: {error}", task.id),
+                );
                 failed.insert(task.id);
                 continue;
             }
@@ -168,6 +177,18 @@ pub async fn log_finished(state: &crate::AppState) -> std::collections::HashSet<
         });
     }
     failed
+}
+
+/// Logs a failure once per task and message, as each pass retries it.
+fn warn_once(task: u64, message: &str) {
+    static WARNED: std::sync::Mutex<Option<std::collections::HashMap<u64, String>>> =
+        std::sync::Mutex::new(None);
+    let mut warned = WARNED.lock().unwrap();
+    let warned = warned.get_or_insert_with(Default::default);
+    if warned.get(&task).map(String::as_str) != Some(message) {
+        tracing::warn!("{message}");
+        warned.insert(task, message.to_string());
+    }
 }
 
 #[cfg(test)]

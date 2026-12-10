@@ -3,7 +3,7 @@
 //! up where it left off. Passes run on a tick, whenever an agent's state
 //! changes, and when a task changes.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -211,8 +211,15 @@ impl Runner {
     async fn pass(&mut self, state: &AppState) {
         state.read().await.tasks.settle_dependencies();
         // Before any step launches, so a dependent's prompt has the entry.
-        let unlogged = crate::epics::log::log_finished(state).await;
+        crate::epics::log::log_finished(state).await;
         let tasks = state.read().await.tasks.list_placed();
+        // From the list steps launch from: a task finished since the logging
+        // above is unlogged here too.
+        let unlogged: HashSet<TaskId> = tasks
+            .iter()
+            .filter(|t| crate::epics::log::unlogged(t))
+            .map(|t| t.id)
+            .collect();
         self.watches.retain(|(id, index), _| {
             tasks
                 .iter()
@@ -2071,6 +2078,74 @@ mod tests {
         task.plan.as_mut().unwrap().review = None;
         let implement = next_step(&task, &reported(plan, ReportKind::Done)).unwrap();
         assert_eq!(implement.kind, StepKind::Implement);
+    }
+
+    #[tokio::test]
+    async fn dependents_wait_until_the_log_entry_is_committed() {
+        let scratch = crate::epics::Scratch::new();
+        let mgr = super::super::tests::manager();
+        mgr.epics.set_dir(scratch.path().to_path_buf());
+        let state: AppState = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
+        let new = crate::epics::control::NewEpic {
+            title: "Ship it".into(),
+            body: String::new(),
+            repo: None,
+        };
+        let epic = crate::epics::control::create(&state, new)
+            .await
+            .unwrap()
+            .epic
+            .epic
+            .id;
+        let (upstream, dependent) = {
+            let mgr = state.read().await;
+            let spec = super::super::tests::spec;
+            (create(&mgr, spec()).unwrap(), create(&mgr, spec()).unwrap())
+        };
+        state.read().await.tasks.update(upstream, |t| {
+            t.epic = Some(epic);
+            t.phase = Phase::Canceled;
+            t.finished_at = Some(0);
+        });
+        // Held, so a pass that gets past the log's wait only marks its poll.
+        state.read().await.tasks.update(dependent, |t| {
+            t.phase = Phase::Ready;
+            t.dependencies = vec![Dependency {
+                task: upstream,
+                on_cancel: OnCancel::Unblock,
+            }];
+            t.attention = Some(Attention {
+                reason: AttentionReason::Error,
+                message: None,
+                pane_id: None,
+                since: 0,
+            });
+        });
+        let poll = || Poll {
+            at: Instant::now(),
+            merge_requested_at: None,
+            head: None,
+            head_since: 0,
+            failures: 0,
+            held: false,
+        };
+        let dir = state.read().await.epics.dir(epic).unwrap();
+        let log = || std::fs::read_to_string(dir.join(crate::epics::folder::LOG)).unwrap();
+        let logged = async || state.read().await.tasks.get(upstream).unwrap().epic_logged;
+        // Its folder isn't a repository: nothing is marked logged.
+        std::fs::rename(dir.join(".git"), dir.join("git-away")).unwrap();
+        let mut runner = Runner::default();
+        runner.polled.insert(dependent, poll());
+        runner.pass(&state).await;
+        assert_eq!(logged().await, None);
+        assert_eq!(log(), "");
+        assert!(!runner.polled[&dependent].held, "the dependent went on");
+        // Once it is again, the entry is committed, and the dependent goes on.
+        std::fs::rename(dir.join("git-away"), dir.join(".git")).unwrap();
+        runner.pass(&state).await;
+        assert_eq!(logged().await, Some(epic));
+        assert!(log().contains(&format!("#{upstream} ")), "{}", log());
+        assert!(runner.polled[&dependent].held);
     }
 
     #[cfg(unix)]

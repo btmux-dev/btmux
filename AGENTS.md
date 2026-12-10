@@ -458,7 +458,9 @@ pane unless the agent was borrowed (`replace_unrooted`). A
 terminal prompt too long for one argument (`fits_argument`, smaller on
 Windows) goes through a file in `.prompts/`. Each
 runner pass first appends finished tasks to `log.md` (`log.rs`,
-`Task::epic_logged`) and skips tasks whose dependencies aren't logged yet.
+`Task::epic_logged`, set only once the entry is committed; a folder that
+isn't a repository is a failure, retried each pass) and skips tasks whose
+dependencies aren't logged, judged from the list steps launch from.
 `control.rs` serves the control commands (`create_epic`, `epic_action`),
 REST (`/api/epics`), MCP, and `btmux epic`; group actions (start, cancel,
 close with `cancel_tasks`, delete) are refused from task panes, as creating
