@@ -3153,6 +3153,8 @@ async fn act_inner(
                 }
                 allows(&mgr.epics, task, false)?;
                 task.phase = Phase::Draft;
+                // A draft hasn't started, so it waited for nothing.
+                task.blocked = None;
                 if task.request.is_none() {
                     task.request = Some(TaskRequest::Explicit(spec_of(task, None)));
                 }
@@ -4915,6 +4917,7 @@ esac
         let draft = state.read().await.tasks.get(second).unwrap();
         assert_eq!(draft.phase, Phase::Draft);
         assert_eq!(draft.request, Some(explicit()));
+        assert_eq!(draft.blocked, None);
         // Amending a draft keeps its dependencies.
         act(
             &state,
