@@ -395,7 +395,7 @@ export function TasksView({
             type="search"
             label="Filter tasks"
             isLabelHidden
-            placeholder="Filter by title, #number, E epic, repository, or branch"
+            placeholder="Filter by title, #number, E number, repository, or branch"
             size="sm"
             startIcon="search"
             hasClear
