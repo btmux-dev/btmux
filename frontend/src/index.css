@@ -59,6 +59,12 @@
 [data-chat-scroller] > :last-child {
   background: linear-gradient(to bottom, transparent, var(--btm-chat-background) 24px);
 }
+@media (forced-colors: active) {
+  /* Forced colors suppress the gradient. Keep the transcript behind the dock. */
+  [data-chat-scroller] > :last-child {
+    background-color: Canvas;
+  }
+}
 
 /* Native color input drawn as a plain swatch. */
 .btm-color-swatch {

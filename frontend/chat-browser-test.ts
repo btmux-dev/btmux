@@ -42,6 +42,35 @@ const surface = (page: Page, pane: string) => page.locator(`[data-chat-pane="${p
 const composer = (page: Page, pane: string) =>
   surface(page, pane).getByRole('combobox', { name: 'Message', exact: true });
 
+async function checkComposerDock(input: Locator, forcedColors = false) {
+  // Guard the CSS selectors against changes to Astryx's dock markup.
+  const dock = await input.evaluate((el) => {
+    const container = el.closest('[data-chat-scroller]')?.lastElementChild;
+    const blur = container?.lastElementChild?.previousElementSibling;
+    const chat = el.closest('[data-chat-pane]');
+    const blurStyle = blur && getComputedStyle(blur);
+    const dockStyle = container && getComputedStyle(container);
+    return {
+      hasComposer: container?.lastElementChild?.contains(el),
+      hasBlur: [blurStyle?.backdropFilter, blurStyle?.getPropertyValue('-webkit-backdrop-filter')].some((filter) =>
+        filter?.includes('blur('),
+      ),
+      blurDisplay: blurStyle?.display,
+      fade: dockStyle?.backgroundImage,
+      dockBackground: dockStyle?.backgroundColor,
+      chatBackground: chat && getComputedStyle(chat).backgroundColor,
+    };
+  });
+  const details = JSON.stringify(dock);
+  assert(dock.hasComposer && dock.hasBlur && dock.blurDisplay === 'none', details);
+  assert(dock.chatBackground, details);
+  if (forcedColors) {
+    assert.equal(dock.dockBackground, dock.chatBackground, details);
+  } else {
+    assert(dock.fade?.startsWith('linear-gradient(') && dock.fade.includes(`${dock.chatBackground} 24px`), details);
+  }
+}
+
 async function say(page: Page, pane: string, text: string) {
   const input = composer(page, pane);
   await input.click();
@@ -452,23 +481,8 @@ try {
   await page.getByRole('button', { name: 'Show chat', exact: true }).first().click();
   await surface(page, claude).waitFor({ state: 'visible' });
 
-  const scroller = surface(page, claude).locator('[data-chat-scroller]');
-  // ChatLayout's blur layer is hidden and the dock fades the transcript instead
-  // (index.css), so its selectors must still find them.
-  const dock = await scroller.evaluate((el) => {
-    const container = el.lastElementChild!;
-    const blur = container.children[container.children.length - 2];
-    return {
-      blur: getComputedStyle(blur).backdropFilter || getComputedStyle(blur).getPropertyValue('-webkit-backdrop-filter'),
-      shown: getComputedStyle(blur).display !== 'none',
-      fade: getComputedStyle(container).backgroundImage,
-      composer: !!container.querySelector('[contenteditable], textarea'),
-    };
-  });
-  assert(dock.blur.includes('blur') && !dock.shown, JSON.stringify(dock));
-  assert(dock.fade.includes('linear-gradient') && dock.composer, JSON.stringify(dock));
-
   // A reply while scrolled up shows New messages, which goes once scrolled back down.
+  const scroller = surface(page, claude).locator('[data-chat-scroller]');
   const newMessages = surface(page, claude).getByRole('button', { name: 'New messages', exact: true });
   await until('a scrollable chat', () => scroller.evaluate((el) => el.scrollHeight > el.clientHeight + 200));
   // Scrolled directly: under the pointer, a code block or formula may take the wheel.
@@ -484,6 +498,10 @@ try {
   await scrollTo('top');
   await until('scrolled up', () => scroller.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight > 200));
   await until('unlocked', unlocked);
+  await checkComposerDock(composer(page, claude));
+  await page.emulateMedia({ forcedColors: 'active' });
+  await checkComposerDock(composer(page, claude), true);
+  await page.emulateMedia({ forcedColors: null });
   const away = await page.request.post(`${url}/api/panes/${claude}/prompt`, {
     data: { prompt: 'while away', timeout_ms: 20_000 },
   });
@@ -967,6 +985,7 @@ try {
   await surface(page, pane_id).waitFor({ state: 'visible', timeout: 20_000 });
   const input = surface(page, pane_id).getByRole('textbox', { name: 'Message', exact: true });
   assert.equal(await input.evaluate((node) => node.tagName.toLowerCase()), 'textarea');
+  await checkComposerDock(input);
   await input.tap();
   await page.keyboard.type('hi from a phone');
   await page.keyboard.press('Enter');
