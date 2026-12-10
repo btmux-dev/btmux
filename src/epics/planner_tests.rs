@@ -224,6 +224,10 @@ async fn planners_edit_and_close_their_epic_only() {
         EpicAction::Delete,
         EpicAction::StartAll,
         close(true),
+        EpicAction::Close {
+            cancel_tasks: false,
+            force: true,
+        },
         EpicAction::StartPlanner {
             repo: None,
             planner_starts: None,

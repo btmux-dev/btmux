@@ -380,7 +380,8 @@ async fn create_inner(state: &AppState, new: NewEpic) -> Result<EpicSummary, Str
 
 /// Refuses `action` from a task's agents or an epic's planner where they
 /// may not: tasks' agents never start, cancel, close, or delete; a planner
-/// edits its own epic's docs, closes it (without canceling tasks), and
+/// edits its own epic's docs, closes it (without canceling tasks or
+/// forcing), and
 /// starts its drafts only if the epic lets it. Returns the caller's role.
 async fn check_role(
     state: &AppState,
@@ -413,7 +414,11 @@ async fn check_role(
                 .is_some_and(|e| e.planner_starts);
             let allowed = match action {
                 EpicAction::Include { .. } | EpicAction::Reference { .. } => true,
-                EpicAction::Close { cancel_tasks, .. } => !cancel_tasks,
+                // What forcing loses is the user's to accept.
+                EpicAction::Close {
+                    cancel_tasks,
+                    force,
+                } => !cancel_tasks && !force,
                 EpicAction::StartAll => starts,
                 _ => false,
             };
@@ -432,6 +437,7 @@ fn verb(action: &EpicAction) -> &'static str {
         EpicAction::Close {
             cancel_tasks: true, ..
         } => "cancel the tasks of",
+        EpicAction::Close { force: true, .. } => "force the cleanup of",
         EpicAction::Close { .. } => "close",
         EpicAction::Reopen => "reopen",
         EpicAction::Delete => "delete",

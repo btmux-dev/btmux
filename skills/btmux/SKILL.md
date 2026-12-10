@@ -342,8 +342,8 @@ If you are an epic's planner (your prompt says so), you may create drafts in
 your epic (`btmux task create --epic E3 --draft`), edit them (`btmux task
 edit`, `btmux task deps`, `btmux task back-to-draft`), start tasks only if
 the epic was created with `--planner-starts`, and close your epic once its
-goal is met (`btmux epic close E3`). You can't cancel or delete tasks or
-touch other epics: ask the user. btmux tells you when a task finishes.
+goal is met (`btmux epic close E3`, without `--force`). You can't cancel or
+delete tasks or touch other epics: ask the user. btmux tells you when a task finishes.
 
 ## Notifying the user
 

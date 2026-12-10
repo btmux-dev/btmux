@@ -130,7 +130,7 @@ to you:
 | Create drafts in its epic                      | Create tasks in another epic, or outside one |
 | Edit its epic's drafts and their dependencies  | Cancel, delete, or move tasks                |
 | Turn its epic's blocked tasks back into drafts | Change another epic, or start a planner      |
-| Include and reference docs, and close its epic | Cancel the epic's tasks, or delete it        |
+| Include and reference docs, and close its epic | Cancel the epic's tasks, force its close, or delete it |
 | Start tasks, only with `--planner-starts`      | Promote a workspace to a task                |
 
 Without `--planner-starts`, its tasks wait as drafts for you to review and
