@@ -294,8 +294,7 @@ pub async fn accept(state: &AppState, id: EpicId, reviewed: Reviewed) -> Result<
         _ => return Err(WORKING.into()),
     }
     if let Some(pane) = c.pane {
-        let mgr = state.read().await;
-        if mgr.chats.state(pane).is_some_and(|chat| chat.running) {
+        if working(state, pane).await {
             return Err(WORKING.into());
         }
     }
@@ -377,6 +376,13 @@ for each, or discard it"
     close(state, &epics, id, &c)
         .await
         .map_err(|error| format!("Accepted, but {error}"))
+}
+
+/// Whether the agent in `pane` is in a turn. A host that went mid-turn
+/// leaves its chat marked running, so only a live one counts.
+async fn working(state: &AppState, pane: Uuid) -> bool {
+    let mgr = state.read().await;
+    mgr.chats.live(pane) && mgr.chats.state(pane).is_some_and(|chat| chat.running)
 }
 
 fn changed_since(c: &Compaction) -> String {
@@ -708,10 +714,7 @@ impl Runner {
             CompactionPhase::Closing => Ok(()),
             CompactionPhase::Review => {
                 let working = match c.pane {
-                    Some(pane) => {
-                        let mgr = state.read().await;
-                        mgr.chats.live(pane) && mgr.chats.state(pane).is_some_and(|s| s.running)
-                    }
+                    Some(pane) => working(state, pane).await,
                     None => false,
                 };
                 if working {

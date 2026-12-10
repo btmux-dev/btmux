@@ -271,6 +271,16 @@ async fn phase(state: &AppState, id: EpicId) -> Option<compact::Compaction> {
 
 /// Plays a host for `pane`'s chat that ran one turn, ending `reason`.
 async fn turn(state: &AppState, pane: Uuid, session: Option<&str>, reason: TurnEnd) -> u64 {
+    let ended = ChatEvent::TurnEnded {
+        reason,
+        usage: None,
+        message: None,
+    };
+    host(state, pane, session, vec![ChatEvent::TurnStarted, ended]).await
+}
+
+/// Plays a host for `pane`'s chat that sent `events`.
+async fn host(state: &AppState, pane: Uuid, session: Option<&str>, events: Vec<ChatEvent>) -> u64 {
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     let mgr = state.read().await;
     // A resumed host keeps its chat.
@@ -285,14 +295,6 @@ async fn turn(state: &AppState, pane: Uuid, session: Option<&str>, reason: TurnE
     };
     let conn = mgr.chats.attach(pane, chat, true, tx).1;
     let start = mgr.chats.last_seq(pane).unwrap_or(0);
-    let events = [
-        ChatEvent::TurnStarted,
-        ChatEvent::TurnEnded {
-            reason,
-            usage: None,
-            message: None,
-        },
-    ];
     let events = events
         .into_iter()
         .enumerate()
@@ -735,4 +737,36 @@ async fn deleting_an_epic_discards_its_compaction() {
         .unwrap();
     assert!(!tree.exists());
     assert!(state.read().await.epics.get(id).is_none());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_agent_gone_mid_turn_doesnt_block_accept() {
+    let (state, _scratch, id) = app().await;
+    let caller = TaskCaller::default();
+    let compact = EpicAction::Compact {
+        doc: Some("design.md".into()),
+    };
+    control::act(&state, caller, id, compact).await.unwrap();
+    let mut runner = Runner::default();
+    runner.pass(&state).await;
+    let c = phase(&state, id).await.unwrap();
+    let pane = c.pane.unwrap();
+    let dir = state.read().await.epics.dir(id).unwrap();
+    std::fs::write(Path::new(&c.worktree).join("design.md"), "# Design\n").unwrap();
+    // Its host went mid-turn, and the runner showed what it did.
+    let conn = host(&state, pane, None, vec![ChatEvent::TurnStarted]).await;
+    state.read().await.chats.detach(pane, conn);
+    assert!(state.read().await.chats.state(pane).unwrap().running);
+    let epics = state.read().await.epics.clone();
+    let stopped = Some("The agent stopped before it finished".to_string());
+    compact::to_review(&epics, id, &c, stopped).await.unwrap();
+    runner.pass(&state).await;
+    let c = phase(&state, id).await.unwrap();
+    assert_eq!(c.phase, CompactionPhase::Review);
+    control::act(&state, caller, id, accept(&c, c.head.as_ref().unwrap()))
+        .await
+        .unwrap();
+    assert_eq!(read(&dir, "design.md"), "# Design\n");
+    assert_eq!(phase(&state, id).await, None);
 }
