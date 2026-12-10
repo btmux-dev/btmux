@@ -457,9 +457,13 @@ impl Acp {
                 }
                 self.phase = Phase::Opening;
                 let mut params = json!({ "cwd": self.options.cwd, "mcpServers": [] });
-                // Grok's `agent stdio` has no `--add-dir`; ACP's field is
-                // ignored by agents without it.
-                if !self.options.add_dirs.is_empty() {
+                // Sent only to agents that advertise it, as ACP requires.
+                // Grok (2.0.9) doesn't, and its `agent stdio` has no
+                // `--add-dir`: it reaches other folders as its approval
+                // mode allows, asking in `ask`.
+                let can_add_dirs =
+                    capabilities["sessionCapabilities"]["additionalDirectories"].is_object();
+                if can_add_dirs && !self.options.add_dirs.is_empty() {
                     params["additionalDirectories"] = json!(self.options.add_dirs);
                 }
                 if let Some(meta) = self.flavor.session_meta(self.options.permissions) {
@@ -1431,11 +1435,31 @@ mod tests {
     }
 
     #[test]
-    fn sessions_add_directories() {
+    fn sessions_add_directories_where_advertised() {
         let options = Options {
             add_dirs: vec!["/epics/3".into()],
             ..Options::default()
         };
+        let opened = |flavor, capabilities: Value| {
+            let mut acp = Acp::new(flavor, options.clone());
+            let mut out = Out::default();
+            acp.start(&mut out);
+            acp.receive(
+                json!({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": 1, "agentCapabilities": capabilities}}),
+                &mut out,
+            );
+            out.writes.pop().unwrap()
+        };
+        // As agy 1.5.27 and Grok 2.0.9 answer `initialize`.
+        let agy = json!({"loadSession": true, "sessionCapabilities": {"resume": {}, "close": {}, "load": {}, "list": {}, "additionalDirectories": {}, "fork": {}}});
+        let grok = json!({"loadSession": true, "sessionCapabilities": {"list": {}, "resume": {}, "close": {}}});
+        let open = opened(Flavor::Agy, agy);
+        assert_eq!(open["method"], "session/new");
+        assert_eq!(open["params"]["additionalDirectories"], json!(["/epics/3"]));
+        let open = opened(Flavor::Grok, grok);
+        assert_eq!(open["method"], "session/new");
+        assert!(open["params"].get("additionalDirectories").is_none());
+        // So did the recorded agy 1.5.24 session.
         let (acp, _, writes) = replay("acp-edit.jsonl", options.clone());
         assert_eq!(
             writes[1]["params"]["additionalDirectories"],

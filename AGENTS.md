@@ -450,7 +450,8 @@ the head. A follow-up carries only what changed in what its agent was shown
 (`changes`: diffs of docs it has in full, docs newly included, and others by
 path and first line), toggles included. Agents get the folder through
 `--add-dir` (Codex chats: the sandbox's `writableRoots`; agy chats: ACP
-`additionalDirectories`, only when advertised). A follow-up to an agent
+`additionalDirectories`, only when advertised; Grok 2.0.9 chats advertise
+none, so their approval mode governs the folder). A follow-up to an agent
 started without its task's current epic (`agent_epic`, from the step that
 started it, `Step::new_agent`) goes to a new agent instead, closing the old
 pane unless the agent was borrowed (`replace_unrooted`). A

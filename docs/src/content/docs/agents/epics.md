@@ -43,9 +43,13 @@ task's epic. A closed epic takes no tasks.
 | `log.md`   | An entry for each finished task, which btmux adds             |
 
 Add any other Markdown files, in subfolders too. You and the tasks' agents
-edit them freely: agents get access to the folder (Claude Code, Codex, and
-Antigravity through `--add-dir`) and are told to record their decisions
-there.
+edit them freely, and agents are told to record their decisions there.
+Agents get access to the folder when they start: Claude Code, Codex, and
+Antigravity, and Grok Build in a terminal, as an added directory. A Grok
+Build chat can't be given one, so it reaches the folder as its
+[approval mode](tasks.md#approval-mode) allows: in `ask`, it asks you
+first. If a task joins or changes epics while an agent works on it, the
+next step that would go to that agent starts a new one with access instead.
 
 The folder is a Git repository. btmux commits edits after 10 seconds without
 changes, as `btmux`, so each step's agent sees a fixed version and its
