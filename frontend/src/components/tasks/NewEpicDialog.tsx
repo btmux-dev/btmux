@@ -5,11 +5,13 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { Button } from '@astryxdesign/core/Button';
 import { Banner } from '@astryxdesign/core/Banner';
+import { Switch } from '@astryxdesign/core/Switch';
 import { dialogSize } from '../../lib/dialogSize';
 import { layerTakesEscape } from '../../lib/layerEscape';
 import type { EpicView, NewEpic } from '../../generated/protocol';
 import { useStore } from '../../state/store';
 import { RepoField } from './NewTaskDialog';
+import { PLANNER_STARTS_TIP, PLANNER_TIP } from './EpicPage';
 
 interface Props {
   isOpen: boolean;
@@ -37,11 +39,13 @@ function listed(id: number): Promise<void> {
   });
 }
 
-/** An epic: a goal, which becomes its index.md, and an optional primary repository. */
+/** An epic: a goal, which becomes its index.md, an optional primary repository, and its planner there. */
 export function NewEpicDialog({ isOpen, repo: initialRepo, onClose, onCreated }: Props) {
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [repo, setRepo] = useState('');
+  const [planner, setPlanner] = useState(false);
+  const [plannerStarts, setPlannerStarts] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const titleRef = useRef<HTMLDivElement>(null);
@@ -53,6 +57,8 @@ export function NewEpicDialog({ isOpen, repo: initialRepo, onClose, onCreated }:
       setTitle('');
       setBody('');
       setRepo(initialRepo);
+      setPlanner(false);
+      setPlannerStarts(false);
       setError(null);
       requestAnimationFrame(() => titleRef.current?.querySelector('input')?.focus());
     }
@@ -64,9 +70,17 @@ export function NewEpicDialog({ isOpen, repo: initialRepo, onClose, onCreated }:
     if (!submitting) onClose();
   };
 
+  // A planner works in the primary repository.
+  const withPlanner = planner && repo.trim() !== '';
+
   const submit = async () => {
     if (!canSubmit) return;
-    const epic: NewEpic = { title: title.trim(), body, ...(repo.trim() && { repo: repo.trim() }) };
+    const epic: NewEpic = {
+      title: title.trim(),
+      body,
+      ...(repo.trim() && { repo: repo.trim() }),
+      ...(withPlanner && { planner: true, planner_starts: plannerStarts }),
+    };
     setSubmitting(true);
     setError(null);
     try {
@@ -75,15 +89,20 @@ export function NewEpicDialog({ isOpen, repo: initialRepo, onClose, onCreated }:
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(epic),
       });
-      if (!response.ok) {
+      // Created, but its planner didn't start: its page can start one.
+      const createdId = Number(response.headers.get('X-Btmux-Epic'));
+      if (!response.ok && !createdId) {
         setError((await response.text()) || response.statusText);
         return;
       }
-      const created = (await response.json()) as EpicView;
+      const refused = response.ok ? null : (await response.text()) || response.statusText;
+      const created = response.ok ? ((await response.json()) as EpicView).id : createdId;
       // Its page shows once the broadcast listing it arrives, which may follow the reply.
-      await listed(created.id);
-      useStore.getState().showToast(`Epic E${created.id} created: ${created.title}`, 'success');
-      onCreated(created.id);
+      await listed(created);
+      const { showToast } = useStore.getState();
+      if (refused) showToast(refused, 'error', { persistent: true });
+      else showToast(`Epic E${created} created: ${title.trim()}`, 'success');
+      onCreated(created);
       onClose();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
@@ -144,6 +163,23 @@ export function NewEpicDialog({ isOpen, repo: initialRepo, onClose, onCreated }:
                 tooltip="Optional. Where the epic's planner will work. Its tasks may be in any repository."
                 isRequired={false}
               />
+              <HStack gap={4} vAlign="center" wrap="wrap">
+                <Switch
+                  label="Start a planner"
+                  labelTooltip={`${PLANNER_TIP} Needs a primary repository.`}
+                  value={withPlanner}
+                  isDisabled={!repo.trim()}
+                  onChange={setPlanner}
+                />
+                {withPlanner && (
+                  <Switch
+                    label="Planner may start tasks"
+                    labelTooltip={PLANNER_STARTS_TIP}
+                    value={plannerStarts}
+                    onChange={setPlannerStarts}
+                  />
+                )}
+              </HStack>
               {error && <Banner status="error" title="Can't create the epic" description={error} />}
             </VStack>
           </LayoutContent>

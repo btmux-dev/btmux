@@ -148,6 +148,9 @@ pub struct EpicView {
     /// Estimated tokens of the included docs, which every prompt quotes.
     #[cfg_attr(test, ts(type = "number"))]
     pub tokens: u64,
+    /// The pane its planner's agent runs in, while it runs there
+    /// (`planner::agent_pane`).
+    pub planner_pane: Option<uuid::Uuid>,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq)]
@@ -172,6 +175,8 @@ struct Inner {
 pub struct Epics {
     inner: Mutex<Inner>,
     computed: Mutex<HashMap<EpicId, Computed>>,
+    /// Where each epic's planner agent runs, as last synced.
+    planners: Mutex<HashMap<EpicId, uuid::Uuid>>,
     events: broadcast::Sender<String>,
     /// Sent on every change.
     changes: tokio_watch::Sender<()>,
@@ -189,6 +194,7 @@ impl Epics {
         Self {
             inner: Mutex::default(),
             computed: Mutex::default(),
+            planners: Mutex::default(),
             events,
             changes: tokio_watch::Sender::default(),
             git: tokio::sync::Mutex::new(()),
@@ -369,6 +375,17 @@ impl Epics {
         self.publish();
     }
 
+    /// Records where epics' planner agents run, publishing a change.
+    pub fn set_planner_panes(&self, running: HashMap<EpicId, uuid::Uuid>) {
+        let mut planners = self.planners.lock().unwrap();
+        if *planners == running {
+            return;
+        }
+        *planners = running;
+        drop(planners);
+        self.publish();
+    }
+
     /// Epic `id`'s head commit, as last computed.
     pub fn head(&self, id: EpicId) -> Option<String> {
         self.computed.lock().unwrap().get(&id)?.head.clone()
@@ -394,6 +411,7 @@ impl Epics {
             head: computed.head,
             tokens: docs.iter().filter(|d| d.included).map(|d| d.tokens).sum(),
             docs,
+            planner_pane: self.planners.lock().unwrap().get(&epic.id).copied(),
             epic,
         }
     }

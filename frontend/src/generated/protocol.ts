@@ -1920,7 +1920,12 @@ docs: Array<Doc>,
 /**
  * Estimated tokens of the included docs, which every prompt quotes.
  */
-tokens: number, id: number, title: string, state: EpicState,
+tokens: number,
+/**
+ * The pane its planner's agent runs in, while it runs there
+ * (`planner::agent_pane`).
+ */
+planner_pane: string | null, id: number, title: string, state: EpicState,
 /**
  * The primary repository, for its planner's workspace.
  */

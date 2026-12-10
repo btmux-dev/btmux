@@ -215,6 +215,8 @@ impl Runner {
         crate::epics::log::log_finished(state).await;
         // Planners hear of finished tasks once their entries are logged.
         crate::epics::planner::tend(state, &mut self.planners).await;
+        // A planner's launch grace ends, or its program exits, without a broadcast.
+        crate::epics::planner::sync_running(&*state.read().await);
         let tasks = state.read().await.tasks.list_placed();
         // From the list steps launch from: a task finished since the logging
         // above is unlogged here too.

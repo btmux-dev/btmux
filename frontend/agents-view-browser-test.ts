@@ -412,6 +412,9 @@ try {
   await page.getByRole('heading', { name: 'No usage received yet' }).waitFor();
   assert.equal(await selectedView(), 'Usage');
   await page.keyboard.press('Tab');
+  await page.getByRole('heading', { name: 'No epics yet' }).waitFor();
+  assert.equal(await selectedView(), 'Epics');
+  await page.keyboard.press('Tab');
   await page.getByRole('heading', { name: 'No tasks yet' }).waitFor();
   assert.equal(await selectedView(), 'Tasks');
   await page.keyboard.press('Tab');
@@ -425,6 +428,9 @@ try {
   await page.keyboard.press('Shift+Tab');
   await page.getByRole('heading', { name: 'No tasks yet' }).waitFor();
   assert.equal(await selectedView(), 'Tasks');
+  await page.keyboard.press('Shift+Tab');
+  await page.getByRole('heading', { name: 'No epics yet' }).waitFor();
+  assert.equal(await selectedView(), 'Epics');
   await page.keyboard.press('Shift+Tab');
   await page.getByRole('heading', { name: 'No usage received yet' }).waitFor();
   await page.keyboard.press('Shift+Tab');

@@ -31,12 +31,11 @@ actions, saved state, and API types can change in any release.
   `btmux epic`, `btmux task create --epic`, `btmux task set-epic`, REST, and
   MCP manage them; `[epics] context-warn-tokens` warns when the quoted docs
   grow large.
-- Epics in the Agents view: the Tasks tab folds each epic's tasks under one
-  row with its progress and tokens, and an epic's page has its group
-  actions, tasks, docs (with token counts, the included switch, and editing
-  in the native editor), and history with diffs and revert. **New epic**,
-  the `new-epic` action, and an Epic menu in the New task form; a task's
-  details link its epic and show its step's tokens at launch.
+- Epics in the Agents view: an epic's page has its group actions, tasks,
+  docs (with token counts, the included switch, and editing in the native
+  editor), and history with diffs and revert. **New epic**, the `new-epic`
+  action, and an Epic menu in the New task form; a task's details link its
+  epic and show its step's tokens at launch.
 - An epic's planner: an agent in a workspace of the epic's repository that
   splits its goal into draft tasks, keeps its docs current, and hears when
   its tasks finish (`btmux epic create --planner`, `--from-workspace` for a
@@ -44,6 +43,11 @@ actions, saved state, and API types can change in any release.
   It changes only its own epic, starts tasks only with `--planner-starts`,
   and never cancels or deletes; closing the epic cleans up its workspace.
   `[epics] interface`, `agent`, and `notify-planner` configure it.
+- Epics get their own tab in the Agents view, first, listing each epic with
+  its progress, planner, and tokens beside its page; the Tasks tab lists
+  tasks flat, with an `E3` badge that opens their epic, and its filter
+  matches `E3`. The New epic form and the epic's page start its planner,
+  and the page shows where it works and whether its agent runs.
 - Compact an epic's docs: **Compact** on a doc, or **Compact all** for the
   included ones, on the epic's page (`btmux epic compact`, REST, MCP
   `compact_epic`) has an agent rewrite them shorter in a worktree of the

@@ -153,12 +153,14 @@ another is a hollow ring in the color of the stage it starts with, after the
 others. The item's tooltip and screen reader label count the tasks per stage
 and the blocked ones.
 
-The Agents view's tabs are [Tasks](tasks.md), [Workspaces](workspaces.md),
-**Live panes**, and [Usage](usage.md). Each has its own address, so back, forward, and reload
+The Agents view's tabs are [Epics](epics.md), [Tasks](tasks.md),
+[Workspaces](workspaces.md), **Live panes**, and [Usage](usage.md). Each has its own address, so back, forward, and reload
 work, and you can bookmark one:
 
 | Address              | Shows                                   |
 | -------------------- | --------------------------------------- |
+| `/agents/epics`      | The epic list                           |
+| `/agents/epics/<id>` | One epic                                |
 | `/agents/tasks`      | The task list                           |
 | `/agents/tasks/<id>` | One task                                |
 | `/agents/workspaces`      | The workspace list                 |
@@ -183,7 +185,7 @@ To focus on one project, pick a session in the menu above the list, or press
 tiles, **Show all**, and broadcasts then cover only that session's agents.
 Each client remembers its choice, and a session that closes returns it to
 all sessions. The menu counts each session's agents by state, such as
-"(1 done, 2 working)". The Tasks, Workspaces, and Usage tabs always show every session.
+"(1 done, 2 working)". The Epics, Tasks, Workspaces, and Usage tabs always show every session.
 
 ![The Agents view with three agents: working, blocked, and done](../../../assets/screenshots/agent-view-dark.png)
 ![The Agents view with three agents: working, blocked, and done](../../../assets/screenshots/agent-view-light.png)

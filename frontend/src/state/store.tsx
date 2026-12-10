@@ -97,7 +97,7 @@ interface AppStore {
   newTaskRequested: boolean;
   // The new-workspace action, likewise for the Workspaces tab, with the repository to start from.
   newWorkspaceRequested: { repo: string } | null;
-  // The new-epic action, likewise for the New epic dialog on the Tasks tab, with the repository to start from.
+  // The new-epic action, likewise for the New epic dialog on the Epics tab, with the repository to start from.
   newEpicRequested: { repo: string } | null;
   // The phone-width sidebar drawer, opened from the status bar.
   mobileNavOpen: boolean;

@@ -103,7 +103,7 @@ try {
     await page.keyboard.press('Enter');
     const form = page.getByRole('dialog', { name: 'New epic' });
     await form.waitFor();
-    assert.match(page.url(), /\/agents\/tasks$/);
+    assert.match(page.url(), /\/agents\/epics$/);
     assert.equal(await form.getByRole('textbox', { name: 'Primary repository' }).inputValue(), repo);
     await form.getByRole('textbox', { name: 'Title' }).fill('Storage');
     await form.getByRole('textbox', { name: 'Goal' }).fill('Move the docs to [the design](design.md).');
@@ -113,8 +113,10 @@ try {
     await page1.waitFor();
     assert.equal((await epic(page))?.repo, repo);
     await page1.locator('[data-epic-progress]').getByText('No tasks yet').waitFor();
-    // The Tasks tab lists it, folded.
+    // The Epics tab lists it, selected.
+    await page.locator('[data-epic-list] [data-epic-row="1"] [aria-current="true"]').waitFor();
     await page.locator('[data-epic-row="1"]').getByText('Storage').waitFor();
+    assert.equal(await page.locator('[data-agents-view] [data-tab-strip] [aria-current="true"]').innerText(), 'Epics');
   });
 
   await step('a new doc opens in the native editor, whose edits reach the folder', async () => {
@@ -164,7 +166,10 @@ try {
     const row = page1.locator('[data-epic-doc="design.md"]');
     await row.getByRole('switch', { name: 'Included' }).click();
     await page1.locator('[data-epic-docs-referenced] [data-epic-doc="design.md"]').waitFor();
-    await page1.locator(`[data-epic-tokens="${total - design.tokens}"]`).first().waitFor();
+    await page1
+      .locator(`[data-epic-tokens="${total - design.tokens}"]`)
+      .first()
+      .waitFor();
     await settled(page);
     await page1.locator('[data-epic-doc="design.md"]').getByRole('switch', { name: 'Included' }).click();
     await page1.locator('[data-epic-docs-included] [data-epic-doc="design.md"]').waitFor();
@@ -194,13 +199,19 @@ try {
   });
 
   await step('only the epic page’s New task presets the epic', async () => {
-    // The header's comes first.
+    // The Tasks tab's header has New task, not New epic.
+    await go(page, '/agents/tasks');
+    assert.equal(await page.getByRole('button', { name: 'New epic' }).count(), 0);
+    // The header's comes before the empty list's.
     await page.getByRole('button', { name: 'New task', exact: true }).first().click();
     let form = page.getByRole('dialog', { name: 'New task' });
     await form.waitFor();
     await form.getByRole('combobox', { name: 'Epic' }).getByText('None').waitFor();
     await page.keyboard.press('Escape');
     await form.waitFor({ state: 'hidden' });
+    // The Epics tab returns to the epic it showed last.
+    await page.locator('[data-tab-strip]').getByRole('link', { name: 'Epics', exact: true }).click();
+    await page.waitForURL(/\/agents\/epics\/1$/);
     await page1.getByRole('tab', { name: /Tasks/ }).click();
     await page1.getByRole('button', { name: 'New task' }).click();
     form = page.getByRole('dialog', { name: 'New task' });
@@ -228,19 +239,35 @@ try {
     assert(prompt.includes(DECISION), prompt);
     const task = (await store<TaskView[]>(page, 'tasks')).find((t) => t.title === 'Write the schema')!;
     assert.equal(task.epic, 1);
-    // The epic's row counts it, and its tasks show under it, not in the groups.
+    // The epic's row counts it; its page's row opens it in the Tasks tab.
     await page.locator('[data-epic-row="1"] [data-epic-row-progress]').getByText('1 running').waitFor();
-    await page1.locator(`[data-task-row="${task.id}"]`).click();
+    await page1.locator(`[data-task-row="${task.id}"]`).getByText('Write the schema').click();
     await page.waitForURL(new RegExp(`/agents/tasks/${task.id}$`));
-    await page.locator(`[data-epic-list] [data-task-row="${task.id}"]`).waitFor();
-    assert.equal(await page.locator(`[data-task-group] [data-task-row="${task.id}"]`).count(), 0);
-    // The row's toggle folds and unfolds it without opening the epic.
-    const toggle = page.locator('[data-epic-toggle="1"]');
-    await toggle.click();
-    await page.locator(`[data-epic-list] [data-task-row="${task.id}"]`).waitFor({ state: 'detached' });
-    await toggle.click();
-    await page.locator(`[data-epic-list] [data-task-row="${task.id}"]`).waitFor();
-    assert.match(page.url(), new RegExp(`/agents/tasks/${task.id}$`));
+    // The Tasks tab lists it in its group, with its epic's badge.
+    const row = page.locator(`[data-task-group] [data-task-row="${task.id}"]`);
+    await row.locator('[data-task-epic-badge="1"]').getByText('E1').waitFor();
+    // The filter matches its epic.
+    const filter = page.getByRole('searchbox', { name: 'Filter tasks' });
+    await filter.fill('E1');
+    await row.waitFor();
+    await filter.fill('E2');
+    await row.waitFor({ state: 'detached' });
+    await page.getByText('No tasks match the filter.').waitFor();
+    await filter.fill('');
+    await row.waitFor();
+    // The badge opens the epic in the Epics tab.
+    await row.locator('[data-task-epic-badge="1"]').click();
+    await page.waitForURL(/\/agents\/epics\/1$/);
+    await page1.waitFor();
+    // The timeline's row has it too.
+    await go(page, '/agents/tasks');
+    await page.getByRole('radio', { name: 'Timeline', exact: true }).click();
+    await page.locator(`[data-timeline-row="${task.id}"] [data-task-epic-badge="1"]`).click();
+    await page.waitForURL(/\/agents\/epics\/1$/);
+    await page1.waitFor();
+    await go(page, '/agents/tasks');
+    await page.getByRole('radio', { name: 'List', exact: true }).click();
+    await go(page, `/agents/tasks/${task.id}`);
     // Its detail links its epic and the tokens its step launched with.
     const detail = page.locator(`[data-task-detail="${task.id}"]`);
     await detail.locator('[data-task-step-tokens]').waitFor();
@@ -271,9 +298,8 @@ try {
   const compactionWindows = () =>
     page.evaluate(async () => {
       const { useStore } = await import('/src/state/store.tsx' as string);
-      const session = useStore
-        .getState()
-        .allSessions.find((s: { name: string }) => s.name === 'epics') as { windows: { name: string }[] } | undefined;
+      const session = useStore.getState().allSessions.find((s: { name: string }) => s.name === 'epics') as
+        { windows: { name: string }[] } | undefined;
       return session?.windows.map((w) => w.name) ?? [];
     });
   let compactCommit = '';
@@ -283,10 +309,7 @@ try {
     const index = path.join(await dir(), 'index.md');
     writeFileSync(design, LONG);
     await page1.getByRole('tab', { name: /Docs/ }).click();
-    await page1
-      .locator('[data-epic-doc="design.md"]')
-      .getByRole('button', { name: 'Compact', exact: true })
-      .click();
+    await page1.locator('[data-epic-doc="design.md"]').getByRole('button', { name: 'Compact', exact: true }).click();
     // It starts from the edit, committed first, and the page shows it in History.
     const card = page1.locator('[data-epic-compaction="1"]');
     await card.waitFor();
@@ -319,7 +342,10 @@ try {
     assert.equal(git('-C', await dir(), 'branch', '--list', 'compact-1'), '');
     await poll(async () => (await compactionWindows()).length === 0, { message: 'its window stayed' });
     await page1.locator('[data-epic-compaction-link]').waitFor({ state: 'detached' });
-    await page1.locator(`[data-epic-tokens="${(await epic(page))!.tokens}"]`).first().waitFor();
+    await page1
+      .locator(`[data-epic-tokens="${(await epic(page))!.tokens}"]`)
+      .first()
+      .waitFor();
   });
 
   await step('a revert from history undoes the compaction', async () => {
@@ -363,7 +389,10 @@ try {
     await actions.getByRole('button', { name: 'Close', exact: true }).click();
     let confirm = page.getByRole('dialog', { name: 'Close E1?' });
     await confirm.getByRole('button', { name: 'Close epic' }).click();
-    await page1.locator('[data-epic-error]').getByText(/unfinished tasks/).waitFor();
+    await page1
+      .locator('[data-epic-error]')
+      .getByText(/unfinished tasks/)
+      .waitFor();
     assert.equal((await epic(page))!.state, 'open');
     // Its toast would cover the list's controls until it hides.
     const refusal = page.locator('.astryx-toast').filter({ hasText: /unfinished tasks/ });
@@ -387,25 +416,49 @@ try {
     await page.waitForFunction(() => !document.querySelector('.astryx-toast'));
   });
 
-  await step('the timeline lists epics, closed ones behind a button', async () => {
-    await go(page, '/agents/tasks');
-    await page.getByRole('radio', { name: 'Timeline', exact: true }).click();
-    const epics = page.locator('[data-timeline-epics]');
-    await epics.getByRole('button', { name: 'Show closed epics (1)' }).click();
-    await epics.locator('[data-epic-row="1"]').getByText('Storage').click();
+  await step('the Epics tab hides closed epics behind a button, and keys move through the list', async () => {
+    const created = await fetch(`${url}/api/epics`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Search' }),
+    });
+    assert.equal(created.status, 200, await created.text());
+    await go(page, '/agents/epics');
+    const list = page.locator('[data-epic-list]');
+    // The first open epic shows until one is selected.
+    await page.locator('[data-epic-page="2"]').waitFor();
+    assert.equal(await list.locator('[data-epic-row="1"]').count(), 0);
+    await page.getByRole('button', { name: 'Show closed epics (1)' }).click();
+    await list.locator('[data-epic-row="1"]').getByText('Storage').click();
     await page.waitForURL(/\/agents\/epics\/1$/);
     await page1.waitFor();
-    await page.getByRole('button', { name: 'Timeline', exact: true }).click();
-    await epics.waitFor();
-    await page.getByRole('radio', { name: 'List', exact: true }).click();
+    // Open epics come first.
+    await page.keyboard.press('k');
+    await page.waitForURL(/\/agents\/epics\/2$/);
+    await page.locator('[data-epic-page="2"]').waitFor();
+    await page.keyboard.press('ArrowDown');
+    await page.waitForURL(/\/agents\/epics\/1$/);
+    await page1.waitFor();
+    await page.getByRole('button', { name: 'Hide closed epics' }).click();
+    // The selected epic stays listed.
+    await list.locator('[data-epic-row="1"]').waitFor();
+    // The filter matches titles and numbers.
+    const filter = page.getByRole('searchbox', { name: 'Filter epics' });
+    await filter.fill('E2');
+    await list.locator('[data-epic-row="1"]').waitFor({ state: 'detached' });
+    await list.locator('[data-epic-row="2"]').waitFor();
+    await filter.fill('stor');
+    await list.locator('[data-epic-row="1"]').waitFor();
+    await list.locator('[data-epic-row="2"]').waitFor({ state: 'detached' });
+    await filter.fill('');
   });
 
   await step('an epic route naming no epic says so', async () => {
     await go(page, '/agents/epics/99');
     await page.locator('[data-epic-missing]').getByText('No epic E99').waitFor();
     assert.equal(await page.locator('[data-epic-page]').count(), 0);
-    await page.locator('[data-epic-missing]').getByRole('button', { name: 'All tasks' }).click();
-    await page.waitForURL(/\/agents\/tasks$/);
+    await page.locator('[data-epic-missing]').getByRole('button', { name: 'All epics' }).click();
+    await page.waitForURL(/\/agents\/epics$/);
   });
 
   assert.deepEqual(errors, []);

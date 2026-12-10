@@ -1,4 +1,4 @@
-import type { CompactedDoc, CompactionPhase, EpicView, TaskView as Task } from '../generated/protocol';
+import type { CompactedDoc, CompactionPhase, EpicView, TaskView as Task, Workspace } from '../generated/protocol';
 import { taskGroup } from './tasks';
 
 /** Where an epic stands: open while a task is unfinished, idle once all finished (or before it has any). */
@@ -114,3 +114,36 @@ export function docName(input: string): string {
 
 /** A doc's absolute path. */
 export const docPath = (epic: Pick<EpicView, 'dir'>, doc: string) => (epic.dir ? `${epic.dir}/${doc}` : null);
+
+/** Epic `id`'s planner's workspace: the newest it owns that isn't cleaned up, as `planner::workspace` picks. */
+export function plannerWorkspace(id: number, workspaces: Workspace[]): Workspace | undefined {
+  let found: Workspace | undefined;
+  for (const ws of workspaces) {
+    const owner = ws.owner;
+    if (!owner || !('epic' in owner) || owner.epic !== id || ws.phase === 'cleaned_up') continue;
+    if (!found || ws.id > found.id) found = ws;
+  }
+  return found;
+}
+
+/** Where a planner stands: none, its workspace being set up or failed, or its agent running or gone. */
+export type PlannerState = 'none' | 'setup' | 'failed' | 'running' | 'stopped';
+
+export const PLANNER_STATE_LABELS: Record<PlannerState, string> = {
+  none: 'No planner',
+  setup: 'Planner setting up',
+  failed: 'Planner setup failed',
+  running: 'Planner running',
+  stopped: 'Planner stopped',
+};
+
+/**
+ * The state of the epic's planner in `ws`. Whether its agent runs is the server's call (`planner_pane`), as it
+ * decides whether a new one may start.
+ */
+export function plannerState(epic: Pick<EpicView, 'planner_pane'>, ws: Workspace | undefined): PlannerState {
+  if (!ws) return 'none';
+  if (ws.phase === 'setup') return 'setup';
+  if (ws.phase === 'error') return 'failed';
+  return epic.planner_pane ? 'running' : 'stopped';
+}

@@ -54,6 +54,7 @@ const planner = async (epic: number) =>
   (await workspaces()).find(
     (ws) => ws.owner && 'epic' in ws.owner && ws.owner.epic === epic && ws.phase !== 'cleaned_up',
   );
+const planner4 = () => planner(4);
 const agentFile = (name: string) => path.join(agents, name);
 const read = (name: string) => readFileSync(agentFile(name), 'utf8');
 
@@ -155,6 +156,119 @@ try {
       message: 'the planner never ran there',
     });
     assert(!existsSync(marker), 'the unsent command ran');
+  });
+
+  await step('the New epic form starts a planner once it has a repository', async () => {
+    await page.goto(`${url}/agents/epics`);
+    await page.getByRole('button', { name: 'New epic' }).first().click();
+    const form = page.getByRole('dialog', { name: 'New epic' });
+    await form.waitFor();
+    await form.getByRole('textbox', { name: 'Title' }).fill('From the form');
+    const planner = form.getByRole('switch', { name: 'Start a planner' });
+    assert(await planner.isDisabled(), 'a planner needs a repository');
+    await form.getByRole('textbox', { name: 'Primary repository' }).fill(repo);
+    assert.equal(await form.getByRole('switch', { name: 'Planner may start tasks' }).count(), 0);
+    await planner.click();
+    await form.getByRole('switch', { name: 'Planner may start tasks' }).waitFor();
+    // The create request starts it, so it starts even if the tab goes away before the reply.
+    const request = page.waitForRequest((r) => r.method() === 'POST' && new URL(r.url()).pathname === '/api/epics');
+    await form.getByRole('button', { name: 'Create epic' }).click();
+    const sent = (await request).postDataJSON() as { planner?: boolean; planner_starts?: boolean };
+    assert.equal(sent.planner, true);
+    assert.equal(sent.planner_starts, false);
+    await form.waitFor({ state: 'hidden' });
+    await page.waitForURL(/\/agents\/epics\/4$/);
+    const section = page.locator('[data-epic-page="4"] [data-epic-planner]');
+    await page.locator('[data-epic-page="4"] [data-epic-planner="running"]').waitFor({ timeout: 30_000 });
+    await page.locator('[data-epic-row="4"] [data-epic-row-planner="running"]').waitFor();
+    const ws = (await planner4())!;
+    assert.equal(ws.repo_root, repo);
+    await section.locator(`[data-epic-planner-workspace="${ws.id}"]`).waitFor();
+    await section.locator(`[data-epic-planner-pane="${ws.agent?.pane_id}"]`).waitFor();
+    await section.getByText('May start tasks').waitFor();
+    const epic = (await rest('GET', '/api/epics/4')).body as { planner_starts: boolean };
+    assert.equal(epic.planner_starts, false);
+  });
+
+  await step('the page starts a new agent in the planner’s workspace once its agent is gone', async () => {
+    const ws = (await planner4())!;
+    const old = ws.agent!.pane_id!;
+    const closed = await rest('DELETE', `/api/panes/${old}`);
+    assert.equal(closed.status < 300, true, String(closed.body));
+    const section = page.locator('[data-epic-page="4"] [data-epic-planner="stopped"]');
+    await section.waitFor();
+    await section.getByRole('button', { name: 'Start new agent' }).click();
+    await poll(
+      async () => {
+        const pane = (await planner4())?.agent?.pane_id;
+        return !!pane && pane !== old && read('epic-planner-pane').trim() === pane;
+      },
+      { timeout: 30_000, message: 'no new planner agent' },
+    );
+    assert.equal((await planner4())!.id, ws.id);
+    await page.locator('[data-epic-page="4"] [data-epic-planner="running"]').waitFor({ timeout: 30_000 });
+  });
+
+  await step('an agent that exits while its pane stays counts as gone', async () => {
+    const ws = (await planner4())!;
+    const pane = ws.agent!.pane_id!;
+    rmSync(agentFile('epic-planner-pane'));
+    const interrupted = await rest('POST', `/api/panes/${pane}/input`, { keys: ['C-c'] });
+    assert.equal(interrupted.status, 200, String(interrupted.body));
+    const section = page.locator('[data-epic-page="4"] [data-epic-planner="stopped"]');
+    await section.waitFor({ timeout: 30_000 });
+    await page.locator('[data-epic-row="4"] [data-epic-row-planner="stopped"]').waitFor();
+    // Its pane is still there to go to.
+    await section.locator(`[data-epic-planner-pane="${pane}"]`).waitFor();
+    await section.getByRole('button', { name: 'Start new agent' }).click();
+    await poll(() => existsSync(agentFile('epic-planner-pane')), {
+      timeout: 30_000,
+      message: 'no new planner agent',
+    });
+    await page.locator('[data-epic-page="4"] [data-epic-planner="running"]').waitFor({ timeout: 30_000 });
+  });
+
+  await step('the page starts a planner, asking for a repository, and shows a refusal', async () => {
+    const created = await rest('POST', '/api/epics', { title: 'No repo yet' });
+    assert.equal(created.status, 200, String(created.body));
+    await page.goto(`${url}/agents/epics/5`);
+    const section = page.locator('[data-epic-page="5"] [data-epic-planner="none"]');
+    await section.waitFor();
+    const start = section.getByRole('button', { name: 'Start planner' });
+    assert(await start.isDisabled(), 'a planner needs a repository');
+    // Relative paths are refused.
+    await section.getByRole('textbox', { name: 'Primary repository' }).fill('proj');
+    await start.click();
+    await page
+      .locator('[data-epic-page="5"] [data-epic-error]')
+      .getByText(/neither an absolute path nor a URL/)
+      .waitFor();
+    // Its toast could cover the form until it hides.
+    const refusal = page.locator('.astryx-toast').filter({ hasText: /neither an absolute path/ });
+    await refusal.getByRole('button', { name: 'Dismiss notification' }).click();
+    await refusal.waitFor({ state: 'detached' });
+    await section.getByRole('textbox', { name: 'Primary repository' }).fill(repo);
+    await section.getByRole('switch', { name: 'Planner may start tasks' }).click();
+    await start.click();
+    await page.locator('[data-epic-page="5"] [data-epic-error]').waitFor({ state: 'detached' });
+    await page.locator('[data-epic-page="5"] [data-epic-planner="running"]').waitFor({ timeout: 30_000 });
+    const epic = (await rest('GET', '/api/epics/5')).body as { repo: string; planner_starts: boolean };
+    assert.equal(epic.repo, repo);
+    assert.equal(epic.planner_starts, true);
+    // So the task it starts runs.
+    await poll(async () => (await tasks()).some((t) => t.epic === 5 && t.title === 'Started' && t.phase !== 'draft'), {
+      timeout: 30_000,
+      message: 'the planner started no task',
+    });
+  });
+
+  await step('a closed epic starts no planner', async () => {
+    const closed = await rest('POST', '/api/epics/1/action', { type: 'close' });
+    assert.equal(closed.status, 200, String(closed.body));
+    await page.goto(`${url}/agents/epics/1`);
+    const section = page.locator('[data-epic-page="1"] [data-epic-planner="none"]');
+    await section.getByText('Reopen the epic to start a planner.').waitFor();
+    assert.equal(await section.getByRole('button', { name: 'Start planner' }).count(), 0);
   });
 
   assert.deepEqual(errors, []);

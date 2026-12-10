@@ -25,7 +25,7 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Selector, SelectorOption, type SelectorOptionData } from '@astryxdesign/core/Selector';
-import { Bot, Eye, EyeOff, Layers, MessagesSquare, Plus, RotateCcw, X } from 'lucide-react';
+import { Bot, Eye, EyeOff, MessagesSquare, Plus, RotateCcw, X } from 'lucide-react';
 import { forgeKey, useStore } from '../state/store';
 import { ClientMessage } from '../protocol/messages';
 import type { AgentStatus, PaneGit } from '../state/types';
@@ -41,6 +41,7 @@ import { chromePalette } from '../lib/chrome-colors';
 import { AgentUsageView } from './AgentUsageView';
 import { TasksLayoutSwitch, TasksView, useTasksLayout, type TasksKeys, type TasksLayout } from './tasks/TasksView';
 import { WorkspacesView, type WorkspacesKeys } from './tasks/WorkspacesView';
+import { EpicsView, type EpicsKeys } from './tasks/EpicsView';
 import { layerTakesEscape } from '../lib/layerEscape';
 import { needsYouCount } from '../lib/tasks';
 import { Badge } from '@astryxdesign/core/Badge';
@@ -58,7 +59,6 @@ import {
   type AgentsRoute,
   type AgentsTab,
 } from '../lib/views';
-import { NewEpicDialog } from './tasks/NewEpicDialog';
 
 interface Props {
   /** What the URL shows; null while the Panes view is shown, which keeps this mounted but hidden. */
@@ -297,11 +297,11 @@ export function AgentsView({ route, send, request }: Props) {
   const { tab: view, taskId } = route ?? lastRoute;
   const workspaceId = (route ?? lastRoute).workspaceId ?? null;
   const epicId = (route ?? lastRoute).epicId ?? null;
-  // The task or epic the Tasks tab showed last, which its tab link returns to; likewise the workspace.
+  // The task the Tasks tab showed last, which its tab link returns to; likewise the epic and the workspace.
   const [lastTaskId, setLastTaskId] = useState(taskId);
   if (view === 'tasks' && taskId !== lastTaskId) setLastTaskId(taskId);
   const [lastEpicId, setLastEpicId] = useState(epicId);
-  if (view === 'tasks' && epicId !== lastEpicId) setLastEpicId(epicId);
+  if (view === 'epics' && epicId !== lastEpicId) setLastEpicId(epicId);
   const [lastWorkspaceId, setLastWorkspaceId] = useState(workspaceId);
   if (view === 'workspaces' && workspaceId !== lastWorkspaceId) setLastWorkspaceId(workspaceId);
   const needsYou = useStore((s) => needsYouCount(s.tasks));
@@ -476,9 +476,10 @@ export function AgentsView({ route, send, request }: Props) {
   const [creatingTask, setCreatingTask] = useState(false);
   // Leaving the tab unmounts the dialog: don't reopen it on return.
   if (creatingTask && (!open || view !== 'tasks')) setCreatingTask(false);
+  const epicsKeys = useRef<EpicsKeys>(null);
   // The New epic dialog's primary repository while it's open.
   const [creatingEpic, setCreatingEpic] = useState<string | null>(null);
-  if (creatingEpic !== null && (!open || view !== 'tasks')) setCreatingEpic(null);
+  if (creatingEpic !== null && (!open || view !== 'epics')) setCreatingEpic(null);
   const workspacesKeys = useRef<WorkspacesKeys>(null);
   // The New workspace dialog's repository while it's open.
   const [creatingWorkspace, setCreatingWorkspace] = useState<string | null>(null);
@@ -599,7 +600,7 @@ export function AgentsView({ route, send, request }: Props) {
   };
 
   const tabPath = (tab: AgentsTab) =>
-    tab === 'tasks' && lastEpicId !== null
+    tab === 'epics' && lastEpicId !== null
       ? epicPath(lastEpicId)
       : tab === 'tasks' && lastTaskId !== null
         ? taskPath(lastTaskId)
@@ -614,13 +615,13 @@ export function AgentsView({ route, send, request }: Props) {
   // Selecting a task is a step in history; moving through the list with keys replaces it.
   const selectTask = useCallback(
     (id: number | null, replace = false) => {
-      if (id !== taskId || epicId !== null) navigate(id === null ? agentsTabPath('tasks') : taskPath(id), { replace });
+      if (id !== taskId) navigate(id === null ? agentsTabPath('tasks') : taskPath(id), { replace });
     },
-    [taskId, epicId, navigate],
+    [taskId, navigate],
   );
   const selectEpic = useCallback(
-    (id: number, replace = false) => {
-      if (id !== epicId) navigate(epicPath(id), { replace });
+    (id: number | null, replace = false) => {
+      if (id !== epicId) navigate(id === null ? agentsTabPath('epics') : epicPath(id), { replace });
     },
     [epicId, navigate],
   );
@@ -666,7 +667,7 @@ export function AgentsView({ route, send, request }: Props) {
   // The new-epic action, likewise.
   const newEpicRequested = useStore((s) => s.newEpicRequested);
   useEffect(() => {
-    if (!newEpicRequested || !open || view !== 'tasks') return;
+    if (!newEpicRequested || !open || view !== 'epics') return;
     useStore.getState().setNewEpicRequested(null);
     createEpic(newEpicRequested.repo);
   }, [newEpicRequested, open, view, createEpic]);
@@ -690,6 +691,7 @@ export function AgentsView({ route, send, request }: Props) {
     if (view !== 'live') {
       // From the tab strip, Down still enters the panel.
       const inTabs = !!(e.target as Element).closest(TABLIST);
+      if (view === 'epics' && !inTabs && epicsKeys.current?.keyDown(e)) return;
       if (view === 'tasks' && !inTabs && tasksKeys.current?.keyDown(e)) return;
       if (view === 'workspaces' && !inTabs && workspacesKeys.current?.keyDown(e)) return;
       enterTabPanel(e);
@@ -1148,12 +1150,6 @@ export function AgentsView({ route, send, request }: Props) {
           }
         }}
       />
-      <NewEpicDialog
-        isOpen={open && creatingEpic !== null}
-        repo={creatingEpic ?? ''}
-        onClose={() => setCreatingEpic(null)}
-        onCreated={(id) => navigate(epicPath(id))}
-      />
       <AgentBroadcastDialog
         isOpen={open && broadcasting}
         targets={broadcastTargets}
@@ -1177,6 +1173,7 @@ export function AgentsView({ route, send, request }: Props) {
                 data-tab-strip
                 className="min-w-0 flex-1 self-end"
               >
+                <Tab value="epics" label="Epics" href={tabPath('epics')} as={RouterLink} />
                 <Tab
                   value="tasks"
                   label="Tasks"
@@ -1203,24 +1200,6 @@ export function AgentsView({ route, send, request }: Props) {
                   )}
                   {isNarrow ? (
                     <IconButton
-                      label="New epic"
-                      tooltip="New epic"
-                      icon={<Layers />}
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => createEpic('')}
-                    />
-                  ) : (
-                    <Button
-                      label="New epic"
-                      icon={<Layers />}
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => createEpic('')}
-                    />
-                  )}
-                  {isNarrow ? (
-                    <IconButton
                       label="New task"
                       tooltip="New task"
                       icon={<Plus />}
@@ -1230,6 +1209,28 @@ export function AgentsView({ route, send, request }: Props) {
                     />
                   ) : (
                     <Button label="New task" icon={<Plus />} variant="primary" size="sm" onClick={createTask} />
+                  )}
+                </HStack>
+              )}
+              {view === 'epics' && (
+                <HStack gap={2} vAlign="center" className="shrink-0">
+                  {isNarrow ? (
+                    <IconButton
+                      label="New epic"
+                      tooltip="New epic"
+                      icon={<Plus />}
+                      variant="primary"
+                      size="sm"
+                      onClick={() => createEpic('')}
+                    />
+                  ) : (
+                    <Button
+                      label="New epic"
+                      icon={<Plus />}
+                      variant="primary"
+                      size="sm"
+                      onClick={() => createEpic('')}
+                    />
                   )}
                 </HStack>
               )}
@@ -1297,6 +1298,20 @@ export function AgentsView({ route, send, request }: Props) {
                 </>
               )}
             </VStack>
+            {view === 'epics' && open && (
+              <VStack id="agents-epics" data-tab-panel role="region" aria-label="Epics" className="h-full">
+                <EpicsView
+                  send={send}
+                  request={request}
+                  onGoToPane={goToPane}
+                  keys={epicsKeys}
+                  selectedId={epicId}
+                  onSelect={selectEpic}
+                  creating={creatingEpic}
+                  onCreatingChange={setCreatingEpic}
+                />
+              </VStack>
+            )}
             {view === 'tasks' && open && (
               <VStack id="agents-tasks" data-tab-panel role="region" aria-label="Tasks" className="h-full">
                 <TasksView
@@ -1306,8 +1321,6 @@ export function AgentsView({ route, send, request }: Props) {
                   keys={tasksKeys}
                   selectedId={taskId}
                   onSelect={selectTask}
-                  selectedEpicId={epicId}
-                  onSelectEpic={selectEpic}
                   layout={tasksLayout}
                   onLayoutChange={changeTasksLayout}
                   creating={creatingTask}
@@ -1340,15 +1353,17 @@ export function AgentsView({ route, send, request }: Props) {
           <LayoutFooter hasDivider padding={2}>
             {/* Hints wrap beside the side nav; tight rows leave the tiles room. */}
             <HStack gap={4} wrap="wrap" className="gap-y-1">
-              {(view === 'tasks'
-                ? TASK_HINTS
-                : view === 'workspaces'
-                  ? WORKSPACE_HINTS
-                  : view !== 'live' || !allEntries.length
-                    ? TAB_HINTS
-                    : entries.length
-                      ? HINTS
-                      : SESSION_HINTS
+              {(view === 'epics'
+                ? EPIC_HINTS
+                : view === 'tasks'
+                  ? TASK_HINTS
+                  : view === 'workspaces'
+                    ? WORKSPACE_HINTS
+                    : view !== 'live' || !allEntries.length
+                      ? TAB_HINTS
+                      : entries.length
+                        ? HINTS
+                        : SESSION_HINTS
               ).map(([keys, label]) => (
                 <KeyHint key={label} keys={keys} label={label} onPress={pressHint} />
               ))}
@@ -1377,6 +1392,11 @@ const HINTS: [string[], string][] = [
 const TASK_HINTS: [string[], string][] = [
   [['tab'], 'next tab'],
   [['up', 'down'], 'select task'],
+];
+
+const EPIC_HINTS: [string[], string][] = [
+  [['tab'], 'next tab'],
+  [['up', 'down'], 'select epic'],
 ];
 
 const WORKSPACE_HINTS: [string[], string][] = [

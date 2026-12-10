@@ -64,6 +64,7 @@ pub(crate) fn broadcast_state(mgr: &crate::session::manager::SessionManager) {
     };
     let _ = mgr.events().send(serde_json::to_string(&msg).unwrap());
     mgr.workspaces.forget_closed(mgr);
+    crate::epics::planner::sync_running(mgr);
     // Language servers for sandboxed files run in the guest.
     crate::native_editor::lsp::config::set_sandboxes(mgr.sandbox_mounts());
     if mgr.statuses().receiver_count() > 0 {
@@ -349,7 +350,8 @@ async fn handle_command(
     if let ClientMessage::CreateEpic { epic } = cmd {
         return crate::epics::control::create(state, caller, *epic)
             .await
-            .map(drop);
+            .map(drop)
+            .map_err(String::from);
     }
     if let ClientMessage::EpicAction { id, action } = cmd {
         return crate::epics::control::act(state, caller, id, action)

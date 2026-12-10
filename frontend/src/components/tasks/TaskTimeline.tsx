@@ -20,6 +20,7 @@ import { useMediaQuery } from '@astryxdesign/core/hooks';
 import type { TaskView as Task } from '../../generated/protocol';
 import { PHONE_QUERY } from '../../lib/touch';
 import { agentLabel, checksSummary, formatDuration, formatStepUsage, stepLabel, taskStatus } from '../../lib/tasks';
+import { EpicBadge } from './EpicBadge';
 import {
   ROLES,
   ROLE_LABELS,
@@ -496,18 +497,21 @@ export function TaskTimeline({
             {rows.map(({ task, segments }) => (
               // Contents: the label and track are grid cells, and clicks on either bubble here.
               <div key={task.id} className="contents" data-timeline-row={task.id} onClick={() => onSelect(task.id)}>
-                <button
-                  type="button"
-                  className={`min-w-0 cursor-pointer self-stretch text-start ${stacked ? 'pt-1.5' : 'py-0.5'}`}
-                  aria-label={`#${task.id} ${task.title}: ${taskStatus(task)}`}
-                >
-                  <Text maxLines={1} type="supporting">
-                    <Text type="inherit" color="secondary" hasTabularNumbers>
-                      #{task.id}
-                    </Text>{' '}
-                    {task.title}
-                  </Text>
-                </button>
+                <div className={`flex min-w-0 items-center gap-1.5 self-stretch ${stacked ? 'pt-1.5' : 'py-0.5'}`}>
+                  <button
+                    type="button"
+                    className="min-w-0 flex-1 cursor-pointer self-stretch text-start"
+                    aria-label={`#${task.id} ${task.title}: ${taskStatus(task)}`}
+                  >
+                    <Text maxLines={1} type="supporting">
+                      <Text type="inherit" color="secondary" hasTabularNumbers>
+                        #{task.id}
+                      </Text>{' '}
+                      {task.title}
+                    </Text>
+                  </button>
+                  {task.epic != null && <EpicBadge epic={task.epic} />}
+                </div>
                 {segments.length ? (
                   <TimelineTrack task={task} segments={segments} scale={scale} gridlines={marks} now={now} />
                 ) : (

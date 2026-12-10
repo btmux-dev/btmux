@@ -767,11 +767,11 @@ export function runAction(
       break;
     }
     case 'new-epic': {
-      // As new-workspace, on the Tasks tab, with the active pane's repository as its primary one.
+      // As new-workspace, on the Epics tab, with the active pane's repository as its primary one.
       const pane = session?.windows.flatMap((w) => w.panes).find((p) => p.id === paneId);
-      if (parseAgentsPath(window.location.pathname)?.tab !== 'tasks') {
+      if (parseAgentsPath(window.location.pathname)?.tab !== 'epics') {
         if (!store.navigateFn) break;
-        store.navigateFn(agentsTabPath('tasks'));
+        store.navigateFn(agentsTabPath('epics'));
       }
       store.setNewEpicRequested({ repo: pane?.git?.worktree_root ?? '' });
       break;

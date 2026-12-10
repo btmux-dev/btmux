@@ -822,7 +822,7 @@ async fn titles_are_one_line() {
         .unwrap()
         .starts_with("# Ship it\n"));
     let refused = control::create(&state, TaskCaller::default(), new("a\u{1b}[2Jb")).await;
-    assert!(refused.unwrap_err().contains("control"));
+    assert!(refused.unwrap_err().message.contains("control"));
     assert!(control::create(&state, TaskCaller::default(), new(" \n "))
         .await
         .is_err());

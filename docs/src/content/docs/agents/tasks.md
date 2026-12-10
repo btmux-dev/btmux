@@ -27,6 +27,11 @@ The list groups tasks by what they wait for:
 | Ready to clean up | Done without a pull request and waiting for you to clean up                       |
 | Finished          | Merged and cleaned up, or canceled                                               |
 
+A task in an [epic](epics.md) shows a badge with the epic's number, such as
+`E3`, which opens the epic in the Epics tab. The filter above the list
+matches titles, task numbers (`#12`), epics (`E3`), repositories, and
+branches.
+
 `Up` and `Down`, or `j` and `k`, select the next or previous task in the
 list; each task has its own address, `/agents/tasks/<id>`, which
 notifications about it open. `Tab` switches to the next tab, and

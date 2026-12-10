@@ -14,28 +14,37 @@ import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { TextInput } from '@astryxdesign/core/TextInput';
+import { Link } from '@astryxdesign/core/Link';
 import { FileText, ListTodo, Plus } from 'lucide-react';
-import type { Doc, EpicAction, EpicView, TaskView as Task } from '../../generated/protocol';
+import type { Doc, EpicAction, EpicView, PaneSnapshot, TaskView as Task } from '../../generated/protocol';
 import type { GitCommitDiffResult, GitLogCommit, GitLogResult } from '../../protocol/file-messages';
 import type { ClientMessage } from '../../protocol/messages';
 import { useStore } from '../../state/store';
 import { dialogSize } from '../../lib/dialogSize';
 import { layerTakesEscape } from '../../lib/layerEscape';
 import { formatSince } from '../../lib/agentGroups';
-import { lastSession, showPanes } from '../../lib/views';
+import { lastSession, showPanes, workspacePath } from '../../lib/views';
+import { workspaceAgentLabel } from '../../lib/workspaces';
+import { RouterLink } from '../RouterLink';
+import { AgentStatusBadge } from '../PaneTitleBar';
+import { RepoField } from './NewTaskDialog';
 import {
   COMPACTION_PHASE_LABELS,
   EPIC_STATUS_LABELS,
+  PLANNER_STATE_LABELS,
   TOKENS_TIP,
   docName,
   docPath,
   epicProgress,
   epicStatus,
   formatTokens,
+  plannerState,
+  plannerWorkspace,
   progressText,
   tokenLevel,
   unfinished,
   type EpicStatus,
+  type PlannerState,
 } from '../../lib/epics';
 import { CompactionCard, DiffFiles, fetchJson } from './EpicCompaction';
 
@@ -48,6 +57,45 @@ const STATUS_BADGE: Record<EpicStatus, 'info' | 'neutral' | 'success'> = {
 };
 
 const LEVEL_BADGE = { normal: 'neutral', warning: 'warning', critical: 'error' } as const;
+
+export const PLANNER_BADGE: Record<PlannerState, 'neutral' | 'info' | 'success' | 'warning' | 'error'> = {
+  none: 'neutral',
+  setup: 'info',
+  failed: 'error',
+  running: 'success',
+  stopped: 'warning',
+};
+
+export const PLANNER_TIP =
+  'An agent in a workspace of the primary repository that splits the goal into tasks, keeps the docs current, and hears when the tasks finish. It runs as [epics] interface and agent say.';
+
+export const PLANNER_STARTS_TIP =
+  'Lets the planner start the tasks it creates. Otherwise they wait as drafts for you to start.';
+
+/** Every pane by id. */
+function usePanes(): Map<string, PaneSnapshot> {
+  const allSessions = useStore((s) => s.allSessions);
+  return useMemo(
+    () => new Map(allSessions.flatMap((s) => s.windows.flatMap((w) => w.panes.map((p) => [p.id, p] as const)))),
+    [allSessions],
+  );
+}
+
+/** The epic's planner's workspace and where the planner stands. */
+export function usePlannerState(epic: EpicView) {
+  const workspaces = useStore((s) => s.workspaces);
+  const ws = useMemo(() => plannerWorkspace(epic.id, workspaces), [epic.id, workspaces]);
+  return { ws, state: plannerState(epic, ws) };
+}
+
+/** The epic's planner: its workspace, its agent's pane while that exists, and where it stands. */
+function usePlanner(epic: EpicView) {
+  const { ws, state } = usePlannerState(epic);
+  const panes = usePanes();
+  const paneId = epic.planner_pane ?? ws?.agent?.pane_id;
+  const pane = paneId ? panes.get(paneId) : undefined;
+  return { ws, pane, state };
+}
 
 interface Confirm {
   title: string;
@@ -272,6 +320,12 @@ export function EpicPage({ epic, tasks, now, request, send, taskRow, onNewTask, 
         </div>
       )}
       {actions}
+      <PlannerSection
+        epic={epic}
+        busy={isBusy('start_planner')}
+        onStart={(start) => void act({ type: 'start_planner', ...start }, "Can't start the planner")}
+        onGoToPane={onGoToPane}
+      />
       <TabList
         role="tablist"
         value={section}
@@ -341,6 +395,134 @@ export function EpicPage({ epic, tasks, now, request, send, taskRow, onNewTask, 
           </VStack>
         )}
       </div>
+    </VStack>
+  );
+}
+
+/** Where the epic's planner works and whether its agent runs, or a form to start one. */
+function PlannerSection({
+  epic,
+  busy,
+  onStart,
+  onGoToPane,
+}: {
+  epic: EpicView;
+  busy: boolean;
+  onStart: (start: { repo?: string; planner_starts: boolean }) => void;
+  onGoToPane: (paneId: string) => void;
+}) {
+  const { ws, pane, state } = usePlanner(epic);
+  const [repo, setRepo] = useState('');
+  const [starts, setStarts] = useState(epic.planner_starts);
+  // Follows the epic until changed here.
+  const [startsFor, setStartsFor] = useState(epic.planner_starts);
+  if (startsFor !== epic.planner_starts) {
+    setStartsFor(epic.planner_starts);
+    setStarts(epic.planner_starts);
+  }
+  const closed = epic.state === 'closed';
+  // A new planner needs a repository; one in a workspace starts there.
+  const needsRepo = !ws && !epic.repo;
+  const canStart = !closed && (state === 'none' || state === 'stopped' || state === 'failed');
+  const facts: [string, React.ReactNode][] = ws
+    ? [
+        [
+          'Workspace',
+          <HStack key="ws" gap={2} vAlign="center" wrap="wrap">
+            <Link href={workspacePath(ws.id)} as={RouterLink} data-epic-planner-workspace={ws.id}>
+              W{ws.id}
+            </Link>
+            {ws.worktree && (
+              <Text type="supporting" color="secondary" className="btm-mono min-w-0 break-all">
+                {ws.worktree}
+              </Text>
+            )}
+          </HStack>,
+        ],
+        [
+          'Agent',
+          <HStack key="agent" gap={2} vAlign="center" wrap="wrap">
+            <Text type="supporting">{workspaceAgentLabel(ws) ?? 'None'}</Text>
+            {state === 'running' && <AgentStatusBadge status={pane?.agent_status} />}
+            {pane && (
+              <Button
+                label="Go to pane"
+                size="sm"
+                variant="ghost"
+                data-epic-planner-pane={pane.id}
+                onClick={() => onGoToPane(pane.id)}
+              />
+            )}
+          </HStack>,
+        ],
+        ['May start tasks', <Text key="starts">{epic.planner_starts ? 'Yes' : 'No'}</Text>],
+      ]
+    : [['Repository', epic.repo && <Text className="btm-mono min-w-0 break-all">{epic.repo}</Text>]];
+  const problem = ws?.phase === 'error' ? ws.error : state === 'stopped' ? ws?.agent?.error : null;
+  return (
+    <VStack gap={2} data-epic-planner={state}>
+      <HStack gap={2} vAlign="center" wrap="wrap">
+        <Text type="label">Planner</Text>
+        <InfoTip label="About the planner" content={PLANNER_TIP} />
+        <Badge label={PLANNER_STATE_LABELS[state]} variant={PLANNER_BADGE[state]} />
+      </HStack>
+      {facts.map(
+        ([label, value]) =>
+          value && (
+            <HStack key={label} gap={2} vAlign="center">
+              <Text type="supporting" color="secondary" className="w-28 shrink-0">
+                {label}
+              </Text>
+              {value}
+            </HStack>
+          ),
+      )}
+      {problem && (
+        <Text type="supporting" color="secondary" className="[overflow-wrap:anywhere]">
+          {problem}
+        </Text>
+      )}
+      {closed && state === 'none' && (
+        <Text type="supporting" color="secondary">
+          Reopen the epic to start a planner.
+        </Text>
+      )}
+      {canStart && (
+        <VStack gap={2}>
+          {needsRepo && (
+            <RepoField
+              value={repo}
+              onChange={setRepo}
+              label="Primary repository"
+              tooltip="Where the planner works: a new workspace there. It becomes the epic's primary repository."
+            />
+          )}
+          <HStack gap={3} vAlign="center" wrap="wrap">
+            <Switch
+              label="Planner may start tasks"
+              labelTooltip={PLANNER_STARTS_TIP}
+              size="sm"
+              value={starts}
+              onChange={setStarts}
+            />
+            <Button
+              label={state === 'none' ? 'Start planner' : state === 'failed' ? 'Retry setup' : 'Start new agent'}
+              size="sm"
+              variant="secondary"
+              tooltip={
+                state === 'none'
+                  ? undefined
+                  : state === 'failed'
+                    ? `Sets up W${ws?.id} again, with a new planner.`
+                    : `Starts a new planner agent in W${ws?.id}.`
+              }
+              isDisabled={busy || (needsRepo && !repo.trim())}
+              isLoading={busy}
+              onClick={() => onStart({ ...(needsRepo && { repo: repo.trim() }), planner_starts: starts })}
+            />
+          </HStack>
+        </VStack>
+      )}
     </VStack>
   );
 }
