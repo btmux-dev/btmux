@@ -131,7 +131,7 @@ pub struct WorkspaceAgent {
     pub chat_id: Option<Uuid>,
     /// Why it couldn't start.
     pub error: Option<String>,
-    /// When btmux last started it in `pane_id` (Unix ms), so a program
+    /// When btmux last started it in `pane_id` (Unix seconds), so a program
     /// there soon after is taken for it until it reports.
     #[serde(default)]
     #[cfg_attr(test, ts(type = "number | null"))]

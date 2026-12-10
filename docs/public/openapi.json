@@ -13493,7 +13493,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "When btmux last started it in `pane_id` (Unix ms), so a program\nthere soon after is taken for it until it reports.",
+            "description": "When btmux last started it in `pane_id` (Unix seconds), so a program\nthere soon after is taken for it until it reports.",
             "minimum": 0
           }
         }

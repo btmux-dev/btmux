@@ -50,8 +50,8 @@ pub fn workspace(mgr: &SessionManager, id: EpicId) -> Option<Workspace> {
 }
 
 /// How long after btmux starts a planner's agent any program in its pane is
-/// taken for it, until the agent reports (Unix ms).
-const LAUNCH_GRACE: u64 = 60_000;
+/// taken for it, until the agent reports (seconds).
+const LAUNCH_GRACE: u64 = 60;
 
 /// The agent CLI reporting in `pane`, if one btmux knows does.
 fn reporting(mgr: &SessionManager, pane: Uuid) -> Option<AgentCli> {
@@ -59,8 +59,20 @@ fn reporting(mgr: &SessionManager, pane: Uuid) -> Option<AgentCli> {
     <AgentCli as clap::ValueEnum>::from_str(status.agent.as_deref()?, false).ok()
 }
 
+/// Whether an agent reports in `pane` as `cli`, or unnamed (hooks from a
+/// process btmux couldn't place) while a program runs there.
+fn reporting_as(mgr: &SessionManager, pane: Uuid, cli: AgentCli) -> bool {
+    match mgr.agent_status(pane) {
+        Some(status) if status.agent.is_none() => mgr
+            .find_pane(pane)
+            .is_some_and(|p| p.pty.foreground_program().is_some()),
+        Some(_) => reporting(mgr, pane) == Some(cli),
+        None => false,
+    }
+}
+
 /// The pane `ws`'s planner agent runs in, while it runs there: a live chat,
-/// the agent reporting as the CLI btmux started or found, or, just after
+/// the agent reporting as the CLI btmux started or found (or unnamed), or, just after
 /// btmux started it, any program, until it reports. Another program in that
 /// pane later is no planner.
 pub fn agent_pane(mgr: &SessionManager, ws: &Workspace) -> Option<Uuid> {
@@ -73,7 +85,7 @@ pub fn agent_pane(mgr: &SessionManager, ws: &Workspace) -> Option<Uuid> {
         && (found.chat.is_some() || found.pty.foreground_program().is_some());
     let running = match agent.interface {
         WorkspaceInterface::Chat => mgr.chats.live(pane) || starting,
-        WorkspaceInterface::Terminal => reporting(mgr, pane) == Some(agent.cli) || starting,
+        WorkspaceInterface::Terminal => reporting_as(mgr, pane, agent.cli) || starting,
         WorkspaceInterface::None => false,
     };
     running.then_some(pane)
@@ -302,8 +314,13 @@ fn found_agent(mgr: &SessionManager, ws: &Workspace) -> Option<WorkspaceAgent> {
     let mut panes: Vec<Uuid> = started.into_iter().chain(ws.shell_pane).collect();
     panes.dedup();
     panes.into_iter().find_map(|pane| {
-        mgr.find_pane(pane)?;
-        let cli = reporting(mgr, pane)?;
+        let found = mgr.find_pane(pane)?;
+        mgr.agent_status(pane)?;
+        // Unnamed, the program in the foreground may name it.
+        let cli = reporting(mgr, pane).or_else(|| {
+            let program = found.pty.foreground_program()?;
+            <AgentCli as clap::ValueEnum>::from_str(&program, false).ok()
+        })?;
         if let Some(agent) = ws
             .agent
             .clone()

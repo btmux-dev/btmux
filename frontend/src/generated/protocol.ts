@@ -1576,7 +1576,7 @@ chat_id: string | null,
  */
 error: string | null,
 /**
- * When btmux last started it in `pane_id` (Unix ms), so a program
+ * When btmux last started it in `pane_id` (Unix seconds), so a program
  * there soon after is taken for it until it reports.
  */
 launched_at: number | null, };

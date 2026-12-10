@@ -661,6 +661,34 @@ async fn only_the_planners_agent_counts_as_it() {
     assert_eq!(runs(&mgr), None);
     mgr.set_agent_status(pane, report("claude"));
     assert_eq!(runs(&mgr), Some(pane));
+    // Long after its launch (seconds), it counts while it reports.
+    let long_ago = crate::tasks::now() - 3600;
+    mgr.workspaces
+        .update(ws, |w| w.agent = Some(agent(Some(long_ago))));
+    assert_eq!(runs(&mgr), Some(pane));
+    // Unnamed, it counts only while a program runs in its pane.
+    let unnamed = crate::session::AgentStatus {
+        state: crate::session::AgentState::Idle,
+        ..Default::default()
+    };
+    mgr.set_agent_status(pane, unnamed);
+    assert_eq!(runs(&mgr), None);
+    // A chat whose host hasn't attached yet counts only just after launch.
+    mgr.find_pane_mut(pane).unwrap().chat = Some(crate::chat::store::PaneChat {
+        id: uuid::Uuid::new_v4(),
+        agent: crate::tasks::AgentCli::Claude,
+        session_id: None,
+    });
+    let chat = |launched_at| crate::workspaces::WorkspaceAgent {
+        interface: crate::workspaces::WorkspaceInterface::Chat,
+        ..agent(launched_at)
+    };
+    mgr.workspaces
+        .update(ws, |w| w.agent = Some(chat(Some(crate::tasks::now()))));
+    assert_eq!(runs(&mgr), Some(pane));
+    mgr.workspaces
+        .update(ws, |w| w.agent = Some(chat(Some(long_ago))));
+    assert_eq!(runs(&mgr), None);
 }
 
 #[tokio::test]
