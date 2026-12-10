@@ -553,7 +553,7 @@ async fn main() {
     forge::status::spawn(state.clone());
     if let Some(dir) = state_file.as_ref().and_then(|p| p.parent()) {
         state.read().await.tasks.load(dir.join("tasks.json"));
-        state.read().await.epics.load(dir.join(epics::FILE_NAME));
+        epics::load_and_prune(&mut *state.write().await, dir.join(epics::FILE_NAME));
         {
             let mgr = state.read().await;
             let panes = mgr
@@ -572,14 +572,6 @@ async fn main() {
                 .set_dir(dir.join("chats"), panes.chain(steps).collect());
         }
         chat::store::spawn_saver(state.clone());
-    }
-    {
-        // A system session outlives its owner only if its deletion was cut short.
-        let mut mgr = state.write().await;
-        let epics = mgr.epics.clone();
-        mgr.drop_orphaned_sessions(|owner| match owner {
-            session::SessionOwner::Epic { id } => epics.get(id).is_some(),
-        });
     }
     tasks::spawn(state.clone());
     workspaces::spawn(state.clone());

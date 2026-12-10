@@ -1975,11 +1975,17 @@ impl SessionManager {
         let Some(session) = self.owned_session(owner) else {
             return false;
         };
-        if self.sessions.len() <= 1 {
-            self.create_session(Some("0".to_string())).await;
-        }
+        self.outlive_owned_session(owner).await;
         self.kill_session(session);
         true
+    }
+
+    /// Makes a default session if `owner`'s is the last, so its panes and
+    /// the session itself can close.
+    pub async fn outlive_owned_session(&mut self, owner: SessionOwner) {
+        if self.owned_session(owner).is_some() && self.sessions.len() <= 1 {
+            self.create_session(Some("0".to_string())).await;
+        }
     }
 
     /// Drops system sessions whose owner is gone, as when its deletion was

@@ -870,9 +870,11 @@ async fn deleting_the_epic_kills_its_session() {
             let mut mgr = state.write().await;
             let session = mgr.owned_session(owner).unwrap();
             assert_eq!(mgr.session_of_pane(pane), Some(session));
-            // One the user added goes too.
-            mgr.create_window(session).await;
-            if last {
+            // One the user added goes too; or the compaction's pane is the
+            // server's last.
+            if !last {
+                mgr.create_window(session).await;
+            } else {
                 let others: Vec<_> = mgr
                     .sessions
                     .iter()
