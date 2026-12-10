@@ -1160,8 +1160,11 @@ function TaskFacts({ task, now, act, isBusy }: { task: Task; now: number } & Pic
             E{task.epic}
             {epic && ` ${epic.title}`}
           </Text>
-          {epic && epic.tokens > warnTokens && (
-            <Badge variant="warning" label={`~${Math.round(epic.tokens / 1000)}k tokens of context`} />
+          {epic && warnTokens > 0 && epic.tokens > warnTokens && (
+            <Badge
+              variant={epic.tokens > 2 * warnTokens ? 'error' : 'warning'}
+              label={`~${Math.round(epic.tokens / 1000)}k tokens of context`}
+            />
           )}
         </HStack>
       ),

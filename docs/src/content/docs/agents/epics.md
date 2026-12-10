@@ -88,7 +88,8 @@ btmux epic context E3   # the context a new agent gets now, and its size
 
 btmux estimates each doc's tokens (about four bytes each). Past `[epics]
 context-warn-tokens` for the included docs, `btmux epic context` and the
-task's details warn. A prompt too long for a command line is written to the
+task's details warn, and the details turn red past twice it; 0 turns this
+off. A prompt too long for a command line is written to the
 folder's `.prompts/`, which Git ignores, and the agent is told to read it.
 
 ## Lifecycle
@@ -129,5 +130,5 @@ Actions over REST are `{"type": "close", "cancel_tasks": false}`, `reopen`,
 
 ```toml
 [epics]
-context-warn-tokens = 40000   # included docs' estimated tokens past which btmux warns
+context-warn-tokens = 40000   # included docs' estimated tokens past which btmux warns; 0 is off
 ```

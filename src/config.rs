@@ -1129,7 +1129,7 @@ impl WorkspacesConfig {
 #[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
 pub struct EpicsConfig {
     /// Estimated tokens of an epic's included docs past which its count
-    /// shows a warning, and past twice this a critical one: every agent of
+    /// shows a warning (0 is off), and past twice this a critical one: every agent of
     /// every task in it reads them.
     pub context_warn_tokens: u64,
 }
@@ -2802,7 +2802,7 @@ pub fn generate_config_toml() -> String {
 # Epics: groups of tasks toward one outcome, sharing a folder of Markdown docs their agents
 # read in every prompt (`btmux epic`).
 # [epics]
-# context-warn-tokens = 40000   # estimated tokens of included docs past which the count warns
+# context-warn-tokens = 40000   # estimated tokens of included docs past which the count warns; 0 is off
 
 # Chats: Claude Code, Codex, Antigravity CLI, or Grok Build run headless in a pane and shown
 # as a chat over it (`btmux chat`, the chat button, or the new-chat key binding).

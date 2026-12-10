@@ -308,7 +308,7 @@ Every option with its default, as `btmux generate-config` prints it. Uncomment a
 # Epics: groups of tasks toward one outcome, sharing a folder of Markdown docs their agents
 # read in every prompt (`btmux epic`).
 # [epics]
-# context-warn-tokens = 40000   # estimated tokens of included docs past which the count warns
+# context-warn-tokens = 40000   # estimated tokens of included docs past which the count warns; 0 is off
 
 # Chats: Claude Code, Codex, Antigravity CLI, or Grok Build run headless in a pane and shown
 # as a chat over it (`btmux chat`, the chat button, or the new-chat key binding).
