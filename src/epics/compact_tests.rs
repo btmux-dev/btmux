@@ -739,6 +739,16 @@ async fn deleting_an_epic_discards_its_compaction() {
     assert!(state.read().await.epics.get(id).is_none());
 }
 
+#[tokio::test]
+async fn none_starts_while_the_epic_is_deleted() {
+    let (state, _scratch, id) = app().await;
+    let epics = state.read().await.epics.clone();
+    epics.claim(id).unwrap();
+    let refused = compact::start(&state, id, None).await;
+    assert!(refused.unwrap_err().contains("being deleted"));
+    assert_eq!(phase(&state, id).await, None);
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn an_agent_gone_mid_turn_doesnt_block_accept() {

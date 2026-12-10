@@ -263,6 +263,11 @@ impl Epics {
         Ok(())
     }
 
+    /// Whether epic `id` is being deleted.
+    pub(crate) fn claimed(&self, id: EpicId) -> bool {
+        self.inner.lock().unwrap().claimed.contains(&id)
+    }
+
     pub(crate) fn release(&self, id: EpicId) {
         self.inner.lock().unwrap().claimed.remove(&id);
     }

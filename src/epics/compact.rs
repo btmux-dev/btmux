@@ -197,6 +197,10 @@ pub async fn start(state: &AppState, id: EpicId, doc: Option<String>) -> Result<
     };
     let root = epics.root().ok_or("btmux keeps no state here")?;
     let _compacting = epics.compacting.lock().await;
+    // A deletion claims first, then discards under this lock.
+    if epics.claimed(id) {
+        return Err(format!("E{id} is being deleted"));
+    }
     if let Some(c) = epics
         .get(id)
         .ok_or_else(|| format!("No epic E{id}"))?
