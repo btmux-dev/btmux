@@ -1575,6 +1575,19 @@ task: number,
 on_cancel: OnCancel, };
 
 // prettier-ignore
+export type Blocked = {
+/**
+ * The tasks it waited for: unmerged when it started, or added while
+ * blocked. Kept when links change or their tasks are deleted.
+ */
+after: number[],
+/**
+ * Unix seconds when its dependencies were met; `None` while blocked,
+ * or if it was canceled blocked.
+ */
+until: number | null, };
+
+// prettier-ignore
 export type WorkspacePhase = "setup" | "active" | "error" | "cleaned_up";
 
 // prettier-ignore
@@ -2053,9 +2066,9 @@ planner_implements: boolean, stages: Array<ReviewStage>, merge: MergeMode, plann
  */
 permissions: Permissions, created_at: number, finished_at: number | null,
 /**
- * Unix seconds when its dependencies were met, if it was blocked on them.
+ * Set if this start waited, blocked, for its dependencies.
  */
-unblocked_at: number | null, phase: Phase, steps: Array<Step>,
+blocked: Blocked | null, phase: Phase, steps: Array<Step>,
 /**
  * Where it works: its worktree, branch, and window, created in setup.
  */
@@ -2161,9 +2174,9 @@ planner_implements: boolean, stages: Array<ReviewStage>, merge: MergeMode, plann
  */
 permissions: Permissions, created_at: number, finished_at: number | null,
 /**
- * Unix seconds when its dependencies were met, if it was blocked on them.
+ * Set if this start waited, blocked, for its dependencies.
  */
-unblocked_at: number | null, phase: Phase, steps: Array<Step>,
+blocked: Blocked | null, phase: Phase, steps: Array<Step>,
 /**
  * Where it works: its worktree, branch, and window, created in setup.
  */

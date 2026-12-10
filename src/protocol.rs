@@ -181,6 +181,7 @@ fn generated_protocol_is_current() {
         crate::tasks::ChecksRound::decl(&config),
         crate::tasks::OnCancel::decl(&config),
         crate::tasks::Dependency::decl(&config),
+        crate::tasks::Blocked::decl(&config),
         crate::workspaces::WorkspacePhase::decl(&config),
         crate::workspaces::WorkspaceInterface::decl(&config),
         crate::workspaces::WorkspaceAgent::decl(&config),

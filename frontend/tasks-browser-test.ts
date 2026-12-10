@@ -1205,6 +1205,31 @@ try {
   const blockedRow = page.locator(`[data-task-group="blocked"] [data-task-row="${downstream}"]`);
   await blockedRow.getByText(`Blocked by #${upstream} (#${upstream} not started)`).waitFor();
   await page.locator(`[data-task-row="${upstream}"]`).getByText(`Blocks #${downstream}`).waitFor();
+  // On the day's timeline, waiting on the task it runs after, which its tooltip names.
+  await page.getByRole('radio', { name: 'Timeline', exact: true }).click();
+  const blockedTrack = page.locator(`[data-task-timeline-all] [data-timeline-track="${downstream}"]`);
+  const blockedBar = blockedTrack.locator('[data-timeline-segment="blocked"]');
+  await blockedBar.waitFor();
+  assert.equal(await blockedTrack.locator('[data-timeline-segment="setup"]').count(), 0);
+  assert.equal(await blockedBar.getAttribute('aria-label'), 'Waiting on tasks');
+  await blockedBar.hover();
+  await waitForAsync(
+    page,
+    async (id) => {
+      const bar = document.querySelector(
+        `[data-task-timeline-all] [data-timeline-track="${id}"] [data-timeline-segment="blocked"]`,
+      );
+      const tip = document.getElementById(bar?.getAttribute('aria-describedby') ?? '');
+      return !!tip?.textContent?.includes('After #');
+    },
+    downstream,
+  );
+  const blockedTip = await blockedBar.evaluate(
+    (el) => document.getElementById(el.getAttribute('aria-describedby') ?? '')?.textContent ?? '',
+  );
+  assert(blockedTip.includes(`After #${upstream}`), blockedTip);
+  await page.mouse.move(0, 0);
+  await page.getByRole('radio', { name: 'List', exact: true }).click();
   const blockedWait = JSON.parse(cli(['wait', String(downstream), '--state', 'blocked']).stdout);
   assert.equal(blockedWait.task.state, 'blocked');
   // Cycles are refused, naming them; rules change while blocked.

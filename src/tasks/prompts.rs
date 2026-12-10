@@ -673,7 +673,7 @@ mod tests {
             permissions: Permissions::Auto,
             created_at: 0,
             finished_at: None,
-            unblocked_at: None,
+            blocked: None,
             phase: Phase::Running,
             steps: Vec::new(),
             workspace: Some(1),

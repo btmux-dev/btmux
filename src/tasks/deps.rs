@@ -47,6 +47,40 @@ pub struct Dependency {
     pub on_cancel: OnCancel,
 }
 
+/// A start that waited for its dependencies, for the timeline.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, Default)]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
+pub struct Blocked {
+    /// The tasks it waited for: unmerged when it started, or added while
+    /// blocked. Kept when links change or their tasks are deleted.
+    #[cfg_attr(test, ts(type = "number[]"))]
+    pub after: Vec<TaskId>,
+    /// Unix seconds when its dependencies were met; `None` while blocked,
+    /// or if it was canceled blocked.
+    #[serde(default)]
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub until: Option<u64>,
+}
+
+/// Adds the dependencies of a blocked `task` still waiting to what it waited for.
+pub fn note_waiting(task: &mut Task, tasks: &[Task]) {
+    if task.phase != Phase::Blocked {
+        return;
+    }
+    let waiting: Vec<TaskId> = task
+        .dependencies
+        .iter()
+        .filter(|d| link(d, tasks) == Link::Waiting)
+        .map(|d| d.task)
+        .collect();
+    let blocked = task.blocked.get_or_insert_with(Blocked::default);
+    for id in waiting {
+        if !blocked.after.contains(&id) {
+            blocked.after.push(id);
+        }
+    }
+}
+
 /// How a task depended on stands.
 #[derive(PartialEq, Eq, Clone, Copy, Debug)]
 pub enum Upstream {
@@ -224,7 +258,7 @@ pub fn settle(tasks: &mut [Task]) -> bool {
             } else if met(&tasks[index], tasks) {
                 let task = &mut tasks[index];
                 task.phase = Phase::Setup;
-                task.unblocked_at = Some(now());
+                task.blocked.get_or_insert_with(Blocked::default).until = Some(now());
                 task.request = None;
                 moved = true;
             }
@@ -289,6 +323,24 @@ mod tests {
             checks_total: 0,
         });
         task
+    }
+
+    /// Records what blocked tasks wait for, as starting them does.
+    fn noted(mut tasks: Vec<Task>) -> Vec<Task> {
+        for index in 0..tasks.len() {
+            let mut task = tasks[index].clone();
+            note_waiting(&mut task, &tasks);
+            tasks[index] = task;
+        }
+        tasks
+    }
+
+    fn blocked(tasks: &[Task], id: TaskId) -> Option<Blocked> {
+        tasks.iter().find(|t| t.id == id).unwrap().blocked.clone()
+    }
+
+    fn waited(after: &[TaskId], until: bool) -> impl Fn(Option<Blocked>) -> bool + '_ {
+        move |b| b.is_some_and(|b| b.after == after && b.until.is_some() == until)
     }
 
     fn phase(tasks: &[Task], id: TaskId) -> Phase {
@@ -357,7 +409,7 @@ mod tests {
 
     #[test]
     fn unblocks_once_merged_and_cancels_along_chains() {
-        let mut tasks = vec![
+        let mut tasks = noted(vec![
             task(1, Phase::Running, &[]),
             task(2, Phase::Blocked, &[(1, OnCancel::Cancel)]),
             task(3, Phase::Blocked, &[(2, OnCancel::Cancel)]),
@@ -368,7 +420,7 @@ mod tests {
                 Phase::Blocked,
                 &[(1, OnCancel::Cancel), (5, OnCancel::Unblock)],
             ),
-        ];
+        ]);
         assert!(!settle(&mut tasks));
         tasks[0].phase = Phase::Canceled;
         assert!(settle(&mut tasks));
@@ -380,37 +432,44 @@ mod tests {
         );
         // Started anyway.
         assert_eq!(phase(&tasks, 4), Phase::Setup);
-        assert!(tasks[3].unblocked_at.is_some());
-        // Canceled ones never unblocked.
-        assert_eq!(tasks[1].unblocked_at, None);
+        assert!(waited(&[3], true)(blocked(&tasks, 4)));
+        // Canceled ones waited until they finished.
+        assert!(waited(&[1], false)(blocked(&tasks, 2)));
+        assert!(waited(&[1, 5], false)(blocked(&tasks, 6)));
         // Drafts stay drafts, showing the dead link.
         assert_eq!(phase(&tasks, 5), Phase::Draft);
         assert!(dead(&tasks[4], &tasks).is_some());
         assert_eq!(phase(&tasks, 6), Phase::Canceled);
 
-        let mut tasks = vec![
+        let mut tasks = noted(vec![
             task(1, Phase::Ready, &[]),
-            task(2, Phase::Blocked, &[(1, OnCancel::Cancel)]),
-        ];
+            merged(3, Phase::Merged),
+            task(
+                2,
+                Phase::Blocked,
+                &[(1, OnCancel::Cancel), (3, OnCancel::Cancel)],
+            ),
+        ]);
         assert!(!settle(&mut tasks));
-        assert_eq!(tasks[1].unblocked_at, None);
+        // Only what was unmerged held it up.
+        assert!(waited(&[1], false)(blocked(&tasks, 2)));
         tasks[0] = merged(1, Phase::Merged);
         assert!(settle(&mut tasks));
         assert_eq!(phase(&tasks, 2), Phase::Setup);
-        assert!(tasks[1].unblocked_at.is_some());
+        assert!(waited(&[1], true)(blocked(&tasks, 2)));
         assert!(!settle(&mut tasks));
     }
 
     #[test]
     fn deleting_applies_each_links_cancel_rule() {
-        let mut tasks = vec![
+        let mut tasks = noted(vec![
             task(1, Phase::Draft, &[]),
             task(2, Phase::Blocked, &[(1, OnCancel::Cancel)]),
             task(3, Phase::Blocked, &[(1, OnCancel::Unblock)]),
             task(4, Phase::Draft, &[(1, OnCancel::Cancel)]),
             merged(5, Phase::Done),
             task(6, Phase::Draft, &[(5, OnCancel::Cancel)]),
-        ];
+        ]);
         forget(1, &mut tasks);
         forget(5, &mut tasks);
         tasks.retain(|t| t.id != 1 && t.id != 5);
@@ -422,6 +481,9 @@ mod tests {
         );
         assert_eq!(phase(&tasks, 3), Phase::Setup);
         assert!(tasks[1].dependencies.is_empty());
+        // What it waited for outlives the link.
+        assert!(waited(&[1], true)(blocked(&tasks, 3)));
+        assert!(waited(&[1], false)(blocked(&tasks, 2)));
         assert_eq!(phase(&tasks, 4), Phase::Draft);
         assert_eq!(tasks[2].dependencies, [dep(1)]);
         // A merged task's links were met.

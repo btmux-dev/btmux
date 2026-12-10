@@ -76,7 +76,7 @@ function task(change: Partial<Task> = {}): Task {
     permissions: 'auto',
     created_at: 0,
     finished_at: null,
-    unblocked_at: null,
+    blocked: null,
     phase: 'running',
     steps: [],
     workspace: 1,
@@ -167,11 +167,9 @@ test('a running task extends to now; drafts have no segments', () => {
 test('a task that waited for its dependencies: then setup from when they were met', () => {
   const t = task({
     created_at: 0,
-    unblocked_at: 500,
-    dependencies: [
-      { task: 12, on_cancel: 'cancel' },
-      { task: 14, on_cancel: 'unblock' },
-    ],
+    blocked: { after: [12, 14], until: 500 },
+    // Its links may have changed or gone since: the record names what it waited for.
+    dependencies: [],
     steps: [step({ started_at: 520, ended_at: 600 })],
     phase: 'done',
     finished_at: 600,
@@ -193,12 +191,27 @@ test('a task that waited for its dependencies: then setup from when they were me
 });
 
 test('a blocked task is live, and its wait grows with the clock', () => {
-  const blocked = task({ created_at: 100, phase: 'blocked', dependencies: [{ task: 3, on_cancel: 'cancel' }] });
+  const blocked = task({
+    created_at: 100,
+    phase: 'blocked',
+    dependencies: [{ task: 3, on_cancel: 'cancel' }],
+    blocked: { after: [3], until: null },
+  });
   expect(hasTimeline(blocked)).toBe(true);
   expect(isLive(blocked)).toBe(true);
   expect(taskSegments(blocked, 400).map((s) => [s.role, s.start, s.end, s.open])).toEqual([['blocked', 100, 400, true]]);
   expect(taskSegments(blocked, 900)[0].end).toBe(900);
   expect(taskDays(taskSegments(blocked, 400)).openFrom).toBe(100);
+  expect(taskSegments(blocked, 400)[0].after).toEqual([3]);
+  // Canceled while blocked: the wait ends then, and setup never ran.
+  const canceled = { ...blocked, phase: 'canceled', finished_at: 500 } as Task;
+  expect(isLive(canceled)).toBe(false);
+  expect(taskSegments(canceled, 900).map((s) => [s.role, s.start, s.end, s.open])).toEqual([
+    ['blocked', 100, 500, false],
+  ]);
+  // Canceled in setup, never blocked: setup until then.
+  const inSetup = task({ created_at: 100, phase: 'canceled', finished_at: 500 });
+  expect(taskSegments(inSetup, 900).map((s) => [s.role, s.start, s.end])).toEqual([['setup', 100, 500]]);
   expect(hasTimeline(task({ phase: 'draft' }))).toBe(false);
   expect(isLive(task({ phase: 'draft' }))).toBe(false);
 });
@@ -207,7 +220,7 @@ test('a long block is idle in active time, with a break of its own, while setup 
   const hour = 3600;
   const t = task({
     created_at: 0,
-    unblocked_at: 10 * hour,
+    blocked: { after: [3], until: 10 * hour },
     steps: [step({ started_at: 10 * hour + 60, ended_at: 11 * hour })],
     phase: 'done',
     finished_at: 11 * hour,

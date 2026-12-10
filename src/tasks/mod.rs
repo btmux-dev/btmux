@@ -8,6 +8,8 @@ pub mod api;
 pub mod cli;
 pub mod control;
 mod deps;
+#[cfg(test)]
+pub use deps::Blocked;
 pub use deps::{Dependency, OnCancel};
 pub(crate) mod git;
 mod migrate;
@@ -849,10 +851,9 @@ pub struct Task {
     pub created_at: u64,
     #[cfg_attr(test, ts(type = "number | null"))]
     pub finished_at: Option<u64>,
-    /// Unix seconds when its dependencies were met, if it was blocked on them.
+    /// Set if this start waited, blocked, for its dependencies.
     #[serde(default)]
-    #[cfg_attr(test, ts(type = "number | null"))]
-    pub unblocked_at: Option<u64>,
+    pub blocked: Option<deps::Blocked>,
     pub phase: Phase,
     pub steps: Vec<Step>,
     /// Where it works: its worktree, branch, and window, created in setup.
@@ -2288,7 +2289,7 @@ fn checked(spec: TaskSpec, config: &crate::config::TasksConfig) -> Result<Task, 
         permissions: spec.permissions.unwrap_or(config.permissions),
         created_at: now(),
         finished_at: None,
-        unblocked_at: None,
+        blocked: None,
         phase: Phase::Setup,
         steps: Vec::new(),
         workspace: None,
@@ -2519,9 +2520,12 @@ this task"
     if deps::met(task, tasks) {
         task.phase = Phase::Setup;
         task.request = None;
+        task.blocked = None;
     } else {
         task.phase = Phase::Blocked;
         task.request = Some(request);
+        task.blocked = Some(deps::Blocked::default());
+        deps::note_waiting(task, tasks);
     }
     Ok(())
 }
@@ -3129,8 +3133,11 @@ async fn act_inner(
                 // Changing a blocked task's may free it to start.
                 allows(&mgr.epics, task, task.phase == Phase::Blocked)?;
                 let checked = deps::check(id, &dependencies, &task.dependencies, tasks)?;
-                if let Some(task) = tasks.iter_mut().find(|t| t.id == id) {
-                    task.dependencies = checked;
+                if let Some(index) = tasks.iter().position(|t| t.id == id) {
+                    tasks[index].dependencies = checked;
+                    let mut task = tasks[index].clone();
+                    deps::note_waiting(&mut task, tasks);
+                    tasks[index] = task;
                 }
                 Ok(())
             })?;
@@ -4959,6 +4966,55 @@ esac
         assert_eq!(phase(&state, second).await, Phase::Blocked);
         assert!(state.read().await.tasks.settle_dependencies());
         assert_eq!(phase(&state, second).await, Phase::Setup);
+        // The timeline still names what it waited for.
+        let blocked = state
+            .read()
+            .await
+            .tasks
+            .get(second)
+            .unwrap()
+            .blocked
+            .unwrap();
+        assert_eq!(blocked.after, [first]);
+        assert!(blocked.until.is_some());
+    }
+
+    #[tokio::test]
+    async fn blocking_records_what_it_waited_for_until_canceled() {
+        let mgr = manager();
+        let first = submit(&mgr, explicit(), &[], true).unwrap();
+        let second = submit(&mgr, explicit(), &[], true).unwrap();
+        let third = submit(&mgr, explicit(), &[after(first, OnCancel::Cancel)], false).unwrap();
+        let fourth = submit(&mgr, explicit(), &[], false).unwrap();
+        let state: AppState = Arc::new(tokio::sync::RwLock::new(mgr));
+        let get = |id| {
+            let state = state.clone();
+            async move { state.read().await.tasks.get(id).unwrap() }
+        };
+        // Never blocked.
+        assert_eq!(get(fourth).await.blocked, None);
+        // Links added while blocked count too.
+        let set = TaskAction::SetDependencies {
+            dependencies: vec![after(second, OnCancel::Cancel)],
+        };
+        act(&state, third, set).await.unwrap();
+        let blocked = get(third).await.blocked.unwrap();
+        assert_eq!(blocked.after, [first, second]);
+        assert_eq!(blocked.until, None);
+        // Canceled while blocked: it never unblocked.
+        act(
+            &state,
+            third,
+            TaskAction::Cancel {
+                keep_workspace: false,
+            },
+        )
+        .await
+        .unwrap();
+        let task = get(third).await;
+        assert_eq!(task.phase, Phase::Canceled);
+        assert!(task.finished_at.is_some());
+        assert_eq!(task.blocked.unwrap().until, None);
     }
 
     #[tokio::test]

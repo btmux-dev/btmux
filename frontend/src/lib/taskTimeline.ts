@@ -138,19 +138,20 @@ export function taskSegments(task: Task, now: number): Segment[] {
   const end = taskEnd(task, now);
   const fin = task.finished_at;
   const segments: Segment[] = [];
-  // Blocked at most once per start, from it.
-  const after = task.dependencies.map((d) => d.task);
-  if (task.phase === 'blocked') {
-    segments.push(segment('blocked', task.created_at, null, now, { after }));
-  } else if (task.unblocked_at != null) {
-    segments.push(segment('blocked', task.created_at, task.unblocked_at, now, { after }));
+  // Blocked at most once per start, from it: until its dependencies were met, it was canceled, or now.
+  const { blocked } = task;
+  if (blocked) {
+    const stop = blocked.until ?? (task.phase === 'blocked' ? null : fin);
+    segments.push(segment('blocked', task.created_at, stop, now, { after: blocked.after }));
   }
-  const setupFrom = task.unblocked_at ?? task.created_at;
+  // Canceled while blocked: setup never ran.
+  const setUp = !blocked || blocked.until != null;
+  const setupFrom = blocked?.until ?? task.created_at;
   const firstStart = task.steps.length
     ? Math.min(...task.steps.flatMap((s) => [s.started_at, ...s.attempts.map((a) => a.started_at)]))
     : null;
   if (firstStart != null) segments.push(segment('setup', setupFrom, firstStart, now));
-  else if (task.phase === 'setup' || fin != null) segments.push(segment('setup', setupFrom, fin, now));
+  else if (setUp && (task.phase === 'setup' || fin != null)) segments.push(segment('setup', setupFrom, fin, now));
   task.steps.forEach((step, stepIndex) => {
     const role = stepRole(step.kind);
     step.attempts.forEach((attempt, index) => {
