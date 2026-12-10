@@ -149,6 +149,7 @@ pub async fn log_finished(state: &crate::AppState) -> std::collections::HashSet<
         };
         // An epic btmux no longer has: there's no log to write.
         let dir = epics.dir(epic).filter(|_| epics.get(epic).is_some());
+        let mut logged_text = None;
         if let Some(dir) = dir {
             let date = date(task.finished_at.unwrap_or_else(crate::tasks::now));
             let text = entry(&task, outcome, &date);
@@ -167,12 +168,20 @@ pub async fn log_finished(state: &crate::AppState) -> std::collections::HashSet<
                 continue;
             }
             super::refresh(&epics, epic).await;
+            logged_text = Some(text);
         }
-        state.read().await.tasks.update(task.id, |t| {
-            if t.epic == Some(epic) {
+        let mgr = state.read().await;
+        let logged = mgr.tasks.update(task.id, |t| {
+            let logged = t.epic == Some(epic) && t.epic_logged != Some(epic);
+            if logged {
                 t.epic_logged = Some(epic);
             }
+            logged
         });
+        // Its planner hears of it, with the entry as committed.
+        if let (Some(true), Some(text)) = (logged, logged_text) {
+            super::planner::heard_of(&mgr, epic, task.id, text);
+        }
     }
     failed
 }

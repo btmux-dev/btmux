@@ -347,7 +347,9 @@ async fn handle_command(
             .map(|_| ());
     }
     if let ClientMessage::CreateEpic { epic } = cmd {
-        return crate::epics::control::create(state, *epic).await.map(drop);
+        return crate::epics::control::create(state, caller, *epic)
+            .await
+            .map(drop);
     }
     if let ClientMessage::EpicAction { id, action } = cmd {
         return crate::epics::control::act(state, caller, id, action)

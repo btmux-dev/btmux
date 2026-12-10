@@ -21,9 +21,67 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
+use crate::epics::EpicId;
 use crate::tasks::TaskId;
 
 pub type WorkspaceId = u64;
+
+/// What a workspace belongs to, which decides when it's cleaned up.
+#[derive(Serialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
+pub enum Owner {
+    /// A task, which works in it and cleans it up when it ends.
+    Task(#[cfg_attr(test, ts(type = "number"))] TaskId),
+    /// An epic, whose planner works in it, cleaned up when it closes.
+    Epic(#[cfg_attr(test, ts(type = "number"))] EpicId),
+}
+
+impl Owner {
+    pub fn task(self) -> Option<TaskId> {
+        match self {
+            Self::Task(id) => Some(id),
+            Self::Epic(_) => None,
+        }
+    }
+
+    pub fn epic(self) -> Option<EpicId> {
+        match self {
+            Self::Epic(id) => Some(id),
+            Self::Task(_) => None,
+        }
+    }
+
+    /// "task 4" or "epic E3", for messages.
+    pub fn describe(self) -> String {
+        match self {
+            Self::Task(id) => format!("task {id}"),
+            Self::Epic(id) => format!("epic E{id}'s planner"),
+        }
+    }
+}
+
+// A bare number, as workspaces.json held before epics, is a task.
+impl<'de> Deserialize<'de> for Owner {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        enum Tagged {
+            Task(TaskId),
+            Epic(EpicId),
+        }
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Repr {
+            Bare(TaskId),
+            Tagged(Tagged),
+        }
+        Ok(match Repr::deserialize(deserializer)? {
+            Repr::Bare(id) | Repr::Tagged(Tagged::Task(id)) => Self::Task(id),
+            Repr::Tagged(Tagged::Epic(id)) => Self::Epic(id),
+        })
+    }
+}
 
 pub const FILE_NAME: &str = "workspaces.json";
 
@@ -73,6 +131,11 @@ pub struct WorkspaceAgent {
     pub chat_id: Option<Uuid>,
     /// Why it couldn't start.
     pub error: Option<String>,
+    /// When btmux last started it in `pane_id` (Unix seconds), so a program
+    /// there soon after is taken for it until it reports.
+    #[serde(default)]
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub launched_at: Option<u64>,
 }
 
 /// What Git says about a workspace's worktree and branch, from its last check.
@@ -125,9 +188,9 @@ pub struct Workspace {
     pub window_id: Option<Uuid>,
     /// The window's first pane, a shell in the worktree.
     pub shell_pane: Option<Uuid>,
-    /// The task it belongs to, which decides when it's cleaned up.
-    #[cfg_attr(test, ts(type = "number | null"))]
-    pub owner: Option<TaskId>,
+    /// The task or epic it belongs to, which decides when it's cleaned up;
+    /// `None` for a standalone workspace.
+    pub owner: Option<Owner>,
     pub phase: WorkspacePhase,
     /// Why setup failed.
     pub error: Option<String>,
@@ -157,7 +220,7 @@ fn own_branch() -> bool {
 
 impl Workspace {
     /// A workspace about to be set up.
-    pub fn new(id: WorkspaceId, title: String, repo: String, owner: Option<TaskId>) -> Self {
+    pub fn new(id: WorkspaceId, title: String, repo: String, owner: Option<Owner>) -> Self {
         Self {
             id,
             title,
@@ -481,14 +544,14 @@ mod tests {
         let workspaces = Workspaces::new(events);
         workspaces.set_loaded(path.clone(), Saved::default(), false);
         let id = workspaces.transact(|saved| {
-            saved.insert(|id| Workspace::new(id, "t".into(), "/r".into(), Some(4)))
+            saved.insert(|id| Workspace::new(id, "t".into(), "/r".into(), Some(Owner::Task(4))))
         });
         assert_eq!(id, 1);
         workspaces.update(id, |w| w.branch = Some("task-4".into()));
         let saved = Saved::read(&path);
         assert_eq!(saved.next_id, 2);
         assert_eq!(saved.workspaces[0].branch.as_deref(), Some("task-4"));
-        assert_eq!(saved.workspaces[0].owner, Some(4));
+        assert_eq!(saved.workspaces[0].owner, Some(Owner::Task(4)));
         let mut last = None;
         while let Ok(message) = rx.try_recv() {
             last = Some(message);
@@ -500,6 +563,26 @@ mod tests {
         workspaces.update(id, |w| w.branch = Some("task-4".into()));
         assert!(rx.try_recv().is_err());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn owners_load_bare_task_numbers_and_round_trip() {
+        let bare: Option<Owner> = serde_json::from_str("7").unwrap();
+        assert_eq!(bare, Some(Owner::Task(7)));
+        for owner in [Owner::Task(4), Owner::Epic(3)] {
+            let json = serde_json::to_string(&owner).unwrap();
+            assert_eq!(serde_json::from_str::<Owner>(&json).unwrap(), owner);
+        }
+        assert_eq!(
+            serde_json::to_string(&Owner::Epic(3)).unwrap(),
+            r#"{"epic":3}"#
+        );
+        let mut ws =
+            serde_json::to_value(Workspace::new(1, "t".into(), "/r".into(), None)).unwrap();
+        ws["owner"] = serde_json::json!(9);
+        let ws: Workspace = serde_json::from_value(ws).unwrap();
+        assert_eq!(ws.owner, Some(Owner::Task(9)));
+        assert!(serde_json::from_str::<Owner>(r#"{"other":1}"#).is_err());
     }
 
     #[test]

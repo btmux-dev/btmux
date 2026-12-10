@@ -29,7 +29,7 @@ use uuid::Uuid;
 
 use crate::epics::EpicId;
 use crate::telemetry::{Accepted, AgentUsage};
-use crate::workspaces::{Workspace, WorkspaceId, WorkspacePhase, Workspaces};
+use crate::workspaces::{Owner, Workspace, WorkspaceId, WorkspacePhase, Workspaces};
 use crate::AppState;
 
 pub use crate::chat::drivers::Permissions;
@@ -1567,7 +1567,12 @@ impl Tasks {
             None => self.workspaces.transact(|saved| {
                 saved.insert(|ws| Workspace {
                     phase: crate::workspaces::WorkspacePhase::Active,
-                    ..Workspace::new(ws, task.title.clone(), task.repo.clone(), Some(id))
+                    ..Workspace::new(
+                        ws,
+                        task.title.clone(),
+                        task.repo.clone(),
+                        Some(Owner::Task(id)),
+                    )
                 })
             }),
         };
@@ -1629,14 +1634,23 @@ impl Tasks {
         }
         allowed(task)?;
         let workspace = self.workspaces.transact(|saved| {
-            if let Some(owned) = saved.workspaces.iter().find(|w| w.owner == Some(id)) {
+            if let Some(owned) = saved
+                .workspaces
+                .iter()
+                .find(|w| w.owner == Some(Owner::Task(id)))
+            {
                 return owned.id;
             }
             saved.insert(|ws| Workspace {
                 base: task.requested_base.clone(),
                 phase,
                 cleaned_up_at: (phase == WorkspacePhase::CleanedUp).then(now),
-                ..Workspace::new(ws, task.title.clone(), task.repo.clone(), Some(id))
+                ..Workspace::new(
+                    ws,
+                    task.title.clone(),
+                    task.repo.clone(),
+                    Some(Owner::Task(id)),
+                )
             })
         });
         task.workspace = Some(workspace);
@@ -1688,7 +1702,7 @@ impl Tasks {
                     ws.id
                 )),
                 Some(ws) if ws.missing => Err(format!("W{}'s worktree is gone", ws.id)),
-                Some(ws) if ws.owner != Some(id) => {
+                Some(ws) if ws.owner != Some(Owner::Task(id)) => {
                     Err(format!("W{} no longer belongs to the task", ws.id))
                 }
                 Some(_) => Ok(()),
@@ -1789,7 +1803,9 @@ impl Tasks {
             // After tasks.json, so a crash leaves only an orphan, which
             // `load` drops.
             self.workspaces.transact(|saved| {
-                saved.workspaces.retain(|w| w.owner != Some(id));
+                saved
+                    .workspaces
+                    .retain(|w| w.owner != Some(Owner::Task(id)));
             });
         }
         self.wake();
@@ -2057,7 +2073,7 @@ fn reattach(tasks: &mut [Task], workspaces: &mut crate::workspaces::Saved) -> bo
             continue;
         };
         if ws.owner.is_none() {
-            ws.owner = Some(task.id);
+            ws.owner = Some(Owner::Task(task.id));
         }
     }
     let mut changed = false;
@@ -2065,7 +2081,7 @@ fn reattach(tasks: &mut [Task], workspaces: &mut crate::workspaces::Saved) -> bo
         let Some(owned) = workspaces
             .workspaces
             .iter_mut()
-            .find(|w| w.owner == Some(task.id))
+            .find(|w| w.owner == Some(Owner::Task(task.id)))
         else {
             continue;
         };
@@ -2084,7 +2100,8 @@ fn reattach(tasks: &mut [Task], workspaces: &mut crate::workspaces::Saved) -> bo
 /// `next_id`) that is set up was being promoted: it stays, standalone.
 fn drop_orphans(tasks: &[Task], next_id: TaskId, workspaces: &mut crate::workspaces::Saved) {
     workspaces.workspaces.retain_mut(|w| {
-        let Some(owner) = w.owner else {
+        // Epics' workspaces are theirs to clean up.
+        let Some(owner) = w.owner.and_then(Owner::task) else {
             return true;
         };
         if tasks.iter().any(|t| t.id == owner) {
@@ -2534,9 +2551,55 @@ pub async fn act(
     id: TaskId,
     action: TaskAction,
 ) -> Result<Option<TaskId>, String> {
+    act_within(state, id, action, None).await
+}
+
+/// What an action may change, checked with its write, under the tasks'
+/// lock: only a task in `epic`, and, for an epic's `planner`, starting it
+/// (or freeing it from being blocked) only while the epic lets its planner.
+#[derive(Clone, Copy, Debug)]
+pub struct Within {
+    pub epic: crate::epics::EpicId,
+    pub planner: bool,
+}
+
+impl Within {
+    fn check(self, epics: &crate::epics::Epics, task: &Task, starts: bool) -> Result<(), String> {
+        let epic = self.epic;
+        if task.epic != Some(epic) {
+            return Err(format!("Task {} isn't in epic E{epic}", task.id));
+        }
+        if self.planner && starts && !epics.get(epic).is_some_and(|e| e.planner_starts) {
+            return Err(format!(
+                "E{epic} doesn't let its planner start tasks: the user starts them"
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// `act`, limited to what `within` allows, when given: only edits and
+/// starts of drafts and blocked tasks.
+pub async fn act_within(
+    state: &AppState,
+    id: TaskId,
+    action: TaskAction,
+    within: Option<Within>,
+) -> Result<Option<TaskId>, String> {
+    if within.is_some()
+        && !matches!(
+            action,
+            TaskAction::UpdateDraft { .. }
+                | TaskAction::Start { .. }
+                | TaskAction::SetDependencies { .. }
+                | TaskAction::BackToDraft
+        )
+    {
+        return Err("Only drafts and blocked tasks can be changed here".into());
+    }
     // A disconnected client must not interrupt a task mutation halfway through.
     let state = state.clone();
-    tokio::spawn(async move { act_inner(&state, id, action).await })
+    tokio::spawn(async move { act_inner(&state, id, action, within).await })
         .await
         .map_err(|error| format!("Task action failed: {error}"))?
 }
@@ -2545,7 +2608,11 @@ async fn act_inner(
     state: &AppState,
     id: TaskId,
     action: TaskAction,
+    within: Option<Within>,
 ) -> Result<Option<TaskId>, String> {
+    let allows = |epics: &crate::epics::Epics, task: &Task, starts: bool| {
+        within.map_or(Ok(()), |within| within.check(epics, task, starts))
+    };
     let task = state
         .read()
         .await
@@ -2982,8 +3049,12 @@ async fn act_inner(
                 if task.phase != Phase::Draft {
                     return Err(NOT_DRAFT.to_string());
                 }
+                allows(&mgr.epics, task, false)?;
                 // Checked with the rest, so a refusal changes nothing.
                 let epic = epic.unwrap_or(task.epic);
+                if let Some(within) = within.filter(|w| epic != Some(w.epic)) {
+                    return Err(format!("It would leave epic E{}", within.epic));
+                }
                 if let Some(joined) = epic.filter(|e| task.epic != Some(*e)) {
                     mgr.epics.check_joinable(joined)?;
                 }
@@ -3012,12 +3083,16 @@ async fn act_inner(
                 if task.phase != Phase::Draft {
                     return Err(NOT_DRAFT.to_string());
                 }
+                allows(&mgr.epics, task, true)?;
                 let request = request
                     .map(|request| *request)
                     .or_else(|| task.request.clone())
                     .ok_or_else(|| "The draft has no request".to_string())?;
                 // Checked with the rest, so a refusal changes nothing.
                 let epic = epic.unwrap_or(task.epic);
+                if let Some(within) = within.filter(|w| epic != Some(w.epic)) {
+                    return Err(format!("It would leave epic E{}", within.epic));
+                }
                 if let Some(joined) = epic.filter(|e| task.epic != Some(*e)) {
                     mgr.epics.check_joinable(joined)?;
                 }
@@ -3046,6 +3121,8 @@ async fn act_inner(
                 if !matches!(task.phase, Phase::Draft | Phase::Blocked) {
                     return Err("Only a draft's or a blocked task's dependencies can change".into());
                 }
+                // Changing a blocked task's may free it to start.
+                allows(&mgr.epics, task, task.phase == Phase::Blocked)?;
                 let checked = deps::check(id, &dependencies, &task.dependencies, tasks)?;
                 if let Some(task) = tasks.iter_mut().find(|t| t.id == id) {
                     task.dependencies = checked;
@@ -3060,8 +3137,9 @@ async fn act_inner(
             let mgr = state.read().await;
             let moved = mgr.tasks.update(id, |task| {
                 if task.phase != Phase::Blocked {
-                    return Err("Only a blocked task can go back to a draft");
+                    return Err("Only a blocked task can go back to a draft".to_string());
                 }
+                allows(&mgr.epics, task, false)?;
                 task.phase = Phase::Draft;
                 if task.request.is_none() {
                     task.request = Some(TaskRequest::Explicit(spec_of(task, None)));
@@ -4573,7 +4651,7 @@ esac
         std::fs::write(&workspaces, before).unwrap();
         let again = loaded_from(&dir);
         let left: Vec<_> = again.workspaces.list().iter().map(|w| w.owner).collect();
-        assert_eq!(left, [Some(kept)]);
+        assert_eq!(left, [Some(Owner::Task(kept))]);
         let saved = crate::workspaces::Saved::read(&workspaces);
         assert_eq!(saved.workspaces.len(), 1);
         std::fs::remove_dir_all(dir).unwrap();
@@ -4605,7 +4683,7 @@ esac
         act(&state, id, clean_up.clone()).await.unwrap();
         let task = state.read().await.tasks.placed(id).unwrap();
         assert!(task.cleaned_up());
-        assert_eq!(task.workspace.unwrap().owner, Some(id));
+        assert_eq!(task.workspace.unwrap().owner, Some(Owner::Task(id)));
         let again = act(&state, id, clean_up).await.unwrap_err();
         assert!(again.contains("Already cleaned up"), "{again}");
     }

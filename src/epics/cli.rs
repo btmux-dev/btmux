@@ -27,9 +27,23 @@ pub enum EpicCommand {
         /// The goal, as the second argument gives it.
         #[arg(long = "body", value_name = "TEXT", conflicts_with = "body")]
         body_flag: Option<String>,
-        /// The primary repository (a directory or a URL to clone).
+        /// The primary repository (a directory or a URL to clone), where
+        /// its planner works.
         #[arg(long)]
         repo: Option<String>,
+        /// Start its planner: an agent in a new workspace in `--repo` that
+        /// splits the goal into draft tasks and keeps the docs current.
+        #[arg(long, requires = "repo", conflicts_with = "from_workspace")]
+        planner: bool,
+        /// Let its planner start the tasks it creates, rather than leave them
+        /// drafts for you to start.
+        #[arg(long)]
+        planner_starts: bool,
+        /// Make this standalone workspace (`W12` or `12`) its planner's: its
+        /// agent becomes the planner, keeping its conversation, and its
+        /// repository the epic's.
+        #[arg(long, value_name = "WORKSPACE", value_parser = crate::workspaces::cli::parse_id, conflicts_with = "repo")]
+        from_workspace: Option<crate::workspaces::WorkspaceId>,
     },
     /// Print every epic as JSON, with where it stands, its progress, and
     /// its docs' token counts.
@@ -107,13 +121,26 @@ pub enum EpicCommand {
         #[arg(value_parser = parse_epic)]
         id: EpicId,
     },
-    /// Close an epic, keeping its docs. Refused while a task is unfinished.
+    /// Close an epic, keeping its docs, and clean up its planner's
+    /// workspace. Refused while a task is unfinished, or the workspace has
+    /// uncommitted changes, unpushed commits, or programs running but the
+    /// planner.
     Close {
         #[arg(value_parser = parse_epic)]
         id: EpicId,
         /// Cancel unfinished tasks first.
         #[arg(long)]
         cancel_tasks: bool,
+        /// Clean up the planner's workspace whatever it would lose.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Manage an epic's planner.
+    Planner {
+        #[arg(value_parser = parse_epic)]
+        id: EpicId,
+        #[command(subcommand)]
+        command: PlannerCommand,
     },
     /// Open a closed epic again.
     Reopen {
@@ -128,6 +155,34 @@ pub enum EpicCommand {
     },
 }
 
+#[derive(clap::Subcommand, Clone, Debug, PartialEq)]
+pub enum PlannerCommand {
+    /// Start the epic's planner in a new workspace in its primary
+    /// repository, or a new planner agent in its workspace if the last one
+    /// is gone.
+    Start {
+        /// The primary repository, if the epic has none or to change it.
+        #[arg(long)]
+        repo: Option<String>,
+        /// Let the planner start the tasks it creates.
+        #[arg(long, conflicts_with = "no_planner_starts")]
+        planner_starts: bool,
+        /// Leave the tasks it creates drafts for you to start (the default).
+        #[arg(long)]
+        no_planner_starts: bool,
+    },
+}
+
+/// What `create` sends.
+struct New<'a> {
+    title: &'a str,
+    body: Option<&'a String>,
+    repo: Option<&'a str>,
+    planner: bool,
+    planner_starts: bool,
+    from_workspace: Option<crate::workspaces::WorkspaceId>,
+}
+
 pub async fn run(profile: Option<&str>, command: &EpicCommand) -> i32 {
     let (id, action) = match command {
         EpicCommand::Create {
@@ -135,14 +190,19 @@ pub async fn run(profile: Option<&str>, command: &EpicCommand) -> i32 {
             body,
             body_flag,
             repo,
+            planner,
+            planner_starts,
+            from_workspace,
         } => {
-            return create(
-                profile,
+            let new = New {
                 title,
-                body.as_ref().or(body_flag.as_ref()),
-                repo.as_deref(),
-            )
-            .await
+                body: body.as_ref().or(body_flag.as_ref()),
+                repo: repo.as_deref(),
+                planner: *planner,
+                planner_starts: *planner_starts,
+                from_workspace: *from_workspace,
+            };
+            return create(profile, new).await;
         }
         EpicCommand::List => return print(profile, "/api/epics").await,
         EpicCommand::Show { id } => return print(profile, &format!("/api/epics/{id}")).await,
@@ -198,12 +258,43 @@ pub async fn run(profile: Option<&str>, command: &EpicCommand) -> i32 {
         },
         EpicCommand::StartAll { id } => (id, EpicAction::StartAll),
         EpicCommand::CancelAll { id } => (id, EpicAction::CancelAll),
-        EpicCommand::Close { id, cancel_tasks } => (
+        EpicCommand::Close {
+            id,
+            cancel_tasks,
+            force,
+        } => (
             id,
             EpicAction::Close {
                 cancel_tasks: *cancel_tasks,
+                force: *force,
             },
         ),
+        EpicCommand::Planner {
+            id,
+            command:
+                PlannerCommand::Start {
+                    repo,
+                    planner_starts,
+                    no_planner_starts,
+                },
+        } => {
+            let repo = match repo.as_deref().map(crate::tasks::cli::absolute_repo) {
+                Some(Err(error)) => return fail(&error),
+                repo => repo.transpose().ok().flatten(),
+            };
+            let starts = match (planner_starts, no_planner_starts) {
+                (true, _) => Some(true),
+                (_, true) => Some(false),
+                _ => None,
+            };
+            (
+                id,
+                EpicAction::StartPlanner {
+                    repo,
+                    planner_starts: starts,
+                },
+            )
+        }
         EpicCommand::Reopen { id } => (id, EpicAction::Reopen),
         EpicCommand::Delete { id } => (id, EpicAction::Delete),
     };
@@ -258,13 +349,16 @@ async fn print(profile: Option<&str>, path: &str) -> i32 {
     }
 }
 
-async fn create(
-    profile: Option<&str>,
-    title: &str,
-    body: Option<&String>,
-    repo: Option<&str>,
-) -> i32 {
+async fn create(profile: Option<&str>, new: New<'_>) -> i32 {
     use std::io::IsTerminal;
+    let New {
+        title,
+        body,
+        repo,
+        planner,
+        planner_starts,
+        from_workspace,
+    } = new;
     let body = match body {
         None if std::io::stdin().is_terminal() => String::new(),
         body => match text_or_stdin(&body.cloned()) {
@@ -276,13 +370,21 @@ async fn create(
         Ok(repo) => repo,
         Err(error) => return fail(&error),
     };
-    let new = serde_json::json!({ "title": title, "body": body, "repo": repo });
+    let new = serde_json::json!({
+        "title": title,
+        "body": body,
+        "repo": repo,
+        "planner": planner,
+        "planner_starts": planner_starts,
+        "from_workspace": from_workspace,
+    });
+    // Cloning a primary repository given by URL takes a while.
     match request(
         profile,
         Method::POST,
         "/api/epics",
         Some(new),
-        Duration::from_secs(30),
+        Duration::from_secs(120),
     )
     .await
     {
@@ -359,7 +461,8 @@ mod tests {
             parse(&["close", "e5", "--cancel-tasks"]).unwrap(),
             EpicCommand::Close {
                 id: 5,
-                cancel_tasks: true
+                cancel_tasks: true,
+                force: false,
             }
         );
         assert_eq!(
@@ -375,7 +478,10 @@ mod tests {
                 title: "Ship it".into(),
                 body: Some("-".into()),
                 body_flag: None,
-                repo: Some("/r".into())
+                repo: Some("/r".into()),
+                planner: false,
+                planner_starts: false,
+                from_workspace: None,
             }
         );
         assert_eq!(
@@ -384,10 +490,52 @@ mod tests {
                 title: "Ship it".into(),
                 body: None,
                 body_flag: Some("The goal".into()),
-                repo: None
+                repo: None,
+                planner: false,
+                planner_starts: false,
+                from_workspace: None,
             }
         );
         assert!(parse(&["create", "Ship it", "goal", "--body", "goal"]).is_err());
+        let Ok(EpicCommand::Create {
+            planner: true,
+            planner_starts: true,
+            ..
+        }) = parse(&[
+            "create",
+            "Ship it",
+            "--repo",
+            "/r",
+            "--planner",
+            "--planner-starts",
+        ])
+        else {
+            panic!("no planner");
+        };
+        assert!(
+            parse(&["create", "Ship it", "--planner"]).is_err(),
+            "needs a repo"
+        );
+        let Ok(EpicCommand::Create {
+            from_workspace: Some(12),
+            ..
+        }) = parse(&["create", "Ship it", "--from-workspace", "W12"])
+        else {
+            panic!("no workspace");
+        };
+        assert!(parse(&["create", "T", "--from-workspace", "W1", "--repo", "/r"]).is_err());
+        assert_eq!(
+            parse(&["planner", "E3", "start", "--planner-starts"]).unwrap(),
+            EpicCommand::Planner {
+                id: 3,
+                command: PlannerCommand::Start {
+                    repo: None,
+                    planner_starts: true,
+                    no_planner_starts: false,
+                },
+            }
+        );
+        assert!(parse(&["planner", "E3"]).is_err());
         assert_eq!(
             parse(&[
                 "accept",

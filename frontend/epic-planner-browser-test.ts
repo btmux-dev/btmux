@@ -1,0 +1,166 @@
+/** Run with `bun browser-test-stack.ts epic-planner-browser-test.ts`. */
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { launchBrowser, poll, step, waitForAsync, writeConfig } from './browser-test-utils';
+import type { TaskView, Workspace } from './src/generated/protocol';
+
+const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
+const token = process.env.BTMUX_AUTH_TOKEN;
+const agents = process.env.BTMUX_TEST_AGENTS;
+assert(token, 'BTMUX_AUTH_TOKEN is required');
+assert(agents, 'BTMUX_TEST_AGENTS is required (run through browser-test-stack.ts)');
+mkdirSync(agents, { recursive: true });
+const headers = { Authorization: `Bearer ${token}` };
+
+const parent = realpathSync(mkdtempSync(path.join(tmpdir(), 'btmux-planner-test-')));
+const repo = path.join(parent, 'proj');
+mkdirSync(repo);
+const git = (...args: string[]) =>
+  execFileSync('git', ['-C', repo, ...args], {
+    encoding: 'utf8',
+    env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+  }).trim();
+git('init', '-q', '-b', 'main');
+git('config', 'user.name', 'Test');
+git('config', 'user.email', 'test@example.com');
+writeFileSync(path.join(repo, 'README.md'), '# Proj\n');
+git('add', '.');
+git('commit', '-qm', 'Initial');
+
+// The planner runs the fake agent in a terminal. The workspaces setting tells the reload.
+writeConfig('[epics]\ninterface = "terminal"\nagent = "claude"\n\n[workspaces]\nstale-after-days = 30.5\n');
+
+const rest = async (method: string, route: string, body?: unknown) => {
+  const response = await fetch(`${url}${route}`, {
+    method,
+    headers: { ...headers, ...(body !== undefined && { 'Content-Type': 'application/json' }) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await response.text();
+  let parsed: unknown = text;
+  try {
+    parsed = text ? JSON.parse(text) : null;
+  } catch {
+    // Errors are plain text.
+  }
+  return { status: response.status, body: parsed };
+};
+const tasks = async () => (await rest('GET', '/api/tasks')).body as TaskView[];
+const workspaces = async () => (await rest('GET', '/api/workspaces')).body as Workspace[];
+const planner = async (epic: number) =>
+  (await workspaces()).find(
+    (ws) => ws.owner && 'epic' in ws.owner && ws.owner.epic === epic && ws.phase !== 'cleaned_up',
+  );
+const agentFile = (name: string) => path.join(agents, name);
+const read = (name: string) => readFileSync(agentFile(name), 'utf8');
+
+const browser = await launchBrowser();
+const context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+const page = await context.newPage();
+try {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.goto(`${url}/s/0`);
+  await page.getByLabel('Access token').fill(token);
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await waitForAsync(page, async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    const { config, allSessions } = useStore.getState();
+    return config?.workspace_stale_after_days === 30.5 && allSessions.length > 0;
+  });
+
+  await step('an epic starts its planner in a workspace of its repository', async () => {
+    const other = await rest('POST', '/api/epics', { title: 'Other' });
+    assert.equal(other.status, 200, String(other.body));
+    writeFileSync(agentFile('other-epic'), 'E1');
+    const created = await rest('POST', '/api/epics', { title: 'Ship it', repo, planner: true });
+    assert.equal(created.status, 200, String(created.body));
+    await poll(async () => (await planner(2))?.phase === 'active', { timeout: 30_000, message: 'no planner' });
+    const ws = (await planner(2))!;
+    assert.equal(ws.repo_root, repo);
+    assert.equal(ws.agent?.interface, 'terminal');
+  });
+
+  await step('the planner drafts tasks in its epic only, and starts none', async () => {
+    await poll(() => existsSync(agentFile('planner-start')), { timeout: 30_000, message: 'the planner never ran' });
+    assert.equal(read('epic-planner-pane').trim(), (await planner(2))!.agent?.pane_id);
+    const drafts = (await tasks()).filter((t) => t.title === 'Planned');
+    assert.equal(drafts.length, 1);
+    assert.equal(drafts[0].epic, 2);
+    assert.equal(drafts[0].phase, 'draft');
+    assert.match(read('planner-elsewhere'), /outside its epic/);
+    assert.match(read('planner-start'), /doesn't let its planner start/);
+    assert.deepEqual(
+      (await tasks()).map((t) => t.title),
+      ['Planned'],
+    );
+  });
+
+  await step('the Workspaces tab lists it as the epic’s planner', async () => {
+    await page.goto(`${url}/agents/workspaces`);
+    const ws = (await planner(2))!;
+    await page.locator(`[data-workspace-row="${ws.id}"] [data-workspace-planner]`).getByText('E2 planner').waitFor();
+    await page.getByText('Epics’ planners').waitFor();
+  });
+
+  await step('the planner hears of a finished task', async () => {
+    const id = (await tasks())[0].id;
+    const canceled = await rest('POST', '/api/epics/2/action', { type: 'cancel_all' });
+    assert.equal(canceled.status, 200, String(canceled.body));
+    await poll(() => existsSync(agentFile('planner-news')), { timeout: 30_000, message: 'no news' });
+    const news = read('planner-news');
+    assert.match(news, new RegExp(`## #${id} Planned: canceled`));
+    assert.match(news, /The epic's tasks now/);
+  });
+
+  await step('closing the epic cleans up its planner’s workspace', async () => {
+    const id = (await planner(2))!.id;
+    const closed = await rest('POST', '/api/epics/2/action', { type: 'close' });
+    assert.equal(closed.status, 200, String(closed.body));
+    await poll(async () => (await workspaces()).find((ws) => ws.id === id)?.phase === 'cleaned_up', {
+      timeout: 30_000,
+      message: 'never cleaned up',
+    });
+    assert.equal(await planner(2), undefined);
+  });
+
+  await step('a workspace becomes a planner’s beside what was typed in its shell', async () => {
+    const created = await rest('POST', '/api/workspaces', { repo, title: 'Research', interface: 'none' });
+    assert.equal(created.status, 200, String(created.body));
+    const id = (created.body as Workspace).id;
+    let shell = '';
+    await poll(
+      async () => {
+        const ws = (await workspaces()).find((w) => w.id === id);
+        shell = ws?.phase === 'active' ? (ws.shell_pane ?? '') : '';
+        return !!shell;
+      },
+      { timeout: 30_000, message: 'W never set up' },
+    );
+    // Typed, never sent: the planner mustn't run it.
+    const marker = path.join(parent, 'unsent');
+    const typed = await rest('POST', `/api/panes/${shell}/input`, { text: `touch ${marker}` });
+    assert.equal(typed.status, 200, String(typed.body));
+    const adopted = await rest('POST', '/api/epics', { title: 'Adopted', from_workspace: id });
+    assert.equal(adopted.status, 200, String(adopted.body));
+    const ws = (await planner(3))!;
+    assert.equal(ws.id, id);
+    assert.notEqual(ws.agent?.pane_id, shell);
+    // Its own pane, split beside the shell.
+    await poll(() => read('epic-planner-pane').trim() === ws.agent?.pane_id, {
+      timeout: 30_000,
+      message: 'the planner never ran there',
+    });
+    assert(!existsSync(marker), 'the unsent command ran');
+  });
+
+  assert.deepEqual(errors, []);
+} finally {
+  await browser.close();
+  rmSync(parent, { recursive: true, force: true });
+}
+console.log('Epic planner browser tests passed.');
+process.exit(0);

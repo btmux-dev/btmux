@@ -37,6 +37,13 @@ actions, saved state, and API types can change in any release.
   in the native editor), and history with diffs and revert. **New epic**,
   the `new-epic` action, and an Epic menu in the New task form; a task's
   details link its epic and show its step's tokens at launch.
+- An epic's planner: an agent in a workspace of the epic's repository that
+  splits its goal into draft tasks, keeps its docs current, and hears when
+  its tasks finish (`btmux epic create --planner`, `--from-workspace` for a
+  standalone workspace's agent, `btmux epic planner E3 start`, REST, MCP).
+  It changes only its own epic, starts tasks only with `--planner-starts`,
+  and never cancels or deletes; closing the epic cleans up its workspace.
+  `[epics] interface`, `agent`, and `notify-planner` configure it.
 - Compact an epic's docs: **Compact** on a doc, or **Compact all** for the
   included ones, on the epic's page (`btmux epic compact`, REST, MCP
   `compact_epic`) has an agent rewrite them shorter in a worktree of the

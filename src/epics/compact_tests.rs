@@ -29,8 +29,16 @@ async fn app() -> (AppState, Scratch, EpicId) {
         title: "Storage".into(),
         body: "Move the docs to [the design](design.md).".into(),
         repo: None,
+        planner: false,
+        planner_starts: false,
+        from_workspace: None,
     };
-    let id = control::create(&state, new).await.unwrap().epic.epic.id;
+    let id = control::create(&state, TaskCaller::default(), new)
+        .await
+        .unwrap()
+        .epic
+        .epic
+        .id;
     let dir = state.read().await.epics.dir(id).unwrap();
     std::fs::write(
         dir.join("design.md"),

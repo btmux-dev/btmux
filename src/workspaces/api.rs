@@ -184,25 +184,51 @@ pub(crate) async fn pane_workspace(
     }
 }
 
-/// The terminal agent a workspace starts in its shell's pane.
+/// The terminal agent a workspace starts in its shell's pane. An epic's
+/// planner gets its job and the epic's context as its prompt, and the
+/// epic's folder.
 async fn agent(State(state): State<AppState>, Path(pane_id): Path<Uuid>) -> Response {
-    let (agent, permissions) = {
+    let (found, permissions) = {
         let mgr = state.read().await;
-        let agent = mgr.workspaces.list().into_iter().find_map(|ws| {
-            ws.agent.filter(|a| {
-                a.pane_id == Some(pane_id) && a.interface == WorkspaceInterface::Terminal
-            })
+        let found = mgr.workspaces.list().into_iter().find_map(|ws| {
+            let epic = ws.owner.and_then(super::Owner::epic);
+            ws.agent
+                .filter(|a| {
+                    a.pane_id == Some(pane_id) && a.interface == WorkspaceInterface::Terminal
+                })
+                .map(|agent| (agent, epic))
         });
-        (agent, mgr.file_config().chat.permissions)
+        (found, mgr.file_config().chat.permissions)
     };
-    let Some(agent) = agent else {
+    let Some((mut agent, epic)) = found else {
         return (
             StatusCode::NOT_FOUND,
             "No workspace agent starts in this pane".to_string(),
         )
             .into_response();
     };
-    match terminal_args(&agent, permissions) {
+    let mut add_dirs = Vec::new();
+    if let Some(epic) = epic {
+        let mut prompt = match crate::epics::planner::prompt(&state, epic, "").await {
+            Ok(prompt) => prompt,
+            Err(error) => return (StatusCode::CONFLICT, error).into_response(),
+        };
+        add_dirs = crate::epics::planner::add_dirs(&*state.read().await, epic);
+        // Past what one argument may hold, through a file in the epic's folder.
+        let dir = add_dirs.first().map(std::path::PathBuf::from);
+        if let Some(dir) =
+            dir.filter(|_| !crate::epics::context::fits_argument(&prompt, cfg!(windows)))
+        {
+            let name = format!("planner-{}", crate::tasks::now());
+            let who = format!("the planner of btmux epic E{epic}");
+            match crate::epics::context::prompt_file(&dir, &name, &who, &prompt).await {
+                Ok(short) => prompt = short,
+                Err(error) => return (StatusCode::CONFLICT, error).into_response(),
+            }
+        }
+        agent.prompt = Some(prompt);
+    }
+    match terminal_args(&agent, permissions, &add_dirs) {
         Ok(args) => Json(AgentLaunch {
             cli: agent.cli,
             args,
@@ -218,6 +244,7 @@ async fn agent(State(state): State<AppState>, Path(pane_id): Path<Uuid>) -> Resp
 fn terminal_args(
     agent: &super::WorkspaceAgent,
     permissions: crate::tasks::Permissions,
+    add_dirs: &[String],
 ) -> Result<Vec<String>, String> {
     let spec = crate::tasks::AgentSpec {
         cli: agent.cli,
@@ -231,7 +258,7 @@ fn terminal_args(
         permissions,
         prompt,
         None,
-        &[],
+        add_dirs,
     )?;
     // The separator, or agy's flag, and an empty prompt.
     if agent.prompt.is_none() {
@@ -256,19 +283,20 @@ mod tests {
             pane_id: None,
             chat_id: None,
             error: None,
+            launched_at: None,
         };
         assert_eq!(
-            terminal_args(&agent, Permissions::Auto).unwrap(),
+            terminal_args(&agent, Permissions::Auto, &[]).unwrap(),
             ["--permission-mode", "auto", "--model", "m", "--", "Why?"]
         );
         agent.prompt = None;
         assert_eq!(
-            terminal_args(&agent, Permissions::Auto).unwrap(),
+            terminal_args(&agent, Permissions::Auto, &[]).unwrap(),
             ["--permission-mode", "auto", "--model", "m"]
         );
         agent.cli = AgentCli::Agy;
         assert_eq!(
-            terminal_args(&agent, Permissions::Auto).unwrap(),
+            terminal_args(&agent, Permissions::Auto, &[]).unwrap(),
             ["--mode", "auto", "--model", "m"]
         );
     }

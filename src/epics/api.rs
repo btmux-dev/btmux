@@ -56,7 +56,7 @@ pub(crate) async fn list_epics(State(state): State<AppState>) -> Response {
     tag = "Epics",
     operation_id = "create-an-epic",
     summary = "Create an epic",
-    description = "Creates an epic and its docs folder, a Git repository in btmux's state with `index.md` from the body and an empty `log.md`. Tasks join it with `epic` when created, or the `set_epic` task action.",
+    description = "Creates an epic and its docs folder, a Git repository in btmux's state with `index.md` from the body and an empty `log.md`. Tasks join it with `epic` when created, or the `set_epic` task action. With `planner`, starts its planner in a workspace in `repo`; with `from_workspace`, a standalone workspace becomes its planner's. A planner is refused from the panes of an unfinished task or of a planner; one that didn't start is an error naming the epic, which stays.",
     request_body = NewEpic,
     responses(
         (status = 200, description = "The new epic", body = EpicSummary),
@@ -65,9 +65,15 @@ pub(crate) async fn list_epics(State(state): State<AppState>) -> Response {
 ))]
 pub(crate) async fn create_epic(
     State(state): State<AppState>,
+    peer: Option<axum::Extension<ConnectInfo<std::net::SocketAddr>>>,
+    headers: HeaderMap,
     Json(new): Json<NewEpic>,
 ) -> Response {
-    match control::create(&state, new).await {
+    let caller = TaskCaller::from_request(
+        &headers,
+        peer.map(|axum::Extension(ConnectInfo(addr))| addr),
+    );
+    match control::create(&state, caller, new).await {
         Ok(epic) => Json(epic).into_response(),
         Err(error) => (StatusCode::BAD_REQUEST, error).into_response(),
     }
@@ -129,7 +135,7 @@ pub(crate) async fn epic_context(
     tag = "Epics",
     operation_id = "act-on-an-epic",
     summary = "Act on an epic",
-    description = "Closes or reopens it, deletes it (its folder goes to the trash and its tasks leave it), starts every draft, cancels every unfinished task, or switches a doc between included in full and listed by reference. Closing and deleting are refused while a task is unfinished, unless closing with `cancel_tasks`; group actions name the tasks that failed. Starting, canceling, and deleting are refused from the panes of an unfinished task. `compact` starts an agent rewriting a doc, or every included doc, shorter in a worktree of the folder; once it finishes, `accept` merges what it did as one commit, keeping edits made meanwhile, and `discard` deletes it. Both name the compaction's `number`; `accept` also names the `head` reviewed and is refused if it moved since, or while the compaction changed files it wasn't asked to. Docs both changed need a side in `resolutions`, which count only while `current`, the folder's commit the conflicts were shown at, is still its head. Accepting and discarding are refused from task panes and the compaction's own; their cleanup (window, worktree, branch) is retried until it succeeds.",
+    description = "Closes or reopens it, deletes it (its folder goes to the trash and its tasks leave it), starts every draft, cancels every unfinished task, starts its planner, switches a doc between included in full and listed by reference, or compacts its docs. Closing and deleting are refused while a task is unfinished, unless closing with `cancel_tasks`; group actions name the tasks that failed. Closing cleans up its planner's workspace, refused while it has uncommitted changes, unpushed commits, or programs running (but the planner) unless `force`; deleting is refused while that workspace is there. From the panes of an unfinished task only docs switches and reopening are allowed; from its planner's, docs switches, closing without canceling tasks or `force`, and starting drafts if the epic lets it; from another planner's, nothing. `compact` starts an agent rewriting a doc, or every included doc, shorter in a worktree of the folder; once it finishes, `accept` merges what it did as one commit, keeping edits made meanwhile, and `discard` deletes it. Both name the compaction's `number`; `accept` also names the `head` reviewed and is refused if it moved since, or while the compaction changed files it wasn't asked to. Docs both changed need a side in `resolutions`, which count only while `current`, the folder's commit the conflicts were shown at, is still its head. Tasks' agents and planners may start a compaction (a planner, of its own epic's docs) but not accept or discard one, nor may the compaction's own agent; cleanup (window, worktree, branch) is retried until it succeeds.",
     params(
         ("epic_id" = u64, Path, description = "Epic number"),
     ),

@@ -157,7 +157,7 @@ impl PromoteArgs {
 }
 
 /// `12` or `W12`.
-fn parse_id(text: &str) -> Result<WorkspaceId, String> {
+pub(crate) fn parse_id(text: &str) -> Result<WorkspaceId, String> {
     text.trim_start_matches(['W', 'w'])
         .parse()
         .map_err(|_| format!("not a workspace number: {text:?}"))

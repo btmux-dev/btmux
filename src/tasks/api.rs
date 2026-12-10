@@ -628,7 +628,14 @@ async fn agent(State(state): State<AppState>, Path(pane_id): Path<Uuid>) -> Resp
     // Past what one argument may hold, through a file in the epic's folder.
     let fits = crate::epics::context::fits_argument(&prompt, cfg!(windows));
     if let Some(dir) = epic_dir.filter(|_| !fits) {
-        match crate::epics::context::prompt_file(&dir, task.id, index + 1, &prompt).await {
+        match crate::epics::context::prompt_file(
+            &dir,
+            &format!("task-{}-step-{}", task.id, index + 1),
+            &format!("an agent of btmux task {}", task.id),
+            &prompt,
+        )
+        .await
+        {
             Ok(short) => prompt = short,
             Err(error) => return (StatusCode::CONFLICT, error).into_response(),
         }

@@ -139,10 +139,20 @@ pub struct InputSender(mpsc::Sender<PtyInput>, bool, Arc<Typed>);
 
 /// What was typed, rather than sent by btmux to prompt an agent.
 #[derive(Default)]
-struct Typed {
+pub(crate) struct Typed {
     count: AtomicU64,
     /// Text came in since the last Enter or clearing key.
     draft: AtomicBool,
+}
+
+impl Typed {
+    /// Why a shell command checked against this is refused, if it is.
+    fn refusal(typed: &Option<Arc<Typed>>) -> Option<&'static str> {
+        typed
+            .as_ref()
+            .is_some_and(|t| t.draft.load(Ordering::Relaxed))
+            .then_some("The pane's input may hold an unsent draft")
+    }
 }
 
 /// Whether `data` leaves text in an agent's input, or `None` if it changes
@@ -201,6 +211,8 @@ enum PtyInput {
     ShellCommand {
         data: Vec<u8>,
         shell_pid: Pid,
+        /// Refused while this says a draft was typed before it.
+        unless_draft: Option<Arc<Typed>>,
         reply: oneshot::Sender<Result<(), String>>,
     },
     /// Wakes an idle writer for a handoff.
@@ -264,7 +276,12 @@ impl InputSender {
             .map_err(|e| self.unavailable(e))
     }
 
-    async fn send_shell_command(&self, data: Vec<u8>, shell_pid: Pid) -> Result<(), String> {
+    async fn send_shell_command(
+        &self,
+        data: Vec<u8>,
+        shell_pid: Pid,
+        unless_draft: bool,
+    ) -> Result<(), String> {
         if data.len() > MAX_INPUT {
             return Err("PTY input exceeds 64 KiB".into());
         }
@@ -273,6 +290,7 @@ impl InputSender {
             .send(PtyInput::ShellCommand {
                 data,
                 shell_pid,
+                unless_draft: unless_draft.then(|| self.2.clone()),
                 reply,
             })
             .await
@@ -906,13 +924,27 @@ impl PtyHandle {
     }
 
     pub async fn send_shell_command(&self, data: Vec<u8>) -> Result<(), String> {
+        let shell_pid = self.command_shell()?;
+        self.input_tx
+            .send_shell_command(data, shell_pid, false)
+            .await
+    }
+
+    /// `send_shell_command`, also refused while what was typed before it
+    /// may be an unsent draft, which its Enter would run along with it.
+    pub async fn send_fresh_shell_command(&self, data: Vec<u8>) -> Result<(), String> {
+        let shell_pid = self.command_shell()?;
+        self.input_tx
+            .send_shell_command(data, shell_pid, true)
+            .await
+    }
+
+    fn command_shell(&self) -> Result<Pid, String> {
         if self.runs_command {
             return Err("The pane runs a command, not a shell".into());
         }
-        let shell_pid = self
-            .shell_pid
-            .ok_or_else(|| "The pane's shell is unavailable".to_string())?;
-        self.input_tx.send_shell_command(data, shell_pid).await
+        self.shell_pid
+            .ok_or_else(|| "The pane's shell is unavailable".to_string())
     }
 
     fn reply_pgrp(probe: &Mutex<Option<Probe>>) -> Option<Pid> {
@@ -1646,6 +1678,16 @@ mod lifecycle_tests {
         pane.input_tx.send(vec![3]).unwrap();
         wait_for_foreground(true).await;
         pane.send_shell_command(b"printf 'SHELL_READY'\r".to_vec())
+            .await
+            .unwrap();
+        // Typed and unsent: Enter would run it too.
+        pane.input_tx.note_typed(b"rm");
+        let result = pane
+            .send_fresh_shell_command(b"printf 'SHOULD_NOT_RUN'\r".to_vec())
+            .await;
+        assert!(result.unwrap_err().contains("unsent draft"));
+        pane.input_tx.note_typed(b"\x15");
+        pane.send_fresh_shell_command(b"printf 'SHELL_READY'\r".to_vec())
             .await
             .unwrap();
     }
