@@ -56,7 +56,7 @@ import { keyCaster } from '../lib/keyCast';
 import { chatAgents, newChat, noChatAgents } from '../lib/chat/agents';
 import { cliLabel } from '../lib/tasks';
 import { OPEN_SETTINGS, workbenchKey, type WorkbenchKey } from '../lib/workbenchKeys';
-import { agentsTabPath, isAgentsPath, lastAgentsPath, parseAgentsPath, showPanes } from '../lib/views';
+import { agentsTabPath, isAgentsPath, isTasksTab, lastAgentsPath, parseAgentsPath, showPanes } from '../lib/views';
 
 /** How long the display-panes (prefix + q) number overlay stays up, in ms. */
 const DISPLAY_PANES_MS = 1500;
@@ -774,8 +774,8 @@ export function runAction(
       leaveAgents();
       break;
     case 'new-task':
-      // The Tasks tab opens the dialog once it shows (AgentsView); a request it never shows would linger.
-      if (parseAgentsPath(window.location.pathname)?.tab !== 'tasks') {
+      // A tasks page opens the dialog once it shows (AgentsView); a request it never shows would linger.
+      if (!isTasksTab(parseAgentsPath(window.location.pathname)?.tab)) {
         if (!store.navigateFn) break;
         store.navigateFn(agentsTabPath('tasks'));
       }

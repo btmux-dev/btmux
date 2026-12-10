@@ -198,30 +198,30 @@ try {
     assert(box && box.y + box.height <= viewport.height, `empty state clipped at ${viewport.width}x${viewport.height}`);
   }
   await page.setViewportSize({ width: 1440, height: 1000 });
-  // Without a subscription there is nothing to show, and only an open Usage tab polls.
+  // Without a subscription there is nothing to show, and only an open Usage page polls.
   const saved = limitsReply;
   limitsReply = [];
-  await page.locator('[data-tab-strip]').getByRole('link', { name: 'Live panes', exact: true }).click();
-  await page.locator('[data-tab-strip]').getByRole('link', { name: 'Usage', exact: true }).click();
+  await page.locator('a[data-agents-page="live"]').click();
+  await page.locator('a[data-agents-page="usage"]').click();
   await page.getByRole('heading', { name: 'No usage received yet' }).waitFor();
   await waitForAsync(page, () => document.querySelector('[data-agent-limits]') === null);
   assert.equal(limitReads, 2);
   limitsReply = saved;
-  await page.locator('[data-tab-strip]').getByRole('link', { name: 'Live panes', exact: true }).click();
-  await page.locator('[data-tab-strip]').getByRole('link', { name: 'Usage', exact: true }).click();
+  await page.locator('a[data-agents-page="live"]').click();
+  await page.locator('a[data-agents-page="usage"]').click();
   await page.locator('[data-agent-limits]').waitFor();
   // Reopening keeps the last limits while it reads again.
   const releaseReopen = holdLimits();
-  await page.locator('[data-tab-strip]').getByRole('link', { name: 'Live panes', exact: true }).click();
-  await page.locator('[data-tab-strip]').getByRole('link', { name: 'Usage', exact: true }).click();
+  await page.locator('a[data-agents-page="live"]').click();
+  await page.locator('a[data-agents-page="usage"]').click();
   await page.locator('[data-agent-limits]').waitFor();
   assert.equal(await page.locator('[data-agent-limits-loading]').count(), 0);
   releaseReopen();
   // Reopening after a while shows old limits, then the fresh ones the server read meanwhile, well before a full poll.
   const codexLimits = limitsReply[1];
   limitsReply = [limitsReply[0], { ...codexLimits, age: 600, refreshing: true }];
-  await page.locator('[data-tab-strip]').getByRole('link', { name: 'Live panes', exact: true }).click();
-  await page.locator('[data-tab-strip]').getByRole('link', { name: 'Usage', exact: true }).click();
+  await page.locator('a[data-agents-page="live"]').click();
+  await page.locator('a[data-agents-page="usage"]').click();
   await page.locator('[data-agent-limit-agent="Codex"] [data-agent-limit-stale]').waitFor();
   const staleReads = limitReads;
   limitsReply = [
@@ -299,21 +299,15 @@ try {
   assert.equal(await page.locator('[data-usage-total="Tokens"]').textContent(), '73.9K');
   assert.match((await page.locator('[data-usage-total="Reported cost"]').textContent()) ?? '', /0\.25/);
   // Tab moves on from a Usage control, while the Tab hint still changes the view.
-  const selectedView = () => page.locator('[data-agents-view] [data-tab-strip] [aria-current="true"]').innerText();
+  const selectedView = () => page.locator('[data-agents-page][aria-current="page"]').getAttribute('data-agents-page');
   await page.getByRole('radio', { checked: true }).first().click();
   await page.keyboard.press('Tab');
-  assert.equal(await selectedView(), 'Usage');
+  assert.equal(await selectedView(), 'usage');
   await page.getByRole('radio', { checked: true }).first().click();
-  await page.getByText('next tab', { exact: true }).click();
-  assert.equal(await selectedView(), 'Epics');
-  await page.getByText('next tab', { exact: true }).click();
-  assert.equal(await selectedView(), 'Tasks');
-  await page.getByText('next tab', { exact: true }).click();
-  assert.equal(await selectedView(), 'Workspaces');
-  await page.getByText('next tab', { exact: true }).click();
-  assert.equal(await selectedView(), 'Live panes');
-  await page.getByText('next tab', { exact: true }).click();
-  assert.equal(await selectedView(), 'Usage');
+  for (const next of ['needs-you', 'epics', 'tasks', 'workspaces', 'live', 'usage']) {
+    await page.getByText('next page', { exact: true }).click();
+    assert.equal(await selectedView(), next);
+  }
   await page.getByRole('table', { name: 'Agent usage by pane' }).waitFor();
   // Re-exporting the same batch leaves totals unchanged.
   await post(`/api/panes/${codex}/telemetry/v1/logs`, { resourceLogs: [{ scopeLogs: [{ logRecords: logs }] }] });

@@ -19,11 +19,16 @@ import { SessionNavItem } from './SessionNavItem';
 import { RouterLink } from './RouterLink';
 import { TaskDots, useTaskDots } from './TaskDots';
 import { useNeedsYou } from '../hooks/useNeedsYou';
-import { isAgentsPath, lastAgentsPath, panesPath } from '../lib/views';
+import { isAgentsPath, lastAgentsPath, panesPath, parseAgentsPath } from '../lib/views';
+import { AgentsNav } from './AgentsNav';
+import { SysStatBar } from './SysStatBar';
+import { TailscaleButton } from './TailscaleButton';
+import { ReconnectingIndicator } from './ConnectionBanner';
+import { chromePalette } from '../lib/chrome-colors';
 import { APPEARANCES } from '../lib/appearance';
 import type { ClientMessage } from '../protocol/messages';
 
-/** Least room the session list keeps below the pinned Views and Navigate sections, else it scrolls with them. */
+/** Least room the view's nav body keeps below the pinned Views section, else it scrolls with it. */
 const MIN_SESSION_LIST_HEIGHT = 120;
 /** Extra room needed to pin again, so the section doesn't flip at the threshold. */
 const PIN_HYSTERESIS = 24;
@@ -117,7 +122,7 @@ export function AppFrame({ children, send }: { children: ReactNode; send: (messa
   const [topEl, setTopEl] = useState<HTMLDivElement | null>(null);
   const [scroller, setScroller] = useState<HTMLElement | null>(null);
   // The marker is display: contents; its parent is SideNav's scroller.
-  const sessionsRef = useCallback((el: HTMLDivElement | null) => setScroller(el?.parentElement ?? null), []);
+  const bodyRef = useCallback((el: HTMLDivElement | null) => setScroller(el?.parentElement ?? null), []);
   useEffect(() => {
     if (!scroller || !topEl) return;
     const measure = () => {
@@ -131,6 +136,7 @@ export function AppFrame({ children, send }: { children: ReactNode; send: (messa
     return () => observer.disconnect();
   }, [scroller, topEl, pinTop]);
   const agentsShown = isAgentsPath(location.pathname);
+  const agentsRoute = parseAgentsPath(location.pathname);
   const needsYou = useNeedsYou();
   const top = (
     <div ref={setTopEl}>
@@ -144,16 +150,6 @@ export function AppFrame({ children, send }: { children: ReactNode; send: (messa
           onClick={() => closeSurfaces()}
         />
         <AgentsNavItem needsYou={needsYou} isSelected={agentsShown} onClick={() => closeSurfaces()} />
-      </SideNavSection>
-      <SideNavSection title="Navigate">
-        <SideNavItem
-          label="Switch session"
-          icon={Search}
-          onClick={() => {
-            closeSurfaces();
-            setSwitcherOpen(true);
-          }}
-        />
         <SideNavItem
           label="Commands"
           icon={Command}
@@ -191,7 +187,7 @@ export function AppFrame({ children, send }: { children: ReactNode; send: (messa
       className="isolate bg-transparent [&_#astryx-app-shell-main]:overflow-clip"
       sideNav={
         <SideNav
-          aria-label="Sessions and windows"
+          aria-label="Navigation"
           className={`btm-side-nav btm-toolbar-glass${collapsed ? ' btm-side-nav-collapsed' : ''}`}
           collapsible={{
             isCollapsed: collapsed,
@@ -204,8 +200,9 @@ export function AppFrame({ children, send }: { children: ReactNode; send: (messa
           }}
           // Collapsed, the iconless heading renders nothing but SideNav would still pad it.
           header={collapsed ? undefined : <SideNavHeading heading="btmux" className="btm-brand" />}
-          // Pinned above the scrolling session list while that leaves it room.
+          // Pinned above the scrolling nav body while that leaves it room.
           topContent={pinTop ? top : undefined}
+          footer={<FrameStatus />}
           footerIcons={
             <>
               <IconButton
@@ -268,31 +265,45 @@ export function AppFrame({ children, send }: { children: ReactNode; send: (messa
           }
         >
           {!pinTop && top}
-          <div ref={sessionsRef} className="btm-nav-sessions contents">
-            <SideNavSection
-              title="Sessions"
-              // The collapsed rail clips endContent; it gets a nav item below instead.
-              endContent={
-                collapsed ? undefined : (
-                  <IconButton
-                    label="New session"
-                    tooltip="New session"
-                    variant="ghost"
-                    size="sm"
-                    icon={<Plus />}
-                    onClick={newSession}
+          <div ref={bodyRef} className="btm-nav-body contents">
+            {agentsShown ? (
+              <AgentsNav route={agentsRoute} closeSurfaces={() => closeSurfaces()} />
+            ) : (
+              <>
+                <SideNavSection
+                  title="Sessions"
+                  // The collapsed rail clips endContent; it gets a nav item below instead.
+                  endContent={
+                    collapsed ? undefined : (
+                      <IconButton
+                        label="New session"
+                        tooltip="New session"
+                        variant="ghost"
+                        size="sm"
+                        icon={<Plus />}
+                        onClick={newSession}
+                      />
+                    )
+                  }
+                >
+                  <SideNavItem
+                    label="Switch session"
+                    icon={Search}
+                    onClick={() => {
+                      closeSurfaces();
+                      setSwitcherOpen(true);
+                    }}
                   />
-                )
-              }
-            >
-              {/* Session and window names are identifiers. */}
-              <div className="btm-mono contents">{userSessions.map(sessionItem)}</div>
-              {collapsed && <SideNavItem label="New session" icon={Plus} onClick={newSession} />}
-            </SideNavSection>
-            {systemSessions.length > 0 && (
-              <SideNavSection title="System">
-                <div className="btm-mono contents">{systemSessions.map(sessionItem)}</div>
-              </SideNavSection>
+                  {/* Session and window names are identifiers. */}
+                  <div className="btm-mono contents">{userSessions.map(sessionItem)}</div>
+                  {collapsed && <SideNavItem label="New session" icon={Plus} onClick={newSession} />}
+                </SideNavSection>
+                {systemSessions.length > 0 && (
+                  <SideNavSection title="System">
+                    <div className="btm-mono contents">{systemSessions.map(sessionItem)}</div>
+                  </SideNavSection>
+                )}
+              </>
             )}
           </div>
         </SideNav>
@@ -358,5 +369,20 @@ function AgentsNavItem({
       isSelected={isSelected}
       onClick={onClick}
     />
+  );
+}
+
+/** Global status above the footer icons: the tailnet, a reconnect in progress, and the server's stats. */
+function FrameStatus() {
+  const { isCollapsed: rail } = useSideNavCollapse();
+  const config = useStore((state) => state.config);
+  return (
+    <VStack gap={2} hAlign={rail ? 'center' : 'stretch'} paddingBlock={1} data-frame-status>
+      <HStack gap={1} vAlign="center" hAlign={rail ? 'center' : 'start'} wrap="wrap" className="empty:hidden">
+        <TailscaleButton />
+        <ReconnectingIndicator compact={rail} />
+      </HStack>
+      <SysStatBar c={chromePalette(config?.theme ?? null)} collapsed={rail} animations={getAnimations(config)} />
+    </VStack>
   );
 }

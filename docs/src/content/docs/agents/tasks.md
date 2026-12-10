@@ -7,9 +7,10 @@ sidebar:
 A task hands a change to agents from start to finish. A planner can plan it
 first, an implementer agent writes it in a worktree of its own, review stages
 check it one after another, and it ends in a pull request that btmux merges,
-or you do. The **Tasks** tab
+or you do. The **Tasks** page
 in the [Agents view](index.md#agents-view) (`<prefix> + a`) shows where each task stands,
-and puts the ones waiting for you at the top.
+and puts the ones waiting for you at the top. **Needs you**, above it in the
+side nav, lists only those.
 
 <btmux-demo name="tasks" label="Demo: creating a task with a planner, an implementer, and a review stage, answering the implementer's question in its pane, and the pull request merging once its checks pass"></btmux-demo>
 
@@ -28,13 +29,13 @@ The list groups tasks by what they wait for:
 | Finished          | Merged and cleaned up, or canceled                                               |
 
 A task in an [epic](epics.md) shows a badge with the epic's number, such as
-`E3`, which opens the epic in the Epics tab. The filter above the list
-matches titles, task numbers (`#12`), epics (`E3`), repositories, and
+`E3`, which opens the epic on the Epics page. The filter in the page's
+header matches titles, task numbers (`#12`), epics (`E3`), repositories, and
 branches.
 
 `Up` and `Down`, or `j` and `k`, select the next or previous task in the
 list; each task has its own address, `/agents/tasks/<id>`, which
-notifications about it open. `Tab` switches to the next tab, and
+notifications about it open. `Tab` switches to the next page, and
 `<prefix> + a` goes back to your panes.
 
 btmux runs tasks itself, so they keep going while no browser is open, and
@@ -393,7 +394,7 @@ what its agents used, from their [telemetry](usage.md): tokens in and out,
 cost when the agent reports it (Claude Code), and tool calls. A restarted
 step counts its earlier attempts too. The task's **Usage** sums its steps.
 Antigravity CLI reports no telemetry, so its steps show "—". Unlike the Usage
-tab, which keeps a day, the task keeps these numbers.
+page, which keeps a day, the task keeps these numbers.
 
 Once the task has a pull request, the **Pull request** stage ends with
 **Checks** and **Merge**. Each round of checks follows the step whose commit
@@ -412,9 +413,9 @@ reduced motion setting, stops this.
 
 The timeline shows where a task's time went: waiting for the tasks it runs
 after, agents working, reviews, checks, waiting for you, and the merge queue.
-Switch the Tasks tab from **List** to **Timeline** to see every task as a row
+Switch the Tasks page from **List** to **Timeline** to see every task as a row
 on one time axis, newest first, so you also see how tasks overlap. The filter
-above applies to both. Select a row to open its task. The tab remembers your
+applies to both. Select a row to open its task. The page remembers your
 choice for each browser tab. A task's details show its own row above its
 steps; select a step's bar there to go to that step.
 
@@ -451,7 +452,7 @@ task's name sits above its bar.
 ## When a task needs you
 
 A task that waits for you moves to **Needs you** and sends a notification,
-and the Tasks tab shows how many tasks are waiting. The task sends its
+and **Needs you** in the side nav counts the tasks and agents waiting. The task sends its
 agents' notifications: the agent working on the current step doesn't notify on
 its own, such as for a finished turn or a permission prompt, so you hear once,
 and only when the task needs you. A notification about an agent marks its pane
@@ -665,7 +666,7 @@ for other local connections, such as from an MCP client or `curl`, btmux
 looks up the connecting process when the operating system can identify it.
 Agents in panes share your access token, so a request forwarded through
 another process may have no pane to identify. To create a task yourself
-while in a task's window, use the **Tasks** tab or another window.
+while in a task's window, use the **Tasks** page or another window.
 
 ## Configuration
 

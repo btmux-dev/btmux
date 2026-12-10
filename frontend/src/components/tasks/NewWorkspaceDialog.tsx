@@ -246,7 +246,7 @@ export function NewWorkspaceDialog({ isOpen, repo: initialRepo, onClose, onCreat
               <TextInput
                 label="Title"
                 isOptional
-                labelTooltip="How the Workspaces tab lists it. Empty: the prompt's first line, else the branch."
+                labelTooltip="How the Workspaces page lists it. Empty: the prompt's first line, else the branch."
                 value={title}
                 onChange={setTitle}
                 placeholder={prompt.trim().split('\n', 1)[0] || branch.trim() || ref.trim() || 'ws-N'}

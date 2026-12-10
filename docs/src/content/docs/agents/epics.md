@@ -35,22 +35,22 @@ epic. A closed epic takes no tasks.
 
 ## In the Agents view
 
-The [Agents view](index.md#agents-view)'s Epics tab (`/agents/epics`) lists
+The [Agents view](index.md#agents-view)'s Epics page (`/agents/epics`) lists
 epics, one row each: where it stands, its tasks counted by phase ("2
 merged, 1 running, 1 draft"), its planner, and the estimated tokens of its
 included docs. Closed epics wait behind **Show closed epics**. The filter
 matches titles and numbers (`E3`), and Up and Down (or `j` and `k`) move
-through the list. The tab remembers the epic you last selected.
+through the list. The page remembers the epic you last selected.
 
-**New epic** in the tab's header, or the unbound `new-epic` action, asks for
-a title, the goal, which becomes `index.md`, and an optional primary
-repository. Once a repository is given, **Start a planner** starts the
+**New epic** in the page's header, the **+** beside the side nav's
+**Agents** heading, or the unbound `new-epic` action, asks for a title, the
+goal, which becomes `index.md`, and an optional primary repository. Once a repository is given, **Start a planner** starts the
 epic's [planner](#the-planner) there, and **Planner may start tasks** lets
 it start the tasks it creates. The New task form's **Epic** menu puts a
 task in any open epic.
 
-The Tasks tab lists tasks with an `E3` badge for their epic, which opens the
-epic in the Epics tab, and its filter matches `E3` too.
+The Tasks page lists tasks with an `E3` badge for their epic, which opens the
+epic on the Epics page, and its filter matches `E3` too.
 
 Select an epic to show its page (`/agents/epics/3`):
 
@@ -66,7 +66,7 @@ Select an epic to show its page (`/agents/epics/3`):
   repository, asking for one if the epic has none. When its agent is gone,
   **Start new agent** starts another in its workspace. A refused start
   shows why. A closed epic starts none.
-- **Tasks**: the epic's tasks; click one to open it in the Tasks tab. **New
+- **Tasks**: the epic's tasks; click one to open it on the Tasks page. **New
   task** opens the form with the epic chosen.
 - **Docs**: the docs in the order prompts quote them, those included in full
   apart from those by reference, each with its tokens and an **Included**
@@ -288,7 +288,7 @@ that finished meanwhile together. `[epics] notify-planner = false` turns this of
 
 ### Its workspace
 
-The Workspaces tab lists planners' workspaces in a group of their own, with
+The Workspaces page lists planners' workspaces in a group of their own, with
 the epic's number. Closing the epic cleans the workspace up, after the same
 checks as `btmux workspace rm`: uncommitted changes, unpushed commits, or
 programs running there (but the planner) refuse the close, and `btmux epic

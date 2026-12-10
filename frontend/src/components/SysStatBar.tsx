@@ -1,6 +1,7 @@
 import type { LucideIcon } from 'lucide-react';
 import { Cpu, HardDrive, MemoryStick, Network } from 'lucide-react';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
+import type { ReactNode } from 'react';
 import { useSysStats } from '../hooks/useSysStats';
 import type { ChromePalette } from '../lib/chrome-colors';
 import { mix, withAlpha } from '../lib/chrome-colors';
@@ -9,8 +10,8 @@ import { CONNECTION_STATE_LABEL } from '../lib/connectionState';
 
 interface Props {
   c: ChromePalette;
-  barH: number;
-  font: number;
+  /** The rail: each stat's icon over a small bar. */
+  collapsed: boolean;
   animations: boolean;
 }
 
@@ -50,39 +51,112 @@ function fmtPct(used: number, total: number): string {
 // visible whatever the palette's red.
 const MARK_CONTRAST = 3;
 
-function CpuBars({ cpu, c, barH }: { cpu: number[]; c: ChromePalette; barH: number }) {
-  const innerH = Math.round(barH * 0.55);
-  const barW = Math.max(2, Math.round(barH * 0.13));
-  const gap = Math.max(1, Math.round(barW * 0.4));
-  const danger = readableColor(c.danger, c.bodyBg, MARK_CONTRAST);
+const ICON_SIZE = 13;
+/** Rows' meter height, and the rail's. */
+const BAR_H = 4;
+const CPU_H = 12;
+/** The rail's bars under the icons. */
+const RAIL_BAR_W = 24;
 
+/** Load color: accent → warn → danger, as a CPU core's bar. */
+function loadColor(c: ChromePalette, pct: number): string {
+  const danger = readableColor(c.danger, c.bodyBg, MARK_CONTRAST);
+  const t = Math.min(1, pct / 100);
+  return t < 0.6 ? mix(c.accent, c.warn, t / 0.6) : mix(c.warn, danger, (t - 0.6) / 0.4);
+}
+
+/** Usage color: accent, warn past 65%, danger past 85%. */
+function usageColor(c: ChromePalette, fraction: number): string {
+  return fraction > 0.85
+    ? readableColor(c.danger, mix(c.bodyBg, c.fgDim, 0.2), MARK_CONTRAST)
+    : fraction > 0.65
+      ? c.warn
+      : c.accent;
+}
+
+function CpuBars({ cpu, c }: { cpu: number[]; c: ChromePalette }) {
   return (
-    <div
-      style={{
-        display: 'flex',
-        alignItems: 'flex-end',
-        gap: `${gap}px`,
-        height: `${innerH}px`,
-      }}
-    >
+    <div style={{ display: 'flex', alignItems: 'flex-end', gap: '1px', height: `${CPU_H}px`, flex: 1, minWidth: 0 }}>
       {cpu.map((pct, i) => {
-        // Color: green → yellow → red based on load
         const t = Math.min(1, pct / 100);
-        const color = t < 0.6 ? mix(c.accent, c.warn, t / 0.6) : mix(c.warn, danger, (t - 0.6) / 0.4);
-        const h = Math.max(1, Math.round(innerH * Math.max(0.04, t)));
         return (
           <div
             key={i}
             style={{
-              width: `${barW}px`,
-              height: `${h}px`,
-              background: color,
+              flex: '1 1 0',
+              maxWidth: '4px',
+              minWidth: '1px',
+              height: `${Math.max(1, Math.round(CPU_H * Math.max(0.08, t)))}px`,
+              background: loadColor(c, pct),
               borderRadius: '1px',
-              flexShrink: 0,
             }}
           />
         );
       })}
+    </div>
+  );
+}
+
+/** A horizontal meter, `fraction` full. */
+function Bar({ fraction, color, c, width }: { fraction: number; color: string; c: ChromePalette; width?: number }) {
+  return (
+    <div
+      aria-hidden
+      style={{
+        position: 'relative',
+        flex: width ? undefined : 1,
+        width: width ? `${width}px` : undefined,
+        minWidth: 0,
+        height: `${BAR_H}px`,
+        background: withAlpha(c.fgDim, 0.2),
+        borderRadius: '2px',
+        overflow: 'hidden',
+      }}
+    >
+      <div
+        style={{
+          position: 'absolute',
+          insetBlock: 0,
+          insetInlineStart: 0,
+          width: `${Math.round(Math.min(1, Math.max(0, fraction)) * 100)}%`,
+          background: color,
+          borderRadius: '2px',
+        }}
+      />
+    </div>
+  );
+}
+
+function StatIcon({ icon: StatIconType, c }: { icon: LucideIcon; c: ChromePalette }) {
+  return (
+    <span aria-hidden style={{ display: 'flex', color: c.fgMuted, flexShrink: 0 }}>
+      <StatIconType size={ICON_SIZE} />
+    </span>
+  );
+}
+
+function Value({ children }: { children: ReactNode }) {
+  return (
+    <span
+      aria-hidden
+      style={{ color: VALUE_COLOR, minWidth: '4ch', textAlign: 'end', fontVariantNumeric: 'tabular-nums' }}
+    >
+      {children}
+    </span>
+  );
+}
+
+/** One stat: a row beside the icon, or on the rail, a small bar under it. */
+function Stat({ collapsed, children }: { collapsed: boolean; children: ReactNode }) {
+  return (
+    <div
+      style={
+        collapsed
+          ? { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '3px', paddingBlock: '2px' }
+          : { display: 'flex', alignItems: 'center', gap: '8px', minHeight: '18px' }
+      }
+    >
+      {children}
     </div>
   );
 }
@@ -95,85 +169,57 @@ interface UsageMeterProps {
   /** Spoken and shown on hover, e.g. "3.1G of 16.0G used". */
   detail: string;
   c: ChromePalette;
-  barH: number;
-  iconSize: number;
+  collapsed: boolean;
 }
 
-function UsageMeter({ icon: MeterIcon, label, used, total, detail, c, barH, iconSize }: UsageMeterProps) {
-  const pct = total ? Math.min(1, used / total) : 0;
-  const color =
-    pct > 0.85 ? readableColor(c.danger, mix(c.bodyBg, c.fgDim, 0.2), MARK_CONTRAST) : pct > 0.65 ? c.warn : c.accent;
-  const barW = Math.round(barH * 0.9);
-  const innerH = Math.round(barH * 0.55);
+function UsageMeter({ icon, label, used, total, detail, c, collapsed }: UsageMeterProps) {
+  const fraction = total ? Math.min(1, used / total) : 0;
   const percent = fmtPct(used, total);
-
   return (
-    <Tooltip content={`${label}: ${percent}, ${detail}`}>
+    <Tooltip content={`${label}: ${percent}, ${detail}`} placement="end">
       <div
         role="meter"
         aria-label={label}
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={Math.round(pct * 100)}
+        aria-valuenow={Math.round(fraction * 100)}
         aria-valuetext={`${percent}, ${detail}`}
-        style={{ display: 'flex', alignItems: 'center', gap: '5px' }}
       >
-        <span aria-hidden style={{ display: 'flex', color: c.fgMuted, flexShrink: 0 }}>
-          <MeterIcon size={iconSize} />
-        </span>
-        <div
-          aria-hidden
-          style={{
-            position: 'relative',
-            width: `${barW}px`,
-            height: `${Math.round(innerH * 0.55)}px`,
-            background: withAlpha(c.fgDim, 0.2),
-            borderRadius: '2px',
-            overflow: 'hidden',
-          }}
-        >
-          <div
-            style={{
-              position: 'absolute',
-              inset: 0,
-              width: `${Math.round(barW * pct)}px`,
-              background: color,
-              borderRadius: '2px',
-            }}
-          />
-        </div>
-        <span aria-hidden style={{ color: VALUE_COLOR, minWidth: '4ch', fontVariantNumeric: 'tabular-nums' }}>
-          {percent}
-        </span>
+        <Stat collapsed={collapsed}>
+          <StatIcon icon={icon} c={c} />
+          <Bar fraction={fraction} color={usageColor(c, fraction)} c={c} width={collapsed ? RAIL_BAR_W : undefined} />
+          {!collapsed && <Value>{percent}</Value>}
+        </Stat>
       </div>
     </Tooltip>
   );
 }
 
-export function SysStatBar({ c, barH, font, animations }: Props) {
+function Arrow({ children, color, saturation }: { children: ReactNode; color: string; saturation: number }) {
+  return (
+    <span aria-hidden style={{ color, filter: `saturate(${saturation})`, transition: 'filter 200ms ease-out' }}>
+      {children}
+    </span>
+  );
+}
+
+/** The server's CPU, memory, disk, and network, in the side nav above its footer icons. */
+export function SysStatBar({ c, collapsed, animations }: Props) {
   const { stats, state } = useSysStats();
 
   if (!stats) {
     return (
       <div
         role="status"
+        data-sys-stats
         className={state !== 'connected' && animations ? 'animate-pulse' : undefined}
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          height: '100%',
-          padding: '0 13px',
-          color: c.fgDim,
-          borderLeft: `1px solid ${c.borderDim}`,
-          fontSize: `${font}px`,
-        }}
+        style={{ color: c.fgDim, textAlign: collapsed ? 'center' : undefined }}
       >
-        {state === 'connected' ? '—' : CONNECTION_STATE_LABEL[state]}
+        {state === 'connected' || collapsed ? '—' : CONNECTION_STATE_LABEL[state]}
       </div>
     );
   }
 
-  const iconSize = Math.max(11, font + 1);
   const cpuAverage = Math.round(stats.cpu.reduce((a, b) => a + b, 0) / Math.max(1, stats.cpu.length));
   const cpuBusiest = Math.round(Math.max(0, ...stats.cpu));
   const cpuDetail =
@@ -181,30 +227,43 @@ export function SysStatBar({ c, barH, font, animations }: Props) {
       ? `CPU: ${cpuAverage}%`
       : `CPU: ${cpuAverage}% average across ${stats.cpu.length} cores, busiest ${cpuBusiest}%`;
   const netDetail = `Network: ↓ ${fmtBytes(stats.net_rx)}/s received, ↑ ${fmtBytes(stats.net_tx)}/s sent`;
-  const netRxSaturation = networkSaturation(stats.net_rx);
-  const netTxSaturation = networkSaturation(stats.net_tx);
+  const down = (
+    <Arrow color={c.accent} saturation={networkSaturation(stats.net_rx)}>
+      ↓
+    </Arrow>
+  );
+  const up = (
+    <Arrow color={c.warn} saturation={networkSaturation(stats.net_tx)}>
+      ↑
+    </Arrow>
+  );
 
   return (
     <div
+      data-sys-stats
       style={{
         display: 'flex',
-        alignItems: 'center',
-        gap: '16px',
-        height: '100%',
-        padding: '0 13px',
-        borderLeft: `1px solid ${c.borderDim}`,
-        fontSize: `${font}px`,
+        flexDirection: 'column',
+        gap: collapsed ? '6px' : '4px',
+        fontSize: '12px',
+        lineHeight: 1.2,
       }}
     >
-      <Tooltip content={cpuDetail}>
-        <div role="img" aria-label={cpuDetail} style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
-          <span aria-hidden style={{ display: 'flex', color: c.fgMuted, flexShrink: 0 }}>
-            <Cpu size={iconSize} />
-          </span>
-          <CpuBars cpu={stats.cpu} c={c} barH={barH} />
+      <Tooltip content={cpuDetail} placement="end">
+        <div role="img" aria-label={cpuDetail}>
+          <Stat collapsed={collapsed}>
+            <StatIcon icon={Cpu} c={c} />
+            {collapsed ? (
+              <Bar fraction={cpuAverage / 100} color={loadColor(c, cpuAverage)} c={c} width={RAIL_BAR_W} />
+            ) : (
+              <>
+                <CpuBars cpu={stats.cpu} c={c} />
+                <Value>{cpuAverage}%</Value>
+              </>
+            )}
+          </Stat>
         </div>
       </Tooltip>
-
       <UsageMeter
         icon={MemoryStick}
         label="Memory"
@@ -212,8 +271,7 @@ export function SysStatBar({ c, barH, font, animations }: Props) {
         total={stats.mem_total}
         detail={`${fmtBytes(stats.mem_used)} of ${fmtBytes(stats.mem_total)} used`}
         c={c}
-        barH={barH}
-        iconSize={iconSize}
+        collapsed={collapsed}
       />
       {stats.disk && (
         <UsageMeter
@@ -223,52 +281,31 @@ export function SysStatBar({ c, barH, font, animations }: Props) {
           total={stats.disk.total}
           detail={`${fmtBytes(stats.disk.available)} free of ${fmtBytes(stats.disk.total)}`}
           c={c}
-          barH={barH}
-          iconSize={iconSize}
+          collapsed={collapsed}
         />
       )}
-
-      <Tooltip content={netDetail}>
-        <div
-          role="img"
-          aria-label={netDetail}
-          style={{ display: 'flex', alignItems: 'center', gap: '5px', color: c.fgDim }}
-        >
-          <span aria-hidden style={{ display: 'flex', color: c.fgMuted, flexShrink: 0 }}>
-            <Network size={iconSize} />
-          </span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '2px' }}>
-            <span
-              aria-hidden
-              style={{
-                color: c.accent,
-                filter: `saturate(${netRxSaturation})`,
-                fontSize: `${Math.max(8, font - 1)}px`,
-                transition: 'filter 200ms ease-out',
-              }}
-            >
-              ↓
-            </span>
-            <span aria-hidden style={{ color: VALUE_COLOR, minWidth: '4ch', fontVariantNumeric: 'tabular-nums' }}>
-              {fmtBytes(stats.net_rx)}
-            </span>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '2px' }}>
-            <span
-              aria-hidden
-              style={{
-                color: c.warn,
-                filter: `saturate(${netTxSaturation})`,
-                fontSize: `${Math.max(8, font - 1)}px`,
-                transition: 'filter 200ms ease-out',
-              }}
-            >
-              ↑
-            </span>
-            <span aria-hidden style={{ color: VALUE_COLOR, minWidth: '4ch', fontVariantNumeric: 'tabular-nums' }}>
-              {fmtBytes(stats.net_tx)}
-            </span>
-          </div>
+      <Tooltip content={netDetail} placement="end">
+        <div role="img" aria-label={netDetail}>
+          <Stat collapsed={collapsed}>
+            <StatIcon icon={Network} c={c} />
+            {collapsed ? (
+              <span style={{ display: 'flex', gap: '2px', fontSize: '10px' }}>
+                {down}
+                {up}
+              </span>
+            ) : (
+              <span style={{ display: 'flex', flex: 1, justifyContent: 'space-between', gap: '8px' }}>
+                <span style={{ display: 'flex', gap: '2px' }}>
+                  {down}
+                  <Value>{fmtBytes(stats.net_rx)}</Value>
+                </span>
+                <span style={{ display: 'flex', gap: '2px' }}>
+                  {up}
+                  <Value>{fmtBytes(stats.net_tx)}</Value>
+                </span>
+              </span>
+            )}
+          </Stat>
         </div>
       </Tooltip>
     </div>

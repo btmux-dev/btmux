@@ -325,19 +325,20 @@ try {
   const connectionsBeforeUsage = await page.evaluate(
     () => ((window as any).__sockets as WebSocket[]).filter((socket) => socket.url.includes('mirror=1')).length,
   );
-  // Tabs are routes: back returns to the last, and /agents opens the tab shown last.
-  const usageTab = page.locator('[data-tab-strip]').getByRole('link', { name: 'Usage', exact: true });
+  // Pages are routes: back returns to the last, and /agents opens the page shown last.
+  const pageLink = (name: string) => page.locator(`a[data-agents-page="${name}"]`);
+  const usageTab = pageLink('usage');
   assert.equal(await usageTab.getAttribute('href'), '/agents/usage');
   // A modified click is the browser's (a new tab), and leaves this one where it is.
   await page.evaluate(() => {
-    const link = document.querySelector<HTMLElement>('[data-tab-strip] a[href="/agents/usage"]')!;
+    const link = document.querySelector<HTMLElement>('a[data-agents-page="usage"]')!;
     // After React's handlers: keeps the browser from opening the new tab.
     window.addEventListener('click', (e) => e.preventDefault(), { once: true });
     link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true, ctrlKey: true }));
   });
   // Navigating would be synchronous.
   await settled(page);
-  assert.match(page.url(), /\/agents\/live$/, 'a modified click on a tab must not navigate this tab');
+  assert.match(page.url(), /\/agents\/live$/, 'a modified click on a nav item must not navigate this tab');
   await usageTab.click();
   await page.getByRole('heading', { name: 'No usage received yet' }).waitFor();
   await page.waitForURL(/\/agents\/usage$/);
@@ -351,7 +352,7 @@ try {
   });
   await page.waitForURL(/\/agents\/usage$/);
   await page.getByRole('heading', { name: 'No usage received yet' }).waitFor();
-  await page.locator('[data-tab-strip]').getByRole('link', { name: 'Live panes', exact: true }).click();
+  await pageLink('live').click();
   await page.waitForURL(/\/agents\/live$/);
   await replaysShown(page, 4);
   assert.equal(
@@ -362,7 +363,7 @@ try {
     'switching to usage must preserve mirror sockets',
   );
 
-  // The grid's keys work after switching tabs with the mouse or the keyboard.
+  // The grid's keys work after switching pages with the mouse or the keyboard.
   // Numbers and Up/Down follow the list (by urgency), Left/Right the tiles.
   const ids = (selector: string, attribute: string) =>
     page.$$eval(selector, (els, attribute) => els.map((el) => el.getAttribute(attribute)!), attribute);
@@ -391,46 +392,50 @@ try {
   await pressAndExpect('l', tileIds[1]);
   await pressAndExpect('l', tileIds[2]);
   await pressAndExpect('h', tileIds[1]);
-  await page.locator('[data-tab-strip]').getByRole('link', { name: 'Live panes', exact: true }).focus();
+  // A nav item opened from the keyboard hands the keyboard to its page.
   await pressAndExpect('1', rowIds[0]);
-  await page.keyboard.press('ArrowLeft');
-  assert.equal(await selectedTile(), rowIds[0], 'arrow keys on a focused tab belong to the tabs');
+  await pageLink('workspaces').focus();
   await page.keyboard.press('Enter');
   await page.getByRole('heading', { name: 'No workspaces yet' }).waitFor();
   await page.waitForURL(/\/agents\/workspaces$/);
   await page.keyboard.press('2');
   assert.equal(await selectedTile(), rowIds[0], 'grid keys must not move the hidden selection');
-  await page.locator('[data-tab-strip]').getByRole('link', { name: 'Live panes', exact: true }).focus();
+  await pageLink('live').focus();
   await page.keyboard.press('Enter');
   await replaysShown(page, 4);
   await pressAndExpect('2', rowIds[1]);
   await pressAndExpect('1', rowIds[0]);
 
-  // Tab cycles the views and leaves the grid its keys.
-  const selectedView = () => page.locator('[data-agents-view] [data-tab-strip] [aria-current="true"]').innerText();
+  // Tab cycles the pages, in the nav's order, and leaves the grid its keys.
+  const selectedView = () => page.locator('[data-agents-page][aria-current="page"]').getAttribute('data-agents-page');
   await page.keyboard.press('Tab');
   await page.getByRole('heading', { name: 'No usage received yet' }).waitFor();
-  assert.equal(await selectedView(), 'Usage');
+  assert.equal(await selectedView(), 'usage');
+  await page.keyboard.press('Tab');
+  await page.getByRole('heading', { name: 'Nothing needs you' }).waitFor();
+  assert.equal(await selectedView(), 'needs-you');
   await page.keyboard.press('Tab');
   await page.getByRole('heading', { name: 'No epics yet' }).waitFor();
-  assert.equal(await selectedView(), 'Epics');
+  assert.equal(await selectedView(), 'epics');
   await page.keyboard.press('Tab');
   await page.getByRole('heading', { name: 'No tasks yet' }).waitFor();
-  assert.equal(await selectedView(), 'Tasks');
+  assert.equal(await selectedView(), 'tasks');
   await page.keyboard.press('Tab');
   await page.getByRole('heading', { name: 'No workspaces yet' }).waitFor();
-  assert.equal(await selectedView(), 'Workspaces');
+  assert.equal(await selectedView(), 'workspaces');
   await page.keyboard.press('Tab');
   await replaysShown(page, 4);
-  assert.equal(await selectedView(), 'Live panes');
+  assert.equal(await selectedView(), 'live');
   await page.keyboard.press('Shift+Tab');
   await page.getByRole('heading', { name: 'No workspaces yet' }).waitFor();
   await page.keyboard.press('Shift+Tab');
   await page.getByRole('heading', { name: 'No tasks yet' }).waitFor();
-  assert.equal(await selectedView(), 'Tasks');
+  assert.equal(await selectedView(), 'tasks');
   await page.keyboard.press('Shift+Tab');
   await page.getByRole('heading', { name: 'No epics yet' }).waitFor();
-  assert.equal(await selectedView(), 'Epics');
+  assert.equal(await selectedView(), 'epics');
+  await page.keyboard.press('Shift+Tab');
+  await page.getByRole('heading', { name: 'Nothing needs you' }).waitFor();
   await page.keyboard.press('Shift+Tab');
   await page.getByRole('heading', { name: 'No usage received yet' }).waitFor();
   await page.keyboard.press('Shift+Tab');
@@ -1074,7 +1079,7 @@ try {
   await page.setViewportSize({ width: 1440, height: 900 });
 
   // The side nav's Views: Agents is selected here, and counts agents waiting on the user.
-  const nav = page.getByRole('navigation', { name: 'Sessions and windows' });
+  const nav = page.getByRole('navigation', { name: 'Navigation' });
   const expanded = async (on: boolean) => {
     const toggle = nav.getByRole('button', { name: on ? 'Expand sidebar' : 'Collapse sidebar' });
     if (await toggle.count()) await toggle.click();
@@ -1104,6 +1109,96 @@ try {
   await page.waitForURL(/\/s\//);
   await page.locator('[data-agents-view]').waitFor({ state: 'detached' });
   await agentsLink.click();
+  await page.waitForURL(/\/agents\/live$/);
+
+  // Panes and Agents are peers in one frame: only Panes has a status bar, and switching
+  // between them keeps the shown pane's terminal and its socket.
+  const toolbar = page.getByRole('toolbar', { name: 'Terminal controls' });
+  assert.equal(await toolbar.count(), 0, 'the Agents view has a status bar');
+  await nav.getByRole('link', { name: 'Panes', exact: true }).click();
+  await page.waitForURL(/\/s\//);
+  await toolbar.waitFor();
+  const keptPane = await page.evaluate(async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    const state = useStore.getState();
+    const name = decodeURIComponent(location.pathname.split('/')[2]);
+    const session = state.allSessions.find((s: { name: string }) => s.name === name);
+    const pane = state.getActivePaneId(session.id);
+    (window as any).__keptTerminal = state.terminals.get(pane);
+    if (!(window as any).__keptTerminal) throw new Error(`no terminal for ${name}'s pane`);
+    return pane as string;
+  });
+  const keptPaneSockets = () =>
+    page.evaluate(
+      (pane) =>
+        ((window as any).__sockets as WebSocket[]).filter(
+          (socket) => socket.url.includes(`/ws/pane/${pane}`) && !socket.url.includes('mirror=1'),
+        ).length,
+      keptPane,
+    );
+  const socketsBefore = await keptPaneSockets();
+  for (let i = 0; i < 2; i++) {
+    await agentsLink.click();
+    await page.waitForURL(/\/agents\//);
+    await toolbar.waitFor({ state: 'detached' });
+    await nav.getByRole('link', { name: 'Panes', exact: true }).click();
+    await toolbar.waitFor();
+  }
+  await settled(page);
+  assert(
+    await page.evaluate(async (pane) => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      const terminal = useStore.getState().terminals.get(pane);
+      return !!terminal && terminal === (window as any).__keptTerminal;
+    }, keptPane),
+    'switching views remounted the pane terminal',
+  );
+  assert.equal(await keptPaneSockets(), socketsBefore, 'switching views reconnected the pane');
+
+  // The Agents nav: each page with its count, routed, the selected one following the route.
+  await agentsLink.click();
+  await page.waitForURL(/\/agents\/live$/);
+  const liveAgents = await page.evaluate(async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    return String(useStore.getState().agentPanes.size);
+  });
+  assert.notEqual(liveAgents, '0');
+  await nav.locator('[data-page-count="live"]').getByText(liveAgents, { exact: true }).waitFor();
+  await nav.locator('[data-page-count="needs-you"]').getByText('1', { exact: true }).waitFor();
+  for (const [name, path, title] of [
+    ['needs-you', '/agents/needs-you', 'Needs you'],
+    ['epics', '/agents/epics', 'Epics'],
+    ['tasks', '/agents/tasks', 'Tasks'],
+    ['workspaces', '/agents/workspaces', 'Workspaces'],
+    ['usage', '/agents/usage', 'Usage'],
+    ['live', '/agents/live', 'Live panes'],
+  ] as const) {
+    await nav.locator(`a[data-agents-page="${name}"]`).click();
+    await page.waitForURL((u) => u.pathname === path);
+    assert.equal(await page.locator('[data-agents-title]').innerText(), title);
+    assert.equal(await nav.locator(`a[data-agents-page="${name}"]`).getAttribute('aria-current'), 'page');
+  }
+  // The section's + opens what the page's New button does.
+  await nav.locator('a[data-agents-page="epics"]').click();
+  await nav.getByRole('button', { name: 'New epic', exact: true }).click();
+  const newEpic = page.getByRole('dialog', { name: 'New epic' });
+  await newEpic.waitFor();
+  await page.keyboard.press('Escape');
+  await newEpic.waitFor({ state: 'hidden' });
+  // Collapsed, the + is a nav item after Usage, as New session is after the sessions, and the stats
+  // are a column of icons over small bars, each with its full numbers.
+  await expanded(false);
+  await nav.getByRole('button', { name: 'New epic', exact: true }).waitFor();
+  assert.equal(await nav.locator('[data-page-count]').count(), 0, 'the rail shows counts');
+  for (const name of ['Memory', 'Server home volume'])
+    assert.match((await nav.getByRole('meter', { name, exact: true }).getAttribute('aria-valuetext')) ?? '', /^\d+%, /);
+  await nav.getByRole('img', { name: /^CPU: \d+%/ }).waitFor();
+  await nav.getByRole('img', { name: /^Network: / }).waitFor();
+  await nav.getByRole('link', { name: 'Panes', exact: true }).click();
+  await nav.getByRole('button', { name: 'New session', exact: true }).waitFor();
+  await agentsLink.click();
+  await expanded(true);
+  await nav.locator('a[data-agents-page="live"]').click();
   await page.waitForURL(/\/agents\/live$/);
 
   // `start-view` decides what / opens.

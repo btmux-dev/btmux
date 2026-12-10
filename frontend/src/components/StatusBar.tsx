@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { TabList, Tab } from '@astryxdesign/core/TabList';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Button } from '@astryxdesign/core/Button';
@@ -15,23 +15,18 @@ import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
 import { NARROW_QUERY } from '../lib/touch';
 import { useStore, type FileBrowserMode } from '../state/store';
-import { chromePalette } from '../lib/chrome-colors';
 import { sortWindows, WINDOW_MRU_EVENT } from '../state/windowMru';
 import { getAnimations, getWindowSort } from '../state/configDefaults';
 import { openFileBrowserFiles } from '../lib/openFileBrowserFiles';
 import type { ClientMessage } from '../protocol/messages';
-import { SysStatBar } from './SysStatBar';
 import { editorButton } from './EditorIcon';
 import { runAction } from '../hooks/useKeybindings';
-import { TailscaleButton } from './TailscaleButton';
 import { MultipassButton } from './MultipassButton';
 import { EditorMenu } from './EditorMenu';
 import { ChatMenu, chatMenuItems, useChatMenuState } from './ChatMenu';
 import { newChat } from '../lib/chat/agents';
 import type { AgentCli } from '../generated/protocol';
-import { ReconnectingIndicator } from './ConnectionBanner';
 import type { AgentState } from '../state/types';
-import { isAgentsPath, showPanes } from '../lib/views';
 
 /** A window shows its most urgent agent; a result to read outranks one that resumes by itself. */
 const AGENT_ORDER: readonly AgentState[] = ['blocked', 'working', 'done', 'waiting', 'idle', 'unknown'];
@@ -46,8 +41,6 @@ export function StatusBar({ sessionId, send }: { sessionId: string; send: (messa
   const keyOverlay = useStore((state) => state.keyOverlay);
   const overviewOpen = useStore((state) => state.overviewOpen);
   const navigate = useNavigate();
-  // In the Agents view no window is shown; a window's tab goes back to the panes.
-  const agentsShown = isAgentsPath(useLocation().pathname);
   const narrow = useMediaQuery(NARROW_QUERY);
   useSyncExternalStore(
     (callback) => {
@@ -71,7 +64,6 @@ export function StatusBar({ sessionId, send }: { sessionId: string; send: (messa
   const openFiles = (mode: FileBrowserMode) => {
     if (!pane) return;
     closeModals();
-    showPanes(navigate, sessions);
     if (mode === 'files') void openFileBrowserFiles(pane.id, pane.cwd ?? null);
     else state().setFileBrowserOpen(true, pane.cwd ?? null, pane.id, mode);
   };
@@ -97,7 +89,6 @@ export function StatusBar({ sessionId, send }: { sessionId: string; send: (messa
     onNew: (agent: AgentCli) => {
       closeModals();
       state().setFileBrowserOpen(false);
-      showPanes(navigate, sessions);
       newChat(session.id, agent);
     },
   };
@@ -152,7 +143,7 @@ export function StatusBar({ sessionId, send }: { sessionId: string; send: (messa
         }}
       />
       <TabList
-        value={agentsShown ? '' : (activeWindow?.id ?? '')}
+        value={activeWindow?.id ?? ''}
         onChange={(id) => {
           const index = session.windows.findIndex((item) => item.id === id);
           if (index < 0) return;
@@ -209,11 +200,7 @@ export function StatusBar({ sessionId, send }: { sessionId: string; send: (messa
           );
         })}
       </TabList>
-      <ReconnectingIndicator />
       {prefixActive && <KeyCap keys={config?.prefix ?? 'C-a'} />}
-      <HStack gap={1} className="hidden lg:flex">
-        <SysStatBar c={chromePalette(config?.theme ?? null)} barH={28} font={12} animations={getAnimations(config)} />
-      </HStack>
       <MultipassButton />
       {narrow ? (
         // Phones: one menu, so the window tabs keep their room.
@@ -304,7 +291,6 @@ export function StatusBar({ sessionId, send }: { sessionId: string; send: (messa
           />
         </>
       )}
-      <TailscaleButton />
     </HStack>
   );
 }

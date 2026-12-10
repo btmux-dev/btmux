@@ -72,6 +72,14 @@ actions, saved state, and API types can change in any release.
 
 ### Changed
 
+- Panes and Agents are peer views in one frame. The side nav keeps the
+  views, Commands, the server's CPU, memory, disk, and network (moved from
+  the status bar, also on the collapsed nav), the tailnet button, and the
+  reconnecting spinner in both; below them, Panes lists sessions and Agents
+  its pages, which replace its tabs: **Needs you** (new, the tasks waiting
+  on you), Epics, Tasks, Workspaces, Live panes, and Usage, with counts, a
+  **+** to create, and recent tasks and epics. The status bar, key bar, and
+  phone dock show only in Panes, and the Tasks filter moved into its header.
 - The task timeline shows the time a task waited for the tasks it runs after
   as its own dashed bar, **Waiting on tasks**, rather than as setup, and a
   task still blocked shows on the timeline with a bar that grows until it

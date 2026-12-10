@@ -4,7 +4,7 @@ sidebar:
   order: 6
 ---
 
-Open **Usage** in the [Agents view](index.md#agents-view) (`<prefix> + a`, then Tab twice, or `/agents/usage`) to see plan limits
+Open **Usage** in the [Agents view](index.md#agents-view) (`<prefix> + a`, then **Usage** in the side nav, or `/agents/usage`) to see plan limits
 and per-model totals for tokens, completed requests, tool calls, and reported cost.
 
 ## Collecting usage

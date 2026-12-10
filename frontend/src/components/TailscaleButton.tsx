@@ -137,7 +137,7 @@ function Details({ status, open }: { status: TailscaleStatus; open: boolean }) {
   );
 }
 
-/** The tailnet address of a server started with `--tailscale`; `lg` is the phone dock's, on the left. */
+/** The tailnet address of a server started with `--tailscale`; `sm` is the side nav's, `lg` the phone dock's. */
 export function TailscaleButton({ size = 'sm' }: { size?: 'sm' | 'lg' }) {
   const status = useStore((state) => state.tailscale);
   const [open, setOpen] = useState(false);
@@ -149,7 +149,7 @@ export function TailscaleButton({ size = 'sm' }: { size?: 'sm' | 'lg' }) {
       <Popover
         label="Tailnet"
         placement="above"
-        alignment={size === 'lg' ? 'start' : 'end'}
+        alignment="start"
         width={360}
         onOpenChange={setOpen}
         content={<Details status={status} open={open} />}
