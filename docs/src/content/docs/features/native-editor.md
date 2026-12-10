@@ -225,10 +225,10 @@ activity for 120 seconds marks it as unresponsive.
 TypeScript 7 has its own language server, and typescript-language-server
 can't use it. So when a TypeScript or JavaScript file's project has
 TypeScript 7 or newer in `node_modules`, btmux runs that TypeScript's server
-(`tsc --lsp --stdio`, the `tsc` server) instead, rooted at the directory
-holding `node_modules`. Other projects keep typescript-language-server,
-rooted the same way, so a package with its own older TypeScript in a
-monorepo gets that TypeScript. A
+(`tsc --lsp --stdio`, the `tsc` server) instead, rooted at the outermost
+directory whose `node_modules` holds that TypeScript. Other projects keep
+typescript-language-server, rooted the same way, so a package with its own
+older TypeScript in a monorepo gets that TypeScript. A
 `[language-server.typescript-language-server]` or `[language-server.tsc]`
 table, or your own `[[language]]` for the file, turns this off; a language
 you list `tsc` for runs the project's TypeScript 7 when it has one.

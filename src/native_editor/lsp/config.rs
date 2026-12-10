@@ -447,8 +447,8 @@ const TSC: &str = "tsc";
 /// resolves it.
 #[derive(Debug, Clone)]
 struct Typescript {
-    /// The directory whose `node_modules` holds it, within the file's root
-    /// (else that root): its servers' root.
+    /// The outermost directory within the file's root whose `node_modules`
+    /// holds it (else that root): its servers' root.
     home: PathBuf,
     /// Its native `tsc`, which has its own server, if it is 7 or newer.
     native: Option<PathBuf>,
@@ -463,11 +463,27 @@ fn find_typescript(dir: &Path, root: &Path, linux: bool) -> Option<Typescript> {
             .is_file()
             .then_some((ancestor, package))
     })?;
-    let home = if home.starts_with(root) { home } else { root };
+    let home = if home.starts_with(root) {
+        // Projects above it linking the same package (pnpm links one into
+        // each) share its server.
+        let real = std::fs::canonicalize(&package).ok();
+        home.ancestors()
+            .take_while(|ancestor| ancestor.starts_with(root))
+            .filter(|ancestor| {
+                real.is_some()
+                    && std::fs::canonicalize(ancestor.join("node_modules/typescript")).ok() == real
+            })
+            .last()
+            .unwrap_or(home)
+    } else {
+        root
+    };
     let native = typescript_major(&package)
         .is_some_and(|major| major >= 7)
         .then(|| native_tsc(&package, linux))
-        .flatten();
+        .flatten()
+        // A guest runs only what its mounts hold.
+        .filter(|program| !linux || sandbox(program).is_some());
     Some(Typescript {
         home: home.to_path_buf(),
         native,
@@ -735,6 +751,19 @@ mod tests {
         std::fs::write(new.join("package.json"), "{}").unwrap();
         let old = repo.join("packages/old");
         install(&old, "5.9.3", Some(true));
+        // pnpm links the root's into each package that depends on it.
+        #[cfg(unix)]
+        let linked = {
+            let linked = repo.join("packages/linked");
+            std::fs::create_dir_all(linked.join("node_modules")).unwrap();
+            std::fs::write(linked.join("package.json"), "{}").unwrap();
+            std::os::unix::fs::symlink(
+                repo.join("node_modules/typescript"),
+                linked.join("node_modules/typescript"),
+            )
+            .unwrap();
+            linked
+        };
         // Elsewhere, TypeScript 7 without a binary that would run.
         let broken = dir.join("broken");
         std::fs::create_dir_all(broken.join(".git")).unwrap();
@@ -775,6 +804,11 @@ mod tests {
             // the monorepo's.
             assert_eq!(servers(&builtin, &old.join(file)), language_server(&old));
         }
+        #[cfg(unix)]
+        assert_eq!(
+            servers(&builtin, &linked.join("src/a.ts")),
+            tsc(&repo, Some(&program))
+        );
         // No binary for this platform, or one that won't run: `tsc` couldn't.
         assert_eq!(
             servers(&builtin, &broken.join("src/a.ts")),
