@@ -320,18 +320,54 @@ pub async fn context(state: &AppState, id: EpicId) -> Result<EpicContext, String
 /// Creates an epic and its folder, with `index.md` from its body, and
 /// starts its planner if asked. A planner is refused from the panes of an
 /// unfinished task or another epic's planner.
+/// Why an epic wasn't created, or, with `created`, why its planner didn't
+/// start once it was.
+#[derive(Debug)]
+pub struct CreateError {
+    pub message: String,
+    pub created: Option<EpicId>,
+}
+
+impl From<String> for CreateError {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            created: None,
+        }
+    }
+}
+
+impl From<&str> for CreateError {
+    fn from(message: &str) -> Self {
+        message.to_string().into()
+    }
+}
+
+impl From<CreateError> for String {
+    fn from(error: CreateError) -> Self {
+        error.message
+    }
+}
+
+impl std::fmt::Display for CreateError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
 pub async fn create(
     state: &AppState,
     caller: TaskCaller,
     new: NewEpic,
-) -> Result<EpicSummary, String> {
+) -> Result<EpicSummary, CreateError> {
     if new.planner || new.from_workspace.is_some() {
         if let Some(role) = crate::tasks::control::role_of(state, caller).await {
             return Err(format!(
                 "This pane is {}, which can't start an epic's planner. Suggest it to the user \
 instead.",
                 describe_role(role)
-            ));
+            )
+            .into());
         }
     }
     // A disconnected client mustn't leave it halfway.
@@ -348,7 +384,7 @@ fn describe_role(role: Role) -> String {
     }
 }
 
-async fn create_inner(state: &AppState, new: NewEpic) -> Result<EpicSummary, String> {
+async fn create_inner(state: &AppState, new: NewEpic) -> Result<EpicSummary, CreateError> {
     // One line: it heads index.md.
     let title = new.title.split_whitespace().collect::<Vec<_>>().join(" ");
     let title = title.as_str();
@@ -359,16 +395,14 @@ async fn create_inner(state: &AppState, new: NewEpic) -> Result<EpicSummary, Str
         return Err("The title has control characters".into());
     }
     if title.len() > super::MAX_TITLE {
-        return Err(format!(
-            "The title is longer than {} bytes",
-            super::MAX_TITLE
-        ));
+        return Err(format!("The title is longer than {} bytes", super::MAX_TITLE).into());
     }
     if new.body.len() > crate::tasks::MAX_BODY {
         return Err(format!(
             "The description is longer than {} KiB",
             crate::tasks::MAX_BODY / 1024
-        ));
+        )
+        .into());
     }
     let mut repo = new
         .repo
@@ -398,7 +432,7 @@ async fn create_inner(state: &AppState, new: NewEpic) -> Result<EpicSummary, Str
         folder::create(&dir, &title, &new.body).await
     };
     if let Err(error) = created {
-        return Err(format!("Can't create the epic's docs: {error}"));
+        return Err(format!("Can't create the epic's docs: {error}").into());
     }
     refresh(&epics, id).await;
     epics.add(super::Epic {
@@ -411,9 +445,10 @@ async fn create_inner(state: &AppState, new: NewEpic) -> Result<EpicSummary, Str
         None => Ok(()),
     };
     if let Err(error) = started {
-        return Err(format!(
-            "E{id} was created, but its planner didn't start: {error}"
-        ));
+        return Err(CreateError {
+            message: format!("E{id} was created, but its planner didn't start: {error}"),
+            created: Some(id),
+        });
     }
     let mgr = state.read().await;
     summary(&mgr, &mgr.tasks.list(), id).ok_or_else(|| "The epic was deleted".into())

@@ -62,7 +62,6 @@ export const PLANNER_BADGE: Record<PlannerState, 'neutral' | 'info' | 'success' 
   none: 'neutral',
   setup: 'info',
   failed: 'error',
-  starting: 'info',
   running: 'success',
   stopped: 'warning',
 };
@@ -82,14 +81,14 @@ function usePanes(): Map<string, PaneSnapshot> {
   );
 }
 
-/** Epic `id`'s planner: its workspace, its agent's pane while that exists, and where it stands. */
-export function usePlanner(id: number, now: number) {
+/** The epic's planner: its workspace, its agent's pane while that exists, and where it stands. */
+export function usePlanner(epic: EpicView) {
   const workspaces = useStore((s) => s.workspaces);
-  const ws = useMemo(() => plannerWorkspace(id, workspaces), [id, workspaces]);
+  const ws = useMemo(() => plannerWorkspace(epic.id, workspaces), [epic.id, workspaces]);
   const panes = usePanes();
-  const paneId = ws?.agent?.pane_id;
+  const paneId = epic.planner_pane ?? ws?.agent?.pane_id;
   const pane = paneId ? panes.get(paneId) : undefined;
-  return { ws, pane, state: plannerState(ws, pane, now) };
+  return { ws, pane, state: plannerState(epic, ws) };
 }
 
 interface Confirm {
@@ -317,7 +316,6 @@ export function EpicPage({ epic, tasks, now, request, send, taskRow, onNewTask, 
       {actions}
       <PlannerSection
         epic={epic}
-        now={now}
         busy={isBusy('start_planner')}
         onStart={(start) => void act({ type: 'start_planner', ...start }, "Can't start the planner")}
         onGoToPane={onGoToPane}
@@ -398,18 +396,16 @@ export function EpicPage({ epic, tasks, now, request, send, taskRow, onNewTask, 
 /** Where the epic's planner works and whether its agent runs, or a form to start one. */
 function PlannerSection({
   epic,
-  now,
   busy,
   onStart,
   onGoToPane,
 }: {
   epic: EpicView;
-  now: number;
   busy: boolean;
   onStart: (start: { repo?: string; planner_starts: boolean }) => void;
   onGoToPane: (paneId: string) => void;
 }) {
-  const { ws, pane, state } = usePlanner(epic.id, now);
+  const { ws, pane, state } = usePlanner(epic);
   const [repo, setRepo] = useState('');
   const [starts, setStarts] = useState(epic.planner_starts);
   // Follows the epic until changed here.

@@ -9,7 +9,6 @@ import { Switch } from '@astryxdesign/core/Switch';
 import { dialogSize } from '../../lib/dialogSize';
 import { layerTakesEscape } from '../../lib/layerEscape';
 import type { EpicView, NewEpic } from '../../generated/protocol';
-import type { ClientMessage } from '../../protocol/messages';
 import { useStore } from '../../state/store';
 import { RepoField } from './NewTaskDialog';
 import { PLANNER_STARTS_TIP, PLANNER_TIP } from './EpicPage';
@@ -18,7 +17,6 @@ interface Props {
   isOpen: boolean;
   /** The primary repository to start from, such as the active pane's. */
   repo: string;
-  request: (msg: ClientMessage) => Promise<string | null>;
   onClose: () => void;
   /** Called with the new epic's number. */
   onCreated: (id: number) => void;
@@ -42,7 +40,7 @@ function listed(id: number): Promise<void> {
 }
 
 /** An epic: a goal, which becomes its index.md, an optional primary repository, and its planner there. */
-export function NewEpicDialog({ isOpen, repo: initialRepo, request, onClose, onCreated }: Props) {
+export function NewEpicDialog({ isOpen, repo: initialRepo, onClose, onCreated }: Props) {
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [repo, setRepo] = useState('');
@@ -81,7 +79,7 @@ export function NewEpicDialog({ isOpen, repo: initialRepo, request, onClose, onC
       title: title.trim(),
       body,
       ...(repo.trim() && { repo: repo.trim() }),
-      ...(withPlanner && { planner_starts: plannerStarts }),
+      ...(withPlanner && { planner: true, planner_starts: plannerStarts }),
     };
     setSubmitting(true);
     setError(null);
@@ -91,17 +89,20 @@ export function NewEpicDialog({ isOpen, repo: initialRepo, request, onClose, onC
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(epic),
       });
-      if (!response.ok) {
+      // Created, but its planner didn't start: its page can start one.
+      const createdId = Number(response.headers.get('X-Btmux-Epic'));
+      if (!response.ok && !createdId) {
         setError((await response.text()) || response.statusText);
         return;
       }
-      const created = (await response.json()) as EpicView;
+      const refused = response.ok ? null : (await response.text()) || response.statusText;
+      const created = response.ok ? ((await response.json()) as EpicView).id : createdId;
       // Its page shows once the broadcast listing it arrives, which may follow the reply.
-      await listed(created.id);
-      useStore.getState().showToast(`Epic E${created.id} created: ${created.title}`, 'success');
-      // Started apart, so a refusal, which the control socket toasts, leaves the epic to start one from its page.
-      if (withPlanner) await request({ type: 'epic_action', id: created.id, action: { type: 'start_planner' } });
-      onCreated(created.id);
+      await listed(created);
+      const { showToast } = useStore.getState();
+      if (refused) showToast(refused, 'error', { persistent: true });
+      else showToast(`Epic E${created} created: ${title.trim()}`, 'success');
+      onCreated(created);
       onClose();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));

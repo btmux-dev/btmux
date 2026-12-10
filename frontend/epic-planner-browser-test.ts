@@ -170,7 +170,12 @@ try {
     assert.equal(await form.getByRole('switch', { name: 'Planner may start tasks' }).count(), 0);
     await planner.click();
     await form.getByRole('switch', { name: 'Planner may start tasks' }).waitFor();
+    // The create request starts it, so it starts even if the tab goes away before the reply.
+    const request = page.waitForRequest((r) => r.method() === 'POST' && new URL(r.url()).pathname === '/api/epics');
     await form.getByRole('button', { name: 'Create epic' }).click();
+    const sent = (await request).postDataJSON() as { planner?: boolean; planner_starts?: boolean };
+    assert.equal(sent.planner, true);
+    assert.equal(sent.planner_starts, false);
     await form.waitFor({ state: 'hidden' });
     await page.waitForURL(/\/agents\/epics\/4$/);
     const section = page.locator('[data-epic-page="4"] [data-epic-planner]');
@@ -201,6 +206,25 @@ try {
       { timeout: 30_000, message: 'no new planner agent' },
     );
     assert.equal((await planner4())!.id, ws.id);
+    await page.locator('[data-epic-page="4"] [data-epic-planner="running"]').waitFor({ timeout: 30_000 });
+  });
+
+  await step('an agent that exits while its pane stays counts as gone', async () => {
+    const ws = (await planner4())!;
+    const pane = ws.agent!.pane_id!;
+    rmSync(agentFile('epic-planner-pane'));
+    const interrupted = await rest('POST', `/api/panes/${pane}/input`, { keys: ['C-c'] });
+    assert.equal(interrupted.status, 200, String(interrupted.body));
+    const section = page.locator('[data-epic-page="4"] [data-epic-planner="stopped"]');
+    await section.waitFor({ timeout: 30_000 });
+    await page.locator('[data-epic-row="4"] [data-epic-row-planner="stopped"]').waitFor();
+    // Its pane is still there to go to.
+    await section.locator(`[data-epic-planner-pane="${pane}"]`).waitFor();
+    await section.getByRole('button', { name: 'Start new agent' }).click();
+    await poll(() => existsSync(agentFile('epic-planner-pane')), {
+      timeout: 30_000,
+      message: 'no new planner agent',
+    });
     await page.locator('[data-epic-page="4"] [data-epic-planner="running"]').waitFor({ timeout: 30_000 });
   });
 

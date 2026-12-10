@@ -1,11 +1,4 @@
-import type {
-  CompactedDoc,
-  CompactionPhase,
-  EpicView,
-  PaneSnapshot,
-  TaskView as Task,
-  Workspace,
-} from '../generated/protocol';
+import type { CompactedDoc, CompactionPhase, EpicView, TaskView as Task, Workspace } from '../generated/protocol';
 import { taskGroup } from './tasks';
 
 /** Where an epic stands: open while a task is unfinished, idle once all finished (or before it has any). */
@@ -133,31 +126,24 @@ export function plannerWorkspace(id: number, workspaces: Workspace[]): Workspace
   return found;
 }
 
-/** Where a planner stands: none, its workspace being set up or failed, or its agent starting, running, or gone. */
-export type PlannerState = 'none' | 'setup' | 'failed' | 'starting' | 'running' | 'stopped';
+/** Where a planner stands: none, its workspace being set up or failed, or its agent running or gone. */
+export type PlannerState = 'none' | 'setup' | 'failed' | 'running' | 'stopped';
 
 export const PLANNER_STATE_LABELS: Record<PlannerState, string> = {
   none: 'No planner',
   setup: 'Planner setting up',
   failed: 'Planner setup failed',
-  starting: 'Planner starting',
   running: 'Planner running',
   stopped: 'Planner stopped',
 };
 
-/** How long after btmux starts a planner any program in its pane is taken for it, as `LAUNCH_GRACE`. */
-const LAUNCH_GRACE = 60;
-
 /**
- * The state of a planner in `ws`, with `pane` its agent's pane if that still exists. Its agent runs while it
- * reports a status, or for a short while after btmux started it.
+ * The state of the epic's planner in `ws`. Whether its agent runs is the server's call (`planner_pane`), as it
+ * decides whether a new one may start.
  */
-export function plannerState(ws: Workspace | undefined, pane: PaneSnapshot | undefined, now: number): PlannerState {
+export function plannerState(epic: Pick<EpicView, 'planner_pane'>, ws: Workspace | undefined): PlannerState {
   if (!ws) return 'none';
   if (ws.phase === 'setup') return 'setup';
   if (ws.phase === 'error') return 'failed';
-  const agent = ws.agent;
-  if (!agent || agent.error || !pane) return 'stopped';
-  if (pane.agent_status.state !== 'unknown') return 'running';
-  return agent.launched_at != null && now - agent.launched_at < LAUNCH_GRACE ? 'starting' : 'stopped';
+  return epic.planner_pane ? 'running' : 'stopped';
 }

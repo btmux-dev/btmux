@@ -318,10 +318,13 @@ an optional `doc`, `accept` with the compaction's `number`, the `head`
 reviewed, and for conflicts `resolutions` (`{"design.md": "current"}` or
 `"compacted"`) with `current`, the compaction's `conflicts_at`, and
 `discard` with its `number`. `POST /api/epics` and `create_epic` take
-`planner`, `planner_starts`, and `from_workspace`. `POST /api/tasks` and
-`create_task` take `epic`, and the task action `set_epic` takes `epic`
-(`null` leaves), as do `update_draft` and `start`, which change it only if
-the rest succeeds.
+`planner`, `planner_starts`, and `from_workspace`; if the epic is created
+but its planner doesn't start, the error's `X-Btmux-Epic` header gives the
+epic's number. Epics, as tabs and `GET /api/epics` get them, carry
+`planner_pane`, the pane their planner's agent runs in while it runs.
+`POST /api/tasks` and `create_task` take `epic`, and the task action
+`set_epic` takes `epic` (`null` leaves), as do `update_draft` and `start`,
+which change it only if the rest succeeds.
 
 ## Configuration
 

@@ -186,7 +186,6 @@ export function EpicsView({
               key={epic.id}
               epic={epic}
               tasks={tasks.filter((t) => t.epic === epic.id)}
-              now={now}
               isSelected={epic === selected}
               onSelect={() => onSelect(epic.id)}
             />
@@ -211,7 +210,6 @@ export function EpicsView({
       <NewEpicDialog
         isOpen={creating !== null}
         repo={creating ?? ''}
-        request={request}
         onClose={() => onCreatingChange(null)}
         onCreated={(id) => onSelect(id)}
       />
@@ -280,20 +278,18 @@ export function EpicsView({
 function EpicRow({
   epic,
   tasks,
-  now,
   isSelected,
   onSelect,
 }: {
   epic: EpicView;
   /** Its tasks. */
   tasks: Task[];
-  now: number;
   isSelected: boolean;
   onSelect: () => void;
 }) {
   const status = epicStatus(epic, tasks);
   const waiting = needsYou(tasks);
-  const planner = usePlanner(epic.id, now).state;
+  const planner = usePlanner(epic).state;
   return (
     <ListItem
       data-epic-row={epic.id}

@@ -91,6 +91,19 @@ pub fn agent_pane(mgr: &SessionManager, ws: &Workspace) -> Option<Uuid> {
     running.then_some(pane)
 }
 
+/// Publishes where epics' planner agents run, for tabs to show, as
+/// `agent_pane` decides whether one may start.
+pub fn sync_running(mgr: &SessionManager) {
+    let running = mgr
+        .workspaces
+        .list()
+        .into_iter()
+        .filter(|w| !w.cleaned_up())
+        .filter_map(|w| Some((w.owner?.epic()?, agent_pane(mgr, &w)?)))
+        .collect();
+    mgr.epics.set_planner_panes(running);
+}
+
 /// The epic whose planner runs in `pane`, if one does.
 pub fn epic_of_agent(mgr: &SessionManager, pane: Uuid) -> Option<EpicId> {
     mgr.workspaces.list().into_iter().find_map(|w| {

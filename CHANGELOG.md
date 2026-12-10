@@ -31,12 +31,11 @@ actions, saved state, and API types can change in any release.
   `btmux epic`, `btmux task create --epic`, `btmux task set-epic`, REST, and
   MCP manage them; `[epics] context-warn-tokens` warns when the quoted docs
   grow large.
-- Epics in the Agents view: the Tasks tab folds each epic's tasks under one
-  row with its progress and tokens, and an epic's page has its group
-  actions, tasks, docs (with token counts, the included switch, and editing
-  in the native editor), and history with diffs and revert. **New epic**,
-  the `new-epic` action, and an Epic menu in the New task form; a task's
-  details link its epic and show its step's tokens at launch.
+- Epics in the Agents view: an epic's page has its group actions, tasks,
+  docs (with token counts, the included switch, and editing in the native
+  editor), and history with diffs and revert. **New epic**, the `new-epic`
+  action, and an Epic menu in the New task form; a task's details link its
+  epic and show its step's tokens at launch.
 - An epic's planner: an agent in a workspace of the epic's repository that
   splits its goal into draft tasks, keeps its docs current, and hears when
   its tasks finish (`btmux epic create --planner`, `--from-workspace` for a

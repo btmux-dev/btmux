@@ -26,6 +26,9 @@ pub fn routes() -> Router<AppState> {
         .route("/api/epics/{epic_id}/compaction", get(epic_compaction))
 }
 
+/// Names the epic a create made before its planner was refused.
+const CREATED_EPIC: &str = "x-btmux-epic";
+
 /// The most commits a history lists.
 const HISTORY: usize = 500;
 /// Lines of context around a commit's changes.
@@ -56,11 +59,12 @@ pub(crate) async fn list_epics(State(state): State<AppState>) -> Response {
     tag = "Epics",
     operation_id = "create-an-epic",
     summary = "Create an epic",
-    description = "Creates an epic and its docs folder, a Git repository in btmux's state with `index.md` from the body and an empty `log.md`. Tasks join it with `epic` when created, or the `set_epic` task action. With `planner`, starts its planner in a workspace in `repo`; with `from_workspace`, a standalone workspace becomes its planner's. A planner is refused from the panes of an unfinished task or of a planner; one that didn't start is an error naming the epic, which stays.",
+    description = "Creates an epic and its docs folder, a Git repository in btmux's state with `index.md` from the body and an empty `log.md`. Tasks join it with `epic` when created, or the `set_epic` task action. With `planner`, starts its planner in a workspace in `repo`; with `from_workspace`, a standalone workspace becomes its planner's. A planner is refused from the panes of an unfinished task or of a planner; one that didn't start is an error naming the epic, which stays, and its `X-Btmux-Epic` header gives its number.",
     request_body = NewEpic,
     responses(
         (status = 200, description = "The new epic", body = EpicSummary),
-        (status = 400, description = "An invalid epic, or no state directory to keep its docs in", body = String, content_type = "text/plain"),
+        (status = 400, description = "An invalid epic, or no state directory to keep its docs in; or the epic was created but its planner didn't start", body = String, content_type = "text/plain",
+            headers(("X-Btmux-Epic" = u64, description = "The epic created before its planner was refused"))),
     ),
 ))]
 pub(crate) async fn create_epic(
@@ -75,7 +79,16 @@ pub(crate) async fn create_epic(
     );
     match control::create(&state, caller, new).await {
         Ok(epic) => Json(epic).into_response(),
-        Err(error) => (StatusCode::BAD_REQUEST, error).into_response(),
+        // Created, its planner refused: the header names it.
+        Err(error) => match error.created {
+            Some(id) => (
+                StatusCode::BAD_REQUEST,
+                [(CREATED_EPIC, id.to_string())],
+                error.message,
+            )
+                .into_response(),
+            None => (StatusCode::BAD_REQUEST, error.message).into_response(),
+        },
     }
 }
 

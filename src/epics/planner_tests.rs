@@ -318,7 +318,10 @@ async fn tasks_agents_and_planners_start_no_planners() {
         planner: true,
         ..Default::default()
     };
-    let refused = control::create(&state, from(pane), new).await.unwrap_err();
+    let refused = control::create(&state, from(pane), new)
+        .await
+        .unwrap_err()
+        .message;
     assert!(
         refused.contains("can't start an epic's planner"),
         "{refused}"
