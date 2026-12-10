@@ -220,6 +220,95 @@ pub async fn docs_at(dir: &Path, commit: &str) -> Result<BTreeMap<String, String
     Ok(docs)
 }
 
+/// Reverts `commit` with a new commit: refused for the folder's first
+/// commit, one outside its history, and one later edits conflict with.
+pub async fn revert(dir: &Path, commit: &str) -> Result<(), String> {
+    let commit = commit.trim();
+    if commit.len() < 4 || !commit.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(format!("{commit:?} isn't a commit"));
+    }
+    let missing = || format!("No commit {commit} in the epic's history");
+    let full = git(
+        dir,
+        &[
+            "rev-parse",
+            "--verify",
+            "-q",
+            &format!("{commit}^{{commit}}"),
+        ],
+    )
+    .await
+    .map_err(|_| missing())?;
+    let full = String::from_utf8_lossy(&full).trim().to_string();
+    let mut ancestor = command(dir);
+    ancestor.args(["merge-base", "--is-ancestor", &full, "HEAD"]);
+    if !run(ancestor).await?.status.success() {
+        return Err(missing());
+    }
+    let parents = git(dir, &["rev-list", "--parents", "-n", "1", &full]).await?;
+    let parents = String::from_utf8_lossy(&parents).split_whitespace().count() - 1;
+    if parents == 0 {
+        return Err("The epic's first commit can't be reverted".into());
+    }
+    let mut args = vec!["revert", "--no-edit"];
+    // A merge (an accepted compaction) reverts to its first parent.
+    if parents > 1 {
+        args.extend(["-m", "1"]);
+    }
+    args.push(&full);
+    if let Err(error) = git(dir, &args).await {
+        let _ = git(dir, &["revert", "--abort"]).await;
+        return Err(format!(
+            "Can't revert {}: later edits conflict with it ({error})",
+            &full[..12]
+        ));
+    }
+    Ok(())
+}
+
+/// Creates the doc `doc` (a checked path in the folder), headed by its
+/// name, and commits it; refused if it exists.
+pub async fn create_doc(dir: &Path, doc: &str) -> Result<(), String> {
+    if doc.split('/').any(|part| part.starts_with('.')) {
+        return Err(format!("{doc} is hidden: name it without a leading dot"));
+    }
+    let path = dir.join(doc);
+    if tokio::fs::symlink_metadata(&path).await.is_ok() {
+        return Err(format!("{doc} exists already"));
+    }
+    let parent = path.parent().unwrap_or(dir);
+    tokio::fs::create_dir_all(parent)
+        .await
+        .map_err(|e| format!("Can't create {}: {e}", parent.display()))?;
+    // Not through a symlink out of the folder.
+    let inside = match (
+        tokio::fs::canonicalize(parent).await,
+        tokio::fs::canonicalize(dir).await,
+    ) {
+        (Ok(parent), Ok(dir)) => parent.starts_with(dir),
+        _ => false,
+    };
+    if !inside {
+        return Err(format!("{doc} isn't in the epic's folder"));
+    }
+    let name = doc
+        .rsplit('/')
+        .next()
+        .unwrap_or(doc)
+        .trim_end_matches(".md");
+    let mut file = tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .await
+        .map_err(|e| format!("Can't create {doc}: {e}"))?;
+    file.write_all(format!("# {name}\n").as_bytes())
+        .await
+        .map_err(|e| format!("Can't write {doc}: {e}"))?;
+    drop(file);
+    commit(dir, &format!("Add {doc}")).await.map(drop)
+}
+
 /// The diff of `paths` from commit `from` to `to`.
 pub async fn diff_paths(
     dir: &Path,

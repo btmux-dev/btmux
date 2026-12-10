@@ -114,6 +114,8 @@ use crate::{
         crate::epics::api::get_epic,
         crate::epics::api::epic_context,
         crate::epics::api::epic_action,
+        crate::epics::api::epic_history,
+        crate::epics::api::epic_commit,
         worktrees::api_create_worktree,
         worktrees::api_remove_worktree,
         popup::api_popup,
@@ -1207,7 +1209,60 @@ mod tests {
         let joined = check.expect(S::OK, M::POST, tasks, tasks, Some(task)).await;
         assert_eq!(joined["epic"], json!(id));
         let uri = |path: &str| format!("/api/epics/{id}{path}");
+        let (history, commit) = (
+            "/api/epics/{epic_id}/history",
+            "/api/epics/{epic_id}/history/{commit}",
+        );
+        let new_doc = json!({"type": "new_doc", "doc": "notes/design.md"});
+        assert!(check.accepts(&M::POST, action, &new_doc));
+        check
+            .expect(S::OK, M::POST, action, &uri("/action"), Some(new_doc))
+            .await;
+        let log = check
+            .expect(S::OK, M::GET, history, &uri("/history"), None)
+            .await;
+        let added = log["commits"][0]["id"].as_str().unwrap().to_owned();
+        assert_eq!(log["commits"][0]["summary"], "Add notes/design.md");
+        let first = log["commits"][1]["id"].as_str().unwrap().to_owned();
+        let diff = check
+            .expect(
+                S::OK,
+                M::GET,
+                commit,
+                &uri(&format!("/history/{added}")),
+                None,
+            )
+            .await;
+        assert_eq!(diff["files"][0]["path"], "notes/design.md");
         let calls = [
+            (
+                S::NOT_FOUND,
+                M::GET,
+                commit,
+                uri("/history/0123456789abcdef0123456789abcdef01234567"),
+                None,
+            ),
+            (
+                S::NOT_FOUND,
+                M::GET,
+                history,
+                "/api/epics/99/history".to_owned(),
+                None,
+            ),
+            (
+                S::CONFLICT,
+                M::POST,
+                action,
+                uri("/action"),
+                Some(json!({"type": "revert", "commit": first})),
+            ),
+            (
+                S::OK,
+                M::POST,
+                action,
+                uri("/action"),
+                Some(json!({"type": "revert", "commit": added})),
+            ),
             (
                 S::BAD_REQUEST,
                 M::POST,

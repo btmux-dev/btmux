@@ -122,6 +122,90 @@ async fn prompts_quote_included_docs_in_link_order() {
     assert!(!block.contains(&format!("- task {task},")));
     let context = control::context(&state, id).await.unwrap();
     assert!(context.tokens > 0);
+    // The step records what it quoted in full.
+    assert_eq!(step.quoted.unwrap().tokens, Some(context.tokens));
+}
+
+#[tokio::test]
+async fn new_docs_and_reverts_commit_and_recount() {
+    let (state, _scratch) = app().await;
+    let id = epic(&state, "Goal.").await;
+    let act = |action: EpicAction| control::act(&state, TaskCaller::default(), id, action);
+    let tokens = |state: AppState| async move {
+        let mgr = state.read().await;
+        mgr.epics.view(mgr.epics.get(id).unwrap()).tokens
+    };
+    let before = tokens(state.clone()).await;
+    let first = state.read().await.epics.head(id).unwrap();
+    // People's edits pending meanwhile get their own commit first.
+    let dir = state.read().await.epics.dir(id).unwrap();
+    std::fs::write(dir.join("index.md"), "# Ship it\n\nGoal, and more.\n").unwrap();
+    act(EpicAction::NewDoc {
+        doc: "specs/api.md".into(),
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dir.join("specs/api.md")).unwrap(),
+        "# api\n"
+    );
+    let log = crate::file_git::git_log(&dir, 10).await.unwrap();
+    let summaries: Vec<&str> = log.commits.iter().map(|c| c.summary.as_str()).collect();
+    assert_eq!(
+        summaries,
+        ["Add specs/api.md", "Edit index.md", "Create the epic"]
+    );
+    let after = tokens(state.clone()).await;
+    assert!(after > before);
+    for refused in [
+        "specs/api.md",
+        ".git/x.md",
+        "a/.hidden.md",
+        "../x.md",
+        "x.txt",
+    ] {
+        assert!(
+            act(EpicAction::NewDoc {
+                doc: refused.into()
+            })
+            .await
+            .is_err(),
+            "{refused}"
+        );
+    }
+
+    // Reverting the edit keeps the doc added after it.
+    let edit = log.commits[1].id.clone();
+    act(EpicAction::Revert { commit: edit }).await.unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dir.join("index.md")).unwrap(),
+        "# Ship it\n\nGoal.\n"
+    );
+    assert!(dir.join("specs/api.md").exists());
+    assert!(tokens(state.clone()).await < after);
+    // Not the first commit, nor one from elsewhere.
+    let refused = act(EpicAction::Revert { commit: first }).await;
+    assert!(refused.unwrap_err().contains("first commit"));
+    let refused = act(EpicAction::Revert {
+        commit: "0123456789abcdef".into(),
+    })
+    .await;
+    assert!(refused.unwrap_err().contains("No commit"));
+    assert!(act(EpicAction::Revert {
+        commit: "--all".into()
+    })
+    .await
+    .is_err());
+
+    // A revert later edits conflict with changes nothing.
+    let added = log.commits[0].id.clone();
+    std::fs::write(dir.join("specs/api.md"), "# API\nv3\n").unwrap();
+    let refused = act(EpicAction::Revert { commit: added }).await;
+    assert!(refused.unwrap_err().contains("conflict"));
+    assert_eq!(
+        std::fs::read_to_string(dir.join("specs/api.md")).unwrap(),
+        "# API\nv3\n"
+    );
 }
 
 #[tokio::test]

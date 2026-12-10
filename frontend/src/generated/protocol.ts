@@ -1808,7 +1808,11 @@ by_reference: Array<string>,
 created_at: number, closed_at: number | null, };
 
 // prettier-ignore
-export type Quoted = { epic: number, commit: string, by_reference: Array<string>, };
+export type Quoted = { epic: number, commit: string, by_reference: Array<string>,
+/**
+ * Estimated tokens of the docs it quoted in full.
+ */
+tokens: number | null, };
 
 // prettier-ignore
 export type NewEpic = {
@@ -1826,7 +1830,7 @@ body?: string,
 repo?: string, };
 
 // prettier-ignore
-export type EpicAction = { "type": "close", cancel_tasks?: boolean, } | { "type": "reopen" } | { "type": "delete" } | { "type": "start_all" } | { "type": "cancel_all" } | { "type": "include", doc: string, } | { "type": "reference", doc: string, };
+export type EpicAction = { "type": "close", cancel_tasks?: boolean, } | { "type": "reopen" } | { "type": "delete" } | { "type": "start_all" } | { "type": "cancel_all" } | { "type": "include", doc: string, } | { "type": "reference", doc: string, } | { "type": "new_doc", doc: string, } | { "type": "revert", commit: string, };
 
 // prettier-ignore
 export type Task = { id: number, title: string, body: string,

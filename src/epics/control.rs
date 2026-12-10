@@ -150,6 +150,12 @@ pub enum EpicAction {
     /// List a doc by path and first line in prompts, for agents to read
     /// when they need it.
     Reference { doc: String },
+    /// Create a doc, headed by its name, and commit it.
+    NewDoc { doc: String },
+    /// Undo a commit of its folder with a new commit, after committing
+    /// pending edits. Refused for the first commit and when later edits
+    /// conflict with it.
+    Revert { commit: String },
 }
 
 /// Epic `id` as REST and the CLI list it.
@@ -310,6 +316,19 @@ async fn act_inner(
     match action {
         EpicAction::Include { doc } => set_included(&epics, id, &doc, true)?,
         EpicAction::Reference { doc } => set_included(&epics, id, &doc, false)?,
+        EpicAction::NewDoc { doc } => {
+            let doc = check_doc(&doc)?;
+            in_folder(&epics, id, |dir| async move {
+                folder::create_doc(&dir, &doc).await
+            })
+            .await?
+        }
+        EpicAction::Revert { commit } => {
+            in_folder(&epics, id, |dir| async move {
+                folder::revert(&dir, &commit).await
+            })
+            .await?
+        }
         EpicAction::Reopen => {
             let reopened = epics.update(id, |epic| {
                 if epic.state != EpicState::Closed {
@@ -361,6 +380,26 @@ pub fn check_doc(doc: &str) -> Result<String, String> {
         return Err(format!("{doc} isn't a Markdown doc (.md)"));
     }
     Ok(doc)
+}
+
+/// Runs `change` in epic `id`'s folder once pending edits are committed,
+/// holding the folder's Git lock, then recounts its docs.
+async fn in_folder<F, Fut>(epics: &Epics, id: EpicId, change: F) -> Result<(), String>
+where
+    F: FnOnce(std::path::PathBuf) -> Fut,
+    Fut: std::future::Future<Output = Result<(), String>>,
+{
+    let dir = epics
+        .dir(id)
+        .filter(|dir| dir.join(".git").exists())
+        .ok_or_else(|| format!("E{id}'s docs folder isn't a Git repository"))?;
+    super::watch::commit_pending(epics, id).await;
+    let changed = {
+        let _git = epics.git.lock().await;
+        change(dir).await
+    };
+    refresh(epics, id).await;
+    changed
 }
 
 fn set_included(epics: &Epics, id: EpicId, doc: &str, included: bool) -> Result<(), String> {
