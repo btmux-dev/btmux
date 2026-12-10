@@ -87,7 +87,8 @@ actions, saved state, and API types can change in any release.
   starts.
 - The overview is now **Recent windows**, and its button moved from the status
   bar into the Panes nav, below **Switch session**; the phone dock keeps it.
-  The `overview` key action is now `recent-windows`.
+  The `overview` key action is now `recent-windows`, and an unknown action
+  in `[keys]` is a config error rather than a dead binding.
 
 ### Fixed
 

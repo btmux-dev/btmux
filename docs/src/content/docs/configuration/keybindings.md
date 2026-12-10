@@ -51,7 +51,8 @@ modifiers. Setting a key replaces the action's default binding.
 `panes` (back to the Panes view from the Agents view), `new-workspace`, `new-epic`, `editor-native`, `editor-neovim`, `editor-vscode`, `toggle-chat`, `dismiss-notifications`, and `toggle-key-overlay`
 (the [key overlay](../features/key-overlay.md)) are unbound, as are the
 [native editor](../features/native-editor.md#actions)'s `editor-*` actions.
-Every action is also in the command palette.
+Every action is also in the command palette. An action btmux doesn't know
+in `[keys]` or `[root-keys]` is a config error.
 
 ## Keys without the prefix
 

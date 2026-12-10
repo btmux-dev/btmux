@@ -64,7 +64,7 @@ Switch windows from the status bar or with these keys.
 | `<prefix> + 0`-`9`     | Go to a window by number             |
 | `<prefix> + ,`         | Rename the window                    |
 | `<prefix> + &`         | Close the window (asks first)        |
-| `<prefix> + w`         | Recent windows: live thumbnails of recent windows, from every session |
+| `<prefix> + w`         | Recent windows: live thumbnails of the windows you used last, from every session |
 
 **Recent windows** zooms out of the shown window to show recent windows side
 by side. The **Recent windows** item in the side nav, below **Switch

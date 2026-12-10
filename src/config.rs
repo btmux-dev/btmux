@@ -1543,8 +1543,8 @@ pub struct FileConfig {
     /// the same name and are matched first.
     #[serde(rename = "language")]
     pub languages: Vec<LanguageConfig>,
-    /// How many of the most-recently-viewed windows Recent windows
-    /// (`prefix + w`) shows as live thumbnails. Defaults to 4.
+    /// How many live thumbnails of recently viewed windows Recent windows
+    /// (`prefix + w`) shows. Defaults to 4.
     #[serde(rename = "window-grid-count")]
     pub window_grid_count: Option<u32>,
     /// Per-action key overrides: action name (kebab-case) -> key string.
@@ -2207,7 +2207,8 @@ pub struct ClientConfig {
     #[serde(skip)]
     #[cfg_attr(test, ts(skip))]
     pub vscode: VscodeConfig,
-    /// How many recently-viewed windows Recent windows (`prefix + w`) shows.
+    /// How many live thumbnails of recently viewed windows Recent windows
+    /// (`prefix + w`) shows.
     pub window_grid_count: u32,
     /// btmux version (compile-time `CARGO_PKG_VERSION`), shown in the UI.
     pub version: String,
@@ -2719,8 +2720,8 @@ pub fn generate_config_toml() -> String {
 #   (prefix + [ runs $EDITOR in a popup).
 # editor = "native"
 
-# How many recently-viewed windows Recent windows (prefix + w) shows as live
-# thumbnails, laid out on a square-ish grid.
+# How many live thumbnails of recently viewed windows Recent windows
+# (prefix + w) shows, laid out on a square-ish grid.
 # window-grid-count = {DEFAULT_WINDOW_GRID_COUNT}
 
 # Show the dark or light color scheme; "auto" follows the system setting.
