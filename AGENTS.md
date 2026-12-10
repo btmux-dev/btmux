@@ -472,6 +472,20 @@ refuses) until it's gone or trashing failed; a new epic is listed only after
 its folder's first commit (`reserve`, then `add`). Both run detached from
 the request, as task actions do.
 
+An epic's planner (`planner.rs`) is an agent in a workspace whose `owner` is
+`Owner::Epic` (`Workspace::owner` is `Option<Owner>`, a bare number loading
+as a task); the epic keeps no workspace id, only `Planner { briefed,
+unheard }`. `[epics] interface` and `agent` start it (`start`), or a
+standalone workspace becomes its (`adopt`): an agent there btmux can prompt
+keeps its conversation and gets the job once idle (`tend`, each runner pass,
+which also sends `unheard` tasks' log entries, queued by `log.rs` through
+`heard_of`), else a new agent starts in the idle shell or a pane split
+beside it. `tasks::control::role_of` tells a task's agent from a planner
+(`Role`); `tasks/control.rs` and `epics/control.rs` (`check_role`) limit a
+planner to drafts and their edits in its epic, starts with `planner_starts`,
+docs, and closing it. Closing runs the workspace checks (`check_closing`,
+skipping the planner's own pane, `Caller::ending`) and cleans it up.
+
 ### Chat
 
 `src/chat/` runs Claude Code, Codex, agy, or Grok Build headless in a pane and shows it

@@ -4509,7 +4509,7 @@
           "Epics"
         ],
         "summary": "Create an epic",
-        "description": "Creates an epic and its docs folder, a Git repository in btmux's state with `index.md` from the body and an empty `log.md`. Tasks join it with `epic` when created, or the `set_epic` task action.",
+        "description": "Creates an epic and its docs folder, a Git repository in btmux's state with `index.md` from the body and an empty `log.md`. Tasks join it with `epic` when created, or the `set_epic` task action. With `planner`, starts its planner in a workspace in `repo`; with `from_workspace`, a standalone workspace becomes its planner's. A planner is refused from the panes of an unfinished task or of a planner; one that didn't start is an error naming the epic, which stays.",
         "operationId": "create-an-epic",
         "requestBody": {
           "content": {
@@ -4739,7 +4739,7 @@
           "Epics"
         ],
         "summary": "Act on an epic",
-        "description": "Closes or reopens it, deletes it (its folder goes to the trash and its tasks leave it), starts every draft, cancels every unfinished task, or switches a doc between included in full and listed by reference. Closing and deleting are refused while a task is unfinished, unless closing with `cancel_tasks`; group actions name the tasks that failed. Starting, canceling, and deleting are refused from the panes of an unfinished task.",
+        "description": "Closes or reopens it, deletes it (its folder goes to the trash and its tasks leave it), starts every draft, cancels every unfinished task, starts its planner, or switches a doc between included in full and listed by reference. Closing and deleting are refused while a task is unfinished, unless closing with `cancel_tasks`; group actions name the tasks that failed. Closing cleans up its planner's workspace, refused while it has uncommitted changes, unpushed commits, or programs running (but the planner) unless `force`; deleting is refused while that workspace is there. From the panes of an unfinished task only docs switches and reopening are allowed; from its planner's, docs switches, closing without canceling tasks, and starting drafts if the epic lets it; from another planner's, nothing.",
         "operationId": "act-on-an-epic",
         "parameters": [
           {
@@ -7510,6 +7510,21 @@
             ],
             "description": "The primary repository, for its planner's workspace."
           },
+          "planner_starts": {
+            "type": "boolean",
+            "description": "Its planner may start the tasks it creates; else they wait as\ndrafts for the user."
+          },
+          "planner": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Planner",
+                "description": "Its planner, while it has one: what it's yet to hear. Its workspace\nis the one the epic owns."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "by_reference": {
             "type": "array",
             "items": {
@@ -7538,12 +7553,15 @@
         "oneOf": [
           {
             "type": "object",
-            "description": "Close it, refused while a task is unfinished unless `cancel_tasks`\ncancels them first. Its docs stay.",
+            "description": "Close it, refused while a task is unfinished unless `cancel_tasks`\ncancels them first. Its docs stay.\nIts planner's workspace is cleaned up, refused while it has\nuncommitted changes, unpushed commits, or programs running (but the\nplanner) unless `force`.",
             "required": [
               "type"
             ],
             "properties": {
               "cancel_tasks": {
+                "type": "boolean"
+              },
+              "force": {
                 "type": "boolean"
               },
               "type": {
@@ -7651,6 +7669,33 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "Start its planner in a new workspace in `repo`, which becomes its\nprimary repository (by default the epic's), or a new planner agent\nin its workspace if the last one is gone. `planner_starts` sets\nwhether it may start tasks.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "repo": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "planner_starts": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "start_planner"
+                ]
+              }
+            }
           }
         ],
         "description": "What can be done to an epic."
@@ -7711,6 +7756,17 @@
                 "items": {
                   "$ref": "#/components/schemas/TaskSummary"
                 }
+              },
+              "planner_workspace": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/PlannerWorkspace",
+                    "description": "Its planner's workspace, while it has one."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           }
@@ -7758,6 +7814,17 @@
                 "items": {
                   "$ref": "#/components/schemas/u64"
                 }
+              },
+              "planner_workspace": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/PlannerWorkspace",
+                    "description": "Its planner's workspace, while it has one."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           }
@@ -9135,6 +9202,25 @@
               "null"
             ],
             "description": "The primary repository (a directory or a URL), for its planner."
+          },
+          "planner": {
+            "type": "boolean",
+            "description": "Start its planner: an agent in a workspace in `repo` that splits the\ngoal into tasks and keeps the docs current. It runs as `[epics]\ninterface` and `agent` say."
+          },
+          "planner_starts": {
+            "type": "boolean",
+            "description": "Its planner may start the tasks it creates; else they wait as drafts\nfor the user."
+          },
+          "from_workspace": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/u64",
+                "description": "Make this standalone workspace its planner's, and its repository the\nepic's: its agent becomes the planner, keeping its conversation, and\ngets the planner's job once idle; without an agent btmux can prompt,\na new planner starts there."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -9568,6 +9654,37 @@
           "reject_once",
           "reject_always"
         ]
+      },
+      "Owner": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "A task, which works in it and cleans it up when it ends.",
+            "required": [
+              "task"
+            ],
+            "properties": {
+              "task": {
+                "$ref": "#/components/schemas/u64",
+                "description": "A task, which works in it and cleans it up when it ends."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "An epic, whose planner works in it, cleaned up when it closes.",
+            "required": [
+              "epic"
+            ],
+            "properties": {
+              "epic": {
+                "$ref": "#/components/schemas/u64",
+                "description": "An epic, whose planner works in it, cleaned up when it closes."
+              }
+            }
+          }
+        ],
+        "description": "What a workspace belongs to, which decides when it's cleaned up."
       },
       "PaneAgentStatusRequest": {
         "type": "object",
@@ -10269,6 +10386,60 @@
           "in_progress",
           "completed"
         ]
+      },
+      "Planner": {
+        "type": "object",
+        "description": "What an epic's planner is yet to hear.",
+        "required": [
+          "briefed",
+          "unheard"
+        ],
+        "properties": {
+          "briefed": {
+            "type": "boolean",
+            "description": "It has its job: in its first prompt, or, for an agent that was in\nits workspace before, as a follow-up once idle."
+          },
+          "unheard": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/u64"
+            },
+            "description": "Tasks that finished since it last heard, whose log entries it's yet\nto get."
+          }
+        }
+      },
+      "PlannerWorkspace": {
+        "type": "object",
+        "description": "Where an epic's planner works.",
+        "required": [
+          "id",
+          "phase"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/u64"
+          },
+          "phase": {
+            "$ref": "#/components/schemas/WorkspacePhase"
+          },
+          "worktree": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "agent": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceAgent",
+                "description": "Its agent: the planner, once started (`pane_id`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
       },
       "PopupCommand": {
         "oneOf": [
@@ -13070,8 +13241,8 @@
           "owner": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/u64",
-                "description": "The task it belongs to, which decides when it's cleaned up."
+                "$ref": "#/components/schemas/Owner",
+                "description": "The task or epic it belongs to, which decides when it's cleaned up;\n`None` for a standalone workspace."
               },
               {
                 "type": "null"
@@ -13304,7 +13475,7 @@
       },
       "WorkspaceEpic": {
         "type": "object",
-        "description": "The epic a workspace's task belongs to, for its agents.",
+        "description": "The epic a workspace's task belongs to, or that owns it, for its agents.",
         "required": [
           "id",
           "title"
@@ -13415,7 +13586,7 @@
                 "oneOf": [
                   {
                     "$ref": "#/components/schemas/WorkspaceEpic",
-                    "description": "The epic its task belongs to."
+                    "description": "The epic its task belongs to, or whose planner works in it."
                   },
                   {
                     "type": "null"

@@ -328,6 +328,22 @@ or add new ones and link them from `index.md`. btmux commits your edits and
 writes `log.md` itself. Create, close, or delete epics only when the user
 asked.
 
+An epic's planner is an agent that splits its goal into tasks and keeps its
+docs current. Start one when the user asks:
+
+```sh
+btmux epic create 'Search' --repo "$PWD" --planner     # in a new workspace
+btmux epic create 'Search' --from-workspace W12          # that workspace's agent plans
+btmux epic planner E3 start                              # for an existing epic
+```
+
+If you are an epic's planner (your prompt says so), you may create drafts in
+your epic (`btmux task create --epic E3 --draft`), edit them (`btmux task
+edit`, `btmux task deps`, `btmux task back-to-draft`), start tasks only if
+the epic was created with `--planner-starts`, and close your epic once its
+goal is met (`btmux epic close E3`). You can't cancel or delete tasks or
+touch other epics: ask the user. btmux tells you when a task finishes.
+
 ## Notifying the user
 
 ```sh

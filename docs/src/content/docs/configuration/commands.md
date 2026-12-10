@@ -1740,7 +1740,8 @@ Commands:
   reference   List a doc in prompts by path and first line only, for agents to read when they need it
   start-all   Start every draft in the epic; dependencies still hold
   cancel-all  Cancel every unfinished task in the epic, drafts too
-  close       Close an epic, keeping its docs. Refused while a task is unfinished
+  close       Close an epic, keeping its docs, and clean up its planner's workspace. Refused while a task is unfinished, or the workspace has uncommitted changes, unpushed commits, or programs running but the planner
+  planner     Manage an epic's planner
   reopen      Open a closed epic again
   delete      Move an epic's docs folder to the trash and forget it; its tasks stay and leave it. Refused while a task is unfinished
   help        Print this message or the help of the given subcommand(s)
@@ -1758,8 +1759,11 @@ Arguments:
   [BODY]   The goal, read from stdin if `-`, or if omitted and stdin isn't a terminal
 
 Options:
-      --body <TEXT>  The goal, as the second argument gives it
-      --repo <REPO>  The primary repository (a directory or a URL to clone)
+      --body <TEXT>                 The goal, as the second argument gives it
+      --repo <REPO>                 The primary repository (a directory or a URL to clone), where its planner works
+      --planner                     Start its planner: an agent in a new workspace in `--repo` that splits the goal into draft tasks and keeps the docs current
+      --planner-starts              Let its planner start the tasks it creates, rather than leave them drafts for you to start
+      --from-workspace <WORKSPACE>  Make this standalone workspace (`W12` or `12`) its planner's: its agent becomes the planner, keeping its conversation, and its repository the epic's
 ```
 
 #### `btmux epic list`
@@ -1851,7 +1855,7 @@ Arguments:
 
 #### `btmux epic close`
 
-Close an epic, keeping its docs. Refused while a task is unfinished
+Close an epic, keeping its docs, and clean up its planner's workspace. Refused while a task is unfinished, or the workspace has uncommitted changes, unpushed commits, or programs running but the planner
 
 ```text
 Usage: btmux epic close [OPTIONS] <ID>
@@ -1861,6 +1865,22 @@ Arguments:
 
 Options:
       --cancel-tasks  Cancel unfinished tasks first
+      --force         Clean up the planner's workspace whatever it would lose
+```
+
+#### `btmux epic planner`
+
+Manage an epic's planner
+
+```text
+Usage: btmux epic planner <ID> <COMMAND>
+
+Commands:
+  start  Start the epic's planner in a new workspace in its primary repository, or a new planner agent in its workspace if the last one is gone
+  help   Print this message or the help of the given subcommand(s)
+
+Arguments:
+  <ID>
 ```
 
 #### `btmux epic reopen`

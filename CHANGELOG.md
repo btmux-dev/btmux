@@ -31,6 +31,13 @@ actions, saved state, and API types can change in any release.
   `btmux epic`, `btmux task create --epic`, `btmux task set-epic`, REST, and
   MCP manage them; `[epics] context-warn-tokens` warns when the quoted docs
   grow large.
+- An epic's planner: an agent in a workspace of the epic's repository that
+  splits its goal into draft tasks, keeps its docs current, and hears when
+  its tasks finish (`btmux epic create --planner`, `--from-workspace` for a
+  standalone workspace's agent, `btmux epic planner E3 start`, REST, MCP).
+  It changes only its own epic, starts tasks only with `--planner-starts`,
+  and never cancels or deletes; closing the epic cleans up its workspace.
+  `[epics] interface`, `agent`, and `notify-planner` configure it.
 - **Dismiss all** above two or more notification toasts, also the
   `dismiss-notifications` action, clears them all, including those waiting
   behind the five shown.
