@@ -1253,13 +1253,25 @@ pub struct TaskView {
     pub repo_name: Option<String>,
 }
 
-/// `Some(None)` for an explicit `null`, where an absent field is `None`.
-fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    T::deserialize(deserializer).map(Some)
+/// For a field where `null` (`Some(None)`) differs from absent (`None`).
+mod present {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer, T: Serialize>(
+        value: &Option<Option<T>>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        value
+            .as_ref()
+            .and_then(Option::as_ref)
+            .serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Option<T>>, D::Error> {
+        Option::<T>::deserialize(deserializer).map(Some)
+    }
 }
 
 /// What can be done to a task.
@@ -1313,11 +1325,7 @@ pub enum TaskAction {
     /// or out of its epic with `null`; without, it stays in its epic.
     UpdateDraft {
         request: Box<TaskRequest>,
-        #[serde(
-            default,
-            deserialize_with = "present",
-            skip_serializing_if = "Option::is_none"
-        )]
+        #[serde(default, with = "present", skip_serializing_if = "Option::is_none")]
         #[cfg_attr(test, ts(optional, type = "number | null"))]
         #[cfg_attr(test, schema(value_type = Option<u64>))]
         epic: Option<Option<EpicId>>,
