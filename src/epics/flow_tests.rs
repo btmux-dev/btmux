@@ -905,7 +905,14 @@ async fn docs_open_over_the_docs_window_made_again_when_closed() {
         let spaced = crate::fs_ops::client_path(&dir.canonicalize().unwrap().join(" spaced.md"));
         assert_eq!(editor.active.as_deref(), Some(spaced.as_str()));
     }
-    for wrong in ["", "missing.md", "/etc/hosts", "notes/../../x.md"] {
+    std::fs::write(dir.join("notes.txt"), "text").unwrap();
+    for wrong in [
+        "",
+        "missing.md",
+        "/etc/hosts",
+        "notes/../../x.md",
+        "notes.txt",
+    ] {
         let refused = control::act(&state, TaskCaller::default(), id, open(wrong)).await;
         assert!(refused.is_err(), "{wrong:?} opened");
     }

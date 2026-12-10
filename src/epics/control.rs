@@ -676,8 +676,8 @@ async fn open_doc(state: &AppState, epics: &Epics, id: EpicId, doc: &str) -> Res
     crate::native_editor::view(state, pane, open).await
 }
 
-/// Doc `doc` in `dir`, as listed: a relative path, taken as it is (unlike
-/// a new doc's name), to a file inside the folder.
+/// Doc `doc` in `dir`, as listed: a relative Markdown path, taken as it is
+/// (unlike a new doc's name), to a file inside the folder.
 async fn existing_doc(dir: &std::path::Path, doc: &str) -> Result<std::path::PathBuf, String> {
     let relative = std::path::Path::new(doc);
     let plain = !doc.is_empty()
@@ -687,19 +687,19 @@ async fn existing_doc(dir: &std::path::Path, doc: &str) -> Result<std::path::Pat
     if !plain {
         return Err(format!("{doc:?} isn't a path in the epic's folder"));
     }
-    let (dir, path) = (dir.to_path_buf(), dir.join(relative));
+    if !doc.ends_with(".md") {
+        return Err(format!("{doc:?} isn't a Markdown doc (.md)"));
+    }
+    let (dir, path, doc) = (dir.to_path_buf(), dir.join(relative), doc.to_string());
     tokio::task::spawn_blocking(move || {
         let root = dir
             .canonicalize()
-            .map_err(|e| format!("The epic's folder: {e}"))?;
+            .map_err(|e| format!("Can't read the epic's folder: {e}"))?;
         let file = path
             .canonicalize()
-            .map_err(|_| format!("No doc {:?} in the epic's folder", path.display()))?;
+            .map_err(|_| format!("No doc {doc:?} in the epic's folder"))?;
         if !file.starts_with(&root) || !file.is_file() {
-            return Err(format!(
-                "{:?} isn't a doc in the epic's folder",
-                path.display()
-            ));
+            return Err(format!("{doc:?} isn't a doc in the epic's folder"));
         }
         Ok(path)
     })
