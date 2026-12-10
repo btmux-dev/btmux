@@ -109,10 +109,13 @@ turn() {
       >"$dir/planner-draft" 2>&1 || true
     "$BTMUX_BIN" task create --epic "$(cat "$dir/other-epic")" --draft --repo "$PWD" Elsewhere -- x \
       >"$dir/planner-elsewhere" 2>&1 || true
-    "$BTMUX_BIN" task create --epic "E$epic" --repo "$PWD" Started -- x >"$dir/planner-start" 2>&1 || true
+    # Renamed into place, as the test waits for it to exist.
+    "$BTMUX_BIN" task create --epic "E$epic" --repo "$PWD" Started -- x >"$dir/planner-start.tmp" 2>&1 || true
+    mv "$dir/planner-start.tmp" "$dir/planner-start"
     ;;
   *"finished since you last heard from btmux"*)
-    printf '%s\n' "$1" >>"$dir/planner-news"
+    { cat "$dir/planner-news" 2>/dev/null || true; printf '%s\n' "$1"; } >"$dir/planner-news.tmp"
+    mv "$dir/planner-news.tmp" "$dir/planner-news"
     ;;
   *"is waiting for you to finish this step"*)
     report done "Decided and noted it."
