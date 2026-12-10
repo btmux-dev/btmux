@@ -327,12 +327,9 @@ export function AppFrame({ children, send }: { children: ReactNode; send: (messa
                     aria-pressed={recentWindowsOpen}
                     data-nav-toggle
                     onClick={() => {
-                      if (recentWindowsOpen) {
-                        useStore.getState().setRecentWindowsOpen(false);
-                        return;
-                      }
+                      // Closing it too, like the other items, as the drawer goes.
                       closeSurfaces();
-                      useStore.getState().setRecentWindowsOpen(true);
+                      if (!recentWindowsOpen) useStore.getState().setRecentWindowsOpen(true);
                     }}
                   />
                   {/* Session and window names are identifiers. */}
