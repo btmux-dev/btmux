@@ -283,7 +283,8 @@ Cancel, merge, clean up, delete, start, and mark done only when the user asked.
 
 If you work on a task yourself (your first prompt says so), you can't create
 or start tasks: do the work in yours, create a draft for the user to start, or
-suggest others in your report. Don't get around
+suggest others in your report. Drafts join your task's epic, if it has one,
+and you can't edit, delete, or cancel tasks. Don't get around
 that through another pane.
 
 ## Workspaces

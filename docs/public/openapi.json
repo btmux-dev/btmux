@@ -8809,6 +8809,22 @@
           "error"
         ]
       },
+      "Heard": {
+        "type": "object",
+        "description": "A finished task's log entry, as committed to `log.md`.",
+        "required": [
+          "task",
+          "entry"
+        ],
+        "properties": {
+          "task": {
+            "$ref": "#/components/schemas/u64"
+          },
+          "entry": {
+            "type": "string"
+          }
+        }
+      },
       "InfoReply": {
         "allOf": [
           {
@@ -10402,9 +10418,9 @@
           "unheard": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/u64"
+              "$ref": "#/components/schemas/Heard"
             },
-            "description": "Tasks that finished since it last heard, whose log entries it's yet\nto get."
+            "description": "Log entries of tasks that finished since it last heard, as\ncommitted, which it's yet to get."
           }
         }
       },
@@ -13470,6 +13486,15 @@
               "null"
             ],
             "description": "Why it couldn't start."
+          },
+          "launched_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When btmux last started it in `pane_id` (Unix ms), so a program\nthere soon after is taken for it until it reports.",
+            "minimum": 0
           }
         }
       },

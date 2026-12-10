@@ -117,8 +117,8 @@ interface` and `agent` say (see [Configuration](#configuration)).
 planner's instead, and its repository the epic's. Its agent keeps its
 conversation, so the research or design you did there carries over, and gets
 the planner's job once it's idle. If no agent btmux can prompt runs there, a
-new planner starts: in the workspace's shell if it's idle, else in a new
-pane beside it, so nothing running gets typed into.
+new planner starts: in the workspace's shell if it's idle with nothing typed
+there, else in a new pane beside it, so nothing running or typed gets run.
 
 ### What a planner may do
 
@@ -131,20 +131,23 @@ to you:
 | Edit its epic's drafts and their dependencies  | Cancel, delete, or move tasks                |
 | Turn its epic's blocked tasks back into drafts | Change another epic, or start a planner      |
 | Include and reference docs, and close its epic | Cancel the epic's tasks, or delete it        |
-| Start tasks, only with `--planner-starts`      |                                              |
+| Start tasks, only with `--planner-starts`      | Promote a workspace to a task                |
 
 Without `--planner-starts`, its tasks wait as drafts for you to review and
 start (`btmux epic start-all E3`). btmux enforces this for the planner's
 panes, as it keeps [tasks' agents](tasks.md#tasks-cant-create-tasks) from
-creating tasks.
+creating tasks, checking again as each change is made, so a task you move
+out of the epic or start meanwhile is out of its reach. A task's agents
+create drafts only, in their task's epic, and change no tasks.
 
 ### Hearing about tasks
 
 When a task in the epic finishes, btmux sends the planner its `log.md`
-entry and the epic's tasks, asking it to update the docs and the plan. It
-waits until the planner is idle and nobody has typed in its pane for 10
-seconds, so a draft you're writing is never sent, and sends tasks that
-finished meanwhile together. `[epics] notify-planner = false` turns this off.
+entry, as committed, and the epic's tasks, asking it to update the docs and
+the plan. It waits until the planner is idle and nobody has typed in its
+pane for 10 seconds, and checks again just before sending, so a draft you're
+writing or a prompt you just sent is never joined by it, and sends tasks
+that finished meanwhile together. `[epics] notify-planner = false` turns this off.
 
 ### Its workspace
 
@@ -152,7 +155,10 @@ The Workspaces tab lists planners' workspaces in a group of their own, with
 the epic's number. Closing the epic cleans the workspace up, after the same
 checks as `btmux workspace rm`: uncommitted changes, unpushed commits, or
 programs running there (but the planner) refuse the close, and `btmux epic
-close E3 --force` cleans up anyway. A reopened epic can start a new planner.
+close E3 --force` cleans up anyway. A refused close changes nothing, not
+even with `--cancel-tasks`. If removing the workspace fails after the epic
+closed, close it again to retry; until then the planner keeps its limits. A
+reopened epic can start a new planner.
 Its workspace can't be cleaned up on its own while the epic is open, nor
 promoted to a task.
 
