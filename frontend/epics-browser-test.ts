@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Page } from 'playwright';
 import { launchBrowser, poll, settled, step, waitForAsync, writeConfig } from './browser-test-utils';
-import type { EpicView, TaskView } from './src/generated/protocol';
+import type { EpicView, SessionSnapshot, TaskView } from './src/generated/protocol';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -295,13 +295,14 @@ try {
   });
 
   /** The epic's system session, where compaction agents run. */
-  const systemSession = () =>
-    page.evaluate(async () => {
+  const systemSession = async () => {
+    const sessions = await page.evaluate(async () => {
       const { useStore } = await import('/src/state/store.tsx' as string);
-      type Session = { id: string; name: string; owner: { id: number } | null; windows: { name: string }[] };
-      const sessions: Session[] = useStore.getState().allSessions;
-      return sessions.find((s) => s.owner?.id === 1) ?? null;
+      return useStore.getState().allSessions;
     });
+    const epicId: EpicView['id'] = 1;
+    return (sessions as SessionSnapshot[]).find((s) => s.owner?.type === 'epic' && s.owner.id === epicId) ?? null;
+  };
   const compactionWindows = async () => (await systemSession())?.windows.map((w) => w.name) ?? [];
   let compactCommit = '';
 
@@ -435,7 +436,16 @@ try {
     await at(users[(start - 1 + users.length) % users.length]);
     // Navigating to it works as for any session, and the status bar marks it.
     await go(page, `/s/${encodeURIComponent(system.name)}`);
-    await page.getByRole('toolbar', { name: 'Terminal controls' }).getByText('system', { exact: true }).waitFor();
+    const toolbar = page.getByRole('toolbar', { name: 'Terminal controls' });
+    await toolbar.getByText('system', { exact: true }).waitFor();
+    // Narrow, it stays, as an icon.
+    await page.setViewportSize({ width: 700, height: 900 });
+    await waitForAsync(page, async () => {
+      const token = document.querySelector('[role="toolbar"] .astryx-token[aria-label="system"]');
+      const label = token?.querySelector('span');
+      return !!token?.querySelector('svg') && !!label && label.getBoundingClientRect().width <= 1;
+    });
+    await page.setViewportSize({ width: 1400, height: 900 });
     await go(page, '/agents/epics/1');
     await page1.waitFor();
   });

@@ -29,7 +29,10 @@ pub struct Session {
 #[cfg_attr(test, derive(utoipa::ToSchema))]
 pub enum SessionOwner {
     /// An epic's session, where its compactions run.
-    Epic { id: crate::epics::EpicId },
+    Epic {
+        #[cfg_attr(test, ts(type = "number"))]
+        id: crate::epics::EpicId,
+    },
 }
 
 impl SessionOwner {

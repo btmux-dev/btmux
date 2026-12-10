@@ -420,7 +420,7 @@ export type GuestShell = "bash" | "zsh" | "fish";
 export type Runtime = { "type": "local" } | { "type": "multipass", mounts: Array<string>, shell: GuestShell, };
 
 // prettier-ignore
-export type SessionOwner = { "type": "epic", id: bigint, };
+export type SessionOwner = { "type": "epic", id: number, };
 
 // prettier-ignore
 export type InstanceStatus = { instance: string,
