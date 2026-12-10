@@ -770,3 +770,24 @@ async fn an_agent_gone_mid_turn_doesnt_block_accept() {
     assert_eq!(read(&dir, "design.md"), "# Design\n");
     assert_eq!(phase(&state, id).await, None);
 }
+
+#[tokio::test]
+async fn a_doc_renamed_meanwhile_takes_its_compaction() {
+    let (state, _scratch, id) = app().await;
+    let dir = state.read().await.epics.dir(id).unwrap();
+    let short = "# Design\n\nSQLite.\n";
+    let (base, head) = compacted(&dir, &[("design.md", short)]).await;
+    git(&dir, &["mv", "design.md", "storage.md"]);
+    assert!(folder::commit(&dir, "Rename").await.unwrap());
+    let merged = merge(&dir, &base, &head, &BTreeMap::new()).await;
+    assert!(matches!(merged, Merged::Commit(Some(_))), "{merged:?}");
+    assert_eq!(read(&dir, "storage.md"), short);
+    assert!(!dir.join("design.md").exists());
+
+    // A folder whose history no longer holds the base: refused.
+    git(&dir, &["reset", "-q", "--hard", &format!("{base}~1")]);
+    let now = folder::head(&dir).await.unwrap();
+    let refused =
+        folder::merge_compaction(&dir, &base, &now, &head, "Compact", &BTreeMap::new()).await;
+    assert!(refused.unwrap_err().contains("no longer holds"));
+}

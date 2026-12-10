@@ -606,8 +606,8 @@ pub async fn changed_between(dir: &Path, from: &str, to: &str) -> Result<Vec<Str
 /// changed takes its side in `resolutions`, which the caller gives only for
 /// `current`; the log, if the folder only appended task entries to it, gets
 /// the compacted text with them after it. Returns a commit on `current`
-/// (`message`), none if `current` has it all. Run under the folder's Git
-/// lock.
+/// (`message`), none if `current` has it all. Needs Git 2.38, as task
+/// conflict checks do. Run under the folder's Git lock.
 pub async fn merge_compaction(
     dir: &Path,
     base: &str,
@@ -616,7 +616,17 @@ pub async fn merge_compaction(
     message: &str,
     resolutions: &BTreeMap<String, Resolution>,
 ) -> Result<Merged, String> {
-    let merge_base = format!("--merge-base={base}");
+    // Then `base`, `head`'s parent, is the merge base Git finds: no need
+    // for `--merge-base`, which takes Git 2.40.
+    let mut ancestor = command(dir);
+    ancestor.args(["merge-base", "--is-ancestor", base, current]);
+    if !run(ancestor).await?.status.success() {
+        return Err(
+            "The folder's history no longer holds the commit the compaction began from: \
+discard it and compact again"
+                .into(),
+        );
+    }
     let mut merge = command(dir);
     merge.args([
         "merge-tree",
@@ -624,9 +634,6 @@ pub async fn merge_compaction(
         "-z",
         "--name-only",
         "--no-messages",
-        "-X",
-        "no-renames",
-        &merge_base,
         current,
         head,
     ]);
