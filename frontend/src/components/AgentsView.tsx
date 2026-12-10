@@ -1,15 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
-import {
-  Layout,
-  LayoutContent,
-  LayoutFooter,
-  LayoutHeader,
-  LayoutPanel,
-  HStack,
-  VStack,
-} from '@astryxdesign/core/Layout';
+import { Layout, LayoutContent, LayoutHeader, LayoutPanel, HStack, VStack } from '@astryxdesign/core/Layout';
 import { Card } from '@astryxdesign/core/Card';
 import { Heading } from '@astryxdesign/core/Heading';
 import { List, ListItem } from '@astryxdesign/core/List';
@@ -24,7 +16,8 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Selector, SelectorOption, type SelectorOptionData } from '@astryxdesign/core/Selector';
-import { Bot, Eye, EyeOff, Menu, MessagesSquare, Plus, RotateCcw, X } from 'lucide-react';
+import { Popover } from '@astryxdesign/core/Popover';
+import { Bot, Eye, EyeOff, Keyboard, Menu, MessagesSquare, Plus, RotateCcw, X } from 'lucide-react';
 import { forgeKey, useStore } from '../state/store';
 import { ClientMessage } from '../protocol/messages';
 import type { AgentStatus, PaneGit } from '../state/types';
@@ -519,6 +512,36 @@ export function AgentsView({ route, send, request }: Props) {
     }
     wasOpen.current = open;
   }, [open, entries, ordered, allSessions]);
+
+  // A page picked in the nav drawer takes the keyboard once the drawer has
+  // closed and given focus back to the Menu button.
+  const mobileNavOpen = useStore((s) => s.mobileNavOpen);
+  const menuRef = useRef<HTMLButtonElement>(null);
+  const drawerFrom = useRef<string | null>(null);
+  useEffect(() => {
+    if (mobileNavOpen) {
+      drawerFrom.current = window.location.pathname;
+      return;
+    }
+    const from = drawerFrom.current;
+    drawerFrom.current = null;
+    if (!open || from === null || from === window.location.pathname) return;
+    let frames = 0;
+    let id = 0;
+    const stop = () => {
+      cancelAnimationFrame(id);
+      window.removeEventListener('keydown', stop, true);
+    };
+    const refocus = () => {
+      const active = document.activeElement;
+      if (!active || active === document.body || active === menuRef.current) dialogRef.current?.focus();
+      id = ++frames < 60 ? requestAnimationFrame(refocus) : 0;
+      if (!id) stop();
+    };
+    window.addEventListener('keydown', stop, true);
+    refocus();
+    return stop;
+  }, [mobileNavOpen, open]);
 
   // A page picked in the side nav takes the keyboard, as the tabs it replaced did.
   useEffect(() => {
@@ -1170,6 +1193,7 @@ export function AgentsView({ route, send, request }: Props) {
             <HStack gap={3} vAlign="center">
               {navDrawer && (
                 <IconButton
+                  ref={menuRef}
                   label="Menu"
                   tooltip="Menu"
                   icon={<Menu />}
@@ -1199,6 +1223,22 @@ export function AgentsView({ route, send, request }: Props) {
                     />
                   </>
                 )}
+                <KeyHintsButton
+                  hints={
+                    view === 'epics'
+                      ? EPIC_HINTS
+                      : isTasksTab(view)
+                        ? TASK_HINTS
+                        : view === 'workspaces'
+                          ? WORKSPACE_HINTS
+                          : view !== 'live' || !allEntries.length
+                            ? TAB_HINTS
+                            : entries.length
+                              ? HINTS
+                              : SESSION_HINTS
+                  }
+                  onPress={pressHint}
+                />
                 {isTasksTab(view) && <NewButton label="New task" iconOnly={isNarrow} onClick={createTask} />}
                 {view === 'epics' && <NewButton label="New epic" iconOnly={isNarrow} onClick={() => createEpic('')} />}
                 {view === 'workspaces' && (
@@ -1307,29 +1347,38 @@ export function AgentsView({ route, send, request }: Props) {
             )}
           </LayoutContent>
         }
-        footer={
-          <LayoutFooter hasDivider padding={2}>
-            {/* Hints wrap beside the side nav; tight rows leave the tiles room. */}
-            <HStack gap={4} wrap="wrap" className="gap-y-1">
-              {(view === 'epics'
-                ? EPIC_HINTS
-                : isTasksTab(view)
-                  ? TASK_HINTS
-                  : view === 'workspaces'
-                    ? WORKSPACE_HINTS
-                    : view !== 'live' || !allEntries.length
-                      ? TAB_HINTS
-                      : entries.length
-                        ? HINTS
-                        : SESSION_HINTS
-              ).map(([keys, label]) => (
-                <KeyHint key={label} keys={keys} label={label} onPress={pressHint} />
-              ))}
-            </HStack>
-          </LayoutFooter>
-        }
       />
     </Card>
+  );
+}
+
+/**
+ * The page's keys, in a popover rather than a footer. It stays open while its
+ * keys are pressed, which focus the view, so `tab` can step through pages.
+ */
+function KeyHintsButton({ hints, onPress }: { hints: [string[], string][]; onPress: (keys: string) => void }) {
+  return (
+    <Popover
+      label="Keyboard shortcuts"
+      placement="below"
+      alignment="end"
+      hasAutoFocus={false}
+      content={
+        <VStack gap={2} data-agents-hints>
+          {hints.map(([keys, label]) => (
+            <KeyHint key={label} keys={keys} label={label} onPress={onPress} />
+          ))}
+        </VStack>
+      }
+    >
+      <IconButton
+        label="Keyboard shortcuts"
+        tooltip="Keyboard shortcuts"
+        icon={<Keyboard />}
+        variant="ghost"
+        size="sm"
+      />
+    </Popover>
   );
 }
 

@@ -962,8 +962,11 @@ body is the view's: sessions and windows, or `AgentsNav.tsx`'s pages (with
 counts, a "+" that does what the page's New button does, and Recent, from
 `lib/recentAgents.ts` in `localStorage`). Only Panes has the app footer
 (status bar, key bar, `PhoneDock`); on narrow screens the Agents header has a
-Menu button for the nav drawer. Needs you is the Tasks page filtered to
-`attention` (`isTasksTab`). `useKeybindings` runs in `App.tsx` for this tab's last session, and
+Menu button for the nav drawer, which hands the keyboard to the page picked
+in it, and its key hints in a popover (no footer). Needs you is the Tasks page
+filtered to `attention` (`isTasksTab`), counting only tasks, and a task that
+leaves it moves its route to Tasks. On short windows the shared status
+scrolls with the nav body instead of staying above the footer icons. `useKeybindings` runs in `App.tsx` for this tab's last session, and
 actions outside `EITHER_VIEW` first leave Agents with `showPanes`, which
 navigates in `flushSync` (the router runs without transitions) so they find
 their panes shown. `start-view` picks what `/` opens.

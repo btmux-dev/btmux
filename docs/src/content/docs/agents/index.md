@@ -139,7 +139,8 @@ and its footer buttons; the rest of the nav and the bottom of the screen
 belong to the shown view. Panes lists your sessions and windows above the
 status bar. Agents lists its pages instead and has no status bar: it takes
 the whole height. On a phone or narrow screen, the **Menu** button at the
-top left of the Agents view opens the nav.
+top left of the Agents view opens the nav. The keyboard button at the top
+right lists the page's keys; tapping one presses it.
 
 Dots on **Agents**, under its icon on the collapsed nav and before the badge
 when it's expanded, show your running tasks at a glance: one dot per started
@@ -165,7 +166,7 @@ a count of what it holds that's still open:
 
 | Page                       | Shows                                                    | Count                       |
 | -------------------------- | -------------------------------------------------------- | --------------------------- |
-| **Needs you**              | The tasks waiting on you: the Tasks page, filtered       | Tasks and agents needing you |
+| **Needs you**              | The tasks waiting on you: the Tasks page, filtered       | Tasks needing you           |
 | [Epics](epics.md)          | Groups of tasks with shared docs                         | Open epics                  |
 | [Tasks](tasks.md)          | Every task, with its steps and agents                    | Unfinished tasks            |
 | [Workspaces](workspaces.md) | Worktrees btmux set up for tasks, planners, and you     | Active workspaces           |

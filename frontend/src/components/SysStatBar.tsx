@@ -74,10 +74,38 @@ function usageColor(c: ChromePalette, fraction: number): string {
       : c.accent;
 }
 
+/** Most bars the expanded plot draws; more cores share bars, each their average. */
+const MAX_CPU_BARS = 48;
+
+/** Per-core loads, averaged into at most `MAX_CPU_BARS` bars. */
+function cpuBars(cpu: number[]): number[] {
+  if (cpu.length <= MAX_CPU_BARS) return cpu;
+  const per = Math.ceil(cpu.length / MAX_CPU_BARS);
+  const bars: number[] = [];
+  for (let i = 0; i < cpu.length; i += per) {
+    const group = cpu.slice(i, i + per);
+    bars.push(group.reduce((a, b) => a + b, 0) / group.length);
+  }
+  return bars;
+}
+
 function CpuBars({ cpu, c }: { cpu: number[]; c: ChromePalette }) {
+  const bars = cpuBars(cpu);
   return (
-    <div style={{ display: 'flex', alignItems: 'flex-end', gap: '1px', height: `${CPU_H}px`, flex: 1, minWidth: 0 }}>
-      {cpu.map((pct, i) => {
+    // Bars shrink to fit, and the plot clips rather than push the value out.
+    <div
+      data-cpu-plot
+      style={{
+        display: 'flex',
+        alignItems: 'flex-end',
+        gap: bars.length > 24 ? 0 : '1px',
+        height: `${CPU_H}px`,
+        flex: 1,
+        minWidth: 0,
+        overflow: 'hidden',
+      }}
+    >
+      {bars.map((pct, i) => {
         const t = Math.min(1, pct / 100);
         return (
           <div
@@ -85,7 +113,7 @@ function CpuBars({ cpu, c }: { cpu: number[]; c: ChromePalette }) {
             style={{
               flex: '1 1 0',
               maxWidth: '4px',
-              minWidth: '1px',
+              minWidth: 0,
               height: `${Math.max(1, Math.round(CPU_H * Math.max(0.08, t)))}px`,
               background: loadColor(c, pct),
               borderRadius: '1px',
@@ -258,7 +286,9 @@ export function SysStatBar({ c, collapsed, animations }: Props) {
             ) : (
               <>
                 <CpuBars cpu={stats.cpu} c={c} />
-                <Value>{cpuAverage}%</Value>
+                <span data-cpu-average>
+                  <Value>{cpuAverage}%</Value>
+                </span>
               </>
             )}
           </Stat>

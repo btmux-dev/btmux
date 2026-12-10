@@ -1070,7 +1070,7 @@ try {
     const factor = headroom(layout);
     assert(factor > 0.98 && factor < 1.02, `tiles could be ${factor}x at ${viewport.width}: ${JSON.stringify(layout)}`);
   }
-  await resizeTo({ width: 390, height: 700 });
+  await resizeTo({ width: 390, height: 600 });
   const overflowing = await tileLayout();
   assert(overflowing.scrollH > overflowing.h, `expected overflow: ${JSON.stringify(overflowing)}`);
   for (const tile of overflowing.tiles) {
@@ -1164,7 +1164,10 @@ try {
   });
   assert.notEqual(liveAgents, '0');
   await nav.locator('[data-page-count="live"]').getByText(liveAgents, { exact: true }).waitFor();
-  await nav.locator('[data-page-count="needs-you"]').getByText('1', { exact: true }).waitFor();
+  // Needs you lists tasks only, so the blocked agent counts on the Agents item alone.
+  assert.equal(await nav.locator('[data-page-count="needs-you"]').count(), 0, 'Needs you counts a standalone agent');
+  assert.equal(await nav.getByRole('link', { name: 'Needs you, 0' }).count(), 1);
+  await nav.locator('[data-needs-you]').filter({ hasText: '1' }).waitFor();
   for (const [name, path, title] of [
     ['needs-you', '/agents/needs-you', 'Needs you'],
     ['epics', '/agents/epics', 'Epics'],
@@ -1176,6 +1179,15 @@ try {
     await nav.locator(`a[data-agents-page="${name}"]`).click();
     await page.waitForURL((u) => u.pathname === path);
     assert.equal(await page.locator('[data-agents-title]').innerText(), title);
+    // Key hints are in the header's popover: Agents has no footer, as it has no status bar.
+    const footer = await page.evaluate(() => {
+      const view = document.querySelector('[data-agents-view]')!.getBoundingClientRect();
+      return [...document.querySelectorAll('[data-agents-view] .astryx-layout-footer')].some((el) => {
+        const box = el.getBoundingClientRect();
+        return box.height > 0 && box.width > view.width * 0.8 && view.bottom - box.bottom < 8;
+      });
+    });
+    assert(!footer, `${name} has a footer`);
     assert.equal(await nav.locator(`a[data-agents-page="${name}"]`).getAttribute('aria-current'), 'page');
   }
   // The section's + opens what the page's New button does.
@@ -1198,6 +1210,95 @@ try {
   await nav.getByRole('button', { name: 'New session', exact: true }).waitFor();
   await agentsLink.click();
   await expanded(true);
+  await nav.locator('a[data-agents-page="live"]').click();
+  await page.waitForURL(/\/agents\/live$/);
+
+  // The page's keys are behind the header's keyboard button, and tapping one presses it.
+  const shortcuts = page.locator('[data-agents-view]').getByRole('button', { name: 'Keyboard shortcuts' });
+  await shortcuts.click();
+  const hints = page.locator('[data-agents-hints]');
+  await hints.getByText('select agent').waitFor();
+  await hints.getByRole('button', { name: 'tab: next page' }).click();
+  await page.waitForURL(/\/agents\/usage$/);
+  await hints.getByText('select agent').waitFor({ state: 'detached' });
+  await page.keyboard.press('Escape');
+  await hints.waitFor({ state: 'hidden' });
+  await nav.locator('a[data-agents-page="live"]').click();
+  await page.waitForURL(/\/agents\/live$/);
+
+  // In a short window the global status scrolls with the nav body, which would
+  // otherwise be squeezed between it and the footer icons.
+  const navBody = nav.locator('div:has(> .btm-nav-body)');
+  for (const collapsedNav of [true, false]) {
+    await expanded(!collapsedNav);
+    await page.setViewportSize({ width: 1000, height: 320 });
+    await waitForAsync(page, () => {
+      const status = document.querySelector('[data-frame-status]');
+      return !!status && !!status.parentElement?.querySelector(':scope > .btm-nav-body');
+    });
+    const room = await navBody.evaluate((el) => el.clientHeight);
+    assert(room >= 120, `the nav body has ${room}px at 1000x320 (collapsed: ${collapsedNav})`);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await waitForAsync(page, () => {
+      const status = document.querySelector('[data-frame-status]');
+      return !!status && !status.parentElement?.querySelector(':scope > .btm-nav-body');
+    });
+  }
+  await expanded(true);
+
+  // Many cores: the CPU plot groups them so its bars stay left of the average.
+  const cores = await context.newPage();
+  await cores.routeWebSocket(/\/ws\/sysstat/, (ws) => {
+    const frame = JSON.stringify({
+      cpu: Array.from({ length: 128 }, (_, i) => (i * 37) % 100),
+      mem_used: 8e9,
+      mem_total: 16e9,
+      net_rx: 1000,
+      net_tx: 1000,
+      disk: null,
+    });
+    ws.send(frame);
+    const id = setInterval(() => ws.send(frame), 1000);
+    ws.onClose(() => clearInterval(id));
+  });
+  await cores.goto(`${url}/agents/live`);
+  await cores.locator('[data-cpu-plot]').waitFor();
+  const plot = await cores.evaluate(() => {
+    const plot = document.querySelector('[data-cpu-plot]')!;
+    const bars = [...plot.children].map((bar) => bar.getBoundingClientRect());
+    return {
+      bars: bars.length,
+      right: Math.max(...bars.map((bar) => bar.right)),
+      narrowest: Math.min(...bars.map((bar) => bar.width)),
+      average: document.querySelector('[data-cpu-average]')!.getBoundingClientRect().left,
+      nav: document.querySelector('nav.btm-side-nav')!.getBoundingClientRect().right,
+    };
+  });
+  assert(plot.bars > 0 && plot.bars <= 48, `the CPU plot draws ${plot.bars} bars`);
+  assert(plot.narrowest >= 1, `a CPU bar is ${plot.narrowest}px wide`);
+  assert(plot.right <= plot.average && plot.right <= plot.nav, `CPU bars overflow: ${JSON.stringify(plot)}`);
+  await cores.close();
+
+  // On narrow screens the nav is a drawer: a page picked there takes the keyboard
+  // once it closes, so Tab moves on to the next page.
+  await page.setViewportSize({ width: 700, height: 800 });
+  const menu = page.locator('[data-agents-view]').getByRole('button', { name: 'Menu' });
+  const drawer = page.locator('dialog.btm-side-nav');
+  await menu.click();
+  await drawer.locator('a[data-agents-page="epics"]').focus();
+  await page.keyboard.press('Enter');
+  await page.waitForURL(/\/agents\/epics$/);
+  await drawer.waitFor({ state: 'hidden' });
+  await waitForAsync(page, () => document.activeElement?.matches('[data-agents-view]') ?? false);
+  await page.keyboard.press('Tab');
+  await page.waitForURL(/\/agents\/tasks$/);
+  // Closed without picking one, the drawer gives focus back to Menu.
+  await menu.click();
+  await drawer.waitFor();
+  await page.keyboard.press('Escape');
+  await drawer.waitFor({ state: 'hidden' });
+  await waitForAsync(page, () => document.activeElement?.getAttribute('aria-label') === 'Menu');
+  await page.setViewportSize({ width: 1440, height: 900 });
   await nav.locator('a[data-agents-page="live"]').click();
   await page.waitForURL(/\/agents\/live$/);
 

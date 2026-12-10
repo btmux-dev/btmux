@@ -30,6 +30,13 @@ import type { ClientMessage } from '../protocol/messages';
 
 /** Least room the view's nav body keeps below the pinned Views section, else it scrolls with it. */
 const MIN_SESSION_LIST_HEIGHT = 120;
+/**
+ * Windows too short for the global status to stay pinned above the footer icons, which
+ * would leave the nav body no room: there it scrolls with the body. The rail stacks the
+ * stats, so it needs more height.
+ */
+const SHORT_RAIL_QUERY = '(max-height: 699px)';
+const SHORT_NAV_QUERY = '(max-height: 479px)';
 /** Extra room needed to pin again, so the section doesn't flip at the threshold. */
 const PIN_HYSTERESIS = 24;
 
@@ -44,6 +51,8 @@ export function AppFrame({ children, send }: { children: ReactNode; send: (messa
   const setSwitcherOpen = useStore((state) => state.setSwitcherOpen);
   const mobileNavOpen = useStore((state) => state.mobileNavOpen);
   const phone = useMediaQuery(PHONE_QUERY);
+  const shortRail = useMediaQuery(SHORT_RAIL_QUERY);
+  const shortNav = useMediaQuery(SHORT_NAV_QUERY);
   const setMobileNavOpen = useStore((state) => state.setMobileNavOpen);
   const location = useLocation();
   const navigate = useNavigate();
@@ -137,6 +146,8 @@ export function AppFrame({ children, send }: { children: ReactNode; send: (messa
   }, [scroller, topEl, pinTop]);
   const agentsShown = isAgentsPath(location.pathname);
   const agentsRoute = parseAgentsPath(location.pathname);
+  // The saved setting: the drawer is expanded either way, and is short only on phones.
+  const statusScrolls = collapsed ? shortRail : shortNav;
   const needsYou = useNeedsYou();
   const top = (
     <div ref={setTopEl}>
@@ -202,7 +213,7 @@ export function AppFrame({ children, send }: { children: ReactNode; send: (messa
           header={collapsed ? undefined : <SideNavHeading heading="btmux" className="btm-brand" />}
           // Pinned above the scrolling nav body while that leaves it room.
           topContent={pinTop ? top : undefined}
-          footer={<FrameStatus />}
+          footer={statusScrolls ? undefined : <FrameStatus />}
           footerIcons={
             <>
               <IconButton
@@ -306,6 +317,7 @@ export function AppFrame({ children, send }: { children: ReactNode; send: (messa
               </>
             )}
           </div>
+          {statusScrolls && <FrameStatus className="mt-auto" />}
         </SideNav>
       }
     >
@@ -373,11 +385,11 @@ function AgentsNavItem({
 }
 
 /** Global status above the footer icons: the tailnet, a reconnect in progress, and the server's stats. */
-function FrameStatus() {
+function FrameStatus({ className }: { className?: string }) {
   const { isCollapsed: rail } = useSideNavCollapse();
   const config = useStore((state) => state.config);
   return (
-    <VStack gap={2} hAlign={rail ? 'center' : 'stretch'} paddingBlock={1} data-frame-status>
+    <VStack gap={2} hAlign={rail ? 'center' : 'stretch'} paddingBlock={1} className={className} data-frame-status>
       <HStack gap={1} vAlign="center" hAlign={rail ? 'center' : 'start'} wrap="wrap" className="empty:hidden">
         <TailscaleButton />
         <ReconnectingIndicator compact={rail} />

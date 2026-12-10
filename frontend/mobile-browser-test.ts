@@ -1326,6 +1326,15 @@ try {
     useStore.getState().navigateFn('/agents/tasks');
   });
   await page.waitForURL(/\/agents\/tasks$/);
+  // A page picked in the drawer by keyboard takes the keyboard once the drawer closes.
+  await keys('Menu').tap();
+  await drawer.locator('a[data-agents-page="epics"]').focus();
+  await page.keyboard.press('Enter');
+  await page.waitForURL(/\/agents\/epics$/);
+  await page.locator('dialog.btm-side-nav').waitFor({ state: 'hidden' });
+  await waitForAsync(page, () => document.activeElement?.matches('[data-agents-view]') ?? false);
+  await page.keyboard.press('Tab');
+  await page.waitForURL(/\/agents\/tasks$/);
   // Its header's Menu opens the drawer, as the dock's does in Panes.
   await keys('Menu').tap();
   await drawer.getByRole('link', { name: 'Panes', exact: true }).tap();

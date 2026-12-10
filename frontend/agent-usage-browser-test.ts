@@ -304,10 +304,13 @@ try {
   await page.keyboard.press('Tab');
   assert.equal(await selectedView(), 'usage');
   await page.getByRole('radio', { checked: true }).first().click();
+  await page.getByRole('button', { name: 'Keyboard shortcuts' }).click();
   for (const next of ['needs-you', 'epics', 'tasks', 'workspaces', 'live', 'usage']) {
-    await page.getByText('next page', { exact: true }).click();
+    await page.locator('[data-agents-hints]').getByText('next page', { exact: true }).click();
     assert.equal(await selectedView(), next);
   }
+  await page.keyboard.press('Escape');
+  await page.locator('[data-agents-hints]').waitFor({ state: 'hidden' });
   await page.getByRole('table', { name: 'Agent usage by pane' }).waitFor();
   // Re-exporting the same batch leaves totals unchanged.
   await post(`/api/panes/${codex}/telemetry/v1/logs`, { resourceLogs: [{ scopeLogs: [{ logRecords: logs }] }] });
