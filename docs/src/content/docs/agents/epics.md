@@ -72,9 +72,11 @@ Select an epic to show its page (`/agents/epics/3`):
   apart from those by reference, each with its tokens and an **Included**
   switch. **New doc** creates one and commits it, refused for a path Git
   ignores. **Compact** on a doc, or **Compact all** for the included ones,
-  starts a [compaction](#compacting-docs). Click a doc to edit it in the
-  [native editor](../features/native-editor.md) over the pane you were last
-  in: btmux switches to the Panes view, and `<prefix> + a` brings you back.
+  starts a [compaction](#compacting-docs). Click a doc to edit it right
+  there, in the [native editor](../features/native-editor.md). Quick open
+  (`Cmd+P`, `Ctrl+P` elsewhere) finds the epic's other docs. **Close**, `:q`
+  in Vim mode, or `Esc` twice closes the editor; **Go to window** shows it
+  over the epic's [docs window](#the-epics-session) in the Panes view.
   Several people and agents can edit a doc at once.
 - **History**: the commits of the folder's current branch, newest first.
   Click one for its diff; **Revert** undoes it with a new commit, refused
@@ -202,14 +204,19 @@ own pane, so only you apply what it did; agents may start one.
 ## The epic's session
 
 Each epic gets a session of its own, **Epic #3** for E3, where its
-compactions open their windows. It is a system session: btmux creates it
+compactions open their windows. Its **docs** window, in the epic's folder,
+holds the editor its page shows, so the files you open there show over that
+window too, and the other browser tabs see the same ones. It is a system
+session: btmux creates it
 when something needs it and kills it, with every window in it, when you
 delete the epic. The session switcher and the side nav list system sessions
 in a group after yours, with a **system** token, and `<prefix> + (` / `)`
 skip them; open one from the switcher or with **Open in Panes**.
 
 Use it like any session: add, split, close, and rearrange windows and panes,
-or kill it, and btmux makes it again next time. Only renaming is refused,
+or kill it, and btmux makes it again next time; the same goes for the docs
+window, which btmux knows by a tag rather than its name, so you may rename it.
+Only renaming the session is refused,
 since btmux finds the session by its owner and names it. If a session of
 yours already has its name, btmux picks another, such as `Epic #3-2`, and
 leaves yours alone.

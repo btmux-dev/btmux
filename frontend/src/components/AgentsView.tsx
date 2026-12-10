@@ -682,8 +682,12 @@ export function AgentsView({ route, send, request }: Props) {
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
     if (layerTakesEscape(e)) return;
-    // Keys from dialogs over the view are theirs, as are a task's terminal's and chat's.
-    if (!e.currentTarget.contains(e.target as Node) || (e.target as Element).closest('[data-task-agent]')) return;
+    // Keys from dialogs over the view are theirs, as are a task's terminal's and chat's, and an epic's editor's.
+    if (
+      !e.currentTarget.contains(e.target as Node) ||
+      (e.target as Element).closest('[data-task-agent], [data-page-editor]')
+    )
+      return;
     const n = entries.length;
     // The session menu keeps its keys.
     if ((e.target as Element).closest('[role="combobox"], [role="listbox"]')) return;

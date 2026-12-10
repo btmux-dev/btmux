@@ -149,6 +149,9 @@ interface AppStore {
   // Chat panes showing their terminal instead of the chat. Local UI state.
   chatHidden: Set<string>;
   toggleChat: (paneId: string, shown?: boolean) => void;
+  // Pane whose native editor an epic's page shows, which the Panes view then leaves to it. Local UI state.
+  pageEditorPaneId: string | null;
+  setPageEditorPaneId: (paneId: string | null) => void;
   // Pane whose scrollback search bar is open (prefix + /), if any.
   searchPaneId: string | null;
   setSearchPaneId: (paneId: string | null) => void;
@@ -418,6 +421,8 @@ export const useStore = create<AppStore>((set, get) => ({
       else next.add(paneId);
       return { chatHidden: next };
     }),
+  pageEditorPaneId: null,
+  setPageEditorPaneId: (paneId) => set({ pageEditorPaneId: paneId }),
   searchPaneId: null,
   setSearchPaneId: (paneId) => set({ searchPaneId: paneId }),
   navigateFn: null,

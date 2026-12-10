@@ -1,4 +1,12 @@
-import type { CompactedDoc, CompactionPhase, EpicView, TaskView as Task, Workspace } from '../generated/protocol';
+import type {
+  CompactedDoc,
+  CompactionPhase,
+  EpicView,
+  PaneSnapshot,
+  SessionSnapshot,
+  TaskView as Task,
+  Workspace,
+} from '../generated/protocol';
 import { taskGroup } from './tasks';
 
 /** Where an epic stands: open while a task is unfinished, idle once all finished (or before it has any). */
@@ -112,8 +120,11 @@ export function docName(input: string): string {
   return doc && !doc.endsWith('.md') ? `${doc}.md` : doc;
 }
 
-/** A doc's absolute path. */
-export const docPath = (epic: Pick<EpicView, 'dir'>, doc: string) => (epic.dir ? `${epic.dir}/${doc}` : null);
+/** The pane of epic `id`'s docs window, found by its tag (never its name) in the epic's session. */
+export function docsPane(sessions: SessionSnapshot[], id: number): PaneSnapshot | undefined {
+  const session = sessions.find((s) => s.owner?.type === 'epic' && s.owner.id === id);
+  return session?.windows.find((w) => w.tag === 'docs')?.panes[0];
+}
 
 /** Epic `id`'s planner's workspace: the newest it owns that isn't cleaned up, as `planner::workspace` picks. */
 export function plannerWorkspace(id: number, workspaces: Workspace[]): Workspace | undefined {

@@ -115,7 +115,10 @@ function TabClose({
   );
 }
 
-/** The native editor over a pane, as the server's `PaneEditor` describes it. */
+/**
+ * The native editor over a pane, as the server's `PaneEditor` describes it.
+ * Without a `rect`, it fills its container, as on an epic's page.
+ */
 export function NativeEditor({
   paneId,
   state,
@@ -129,18 +132,18 @@ export function NativeEditor({
 }: {
   paneId: string;
   state: PaneEditorState;
-  rect: LayoutRect;
+  rect?: LayoutRect;
   visible: boolean;
   /** The pane is the active one. */
   focused: boolean;
-  zoomed: boolean;
+  zoomed?: boolean;
   config: ClientConfig | null;
   send: (msg: ClientMessage) => void;
   onActivate: () => void;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
-  usePaneMotion(rootRef, rect);
+  usePaneMotion(rootRef, rect ?? null);
   const [editor, setEditor] = useState<PaneEditor | null>(null);
   const [, changed] = useReducer((n: number) => n + 1, 0);
   const [closing, setClosing] = useState<string | null>(null);
@@ -351,7 +354,7 @@ export function NativeEditor({
       }}
       style={{
         position: 'absolute',
-        ...paneRectStyle(rect),
+        ...(rect ? paneRectStyle(rect) : { inset: 0 }),
         // Mirrors TerminalPane's border.
         border: `1px solid ${zoomed ? theme.magenta : focused ? theme.blue : theme.selectionBackground}`,
         borderRadius: 'var(--radius-container)',
