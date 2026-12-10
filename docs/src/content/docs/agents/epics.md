@@ -52,8 +52,8 @@ first. If a task joins or changes epics while an agent works on it, the
 next step that would go to that agent starts a new one with access instead.
 
 The folder is a Git repository. btmux commits edits after 10 seconds without
-changes, as `btmux`, so each step's agent sees a fixed version and its
-history shows who changed what. Run `git log` in it to read that history.
+changes, and when a step starts, as `btmux`, so each step's agent sees a
+fixed version and its history shows who changed what. Run `git log` in it to read that history.
 
 When a task finishes (merged, done, or canceled), btmux appends an entry to
 `log.md`: the task, its outcome, its pull request, and its implementer's
