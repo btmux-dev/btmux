@@ -411,12 +411,12 @@ reduced motion setting, stops this.
 ## Timeline
 
 The timeline shows where a task's time went: waiting for the tasks it runs
-after, agents working, reviews, checks, waiting for you, and the merge queue. Switch the Tasks tab from **List** to
-**Timeline** to see every task as a row on one time axis, newest first, so you
-also see how tasks overlap. The filter above applies to both. Select a row to
-open its task. The tab remembers your choice for each browser tab. A task's
-details show its own row above its steps; select a step's bar there to go to
-that step.
+after, agents working, reviews, checks, waiting for you, and the merge queue.
+Switch the Tasks tab from **List** to **Timeline** to see every task as a row
+on one time axis, newest first, so you also see how tasks overlap. The filter
+above applies to both. Select a row to open its task. The tab remembers your
+choice for each browser tab. A task's details show its own row above its
+steps; select a step's bar there to go to that step.
 
 | Bar | Meaning |
 | --- | --- |
@@ -436,8 +436,8 @@ is still blocked, its bar grows until it starts.
 Idle time can hide the work: a task that waited overnight for its merge would
 squash its steps into a sliver. **Active time**, the default for all tasks,
 collapses the longest idle spans, such as a long wait on other tasks, into
-break marks, as many as the width has
-room for, and keeps every run of work wide enough to see. A task's row shows
+break marks, as many as the width has room for, and keeps every run of work
+wide enough to see. A task's row shows
 a break only if the task ran across it. **Wall clock** shows real time, with
 day boundaries.
 
