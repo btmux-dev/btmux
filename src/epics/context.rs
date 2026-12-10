@@ -61,6 +61,10 @@ pub struct View {
     pub dir: PathBuf,
     pub quoted: Quoted,
     pub docs: BTreeMap<String, String>,
+    /// What heads the list of tasks.
+    pub tasks_heading: &'static str,
+    /// What stands for an empty one.
+    pub no_tasks: &'static str,
 }
 
 /// How an agent was shown a doc.
@@ -97,15 +101,21 @@ impl View {
     /// The block a new agent gets, with the epic's other tasks.
     pub fn render(&self, others: &[String]) -> String {
         let dir = self.dir.display();
-        let commit = short(&self.quoted.commit);
         let mut text = format!(
             "This task is part of epic E{}: {}. The epic's shared context is the folder {dir}: \
 Markdown docs, linked to each other with relative links, that people, the epic's other agents, \
 and you read and may edit. Record design decisions and what later tasks need to know there, \
-not only in your report; btmux commits edits there by itself.\n\n\
-The docs as of commit {commit}, those included in full first:\n",
+not only in your report; btmux commits edits there by itself.\n\n",
             self.epic.id, self.epic.title
         );
+        text.push_str(&self.contents(others));
+        text
+    }
+
+    /// The docs, then the epic's tasks: `others` (see `others`).
+    pub fn contents(&self, others: &[String]) -> String {
+        let commit = short(&self.quoted.commit);
+        let mut text = format!("The docs as of commit {commit}, those included in full first:\n");
         let order = docs::order(&self.docs);
         let (included, referenced): (Vec<_>, Vec<_>) = order
             .iter()
@@ -121,9 +131,9 @@ The docs as of commit {commit}, those included in full first:\n",
             }
         }
         if others.is_empty() {
-            text.push_str("\nThe epic has no other tasks yet.\n");
+            text.push_str(&format!("\n{}\n", self.no_tasks));
         } else {
-            text.push_str("\nThe epic's other tasks:\n\n");
+            text.push_str(&format!("\n{}\n\n", self.tasks_heading));
             for line in others {
                 text.push_str(line);
                 text.push('\n');
@@ -168,7 +178,7 @@ fn other_line(task: &Task) -> String {
 }
 
 /// Epic `id`'s tasks but `except`, as they stand now.
-async fn others(state: &AppState, id: EpicId, except: Option<u64>) -> Vec<String> {
+pub(crate) async fn others(state: &AppState, id: EpicId, except: Option<u64>) -> Vec<String> {
     let mut tasks = state.read().await.tasks.list();
     tasks.sort_by_key(|t| t.id);
     tasks
@@ -241,6 +251,8 @@ pub async fn view(state: &AppState, quoted: &Quoted) -> Result<View, String> {
         dir,
         quoted: quoted.clone(),
         docs,
+        tasks_heading: "The epic's other tasks:",
+        no_tasks: "The epic has no other tasks yet.",
     })
 }
 
@@ -276,10 +288,15 @@ pub fn agent_epic(task: &Task, pane: Uuid) -> Option<EpicId> {
         .and_then(|s| s.quoted.as_ref().map(|q| q.epic))
 }
 
-/// The epic folder a task's agent in `pane` was started with, for a
-/// chat resumed there.
+/// The epic folder a task's agent or an epic's planner in `pane` was
+/// started with, for a chat resumed there.
 pub fn agent_dirs(mgr: &SessionManager, pane: Uuid) -> Vec<String> {
-    let epic = mgr.tasks.list().iter().find_map(|t| agent_epic(t, pane));
+    let epic = mgr
+        .tasks
+        .list()
+        .iter()
+        .find_map(|t| agent_epic(t, pane))
+        .or_else(|| super::planner::epic_of_agent(mgr, pane));
     epic.and_then(|id| mgr.epics.dir(id))
         .filter(|dir| dir.is_dir())
         .map(|dir| dir.to_string_lossy().into_owned())
@@ -423,25 +440,26 @@ async fn changes(seen: &View, now: &View) -> Result<Option<String>, String> {
     Ok(Some(text))
 }
 
-/// Writes a prompt too long for an argument to the epic's `.prompts/`,
-/// returning the short prompt that tells the agent to read it.
+/// Writes a prompt too long for an argument to the epic's `.prompts/` as
+/// `name`, returning the short prompt that tells the agent (`who`, such as
+/// "an agent of btmux task 4") to read it.
 pub async fn prompt_file(
     dir: &Path,
-    task: u64,
-    step: usize,
+    name: &str,
+    who: &str,
     prompt: &str,
 ) -> Result<String, String> {
     let prompts = dir.join(folder::PROMPTS);
     tokio::fs::create_dir_all(&prompts)
         .await
         .map_err(|e| format!("Can't create {}: {e}", prompts.display()))?;
-    let path = prompts.join(format!("task-{task}-step-{step}.md"));
+    let path = prompts.join(format!("{name}.md"));
     tokio::fs::write(&path, prompt)
         .await
         .map_err(|e| format!("Can't write {}: {e}", path.display()))?;
     Ok(format!(
-        "You are an agent of btmux task {task}. Your prompt is too long to pass here, so btmux \
-wrote it to {}: read that file in full first, then follow it.",
+        "You are {who}. Your prompt is too long to pass here, so btmux wrote it to {}: read \
+that file in full first, then follow it.",
         path.display()
     ))
 }

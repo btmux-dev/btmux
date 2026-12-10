@@ -31,6 +31,8 @@ import {
   isStale,
   matchesWorkspaceFilter,
   nextStale,
+  ownerEpic,
+  ownerTask,
   workspaceAction,
   workspaceAgentLabel,
   workspaceRef,
@@ -198,11 +200,12 @@ export function WorkspacesView({
     if (result && !result.ok) useStore.getState().showToast(result.error, 'error');
   };
 
-  // Its Git state when shown, as it may have changed since the last check.
+  // Its Git state when shown, as it may have changed since the last check;
+  // tasks' aren't checked, planners' are, as standalone ones.
+  const checked = !!selected && (selected.owner == null || ownerEpic(selected) != null);
   useEffect(() => {
-    if (selected && selected.phase === 'active' && selected.owner == null)
-      void workspaceAction(selected.id, { type: 'refresh' });
-  }, [selected?.id, selected?.phase, selected?.owner]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (selected && selected.phase === 'active' && checked) void workspaceAction(selected.id, { type: 'refresh' });
+  }, [selected?.id, selected?.phase, checked]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useImperativeHandle(
     keys,
@@ -434,6 +437,15 @@ function RowAgentStatus({ agent }: { agent: RowAgent }) {
   );
 }
 
+/** What it belongs to: a task, or an epic as its planner's. */
+function OwnerBadge({ ws }: { ws: Workspace }) {
+  const task = ownerTask(ws);
+  const epic = ownerEpic(ws);
+  if (task != null) return <Badge label={`Task #${task}`} variant="purple" />;
+  if (epic != null) return <Badge label={`E${epic} planner`} variant="purple" data-workspace-planner={epic} />;
+  return null;
+}
+
 function WorkspaceRow({
   ws,
   now,
@@ -468,7 +480,7 @@ function WorkspaceRow({
           <HStack gap={1.5} vAlign="center">
             <RowAgentStatus agent={agent} />
             {stale && <Badge label="Stale" variant="neutral" />}
-            {ws.owner != null && <Badge label={`Task #${ws.owner}`} variant="purple" />}
+            <OwnerBadge ws={ws} />
             <Text type="supporting" maxLines={1} data-workspace-status>
               {workspaceStatus(ws)}
             </Text>
@@ -530,6 +542,13 @@ function WorkspaceDetail({
   const alertWidth = useAlertWidth();
   const cleanedUp = ws.phase === 'cleaned_up';
   const standalone = ws.owner == null;
+  const task = ownerTask(ws);
+  const epicId = ownerEpic(ws);
+  const epic = useStore((s) => (epicId == null ? undefined : s.epics.find((e) => e.id === epicId)));
+  // A planner's goes with its epic: cleaned up as it closes, else as a standalone one is.
+  const planner = epicId != null;
+  const released = planner && epic?.state !== 'open';
+  const cleanable = standalone || released;
   const failed = ws.phase === 'error' ? ws.error : ws.agent?.error;
   const ref = workspaceRef(ws);
   const branchNote = ws.detached
@@ -560,12 +579,13 @@ function WorkspaceDetail({
     ['Quiet since', standalone && ws.quiet_since != null && !cleanedUp && `${formatSince(ws.quiet_since, now)} ago`],
     [
       'Task',
-      ws.owner != null && (
-        <Link href={taskPath(ws.owner)} as={RouterLink}>
-          #{ws.owner}
+      task != null && (
+        <Link href={taskPath(task)} as={RouterLink}>
+          #{task}
         </Link>
       ),
     ],
+    ['Epic', epicId != null && `E${epicId}${epic ? ` ${epic.title}` : ''}, as its planner`],
   ];
 
   return (
@@ -610,7 +630,7 @@ function WorkspaceDetail({
               W{ws.id} {ws.title}
             </Text>
             {stale && <Badge label="Stale" variant="neutral" />}
-            {ws.owner != null && <Badge label={`Task #${ws.owner}`} variant="purple" />}
+            <OwnerBadge ws={ws} />
           </HStack>
           <Text type="supporting" color="secondary" data-workspace-detail-status>
             {workspaceStatus(ws)} · created {formatSince(ws.created_at, now)} ago
@@ -655,10 +675,10 @@ function WorkspaceDetail({
               onClick={onPromote}
             />
           )}
-          {standalone && (ws.phase === 'error' || (ws.phase === 'active' && !!ws.agent?.error)) && (
+          {(standalone || planner) && (ws.phase === 'error' || (ws.phase === 'active' && !!ws.agent?.error)) && (
             <Button label="Retry" size="sm" variant="secondary" isDisabled={isBusy('retry')} onClick={onRetry} />
           )}
-          {standalone && !cleanedUp && ws.phase !== 'setup' && (
+          {cleanable && !cleanedUp && ws.phase !== 'setup' && (
             <>
               <Button
                 label="Clean up"
@@ -672,7 +692,7 @@ function WorkspaceDetail({
               )}
             </>
           )}
-          {standalone && cleanedUp && (
+          {(standalone || planner) && cleanedUp && (
             <Button label="Delete" size="sm" variant="ghost" isDisabled={isBusy('delete')} onClick={onDelete} />
           )}
         </HStack>

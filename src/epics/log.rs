@@ -168,11 +168,18 @@ pub async fn log_finished(state: &crate::AppState) -> std::collections::HashSet<
             }
             super::refresh(&epics, epic).await;
         }
-        state.read().await.tasks.update(task.id, |t| {
-            if t.epic == Some(epic) {
+        let mgr = state.read().await;
+        let logged = mgr.tasks.update(task.id, |t| {
+            let logged = t.epic == Some(epic) && t.epic_logged != Some(epic);
+            if logged {
                 t.epic_logged = Some(epic);
             }
+            logged
         });
+        // Its planner hears of it, with the entry.
+        if logged == Some(true) {
+            super::planner::heard_of(&mgr, epic, task.id);
+        }
     }
     failed
 }

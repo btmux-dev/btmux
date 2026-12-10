@@ -31,9 +31,9 @@ pub(crate) fn quiet_since(
     (merged && clean).then(|| previous.unwrap_or(now))
 }
 
-/// Checked: standalone and active.
+/// Checked: standalone or an epic's planner's, and active.
 fn checked(ws: &Workspace) -> bool {
-    ws.owner.is_none() && ws.phase == WorkspacePhase::Active
+    ws.owner.is_none_or(|o| o.epic().is_some()) && ws.phase == WorkspacePhase::Active
 }
 
 pub(super) async fn run(state: AppState) {
@@ -266,7 +266,7 @@ mod tests {
         ws.quiet_since = None;
         assert!(!ws.stale(3.0, 1000 + 30 * day));
         ws.quiet_since = Some(1000);
-        ws.owner = Some(4);
+        ws.owner = Some(crate::workspaces::Owner::Task(4));
         assert!(!ws.stale(3.0, 1000 + 30 * day), "a task's never is");
         ws.owner = None;
         ws.phase = WorkspacePhase::CleanedUp;

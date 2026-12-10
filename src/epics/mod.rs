@@ -17,6 +17,7 @@ pub mod control;
 pub(crate) mod docs;
 pub(crate) mod folder;
 pub(crate) mod log;
+pub mod planner;
 mod watch;
 pub use watch::spawn;
 
@@ -59,6 +60,14 @@ pub struct Epic {
     /// The primary repository, for its planner's workspace.
     #[serde(default)]
     pub repo: Option<String>,
+    /// Its planner may start the tasks it creates; else they wait as
+    /// drafts for the user.
+    #[serde(default)]
+    pub planner_starts: bool,
+    /// Its planner, while it has one: what it's yet to hear. Its workspace
+    /// is the one the epic owns.
+    #[serde(default)]
+    pub planner: Option<Planner>,
     /// Docs quoted by path and first line rather than in full, by path in
     /// the folder; all others are included.
     #[serde(default)]
@@ -69,6 +78,19 @@ pub struct Epic {
     #[serde(default)]
     #[cfg_attr(test, ts(type = "number | null"))]
     pub closed_at: Option<u64>,
+}
+
+/// What an epic's planner is yet to hear.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
+pub struct Planner {
+    /// It has its job: in its first prompt, or, for an agent that was in
+    /// its workspace before, as a follow-up once idle.
+    pub briefed: bool,
+    /// Tasks that finished since it last heard, whose log entries it's yet
+    /// to get.
+    #[cfg_attr(test, ts(type = "number[]"))]
+    pub unheard: Vec<crate::tasks::TaskId>,
 }
 
 /// A doc in an epic's folder, as of its last commit.
@@ -417,6 +439,8 @@ pub(crate) fn new_epic(id: EpicId, title: String, repo: Option<String>) -> Epic 
         title,
         state: EpicState::Open,
         repo,
+        planner_starts: false,
+        planner: None,
         by_reference: BTreeSet::new(),
         created_at: now(),
         closed_at: None,
@@ -425,6 +449,8 @@ pub(crate) fn new_epic(id: EpicId, title: String, repo: Option<String>) -> Epic 
 
 #[cfg(test)]
 mod flow_tests;
+#[cfg(test)]
+mod planner_tests;
 
 /// A temporary directory, removed when dropped.
 #[cfg(test)]

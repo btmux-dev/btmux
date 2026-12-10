@@ -39,7 +39,7 @@ import type {
   TaskSpec,
   Workspace,
 } from '../../generated/protocol';
-import { workspaceAction } from '../../lib/workspaces';
+import { ownerTask, workspaceAction } from '../../lib/workspaces';
 import type { ClientMessage } from '../../protocol/messages';
 import { useStore } from '../../state/store';
 import {
@@ -672,7 +672,7 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete, promo
         setError({ title: `Can't make W${promote.id} a task`, description: result.error });
         return;
       }
-      const id = result.workspace?.owner;
+      const id = result.workspace ? ownerTask(result.workspace) : null;
       useStore.getState().showToast(`Task ${id != null ? `#${id} ` : ''}queued: ${task.title.trim()}`, 'success');
       onClose();
       if (id != null) onPromoted?.(id);

@@ -337,7 +337,9 @@ impl CreateError {
 }
 
 /// Creates a task, or a draft, which a task's agents may create too: in
-/// `epic`, else in the epic of the task whose pane creates it.
+/// `epic`, else in the epic of the task whose pane creates it. An epic's
+/// planner creates drafts in its epic, and tasks it starts only with
+/// `planner_starts`.
 pub async fn create(
     state: &AppState,
     caller: TaskCaller,
@@ -346,16 +348,35 @@ pub async fn create(
     draft: bool,
     epic: Option<crate::epics::EpicId>,
 ) -> Result<TaskSummary, CreateError> {
-    if !draft {
-        refuse_agents(state, caller)
-            .await
-            .map_err(CreateError::TaskPane)?;
-    }
+    // A task's agents may draft, so without planners only a start is worth
+    // tracing the caller for; a draft takes the epic of the pane named.
+    let role = {
+        let mgr = state.read().await;
+        if draft && !planners(&mgr) {
+            caller.pane.and_then(|pane| role_of_pane(&mgr, pane))
+        } else {
+            drop(mgr);
+            role_of(state, caller).await
+        }
+    };
+    let epic = match role {
+        Some(Role::Task(id)) if !draft => {
+            return Err(CreateError::TaskPane(task_refusal(id)));
+        }
+        Some(Role::Task(id)) => match epic {
+            Some(epic) => Some(epic),
+            None => state.read().await.tasks.get(id).and_then(|t| t.epic),
+        },
+        Some(Role::Planner(own)) => {
+            let epic = epic.unwrap_or(own);
+            planner_may(state, own, epic, !draft, "create tasks")
+                .await
+                .map_err(CreateError::TaskPane)?;
+            Some(epic)
+        }
+        None => epic,
+    };
     let mgr = state.write().await;
-    let epic = epic.or_else(|| {
-        let task = task_of_pane(&mgr, caller.pane?)?;
-        mgr.tasks.get(task)?.epic
-    });
     let id =
         super::submit_in(&mgr, request, dependencies, draft, epic).map_err(CreateError::Invalid)?;
     let task = mgr
@@ -365,33 +386,111 @@ pub async fn create(
     Ok((&task).into())
 }
 
+/// Refuses an epic's planner (of `own`) acting on epic `epic`'s tasks,
+/// unless it's its own epic, and starting them unless the epic lets its
+/// planner start tasks.
+async fn planner_may(
+    state: &AppState,
+    own: crate::epics::EpicId,
+    epic: crate::epics::EpicId,
+    starts: bool,
+    what: &str,
+) -> Result<(), String> {
+    if epic != own {
+        return Err(format!(
+            "This pane is epic E{own}'s planner's, which can't {what} outside its epic (E{epic}). \
+Suggest it to the user instead."
+        ));
+    }
+    let lets_start = state
+        .read()
+        .await
+        .epics
+        .get(own)
+        .is_some_and(|e| e.planner_starts);
+    if starts && !lets_start {
+        return Err(format!(
+            "This pane is epic E{own}'s planner's, which creates draft tasks (`--draft`) for the \
+user to start: E{own} doesn't let its planner start tasks."
+        ));
+    }
+    Ok(())
+}
+
 /// Runs a user action on a task, returning the task it created, if any. A
 /// task's agents may amend and delete drafts, but not start them, nor free
-/// a blocked task to start.
+/// a blocked task to start. An epic's planner may amend its epic's drafts,
+/// set their dependencies, and turn blocked ones back into drafts, start
+/// them only with `planner_starts`, and do nothing else.
 pub async fn act(
     state: &AppState,
     caller: TaskCaller,
     id: TaskId,
     action: TaskAction,
 ) -> Result<Option<TaskSummary>, String> {
+    let (blocked, epic) = {
+        let mgr = state.read().await;
+        let task = mgr.tasks.get(id);
+        (
+            task.as_ref().is_some_and(|t| t.phase == Phase::Blocked),
+            task.and_then(|t| t.epic),
+        )
+    };
     let starts = match &action {
         TaskAction::Start { .. } => true,
-        TaskAction::SetDependencies { .. } => state
-            .read()
-            .await
-            .tasks
-            .get(id)
-            .is_some_and(|task| task.phase == Phase::Blocked),
+        TaskAction::SetDependencies { .. } => blocked,
         _ => false,
     };
-    if starts {
-        refuse_agents(state, caller).await?;
+    let role = if starts || planners(&*state.read().await) {
+        role_of(state, caller).await
+    } else {
+        None
+    };
+    match role {
+        Some(Role::Task(task)) if starts => return Err(task_refusal(task)),
+        Some(Role::Planner(own)) => {
+            let allowed = match &action {
+                TaskAction::UpdateDraft { epic: moved, .. } => {
+                    moved.is_none_or(|moved| moved == Some(own))
+                }
+                TaskAction::Start { .. }
+                | TaskAction::SetDependencies { .. }
+                | TaskAction::BackToDraft => true,
+                _ => false,
+            };
+            if !allowed {
+                return Err(format!(
+                    "This pane is epic E{own}'s planner's, which may create and edit draft tasks \
+in its epic and set their dependencies, but not {}. Ask the user to.",
+                    action_name(&action)
+                ));
+            }
+            let epic = epic.ok_or_else(|| {
+                format!(
+                    "This pane is epic E{own}'s planner's, which can't change task {id}: it isn't \
+in an epic."
+                )
+            })?;
+            planner_may(state, own, epic, starts, "change tasks").await?;
+        }
+        _ => {}
     }
     let Some(created) = super::act(state, id, action).await? else {
         return Ok(None);
     };
     let task = state.read().await.tasks.placed(created);
     Ok(task.map(|task| (&task).into()))
+}
+
+/// What an action does, for a planner's refusal.
+fn action_name(action: &TaskAction) -> String {
+    let value = serde_json::to_value(action).unwrap_or_default();
+    let name = value["type"].as_str().unwrap_or("this").replace('_', " ");
+    match action {
+        TaskAction::Cancel { .. } | TaskAction::Delete => format!("{name} tasks"),
+        TaskAction::SetEpic { .. } => "move tasks between epics".into(),
+        _ => format!("{name} them"),
+    }
 }
 
 /// Waits until a task is in one of `states`, or is a draft, which nothing
@@ -438,22 +537,38 @@ impl TaskCaller {
     }
 }
 
-/// The unfinished task `pane` belongs to: one of its agents', or the owner
-/// of the workspace the pane is in (its window, or its shell in the
-/// worktree). Panes of a standalone workspace belong to no task.
-fn task_of_pane(mgr: &SessionManager, pane: Uuid) -> Option<TaskId> {
+/// Whose pane a caller is in, for what it may do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    /// An unfinished task's: one of its agents', or one in its workspace.
+    Task(TaskId),
+    /// An open epic's planner's: one in its workspace.
+    Planner(crate::epics::EpicId),
+}
+
+/// Whose pane `pane` is: an unfinished task's (one of its agents', or one
+/// in the workspace it owns: its window, or its shell in the worktree), or
+/// an open epic's planner's (in the workspace the epic owns). Panes of a
+/// standalone workspace are no one's.
+pub(crate) fn role_of_pane(mgr: &SessionManager, pane: Uuid) -> Option<Role> {
     let tasks = mgr.tasks.list_placed();
     if let Some(task) = tasks
         .iter()
         .find(|task| active(task) && task.agent_panes().contains(&pane))
     {
-        return Some(task.id);
+        return Some(Role::Task(task.id));
     }
-    let owner = crate::workspaces::control::of_pane(mgr, pane)?.owner?;
-    tasks
-        .iter()
-        .any(|task| task.id == owner && active(task))
-        .then_some(owner)
+    match crate::workspaces::control::of_pane(mgr, pane)?.owner? {
+        crate::workspaces::Owner::Task(owner) => tasks
+            .iter()
+            .any(|task| task.id == owner && active(task))
+            .then_some(Role::Task(owner)),
+        crate::workspaces::Owner::Epic(epic) => mgr
+            .epics
+            .get(epic)
+            .is_some_and(|e| e.state == crate::epics::EpicState::Open)
+            .then_some(Role::Planner(epic)),
+    }
 }
 
 /// Started and not finished.
@@ -465,34 +580,52 @@ fn unfinished(tasks: &Tasks) -> bool {
     tasks.list().iter().any(active)
 }
 
+/// Whether any epic's planner has a workspace, whose panes have rules of
+/// their own.
+fn planners(mgr: &SessionManager) -> bool {
+    mgr.workspaces
+        .list()
+        .iter()
+        .any(|w| !w.cleaned_up() && w.owner.is_some_and(|o| o.epic().is_some()))
+}
+
+fn task_refusal(id: TaskId) -> String {
+    format!(
+        "This pane belongs to task {id}, and a task's agents can't create or start tasks. Do the \
+work as part of the task, create a draft task (`--draft`) for the user to start, or suggest a new \
+task in your report."
+    )
+}
+
 /// Refuses a caller in a task's pane, so tasks' agents don't start tasks.
+#[cfg(test)]
 pub(crate) async fn refuse_agents(state: &AppState, caller: TaskCaller) -> Result<(), String> {
-    refuse_task_agents(state, caller, |id| {
-        format!(
-            "This pane belongs to task {id}, and a task's agents can't create or start tasks. Do \
-the work as part of the task, create a draft task (`--draft`) for the user to start, or suggest \
-a new task in your report."
-        )
-    })
-    .await
+    refuse_task_agents(state, caller, task_refusal).await
 }
 
 /// Refuses a caller in an unfinished task's pane with `refusal`'s message.
-/// The pane is the one the CLI names, or the one the process at the other
-/// end of a local connection runs in, for MCP clients and `curl`.
 pub(crate) async fn refuse_task_agents(
     state: &AppState,
     caller: TaskCaller,
     refusal: impl Fn(TaskId) -> String,
 ) -> Result<(), String> {
-    let refuse = |id: TaskId| Err(refusal(id));
+    match role_of(state, caller).await {
+        Some(Role::Task(id)) => Err(refusal(id)),
+        _ => Ok(()),
+    }
+}
+
+/// Whose pane the caller is in. The pane is the one the CLI names, or the
+/// one the process at the other end of a local connection runs in, for MCP
+/// clients and `curl`.
+pub(crate) async fn role_of(state: &AppState, caller: TaskCaller) -> Option<Role> {
     let (shells, port) = {
         let mgr = state.read().await;
-        if !unfinished(&mgr.tasks) {
-            return Ok(());
+        if !unfinished(&mgr.tasks) && !planners(&mgr) {
+            return None;
         }
-        if let Some(id) = caller.pane.and_then(|pane| task_of_pane(&mgr, pane)) {
-            return refuse(id);
+        if let Some(role) = caller.pane.and_then(|pane| role_of_pane(&mgr, pane)) {
+            return Some(role);
         }
         let shells: HashMap<u32, Uuid> = mgr
             .shell_pids()
@@ -501,9 +634,7 @@ pub(crate) async fn refuse_task_agents(
             .collect();
         (shells, mgr.port())
     };
-    let Some(peer) = caller.peer else {
-        return Ok(());
-    };
+    let peer = caller.peer?;
     let pane = match crate::pane_ports::snapshot(std::time::Instant::now()).await {
         Ok(snapshot) => snapshot.client_pane(&shells, peer, port),
         Err(error) => {
@@ -511,11 +642,7 @@ pub(crate) async fn refuse_task_agents(
             None
         }
     };
-    let Some(pane) = pane else { return Ok(()) };
-    match task_of_pane(&*state.read().await, pane) {
-        Some(id) => refuse(id),
-        None => Ok(()),
-    }
+    role_of_pane(&*state.read().await, pane?)
 }
 
 #[cfg(test)]

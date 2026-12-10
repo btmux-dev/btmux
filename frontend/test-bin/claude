@@ -10,6 +10,8 @@
 # fake `gh` passes, unless $BTMUX_FAKE_AGENTS/flaky exists. Asked to resolve
 # conflicts, it runs the prompt's fetch and merge and keeps both sides. A planner
 # reports a plan, and a plan reviewer finds something when the planner revises.
+# An epic's planner creates tasks (allowed and refused ones) and records the
+# news of finished tasks in planner-news.
 # Status comes from hooks, as for real agents, and each turn reports its model
 # in telemetry: the one asked for, or the default, with Claude's as resolved.
 # With $BTMUX_FAKE_AGENTS/no-models, it lists no models.
@@ -57,8 +59,9 @@ fi
 if [ -z "$dir" ] || [ $# -eq 0 ]; then exit 2; fi
 prompt="${*: -1}"
 name="${FAKE_AGENT_NAME:-claude}"
+epic=$(printf '%s\n' "$prompt" | sed -n 's/.*You are the planner of btmux epic E\([0-9][0-9]*\).*/\1/p' | head -n 1)
 task=${FAKE_TASK:-$(printf '%s\n' "$prompt" | sed -n 's/.*btmux task \([0-9][0-9]*\).*/\1/p' | head -n 1)}
-[ -n "$task" ] || exit 2
+[ -n "$task$epic" ] || exit 2
 mkdir -p "$dir"
 printf "%s\n" "$name" "$@" >"$dir/$name-$$.args"
 report() { "$BTMUX_BIN" task report "$1" --step "$step" "$2"; }
@@ -99,6 +102,18 @@ turn() {
   hook UserPromptSubmit
   telemetry
   case "$1" in
+  *"You are the planner of btmux epic"*)
+    # A draft in its epic, one in $BTMUX_FAKE_AGENTS/other-epic's, and a started task.
+    echo "$BTMUX_PANE_ID" >"$dir/epic-planner-pane"
+    "$BTMUX_BIN" task create --epic "E$epic" --draft --repo "$PWD" Planned -- "Do the first part." \
+      >"$dir/planner-draft" 2>&1 || true
+    "$BTMUX_BIN" task create --epic "$(cat "$dir/other-epic")" --draft --repo "$PWD" Elsewhere -- x \
+      >"$dir/planner-elsewhere" 2>&1 || true
+    "$BTMUX_BIN" task create --epic "E$epic" --repo "$PWD" Started -- x >"$dir/planner-start" 2>&1 || true
+    ;;
+  *"finished since you last heard from btmux"*)
+    printf '%s\n' "$1" >>"$dir/planner-news"
+    ;;
   *"is waiting for you to finish this step"*)
     report done "Decided and noted it."
     ;;

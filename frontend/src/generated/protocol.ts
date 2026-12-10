@@ -1596,6 +1596,9 @@ unpushed: number,
 merged: boolean, };
 
 // prettier-ignore
+export type Owner = { "task": number } | { "epic": number };
+
+// prettier-ignore
 export type Workspace = { id: number, title: string,
 /**
  * As submitted: a directory in a repository, or a URL to clone.
@@ -1644,9 +1647,10 @@ created_session: boolean, window_id: string | null,
  */
 shell_pane: string | null,
 /**
- * The task it belongs to, which decides when it's cleaned up.
+ * The task or epic it belongs to, which decides when it's cleaned up;
+ * `None` for a standalone workspace.
  */
-owner: number | null, phase: WorkspacePhase,
+owner: Owner | null, phase: WorkspacePhase,
 /**
  * Why setup failed.
  */
@@ -1741,11 +1745,34 @@ export type WorkspaceError = { error: string, reasons: Array<CleanupReason>, };
 export type EpicState = "open" | "closed";
 
 // prettier-ignore
+export type Planner = {
+/**
+ * It has its job: in its first prompt, or, for an agent that was in
+ * its workspace before, as a follow-up once idle.
+ */
+briefed: boolean,
+/**
+ * Tasks that finished since it last heard, whose log entries it's yet
+ * to get.
+ */
+unheard: number[], };
+
+// prettier-ignore
 export type Epic = { id: number, title: string, state: EpicState,
 /**
  * The primary repository, for its planner's workspace.
  */
 repo: string | null,
+/**
+ * Its planner may start the tasks it creates; else they wait as
+ * drafts for the user.
+ */
+planner_starts: boolean,
+/**
+ * Its planner, while it has one: what it's yet to hear. Its workspace
+ * is the one the epic owns.
+ */
+planner: Planner | null,
 /**
  * Docs quoted by path and first line rather than in full, by path in
  * the folder; all others are included.
@@ -1798,6 +1825,16 @@ tokens: number, id: number, title: string, state: EpicState,
  */
 repo: string | null,
 /**
+ * Its planner may start the tasks it creates; else they wait as
+ * drafts for the user.
+ */
+planner_starts: boolean,
+/**
+ * Its planner, while it has one: what it's yet to hear. Its workspace
+ * is the one the epic owns.
+ */
+planner: Planner | null,
+/**
  * Docs quoted by path and first line rather than in full, by path in
  * the folder; all others are included.
  */
@@ -1823,10 +1860,28 @@ body?: string,
 /**
  * The primary repository (a directory or a URL), for its planner.
  */
-repo?: string, };
+repo?: string,
+/**
+ * Start its planner: an agent in a workspace in `repo` that splits the
+ * goal into tasks and keeps the docs current. It runs as `[epics]
+ * interface` and `agent` say.
+ */
+planner?: boolean,
+/**
+ * Its planner may start the tasks it creates; else they wait as drafts
+ * for the user.
+ */
+planner_starts?: boolean,
+/**
+ * Make this standalone workspace its planner's, and its repository the
+ * epic's: its agent becomes the planner, keeping its conversation, and
+ * gets the planner's job once idle; without an agent btmux can prompt,
+ * a new planner starts there.
+ */
+from_workspace?: number, };
 
 // prettier-ignore
-export type EpicAction = { "type": "close", cancel_tasks?: boolean, } | { "type": "reopen" } | { "type": "delete" } | { "type": "start_all" } | { "type": "cancel_all" } | { "type": "include", doc: string, } | { "type": "reference", doc: string, };
+export type EpicAction = { "type": "close", cancel_tasks?: boolean, force?: boolean, } | { "type": "reopen" } | { "type": "delete" } | { "type": "start_all" } | { "type": "cancel_all" } | { "type": "include", doc: string, } | { "type": "reference", doc: string, } | { "type": "start_planner", repo?: string, planner_starts?: boolean, };
 
 // prettier-ignore
 export type Task = { id: number, title: string, body: string,

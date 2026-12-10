@@ -156,7 +156,7 @@ try {
     assert(promoted.steps[0].adopted, 'a new agent took the first step');
     assert.equal(promoted.implementer_pane, ws.agent!.pane_id);
     assert.equal(promoted.permissions, 'ask');
-    assert.equal((await workspace(page, 1))!.owner, 1);
+    assert.deepEqual((await workspace(page, 1))!.owner, { task: 1 });
     assert.equal((await chat(ws.agent!.pane_id!)).state.info.mode, 'default');
     const log = await until(async () => {
       const log = chatLog();
@@ -227,7 +227,7 @@ try {
     writeFileSync(hold, '');
     const promoted = await rest('POST', '/api/workspaces/1/action', { type: 'promote', task: { title: 'Again', implementer: { cli: 'claude' }, stages: [] } });
     assert.equal(promoted.status, 200, JSON.stringify(promoted.body));
-    const id = promoted.body.owner as number;
+    const id = promoted.body.owner.task as number;
     const again = await until(async () => await task(page, id), 'the task never showed');
     assert(again.steps[0].adopted);
     // Mid-turn, held before it changes anything.
@@ -259,7 +259,7 @@ try {
     const request = { title: 'Plan it', plan: { planner: { cli: 'claude' } }, implementer: { cli: 'claude' }, stages: [] };
     const promoted = await rest('POST', `/api/workspaces/${id}/action`, { type: 'promote', task: request });
     assert.equal(promoted.status, 200, JSON.stringify(promoted.body));
-    const owner = promoted.body.owner as number;
+    const owner = promoted.body.owner.task as number;
     const implementing = await until(async () => {
       const t = await task(page, owner);
       return t && t.steps.length > 1 && t.implementer_pane ? t : undefined;
@@ -290,7 +290,7 @@ try {
     git(detached.worktree!, 'switch', '-q', '-c', 'fix-v1');
     const promoted = await rest('POST', `/api/workspaces/${id}/action`, promote);
     assert.equal(promoted.status, 200, JSON.stringify(promoted.body));
-    const owner = promoted.body.owner as number;
+    const owner = promoted.body.owner.task as number;
     assert.equal(promoted.body.branch, 'fix-v1');
     assert.equal(promoted.body.base, 'main');
     const canceled = await rest('POST', `/api/tasks/${owner}/action`, { type: 'cancel', keep_workspace: true });

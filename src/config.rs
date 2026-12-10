@@ -1132,13 +1132,47 @@ pub struct EpicsConfig {
     /// shows a warning (0 is off), and past twice this a critical one: every agent of
     /// every task in it reads them.
     pub context_warn_tokens: u64,
+    /// How an epic's planner runs: a chat or a terminal; unset, as `[tasks]
+    /// interface` says.
+    #[serde(deserialize_with = "planner_interface")]
+    pub interface: Option<crate::workspaces::WorkspaceInterface>,
+    /// The planner's agent; unset, `[chat] default-agent`.
+    pub agent: Option<crate::tasks::AgentCli>,
+    /// Tell an epic's planner when one of its tasks finishes.
+    pub notify_planner: bool,
 }
 
 impl Default for EpicsConfig {
     fn default() -> Self {
         Self {
             context_warn_tokens: 40_000,
+            interface: None,
+            agent: None,
+            notify_planner: true,
         }
+    }
+}
+
+impl EpicsConfig {
+    /// `interface`, else `[tasks] interface`'s.
+    pub fn interface(&self, tasks: &TasksConfig) -> crate::workspaces::WorkspaceInterface {
+        self.interface.unwrap_or(match tasks.interface {
+            crate::tasks::Interface::Chat => crate::workspaces::WorkspaceInterface::Chat,
+            crate::tasks::Interface::Tui => crate::workspaces::WorkspaceInterface::Terminal,
+        })
+    }
+}
+
+/// A planner is an agent: "none" isn't an interface for one.
+fn planner_interface<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<crate::workspaces::WorkspaceInterface>, D::Error> {
+    use crate::workspaces::WorkspaceInterface;
+    match Option::<WorkspaceInterface>::deserialize(deserializer)? {
+        Some(WorkspaceInterface::None) => Err(serde::de::Error::custom(
+            "a planner runs as \"chat\" or \"terminal\"",
+        )),
+        interface => Ok(interface),
     }
 }
 
@@ -2803,6 +2837,9 @@ pub fn generate_config_toml() -> String {
 # read in every prompt (`btmux epic`).
 # [epics]
 # context-warn-tokens = 40000   # estimated tokens of included docs past which the count warns; 0 is off
+# interface = "chat"   # the planner: "chat" or "terminal"; unset, as [tasks] interface says
+# agent = "claude"   # the planner's agent; unset, [chat] default-agent
+# notify-planner = true   # tell the planner when one of its epic's tasks finishes
 
 # Chats: Claude Code, Codex, Antigravity CLI, or Grok Build run headless in a pane and shown
 # as a chat over it (`btmux chat`, the chat button, or the new-chat key binding).

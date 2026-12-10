@@ -101,7 +101,12 @@ pub(super) fn convert(raw: &serde_json::Value, tasks: &mut [Task], workspaces: &
             cleaned_up_at: place
                 .cleaned_up
                 .then(|| task.finished_at.unwrap_or(task.created_at)),
-            ..Workspace::new(id, task.title.clone(), task.repo.clone(), Some(task.id))
+            ..Workspace::new(
+                id,
+                task.title.clone(),
+                task.repo.clone(),
+                Some(crate::workspaces::Owner::Task(task.id)),
+            )
         });
         task.workspace = Some(id);
     }
@@ -232,7 +237,7 @@ mod tests {
         let running = placed(old.running);
         let ws = running.workspace.clone().unwrap();
         assert_eq!(ws.phase, WorkspacePhase::Active);
-        assert_eq!(ws.owner, Some(old.running));
+        assert_eq!(ws.owner, Some(crate::workspaces::Owner::Task(old.running)));
         assert_eq!(ws.title, running.title);
         assert_eq!(ws.repo_root.as_deref(), Some("/src/repo"));
         assert_eq!(ws.repo_name.as_deref(), Some("repo"));

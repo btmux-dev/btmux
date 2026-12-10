@@ -29,7 +29,7 @@ use uuid::Uuid;
 
 use crate::epics::EpicId;
 use crate::telemetry::{Accepted, AgentUsage};
-use crate::workspaces::{Workspace, WorkspaceId, WorkspacePhase, Workspaces};
+use crate::workspaces::{Owner, Workspace, WorkspaceId, WorkspacePhase, Workspaces};
 use crate::AppState;
 
 pub use crate::chat::drivers::Permissions;
@@ -1562,7 +1562,12 @@ impl Tasks {
             None => self.workspaces.transact(|saved| {
                 saved.insert(|ws| Workspace {
                     phase: crate::workspaces::WorkspacePhase::Active,
-                    ..Workspace::new(ws, task.title.clone(), task.repo.clone(), Some(id))
+                    ..Workspace::new(
+                        ws,
+                        task.title.clone(),
+                        task.repo.clone(),
+                        Some(Owner::Task(id)),
+                    )
                 })
             }),
         };
@@ -1624,14 +1629,23 @@ impl Tasks {
         }
         allowed(task)?;
         let workspace = self.workspaces.transact(|saved| {
-            if let Some(owned) = saved.workspaces.iter().find(|w| w.owner == Some(id)) {
+            if let Some(owned) = saved
+                .workspaces
+                .iter()
+                .find(|w| w.owner == Some(Owner::Task(id)))
+            {
                 return owned.id;
             }
             saved.insert(|ws| Workspace {
                 base: task.requested_base.clone(),
                 phase,
                 cleaned_up_at: (phase == WorkspacePhase::CleanedUp).then(now),
-                ..Workspace::new(ws, task.title.clone(), task.repo.clone(), Some(id))
+                ..Workspace::new(
+                    ws,
+                    task.title.clone(),
+                    task.repo.clone(),
+                    Some(Owner::Task(id)),
+                )
             })
         });
         task.workspace = Some(workspace);
@@ -1683,7 +1697,7 @@ impl Tasks {
                     ws.id
                 )),
                 Some(ws) if ws.missing => Err(format!("W{}'s worktree is gone", ws.id)),
-                Some(ws) if ws.owner != Some(id) => {
+                Some(ws) if ws.owner != Some(Owner::Task(id)) => {
                     Err(format!("W{} no longer belongs to the task", ws.id))
                 }
                 Some(_) => Ok(()),
@@ -1784,7 +1798,9 @@ impl Tasks {
             // After tasks.json, so a crash leaves only an orphan, which
             // `load` drops.
             self.workspaces.transact(|saved| {
-                saved.workspaces.retain(|w| w.owner != Some(id));
+                saved
+                    .workspaces
+                    .retain(|w| w.owner != Some(Owner::Task(id)));
             });
         }
         self.wake();
@@ -2052,7 +2068,7 @@ fn reattach(tasks: &mut [Task], workspaces: &mut crate::workspaces::Saved) -> bo
             continue;
         };
         if ws.owner.is_none() {
-            ws.owner = Some(task.id);
+            ws.owner = Some(Owner::Task(task.id));
         }
     }
     let mut changed = false;
@@ -2060,7 +2076,7 @@ fn reattach(tasks: &mut [Task], workspaces: &mut crate::workspaces::Saved) -> bo
         let Some(owned) = workspaces
             .workspaces
             .iter_mut()
-            .find(|w| w.owner == Some(task.id))
+            .find(|w| w.owner == Some(Owner::Task(task.id)))
         else {
             continue;
         };
@@ -2079,7 +2095,8 @@ fn reattach(tasks: &mut [Task], workspaces: &mut crate::workspaces::Saved) -> bo
 /// `next_id`) that is set up was being promoted: it stays, standalone.
 fn drop_orphans(tasks: &[Task], next_id: TaskId, workspaces: &mut crate::workspaces::Saved) {
     workspaces.workspaces.retain_mut(|w| {
-        let Some(owner) = w.owner else {
+        // Epics' workspaces are theirs to clean up.
+        let Some(owner) = w.owner.and_then(Owner::task) else {
             return true;
         };
         if tasks.iter().any(|t| t.id == owner) {
@@ -4563,7 +4580,7 @@ esac
         std::fs::write(&workspaces, before).unwrap();
         let again = loaded_from(&dir);
         let left: Vec<_> = again.workspaces.list().iter().map(|w| w.owner).collect();
-        assert_eq!(left, [Some(kept)]);
+        assert_eq!(left, [Some(Owner::Task(kept))]);
         let saved = crate::workspaces::Saved::read(&workspaces);
         assert_eq!(saved.workspaces.len(), 1);
         std::fs::remove_dir_all(dir).unwrap();
@@ -4595,7 +4612,7 @@ esac
         act(&state, id, clean_up.clone()).await.unwrap();
         let task = state.read().await.tasks.placed(id).unwrap();
         assert!(task.cleaned_up());
-        assert_eq!(task.workspace.unwrap().owner, Some(id));
+        assert_eq!(task.workspace.unwrap().owner, Some(Owner::Task(id)));
         let again = act(&state, id, clean_up).await.unwrap_err();
         assert!(again.contains("Already cleaned up"), "{again}");
     }

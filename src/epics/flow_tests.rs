@@ -26,8 +26,16 @@ async fn epic(state: &AppState, body: &str) -> EpicId {
         title: "Ship it".into(),
         body: body.into(),
         repo: None,
+        planner: false,
+        planner_starts: false,
+        from_workspace: None,
     };
-    control::create(state, new).await.unwrap().epic.epic.id
+    control::create(state, TaskCaller::default(), new)
+        .await
+        .unwrap()
+        .epic
+        .epic
+        .id
 }
 
 async fn task_in(state: &AppState, epic: Option<EpicId>) -> TaskId {
@@ -355,6 +363,7 @@ async fn lifecycle_refusals() {
         .contains("isn't closed"));
     let refused = act(EpicAction::Close {
         cancel_tasks: false,
+        force: false,
     })
     .await
     .unwrap_err();
@@ -380,10 +389,13 @@ async fn lifecycle_refusals() {
     .unwrap();
 
     // Closing with its tasks canceled; drafts too.
-    let closed = act(EpicAction::Close { cancel_tasks: true })
-        .await
-        .unwrap()
-        .unwrap();
+    let closed = act(EpicAction::Close {
+        cancel_tasks: true,
+        force: false,
+    })
+    .await
+    .unwrap()
+    .unwrap();
     assert_eq!(closed.status, EpicStatus::Closed);
     let task = state.read().await.tasks.get(draft).unwrap();
     assert_eq!(task.phase, Phase::Canceled);
@@ -590,8 +602,13 @@ async fn deleting_claims_the_epic_and_creating_lists_it_once_ready() {
         title: "Blocked".into(),
         body: String::new(),
         repo: None,
+        planner: false,
+        planner_starts: false,
+        from_workspace: None,
     };
-    assert!(control::create(&state, new).await.is_err());
+    assert!(control::create(&state, TaskCaller::default(), new)
+        .await
+        .is_err());
     assert!(state.read().await.epics.list().is_empty());
     while let Ok(message) = events.try_recv() {
         assert!(!message.contains("Blocked"), "{message}");
@@ -621,16 +638,23 @@ async fn titles_are_one_line() {
         title: title.into(),
         body: String::new(),
         repo: None,
+        planner: false,
+        planner_starts: false,
+        from_workspace: None,
     };
-    let made = control::create(&state, new(" Ship\n  it\t")).await.unwrap();
+    let made = control::create(&state, TaskCaller::default(), new(" Ship\n  it\t"))
+        .await
+        .unwrap();
     assert_eq!(made.epic.epic.title, "Ship it");
     let dir = state.read().await.epics.dir(made.epic.epic.id).unwrap();
     assert!(std::fs::read_to_string(dir.join("index.md"))
         .unwrap()
         .starts_with("# Ship it\n"));
-    let refused = control::create(&state, new("a\u{1b}[2Jb")).await;
+    let refused = control::create(&state, TaskCaller::default(), new("a\u{1b}[2Jb")).await;
     assert!(refused.unwrap_err().contains("control"));
-    assert!(control::create(&state, new(" \n ")).await.is_err());
+    assert!(control::create(&state, TaskCaller::default(), new(" \n "))
+        .await
+        .is_err());
 }
 
 #[tokio::test]

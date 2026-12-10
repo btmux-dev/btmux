@@ -6,6 +6,8 @@ import {
   groupWorkspaces,
   isStale,
   matchesWorkspaceFilter,
+  ownerEpic,
+  ownerTask,
   workspaceStatus,
 } from './src/lib/workspaces';
 
@@ -48,7 +50,8 @@ test('stale once merged and clean for the days, standalone and active only', () 
   expect(isStale(quiet, 3, NOW)).toBe(true);
   expect(isStale(quiet, 4, NOW)).toBe(false);
   expect(isStale(quiet, 0, NOW)).toBe(false);
-  expect(isStale({ ...quiet, owner: 7 }, 3, NOW)).toBe(false);
+  expect(isStale({ ...quiet, owner: { task: 7 } }, 3, NOW)).toBe(false);
+  expect(isStale({ ...quiet, owner: { epic: 2 } }, 3, NOW)).toBe(false);
   expect(isStale({ ...quiet, phase: 'cleaned_up' }, 3, NOW)).toBe(false);
   expect(isStale(workspace(2), 3, NOW)).toBe(false);
 });
@@ -58,10 +61,12 @@ test('stale ones sort after the rest in use, newest first in each group', () => 
     [
       workspace(1, { quiet_since: 0 }),
       workspace(2),
-      workspace(3, { owner: 9 }),
+      workspace(3, { owner: { task: 9 } }),
       workspace(4, { phase: 'cleaned_up' }),
       workspace(5),
       workspace(6, { quiet_since: 0 }),
+      workspace(7, { owner: { epic: 2 }, quiet_since: 0 }),
+      workspace(8, { owner: { epic: 1 }, phase: 'cleaned_up' }),
     ],
     3,
     NOW,
@@ -69,9 +74,22 @@ test('stale ones sort after the rest in use, newest first in each group', () => 
   expect(groups.map(([group, members]) => [group, members.map((ws) => ws.id)])).toEqual([
     ['active', [5, 2]],
     ['tasks', [3]],
+    ['planners', [7]],
     ['stale', [6, 1]],
-    ['cleaned_up', [4]],
+    ['cleaned_up', [8, 4]],
   ]);
+});
+
+test('owners are a task or an epic', () => {
+  expect([ownerTask(workspace(1, { owner: { task: 4 } })), ownerEpic(workspace(1, { owner: { task: 4 } }))]).toEqual([
+    4,
+    null,
+  ]);
+  expect([ownerTask(workspace(1, { owner: { epic: 3 } })), ownerEpic(workspace(1, { owner: { epic: 3 } }))]).toEqual([
+    null,
+    3,
+  ]);
+  expect([ownerTask(workspace(1)), ownerEpic(workspace(1))]).toEqual([null, null]);
 });
 
 test('status sums up the Git state', () => {
