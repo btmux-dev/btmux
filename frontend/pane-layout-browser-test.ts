@@ -427,6 +427,12 @@ try {
   assert(end <= tile.width + 1 && end > tile.width / 2, `it ends on its tile: ${Math.round(end)}`);
   assert.equal(await stage.getAttribute('inert'), '', 'the panes are hidden behind the recent windows view');
   assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
+  // A toggle, not a page: Panes stays the current page, and it looks selected.
+  assert.equal(await toggle.getAttribute('aria-current'), null);
+  const panesLink = page.getByRole('navigation').getByRole('link', { name: 'Panes', exact: true });
+  assert.equal(await panesLink.getAttribute('aria-current'), 'page');
+  const background = (el: Element) => getComputedStyle(el).backgroundColor;
+  assert.equal(await toggle.evaluate(background), await panesLink.evaluate(background));
   // Arrows move from the shown window, first, to the one before it.
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('Enter');

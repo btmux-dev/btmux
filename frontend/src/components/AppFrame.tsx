@@ -320,12 +320,12 @@ export function AppFrame({ children, send }: { children: ReactNode; send: (messa
                       setSwitcherOpen(true);
                     }}
                   />
-                  {/* A toggle: open, it shows as selected. */}
+                  {/* A toggle, not a page: isSelected would mark it the current page. */}
                   <SideNavItem
                     label="Recent windows"
-                    icon={Grid2X2}
-                    isSelected={recentWindowsOpen}
+                    icon={<Icon icon={Grid2X2} size="sm" color={recentWindowsOpen ? 'inherit' : 'secondary'} />}
                     aria-pressed={recentWindowsOpen}
+                    data-nav-toggle
                     onClick={() => {
                       if (recentWindowsOpen) {
                         useStore.getState().setRecentWindowsOpen(false);

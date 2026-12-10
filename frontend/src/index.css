@@ -712,6 +712,19 @@ dialog::backdrop {
   }
 }
 
+/* A nav item that toggles looks selected while pressed, as Astryx's
+   selected items do, without their aria-current. */
+.btm-side-nav [data-nav-toggle][aria-pressed='true']:not(#\#):not(#\#):not(#\#) {
+  background-color: var(--color-neutral);
+  font-weight: var(--font-weight-medium);
+}
+@media (forced-colors: active) {
+  .btm-side-nav [data-nav-toggle][aria-pressed='true']:not(#\#):not(#\#):not(#\#) {
+    background-color: Highlight;
+    color: HighlightText;
+  }
+}
+
 /* Below the breakpoint the side nav is a drawer dialog, 320px wide; on
    phones that left a strip of backdrop beside it. */
 dialog.btm-side-nav > .astryx-mobile-nav-drawer {
