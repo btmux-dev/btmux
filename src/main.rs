@@ -16,6 +16,7 @@ mod connect;
 #[allow(dead_code)]
 mod discovery;
 mod editor;
+mod epics;
 mod events;
 mod file_git;
 mod file_git_ops;
@@ -226,6 +227,9 @@ async fn main() {
         }
         Some(config::SubCommand::Workspace { command }) => {
             std::process::exit(workspaces::cli::run(args.profile.as_deref(), command).await)
+        }
+        Some(config::SubCommand::Epic { command }) => {
+            std::process::exit(epics::cli::run(args.profile.as_deref(), command).await)
         }
         Some(config::SubCommand::Agents) => {
             std::process::exit(agent_cli::agents(args.profile.as_deref()).await)
@@ -549,6 +553,7 @@ async fn main() {
     forge::status::spawn(state.clone());
     if let Some(dir) = state_file.as_ref().and_then(|p| p.parent()) {
         state.read().await.tasks.load(dir.join("tasks.json"));
+        state.read().await.epics.load(dir.join(epics::FILE_NAME));
         {
             let mgr = state.read().await;
             let panes = mgr
@@ -570,6 +575,7 @@ async fn main() {
     }
     tasks::spawn(state.clone());
     workspaces::spawn(state.clone());
+    epics::spawn(state.clone());
     multipass::spawn_heartbeat(state.clone());
     vscode::find_program(state.clone());
     chat::agents::find_programs(state.clone());

@@ -1,7 +1,7 @@
 ---
 title: "Usage and plan limits"
 sidebar:
-  order: 5
+  order: 6
 ---
 
 Open **Usage** in the [Agents view](index.md#agents-view) (`<prefix> + a`, then Tab twice, or `/agents/usage`) to see plan limits

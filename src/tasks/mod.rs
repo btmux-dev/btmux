@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, watch, Notify};
 use uuid::Uuid;
 
+use crate::epics::EpicId;
 use crate::telemetry::{Accepted, AgentUsage};
 use crate::workspaces::{Workspace, WorkspaceId, WorkspacePhase, Workspaces};
 use crate::AppState;
@@ -506,6 +507,13 @@ pub struct Step {
     /// from, which keeps its context.
     #[serde(default)]
     pub adopted: bool,
+    /// What its prompt quoted from its epic, recorded at launch, so a step
+    /// resumed after a restart gets the same text.
+    #[serde(default)]
+    pub quoted: Option<crate::epics::context::Quoted>,
+    /// It started an agent, given the folder of `quoted`'s epic.
+    #[serde(default)]
+    pub new_agent: bool,
     /// What the step's agents used, earlier attempts included, from their
     /// telemetry; `None` if none reported any.
     #[serde(default)]
@@ -549,6 +557,8 @@ impl Step {
             models: Vec::new(),
             chat: None,
             adopted: false,
+            quoted: None,
+            new_agent: false,
             usage: None,
             attempt_usage: None,
             attempts: Vec::new(),
@@ -571,7 +581,7 @@ impl Step {
     }
 
     /// As `restart`, for an attempt that ended at `ended`, if not now.
-    fn restart_from(&mut self, ended: Option<u64>) {
+    pub(crate) fn restart_from(&mut self, ended: Option<u64>) {
         // A new agent takes it; the borrowed one's chat stays its workspace's.
         if std::mem::take(&mut self.adopted) {
             self.chat = None;
@@ -594,6 +604,7 @@ impl Step {
         self.model_window = None;
         self.pane_id = None;
         self.launched = false;
+        self.new_agent = false;
         self.restarted = true;
         self.reminded = false;
         self.dismissed = false;
@@ -902,6 +913,14 @@ pub struct Task {
     /// commits, even a plan (see `promote`).
     #[serde(default)]
     pub promoted: bool,
+    /// The epic it belongs to, whose context its prompts quote.
+    #[serde(default)]
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub epic: Option<EpicId>,
+    /// The epic whose log has its entry, once it finished in one.
+    #[serde(default)]
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub epic_logged: Option<EpicId>,
 }
 
 impl Task {
@@ -975,7 +994,7 @@ impl Task {
     }
 
     /// The pane a follow-up `step` goes to.
-    fn follow_up_pane(&self, step: &Step) -> Option<Uuid> {
+    pub(crate) fn follow_up_pane(&self, step: &Step) -> Option<Uuid> {
         if step.kind.by_planner() {
             self.planner_pane
         } else {
@@ -1234,6 +1253,27 @@ pub struct TaskView {
     pub repo_name: Option<String>,
 }
 
+/// For a field where `null` (`Some(None)`) differs from absent (`None`).
+mod present {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer, T: Serialize>(
+        value: &Option<Option<T>>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        value
+            .as_ref()
+            .and_then(Option::as_ref)
+            .serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Option<T>>, D::Error> {
+        Option::<T>::deserialize(deserializer).map(Some)
+    }
+}
+
 /// What can be done to a task.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -1281,8 +1321,15 @@ pub enum TaskAction {
     CleanUp { keep_branch: bool },
     /// Forget a finished task or a draft.
     Delete,
-    /// Replace a draft's request.
-    UpdateDraft { request: Box<TaskRequest> },
+    /// Replace a draft's request, and with `epic`, move it into that epic,
+    /// or out of its epic with `null`; without, it stays in its epic.
+    UpdateDraft {
+        request: Box<TaskRequest>,
+        #[serde(default, with = "present", skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional, type = "number | null"))]
+        #[cfg_attr(test, schema(value_type = Option<u64>))]
+        epic: Option<Option<EpicId>>,
+    },
     /// Start a draft, keeping its number. An optional request replaces its
     /// settings as part of the same action. With dependencies not yet
     /// merged, it waits, blocked, until they are.
@@ -1298,6 +1345,12 @@ pub enum TaskAction {
     /// Save a new draft with a finished task's title, description, and
     /// settings as it ran, and its dependencies but those that would cancel it.
     Duplicate,
+    /// Move the task into an epic, which must be open, or out of its epic
+    /// with `null`. Its next step's prompt follows.
+    SetEpic {
+        #[cfg_attr(test, ts(type = "number | null"))]
+        epic: Option<EpicId>,
+    },
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -1738,8 +1791,62 @@ impl Tasks {
         removed
     }
 
+    /// Moves task `id` into epic `epic`, which must be open, or out of its
+    /// epic with `None`. Its next step's prompt follows.
+    pub fn set_epic(
+        &self,
+        id: TaskId,
+        epic: Option<EpicId>,
+        epics: &crate::epics::Epics,
+    ) -> Result<(), String> {
+        let mut inner = self.inner.lock().unwrap();
+        let task = inner
+            .saved
+            .tasks
+            .iter_mut()
+            .find(|t| t.id == id)
+            .ok_or_else(|| format!("No task #{id}"))?;
+        if task.epic == epic {
+            return Ok(());
+        }
+        if let Some(epic) = epic {
+            epics.check_joinable(epic)?;
+        }
+        task.epic = epic;
+        self.save(&mut inner);
+        drop(inner);
+        self.publish();
+        Ok(())
+    }
+
+    /// Cancels draft `id` as it is, as its epic's group cancel does.
+    pub fn cancel_draft(&self, id: TaskId, reason: &str) -> Result<(), String> {
+        let canceled = self.update(id, |task| {
+            if task.phase != Phase::Draft {
+                return Err("The task isn't a draft".to_string());
+            }
+            task.phase = Phase::Canceled;
+            task.finished_at = Some(now());
+            task.request = None;
+            task.cancel_reason = Some(reason.to_string());
+            Ok(())
+        });
+        let canceled = canceled.unwrap_or_else(|| Err(format!("No task #{id}")));
+        if canceled.is_ok() {
+            self.wake();
+        }
+        canceled
+    }
+
+    /// Runs `f` on every task under their lock, so what it checks across
+    /// them holds while it changes an epic (locked after the tasks').
+    pub fn with_tasks<R>(&self, f: impl FnOnce(&[Task]) -> R) -> R {
+        let inner = self.inner.lock().unwrap();
+        f(&inner.saved.tasks)
+    }
+
     /// `update_all` with a change that succeeds or changes nothing.
-    fn try_update_all<R>(
+    pub(crate) fn try_update_all<R>(
         &self,
         f: impl FnOnce(&mut Vec<Task>) -> Result<R, String>,
     ) -> Result<R, String> {
@@ -2175,6 +2282,8 @@ fn checked(spec: TaskSpec, config: &crate::config::TasksConfig) -> Result<Task, 
         cancel_reason: None,
         released_workspace: None,
         promoted: false,
+        epic: None,
+        epic_logged: None,
     })
 }
 
@@ -2328,11 +2437,23 @@ pub fn create_draft(
 
 /// Checks a request and its dependencies, and queues it, or saves it as a
 /// draft.
+#[cfg(test)]
 pub fn submit(
     state: &crate::session::manager::SessionManager,
     request: TaskRequest,
     dependencies: &[Dependency],
     draft: bool,
+) -> Result<TaskId, String> {
+    submit_in(state, request, dependencies, draft, None)
+}
+
+/// `submit`, in `epic`, which must be open.
+pub fn submit_in(
+    state: &crate::session::manager::SessionManager,
+    request: TaskRequest,
+    dependencies: &[Dependency],
+    draft: bool,
+    epic: Option<EpicId>,
 ) -> Result<TaskId, String> {
     let profiles = &state.tasks.profiles;
     let config = state.tasks_config();
@@ -2343,9 +2464,13 @@ pub fn submit(
     };
     state.tasks.insert(|id, tasks| {
         let dependencies = deps::check(id, dependencies, &[], tasks)?;
+        if let Some(epic) = epic {
+            state.epics.check_joinable(epic)?;
+        }
         let mut task = Task {
             id,
             dependencies,
+            epic,
             ..task
         };
         if !draft {
@@ -2541,8 +2666,10 @@ async fn act_inner(
             }
             mgr.tasks.update(id, |task| {
                 if let Some(step) = task.current_step_mut() {
-                    // A fresh chat, not the old one resumed.
+                    // A fresh chat, not the old one resumed, quoting the
+                    // epic's docs as they are now.
                     step.chat = None;
+                    step.quoted = None;
                 }
                 // Its new agent takes over the role.
                 if !reuse_pane && task.by_implementer(&step) {
@@ -2843,17 +2970,23 @@ async fn act_inner(
             Ok(())
         }
         TaskAction::Delete => state.read().await.tasks.remove(id),
-        TaskAction::UpdateDraft { request } => {
+        TaskAction::UpdateDraft { request, epic } => {
             let mgr = state.read().await;
             let draft = draft_of(&mgr.tasks.profiles, *request, mgr.tasks_config())?;
             let updated = mgr.tasks.update(id, |task| {
                 if task.phase != Phase::Draft {
-                    return Err(NOT_DRAFT);
+                    return Err(NOT_DRAFT.to_string());
+                }
+                // Checked with the rest, so a refusal changes nothing.
+                let epic = epic.unwrap_or(task.epic);
+                if let Some(joined) = epic.filter(|e| task.epic != Some(*e)) {
+                    mgr.epics.check_joinable(joined)?;
                 }
                 *task = Task {
                     id,
                     created_at: task.created_at,
                     dependencies: std::mem::take(&mut task.dependencies),
+                    epic,
                     ..draft
                 };
                 Ok(())
@@ -2883,6 +3016,7 @@ async fn act_inner(
                 let mut started = Task {
                     id,
                     dependencies: task.dependencies.clone(),
+                    epic: task.epic,
                     ..started
                 };
                 begin(&mut started, request, tasks)?;
@@ -2931,6 +3065,10 @@ async fn act_inner(
             let mgr = state.read().await;
             return duplicate(&mgr, id).map(Some);
         }
+        TaskAction::SetEpic { epic } => {
+            let mgr = state.read().await;
+            mgr.tasks.set_epic(id, epic, &mgr.epics)
+        }
     };
     done.map(|()| None)
 }
@@ -2963,6 +3101,10 @@ fn duplicate(mgr: &crate::session::manager::SessionManager, id: TaskId) -> Resul
         Ok(Task {
             id: new,
             dependencies,
+            // Its epic, unless closed or gone.
+            epic: task
+                .epic
+                .filter(|epic| mgr.epics.check_joinable(*epic).is_ok()),
             ..draft
         })
     })
@@ -3086,7 +3228,7 @@ your latest prompt asks, report with --step {current}"
 pub(crate) mod tests {
     use super::*;
 
-    fn agent() -> AgentSpec {
+    pub(crate) fn agent() -> AgentSpec {
         AgentSpec {
             cli: AgentCli::Claude,
             model: Some(" opus ".into()),
@@ -4656,6 +4798,7 @@ esac
             TaskAction::AddStages { stages: Vec::new() },
             TaskAction::UpdateDraft {
                 request: Box::new(explicit()),
+                epic: None,
             },
             TaskAction::Duplicate,
         ] {
@@ -4671,6 +4814,7 @@ esac
             second,
             TaskAction::UpdateDraft {
                 request: Box::new(explicit()),
+                epic: None,
             },
         )
         .await

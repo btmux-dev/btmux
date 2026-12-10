@@ -24,6 +24,13 @@ actions, saved state, and API types can change in any release.
   since it started. Canceling a task can **Keep the workspace** as a
   standalone one
   ([#324](https://github.com/btmux-dev/btmux/pull/324)).
+- Epics: groups of tasks toward one outcome that share a folder of Markdown
+  docs, a Git repository btmux commits. Every prompt of their agents quotes
+  the docs as of the step's launch, follow-ups carry only what changed, and
+  each finished task gets an entry in `log.md` before its dependents go on.
+  `btmux epic`, `btmux task create --epic`, `btmux task set-epic`, REST, and
+  MCP manage them; `[epics] context-warn-tokens` warns when the quoted docs
+  grow large.
 - **Dismiss all** above two or more notification toasts, also the
   `dismiss-notifications` action, clears them all, including those waiting
   behind the five shown.

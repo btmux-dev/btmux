@@ -86,6 +86,7 @@ pub async fn run(profile: Option<&str>, args: ChatArgs) -> i32 {
             resume: args.resume,
             chat: None,
             permissions: None,
+            add_dirs: Vec::new(),
             prompt: prompt.into_iter().collect(),
         },
     )

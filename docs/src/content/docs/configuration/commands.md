@@ -127,6 +127,10 @@ Options:
                                         holds one (e.g. '{"reviewer":
                                         {"description": "Reviews code",
                                         "prompt": "You are a code reviewer"}}')
+  --allow-account-switch                When resuming, let your claude.ai
+                                        account continue a session that was
+                                        started with another account or an API
+                                        key (only works with --print)
   --allow-dangerously-skip-permissions  Enable bypassing all permission checks
                                         as an option, without it being enabled
                                         by default. Recommended only for
@@ -360,7 +364,7 @@ Options:
                                         iterating on prompt text). (choices:
                                         "on", "off")
   --teleport [session]                  Resume a teleport session, optionally
-                                        specify session ID
+                                        specify session ID or link
   --tmux                                Create a tmux session for the worktree
                                         (requires --worktree). Uses iTerm2
                                         native panes when available; use
@@ -847,6 +851,7 @@ Commands:
   back-to-draft      Turn a blocked task back into a draft
   duplicate          Save a new draft with a finished task's title, description, and settings as it ran, and print its number
   list               Print every task as JSON, without descriptions and reports
+  set-epic           Move a task into an epic, or out of its epic with `none`, at any time: its next step's prompt follows
   profile            Manage task profiles: saved settings that `create --profile` takes
   show               Print a task as JSON, with its description, steps, and reports
   wait               Wait until a task needs the user, is ready, or is finished (or a `--state`), then print it as JSON. Exits 2 on timeout. A draft returns at once, in state `draft`
@@ -958,6 +963,9 @@ Options:
       --after <TASK>
           TASK[:unblock]: start only once that task is merged. If it's canceled instead, this one is canceled too, or with `:unblock` starts anyway. Repeatable
 
+      --epic <EPIC>
+          Join this epic (E3 or 3), whose docs its agents' prompts quote. A draft created in a task's pane joins that task's epic by default
+
   -h, --help
           Print help (see a summary with '-h')
 ```
@@ -1049,6 +1057,9 @@ Options:
           - auto:         The agent decides what needs approval, as its auto mode does
           - bypass:       Never ask
 
+      --epic <EPIC>
+          Move it into this epic (E3 or 3), or out of its epic with `none`
+
   -h, --help
           Print help (see a summary with '-h')
 ```
@@ -1103,7 +1114,22 @@ Arguments:
 Print every task as JSON, without descriptions and reports
 
 ```text
-Usage: btmux task list
+Usage: btmux task list [OPTIONS]
+
+Options:
+      --epic <EPIC>  Only the tasks in this epic (E3 or 3)
+```
+
+#### `btmux task set-epic`
+
+Move a task into an epic, or out of its epic with `none`, at any time: its next step's prompt follows
+
+```text
+Usage: btmux task set-epic <ID> <EPIC>
+
+Arguments:
+  <ID>
+  <EPIC>  E3 or 3, or `none`
 ```
 
 #### `btmux task profile`
@@ -1695,6 +1721,168 @@ Usage: btmux workspace delete [ID]
 
 Arguments:
   [ID]  The workspace's number; by default this pane's
+```
+
+### `btmux epic`
+
+Create and manage epics: groups of tasks toward one outcome, sharing a folder of Markdown docs that their agents' prompts quote
+
+```text
+Usage: btmux epic <COMMAND>
+
+Commands:
+  create      Create an epic and print its number. Its description becomes `index.md` in its docs folder
+  list        Print every epic as JSON, with where it stands, its progress, and its docs' token counts
+  show        Print an epic as JSON, with its tasks and docs
+  docs        Print the path of an epic's docs folder
+  context     Print the context prompts quote, as a new agent of its tasks gets it, then its estimated token count on stderr
+  include     Quote a doc in full in prompts (the default)
+  reference   List a doc in prompts by path and first line only, for agents to read when they need it
+  start-all   Start every draft in the epic; dependencies still hold
+  cancel-all  Cancel every unfinished task in the epic, drafts too
+  close       Close an epic, keeping its docs. Refused while a task is unfinished
+  reopen      Open a closed epic again
+  delete      Move an epic's docs folder to the trash and forget it; its tasks stay and leave it. Refused while a task is unfinished
+  help        Print this message or the help of the given subcommand(s)
+```
+
+#### `btmux epic create`
+
+Create an epic and print its number. Its description becomes `index.md` in its docs folder
+
+```text
+Usage: btmux epic create [OPTIONS] <TITLE> [BODY]
+
+Arguments:
+  <TITLE>  A short name
+  [BODY]   The goal, read from stdin if `-`, or if omitted and stdin isn't a terminal
+
+Options:
+      --body <TEXT>  The goal, as the second argument gives it
+      --repo <REPO>  The primary repository (a directory or a URL to clone)
+```
+
+#### `btmux epic list`
+
+Print every epic as JSON, with where it stands, its progress, and its docs' token counts
+
+```text
+Usage: btmux epic list
+```
+
+#### `btmux epic show`
+
+Print an epic as JSON, with its tasks and docs
+
+```text
+Usage: btmux epic show <ID>
+
+Arguments:
+  <ID>
+```
+
+#### `btmux epic docs`
+
+Print the path of an epic's docs folder
+
+```text
+Usage: btmux epic docs <ID>
+
+Arguments:
+  <ID>
+```
+
+#### `btmux epic context`
+
+Print the context prompts quote, as a new agent of its tasks gets it, then its estimated token count on stderr
+
+```text
+Usage: btmux epic context <ID>
+
+Arguments:
+  <ID>
+```
+
+#### `btmux epic include`
+
+Quote a doc in full in prompts (the default)
+
+```text
+Usage: btmux epic include <ID> <DOC>
+
+Arguments:
+  <ID>
+  <DOC>  Its path in the folder, such as `design.md`
+```
+
+#### `btmux epic reference`
+
+List a doc in prompts by path and first line only, for agents to read when they need it
+
+```text
+Usage: btmux epic reference <ID> <DOC>
+
+Arguments:
+  <ID>
+  <DOC>  Its path in the folder, such as `specs/api.md`
+```
+
+#### `btmux epic start-all`
+
+Start every draft in the epic; dependencies still hold
+
+```text
+Usage: btmux epic start-all <ID>
+
+Arguments:
+  <ID>
+```
+
+#### `btmux epic cancel-all`
+
+Cancel every unfinished task in the epic, drafts too
+
+```text
+Usage: btmux epic cancel-all <ID>
+
+Arguments:
+  <ID>
+```
+
+#### `btmux epic close`
+
+Close an epic, keeping its docs. Refused while a task is unfinished
+
+```text
+Usage: btmux epic close [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+
+Options:
+      --cancel-tasks  Cancel unfinished tasks first
+```
+
+#### `btmux epic reopen`
+
+Open a closed epic again
+
+```text
+Usage: btmux epic reopen <ID>
+
+Arguments:
+  <ID>
+```
+
+#### `btmux epic delete`
+
+Move an epic's docs folder to the trash and forget it; its tasks stay and leave it. Refused while a task is unfinished
+
+```text
+Usage: btmux epic delete <ID>
+
+Arguments:
+  <ID>
 ```
 
 ### `btmux events`

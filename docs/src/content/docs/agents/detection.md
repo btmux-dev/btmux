@@ -1,7 +1,7 @@
 ---
 title: "Status detection"
 sidebar:
-  order: 7
+  order: 8
 ---
 
 Inspect or report an agent's [state](index.md#states), or customize the

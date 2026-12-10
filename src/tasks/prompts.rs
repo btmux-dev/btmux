@@ -2,6 +2,7 @@
 //! `btmux task report`, which is how the runner knows a step is done.
 
 use super::{trimmed, Placed, Questions, Reviser, Step, StepKind};
+pub use crate::epics::context::Context;
 use crate::forge::Forge;
 
 /// The current step's number, so a late report can't end a later one.
@@ -15,7 +16,7 @@ fn report_findings(task: &Placed) -> String {
     format!("btmux task report findings --step {step} <<'EOF'\n<findings>\nEOF")
 }
 
-fn header(task: &Placed, role: &str) -> String {
+fn header(task: &Placed, role: &str, epic: &Context) -> String {
     let mut text = format!(
         "You are the {role} for btmux task {}: {}\n\n",
         task.id, task.title
@@ -27,7 +28,21 @@ fn header(task: &Placed, role: &str) -> String {
         text.push_str(&task.body);
         text.push('\n');
     }
+    if let Some(block) = &epic.block {
+        text.push('\n');
+        text.push_str(block);
+    }
     text
+}
+
+/// A follow-up's text, after the epic's context for an agent that hasn't
+/// seen it, or what changed in it since the agent's last prompt.
+fn with_epic(epic: &Context, text: String) -> String {
+    match (&epic.block, &epic.changes) {
+        (Some(block), _) => format!("{block}\n{text}"),
+        (None, Some(changes)) => format!("{changes}\n\n{text}"),
+        (None, None) => text,
+    }
 }
 
 fn place(task: &Placed, step: &Step) -> String {
@@ -138,13 +153,14 @@ fn diff(task: &Placed) -> String {
     )
 }
 
-/// The prompt that starts `step`'s agent.
-pub fn start(task: &Placed, step: &Step) -> String {
+/// The prompt that starts `step`'s agent, with `epic`'s block.
+pub fn start(task: &Placed, step: &Step, epic: &Context) -> String {
+    let none = &Context::default();
     match step.kind {
-        StepKind::Plan => plan(task, step),
-        StepKind::PlanReview => plan_review(task, step),
+        StepKind::Plan => plan(task, step, epic),
+        StepKind::PlanReview => plan_review(task, step, epic),
         StepKind::Revise => {
-            let mut text = header(task, "planner");
+            let mut text = header(task, "planner", epic);
             text.push('\n');
             text.push_str(&place(task, step));
             text.push_str(" An earlier agent planned the task; you take over from it.");
@@ -152,42 +168,44 @@ pub fn start(task: &Placed, step: &Step) -> String {
                 text.push_str(&format!(" Its plan:\n\n{plan}"));
             }
             text.push_str("\n\n");
-            text.push_str(&follow_up(task, step));
+            text.push_str(&follow_up(task, step, none));
             text
         }
-        StepKind::Implement => implement(task, step),
-        StepKind::Review => review(task, step),
+        StepKind::Implement => implement(task, step, epic),
+        StepKind::Review => review(task, step, epic),
         StepKind::SelfReview | StepKind::Fix | StepKind::FixChecks | StepKind::ResolveConflicts => {
-            let mut text = header(task, "implementer");
+            let mut text = header(task, "implementer", epic);
             text.push('\n');
             text.push_str(&place(task, step));
             text.push_str(
                 " An earlier agent implemented the task there; you take over from it.\n\n",
             );
-            text.push_str(&follow_up(task, step));
+            text.push_str(&follow_up(task, step, none));
             text
         }
     }
 }
 
-/// What a follow-up step sends the implementer.
-pub fn follow_up(task: &Placed, step: &Step) -> String {
+/// What a follow-up step sends the implementer (or planner), with the
+/// epic's context or its changes.
+pub fn follow_up(task: &Placed, step: &Step, epic: &Context) -> String {
     if step.adopted {
-        return adopt(task, step);
+        return adopt(task, step, epic);
     }
-    match step.kind {
+    let text = match step.kind {
         StepKind::Implement => implement_planned(task, step),
         StepKind::Revise => revise(task, step),
         StepKind::SelfReview => self_review(task, step),
         StepKind::FixChecks => fix_checks(task, step),
         StepKind::ResolveConflicts => resolve_conflicts(task, step),
         _ => fix(task, step),
-    }
+    };
+    with_epic(epic, text)
 }
 
 /// Sent to the agent already in a promoted workspace, which knows the work
 /// but not the task.
-fn adopt(task: &Placed, step: &Step) -> String {
+fn adopt(task: &Placed, step: &Step, epic: &Context) -> String {
     let workspace = task
         .workspace
         .as_ref()
@@ -197,7 +215,7 @@ fn adopt(task: &Placed, step: &Step) -> String {
         "The work in this worktree{workspace} is now btmux task {}. Carry it on with what you \
 know of it so far; what you did here already counts toward the task.\n\n{}",
         task.id,
-        start(task, step)
+        start(task, step, epic)
     )
 }
 
@@ -320,8 +338,8 @@ When you're finished, report how you resolved the conflicts:\n\n{done}\n\n{TAIL}
     )
 }
 
-fn implement(task: &Placed, step: &Step) -> String {
-    let mut text = header(task, "implementer");
+fn implement(task: &Placed, step: &Step, epic: &Context) -> String {
+    let mut text = header(task, "implementer", epic);
     text.push('\n');
     text.push_str(&place(task, step));
     if let Some(plan) = plan_block(task) {
@@ -383,7 +401,7 @@ request description:\n\n{done}\n\n{TAIL}{next}\n"
 const PLAN_CRITERIA: &str = "the approach and where the changes go, in what order, how it \
 will be tested, and what could go wrong";
 
-fn plan(task: &Placed, step: &Step) -> String {
+fn plan(task: &Placed, step: &Step, epic: &Context) -> String {
     let done = report_done(task);
     let ask = questions(task, step);
     let review = task.plan.as_ref().and_then(|p| p.review.as_ref());
@@ -400,7 +418,7 @@ fn plan(task: &Placed, step: &Step) -> String {
         "Then an implementer follows it, knowing only the task and the plan, so make it \
 complete and self-contained."
     });
-    let mut text = header(task, "planner");
+    let mut text = header(task, "planner", epic);
     text.push('\n');
     text.push_str(&place(task, step));
     text.push_str(&format!(
@@ -412,10 +430,10 @@ When you're finished, report the plan as your summary:\n\n{done}\n\n{next} {TAIL
     text
 }
 
-fn plan_review(task: &Placed, step: &Step) -> String {
+fn plan_review(task: &Placed, step: &Step, epic: &Context) -> String {
     let (done, findings) = (report_done(task), report_findings(task));
     let ask = questions(task, step);
-    let mut text = header(task, "plan reviewer");
+    let mut text = header(task, "plan reviewer", epic);
     text.push('\n');
     text.push_str(&place(task, step));
     text.push_str(&format!(
@@ -474,13 +492,14 @@ When you're finished, report the whole plan, revised, as your summary:\n\n{done}
     )
 }
 
-fn review(task: &Placed, step: &Step) -> String {
+fn review(task: &Placed, step: &Step, epic: &Context) -> String {
     let (done, findings) = (report_done(task), report_findings(task));
     let stage = step.stage.unwrap_or(0);
     let ask = questions(task, step);
     let mut text = header(
         task,
         &format!("reviewer for stage {} of {}", stage + 1, task.stages.len()),
+        epic,
     );
     text.push('\n');
     text.push_str(&place(task, step));
@@ -588,6 +607,45 @@ mod tests {
     use super::super::*;
     use super::*;
 
+    fn start(task: &Placed, step: &Step) -> String {
+        super::start(task, step, &Context::default())
+    }
+
+    fn follow_up(task: &Placed, step: &Step) -> String {
+        super::follow_up(task, step, &Context::default())
+    }
+
+    #[test]
+    fn epics_context_follows_the_body_and_follow_ups_carry_its_changes() {
+        let task = task(Fixer::Implementer);
+        let step = Step::new(StepKind::Implement, None, task.implementer.clone());
+        let epic = Context {
+            block: Some("This task is part of epic E3: Ship.\n".into()),
+            changes: None,
+        };
+        let text = super::start(&task, &step, &epic);
+        let body = text.find("Logins time out.").unwrap();
+        let block = text.find("part of epic E3").unwrap();
+        let place = text.find("You work in the Git worktree").unwrap();
+        assert!(body < block && block < place, "{text}");
+        let mut fix = Step::new(StepKind::Fix, Some(0), task.implementer.clone());
+        fix.launched = false;
+        // Only the changes, before the follow-up.
+        let changes = Context {
+            block: None,
+            changes: Some("The epic's docs changed".into()),
+        };
+        let text = super::follow_up(&task, &fix, &changes);
+        assert!(text.starts_with("The epic's docs changed\n\nThe reviewer of stage 1"));
+        assert_eq!(
+            super::follow_up(&task, &fix, &Context::default()),
+            follow_up(&task, &fix)
+        );
+        // A new agent taking over gets the block once, not the changes.
+        let text = super::start(&task, &fix, &epic);
+        assert_eq!(text.matches("part of epic E3").count(), 1);
+    }
+
     fn task(fixer: Fixer) -> Placed {
         let agent = AgentSpec {
             cli: AgentCli::Codex,
@@ -635,6 +693,8 @@ mod tests {
             cancel_reason: None,
             released_workspace: None,
             promoted: false,
+            epic: None,
+            epic_logged: None,
         };
         let workspace = crate::workspaces::Workspace {
             repo_root: Some("/r".into()),

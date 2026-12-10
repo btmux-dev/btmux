@@ -1,0 +1,155 @@
+//! The routes that manage epics, for automation and `btmux epic`.
+
+use axum::{
+    extract::{ConnectInfo, Path, State},
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+
+use super::control::{self, EpicAction, NewEpic};
+#[cfg(test)]
+use super::control::{EpicContext, EpicDetail, EpicSummary};
+use super::EpicId;
+use crate::tasks::control::TaskCaller;
+use crate::AppState;
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/api/epics", get(list_epics).post(create_epic))
+        .route("/api/epics/{epic_id}", get(get_epic))
+        .route("/api/epics/{epic_id}/context", get(epic_context))
+        .route("/api/epics/{epic_id}/action", post(epic_action))
+}
+
+fn no_epic(id: EpicId) -> Response {
+    (StatusCode::NOT_FOUND, format!("No epic E{id}")).into_response()
+}
+
+#[cfg_attr(test, utoipa::path(
+    get,
+    path = "/api/epics",
+    tag = "Epics",
+    operation_id = "list-epics",
+    summary = "List epics",
+    description = "Every epic, oldest first, with where it stands, its tasks counted by phase, and its docs with their estimated token counts.",
+    responses(
+        (status = 200, description = "Every epic", body = Vec<EpicSummary>),
+    ),
+))]
+pub(crate) async fn list_epics(State(state): State<AppState>) -> Response {
+    Json(control::list(&state).await).into_response()
+}
+
+#[cfg_attr(test, utoipa::path(
+    post,
+    path = "/api/epics",
+    tag = "Epics",
+    operation_id = "create-an-epic",
+    summary = "Create an epic",
+    description = "Creates an epic and its docs folder, a Git repository in btmux's state with `index.md` from the body and an empty `log.md`. Tasks join it with `epic` when created, or the `set_epic` task action.",
+    request_body = NewEpic,
+    responses(
+        (status = 200, description = "The new epic", body = EpicSummary),
+        (status = 400, description = "An invalid epic, or no state directory to keep its docs in", body = String, content_type = "text/plain"),
+    ),
+))]
+pub(crate) async fn create_epic(
+    State(state): State<AppState>,
+    Json(new): Json<NewEpic>,
+) -> Response {
+    match control::create(&state, new).await {
+        Ok(epic) => Json(epic).into_response(),
+        Err(error) => (StatusCode::BAD_REQUEST, error).into_response(),
+    }
+}
+
+#[cfg_attr(test, utoipa::path(
+    get,
+    path = "/api/epics/{epic_id}",
+    tag = "Epics",
+    operation_id = "get-an-epic",
+    summary = "Get an epic",
+    params(
+        ("epic_id" = u64, Path, description = "Epic number"),
+    ),
+    responses(
+        (status = 200, description = "The epic with its tasks", body = EpicDetail),
+        (status = 404, description = "No such epic", body = String, content_type = "text/plain"),
+    ),
+))]
+pub(crate) async fn get_epic(State(state): State<AppState>, Path(id): Path<EpicId>) -> Response {
+    match control::detail(&state, id).await {
+        Some(epic) => Json(epic).into_response(),
+        None => no_epic(id),
+    }
+}
+
+#[cfg_attr(test, utoipa::path(
+    get,
+    path = "/api/epics/{epic_id}/context",
+    tag = "Epics",
+    operation_id = "get-an-epics-context",
+    summary = "Get an epic's context",
+    description = "The context its tasks' prompts quote, as a new agent gets it now: its docs in link order (included ones in full, by-reference ones by path and first line) and its tasks.",
+    params(
+        ("epic_id" = u64, Path, description = "Epic number"),
+    ),
+    responses(
+        (status = 200, description = "The context", body = EpicContext),
+        (status = 404, description = "No such epic", body = String, content_type = "text/plain"),
+        (status = 409, description = "Its folder can't be read", body = String, content_type = "text/plain"),
+    ),
+))]
+pub(crate) async fn epic_context(
+    State(state): State<AppState>,
+    Path(id): Path<EpicId>,
+) -> Response {
+    if state.read().await.epics.get(id).is_none() {
+        return no_epic(id);
+    }
+    match control::context(&state, id).await {
+        Ok(context) => Json(context).into_response(),
+        Err(error) => (StatusCode::CONFLICT, error).into_response(),
+    }
+}
+
+#[cfg_attr(test, utoipa::path(
+    post,
+    path = "/api/epics/{epic_id}/action",
+    tag = "Epics",
+    operation_id = "act-on-an-epic",
+    summary = "Act on an epic",
+    description = "Closes or reopens it, deletes it (its folder goes to the trash and its tasks leave it), starts every draft, cancels every unfinished task, or switches a doc between included in full and listed by reference. Closing and deleting are refused while a task is unfinished, unless closing with `cancel_tasks`; group actions name the tasks that failed. Starting, canceling, and deleting are refused from the panes of an unfinished task.",
+    params(
+        ("epic_id" = u64, Path, description = "Epic number"),
+    ),
+    request_body = EpicAction,
+    responses(
+        (status = 200, description = "The epic after it", body = EpicSummary),
+        (status = 204, description = "Deleted"),
+        (status = 404, description = "No such epic", body = String, content_type = "text/plain"),
+        (status = 409, description = "Refused", body = String, content_type = "text/plain"),
+    ),
+))]
+pub(crate) async fn epic_action(
+    State(state): State<AppState>,
+    Path(id): Path<EpicId>,
+    peer: Option<axum::Extension<ConnectInfo<std::net::SocketAddr>>>,
+    headers: HeaderMap,
+    Json(action): Json<EpicAction>,
+) -> Response {
+    if state.read().await.epics.get(id).is_none() {
+        return no_epic(id);
+    }
+    let caller = TaskCaller::from_request(
+        &headers,
+        peer.map(|axum::Extension(ConnectInfo(addr))| addr),
+    );
+    match control::act(&state, caller, id, action).await {
+        Ok(Some(epic)) => Json(epic).into_response(),
+        Ok(None) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => (StatusCode::CONFLICT, error).into_response(),
+    }
+}

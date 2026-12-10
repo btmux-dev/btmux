@@ -208,9 +208,36 @@ impl Codex {
         sandbox: &Value,
     ) -> Option<&'static str> {
         if sandbox["type"] == "workspaceWrite" {
-            self.workspace = Some(sandbox.clone());
+            let mut sandbox = sandbox.clone();
+            // The next turn adds them, keeping the user's own roots.
+            if self.add_roots(&mut sandbox) && self.next_mode.is_none() {
+                self.next_mode = mode_of(approval, reviewer, &sandbox);
+            }
+            self.workspace = Some(sandbox);
         }
         mode_of(approval, reviewer, sandbox).map(mode_id)
+    }
+
+    /// Adds `add_dirs` to a workspace-write sandbox's writable roots.
+    /// Returns whether any was missing.
+    fn add_roots(&self, sandbox: &mut Value) -> bool {
+        if self.options.add_dirs.is_empty() {
+            return false;
+        }
+        if !sandbox["writableRoots"].is_array() {
+            sandbox["writableRoots"] = json!([]);
+        }
+        let Some(roots) = sandbox["writableRoots"].as_array_mut() else {
+            return false;
+        };
+        let mut added = false;
+        for dir in &self.options.add_dirs {
+            if !roots.iter().any(|root| root == dir) {
+                roots.push(json!(dir));
+                added = true;
+            }
+        }
+        added
     }
 
     fn show_mode(&mut self, mode: Option<&str>, out: &mut Out) {
@@ -474,6 +501,7 @@ impl Codex {
                         workspace[to] = value.clone();
                     }
                 }
+                self.add_roots(&mut workspace);
                 self.workspace = Some(workspace);
                 self.config_read = true;
                 self.send_waiting(out);
@@ -1633,6 +1661,40 @@ mod tests {
             out,
         );
         start["params"].clone()
+    }
+
+    #[test]
+    fn added_directories_join_the_users_writable_roots() {
+        let mut codex = Codex::new(Options {
+            permissions: Permissions::AcceptEdits,
+            add_dirs: vec!["/epics/3".into()],
+            ..Options::default()
+        });
+        let mut out = Out::default();
+        codex.start(&mut out);
+        let workspace = json!({"type": "workspaceWrite", "writableRoots": ["/extra"]});
+        codex.receive(
+            json!({"id": 2, "result": {"thread": {"id": "t"}, "approvalPolicy": "on-request",
+                "approvalsReviewer": "user", "sandbox": workspace}}),
+            &mut out,
+        );
+        let params = turn(
+            &mut codex,
+            json!({"result": {"turn": {"id": "u"}}}),
+            &mut out,
+        );
+        assert_eq!(params["approvalPolicy"], "on-request");
+        assert_eq!(
+            params["sandboxPolicy"]["writableRoots"],
+            json!(["/extra", "/epics/3"])
+        );
+        // Once applied, later turns carry no mode.
+        let params = turn(
+            &mut codex,
+            json!({"result": {"turn": {"id": "v"}}}),
+            &mut out,
+        );
+        assert!(params.get("sandboxPolicy").is_none());
     }
 
     #[test]

@@ -577,12 +577,18 @@ btmux task create 'Use the settings API in the UI' --after "$first" --after 12:u
 btmux task deps 14 "$first"
 ```
 
+`--epic E3` makes the task part of an [epic](epics.md), whose docs its
+agents' prompts quote; `btmux task set-epic ID E3` moves a task into an epic
+at any time, and `none` takes it out. `btmux task list --epic E3` lists one
+epic's tasks.
+
 | Shell                                    | MCP tool        | REST                          | Does                                          |
 | ---------------------------------------- | --------------- | ----------------------------- | --------------------------------------------- |
 | `btmux task create`                      | `create_task`   | `POST /api/tasks`             | Creates a task, or a draft with `draft`       |
 | `btmux task edit`                        | `task_action`   | `POST /api/tasks/<id>/action` | Replaces a draft's request (`update_draft`)   |
 | `btmux task start`                       | `task_action`   | `POST /api/tasks/<id>/action` | Starts a draft (`start`)                      |
 | `btmux task deps`                        | `task_action`   | `POST /api/tasks/<id>/action` | Replaces dependencies (`set_dependencies`)    |
+| `btmux task set-epic`                    | `task_action`   | `POST /api/tasks/<id>/action` | Joins or leaves an epic (`set_epic`)          |
 | `btmux task duplicate`                   | `task_action`   | `POST /api/tasks/<id>/action` | Saves a draft like a finished task (`duplicate`) |
 | `btmux task list`                        | `list_tasks`    | `GET /api/tasks`              | Lists tasks, without descriptions and reports |
 | `btmux task show`                        | `get_task`      | `GET /api/tasks/<id>`         | Returns one with everything                   |
@@ -619,8 +625,10 @@ blocked task), and, for drafts, `start` and `update_draft`. Over REST the body i
 (`restart_step`); `mark_done` takes a `summary`, `set_merge` a `merge`
 (`auto` or `manual`), `set_dependencies` a `dependencies` list as
 `POST /api/tasks` takes it (`[{"task": 3, "on_cancel": "unblock"}]`;
-`on_cancel` defaults to `cancel`), and `update_draft` a `request` with the
-fields `POST /api/tasks` takes, without `draft` and `dependencies`.
+`on_cancel` defaults to `cancel`), `update_draft` a `request` with the
+fields `POST /api/tasks` takes, without `draft` and `dependencies`, and an
+optional `epic` to move the draft into (`null` takes it out; without it, the
+draft stays in its epic), and `set_epic` an `epic` (MCP: `epic_id`).
 `cancel` takes `keep_workspace` (`btmux task cancel --keep-workspace`),
 which leaves its workspace as a standalone one, its shell and first agent
 open. `duplicate` replies with the new draft. REST and MCP also accept an optional

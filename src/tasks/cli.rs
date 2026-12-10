@@ -25,6 +25,9 @@ pub enum TaskCommand {
         id: TaskId,
         #[command(flatten)]
         request: Box<RequestArgs>,
+        /// Move it into this epic (E3 or 3), or out of its epic with `none`.
+        #[arg(long, value_parser = parse_epic_or_none)]
+        epic: Option<EpicChoice>,
     },
     /// Start a draft. Refused in the panes of an unfinished task. With
     /// dependencies not yet merged, it waits, blocked, until they are.
@@ -45,7 +48,19 @@ pub enum TaskCommand {
     /// settings as it ran, and print its number.
     Duplicate { id: TaskId },
     /// Print every task as JSON, without descriptions and reports.
-    List,
+    List {
+        /// Only the tasks in this epic (E3 or 3).
+        #[arg(long, value_parser = crate::epics::cli::parse_epic)]
+        epic: Option<crate::epics::EpicId>,
+    },
+    /// Move a task into an epic, or out of its epic with `none`, at any
+    /// time: its next step's prompt follows.
+    SetEpic {
+        id: TaskId,
+        /// E3 or 3, or `none`.
+        #[arg(value_parser = parse_epic_or_none)]
+        epic: EpicChoice,
+    },
     /// Manage task profiles: saved settings that `create --profile` takes.
     Profile {
         #[command(subcommand)]
@@ -153,6 +168,21 @@ pub struct CreateArgs {
     /// Repeatable.
     #[arg(long = "after", value_name = "TASK", value_parser = parse_dependency)]
     after: Vec<Dependency>,
+    /// Join this epic (E3 or 3), whose docs its agents' prompts quote. A
+    /// draft created in a task's pane joins that task's epic by default.
+    #[arg(long, value_parser = crate::epics::cli::parse_epic)]
+    epic: Option<crate::epics::EpicId>,
+}
+
+/// An epic to move a task into, or none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EpicChoice(pub Option<crate::epics::EpicId>);
+
+fn parse_epic_or_none(text: &str) -> Result<EpicChoice, String> {
+    if text.eq_ignore_ascii_case("none") {
+        return Ok(EpicChoice(None));
+    }
+    crate::epics::parse_id(text).map(|id| EpicChoice(Some(id)))
 }
 
 /// A task's title, description, repository, and settings.
@@ -395,7 +425,8 @@ pub enum ReportCommand {
 pub async fn run(profile: Option<&str>, command: &TaskCommand) -> i32 {
     let (id, action) = match command {
         TaskCommand::Create(args) => return create(profile, args).await,
-        TaskCommand::Edit { id, request } => return edit(profile, *id, request).await,
+        TaskCommand::Edit { id, request, epic } => return edit(profile, *id, request, *epic).await,
+        TaskCommand::SetEpic { id, epic } => (id, TaskAction::SetEpic { epic: epic.0 }),
         TaskCommand::Start { id } => (id, TaskAction::Start { request: None }),
         TaskCommand::Deps { id, dependencies } => {
             let dependencies = dependencies.clone();
@@ -403,7 +434,13 @@ pub async fn run(profile: Option<&str>, command: &TaskCommand) -> i32 {
         }
         TaskCommand::BackToDraft { id } => (id, TaskAction::BackToDraft),
         TaskCommand::Duplicate { id } => (id, TaskAction::Duplicate),
-        TaskCommand::List => return print(profile, "/api/tasks").await,
+        TaskCommand::List { epic } => {
+            let path = match epic {
+                Some(epic) => format!("/api/tasks?epic={epic}"),
+                None => "/api/tasks".into(),
+            };
+            return print(profile, &path).await;
+        }
         TaskCommand::Profile { command } => return profile_command(profile, command).await,
         TaskCommand::Show { id } => return print(profile, &format!("/api/tasks/{id}")).await,
         TaskCommand::Wait {
@@ -596,6 +633,9 @@ async fn create(profile: Option<&str>, args: &CreateArgs) -> i32 {
     if !args.after.is_empty() {
         spec.insert("dependencies".into(), serde_json::json!(args.after));
     }
+    if let Some(epic) = args.epic {
+        spec.insert("epic".into(), epic.into());
+    }
     match request(
         profile,
         Method::POST,
@@ -619,7 +659,12 @@ async fn create(profile: Option<&str>, args: &CreateArgs) -> i32 {
     }
 }
 
-async fn edit(profile: Option<&str>, id: TaskId, args: &RequestArgs) -> i32 {
+async fn edit(
+    profile: Option<&str>,
+    id: TaskId,
+    args: &RequestArgs,
+    epic: Option<EpicChoice>,
+) -> i32 {
     let timeout = Duration::from_secs(10);
     let kept = if args.repo.is_none() {
         let draft = match request(
@@ -656,6 +701,7 @@ async fn edit(profile: Option<&str>, id: TaskId, args: &RequestArgs) -> i32 {
             Ok(request) => Box::new(request),
             Err(error) => return fail(&error.to_string()),
         },
+        epic: epic.map(|EpicChoice(epic)| epic),
     };
     let path = format!("/api/tasks/{id}/action");
     let body = serde_json::to_value(action).unwrap();
@@ -791,6 +837,7 @@ async fn run_agent(profile: Option<&str>) -> i32 {
             resume: chat.resume,
             chat: chat.chat,
             permissions: None,
+            add_dirs: chat.add_dirs,
             prompt: chat.prompt.into_iter().collect(),
         };
         return crate::chat::host::run(profile, args).await;
@@ -898,6 +945,33 @@ mod tests {
         };
         assert_eq!(merge, super::super::MergeMode::Auto);
         assert!(parse(&["set-merge", "3", "later"]).is_err());
+    }
+
+    #[test]
+    fn tasks_take_epics() {
+        let Ok(TaskCommand::SetEpic { id: 3, epic }) = parse(&["set-epic", "3", "E2"]) else {
+            panic!("no set-epic");
+        };
+        assert_eq!(epic, EpicChoice(Some(2)));
+        let Ok(TaskCommand::SetEpic { epic, .. }) = parse(&["set-epic", "3", "none"]) else {
+            panic!("no set-epic none");
+        };
+        assert_eq!(epic, EpicChoice(None));
+        assert!(parse(&["set-epic", "3", "F2"]).is_err());
+        let Ok(TaskCommand::Create(args)) = parse(&["create", "t", "--epic", "e4"]) else {
+            panic!("no create");
+        };
+        assert_eq!(args.epic, Some(4));
+        let Ok(TaskCommand::List { epic }) = parse(&["list", "--epic", "5"]) else {
+            panic!("no list");
+        };
+        assert_eq!(epic, Some(5));
+        let Ok(TaskCommand::Edit { epic, .. }) = parse(&["edit", "1", "t", "--epic", "none"])
+        else {
+            panic!("no edit");
+        };
+        assert_eq!(epic, Some(EpicChoice(None)));
+        assert!(parse(&["list", "--epic", "none"]).is_err());
     }
 
     #[test]

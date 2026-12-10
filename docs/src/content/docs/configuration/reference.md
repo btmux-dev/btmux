@@ -305,6 +305,11 @@ Every option with its default, as `btmux generate-config` prints it. Uncomment a
 # interface = "chat"   # the first agent: "chat", "terminal", or "none"; unset, as [tasks] interface says
 # stale-after-days = 3   # days until a merged, clean workspace is marked stale (0.5 is 12 hours); 0 is off
 
+# Epics: groups of tasks toward one outcome, sharing a folder of Markdown docs their agents
+# read in every prompt (`btmux epic`).
+# [epics]
+# context-warn-tokens = 40000   # estimated tokens of included docs past which the count warns; 0 is off
+
 # Chats: Claude Code, Codex, Antigravity CLI, or Grok Build run headless in a pane and shown
 # as a chat over it (`btmux chat`, the chat button, or the new-chat key binding).
 # [chat]

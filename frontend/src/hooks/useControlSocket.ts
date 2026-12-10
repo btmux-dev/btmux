@@ -332,6 +332,8 @@ export function useControlSocket() {
           clearTaskToasts(msg.tasks);
         } else if (msg.type === 'workspaces') {
           useStore.getState().setWorkspaces(msg.workspaces);
+        } else if (msg.type === 'epics') {
+          useStore.getState().setEpics(msg.epics);
         } else if (msg.type === 'task_profiles') {
           useStore.getState().setTaskProfiles(msg.profiles);
         }

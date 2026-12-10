@@ -163,6 +163,8 @@ pub struct TaskSummary {
     pub finished_at: Option<u64>,
     /// What its agents used, summed over its steps; `None` without telemetry.
     pub usage: Option<crate::telemetry::AgentUsage>,
+    /// The epic it belongs to.
+    pub epic: Option<crate::epics::EpicId>,
 }
 
 impl From<&Placed> for TaskSummary {
@@ -193,6 +195,7 @@ impl From<&Placed> for TaskSummary {
             created_at: task.created_at,
             finished_at: task.finished_at,
             usage: task.usage.clone(),
+            epic: task.epic,
         }
     }
 }
@@ -213,6 +216,8 @@ pub struct NewTask {
     pub draft: bool,
     #[serde(default)]
     pub dependencies: Vec<Dependency>,
+    #[serde(default)]
+    pub epic: Option<crate::epics::EpicId>,
 }
 
 const NEW_TASK: &str = "A task to create: its settings or a profile, whether it's a draft, and \
@@ -222,6 +227,8 @@ panes, as a draft runs nothing.";
 const DEPENDENCIES: &str = "Tasks to wait for: once started, it stays blocked until each is \
 merged. `on_cancel` says what a cancellation of one does: `cancel` (default) cancels this task \
 too, `unblock` counts the dependency as met.";
+const EPIC: &str = "The epic it joins, which must be open; its agents' prompts quote the epic's \
+docs. A draft created by a task's agent joins that task's epic by default.";
 
 // Each kind of request with `draft` among its properties, as both deny
 // unknown fields.
@@ -246,6 +253,10 @@ impl schemars::JsonSchema for NewTask {
                     serde_json::json!({"type": "boolean", "default": false, "description": DRAFT}),
                 );
                 properties.insert("dependencies".into(), dependencies.clone());
+                properties.insert(
+                    "epic".into(),
+                    serde_json::json!({"type": ["integer", "null"], "minimum": 0, "description": EPIC}),
+                );
             }
             schema
         };
@@ -278,6 +289,14 @@ impl utoipa::PartialSchema for NewTask {
                 object
                     .properties
                     .insert("dependencies".into(), dependencies.into());
+                let epic = ObjectBuilder::new()
+                    .schema_type(utoipa::openapi::schema::SchemaType::from_iter([
+                        Type::Integer,
+                        Type::Null,
+                    ]))
+                    .minimum(Some(0))
+                    .description(Some(EPIC));
+                object.properties.insert("epic".into(), epic.into());
                 RefOr::T(Schema::Object(object))
             }
             other => other,
@@ -317,13 +336,15 @@ impl CreateError {
     }
 }
 
-/// Creates a task, or a draft, which a task's agents may create too.
+/// Creates a task, or a draft, which a task's agents may create too: in
+/// `epic`, else in the epic of the task whose pane creates it.
 pub async fn create(
     state: &AppState,
     caller: TaskCaller,
     request: TaskRequest,
     dependencies: &[Dependency],
     draft: bool,
+    epic: Option<crate::epics::EpicId>,
 ) -> Result<TaskSummary, CreateError> {
     if !draft {
         refuse_agents(state, caller)
@@ -331,7 +352,12 @@ pub async fn create(
             .map_err(CreateError::TaskPane)?;
     }
     let mgr = state.write().await;
-    let id = super::submit(&mgr, request, dependencies, draft).map_err(CreateError::Invalid)?;
+    let epic = epic.or_else(|| {
+        let task = task_of_pane(&mgr, caller.pane?)?;
+        mgr.tasks.get(task)?.epic
+    });
+    let id =
+        super::submit_in(&mgr, request, dependencies, draft, epic).map_err(CreateError::Invalid)?;
     let task = mgr
         .tasks
         .placed(id)
@@ -440,7 +466,7 @@ fn unfinished(tasks: &Tasks) -> bool {
 }
 
 /// Refuses a caller in a task's pane, so tasks' agents don't start tasks.
-async fn refuse_agents(state: &AppState, caller: TaskCaller) -> Result<(), String> {
+pub(crate) async fn refuse_agents(state: &AppState, caller: TaskCaller) -> Result<(), String> {
     refuse_task_agents(state, caller, |id| {
         format!(
             "This pane belongs to task {id}, and a task's agents can't create or start tasks. Do \
@@ -682,7 +708,7 @@ mod tests {
     async fn drafts_are_saved_amended_started_and_deleted() {
         let (state, _, _) = app().await;
         let caller = TaskCaller::from_request(&HeaderMap::new(), None);
-        let draft = create(&state, caller, request(), &[], true)
+        let draft = create(&state, caller, request(), &[], true, None)
             .await
             .ok()
             .unwrap();
@@ -697,11 +723,12 @@ mod tests {
         let mut invalid = super::super::tests::spec();
         invalid.title = " ".into();
         let invalid = TaskRequest::Explicit(invalid);
-        assert!(create(&state, caller, invalid.clone(), &[], true)
+        assert!(create(&state, caller, invalid.clone(), &[], true, None)
             .await
             .is_err());
         let update = |request| TaskAction::UpdateDraft {
             request: Box::new(request),
+            epic: None,
         };
         assert!(act(&state, caller, id, update(invalid.clone()))
             .await
@@ -765,7 +792,7 @@ mod tests {
             assert!(act(&state, caller, id, action).await.is_err());
         }
 
-        let other = create(&state, caller, request(), &[], true)
+        let other = create(&state, caller, request(), &[], true, None)
             .await
             .ok()
             .unwrap();
@@ -788,15 +815,16 @@ mod tests {
         let caller = TaskCaller::from_request(&headers, None);
 
         assert!(matches!(
-            create(&state, caller, request(), &[], false).await,
+            create(&state, caller, request(), &[], false, None).await,
             Err(CreateError::TaskPane(_))
         ));
-        let draft = create(&state, caller, request(), &[], true)
+        let draft = create(&state, caller, request(), &[], true, None)
             .await
             .ok()
             .unwrap();
         let update = TaskAction::UpdateDraft {
             request: Box::new(request()),
+            epic: None,
         };
         act(&state, caller, draft.id, update).await.unwrap();
         let error = act(
@@ -815,7 +843,7 @@ mod tests {
             .unwrap();
 
         // Drafts don't make their creators' panes a task's.
-        let draft = create(&state, caller, request(), &[], true)
+        let draft = create(&state, caller, request(), &[], true, None)
             .await
             .ok()
             .unwrap();

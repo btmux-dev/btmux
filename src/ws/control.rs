@@ -144,6 +144,7 @@ fn initial_messages(mgr: &crate::session::manager::SessionManager) -> Vec<String
     );
     messages.push(mgr.tasks.message());
     messages.push(mgr.workspaces.message());
+    messages.push(mgr.epics.message());
     messages.push(mgr.tasks.profiles.message());
     messages
 }
@@ -332,9 +333,10 @@ async fn handle_command(
         task,
         draft,
         dependencies,
+        epic,
     } = cmd
     {
-        return crate::tasks::control::create(state, caller, *task, &dependencies, draft)
+        return crate::tasks::control::create(state, caller, *task, &dependencies, draft, epic)
             .await
             .map(|_| ())
             .map_err(|error| error.message());
@@ -343,6 +345,14 @@ async fn handle_command(
         return crate::tasks::control::act(state, caller, id, action)
             .await
             .map(|_| ());
+    }
+    if let ClientMessage::CreateEpic { epic } = cmd {
+        return crate::epics::control::create(state, *epic).await.map(drop);
+    }
+    if let ClientMessage::EpicAction { id, action } = cmd {
+        return crate::epics::control::act(state, caller, id, action)
+            .await
+            .map(drop);
     }
     if let ClientMessage::CreateWorkspace { workspace } = cmd {
         return crate::workspaces::control::create(state, caller, *workspace)
@@ -667,6 +677,8 @@ async fn handle_command(
         | ClientMessage::RemoveWorktree { .. }
         | ClientMessage::CreateTask { .. }
         | ClientMessage::TaskAction { .. }
+        | ClientMessage::CreateEpic { .. }
+        | ClientMessage::EpicAction { .. }
         | ClientMessage::CreateWorkspace { .. }
         | ClientMessage::WorkspaceAction { .. }
         | ClientMessage::SaveTaskProfile { .. }
@@ -1293,11 +1305,24 @@ pub(crate) enum ClientMessage {
         #[serde(default)]
         #[cfg_attr(test, ts(as = "Option<Vec<crate::tasks::Dependency>>", optional))]
         dependencies: Vec<crate::tasks::Dependency>,
+        /// The epic it joins.
+        #[serde(default)]
+        #[cfg_attr(test, ts(type = "number | null", optional))]
+        epic: Option<crate::epics::EpicId>,
     },
     TaskAction {
         #[cfg_attr(test, ts(type = "number"))]
         id: u64,
         action: crate::tasks::TaskAction,
+    },
+    /// Create an epic and its docs folder.
+    CreateEpic {
+        epic: Box<crate::epics::control::NewEpic>,
+    },
+    EpicAction {
+        #[cfg_attr(test, ts(type = "number"))]
+        id: u64,
+        action: crate::epics::control::EpicAction,
     },
     /// Create a standalone workspace and start setting it up.
     CreateWorkspace {
@@ -1459,6 +1484,10 @@ pub enum ServerMessage {
     Workspaces {
         workspaces: Vec<crate::workspaces::Workspace>,
     },
+    /// Every epic, with its docs' token counts; sent on connect and on change.
+    Epics {
+        epics: Vec<crate::epics::EpicView>,
+    },
     /// Every task profile; sent on connect and on change.
     TaskProfiles {
         profiles: Vec<crate::tasks::profiles::TaskProfile>,
@@ -1610,10 +1639,10 @@ mod tests {
             Err(tokio::sync::broadcast::error::RecvError::Lagged(_))
         ));
         let state = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
-        let [config, snapshot, update, sandbox, github, popups, widgets, contexts, tasks, workspaces, profiles] =
+        let [config, snapshot, update, sandbox, github, popups, widgets, contexts, tasks, workspaces, epics, profiles] =
             &resynchronize(&mut events, &state).await[..]
         else {
-            panic!("expected config, state, update, sandbox, github, popups, widgets, chat contexts, tasks, workspaces, and task profiles");
+            panic!("expected config, state, update, sandbox, github, popups, widgets, chat contexts, tasks, workspaces, epics, and task profiles");
         };
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(contexts).unwrap(),
@@ -1626,6 +1655,10 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(workspaces).unwrap(),
             serde_json::json!({"type": "workspaces", "workspaces": []})
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(epics).unwrap(),
+            serde_json::json!({"type": "epics", "epics": []})
         );
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(profiles).unwrap(),

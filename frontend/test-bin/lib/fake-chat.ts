@@ -670,7 +670,14 @@ async function acp(flavor: 'agy' | 'grok') {
     const params = message.params ?? {};
     switch (message.method) {
       case 'initialize':
-        reply({ protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } } });
+        // As each CLI advertises them: Grok lists no additionalDirectories.
+        reply({
+          protocolVersion: 1,
+          agentCapabilities: {
+            loadSession: true,
+            sessionCapabilities: flavor === 'agy' ? { resume: {}, additionalDirectories: {} } : { list: {}, resume: {}, close: {} },
+          },
+        });
         break;
       case 'session/new':
         log({ session: params });

@@ -1,7 +1,7 @@
 ---
 title: "Workspaces"
 sidebar:
-  order: 4
+  order: 5
 ---
 
 A workspace is an isolated worktree and window that btmux tracks. Use one to

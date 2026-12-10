@@ -1143,6 +1143,8 @@ const USAGE_TIP =
 function TaskFacts({ task, now, act, isBusy }: { task: Task; now: number } & Pick<DetailProps, 'act' | 'isBusy'>) {
   const time = taskTime(task, now);
   const workspace = useTaskWorkspace(task);
+  const epic = useStore((s) => (task.epic == null ? undefined : s.epics.find((e) => e.id === task.epic)));
+  const warnTokens = useStore((s) => s.config?.epic_context_warn_tokens ?? 40000);
   const cleanedUp = workspace?.phase === 'cleaned_up';
   const switchable = !['draft', 'blocked', 'merged', 'done', 'canceled'].includes(task.phase) && !cleanedUp;
   const profile = task.request && 'profile' in task.request ? task.request.profile.trim() : null;
@@ -1150,6 +1152,23 @@ function TaskFacts({ task, now, act, isBusy }: { task: Task; now: number } & Pic
   const base = workspace?.base ?? task.requested_base;
   const facts: [string, React.ReactNode][] = [
     ['Profile', profile],
+    [
+      'Epic',
+      task.epic != null && (
+        <HStack key="epic" gap={2} vAlign="center" data-task-epic="">
+          <Text>
+            E{task.epic}
+            {epic && ` ${epic.title}`}
+          </Text>
+          {epic && warnTokens > 0 && epic.tokens > warnTokens && (
+            <Badge
+              variant={epic.tokens > 2 * warnTokens ? 'error' : 'warning'}
+              label={`~${Math.round(epic.tokens / 1000)}k tokens of context`}
+            />
+          )}
+        </HStack>
+      ),
+    ],
     ['Repository', workspace?.repo_root ?? task.repo],
     [
       'Base branch',

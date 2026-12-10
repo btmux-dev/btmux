@@ -3397,6 +3397,17 @@
         ],
         "summary": "List tasks",
         "operationId": "list-tasks",
+        "parameters": [
+          {
+            "name": "epic",
+            "in": "query",
+            "description": "Only the tasks in this epic.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/u64"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Every task, oldest first",
@@ -3407,6 +3418,16 @@
                   "items": {
                     "$ref": "#/components/schemas/TaskSummary"
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A malformed query parameter",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -4435,6 +4456,393 @@
           },
           "404": {
             "description": "The pane is in no workspace",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/epics": {
+      "get": {
+        "tags": [
+          "Epics"
+        ],
+        "summary": "List epics",
+        "description": "Every epic, oldest first, with where it stands, its tasks counted by phase, and its docs with their estimated token counts.",
+        "operationId": "list-epics",
+        "responses": {
+          "200": {
+            "description": "Every epic",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EpicSummary"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong access token",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Epics"
+        ],
+        "summary": "Create an epic",
+        "description": "Creates an epic and its docs folder, a Git repository in btmux's state with `index.md` from the body and an empty `log.md`. Tasks join it with `epic` when created, or the `set_epic` task action.",
+        "operationId": "create-an-epic",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewEpic"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The new epic",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EpicSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid epic, or no state directory to keep its docs in; or a malformed JSON body",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong access token",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+          },
+          "413": {
+            "description": "A body over the size limit",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "No `Content-Type: application/json`",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A body that doesn't match its schema",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/epics/{epic_id}": {
+      "get": {
+        "tags": [
+          "Epics"
+        ],
+        "summary": "Get an epic",
+        "operationId": "get-an-epic",
+        "parameters": [
+          {
+            "name": "epic_id",
+            "in": "path",
+            "description": "Epic number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The epic with its tasks",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EpicDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A malformed ID",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong access token",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+          },
+          "404": {
+            "description": "No such epic",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/epics/{epic_id}/context": {
+      "get": {
+        "tags": [
+          "Epics"
+        ],
+        "summary": "Get an epic's context",
+        "description": "The context its tasks' prompts quote, as a new agent gets it now: its docs in link order (included ones in full, by-reference ones by path and first line) and its tasks.",
+        "operationId": "get-an-epics-context",
+        "parameters": [
+          {
+            "name": "epic_id",
+            "in": "path",
+            "description": "Epic number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The context",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EpicContext"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A malformed ID",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong access token",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+          },
+          "404": {
+            "description": "No such epic",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Its folder can't be read",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/epics/{epic_id}/action": {
+      "post": {
+        "tags": [
+          "Epics"
+        ],
+        "summary": "Act on an epic",
+        "description": "Closes or reopens it, deletes it (its folder goes to the trash and its tasks leave it), starts every draft, cancels every unfinished task, or switches a doc between included in full and listed by reference. Closing and deleting are refused while a task is unfinished, unless closing with `cancel_tasks`; group actions name the tasks that failed. Starting, canceling, and deleting are refused from the panes of an unfinished task.",
+        "operationId": "act-on-an-epic",
+        "parameters": [
+          {
+            "name": "epic_id",
+            "in": "path",
+            "description": "Epic number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EpicAction"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The epic after it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EpicSummary"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Deleted"
+          },
+          "400": {
+            "description": "A malformed ID or JSON body",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong access token",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+          },
+          "404": {
+            "description": "No such epic",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Refused",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "A body over the size limit",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "No `Content-Type: application/json`",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A body that doesn't match its schema",
             "content": {
               "text/plain": {
                 "schema": {
@@ -7037,6 +7445,36 @@
           }
         }
       },
+      "Doc": {
+        "type": "object",
+        "description": "A doc in an epic's folder, as of its last commit.",
+        "required": [
+          "path",
+          "tokens",
+          "included",
+          "first_line"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Relative to the folder, with `/` separators."
+          },
+          "tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Estimated (see `docs::tokens`).",
+            "minimum": 0
+          },
+          "included": {
+            "type": "boolean",
+            "description": "Quoted in full in prompts, rather than by reference."
+          },
+          "first_line": {
+            "type": "string",
+            "description": "Its first non-empty line, as by-reference docs are listed."
+          }
+        }
+      },
       "Editor": {
         "type": "string",
         "description": "The editor `prefix + e`, `prefix + [`, the file browser, Git mode, and\n`btmux open-editor` open. Unset, it is the native editor.",
@@ -7046,6 +7484,329 @@
           "neovim",
           "vscode"
         ]
+      },
+      "Epic": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "state",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/u64"
+          },
+          "title": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/EpicState"
+          },
+          "repo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The primary repository, for its planner's workspace."
+          },
+          "by_reference": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Docs quoted by path and first line rather than in full, by path in\nthe folder; all others are included.",
+            "uniqueItems": true
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds.",
+            "minimum": 0
+          },
+          "closed_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "EpicAction": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Close it, refused while a task is unfinished unless `cancel_tasks`\ncancels them first. Its docs stay.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "cancel_tasks": {
+                "type": "boolean"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "close"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Open a closed epic again.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "reopen"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Move its folder to the trash; its tasks stay and leave it. Refused\nwhile a task is unfinished.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "delete"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Start every draft; dependencies still hold.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "start_all"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Cancel every unfinished task, drafts too.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "cancel_all"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Quote a doc in full in prompts (the default).",
+            "required": [
+              "doc",
+              "type"
+            ],
+            "properties": {
+              "doc": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "include"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "List a doc by path and first line in prompts, for agents to read\nwhen they need it.",
+            "required": [
+              "doc",
+              "type"
+            ],
+            "properties": {
+              "doc": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "reference"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "What can be done to an epic."
+      },
+      "EpicContext": {
+        "type": "object",
+        "description": "The context prompts quote.",
+        "required": [
+          "text",
+          "tokens",
+          "commit",
+          "warn_tokens"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "As a task's new agent gets it, after the task's description."
+          },
+          "tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Estimated tokens of the included docs.",
+            "minimum": 0
+          },
+          "commit": {
+            "type": "string",
+            "description": "The folder's commit it quotes."
+          },
+          "warn_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "`[epics] context-warn-tokens`: more included tokens deserve a warning.",
+            "minimum": 0
+          }
+        }
+      },
+      "EpicDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/EpicView"
+          },
+          {
+            "type": "object",
+            "required": [
+              "status",
+              "progress",
+              "tasks"
+            ],
+            "properties": {
+              "status": {
+                "$ref": "#/components/schemas/EpicStatus"
+              },
+              "progress": {
+                "$ref": "#/components/schemas/Progress"
+              },
+              "tasks": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TaskSummary"
+                }
+              }
+            }
+          }
+        ],
+        "description": "An epic with its tasks."
+      },
+      "EpicState": {
+        "type": "string",
+        "description": "Whether an epic is open or closed; idle (open with no unfinished task)\nis derived (`EpicStatus`).",
+        "enum": [
+          "open",
+          "closed"
+        ]
+      },
+      "EpicStatus": {
+        "type": "string",
+        "description": "Where an epic stands: open while a task is unfinished, idle once all\nfinished (or before it has any), closed once someone closed it.",
+        "enum": [
+          "open",
+          "idle",
+          "closed"
+        ]
+      },
+      "EpicSummary": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/EpicView"
+          },
+          {
+            "type": "object",
+            "required": [
+              "status",
+              "progress",
+              "tasks"
+            ],
+            "properties": {
+              "status": {
+                "$ref": "#/components/schemas/EpicStatus"
+              },
+              "progress": {
+                "$ref": "#/components/schemas/Progress"
+              },
+              "tasks": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/u64"
+                }
+              }
+            }
+          }
+        ],
+        "description": "An epic with its docs, where it stands, and its tasks' numbers."
+      },
+      "EpicView": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Epic"
+          },
+          {
+            "type": "object",
+            "required": [
+              "docs",
+              "tokens"
+            ],
+            "properties": {
+              "dir": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Its docs' folder."
+              },
+              "head": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The folder's last commit."
+              },
+              "docs": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Doc"
+                },
+                "description": "In the order prompts quote them."
+              },
+              "tokens": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Estimated tokens of the included docs, which every prompt quotes.",
+                "minimum": 0
+              }
+            }
+          }
+        ],
+        "description": "An epic as control sockets get it."
       },
       "Event": {
         "allOf": [
@@ -8353,6 +9114,31 @@
           }
         }
       },
+      "NewEpic": {
+        "type": "object",
+        "description": "An epic to create.",
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "A short name."
+          },
+          "body": {
+            "type": "string",
+            "description": "The goal, which becomes `index.md`."
+          },
+          "repo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The primary repository (a directory or a URL), for its planner."
+          }
+        },
+        "additionalProperties": false
+      },
       "NewTask": {
         "oneOf": [
           {
@@ -8433,6 +9219,14 @@
                 },
                 "description": "Tasks to wait for: once started, it stays blocked until each is merged. `on_cancel` says what a cancellation of one does: `cancel` (default) cancels this task too, `unblock` counts the dependency as met.",
                 "default": []
+              },
+              "epic": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "The epic it joins, which must be open; its agents' prompts quote the epic's docs. A draft created by a task's agent joins that task's epic by default.",
+                "minimum": 0
               }
             },
             "additionalProperties": false
@@ -8550,6 +9344,14 @@
                 },
                 "description": "Tasks to wait for: once started, it stays blocked until each is merged. `on_cancel` says what a cancellation of one does: `cancel` (default) cancels this task too, `unblock` counts the dependency as met.",
                 "default": []
+              },
+              "epic": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "The epic it joins, which must be open; its agents' prompts quote the epic's docs. A draft created by a task's agent joins that task's epic by default.",
+                "minimum": 0
               }
             },
             "additionalProperties": false
@@ -9650,6 +10452,58 @@
         },
         "additionalProperties": false
       },
+      "Progress": {
+        "type": "object",
+        "description": "An epic's tasks counted by phase, merged tasks apart from done ones.",
+        "required": [
+          "draft",
+          "blocked",
+          "running",
+          "ready",
+          "merged",
+          "done",
+          "canceled"
+        ],
+        "properties": {
+          "draft": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "blocked": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "running": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Setting up or running.",
+            "minimum": 0
+          },
+          "ready": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "merged": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "done": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Done without a merged pull request.",
+            "minimum": 0
+          },
+          "canceled": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
       "PromptOutcome": {
         "type": "object",
         "required": [
@@ -9758,6 +10612,29 @@
           "ask",
           "decide"
         ]
+      },
+      "Quoted": {
+        "type": "object",
+        "description": "What a prompt quoted from an epic: its docs at `commit`, those in\n`by_reference` by path and first line only. Saved with the step, so a\nstep resumed after a restart quotes the same, whatever changed since.",
+        "required": [
+          "epic",
+          "commit"
+        ],
+        "properties": {
+          "epic": {
+            "$ref": "#/components/schemas/u64"
+          },
+          "commit": {
+            "type": "string"
+          },
+          "by_reference": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "uniqueItems": true
+          }
+        }
       },
       "Removed": {
         "type": "object",
@@ -10435,6 +11312,21 @@
             "type": "boolean",
             "description": "It goes to the agent already in the workspace the task was promoted\nfrom, which keeps its context."
           },
+          "quoted": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Quoted",
+                "description": "What its prompt quoted from its epic, recorded at launch, so a step\nresumed after a restart gets the same text."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "new_agent": {
+            "type": "boolean",
+            "description": "It started an agent, given the folder of `quoted`'s epic."
+          },
           "usage": {
             "oneOf": [
               {
@@ -10920,6 +11812,28 @@
           "promoted": {
             "type": "boolean",
             "description": "Made from a standalone workspace, whose changes its first step\ncommits, even a plan (see `promote`)."
+          },
+          "epic": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/u64",
+                "description": "The epic it belongs to, whose context its prompts quote."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "epic_logged": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/u64",
+                "description": "The epic whose log has its entry, once it finished in one."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -11176,7 +12090,7 @@
           },
           {
             "type": "object",
-            "description": "Replace a draft's request.",
+            "description": "Replace a draft's request, and with `epic`, move it into that epic,\nor out of its epic with `null`; without, it stays in its epic.",
             "required": [
               "request",
               "type"
@@ -11184,6 +12098,14 @@
             "properties": {
               "request": {
                 "$ref": "#/components/schemas/TaskRequest"
+              },
+              "epic": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "minimum": 0
               },
               "type": {
                 "type": "string",
@@ -11266,6 +12188,31 @@
                 "type": "string",
                 "enum": [
                   "duplicate"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Move the task into an epic, which must be open, or out of its epic\nwith `null`. Its next step's prompt follows.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "epic": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/u64"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "set_epic"
                 ]
               }
             }
@@ -11764,6 +12711,17 @@
               {
                 "$ref": "#/components/schemas/AgentUsage",
                 "description": "What its agents used, summed over its steps; `None` without telemetry."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "epic": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/u64",
+                "description": "The epic it belongs to."
               },
               {
                 "type": "null"
@@ -12344,6 +13302,29 @@
           }
         }
       },
+      "WorkspaceEpic": {
+        "type": "object",
+        "description": "The epic a workspace's task belongs to, for its agents.",
+        "required": [
+          "id",
+          "title"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/u64"
+          },
+          "title": {
+            "type": "string"
+          },
+          "dir": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its docs folder."
+          }
+        }
+      },
       "WorkspaceError": {
         "type": "object",
         "description": "A refused action: why, and for a refused cleanup, what would be lost.",
@@ -12429,6 +13410,17 @@
               "stale": {
                 "type": "boolean",
                 "description": "Merged and clean for `[workspaces] stale-after-days`: safe to clean up."
+              },
+              "epic": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/WorkspaceEpic",
+                    "description": "The epic its task belongs to."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           }
@@ -12484,6 +13476,10 @@
     {
       "name": "Workspaces",
       "description": "Isolated worktrees with a window and usually an agent, that btmux tracks and cleans up."
+    },
+    {
+      "name": "Epics",
+      "description": "Groups of tasks toward one outcome, sharing a folder of context docs their agents' prompts quote."
     },
     {
       "name": "Worktrees",

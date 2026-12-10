@@ -50,6 +50,10 @@ pub struct Args {
     /// Overrides `[chat] permissions`.
     #[arg(long, value_enum)]
     pub permissions: Option<Permissions>,
+    /// A directory outside the current one the agent may also work in.
+    /// Repeatable.
+    #[arg(long = "add-dir", value_name = "DIR")]
+    pub add_dirs: Vec<String>,
     /// The first prompt.
     #[arg(last = true)]
     pub prompt: Vec<String>,
@@ -184,6 +188,7 @@ impl Host {
                 permissions: args.permissions.unwrap_or(settings.permissions),
                 extra_args: settings.extra_args,
                 prompt_suggestions: settings.prompt_suggestions,
+                add_dirs: args.add_dirs.clone(),
             },
         );
         let argv: Vec<OsString> = driver.args().into_iter().map(OsString::from).collect();
@@ -675,6 +680,7 @@ async fn launch(profile: Option<&str>, pane: uuid::Uuid) -> Result<Args, String>
         resume: launch.resume,
         chat: launch.chat,
         permissions: None,
+        add_dirs: launch.add_dirs,
         prompt: launch.prompt.into_iter().collect(),
     })
 }

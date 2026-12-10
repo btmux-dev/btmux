@@ -820,6 +820,10 @@ workspace_interface: WorkspaceInterface,
  */
 workspace_stale_after_days: number,
 /**
+ * `[epics] context-warn-tokens`.
+ */
+epic_context_warn_tokens: number,
+/**
  * `[native-editor] virtual-text`.
  */
 virtual_text: boolean,
@@ -1401,6 +1405,15 @@ chat: PaneChat | null,
  */
 adopted: boolean,
 /**
+ * What its prompt quoted from its epic, recorded at launch, so a step
+ * resumed after a restart gets the same text.
+ */
+quoted: Quoted | null,
+/**
+ * It started an agent, given the folder of `quoted`'s epic.
+ */
+new_agent: boolean,
+/**
  * What the step's agents used, earlier attempts included, from their
  * telemetry; `None` if none reported any.
  */
@@ -1725,6 +1738,97 @@ branch: string | null, } | { "kind": "programs", programs: Array<RunningProgram>
 export type WorkspaceError = { error: string, reasons: Array<CleanupReason>, };
 
 // prettier-ignore
+export type EpicState = "open" | "closed";
+
+// prettier-ignore
+export type Epic = { id: number, title: string, state: EpicState,
+/**
+ * The primary repository, for its planner's workspace.
+ */
+repo: string | null,
+/**
+ * Docs quoted by path and first line rather than in full, by path in
+ * the folder; all others are included.
+ */
+by_reference: Array<string>,
+/**
+ * Unix seconds.
+ */
+created_at: number, closed_at: number | null, };
+
+// prettier-ignore
+export type Doc = {
+/**
+ * Relative to the folder, with `/` separators.
+ */
+path: string,
+/**
+ * Estimated (see `docs::tokens`).
+ */
+tokens: number,
+/**
+ * Quoted in full in prompts, rather than by reference.
+ */
+included: boolean,
+/**
+ * Its first non-empty line, as by-reference docs are listed.
+ */
+first_line: string, };
+
+// prettier-ignore
+export type EpicView = {
+/**
+ * Its docs' folder.
+ */
+dir: string | null,
+/**
+ * The folder's last commit.
+ */
+head: string | null,
+/**
+ * In the order prompts quote them.
+ */
+docs: Array<Doc>,
+/**
+ * Estimated tokens of the included docs, which every prompt quotes.
+ */
+tokens: number, id: number, title: string, state: EpicState,
+/**
+ * The primary repository, for its planner's workspace.
+ */
+repo: string | null,
+/**
+ * Docs quoted by path and first line rather than in full, by path in
+ * the folder; all others are included.
+ */
+by_reference: Array<string>,
+/**
+ * Unix seconds.
+ */
+created_at: number, closed_at: number | null, };
+
+// prettier-ignore
+export type Quoted = { epic: number, commit: string, by_reference: Array<string>, };
+
+// prettier-ignore
+export type NewEpic = {
+/**
+ * A short name.
+ */
+title: string,
+/**
+ * The goal, which becomes `index.md`.
+ */
+body?: string,
+/**
+ * The primary repository (a directory or a URL), for its planner.
+ */
+repo?: string, };
+
+// prettier-ignore
+export type EpicAction = { "type": "close", cancel_tasks?: boolean, } | { "type": "reopen" } | { "type": "delete" } | { "type": "start_all" } | { "type": "cancel_all" } | { "type": "include", doc: string, } | { "type": "reference", doc: string, };
+
+// prettier-ignore
 export type Task = { id: number, title: string, body: string,
 /**
  * As submitted; its workspace has it resolved.
@@ -1813,7 +1917,15 @@ released_workspace: number | null,
  * Made from a standalone workspace, whose changes its first step
  * commits, even a plan (see `promote`).
  */
-promoted: boolean, };
+promoted: boolean,
+/**
+ * The epic it belongs to, whose context its prompts quote.
+ */
+epic: number | null,
+/**
+ * The epic whose log has its entry, once it finished in one.
+ */
+epic_logged: number | null, };
 
 // prettier-ignore
 export type TaskView = {
@@ -1909,14 +2021,22 @@ released_workspace: number | null,
  * Made from a standalone workspace, whose changes its first step
  * commits, even a plan (see `promote`).
  */
-promoted: boolean, };
+promoted: boolean,
+/**
+ * The epic it belongs to, whose context its prompts quote.
+ */
+epic: number | null,
+/**
+ * The epic whose log has its entry, once it finished in one.
+ */
+epic_logged: number | null, };
 
 // prettier-ignore
 export type TaskAction = { "type": "cancel", keep_workspace?: boolean, } | { "type": "retry" } | { "type": "restart_step" } | { "type": "mark_done", summary: string | null, } | { "type": "nudge" } | { "type": "dismiss" } | { "type": "fix_checks" } | { "type": "resolve_conflicts" } | { "type": "merge" } | { "type": "set_merge", merge: MergeMode, } | { "type": "add_stages", stages: Array<ReviewStage>, } | { "type": "remove_stage", index: number,
 /**
  * The stage list the caller selected from, if it has one.
  */
-expected_stages: Array<ReviewStage> | null, } | { "type": "clean_up", keep_branch: boolean, } | { "type": "delete" } | { "type": "update_draft", request: TaskRequest, } | { "type": "start", request?: TaskRequest, } | { "type": "set_dependencies", dependencies: Array<Dependency>, } | { "type": "back_to_draft" } | { "type": "duplicate" };
+expected_stages: Array<ReviewStage> | null, } | { "type": "clean_up", keep_branch: boolean, } | { "type": "delete" } | { "type": "update_draft", request: TaskRequest, epic?: number | null, } | { "type": "start", request?: TaskRequest, } | { "type": "set_dependencies", dependencies: Array<Dependency>, } | { "type": "back_to_draft" } | { "type": "duplicate" } | { "type": "set_epic", epic: number | null, };
 
 // prettier-ignore
 export type ConfigUpdate = { prefix?: string, shell?: string, show_pane_titles?: boolean, keys?: { [key in string]: string }, session_sort?: SessionSort, window_sort?: WindowSort, start_view?: StartView, editor?: Editor,
@@ -1966,7 +2086,11 @@ folder: string | null, } | { "type": "editor_view", pane_id: string, op: EditorV
 /**
  * Tasks it waits for once started.
  */
-dependencies?: Array<Dependency>, } | { "type": "task_action", id: number, action: TaskAction, } | { "type": "create_workspace", workspace: NewWorkspace, } | { "type": "workspace_action", id: number, action: WorkspaceAction, } | { "type": "save_task_profile", profile: TaskProfile, } | { "type": "delete_task_profile", name: string, } | { "type": "update_config", update: ConfigUpdate, } | { "type": "save_config", update: ConfigUpdate, } | { "type": "reset_config" };
+dependencies?: Array<Dependency>,
+/**
+ * The epic it joins.
+ */
+epic?: number | null, } | { "type": "task_action", id: number, action: TaskAction, } | { "type": "create_epic", epic: NewEpic, } | { "type": "epic_action", id: number, action: EpicAction, } | { "type": "create_workspace", workspace: NewWorkspace, } | { "type": "workspace_action", id: number, action: WorkspaceAction, } | { "type": "save_task_profile", profile: TaskProfile, } | { "type": "delete_task_profile", name: string, } | { "type": "update_config", update: ConfigUpdate, } | { "type": "save_config", update: ConfigUpdate, } | { "type": "reset_config" };
 
 // prettier-ignore
 export type ServerMessage = { "type": "agent_telemetry", panes: Array<AgentTelemetry>, removed_panes: Array<string>, replace: boolean, } | { "type": "command_result", request_id: string | null, error: string | null, } | { "type": "state", sessions: Array<SessionSummary>, all_sessions: Array<SessionSnapshot>, agent_panes: Array<string>, } | { "type": "config", config: ClientConfig, } | { "type": "toast", message: string, level: NotificationLevel,
@@ -1989,7 +2113,7 @@ os_client: number | null,
 /**
  * The task it is about, which a click shows.
  */
-task_id: number | null, } | { "type": "client", id: number, } | { "type": "open_file_browser", pane_id: string, path: string, mode: FileBrowserMode, focus_file: string | null, } | { "type": "focus_pane", pane_id: string, } | { "type": "editor_reveal", pane_id: string, path: string, line: number, } | { "type": "open_nvim", pane_id: string, } | { "type": "open_vscode", pane_id: string, path: string | null, line: number | null, explicit: boolean, } | { "type": "editor_shut_down", editor: Editor, id: string | null, replay: boolean, } | { "type": "tailscale", status: TailscaleStatus, } | { "type": "update", status: UpdateStatus | null, } | { "type": "connect", status: ConnectStatus, } | { "type": "chat_contexts", contexts: Array<PaneContext>, replace: boolean, } | { "type": "widgets", widgets: Array<WidgetSummary>, } | { "type": "popups", popups: Array<PopupSummary>, } | { "type": "sandbox", health: SandboxHealth | null, } | { "type": "forge", statuses: Array<ForgeStatus>, } | { "type": "tasks", tasks: Array<TaskView>, } | { "type": "workspaces", workspaces: Array<Workspace>, } | { "type": "task_profiles", profiles: Array<TaskProfile>, };
+task_id: number | null, } | { "type": "client", id: number, } | { "type": "open_file_browser", pane_id: string, path: string, mode: FileBrowserMode, focus_file: string | null, } | { "type": "focus_pane", pane_id: string, } | { "type": "editor_reveal", pane_id: string, path: string, line: number, } | { "type": "open_nvim", pane_id: string, } | { "type": "open_vscode", pane_id: string, path: string | null, line: number | null, explicit: boolean, } | { "type": "editor_shut_down", editor: Editor, id: string | null, replay: boolean, } | { "type": "tailscale", status: TailscaleStatus, } | { "type": "update", status: UpdateStatus | null, } | { "type": "connect", status: ConnectStatus, } | { "type": "chat_contexts", contexts: Array<PaneContext>, replace: boolean, } | { "type": "widgets", widgets: Array<WidgetSummary>, } | { "type": "popups", popups: Array<PopupSummary>, } | { "type": "sandbox", health: SandboxHealth | null, } | { "type": "forge", statuses: Array<ForgeStatus>, } | { "type": "tasks", tasks: Array<TaskView>, } | { "type": "workspaces", workspaces: Array<Workspace>, } | { "type": "epics", epics: Array<EpicView>, } | { "type": "task_profiles", profiles: Array<TaskProfile>, };
 
 // prettier-ignore
 export type FileBrowserMode = "files" | "git" | "process";

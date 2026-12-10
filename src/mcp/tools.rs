@@ -56,6 +56,20 @@ struct CleanUpWorkspaceParams {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct EpicParams {
+    /// The epic's number (E3 is 3).
+    epic_id: crate::epics::EpicId,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct CloseEpicParams {
+    /// The epic's number (E3 is 3).
+    epic_id: crate::epics::EpicId,
+    /// Cancel its unfinished tasks first, rather than being refused.
+    cancel_tasks: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct PromoteWorkspaceParams {
     /// The workspace's number.
     workspace_id: crate::workspaces::WorkspaceId,
@@ -170,6 +184,8 @@ enum TaskActionName {
     BackToDraft,
     /// Save a new draft with a finished task's settings as it ran; returns it.
     Duplicate,
+    /// Move the task into the epic `epic_id`, or out of its epic without it; its next step's prompt follows.
+    SetEpic,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -195,6 +211,8 @@ struct TaskActionParams {
     merge: Option<tasks::MergeMode>,
     /// For set_dependencies: every task to wait for, as in create_task; empty for none.
     dependencies: Option<Vec<tasks::Dependency>>,
+    /// For set_epic: the epic to join (E3 is 3); omit it to leave the task's epic.
+    epic_id: Option<crate::epics::EpicId>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -763,6 +781,7 @@ impl BtmuxMcpServer {
             task.request,
             &task.dependencies,
             task.draft,
+            task.epic,
         )
         .await
         {
@@ -869,6 +888,7 @@ impl BtmuxMcpServer {
             request: draft,
             merge,
             dependencies,
+            epic_id,
         }): Parameters<TaskActionParams>,
     ) -> Result<CallToolResult, ErrorData> {
         let action = match action {
@@ -905,6 +925,7 @@ impl BtmuxMcpServer {
                 request: Box::new(draft.ok_or_else(|| {
                     ErrorData::invalid_params("update_draft needs request", None)
                 })?),
+                epic: None,
             },
             TaskActionName::Start => TaskAction::Start {
                 request: draft.map(Box::new),
@@ -916,6 +937,7 @@ impl BtmuxMcpServer {
             },
             TaskActionName::BackToDraft => TaskAction::BackToDraft,
             TaskActionName::Duplicate => TaskAction::Duplicate,
+            TaskActionName::SetEpic => TaskAction::SetEpic { epic: epic_id },
         };
         let peer = parts
             .extensions
@@ -960,6 +982,78 @@ impl BtmuxMcpServer {
             .map(|ws| crate::workspaces::control::WorkspaceSummary::of(&mgr, ws))
             .collect();
         ok_json(list)
+    }
+
+    #[tool(
+        description = "Create an epic: a group of tasks toward one outcome, sharing a folder of Markdown docs in btmux's state (a Git repository) that every prompt of its tasks' agents quotes. The body becomes the folder's index.md. Tasks join it with create_task's `epic`. Returns the epic, with its folder (`dir`). Create one only when the user asked for it."
+    )]
+    async fn create_epic(
+        &self,
+        Parameters(new): Parameters<crate::epics::control::NewEpic>,
+    ) -> Result<CallToolResult, ErrorData> {
+        match crate::epics::control::create(&self.state, new).await {
+            Ok(epic) => ok_json(epic),
+            Err(error) => tool_error(error),
+        }
+    }
+
+    #[tool(
+        description = "List epics with their status (open while a task is unfinished, idle once all finished, closed), their tasks counted by phase (progress), their tasks' ids, and their docs with estimated token counts (tokens sums the included ones, which every prompt quotes)."
+    )]
+    async fn list_epics(&self) -> Result<CallToolResult, ErrorData> {
+        ok_json(crate::epics::control::list(&self.state).await)
+    }
+
+    #[tool(
+        description = "Show an epic with its tasks (as list_tasks gives them), its docs folder (dir), and its docs in the order prompts quote them."
+    )]
+    async fn show_epic(
+        &self,
+        Parameters(EpicParams { epic_id }): Parameters<EpicParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        match crate::epics::control::detail(&self.state, epic_id).await {
+            Some(epic) => ok_json(epic),
+            None => tool_error(format!("No epic E{epic_id}")),
+        }
+    }
+
+    #[tool(
+        description = "The context an epic's tasks' agents get in their prompts, as a new agent gets it now: the included docs in full in link order, the by-reference docs by path and first line, and its tasks; with the estimated tokens of the included docs and the folder's commit."
+    )]
+    async fn epic_context(
+        &self,
+        Parameters(EpicParams { epic_id }): Parameters<EpicParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        match crate::epics::control::context(&self.state, epic_id).await {
+            Ok(context) => ok_json(context),
+            Err(error) => tool_error(error),
+        }
+    }
+
+    #[tool(
+        description = "Close an epic once its goal is met, keeping its docs. Refused while a task is unfinished (draft, blocked, running, or ready), unless cancel_tasks cancels them first. Close only when the user asked for it."
+    )]
+    async fn close_epic(
+        &self,
+        Extension(parts): Extension<axum::http::request::Parts>,
+        Parameters(CloseEpicParams {
+            epic_id,
+            cancel_tasks,
+        }): Parameters<CloseEpicParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let peer = parts
+            .extensions
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+            .map(|peer| peer.0);
+        let caller = control::TaskCaller::from_request(&parts.headers, peer);
+        let action = crate::epics::control::EpicAction::Close {
+            cancel_tasks: cancel_tasks.unwrap_or(false),
+        };
+        match crate::epics::control::act(&self.state, caller, epic_id, action).await {
+            Ok(Some(epic)) => ok_json(epic),
+            Ok(None) => ok_text("closed"),
+            Err(error) => tool_error(error),
+        }
     }
 
     #[tool(

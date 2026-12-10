@@ -43,6 +43,7 @@ use crate::{
         (name = "Agents", description = "Coding agents running in panes."),
         (name = "Tasks", description = "Changes agents carry out from a description to a pull request."),
         (name = "Workspaces", description = "Isolated worktrees with a window and usually an agent, that btmux tracks and cleans up."),
+        (name = "Epics", description = "Groups of tasks toward one outcome, sharing a folder of context docs their agents' prompts quote."),
         (name = "Worktrees", description = "Git worktrees, each with its own window."),
         (name = "Popups", description = "Programs in a popup over a pane."),
         (name = "Events", description = "Changes to sessions, windows, panes, and agents, as they happen."),
@@ -108,6 +109,11 @@ use crate::{
         crate::workspaces::api::get_workspace,
         crate::workspaces::api::workspace_action,
         crate::workspaces::api::pane_workspace,
+        crate::epics::api::list_epics,
+        crate::epics::api::create_epic,
+        crate::epics::api::get_epic,
+        crate::epics::api::epic_context,
+        crate::epics::api::epic_action,
         worktrees::api_create_worktree,
         worktrees::api_remove_worktree,
         popup::api_popup,
@@ -476,6 +482,11 @@ mod tests {
 
     /// The routes `main` serves, minus sign-in.
     fn app() -> Router {
+        app_in(None)
+    }
+
+    /// `app`, keeping epics' folders in `epics`.
+    fn app_in(epics: Option<&std::path::Path>) -> Router {
         let (exit_tx, _) = tokio::sync::mpsc::unbounded_channel();
         let (meta_tx, _) = tokio::sync::mpsc::unbounded_channel();
         let manager = crate::session::manager::SessionManager::new(
@@ -486,6 +497,9 @@ mod tests {
             8004,
             None,
         );
+        if let Some(dir) = epics {
+            manager.epics.set_dir(dir.to_owned());
+        }
         server::create_app(std::sync::Arc::new(tokio::sync::RwLock::new(manager))).merge(
             server::info_routes(server::ServerInfo {
                 version: crate::config::VERSION.into(),
@@ -722,8 +736,9 @@ mod tests {
     async fn responses_match() {
         use Method as M;
         use StatusCode as S;
+        let scratch = crate::epics::Scratch::new();
         let check = Checker {
-            app: protected(app()),
+            app: protected(app_in(Some(scratch.path()))),
             doc: doc(),
         };
 
@@ -1170,6 +1185,92 @@ mod tests {
         ];
         for (status, method, template, uri, body) in calls {
             check.expect(status, method, template, uri, body).await;
+        }
+
+        let (epics, one) = ("/api/epics", "/api/epics/{epic_id}");
+        let (context, action) = (
+            "/api/epics/{epic_id}/context",
+            "/api/epics/{epic_id}/action",
+        );
+        let epic = json!({"title": "Ship it", "body": "Why and how."});
+        assert!(check.accepts(&M::POST, epics, &epic));
+        let created = check.expect(S::OK, M::POST, epics, epics, Some(epic)).await;
+        assert_eq!(created["status"], "idle");
+        let id = created["id"].as_u64().unwrap();
+        let task = json!({
+            "title": "Part of it",
+            "implementer": {"cli": "claude"},
+            "repo": std::env::temp_dir().join("nonexistent"),
+            "epic": id,
+        });
+        assert!(check.accepts(&M::POST, tasks, &task));
+        let joined = check.expect(S::OK, M::POST, tasks, tasks, Some(task)).await;
+        assert_eq!(joined["epic"], json!(id));
+        let uri = |path: &str| format!("/api/epics/{id}{path}");
+        let calls = [
+            (
+                S::BAD_REQUEST,
+                M::POST,
+                epics,
+                epics.to_owned(),
+                Some(json!({"title": " "})),
+            ),
+            (S::OK, M::GET, epics, epics.to_owned(), None),
+            (S::OK, M::GET, one, uri(""), None),
+            (S::NOT_FOUND, M::GET, one, "/api/epics/99".to_owned(), None),
+            (S::OK, M::GET, context, uri("/context"), None),
+            (
+                S::NOT_FOUND,
+                M::GET,
+                context,
+                "/api/epics/99/context".to_owned(),
+                None,
+            ),
+            (
+                S::CONFLICT,
+                M::POST,
+                action,
+                uri("/action"),
+                Some(json!({"type": "close"})),
+            ),
+            (
+                S::OK,
+                M::POST,
+                action,
+                uri("/action"),
+                Some(json!({"type": "reference", "doc": "log.md"})),
+            ),
+            (
+                S::OK,
+                M::POST,
+                action,
+                uri("/action"),
+                Some(json!({"type": "close", "cancel_tasks": true})),
+            ),
+            (
+                S::OK,
+                M::POST,
+                action,
+                uri("/action"),
+                Some(json!({"type": "reopen"})),
+            ),
+            (
+                S::NO_CONTENT,
+                M::POST,
+                action,
+                uri("/action"),
+                Some(json!({"type": "delete"})),
+            ),
+            (
+                S::NOT_FOUND,
+                M::POST,
+                action,
+                uri("/action"),
+                Some(json!({"type": "reopen"})),
+            ),
+        ];
+        for (status, method, template, uri, body) in calls {
+            check.expect(status, method, template, &uri, body).await;
         }
 
         let profiles = "/api/task-profiles";

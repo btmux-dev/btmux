@@ -286,6 +286,10 @@ pub struct Launch {
     pub chat: Option<Uuid>,
     #[serde(default)]
     pub prompt: Option<String>,
+    /// Directories outside the pane's the agent may work in, such as a
+    /// task's epic's folder.
+    #[serde(default)]
+    pub add_dirs: Vec<String>,
 }
 
 /// The file a chat is saved in.

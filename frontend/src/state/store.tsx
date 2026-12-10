@@ -8,6 +8,7 @@ import type {
   AgentTelemetry,
   ConnectStatus,
   Editor,
+  EpicView,
   ForgeStatus,
   PaneContext,
   TaskView as Task,
@@ -64,6 +65,8 @@ interface AppStore {
   setTasks: (tasks: Task[]) => void;
   workspaces: Workspace[];
   setWorkspaces: (workspaces: Workspace[]) => void;
+  epics: EpicView[];
+  setEpics: (epics: EpicView[]) => void;
   taskProfiles: TaskProfile[];
   setTaskProfiles: (taskProfiles: TaskProfile[]) => void;
   setForges: (statuses: ForgeStatus[]) => void;
@@ -337,6 +340,8 @@ export const useStore = create<AppStore>((set, get) => ({
   setTasks: (tasks) => set({ tasks }),
   workspaces: [],
   setWorkspaces: (workspaces) => set({ workspaces }),
+  epics: [],
+  setEpics: (epics) => set({ epics }),
   taskProfiles: [],
   setTaskProfiles: (taskProfiles) => set({ taskProfiles }),
   setForges: (statuses) => set({ forges: new Map(statuses.map((s) => [forgeKey(s.repo_id, s.branch), s])) }),

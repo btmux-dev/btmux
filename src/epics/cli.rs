@@ -1,0 +1,309 @@
+//! `btmux epic`: groups of tasks sharing context docs.
+
+use std::time::Duration;
+
+use reqwest::Method;
+
+use super::control::EpicAction;
+use super::EpicId;
+use crate::api_client::request;
+use crate::tasks::cli::{fail, text_or_stdin};
+
+/// `E3` or `3`.
+pub fn parse_epic(text: &str) -> Result<EpicId, String> {
+    super::parse_id(text)
+}
+
+#[derive(clap::Subcommand, Clone, Debug, PartialEq)]
+pub enum EpicCommand {
+    /// Create an epic and print its number. Its description becomes
+    /// `index.md` in its docs folder.
+    Create {
+        /// A short name.
+        title: String,
+        /// The goal, read from stdin if `-`, or if omitted and stdin isn't a
+        /// terminal.
+        body: Option<String>,
+        /// The goal, as the second argument gives it.
+        #[arg(long = "body", value_name = "TEXT", conflicts_with = "body")]
+        body_flag: Option<String>,
+        /// The primary repository (a directory or a URL to clone).
+        #[arg(long)]
+        repo: Option<String>,
+    },
+    /// Print every epic as JSON, with where it stands, its progress, and
+    /// its docs' token counts.
+    List,
+    /// Print an epic as JSON, with its tasks and docs.
+    Show {
+        #[arg(value_parser = parse_epic)]
+        id: EpicId,
+    },
+    /// Print the path of an epic's docs folder.
+    Docs {
+        #[arg(value_parser = parse_epic)]
+        id: EpicId,
+    },
+    /// Print the context prompts quote, as a new agent of its tasks gets it,
+    /// then its estimated token count on stderr.
+    Context {
+        #[arg(value_parser = parse_epic)]
+        id: EpicId,
+    },
+    /// Quote a doc in full in prompts (the default).
+    Include {
+        #[arg(value_parser = parse_epic)]
+        id: EpicId,
+        /// Its path in the folder, such as `design.md`.
+        doc: String,
+    },
+    /// List a doc in prompts by path and first line only, for agents to
+    /// read when they need it.
+    Reference {
+        #[arg(value_parser = parse_epic)]
+        id: EpicId,
+        /// Its path in the folder, such as `specs/api.md`.
+        doc: String,
+    },
+    /// Start every draft in the epic; dependencies still hold.
+    StartAll {
+        #[arg(value_parser = parse_epic)]
+        id: EpicId,
+    },
+    /// Cancel every unfinished task in the epic, drafts too.
+    CancelAll {
+        #[arg(value_parser = parse_epic)]
+        id: EpicId,
+    },
+    /// Close an epic, keeping its docs. Refused while a task is unfinished.
+    Close {
+        #[arg(value_parser = parse_epic)]
+        id: EpicId,
+        /// Cancel unfinished tasks first.
+        #[arg(long)]
+        cancel_tasks: bool,
+    },
+    /// Open a closed epic again.
+    Reopen {
+        #[arg(value_parser = parse_epic)]
+        id: EpicId,
+    },
+    /// Move an epic's docs folder to the trash and forget it; its tasks stay
+    /// and leave it. Refused while a task is unfinished.
+    Delete {
+        #[arg(value_parser = parse_epic)]
+        id: EpicId,
+    },
+}
+
+pub async fn run(profile: Option<&str>, command: &EpicCommand) -> i32 {
+    let (id, action) = match command {
+        EpicCommand::Create {
+            title,
+            body,
+            body_flag,
+            repo,
+        } => {
+            return create(
+                profile,
+                title,
+                body.as_ref().or(body_flag.as_ref()),
+                repo.as_deref(),
+            )
+            .await
+        }
+        EpicCommand::List => return print(profile, "/api/epics").await,
+        EpicCommand::Show { id } => return print(profile, &format!("/api/epics/{id}")).await,
+        EpicCommand::Docs { id } => return docs(profile, *id).await,
+        EpicCommand::Context { id } => return context(profile, *id).await,
+        EpicCommand::Include { id, doc } => (id, EpicAction::Include { doc: doc.clone() }),
+        EpicCommand::Reference { id, doc } => (id, EpicAction::Reference { doc: doc.clone() }),
+        EpicCommand::StartAll { id } => (id, EpicAction::StartAll),
+        EpicCommand::CancelAll { id } => (id, EpicAction::CancelAll),
+        EpicCommand::Close { id, cancel_tasks } => (
+            id,
+            EpicAction::Close {
+                cancel_tasks: *cancel_tasks,
+            },
+        ),
+        EpicCommand::Reopen { id } => (id, EpicAction::Reopen),
+        EpicCommand::Delete { id } => (id, EpicAction::Delete),
+    };
+    let path = format!("/api/epics/{id}/action");
+    let body = serde_json::to_value(action).unwrap();
+    // Canceling waits for each task's agents to stop.
+    match request(
+        profile,
+        Method::POST,
+        &path,
+        Some(body),
+        Duration::from_secs(300),
+    )
+    .await
+    {
+        Ok(_) => 0,
+        Err(error) => fail(&error),
+    }
+}
+
+async fn get(profile: Option<&str>, path: &str) -> Result<serde_json::Value, String> {
+    let body = request(profile, Method::GET, path, None, Duration::from_secs(30)).await?;
+    serde_json::from_str(&body).map_err(|e| format!("unexpected reply: {e}"))
+}
+
+async fn print(profile: Option<&str>, path: &str) -> i32 {
+    match request(profile, Method::GET, path, None, Duration::from_secs(30)).await {
+        Ok(body) => {
+            println!("{body}");
+            0
+        }
+        Err(error) => fail(&error),
+    }
+}
+
+async fn create(
+    profile: Option<&str>,
+    title: &str,
+    body: Option<&String>,
+    repo: Option<&str>,
+) -> i32 {
+    use std::io::IsTerminal;
+    let body = match body {
+        None if std::io::stdin().is_terminal() => String::new(),
+        body => match text_or_stdin(&body.cloned()) {
+            Ok(body) => body,
+            Err(error) => return fail(&error),
+        },
+    };
+    let repo = match repo.map(crate::tasks::cli::absolute_repo).transpose() {
+        Ok(repo) => repo,
+        Err(error) => return fail(&error),
+    };
+    let new = serde_json::json!({ "title": title, "body": body, "repo": repo });
+    match request(
+        profile,
+        Method::POST,
+        "/api/epics",
+        Some(new),
+        Duration::from_secs(30),
+    )
+    .await
+    {
+        Ok(reply) => match serde_json::from_str::<serde_json::Value>(&reply)
+            .ok()
+            .and_then(|epic| epic["id"].as_u64())
+        {
+            Some(id) => {
+                println!("E{id}");
+                0
+            }
+            None => fail("the server did not return an epic number"),
+        },
+        Err(error) => fail(&error),
+    }
+}
+
+async fn docs(profile: Option<&str>, id: EpicId) -> i32 {
+    match get(profile, &format!("/api/epics/{id}")).await {
+        Ok(epic) => match epic["dir"].as_str() {
+            Some(dir) => {
+                println!("{dir}");
+                0
+            }
+            None => fail("the epic has no docs folder"),
+        },
+        Err(error) => fail(&error),
+    }
+}
+
+async fn context(profile: Option<&str>, id: EpicId) -> i32 {
+    match get(profile, &format!("/api/epics/{id}/context")).await {
+        Ok(context) => {
+            print!("{}", context["text"].as_str().unwrap_or_default());
+            let tokens = context["tokens"].as_u64().unwrap_or(0);
+            eprintln!(
+                "~{tokens} tokens of included docs, as of commit {}",
+                context["commit"].as_str().unwrap_or("?"),
+            );
+            let warn = context["warn_tokens"].as_u64().unwrap_or(0);
+            if warn > 0 && tokens > warn {
+                eprintln!(
+                    "warning: over [epics] context-warn-tokens ({warn}): \
+                     list some docs by reference with `btmux epic reference`"
+                );
+            }
+            0
+        }
+        Err(error) => fail(&error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    #[derive(clap::Parser, Debug)]
+    struct Cli {
+        #[command(subcommand)]
+        command: EpicCommand,
+    }
+
+    fn parse(args: &[&str]) -> Result<EpicCommand, clap::Error> {
+        Cli::try_parse_from(std::iter::once("epic").chain(args.iter().copied()))
+            .map(|cli| cli.command)
+    }
+
+    #[test]
+    fn commands_take_epic_numbers_with_or_without_their_letter() {
+        assert_eq!(parse(&["show", "E3"]).unwrap(), EpicCommand::Show { id: 3 });
+        assert_eq!(parse(&["docs", "4"]).unwrap(), EpicCommand::Docs { id: 4 });
+        assert_eq!(
+            parse(&["close", "e5", "--cancel-tasks"]).unwrap(),
+            EpicCommand::Close {
+                id: 5,
+                cancel_tasks: true
+            }
+        );
+        assert_eq!(
+            parse(&["reference", "E2", "specs/api.md"]).unwrap(),
+            EpicCommand::Reference {
+                id: 2,
+                doc: "specs/api.md".into()
+            }
+        );
+        assert_eq!(
+            parse(&["create", "Ship it", "-", "--repo", "/r"]).unwrap(),
+            EpicCommand::Create {
+                title: "Ship it".into(),
+                body: Some("-".into()),
+                body_flag: None,
+                repo: Some("/r".into())
+            }
+        );
+        assert_eq!(
+            parse(&["create", "Ship it", "--body", "The goal"]).unwrap(),
+            EpicCommand::Create {
+                title: "Ship it".into(),
+                body: None,
+                body_flag: Some("The goal".into()),
+                repo: None
+            }
+        );
+        assert!(parse(&["create", "Ship it", "goal", "--body", "goal"]).is_err());
+        assert!(parse(&["show", "W3"]).is_err());
+        assert!(parse(&["start-all"]).is_err());
+        for command in [
+            "list",
+            "context E1",
+            "include E1 a.md",
+            "start-all E1",
+            "cancel-all E1",
+            "reopen E1",
+            "delete E1",
+        ] {
+            let args: Vec<&str> = command.split(' ').collect();
+            assert!(parse(&args).is_ok(), "{command}");
+        }
+    }
+}
