@@ -673,10 +673,16 @@ impl Runner {
             }
             if let Err(error) = self.advance(state, &epics, id, &c).await {
                 tracing::warn!("epic E{id}: compaction: {error}");
-                set(&epics, id, c.number, |c| {
-                    c.phase = CompactionPhase::Review;
-                    c.error = Some(error);
-                });
+                // What it did so far, with why it stopped.
+                if to_review(&epics, id, &c, Some(error.clone()))
+                    .await
+                    .is_err()
+                {
+                    set(&epics, id, c.number, |c| {
+                        c.phase = CompactionPhase::Review;
+                        c.error = Some(error);
+                    });
+                }
             }
         }
     }

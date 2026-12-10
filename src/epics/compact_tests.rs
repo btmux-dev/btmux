@@ -791,3 +791,29 @@ async fn a_doc_renamed_meanwhile_takes_its_compaction() {
         folder::merge_compaction(&dir, &base, &now, &head, "Compact", &BTreeMap::new()).await;
     assert!(refused.unwrap_err().contains("no longer holds"));
 }
+
+#[tokio::test]
+async fn one_that_cant_start_shows_why_with_nothing_to_accept() {
+    let (state, _scratch, id) = app().await;
+    let caller = TaskCaller::default();
+    let compact = EpicAction::Compact {
+        doc: Some("design.md".into()),
+    };
+    control::act(&state, caller, id, compact).await.unwrap();
+    // Something else is where its worktree goes.
+    let c = phase(&state, id).await.unwrap();
+    std::fs::create_dir_all(Path::new(&c.worktree).join("other")).unwrap();
+    Runner::default().pass(&state).await;
+    let c = phase(&state, id).await.unwrap();
+    assert_eq!(c.phase, CompactionPhase::Review);
+    assert!(c.error.unwrap().contains("worktree"));
+    assert_eq!(c.head.as_deref(), Some(c.base.as_str()));
+    let review = compact::review(&state.read().await.epics, id)
+        .await
+        .unwrap();
+    assert!(review.diff.is_none());
+    control::act(&state, caller, id, EpicAction::Discard { number: c.number })
+        .await
+        .unwrap();
+    assert!(!Path::new(&c.worktree).exists());
+}

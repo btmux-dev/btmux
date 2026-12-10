@@ -130,11 +130,13 @@ export function CompactionCard({ epic, compaction, busy, onAccept, onDiscard, on
   const unexpected = compaction.unexpected;
   const refusal = !shown
     ? 'Loading the diff'
-    : unexpected.length > 0
-      ? 'It changed files it wasn’t asked to'
-      : unresolved
-        ? 'Choose a side for each conflicting doc first'
-        : undefined;
+    : !shown.compaction.head
+      ? 'It has no commit to accept'
+      : unexpected.length > 0
+        ? 'It changed files it wasn’t asked to'
+        : unresolved
+          ? 'Choose a side for each conflicting doc first'
+          : undefined;
   const accept = () => {
     if (!shown?.compaction.head) return;
     onAccept({
