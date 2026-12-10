@@ -62,6 +62,14 @@ struct EpicParams {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct CompactEpicParams {
+    /// The epic's number (E3 is 3).
+    epic_id: crate::epics::EpicId,
+    /// The doc to compact, such as `log.md`; omitted, every included doc.
+    doc: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct CloseEpicParams {
     /// The epic's number (E3 is 3).
     epic_id: crate::epics::EpicId,
@@ -1027,6 +1035,27 @@ impl BtmuxMcpServer {
     ) -> Result<CallToolResult, ErrorData> {
         match crate::epics::control::context(&self.state, epic_id).await {
             Ok(context) => ok_json(context),
+            Err(error) => tool_error(error),
+        }
+    }
+
+    #[tool(
+        description = "Start compacting an epic's docs: an agent rewrites one doc, or every included doc, shorter (keeping decisions, interfaces, and open questions; log.md becomes one summary entry), in a worktree of its folder, as a chat in a window of the epics session. Nothing changes until the user reviews the diff on the epic's page and accepts it. One compaction at a time. Compact only when the user asked for it, or when they agreed the context is too large."
+    )]
+    async fn compact_epic(
+        &self,
+        Extension(parts): Extension<axum::http::request::Parts>,
+        Parameters(CompactEpicParams { epic_id, doc }): Parameters<CompactEpicParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let peer = parts
+            .extensions
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+            .map(|peer| peer.0);
+        let caller = control::TaskCaller::from_request(&parts.headers, peer);
+        let action = crate::epics::control::EpicAction::Compact { doc };
+        match crate::epics::control::act(&self.state, caller, epic_id, action).await {
+            Ok(Some(epic)) => ok_json(epic),
+            Ok(None) => ok_text("compacting"),
             Err(error) => tool_error(error),
         }
     }

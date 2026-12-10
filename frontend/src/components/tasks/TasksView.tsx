@@ -685,6 +685,7 @@ export function TasksView({
                 setCreating(true);
               }}
               onDeleted={() => setSelectedId(null)}
+              onGoToPane={onGoToPane}
               back={
                 (narrow || timeline) && (
                   <Button

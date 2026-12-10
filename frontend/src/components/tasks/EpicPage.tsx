@@ -24,6 +24,7 @@ import { layerTakesEscape } from '../../lib/layerEscape';
 import { formatSince } from '../../lib/agentGroups';
 import { lastSession, showPanes } from '../../lib/views';
 import {
+  COMPACTION_PHASE_LABELS,
   EPIC_STATUS_LABELS,
   TOKENS_TIP,
   docName,
@@ -36,7 +37,7 @@ import {
   unfinished,
   type EpicStatus,
 } from '../../lib/epics';
-import { chunkDiffs, DiffRows } from '../files/DiffRows';
+import { CompactionCard, DiffFiles, fetchJson } from './EpicCompaction';
 
 type Section = 'tasks' | 'docs' | 'history';
 
@@ -52,6 +53,8 @@ interface Confirm {
   title: string;
   description: string;
   actionLabel: string;
+  /** Destructive unless it says otherwise. */
+  actionVariant?: 'primary' | 'destructive';
   /** A switch that changes the action. */
   option?: { label: string; tip: string };
   action: (on: boolean) => EpicAction;
@@ -72,6 +75,8 @@ interface Props {
   onDeleted: () => void;
   /** Leads back to the list, where it doesn't show beside it. */
   back: ReactNode;
+  /** Shows a pane in the Panes view. */
+  onGoToPane: (paneId: string) => void;
 }
 
 /** The estimated included tokens, in the warning or critical color past `[epics] context-warn-tokens`. */
@@ -88,7 +93,7 @@ export function EpicTokens({ tokens, label }: { tokens: number; label?: string }
 }
 
 /** An epic's page: where it stands, its group actions, its tasks, its docs, and their history. */
-export function EpicPage({ epic, tasks, now, request, send, taskRow, onNewTask, onDeleted, back }: Props) {
+export function EpicPage({ epic, tasks, now, request, send, taskRow, onNewTask, onDeleted, back, onGoToPane }: Props) {
   const mine = useMemo(() => tasks.filter((t) => t.epic === epic.id).sort((a, b) => a.id - b.id), [tasks, epic.id]);
   const progress = epicProgress(mine);
   const status = epicStatus(epic, mine);
@@ -120,6 +125,20 @@ export function EpicPage({ epic, tasks, now, request, send, taskRow, onNewTask, 
     }
   };
   const isBusy = (type: EpicAction['type']) => busy.has(type);
+  const compaction = epic.compaction;
+  const compact = async (doc?: string) => {
+    if (await act({ type: 'compact', doc }, "Can't start compacting")) setSection('history');
+  };
+  const compactAll = () => {
+    const included = epic.docs.filter((d) => d.included).map((d) => d.path);
+    setConfirm({
+      title: `Compact E${epic.id}'s docs?`,
+      description: `An agent rewrites ${included.length === 1 ? 'the included doc' : `the ${included.length} included docs`} (${included.join(', ')}) shorter in a worktree of the folder, docs people wrote too. You review the diff and its token counts before anything changes.`,
+      actionLabel: 'Compact',
+      actionVariant: 'primary',
+      action: () => ({ type: 'compact' }),
+    });
+  };
 
   const open = mine.filter(unfinished);
   const drafts = mine.filter((t) => t.phase === 'draft');
@@ -211,7 +230,17 @@ export function EpicPage({ epic, tasks, now, request, send, taskRow, onNewTask, 
         onClose={() => setConfirm(null)}
         onAction={(action) => {
           setConfirm(null);
-          void act(action, action.type === 'close' ? "Can't close the epic" : "Can't change the epic");
+          if (action.type === 'compact') {
+            void compact(action.doc);
+            return;
+          }
+          const failure =
+            action.type === 'close'
+              ? "Can't close the epic"
+              : action.type === 'discard'
+                ? "Can't discard the compaction"
+                : "Can't change the epic";
+          void act(action, failure);
         }}
       />
       {back}
@@ -222,6 +251,15 @@ export function EpicPage({ epic, tasks, now, request, send, taskRow, onNewTask, 
           </Text>
           <Badge label={EPIC_STATUS_LABELS[status]} variant={STATUS_BADGE[status]} />
           <EpicTokens tokens={epic.tokens} />
+          {compaction && (
+            <Button
+              label={`Compaction: ${COMPACTION_PHASE_LABELS[compaction.phase].toLowerCase()}`}
+              size="sm"
+              variant="ghost"
+              data-epic-compaction-link
+              onClick={() => setSection('history')}
+            />
+          )}
         </HStack>
         <Text type="supporting" color="secondary" data-epic-progress>
           {progressText(progress)} · created {formatSince(epic.created_at, now)} ago
@@ -265,8 +303,43 @@ export function EpicPage({ epic, tasks, now, request, send, taskRow, onNewTask, 
             )}
           </VStack>
         )}
-        {section === 'docs' && <EpicDocs epic={epic} request={request} send={send} />}
-        {section === 'history' && <EpicHistory epic={epic} now={now} request={request} />}
+        {section === 'docs' && (
+          <EpicDocs
+            epic={epic}
+            request={request}
+            send={send}
+            busy={isBusy('compact')}
+            onCompact={(doc) => void compact(doc)}
+            onCompactAll={compactAll}
+          />
+        )}
+        {section === 'history' && (
+          <VStack gap={4}>
+            {compaction && (
+              <CompactionCard
+                epic={epic}
+                compaction={compaction}
+                busy={isBusy('accept') || isBusy('discard')}
+                onGoToPane={onGoToPane}
+                onAccept={(resolutions) =>
+                  void act({ type: 'accept', resolutions }, "Can't accept the compaction").then(
+                    (done) => done && useStore.getState().showToast(`Accepted compact-${compaction.number}`, 'success'),
+                  )
+                }
+                onDiscard={() =>
+                  setConfirm({
+                    title: `Discard compact-${compaction.number}?`,
+                    description:
+                      'Stops its agent, closes its window, and deletes its worktree and branch. The docs stay as they are.',
+                    actionLabel: 'Discard',
+                    action: () => ({ type: 'discard' }),
+                  })
+                }
+              />
+            )}
+            <EpicHistory epic={epic} now={now} request={request} />
+          </VStack>
+        )}
       </div>
     </VStack>
   );
@@ -325,7 +398,7 @@ function EpicConfirm({
               <Button label="Back" variant="secondary" onClick={onClose} />
               <Button
                 label={confirm?.actionLabel ?? ''}
-                variant="destructive"
+                variant={confirm?.actionVariant ?? 'destructive'}
                 onClick={() => confirm && onAction(confirm.action(on))}
               />
             </HStack>
@@ -360,11 +433,21 @@ function EpicDocs({
   epic,
   request,
   send,
+  busy,
+  onCompact,
+  onCompactAll,
 }: {
   epic: EpicView;
   request: (msg: ClientMessage) => Promise<string | null>;
   send: (msg: ClientMessage) => void;
+  /** A compaction is starting. */
+  busy: boolean;
+  onCompact: (doc: string) => void;
+  onCompactAll: () => void;
 }) {
+  const compacting = epic.compaction
+    ? `compact-${epic.compaction.number} is under way: accept or discard it in History first`
+    : null;
   const openDoc = useOpenDoc(send);
   const [creating, setCreating] = useState(false);
   // Docs whose switch awaits its result.
@@ -401,7 +484,17 @@ function EpicDocs({
           <Text type="supporting" color="secondary" hasTabularNumbers data-epic-doc-tokens={doc.tokens}>
             {formatTokens(doc.tokens)}
           </Text>
-          {/* A click on the switch isn't one on the row. */}
+          {/* A click on these isn't one on the row. */}
+          <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+            <Button
+              label="Compact"
+              size="sm"
+              variant="ghost"
+              isDisabled={busy || !!compacting}
+              tooltip={compacting ?? `An agent rewrites ${doc.path} shorter, for you to review`}
+              onClick={() => onCompact(doc.path)}
+            />
+          </span>
           <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
             <Switch
               label="Included"
@@ -444,6 +537,17 @@ function EpicDocs({
               content="Quoted in full in every prompt of the epic's agents, in link order: index.md first, then what it links to, then docs nothing links to, by name."
             />
             <EpicTokens tokens={epic.tokens} />
+            {included.length > 0 && (
+              <Button
+                label="Compact all"
+                size="sm"
+                variant="secondary"
+                className="ml-auto"
+                isDisabled={busy || !!compacting}
+                tooltip={compacting ?? 'An agent rewrites every included doc shorter, for you to review'}
+                onClick={onCompactAll}
+              />
+            )}
           </HStack>
         }
       >
@@ -576,12 +680,6 @@ function NewDocDialog({
   );
 }
 
-async function fetchJson<T>(url: string): Promise<T> {
-  const response = await fetch(url, { cache: 'no-store' });
-  if (!response.ok) throw new Error((await response.text()) || response.statusText);
-  return (await response.json()) as T;
-}
-
 /** The folder's commits, newest first, each with its diff and a revert. */
 function EpicHistory({
   epic,
@@ -686,43 +784,7 @@ function CommitDiff({ epic, commit }: { epic: number; commit: string }) {
       current = false;
     };
   }, [epic, commit]);
-  const chunks = useMemo(() => (diff ? chunkDiffs(diff.files.map((file) => file.hunks)) : []), [diff]);
   if (error) return <Banner status="error" title="Can't read the commit" description={error} />;
   if (!diff) return null;
-  return (
-    <VStack gap={3} className="btm-mono rounded-md border border-default p-3 text-sm" data-epic-diff={commit}>
-      {diff.files.map((file, index) => (
-        <VStack key={file.path} gap={1}>
-          <HStack gap={2} vAlign="center">
-            <Text weight="medium" className="[overflow-wrap:anywhere]">
-              {file.old_path ? `${file.old_path} → ${file.path}` : file.path}
-            </Text>
-            <Text size="sm" hasTabularNumbers className="text-green-vivid">
-              +{file.additions}
-            </Text>
-            <Text size="sm" hasTabularNumbers className="text-red-vivid">
-              −{file.deletions}
-            </Text>
-          </HStack>
-          {file.is_binary ? (
-            <Text type="supporting" color="secondary">
-              Binary
-            </Text>
-          ) : (
-            <DiffRows chunks={chunks[index]} />
-          )}
-          {file.truncated && (
-            <Text type="supporting" color="secondary">
-              Cut short.
-            </Text>
-          )}
-        </VStack>
-      ))}
-      {diff.total_files > diff.files.length && (
-        <Text type="supporting" color="secondary">
-          {diff.total_files - diff.files.length} more files changed.
-        </Text>
-      )}
-    </VStack>
-  );
+  return <DiffFiles diff={diff} label={commit} />;
 }

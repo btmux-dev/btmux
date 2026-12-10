@@ -409,6 +409,263 @@ pub async fn diff_paths(
     Ok(String::from_utf8_lossy(&out).into_owned())
 }
 
+/// Where compactions' worktrees go, in the epics' root: not a number, so
+/// the watcher takes no epic's edits from them.
+pub const COMPACTIONS: &str = ".compactions";
+
+fn path_arg(path: &Path) -> Result<&str, String> {
+    path.to_str()
+        .ok_or_else(|| format!("{} isn't UTF-8", path.display()))
+}
+
+async fn branch_exists(dir: &Path, branch: &str) -> bool {
+    let reference = format!("refs/heads/{branch}");
+    git(dir, &["rev-parse", "--verify", "-q", &reference])
+        .await
+        .is_ok()
+}
+
+/// Adds a worktree of `dir` at `path` on `branch`, made from `base` unless
+/// the branch exists. Nothing if the worktree is there already. Run under
+/// the folder's Git lock.
+pub async fn add_worktree(dir: &Path, path: &Path, branch: &str, base: &str) -> Result<(), String> {
+    if path.join(".git").exists() {
+        return Ok(());
+    }
+    // Forgets one whose folder went.
+    let _ = git(dir, &["worktree", "prune"]).await;
+    if let Some(parent) = path.parent() {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|e| format!("Can't create {}: {e}", parent.display()))?;
+    }
+    let at = path_arg(path)?;
+    if branch_exists(dir, branch).await {
+        git(dir, &["worktree", "add", "-q", at, branch]).await?;
+    } else {
+        git(dir, &["worktree", "add", "-q", "-b", branch, at, base]).await?;
+    }
+    Ok(())
+}
+
+/// Removes the worktree at `path` and deletes `branch`, whatever they hold.
+/// Run under the folder's Git lock.
+pub async fn remove_worktree(dir: &Path, path: &Path, branch: &str) -> Result<(), String> {
+    if path.exists() {
+        let at = path_arg(path)?;
+        let _ = git(dir, &["worktree", "remove", "--force", "--force", at]).await;
+    }
+    // Not a worktree Git knows, or left behind.
+    if path.exists() {
+        tokio::fs::remove_dir_all(path)
+            .await
+            .map_err(|e| format!("Can't remove {}: {e}", path.display()))?;
+    }
+    if dir.join(".git").exists() {
+        let _ = git(dir, &["worktree", "prune"]).await;
+        if branch_exists(dir, branch).await {
+            git(dir, &["branch", "-q", "-D", branch]).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Commits what the worktree at `path` changed since `base` as one commit
+/// on `base`, unless it is one already; returns its head, `base` if nothing
+/// changed. Run under the folder's Git lock.
+pub async fn squash_worktree(path: &Path, base: &str, message: &str) -> Result<String, String> {
+    let status = git(path, &["status", "--porcelain", "-z"]).await?;
+    let ahead = git(path, &["rev-list", "--count", &format!("{base}..HEAD")]).await?;
+    let ahead: u64 = String::from_utf8_lossy(&ahead)
+        .trim()
+        .parse()
+        .unwrap_or(u64::MAX);
+    let parent = git(path, &["rev-parse", "-q", "--verify", "HEAD~1"])
+        .await
+        .ok();
+    let on_base = match ahead {
+        0 => true,
+        1 => parent.is_some_and(|p| String::from_utf8_lossy(&p).trim() == base),
+        _ => false,
+    };
+    if !status.is_empty() || !on_base {
+        git(path, &["reset", "-q", "--soft", base]).await?;
+        commit(path, message).await?;
+    }
+    head(path)
+        .await
+        .ok_or_else(|| "The compaction's worktree has no commit".into())
+}
+
+/// A commit whose diff from its parent, `from`, is what `to` changed since:
+/// for showing a range as one commit. Nothing refers to it.
+pub async fn range_commit(dir: &Path, from: &str, to: &str) -> Result<String, String> {
+    let tree = format!("{to}^{{tree}}");
+    let out = git(dir, &["commit-tree", &tree, "-p", from, "-m", "Range"]).await?;
+    Ok(String::from_utf8_lossy(&out).trim().to_string())
+}
+
+/// Which side a conflicting doc takes when a compaction is accepted.
+#[derive(
+    serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Debug, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
+pub enum Resolution {
+    /// The folder's, with edits made during the compaction; its compaction is dropped.
+    Current,
+    /// The compaction's; edits made to it meanwhile are dropped.
+    Compacted,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Merge {
+    /// Whether it changed anything.
+    Merged(bool),
+    /// Docs both changed, unresolved: nothing was merged.
+    Conflicts(Vec<String>),
+}
+
+/// The unmerged paths, each with the stages it has.
+async fn unmerged(dir: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    let out = git(dir, &["ls-files", "-u", "-z"]).await?;
+    let mut paths: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    for entry in out.split(|b| *b == 0).filter(|e| !e.is_empty()) {
+        let entry = String::from_utf8_lossy(entry);
+        let Some((meta, path)) = entry.split_once('\t') else {
+            continue;
+        };
+        let stage = meta.rsplit(' ').next().and_then(|s| s.parse().ok());
+        if let Some(stage) = stage {
+            paths.entry(path.to_string()).or_default().push(stage);
+        }
+    }
+    Ok(paths)
+}
+
+async fn stage_text(dir: &Path, stage: u8, path: &str) -> Option<Vec<u8>> {
+    git(dir, &["show", &format!(":{stage}:{path}")]).await.ok()
+}
+
+/// Undoes a squash merge that stopped, leaving edits it didn't touch.
+async fn abort_squash(dir: &Path) {
+    let _ = git(dir, &["reset", "-q", "--merge"]).await;
+    let _ = tokio::fs::remove_file(dir.join(".git").join("SQUASH_MSG")).await;
+}
+
+/// Merges `branch` into the folder as one commit (a squash merge), keeping
+/// what the folder changed meanwhile. A doc both changed takes its side in
+/// `resolutions`; one the folder only appended to (a log entry) gets the
+/// compacted text with the appended part after it. With any other conflict,
+/// nothing is merged. Run under the folder's Git lock with no operation in
+/// progress (`busy`) and no pending edits.
+pub async fn merge_squash(
+    dir: &Path,
+    branch: &str,
+    message: &str,
+    resolutions: &BTreeMap<String, Resolution>,
+) -> Result<Merge, String> {
+    let mut merge = command(dir);
+    merge.args(["merge", "--squash", "-q", branch]);
+    let output = run(merge).await?;
+    if !output.status.success() {
+        let conflicts = match unmerged(dir).await {
+            Ok(conflicts) if !conflicts.is_empty() => conflicts,
+            Ok(_) => {
+                abort_squash(dir).await;
+                return Err(failed(&output));
+            }
+            Err(error) => {
+                abort_squash(dir).await;
+                return Err(error);
+            }
+        };
+        let mut resolved: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+        for (path, stages) in &conflicts {
+            let text = match resolutions.get(path) {
+                Some(side) => {
+                    let stage = match side {
+                        Resolution::Current => 2,
+                        Resolution::Compacted => 3,
+                    };
+                    // Missing: that side deleted it.
+                    if stages.contains(&stage) {
+                        stage_text(dir, stage, path).await
+                    } else {
+                        None
+                    }
+                }
+                None => match appended(dir, path, stages).await {
+                    Some(text) => Some(text),
+                    None => {
+                        abort_squash(dir).await;
+                        return Ok(Merge::Conflicts(conflicts.into_keys().collect()));
+                    }
+                },
+            };
+            match text {
+                Some(text) => {
+                    resolved.insert(path.clone(), text);
+                }
+                None => {
+                    let literal = format!(":(literal){path}");
+                    if let Err(error) =
+                        git(dir, &["rm", "-q", "-f", "--ignore-unmatch", "--", &literal]).await
+                    {
+                        abort_squash(dir).await;
+                        return Err(error);
+                    }
+                }
+            }
+        }
+        for (path, text) in resolved {
+            let file = dir.join(&path);
+            let written = tokio::fs::write(&file, text)
+                .await
+                .map_err(|e| format!("Can't write {}: {e}", file.display()));
+            let added = match written {
+                Ok(()) => git(dir, &["add", "--", &format!(":(literal){path}")])
+                    .await
+                    .map(drop),
+                Err(error) => Err(error),
+            };
+            if let Err(error) = added {
+                abort_squash(dir).await;
+                return Err(error);
+            }
+        }
+    }
+    let committed = commit(dir, message).await;
+    let _ = tokio::fs::remove_file(dir.join(".git").join("SQUASH_MSG")).await;
+    match committed {
+        Ok(changed) => Ok(Merge::Merged(changed)),
+        Err(error) => {
+            abort_squash(dir).await;
+            Err(error)
+        }
+    }
+}
+
+/// For a doc the folder only appended to since the compaction began: the
+/// compacted text, then what was appended.
+async fn appended(dir: &Path, path: &str, stages: &[u8]) -> Option<Vec<u8>> {
+    if stages != [1, 2, 3] {
+        return None;
+    }
+    let base = stage_text(dir, 1, path).await?;
+    let current = stage_text(dir, 2, path).await?;
+    let compacted = stage_text(dir, 3, path).await?;
+    let added = current.strip_prefix(base.as_slice())?;
+    let added = String::from_utf8_lossy(added);
+    let added = added.trim_start_matches('\n');
+    let mut text = String::from_utf8_lossy(&compacted).trim_end().to_string();
+    if !text.is_empty() {
+        text.push_str("\n\n");
+    }
+    text.push_str(added);
+    Some(text.into_bytes())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

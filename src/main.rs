@@ -576,6 +576,7 @@ async fn main() {
     tasks::spawn(state.clone());
     workspaces::spawn(state.clone());
     epics::spawn(state.clone());
+    epics::compact::spawn(state.clone());
     multipass::spawn_heartbeat(state.clone());
     vscode::find_program(state.clone());
     chat::agents::find_programs(state.clone());

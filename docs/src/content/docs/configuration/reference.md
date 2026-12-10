@@ -309,6 +309,7 @@ Every option with its default, as `btmux generate-config` prints it. Uncomment a
 # read in every prompt (`btmux epic`).
 # [epics]
 # context-warn-tokens = 40000   # estimated tokens of included docs past which the count warns; 0 is off
+# compact-agent = "claude"   # the chat agent that compacts docs: "claude", "codex", "agy", or "grok"; unset, [chat] default-agent
 
 # Chats: Claude Code, Codex, Antigravity CLI, or Grok Build run headless in a pane and shown
 # as a chat over it (`btmux chat`, the chat button, or the new-chat key binding).

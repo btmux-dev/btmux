@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  compactionTotals,
   docName,
   epicProgress,
   epicStatus,
@@ -15,6 +16,17 @@ const task = (phase: TaskView['phase'], pr: 'merged' | null = null) =>
   ({ phase, pr: pr && { status: pr } }) as unknown as TaskView;
 
 describe('epics', () => {
+  test('compactions total their docs, added and removed ones counting 0 on their missing side', () => {
+    expect(
+      compactionTotals([
+        { path: 'design.md', before: 900, after: 300 },
+        { path: 'log.md', before: 500, after: null },
+        { path: 'summary.md', before: null, after: 100 },
+      ]),
+    ).toEqual({ before: 1400, after: 400 });
+    expect(compactionTotals([])).toEqual({ before: 0, after: 0 });
+  });
+
   test('progress counts tasks by phase, merged apart from done', () => {
     const tasks = [
       task('merged'),

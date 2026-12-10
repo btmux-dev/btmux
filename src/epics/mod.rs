@@ -12,6 +12,7 @@
 
 pub mod api;
 pub mod cli;
+pub mod compact;
 pub mod context;
 pub mod control;
 pub(crate) mod docs;
@@ -69,6 +70,14 @@ pub struct Epic {
     #[serde(default)]
     #[cfg_attr(test, ts(type = "number | null"))]
     pub closed_at: Option<u64>,
+    /// A compaction of its docs under way or waiting for review; one at a
+    /// time.
+    #[serde(default)]
+    pub compaction: Option<compact::Compaction>,
+    /// Compactions started, which number their branches (`compact-N`).
+    #[serde(default)]
+    #[cfg_attr(test, ts(type = "number"))]
+    pub compactions: u64,
 }
 
 /// A doc in an epic's folder, as of its last commit.
@@ -140,6 +149,9 @@ pub struct Epics {
     pub(crate) git: tokio::sync::Mutex<()>,
     /// Edits the watcher saw, by epic, with when the last came.
     pub(crate) edits: Mutex<HashMap<EpicId, std::time::Instant>>,
+    /// Held while a compaction starts, advances, or ends, so they don't
+    /// race; taken before `git`.
+    pub(crate) compacting: tokio::sync::Mutex<()>,
 }
 
 impl Epics {
@@ -151,6 +163,7 @@ impl Epics {
             changes: tokio_watch::Sender::default(),
             git: tokio::sync::Mutex::new(()),
             edits: Mutex::default(),
+            compacting: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -277,6 +290,17 @@ impl Epics {
             self.publish();
         }
         Some(result)
+    }
+
+    /// The epic whose compaction agent runs in `pane`.
+    pub fn compacting_pane(&self, pane: uuid::Uuid) -> Option<EpicId> {
+        let inner = self.inner.lock().unwrap();
+        inner
+            .saved
+            .epics
+            .iter()
+            .find(|e| e.compaction.as_ref().and_then(|c| c.pane) == Some(pane))
+            .map(|e| e.id)
     }
 
     /// Refuses unless epic `id` exists and is open, for a task joining it.
@@ -420,9 +444,13 @@ pub(crate) fn new_epic(id: EpicId, title: String, repo: Option<String>) -> Epic 
         by_reference: BTreeSet::new(),
         created_at: now(),
         closed_at: None,
+        compaction: None,
+        compactions: 0,
     }
 }
 
+#[cfg(test)]
+mod compact_tests;
 #[cfg(test)]
 mod flow_tests;
 

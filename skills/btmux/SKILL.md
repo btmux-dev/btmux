@@ -326,7 +326,8 @@ If your task is part of an epic (your prompt or the context hook says so),
 read its docs, and record decisions other tasks need there: edit the files,
 or add new ones and link them from `index.md`. btmux commits your edits and
 writes `log.md` itself. Create, close, or delete epics only when the user
-asked.
+asked. `btmux epic compact "$epic"` has an agent shorten its docs for the user
+to review; start one only when asked, and leave accepting it to the user.
 
 ## Notifying the user
 

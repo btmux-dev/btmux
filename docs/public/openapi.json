@@ -4739,7 +4739,7 @@
           "Epics"
         ],
         "summary": "Act on an epic",
-        "description": "Closes or reopens it, deletes it (its folder goes to the trash and its tasks leave it), starts every draft, cancels every unfinished task, or switches a doc between included in full and listed by reference. Closing and deleting are refused while a task is unfinished, unless closing with `cancel_tasks`; group actions name the tasks that failed. Starting, canceling, and deleting are refused from the panes of an unfinished task.",
+        "description": "Closes or reopens it, deletes it (its folder goes to the trash and its tasks leave it), starts every draft, cancels every unfinished task, or switches a doc between included in full and listed by reference. Closing and deleting are refused while a task is unfinished, unless closing with `cancel_tasks`; group actions name the tasks that failed. Starting, canceling, and deleting are refused from the panes of an unfinished task. `compact` starts an agent rewriting a doc, or every included doc, shorter in a worktree of the folder; once it finishes, `accept` merges what it did as one commit, keeping edits made meanwhile (docs both changed need a side in `resolutions`), and `discard` deletes it. Accepting and discarding are refused from task panes and the compaction's own.",
         "operationId": "act-on-an-epic",
         "parameters": [
           {
@@ -4998,6 +4998,84 @@
           },
           "404": {
             "description": "No such epic or commit",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/epics/{epic_id}/compaction": {
+      "get": {
+        "tags": [
+          "Epics"
+        ],
+        "summary": "Review an epic's compaction",
+        "description": "The compaction under way or waiting for review: its phase, the docs it changed with their estimated tokens before and after, and, once its agent finished, its diff. After an Accept refused for conflicts, also what the folder changed meanwhile in the conflicting docs. Accept it or discard it with the `accept` and `discard` actions.",
+        "operationId": "get-an-epics-compaction",
+        "parameters": [
+          {
+            "name": "epic_id",
+            "in": "path",
+            "description": "Epic number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The compaction",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompactionReview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A malformed ID",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong access token",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+          },
+          "404": {
+            "description": "No such epic, or it has no compaction",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Its diff can't be read",
             "content": {
               "text/plain": {
                 "schema": {
@@ -7271,6 +7349,167 @@
           }
         ]
       },
+      "CompactedDoc": {
+        "type": "object",
+        "description": "A doc a compaction changed, or was asked to.",
+        "required": [
+          "path"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "before": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Estimated tokens when it began; null for a doc it added.",
+            "minimum": 0
+          },
+          "after": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Estimated tokens after it; null for a doc it removed.",
+            "minimum": 0
+          }
+        }
+      },
+      "Compaction": {
+        "type": "object",
+        "required": [
+          "number",
+          "docs",
+          "all",
+          "base",
+          "agent",
+          "phase",
+          "worktree",
+          "started_at"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Numbers its branch, `compact-N`.",
+            "minimum": 0
+          },
+          "docs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The docs it compacts, in prompt order."
+          },
+          "all": {
+            "type": "boolean",
+            "description": "Every included doc, rather than one."
+          },
+          "base": {
+            "type": "string",
+            "description": "The folder's commit it began from."
+          },
+          "agent": {
+            "$ref": "#/components/schemas/AgentCli"
+          },
+          "phase": {
+            "$ref": "#/components/schemas/CompactionPhase"
+          },
+          "worktree": {
+            "type": "string",
+            "description": "Its worktree of the folder."
+          },
+          "pane": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Its agent's pane."
+          },
+          "head": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its branch's commit under review: `base` if it changed nothing."
+          },
+          "counts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompactedDoc"
+            },
+            "description": "What it changed, under review."
+          },
+          "conflicts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Docs the folder changed meanwhile that conflict with it, from the\nlast Accept, which needs a side for each."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it stopped short, such as its agent stopping."
+          },
+          "started_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds.",
+            "minimum": 0
+          }
+        }
+      },
+      "CompactionPhase": {
+        "type": "string",
+        "description": "Where a compaction is.",
+        "enum": [
+          "starting",
+          "running",
+          "review"
+        ]
+      },
+      "CompactionReview": {
+        "type": "object",
+        "description": "What the review shows: the compaction's diff, and for conflicting docs,\nwhat the folder changed meanwhile.",
+        "required": [
+          "compaction"
+        ],
+        "properties": {
+          "compaction": {
+            "$ref": "#/components/schemas/Compaction"
+          },
+          "diff": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GitCommitDiff",
+                "description": "From where it began to its head; null before review or if it\nchanged nothing."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "meanwhile": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GitCommitDiff",
+                "description": "The folder's changes since it began to its conflicting docs."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "ContextUsage": {
         "type": "object",
         "description": "How full the agent's context window is.",
@@ -7756,6 +7995,23 @@
             ],
             "format": "int64",
             "minimum": 0
+          },
+          "compaction": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Compaction",
+                "description": "A compaction of its docs under way or waiting for review; one at a\ntime."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "compactions": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Compactions started, which number their branches (`compact-N`).",
+            "minimum": 0
           }
         }
       },
@@ -7911,6 +8167,66 @@
                 "type": "string",
                 "enum": [
                   "revert"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Have an agent rewrite `doc`, or every included doc without it,\nshorter, in a worktree of the folder, for review. One at a time.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "doc": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "compact"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Merge the compaction into the folder as one commit, keeping edits\nmade meanwhile; docs both changed take their side in `resolutions`.\nRefused while its agent works, and from task and compaction panes.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "resolutions": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/Resolution"
+                },
+                "propertyNames": {
+                  "type": "string"
+                }
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "accept"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Delete the compaction: its agent, window, worktree, and branch.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "discard"
                 ]
               }
             }
@@ -11175,6 +11491,14 @@
         "description": "How an agent's context was reset.",
         "enum": [
           "cleared",
+          "compacted"
+        ]
+      },
+      "Resolution": {
+        "type": "string",
+        "description": "Which side a conflicting doc takes when a compaction is accepted.",
+        "enum": [
+          "current",
           "compacted"
         ]
       },

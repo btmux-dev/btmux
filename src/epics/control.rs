@@ -1,6 +1,8 @@
 //! What control commands, REST, MCP, and the `btmux epic` commands share
 //! to create epics and act on them.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use super::{folder, refresh, EpicId, EpicState, EpicView, Epics};
@@ -156,6 +158,26 @@ pub enum EpicAction {
     /// pending edits. Refused for the first commit and when later edits
     /// conflict with it.
     Revert { commit: String },
+    /// Have an agent rewrite `doc`, or every included doc without it,
+    /// shorter, in a worktree of the folder, for review. One at a time.
+    Compact {
+        #[serde(default)]
+        #[cfg_attr(test, ts(optional))]
+        doc: Option<String>,
+    },
+    /// Merge the compaction into the folder as one commit, keeping edits
+    /// made meanwhile; docs both changed take their side in `resolutions`.
+    /// Refused while its agent works, and from task and compaction panes.
+    Accept {
+        #[serde(default)]
+        #[cfg_attr(
+            test,
+            ts(as = "Option<BTreeMap<String, super::folder::Resolution>>", optional)
+        )]
+        resolutions: BTreeMap<String, super::folder::Resolution>,
+    },
+    /// Delete the compaction: its agent, window, worktree, and branch.
+    Discard,
 }
 
 /// Epic `id` as REST and the CLI list it.
@@ -329,6 +351,17 @@ async fn act_inner(
             })
             .await?
         }
+        EpicAction::Compact { doc } => super::compact::start(state, id, doc).await?,
+        EpicAction::Accept { resolutions } => {
+            refuse_agents(state, caller).await?;
+            refuse_compactor(&epics, id, caller)?;
+            super::compact::accept(state, id, resolutions).await?
+        }
+        EpicAction::Discard => {
+            refuse_agents(state, caller).await?;
+            refuse_compactor(&epics, id, caller)?;
+            super::compact::discard(state, id).await?
+        }
         EpicAction::Reopen => {
             let reopened = epics.update(id, |epic| {
                 if epic.state != EpicState::Closed {
@@ -365,6 +398,15 @@ async fn act_inner(
     Ok(summary(&mgr.epics, &mgr.tasks.list(), id))
 }
 
+/// Refuses the compaction's own agent: the user reviews what it did.
+fn refuse_compactor(epics: &Epics, id: EpicId, caller: TaskCaller) -> Result<(), String> {
+    let pane = epics.get(id).and_then(|e| e.compaction?.pane);
+    if pane.is_some() && caller.pane == pane {
+        return Err("The compaction's agent can't accept or discard it: the user does".into());
+    }
+    Ok(())
+}
+
 /// A doc's path in the folder, checked: relative, inside it, and Markdown.
 pub fn check_doc(doc: &str) -> Result<String, String> {
     let doc = doc.trim().replace('\\', "/");
@@ -386,10 +428,10 @@ pub fn check_doc(doc: &str) -> Result<String, String> {
 /// Runs `change` in epic `id`'s folder once pending edits are committed,
 /// all under the folder's Git lock, then recounts its docs. Refused while
 /// a Git operation is in progress there.
-async fn in_folder<F, Fut>(epics: &Epics, id: EpicId, change: F) -> Result<(), String>
+pub(crate) async fn in_folder<T, F, Fut>(epics: &Epics, id: EpicId, change: F) -> Result<T, String>
 where
     F: FnOnce(std::path::PathBuf) -> Fut,
-    Fut: std::future::Future<Output = Result<(), String>>,
+    Fut: std::future::Future<Output = Result<T, String>>,
 {
     let changed = {
         let _git = epics.git.lock().await;
@@ -559,6 +601,7 @@ pub async fn delete(state: &AppState, id: EpicId) -> Result<(), String> {
         })?;
         mgr.epics.clone()
     };
+    super::compact::discard_any(state, &epics, id).await;
     if let Err(error) = trash_folder(&epics, id).await {
         epics.release(id);
         return Err(error);

@@ -65,6 +65,35 @@ pub enum EpicCommand {
         /// Its path in the folder, such as `specs/api.md`.
         doc: String,
     },
+    /// Have an agent rewrite a doc, or every included doc, shorter, in a
+    /// worktree of the folder, as a chat in a window of the `epics`
+    /// session. Nothing changes until you accept it.
+    Compact {
+        #[arg(value_parser = parse_epic)]
+        id: EpicId,
+        /// The doc, such as `log.md`; omitted, every included doc.
+        doc: Option<String>,
+    },
+    /// Merge the epic's compaction into its folder as one commit, keeping
+    /// edits made meanwhile. Review it first on the epic's page, or with
+    /// `git -C "$(btmux epic docs E3)" show compact-N`.
+    Accept {
+        #[arg(value_parser = parse_epic)]
+        id: EpicId,
+        /// For a doc edited meanwhile in lines the compaction changed: keep
+        /// the folder's, dropping its compaction.
+        #[arg(long = "current", value_name = "DOC")]
+        current: Vec<String>,
+        /// For a doc edited meanwhile in lines the compaction changed: take
+        /// the compaction's, dropping those edits.
+        #[arg(long = "compacted", value_name = "DOC")]
+        compacted: Vec<String>,
+    },
+    /// Delete the epic's compaction: its agent, window, worktree, and branch.
+    Discard {
+        #[arg(value_parser = parse_epic)]
+        id: EpicId,
+    },
     /// Start every draft in the epic; dependencies still hold.
     StartAll {
         #[arg(value_parser = parse_epic)]
@@ -118,6 +147,25 @@ pub async fn run(profile: Option<&str>, command: &EpicCommand) -> i32 {
         EpicCommand::Context { id } => return context(profile, *id).await,
         EpicCommand::Include { id, doc } => (id, EpicAction::Include { doc: doc.clone() }),
         EpicCommand::Reference { id, doc } => (id, EpicAction::Reference { doc: doc.clone() }),
+        EpicCommand::Compact { id, doc } => (id, EpicAction::Compact { doc: doc.clone() }),
+        EpicCommand::Accept {
+            id,
+            current,
+            compacted,
+        } => {
+            use super::folder::Resolution;
+            let resolutions = current
+                .iter()
+                .map(|doc| (doc.clone(), Resolution::Current))
+                .chain(
+                    compacted
+                        .iter()
+                        .map(|doc| (doc.clone(), Resolution::Compacted)),
+                )
+                .collect();
+            (id, EpicAction::Accept { resolutions })
+        }
+        EpicCommand::Discard { id } => (id, EpicAction::Discard),
         EpicCommand::StartAll { id } => (id, EpicAction::StartAll),
         EpicCommand::CancelAll { id } => (id, EpicAction::CancelAll),
         EpicCommand::Close { id, cancel_tasks } => (
@@ -141,7 +189,20 @@ pub async fn run(profile: Option<&str>, command: &EpicCommand) -> i32 {
     )
     .await
     {
-        Ok(_) => 0,
+        Ok(reply) => {
+            if let EpicCommand::Compact { id, .. } = command {
+                let branch = serde_json::from_str::<serde_json::Value>(&reply)
+                    .ok()
+                    .and_then(|epic| epic["compaction"]["number"].as_u64())
+                    .map(super::compact::branch)
+                    .unwrap_or_else(|| "its branch".into());
+                println!(
+                    "Compacting on {branch}, in window \"E{id} {branch}\" of the epics session; \
+                     accept or discard it once its agent is done."
+                );
+            }
+            0
+        }
         Err(error) => fail(&error),
     }
 }
@@ -291,6 +352,14 @@ mod tests {
             }
         );
         assert!(parse(&["create", "Ship it", "goal", "--body", "goal"]).is_err());
+        assert_eq!(
+            parse(&["accept", "E1", "--current", "a.md", "--compacted", "log.md"]).unwrap(),
+            EpicCommand::Accept {
+                id: 1,
+                current: vec!["a.md".into()],
+                compacted: vec!["log.md".into()],
+            }
+        );
         assert!(parse(&["show", "W3"]).is_err());
         assert!(parse(&["start-all"]).is_err());
         for command in [
@@ -301,6 +370,9 @@ mod tests {
             "cancel-all E1",
             "reopen E1",
             "delete E1",
+            "compact E1",
+            "compact E1 log.md",
+            "discard E1",
         ] {
             let args: Vec<&str> = command.split(' ').collect();
             assert!(parse(&args).is_ok(), "{command}");

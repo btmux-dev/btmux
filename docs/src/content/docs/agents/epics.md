@@ -57,7 +57,8 @@ Click an epic to open its page (`/agents/epics/3`):
 - **Docs**: the docs in the order prompts quote them, those included in full
   apart from those by reference, each with its tokens and an **Included**
   switch. **New doc** creates one and commits it, refused for a path Git
-  ignores. Click a doc to edit it in the
+  ignores. **Compact** on a doc, or **Compact all** for the included ones,
+  starts a [compaction](#compacting-docs). Click a doc to edit it in the
   [native editor](../features/native-editor.md) over the pane you were last
   in: btmux switches to the Panes view, and `<prefix> + a` brings you back.
   Several people and agents can edit a doc at once.
@@ -65,7 +66,7 @@ Click an epic to open its page (`/agents/epics/3`):
   Click one for its diff; **Revert** undoes it with a new commit, refused
   when later edits changed the same lines. New doc and Revert wait for you
   to finish or abort a Git operation you started in the folder, such as a
-  merge.
+  merge. A compaction shows above the commits, to accept or discard.
 
 The Timeline layout lists epics above the timeline. A task's details link
 its epic and show the tokens its current step's prompt quoted when it
@@ -132,6 +133,51 @@ task's details warn, and the details turn red past twice it; 0 turns this
 off. A prompt too long for a command line is written to the
 folder's `.prompts/`, which Git ignores, and the agent is told to read it.
 
+## Compacting docs
+
+Docs grow as tasks finish and decisions pile up, and every agent pays for
+every included token. Compacting has an agent rewrite them shorter, and you
+review the result before anything changes.
+
+**Compact** on a doc in the Docs tab compacts that doc; **Compact all**
+compacts every included doc, including ones people wrote, since you review
+each change. btmux commits pending edits, makes a Git worktree of the folder
+on a branch `compact-N`, and runs the agent there as a chat, in a window of
+the `epics` session (**Open in Panes** shows it). The agent keeps decisions
+and their reasons, interfaces, open questions, and anything a later task
+needs, and drops narration and what later decisions superseded. It replaces
+`log.md`'s entries with one summary entry naming the tasks it covers.
+
+Once its turn ends, btmux commits what it left, and the History tab shows
+the diff with each doc's tokens before and after:
+
+- **Accept** merges it into the folder as one commit, keeping edits made
+  meanwhile, and log entries added meanwhile follow the summary. If someone
+  changed the same lines of a doc, Accept lists the conflicting docs with
+  those edits; choose **Keep current** (the edits, without that doc's
+  compaction) or **Use compacted** (dropping the edits) for each, then
+  accept again, or discard and compact again.
+- **Discard** deletes it.
+
+Either way btmux stops the agent and removes its window, worktree, and
+branch. Nothing reaches a prompt before you accept, and **Revert** on the
+accepted commit brings every original back. Ask the agent for more in its
+chat before accepting; the diff follows once it's done. One compaction runs
+at a time per epic. If btmux restarts while the agent works, the agent
+resumes its session; if it stops, the History tab shows what it did, with
+why.
+
+```sh
+btmux epic compact E3 log.md   # or every included doc without a doc
+btmux epic accept E3           # --current DOC or --compacted DOC for conflicts
+btmux epic discard E3
+```
+
+The agent is `[epics] compact-agent`, else `[chat] default-agent`, in
+`[tasks] permissions`'s approval mode, as it runs unattended. Accept and
+Discard are refused from task panes and from the compaction's own pane, so
+only you apply what it did.
+
 ## Lifecycle
 
 An epic is **open** while a task in it is unfinished (a draft, blocked,
@@ -159,14 +205,18 @@ task, as [creating tasks](tasks.md#tasks-cant-create-tasks) is.
 | `btmux epic show`       | `show_epic`    | `GET /api/epics/<id>`         | Returns one with its tasks               |
 | `btmux epic context`    | `epic_context` | `GET /api/epics/<id>/context` | Returns the context prompts quote        |
 | `btmux epic close`, …   | `close_epic`   | `POST /api/epics/<id>/action` | Closes, reopens, deletes, starts, cancels |
+| `btmux epic compact`    | `compact_epic` | `POST /api/epics/<id>/action` | Starts a compaction                      |
+| `btmux epic accept`, `discard` |         | `POST /api/epics/<id>/action` | Accepts or discards it                   |
+|                         |                | `GET /api/epics/<id>/compaction` | Returns it with its diff              |
 |                         |                | `GET /api/epics/<id>/history` | Lists the folder's commits               |
 |                         |                | `GET /api/epics/<id>/history/<commit>` | Returns a commit's diff         |
 | `btmux task list --epic E3` |          | `GET /api/tasks?epic=3`       | Lists one epic's tasks                   |
 
 Actions over REST are `{"type": "close", "cancel_tasks": false}`, `reopen`,
-`delete`, `start_all`, `cancel_all`, `include`, `reference`, and `new_doc`
-with a `doc`, and `revert` with a `commit`. `POST /api/tasks` and
-`create_task` take `epic`, and the task action `set_epic` takes `epic`
+`delete`, `start_all`, `cancel_all`, `include`, `reference`, `new_doc` with
+a `doc`, `revert` with a `commit`, `compact` with an optional `doc`, `accept`
+with optional `resolutions` (`{"design.md": "current"}` or `"compacted"`),
+and `discard`. `POST /api/tasks` and `create_task` take `epic`, and the task action `set_epic` takes `epic`
 (`null` leaves), as do `update_draft` and `start`, which change it only if
 the rest succeeds.
 
@@ -175,4 +225,5 @@ the rest succeeds.
 ```toml
 [epics]
 context-warn-tokens = 40000   # included docs' estimated tokens past which btmux warns; 0 is off
+compact-agent = "claude"      # the chat agent that compacts docs; unset, [chat] default-agent
 ```

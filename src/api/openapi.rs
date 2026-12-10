@@ -116,6 +116,7 @@ use crate::{
         crate::epics::api::epic_action,
         crate::epics::api::epic_history,
         crate::epics::api::epic_commit,
+        crate::epics::api::epic_compaction,
         worktrees::api_create_worktree,
         worktrees::api_remove_worktree,
         popup::api_popup,
@@ -1213,6 +1214,7 @@ mod tests {
             "/api/epics/{epic_id}/history",
             "/api/epics/{epic_id}/history/{commit}",
         );
+        let compaction = "/api/epics/{epic_id}/compaction";
         let new_doc = json!({"type": "new_doc", "doc": "notes/design.md"});
         assert!(check.accepts(&M::POST, action, &new_doc));
         check
@@ -1262,6 +1264,36 @@ mod tests {
                 action,
                 uri("/action"),
                 Some(json!({"type": "revert", "commit": added})),
+            ),
+            (S::NOT_FOUND, M::GET, compaction, uri("/compaction"), None),
+            (
+                S::OK,
+                M::POST,
+                action,
+                uri("/action"),
+                Some(json!({"type": "compact", "doc": "index.md"})),
+            ),
+            (S::OK, M::GET, compaction, uri("/compaction"), None),
+            (
+                S::CONFLICT,
+                M::POST,
+                action,
+                uri("/action"),
+                Some(json!({"type": "compact"})),
+            ),
+            (
+                S::CONFLICT,
+                M::POST,
+                action,
+                uri("/action"),
+                Some(json!({"type": "accept", "resolutions": {"log.md": "current"}})),
+            ),
+            (
+                S::OK,
+                M::POST,
+                action,
+                uri("/action"),
+                Some(json!({"type": "discard"})),
             ),
             (
                 S::BAD_REQUEST,

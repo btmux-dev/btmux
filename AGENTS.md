@@ -483,6 +483,27 @@ while a Git operation is in progress (`folder::busy`), then commit pending
 edits first. `new_doc` creates folders one at a time, never through a
 symlink, refuses ignored paths, and checks the commit holds the doc. `Quoted::tokens` records the included
 tokens a step launched with.
+`compact.rs` runs compactions (`Epic::compaction`, one at a time, numbered
+by `Epic::compactions`): `compact` commits pending edits and records the
+base; its own loop (`compact::spawn`, a 3 s tick, woken by epic changes and
+agent statuses) reconciles each from saved state: `Starting` makes a
+worktree at `<epics root>/.compactions/<id>-<N>` on `compact-N` and a window
+in the `epics` session running `agent-host` with the prompt (`[epics]
+compact-agent`, `[tasks] permissions`); `Running` waits for the chat's turn
+to end after it was asked (`Launched::seq`), then squashes what it left into
+one commit on the base (`folder::squash_worktree`) and counts tokens before
+and after (`Review`); a host gone after a restart is resumed once on its
+session, and a closed window or stopped agent goes to `Review` with `error`.
+A turn started from its chat during review goes back to `Running`. `accept`
+(only in `Review`, not mid-turn) squash-merges the branch into the folder
+under `in_folder` (`folder::merge_squash`): a doc the folder only appended
+to gets the compacted text plus the appended part, others both changed need
+a `Resolution`, else it aborts (`git reset --merge`), records `conflicts`,
+and refuses. Accept and discard stop the agent and remove the window,
+worktree, and branch; both are refused from task panes and the
+compaction's, and `Epics::compacting` serializes them with the loop (taken
+before `git`). `GET /api/epics/{id}/compaction` gives the diff, and for
+conflicts the folder's changes since the base (`folder::range_commit`).
 
 ### Chat
 

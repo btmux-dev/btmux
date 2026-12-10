@@ -1754,7 +1754,81 @@ by_reference: Array<string>,
 /**
  * Unix seconds.
  */
-created_at: number, closed_at: number | null, };
+created_at: number, closed_at: number | null,
+/**
+ * A compaction of its docs under way or waiting for review; one at a
+ * time.
+ */
+compaction: Compaction | null,
+/**
+ * Compactions started, which number their branches (`compact-N`).
+ */
+compactions: number, };
+
+// prettier-ignore
+export type CompactionPhase = "starting" | "running" | "review";
+
+// prettier-ignore
+export type CompactedDoc = { path: string,
+/**
+ * Estimated tokens when it began; null for a doc it added.
+ */
+before: number | null,
+/**
+ * Estimated tokens after it; null for a doc it removed.
+ */
+after: number | null, };
+
+// prettier-ignore
+export type Compaction = {
+/**
+ * Numbers its branch, `compact-N`.
+ */
+number: number,
+/**
+ * The docs it compacts, in prompt order.
+ */
+docs: Array<string>,
+/**
+ * Every included doc, rather than one.
+ */
+all: boolean,
+/**
+ * The folder's commit it began from.
+ */
+base: string, agent: AgentCli, phase: CompactionPhase,
+/**
+ * Its worktree of the folder.
+ */
+worktree: string,
+/**
+ * Its agent's pane.
+ */
+pane: string | null,
+/**
+ * Its branch's commit under review: `base` if it changed nothing.
+ */
+head: string | null,
+/**
+ * What it changed, under review.
+ */
+counts: Array<CompactedDoc>,
+/**
+ * Docs the folder changed meanwhile that conflict with it, from the
+ * last Accept, which needs a side for each.
+ */
+conflicts: Array<string>,
+/**
+ * Why it stopped short, such as its agent stopping.
+ */
+error: string | null,
+/**
+ * Unix seconds.
+ */
+started_at: number, };
+
+// prettier-ignore
+export type Resolution = "current" | "compacted";
 
 // prettier-ignore
 export type Doc = {
@@ -1805,7 +1879,16 @@ by_reference: Array<string>,
 /**
  * Unix seconds.
  */
-created_at: number, closed_at: number | null, };
+created_at: number, closed_at: number | null,
+/**
+ * A compaction of its docs under way or waiting for review; one at a
+ * time.
+ */
+compaction: Compaction | null,
+/**
+ * Compactions started, which number their branches (`compact-N`).
+ */
+compactions: number, };
 
 // prettier-ignore
 export type Quoted = { epic: number, commit: string, by_reference: Array<string>,
@@ -1830,7 +1913,7 @@ body?: string,
 repo?: string, };
 
 // prettier-ignore
-export type EpicAction = { "type": "close", cancel_tasks?: boolean, } | { "type": "reopen" } | { "type": "delete" } | { "type": "start_all" } | { "type": "cancel_all" } | { "type": "include", doc: string, } | { "type": "reference", doc: string, } | { "type": "new_doc", doc: string, } | { "type": "revert", commit: string, };
+export type EpicAction = { "type": "close", cancel_tasks?: boolean, } | { "type": "reopen" } | { "type": "delete" } | { "type": "start_all" } | { "type": "cancel_all" } | { "type": "include", doc: string, } | { "type": "reference", doc: string, } | { "type": "new_doc", doc: string, } | { "type": "revert", commit: string, } | { "type": "compact", doc?: string, } | { "type": "accept", resolutions?: { [key in string]: Resolution }, } | { "type": "discard" };
 
 // prettier-ignore
 export type Task = { id: number, title: string, body: string,
