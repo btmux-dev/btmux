@@ -165,9 +165,10 @@ task, as [creating tasks](tasks.md#tasks-cant-create-tasks) is.
 
 Actions over REST are `{"type": "close", "cancel_tasks": false}`, `reopen`,
 `delete`, `start_all`, `cancel_all`, `include`, `reference`, and `new_doc`
-with a `doc`, and `revert` with a `commit`. `POST /api/tasks` and `create_task` take `epic`, and the task action
-`set_epic` takes `epic` (`null` leaves), as do `update_draft` and `start`,
-which change it only if the rest succeeds.
+with a `doc`, and `revert` with a `commit`. `POST /api/tasks` and
+`create_task` take `epic`, and the task action `set_epic` takes `epic`
+(`null` leaves), as do `update_draft` and `start`, which change it only if
+the rest succeeds.
 
 ## Configuration
 
