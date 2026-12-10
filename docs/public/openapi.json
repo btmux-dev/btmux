@@ -10613,6 +10613,29 @@
           "decide"
         ]
       },
+      "Quoted": {
+        "type": "object",
+        "description": "What a prompt quoted from an epic: its docs at `commit`, those in\n`by_reference` by path and first line only. Saved with the step, so a\nstep resumed after a restart quotes the same, whatever changed since.",
+        "required": [
+          "epic",
+          "commit"
+        ],
+        "properties": {
+          "epic": {
+            "$ref": "#/components/schemas/u64"
+          },
+          "commit": {
+            "type": "string"
+          },
+          "by_reference": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "uniqueItems": true
+          }
+        }
+      },
       "Removed": {
         "type": "object",
         "required": [
@@ -11289,12 +11312,20 @@
             "type": "boolean",
             "description": "It goes to the agent already in the workspace the task was promoted\nfrom, which keeps its context."
           },
-          "epic_commit": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The commit of its epic's folder its prompt quoted, recorded at\nlaunch, so a step resumed after a restart gets the same text."
+          "quoted": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Quoted",
+                "description": "What its prompt quoted from its epic, recorded at launch, so a step\nresumed after a restart gets the same text."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "new_agent": {
+            "type": "boolean",
+            "description": "It started an agent, given the folder of `quoted`'s epic."
           },
           "usage": {
             "oneOf": [

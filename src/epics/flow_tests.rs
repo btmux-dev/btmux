@@ -6,6 +6,7 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
+use super::context::Quoted;
 use super::control::{self, EpicAction, EpicStatus, NewEpic};
 use super::{folder, EpicId, Scratch};
 use crate::tasks::control::TaskCaller;
@@ -50,12 +51,28 @@ async fn write(state: &AppState, epic: EpicId, path: &str, text: &str) -> String
     folder::head(&dir).await.unwrap()
 }
 
-fn launched(kind: StepKind, pane: Uuid, commit: Option<&str>) -> Step {
+fn launched(kind: StepKind, pane: Uuid, quoted: Option<&Quoted>) -> Step {
     let mut step = Step::new(kind, Some(0), crate::tasks::tests::agent());
     step.pane_id = Some(pane);
     step.launched = true;
-    step.epic_commit = commit.map(str::to_owned);
+    step.new_agent = !kind.follows_up();
+    step.quoted = quoted.cloned();
     step
+}
+
+async fn quote(state: &AppState, id: EpicId) -> Quoted {
+    super::context::quote_now(state, id).await.unwrap()
+}
+
+async fn reference(state: &AppState, id: EpicId, doc: &str, on: bool) {
+    let action = if on {
+        EpicAction::Reference { doc: doc.into() }
+    } else {
+        EpicAction::Include { doc: doc.into() }
+    };
+    control::act(state, TaskCaller::default(), id, action)
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -78,8 +95,13 @@ async fn prompts_quote_included_docs_in_link_order() {
     let other = task_in(&state, Some(id)).await;
     let placed = state.read().await.tasks.placed(task).unwrap();
     let step = Step::new(StepKind::Implement, None, crate::tasks::tests::agent());
+    let mut step = step;
+    step.quoted = super::context::quote_for(&state, &placed, &step)
+        .await
+        .unwrap();
     let block = super::context::start(&state, &placed, &step)
         .await
+        .unwrap()
         .block
         .unwrap();
     let dir = state.read().await.epics.dir(id).unwrap();
@@ -105,86 +127,160 @@ async fn prompts_quote_included_docs_in_link_order() {
 #[tokio::test]
 async fn a_step_keeps_its_snapshot_across_a_restart() {
     let (state, _scratch) = app().await;
-    let id = epic(&state, "Version one.").await;
-    let first = state.read().await.epics.head(id).unwrap();
+    let id = epic(&state, "Version one. See [the spec](spec.md).").await;
+    write(&state, id, "spec.md", "# Spec\nAll of it.\n").await;
+    let first = quote(&state, id).await;
     let task = task_in(&state, Some(id)).await;
     let pane = Uuid::new_v4();
     state.read().await.tasks.update(task, |t| {
         t.phase = Phase::Running;
         t.steps = vec![launched(StepKind::Implement, pane, Some(&first))];
     });
+    // Its docs, what they include, and the task's epic all change.
     write(&state, id, "index.md", "# Ship it\n\nVersion two.\n").await;
-    // A restart: the step starts again with a new agent, quoting the same.
+    reference(&state, id, "spec.md", true).await;
+    let other = epic(&state, "Another epic.").await;
+    {
+        let mgr = state.read().await;
+        mgr.tasks.set_epic(task, Some(other), &mgr.epics).unwrap();
+    }
+    // A restart: the step starts again with a new agent, quoting the same,
+    // as saved.
     state.read().await.tasks.update(task, |t| {
         t.steps[0].restart_from(None);
+        *t = serde_json::from_value(serde_json::to_value(&*t).unwrap()).unwrap();
     });
     let placed = state.read().await.tasks.placed(task).unwrap();
     let step = &placed.steps[0];
-    assert_eq!(step.epic_commit.as_deref(), Some(first.as_str()));
+    assert_eq!(step.quoted.as_ref(), Some(&first));
     let block = super::context::start(&state, &placed, step)
         .await
+        .unwrap()
         .block
         .unwrap();
+    assert!(block.contains(&format!("epic E{id}:")), "{block}");
     assert!(block.contains("Version one."), "{block}");
+    assert!(block.contains("All of it."), "{block}");
     assert!(!block.contains("Version two."));
-    // A step not yet launched quotes the head.
+    // A step not yet launched quotes its task's epic as it is now.
     let fresh = Step::new(StepKind::Implement, None, crate::tasks::tests::agent());
-    let block = super::context::start(&state, &placed, &fresh)
+    let now = super::context::quote_for(&state, &placed, &fresh)
         .await
-        .block
+        .unwrap()
         .unwrap();
-    assert!(block.contains("Version two."));
+    assert_eq!(now, quote(&state, other).await);
+    // A recorded commit that can't be read fails rather than quote another.
+    let mut lost = step.clone();
+    lost.quoted.as_mut().unwrap().commit = "0".repeat(40);
+    let error = super::context::start(&state, &placed, &lost)
+        .await
+        .unwrap_err();
+    assert!(error.contains("Can't read"), "{error}");
     // Outside an epic, nothing.
     let alone = task_in(&state, None).await;
     let alone = state.read().await.tasks.placed(alone).unwrap();
     assert_eq!(
+        super::context::quote_for(&state, &alone, &fresh).await,
+        Ok(None)
+    );
+    assert_eq!(
         super::context::start(&state, &alone, &fresh).await,
-        Default::default()
+        Ok(Default::default())
     );
 }
 
 #[tokio::test]
 async fn follow_ups_carry_only_what_changed() {
     let (state, _scratch) = app().await;
-    let id = epic(&state, "Version one.").await;
-    let first = state.read().await.epics.head(id).unwrap();
+    let id = epic(&state, "Version one. See [the spec](spec.md).").await;
+    write(&state, id, "spec.md", "# Spec\nSecret one.\n").await;
+    reference(&state, id, "spec.md", true).await;
+    let first = quote(&state, id).await;
     let task = task_in(&state, Some(id)).await;
     let pane = Uuid::new_v4();
     let fix = Step::new(StepKind::Fix, Some(0), crate::tasks::tests::agent());
-    state.read().await.tasks.update(task, |t| {
-        t.phase = Phase::Running;
-        t.implementer_pane = Some(pane);
-        t.steps = vec![
-            launched(StepKind::Implement, pane, Some(&first)),
-            launched(StepKind::Review, Uuid::new_v4(), Some(&first)),
-            fix.clone(),
-        ];
-    });
-    let placed = state.read().await.tasks.placed(task).unwrap();
-    let follow_up = |commit: String| {
+    let set_steps = |quoted: Option<Quoted>| {
         let state = state.clone();
-        let placed = placed.clone();
         let fix = fix.clone();
-        async move { super::context::follow_up(&state, &placed, &fix, Some(&commit)).await }
+        async move {
+            state.read().await.tasks.update(task, |t| {
+                t.phase = Phase::Running;
+                t.implementer_pane = Some(pane);
+                t.steps = vec![
+                    launched(StepKind::Implement, pane, quoted.as_ref()),
+                    launched(StepKind::Review, Uuid::new_v4(), quoted.as_ref()),
+                    fix.clone(),
+                ];
+            });
+        }
+    };
+    set_steps(Some(first.clone())).await;
+    let follow_up = |now: Option<Quoted>| {
+        let state = state.clone();
+        let fix = fix.clone();
+        async move {
+            let placed = state.read().await.tasks.placed(task).unwrap();
+            super::context::follow_up(&state, &placed, &fix, now.as_ref())
+                .await
+                .unwrap()
+        }
     };
     // Nothing changed.
-    assert_eq!(follow_up(first.clone()).await, Default::default());
-    let second = write(&state, id, "index.md", "# Ship it\n\nVersion two.\n").await;
-    let context = follow_up(second.clone()).await;
+    assert_eq!(follow_up(Some(first.clone())).await, Default::default());
+    // A doc it has in full changed: its diff.
+    write(
+        &state,
+        id,
+        "index.md",
+        "# Ship it\n\nVersion two. See [the spec](spec.md).\n",
+    )
+    .await;
+    let context = follow_up(Some(quote(&state, id).await)).await;
     assert!(context.block.is_none());
     let changes = context.changes.unwrap();
     assert!(changes.contains("-Version one."), "{changes}");
     assert!(changes.contains("+Version two."), "{changes}");
-    // An agent that never had the context gets all of it.
-    state
-        .read()
+    // A doc listed by reference changed: its path and first line only.
+    write(&state, id, "spec.md", "# Spec\nSecret two.\n").await;
+    let changes = follow_up(Some(quote(&state, id).await))
         .await
-        .tasks
-        .update(task, |t| t.steps[0].epic_commit = None);
-    let placed = state.read().await.tasks.placed(task).unwrap();
-    let context = super::context::follow_up(&state, &placed, &fix, Some(&second)).await;
+        .changes
+        .unwrap();
+    assert!(!changes.contains("Secret"), "{changes}");
+    assert!(changes.contains("- spec.md: # Spec"), "{changes}");
+    // Included in full without a new commit: all of it.
+    let seen = quote(&state, id).await;
+    set_steps(Some(seen.clone())).await;
+    reference(&state, id, "spec.md", false).await;
+    let now = quote(&state, id).await;
+    assert_eq!(now.commit, seen.commit);
+    let changes = follow_up(Some(now.clone())).await.changes.unwrap();
+    assert!(
+        changes.contains("<doc path=\"spec.md\">\n# Spec\nSecret two.\n</doc>"),
+        "{changes}"
+    );
+    // Back to by reference, again without a commit: listed.
+    set_steps(Some(now)).await;
+    reference(&state, id, "spec.md", true).await;
+    let changes = follow_up(Some(quote(&state, id).await))
+        .await
+        .changes
+        .unwrap();
+    assert!(changes.contains("- spec.md: # Spec"), "{changes}");
+    assert!(!changes.contains("Secret"), "{changes}");
+    // An agent that never had the context gets all of it.
+    set_steps(None).await;
+    let context = follow_up(Some(quote(&state, id).await)).await;
     assert!(context.block.unwrap().contains("Version two."));
     assert!(context.changes.is_none());
+    // So does one whose task moved to another epic.
+    set_steps(Some(seen)).await;
+    let other = epic(&state, "Another goal.").await;
+    let context = follow_up(Some(quote(&state, other).await)).await;
+    assert!(context.block.unwrap().contains("Another goal."));
+    // One whose task left its epic is told so.
+    let context = follow_up(None).await;
+    assert!(context.changes.unwrap().contains("no longer part of epic"));
 }
 
 #[tokio::test]

@@ -1,9 +1,12 @@
-//! What prompts of a task in an epic quote: the epic's docs as of the
-//! commit its step launched with (`Step::epic_commit`), and, in follow-ups
-//! to an agent that already has them, only what changed since.
+//! What prompts of a task in an epic quote: the epic's docs as its step
+//! recorded them at launch (`Step::quoted`), and, in follow-ups to an agent
+//! that already has them, only what changed in what it was shown.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use super::{docs, folder, Epic, EpicId};
 use crate::tasks::{Phase, Placed, PrStatus, Step, Task};
@@ -18,8 +21,22 @@ pub struct Context {
     pub changes: Option<String>,
 }
 
-/// Diffs longer than this name the changed docs instead.
+/// What a prompt quoted from an epic: its docs at `commit`, those in
+/// `by_reference` by path and first line only. Saved with the step, so a
+/// step resumed after a restart quotes the same, whatever changed since.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
+pub struct Quoted {
+    #[cfg_attr(test, ts(type = "number"))]
+    pub epic: EpicId,
+    pub commit: String,
+    #[serde(default)]
+    pub by_reference: BTreeSet<String>,
+}
+
+/// Follow-ups longer than this name the changed docs instead.
 const MAX_DIFF: usize = 32 * 1024;
+
 /// Whether a terminal agent may take `prompt` as one argument, else it goes
 /// through a file (see `prompt_file`). Linux limits one argument to 128 KiB;
 /// Windows a whole command line to 32,767 UTF-16 units, and cmd.exe, which
@@ -37,30 +54,90 @@ pub fn fits_argument(prompt: &str, windows: bool) -> bool {
     }
 }
 
-/// The docs as of one commit, and the epic's other tasks.
-pub struct Snapshot {
+/// An epic's docs as a `Quoted` shows them.
+pub struct View {
     pub epic: Epic,
     pub dir: PathBuf,
-    pub commit: String,
+    pub quoted: Quoted,
     pub docs: BTreeMap<String, String>,
-    /// One line each.
-    pub others: Vec<String>,
 }
 
-impl Snapshot {
-    /// The block prompts quote.
-    pub fn render(&self) -> String {
-        render(self)
-    }
+/// How an agent was shown a doc.
+#[derive(PartialEq)]
+enum Shown<'a> {
+    Full(&'a str),
+    Listed(String),
+}
 
+impl View {
     /// Estimated tokens of the included docs.
     pub fn tokens(&self) -> u64 {
         self.docs
             .iter()
-            .filter(|(path, _)| !self.epic.by_reference.contains(*path))
+            .filter(|(path, _)| !self.quoted.by_reference.contains(*path))
             .map(|(_, text)| docs::tokens(text))
             .sum()
     }
+
+    fn shown(&self) -> BTreeMap<&str, Shown<'_>> {
+        self.docs
+            .iter()
+            .map(|(path, text)| {
+                let shown = if self.quoted.by_reference.contains(path) {
+                    Shown::Listed(docs::first_line(text))
+                } else {
+                    Shown::Full(text)
+                };
+                (path.as_str(), shown)
+            })
+            .collect()
+    }
+
+    /// The block a new agent gets, with the epic's other tasks.
+    pub fn render(&self, others: &[String]) -> String {
+        let dir = self.dir.display();
+        let commit = short(&self.quoted.commit);
+        let mut text = format!(
+            "This task is part of epic E{}: {}. The epic's shared context is the folder {dir}: \
+Markdown docs, linked to each other with relative links, that people, the epic's other agents, \
+and you read and may edit. Record design decisions and what later tasks need to know there, \
+not only in your report; btmux commits edits there by itself.\n\n\
+The docs as of commit {commit}, those included in full first:\n",
+            self.epic.id, self.epic.title
+        );
+        let order = docs::order(&self.docs);
+        let (included, referenced): (Vec<_>, Vec<_>) = order
+            .iter()
+            .partition(|path| !self.quoted.by_reference.contains(*path));
+        for path in included {
+            text.push_str(&doc_block(path, &self.docs[path]));
+        }
+        if !referenced.is_empty() {
+            text.push_str("\nDocs to read when you need them:\n\n");
+            for path in referenced {
+                let line = docs::first_line(&self.docs[path]);
+                text.push_str(&format!("- {path}: {line}\n"));
+            }
+        }
+        if others.is_empty() {
+            text.push_str("\nThe epic has no other tasks yet.\n");
+        } else {
+            text.push_str("\nThe epic's other tasks:\n\n");
+            for line in others {
+                text.push_str(line);
+                text.push('\n');
+            }
+        }
+        text
+    }
+}
+
+fn short(commit: &str) -> &str {
+    &commit[..commit.len().min(12)]
+}
+
+fn doc_block(path: &str, text: &str) -> String {
+    format!("\n<doc path=\"{path}\">\n{}\n</doc>\n", text.trim_end())
 }
 
 /// How a task in an epic stands, for the others' prompts.
@@ -89,179 +166,244 @@ fn other_line(task: &Task) -> String {
     line
 }
 
-fn render(s: &Snapshot) -> String {
-    let dir = s.dir.display();
-    let short = &s.commit[..s.commit.len().min(12)];
-    let mut text = format!(
-        "This task is part of epic E{}: {}. The epic's shared context is the folder {dir}: \
-Markdown docs, linked to each other with relative links, that people, the epic's other agents, \
-and you read and may edit. Record design decisions and what later tasks need to know there, \
-not only in your report; btmux commits edits there by itself.\n\n\
-The docs as of commit {short}, those included in full first:\n",
-        s.epic.id, s.epic.title
-    );
-    let order = docs::order(&s.docs);
-    let (included, referenced): (Vec<_>, Vec<_>) = order
+/// Epic `id`'s tasks but `except`, as they stand now.
+async fn others(state: &AppState, id: EpicId, except: Option<u64>) -> Vec<String> {
+    let mut tasks = state.read().await.tasks.list();
+    tasks.sort_by_key(|t| t.id);
+    tasks
         .iter()
-        .partition(|path| !s.epic.by_reference.contains(*path));
-    for path in included {
-        let body = s.docs[path].trim_end();
-        text.push_str(&format!("\n<doc path=\"{path}\">\n{body}\n</doc>\n"));
-    }
-    if !referenced.is_empty() {
-        text.push_str("\nDocs to read when you need them:\n\n");
-        for path in referenced {
-            text.push_str(&format!("- {path}: {}\n", docs::first_line(&s.docs[path])));
-        }
-    }
-    if s.others.is_empty() {
-        text.push_str("\nThe epic has no other tasks yet.\n");
-    } else {
-        text.push_str("\nThe epic's other tasks:\n\n");
-        for line in &s.others {
-            text.push_str(line);
-            text.push('\n');
-        }
-    }
-    text
+        .filter(|t| t.epic == Some(id) && Some(t.id) != except)
+        .map(other_line)
+        .collect()
 }
 
-/// Epic `id`'s docs at `commit`, else at its head, with its tasks but
-/// `except`.
-pub async fn snapshot(
-    state: &AppState,
-    id: EpicId,
-    commit: Option<&str>,
-    except: Option<u64>,
-) -> Option<Snapshot> {
-    let (epics, epic, others) = {
+/// What epic `id` would have a prompt quote now: its folder's head, with
+/// its docs listed by reference as they are set now.
+pub async fn quote_now(state: &AppState, id: EpicId) -> Result<Quoted, String> {
+    let (epic, dir) = {
         let mgr = state.read().await;
-        let epic = mgr.epics.get(id)?;
-        let mut tasks = mgr.tasks.list();
-        tasks.sort_by_key(|t| t.id);
-        let others = tasks
-            .iter()
-            .filter(|t| t.epic == Some(id) && Some(t.id) != except)
-            .map(other_line)
-            .collect();
-        (mgr.epics.clone(), epic, others)
+        let epic = mgr.epics.get(id).ok_or_else(|| format!("No epic E{id}"))?;
+        (epic, mgr.epics.dir(id))
     };
-    let dir = epics.dir(id)?;
-    let commit = match commit {
-        Some(commit) if folder::has_commit(&dir, commit).await => commit.to_string(),
-        _ => folder::head(&dir).await?,
-    };
-    let docs = folder::docs_at(&dir, &commit)
+    let dir = dir.ok_or("No state directory for epics' docs")?;
+    let commit = folder::head(&dir)
         .await
-        .map_err(|error| tracing::warn!("epic E{id}: {error}"))
-        .ok()?;
-    Some(Snapshot {
-        epic,
-        dir,
+        .ok_or_else(|| format!("E{id}'s docs folder {} has no commit", dir.display()))?;
+    Ok(Quoted {
+        epic: id,
         commit,
-        docs,
-        others,
+        by_reference: epic.by_reference,
     })
 }
 
-/// The commit `step`'s prompt quotes: the one it launched with, else its
-/// epic's head now.
-pub async fn commit_for(state: &AppState, task: &Task, step: &Step) -> Option<String> {
-    let id = task.epic?;
-    if step.epic_commit.is_some() {
-        return step.epic_commit.clone();
+/// What `step`'s prompt quotes: what it recorded, else, for a task in an
+/// epic, what its epic would have it quote now.
+pub async fn quote_for(
+    state: &AppState,
+    task: &Task,
+    step: &Step,
+) -> Result<Option<Quoted>, String> {
+    if let Some(quoted) = &step.quoted {
+        return Ok(Some(quoted.clone()));
     }
-    let dir = state.read().await.epics.dir(id)?;
-    folder::head(&dir).await
+    match task.epic {
+        Some(id) => quote_now(state, id).await.map(Some),
+        None => Ok(None),
+    }
 }
 
-/// The context a new agent of `step` gets.
-pub async fn start(state: &AppState, task: &Placed, step: &Step) -> Context {
-    let Some(id) = task.epic else {
-        return Context::default();
+/// The docs `quoted` names, failing rather than quoting others if its
+/// commit can't be read.
+pub async fn view(state: &AppState, quoted: &Quoted) -> Result<View, String> {
+    let id = quoted.epic;
+    let (epic, dir) = {
+        let mgr = state.read().await;
+        let epic = mgr.epics.get(id).ok_or_else(|| format!("No epic E{id}"))?;
+        (epic, mgr.epics.dir(id))
     };
-    let commit = commit_for(state, task, step).await;
-    let block = snapshot(state, id, commit.as_deref(), Some(task.id))
+    let dir = dir.ok_or("No state directory for epics' docs")?;
+    let docs = folder::docs_at(&dir, &quoted.commit)
         .await
-        .map(|s| s.render());
-    Context {
-        block,
-        changes: None,
-    }
+        .map_err(|error| {
+            format!(
+                "Can't read E{id}'s docs at commit {}: {error}",
+                short(&quoted.commit)
+            )
+        })?;
+    Ok(View {
+        epic,
+        dir,
+        quoted: quoted.clone(),
+        docs,
+    })
 }
 
-/// The context a follow-up `step` to an agent already running gets, quoting
-/// `commit`: the docs' changes since the agent's last prompt, or all of it
-/// for an agent that hasn't seen them.
+/// The context a new agent of `step` gets: what the step recorded.
+pub async fn start(state: &AppState, task: &Placed, step: &Step) -> Result<Context, String> {
+    let Some(quoted) = &step.quoted else {
+        return Ok(Context::default());
+    };
+    let view = view(state, quoted).await?;
+    let others = others(state, quoted.epic, Some(task.id)).await;
+    Ok(Context {
+        block: Some(view.render(&others)),
+        changes: None,
+    })
+}
+
+/// What the agent in `pane` was last shown of an epic: `None` if no step
+/// prompted it, `Some(None)` if its last prompt quoted none.
+pub fn seen(task: &Task, pane: Uuid, before: usize) -> Option<Option<&Quoted>> {
+    task.steps[..before]
+        .iter()
+        .rev()
+        .find(|s| s.launched && s.pane_id == Some(pane))
+        .map(|s| s.quoted.as_ref())
+}
+
+/// The epic whose folder the agent in `pane` was started with access to.
+pub fn agent_epic(task: &Task, pane: Uuid) -> Option<EpicId> {
+    task.steps
+        .iter()
+        .rev()
+        .find(|s| s.pane_id == Some(pane) && s.new_agent)
+        .and_then(|s| s.quoted.as_ref().map(|q| q.epic))
+}
+
+/// The context a follow-up `step` to an agent already running gets,
+/// quoting `now`: what changed in what the agent was shown, or all of it
+/// for an agent that hasn't seen this epic.
 pub async fn follow_up(
     state: &AppState,
     task: &Placed,
     step: &Step,
-    commit: Option<&str>,
-) -> Context {
-    let (Some(id), Some(commit)) = (task.epic, commit) else {
-        return Context::default();
+    now: Option<&Quoted>,
+) -> Result<Context, String> {
+    let index = task.steps.len().saturating_sub(1);
+    let seen = task
+        .follow_up_pane(step)
+        .and_then(|pane| seen(task, pane, index))
+        .flatten()
+        .filter(|_| !step.adopted);
+    let Some(now) = now else {
+        // It left its epic since.
+        let changes = seen.map(|seen| {
+            format!(
+                "This task is no longer part of epic E{}: its docs no longer apply to it.",
+                seen.epic
+            )
+        });
+        return Ok(Context {
+            block: None,
+            changes,
+        });
     };
-    let pane = task.follow_up_pane(step);
-    let earlier = &task.steps[..task.steps.len().saturating_sub(1)];
-    let seen = earlier
-        .iter()
-        .rev()
-        .find(|s| s.launched && pane.is_some() && s.pane_id == pane)
-        .map(|s| s.epic_commit.clone());
     let full = || async {
-        let block = snapshot(state, id, Some(commit), Some(task.id))
-            .await
-            .map(|s| s.render());
-        Context {
-            block,
+        let view = view(state, now).await?;
+        let others = others(state, now.epic, Some(task.id)).await;
+        Ok::<_, String>(Context {
+            block: Some(view.render(&others)),
             changes: None,
-        }
+        })
     };
-    if step.adopted {
-        return full().await;
-    }
-    let Some(Some(seen)) = seen else {
+    let Some(seen) = seen.filter(|seen| seen.epic == now.epic) else {
         return full().await;
     };
-    if seen == commit {
-        return Context::default();
+    if seen == now {
+        return Ok(Context::default());
     }
-    let Some(dir) = state.read().await.epics.dir(id) else {
-        return Context::default();
-    };
-    if !folder::has_commit(&dir, &seen).await {
-        // Another epic's, as the task moved.
+    let now_view = view(state, now).await?;
+    // The agent's earlier docs, if still readable; else all of it again.
+    let Ok(seen_view) = view(state, seen).await else {
         return full().await;
-    }
-    Context {
+    };
+    Ok(Context {
         block: None,
-        changes: changes(&dir, &seen, commit).await,
-    }
+        changes: changes(&seen_view, &now_view).await?,
+    })
 }
 
-/// The docs' changes from `from` to `to`, as follow-ups quote them.
-async fn changes(dir: &Path, from: &str, to: &str) -> Option<String> {
-    let diff = folder::diff(dir, from, to).await.ok()?;
-    if diff.trim().is_empty() {
-        return None;
+/// What changed from what `seen` showed an agent to what `now` shows:
+/// diffs of docs it has in full, docs newly included in full, and docs
+/// listed by reference anew or changed, by path and first line only.
+async fn changes(seen: &View, now: &View) -> Result<Option<String>, String> {
+    let (before, after) = (seen.shown(), now.shown());
+    let order = docs::order(&now.docs);
+    let mut edited = Vec::new();
+    let mut included = String::new();
+    let mut listed = String::new();
+    for path in &order {
+        match (before.get(path.as_str()), &after[path.as_str()]) {
+            (Some(Shown::Full(old)), Shown::Full(new)) if old != new => edited.push(path.clone()),
+            (Some(Shown::Full(_)), Shown::Full(_)) => {}
+            (_, Shown::Full(text)) => included.push_str(&doc_block(path, text)),
+            (Some(Shown::Listed(old)), Shown::Listed(line))
+                if old == line && seen.docs.get(path) == now.docs.get(path) => {}
+            (_, Shown::Listed(line)) => listed.push_str(&format!("- {path}: {line}\n")),
+        }
     }
-    let short = &to[..to.len().min(12)];
-    if diff.len() <= MAX_DIFF {
-        return Some(format!(
-            "The epic's docs in {} changed since your last prompt (now at commit {short}):\n\n\
-```diff\n{}\n```",
-            dir.display(),
+    let removed: Vec<&str> = before
+        .keys()
+        .copied()
+        .filter(|path| !after.contains_key(path))
+        .collect();
+    let diff = if edited.is_empty() {
+        String::new()
+    } else {
+        folder::diff_paths(&now.dir, &seen.quoted.commit, &now.quoted.commit, &edited).await?
+    };
+    if diff.trim().is_empty() && included.is_empty() && listed.is_empty() && removed.is_empty() {
+        return Ok(None);
+    }
+    let lead = format!(
+        "The epic's docs in {} changed since your last prompt (now at commit {})",
+        now.dir.display(),
+        short(&now.quoted.commit)
+    );
+    let mut text = format!("{lead}:\n");
+    if !diff.trim().is_empty() {
+        text.push_str(&format!(
+            "\nChanges to docs you have in full:\n\n```diff\n{}\n```\n",
             diff.trim_end()
         ));
     }
-    let names = folder::diff_names(dir, from, to).await.ok()?;
-    Some(format!(
-        "The epic's docs in {} changed since your last prompt (now at commit {short}): {}. Read \
-them again before you go on.",
-        dir.display(),
+    if !included.is_empty() {
+        text.push_str("\nNow included in full:\n");
+        text.push_str(&included);
+    }
+    if !listed.is_empty() {
+        text.push_str("\nNew or changed docs to read when you need them:\n\n");
+        text.push_str(&listed);
+    }
+    if !removed.is_empty() {
+        text.push_str(&format!("\nRemoved: {}.\n", removed.join(", ")));
+    }
+    if text.len() <= MAX_DIFF {
+        return Ok(Some(text));
+    }
+    let mut names: Vec<String> = edited;
+    names.extend(
+        order
+            .iter()
+            .filter(|path| {
+                matches!(after[path.as_str()], Shown::Full(_))
+                    && !matches!(before.get(path.as_str()), Some(Shown::Full(_)))
+            })
+            .cloned(),
+    );
+    let mut text = format!(
+        "{lead}, too much to quote. Read these docs, included in full, again before you go on: {}.",
         names.join(", ")
-    ))
+    );
+    if !listed.is_empty() {
+        text.push_str(&format!(
+            "\n\nNew or changed docs to read when you need them:\n\n{listed}"
+        ));
+    }
+    if !removed.is_empty() {
+        text.push_str(&format!("\nRemoved: {}.", removed.join(", ")));
+    }
+    Ok(Some(text))
 }
 
 /// Writes a prompt too long for an argument to the epic's `.prompts/`,
@@ -288,16 +430,12 @@ wrote it to {}: read that file in full first, then follow it.",
 }
 
 /// The context `btmux epic context` prints: as a new agent of a task gets
-/// it, with the estimated tokens of the included docs.
+/// it now, with the estimated tokens of the included docs and the commit.
 pub async fn current(state: &AppState, id: EpicId) -> Result<(String, u64, String), String> {
-    let snapshot = snapshot(state, id, None, None)
-        .await
-        .ok_or_else(|| format!("E{id} has no docs to quote"))?;
-    Ok((
-        snapshot.render(),
-        snapshot.tokens(),
-        snapshot.commit.clone(),
-    ))
+    let quoted = quote_now(state, id).await?;
+    let view = view(state, &quoted).await?;
+    let others = others(state, id, None).await;
+    Ok((view.render(&others), view.tokens(), quoted.commit))
 }
 
 #[cfg(test)]

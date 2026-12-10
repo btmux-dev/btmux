@@ -1405,10 +1405,14 @@ chat: PaneChat | null,
  */
 adopted: boolean,
 /**
- * The commit of its epic's folder its prompt quoted, recorded at
- * launch, so a step resumed after a restart gets the same text.
+ * What its prompt quoted from its epic, recorded at launch, so a step
+ * resumed after a restart gets the same text.
  */
-epic_commit: string | null,
+quoted: Quoted | null,
+/**
+ * It started an agent, given the folder of `quoted`'s epic.
+ */
+new_agent: boolean,
 /**
  * What the step's agents used, earlier attempts included, from their
  * telemetry; `None` if none reported any.
@@ -1802,6 +1806,9 @@ by_reference: Array<string>,
  * Unix seconds.
  */
 created_at: number, closed_at: number | null, };
+
+// prettier-ignore
+export type Quoted = { epic: number, commit: string, by_reference: Array<string>, };
 
 // prettier-ignore
 export type NewEpic = {

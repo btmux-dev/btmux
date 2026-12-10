@@ -443,11 +443,17 @@ never held with the workspaces lock, and Git runs off every lock, serialized
 by `Epics::git`. `watch.rs` commits edits after 10 s of quiet (and at
 startup) and recounts. Prompts quote the epic after the task's body
 (`context.rs`): included docs in full, in link order from `index.md`, others
-by path and first line, and the other tasks; a step snapshots the commit it
-quotes (`Step::epic_commit`, kept across restarts, cleared by
-`restart-step`), and a follow-up carries only the docs' diff since its
-agent's last prompt. Agents get the folder through `--add-dir` (Codex chats:
-the sandbox's `writableRoots`; Grok chats: ACP `additionalDirectories`). A
+by path and first line, and the other tasks. A step records what it quotes
+(`Step::quoted`: epic, commit, and docs by reference), kept across restarts
+and cleared by `restart-step`; a commit that can't be read is an error, never
+the head. A follow-up carries only what changed in what its agent was shown
+(`changes`: diffs of docs it has in full, docs newly included, and others by
+path and first line), toggles included. Agents get the folder through
+`--add-dir` (Codex chats: the sandbox's `writableRoots`; agy chats: ACP
+`additionalDirectories`, only when advertised). A follow-up to an agent
+started without its task's current epic (`agent_epic`, from the step that
+started it, `Step::new_agent`) goes to a new agent instead, closing the old
+pane unless the agent was borrowed (`replace_unrooted`). A
 terminal prompt too long for one argument (`fits_argument`, smaller on
 Windows) goes through a file in `.prompts/`. Each
 runner pass first appends finished tasks to `log.md` (`log.rs`,

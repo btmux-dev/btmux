@@ -507,10 +507,13 @@ pub struct Step {
     /// from, which keeps its context.
     #[serde(default)]
     pub adopted: bool,
-    /// The commit of its epic's folder its prompt quoted, recorded at
-    /// launch, so a step resumed after a restart gets the same text.
+    /// What its prompt quoted from its epic, recorded at launch, so a step
+    /// resumed after a restart gets the same text.
     #[serde(default)]
-    pub epic_commit: Option<String>,
+    pub quoted: Option<crate::epics::context::Quoted>,
+    /// It started an agent, given the folder of `quoted`'s epic.
+    #[serde(default)]
+    pub new_agent: bool,
     /// What the step's agents used, earlier attempts included, from their
     /// telemetry; `None` if none reported any.
     #[serde(default)]
@@ -554,7 +557,8 @@ impl Step {
             models: Vec::new(),
             chat: None,
             adopted: false,
-            epic_commit: None,
+            quoted: None,
+            new_agent: false,
             usage: None,
             attempt_usage: None,
             attempts: Vec::new(),
@@ -600,6 +604,7 @@ impl Step {
         self.model_window = None;
         self.pane_id = None;
         self.launched = false;
+        self.new_agent = false;
         self.restarted = true;
         self.reminded = false;
         self.dismissed = false;
@@ -2656,7 +2661,7 @@ async fn act_inner(
                     // A fresh chat, not the old one resumed, quoting the
                     // epic's docs as they are now.
                     step.chat = None;
-                    step.epic_commit = None;
+                    step.quoted = None;
                 }
                 // Its new agent takes over the role.
                 if !reuse_pane && task.by_implementer(&step) {

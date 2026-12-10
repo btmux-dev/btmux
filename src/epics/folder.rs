@@ -133,14 +133,6 @@ pub async fn head(dir: &Path) -> Option<String> {
     (!head.is_empty()).then_some(head)
 }
 
-/// Whether `commit` is a commit in the folder's repository.
-pub async fn has_commit(dir: &Path, commit: &str) -> bool {
-    let spec = format!("{commit}^{{commit}}");
-    git(dir, &["rev-parse", "--verify", "-q", &spec])
-        .await
-        .is_ok()
-}
-
 /// The `.md` docs at `commit`, by path, as UTF-8 (lossily).
 pub async fn docs_at(dir: &Path, commit: &str) -> Result<BTreeMap<String, String>, String> {
     let listed = git(dir, &["ls-tree", "-r", "-z", "--name-only", commit]).await?;
@@ -197,44 +189,26 @@ pub async fn docs_at(dir: &Path, commit: &str) -> Result<BTreeMap<String, String
     Ok(docs)
 }
 
-/// The docs' changes from `from` to `to`, as a unified diff.
-pub async fn diff(dir: &Path, from: &str, to: &str) -> Result<String, String> {
-    let out = git(
-        dir,
-        &[
-            "diff",
-            "--no-color",
-            "--no-ext-diff",
-            from,
-            to,
-            "--",
-            ":(glob)**/*.md",
-        ],
-    )
-    .await?;
+/// The diff of `paths` from commit `from` to `to`.
+pub async fn diff_paths(
+    dir: &Path,
+    from: &str,
+    to: &str,
+    paths: &[String],
+) -> Result<String, String> {
+    let mut args = vec![
+        "diff".to_string(),
+        "--no-color".into(),
+        "--no-ext-diff".into(),
+        "--no-renames".into(),
+        from.into(),
+        to.into(),
+        "--".into(),
+    ];
+    args.extend(paths.iter().map(|path| format!(":(literal){path}")));
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = git(dir, &args).await?;
     Ok(String::from_utf8_lossy(&out).into_owned())
-}
-
-/// The docs `from` to `to` changed, for a diff too long to quote.
-pub async fn diff_names(dir: &Path, from: &str, to: &str) -> Result<Vec<String>, String> {
-    let out = git(
-        dir,
-        &[
-            "diff",
-            "--name-only",
-            "-z",
-            from,
-            to,
-            "--",
-            ":(glob)**/*.md",
-        ],
-    )
-    .await?;
-    Ok(out
-        .split(|b| *b == 0)
-        .filter(|p| !p.is_empty())
-        .map(|p| String::from_utf8_lossy(p).into_owned())
-        .collect())
 }
 
 #[cfg(test)]
@@ -272,19 +246,17 @@ mod tests {
         assert!(commit(&dir, "Add the spec").await.unwrap());
         let second = head(&dir).await.unwrap();
         assert_ne!(first, second);
-        assert!(has_commit(&dir, &first).await);
-        assert!(!has_commit(&dir, "0123456789abcdef0123").await);
+        assert!(docs_at(&dir, "0123456789abcdef0123").await.is_err());
         let docs = docs_at(&dir, &second).await.unwrap();
         assert_eq!(
             docs.keys().collect::<Vec<_>>(),
             ["index.md", "log.md", "specs/api.md"]
         );
-        let diff = diff(&dir, &first, &second).await.unwrap();
+        let paths = ["specs/api.md".to_string(), "image.png".into()];
+        let diff = diff_paths(&dir, &first, &second, &paths[..1])
+            .await
+            .unwrap();
         assert!(diff.contains("+# API"), "{diff}");
         assert!(!diff.contains("image.png"), "{diff}");
-        assert_eq!(
-            diff_names(&dir, &first, &second).await.unwrap(),
-            ["specs/api.md"]
-        );
     }
 }

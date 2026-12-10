@@ -1196,11 +1196,12 @@ async fn setup(state: &AppState, task: &Placed) -> Result<(), String> {
 async fn launch(state: &AppState, task: &Placed, index: usize) -> Result<(), String> {
     let step = &task.steps[index];
     let worktree = PathBuf::from(task.worktree().ok_or("The task has no worktree")?);
-    // The docs it quotes, kept for a restart.
-    let epic_commit = crate::epics::context::commit_for(state, task, step).await;
+    // What it quotes from its epic, kept for a restart.
+    let quoted = crate::epics::context::quote_for(state, task, step).await?;
     if task.follows_up(step) {
         if let Some(pane) = task.follow_up_pane(step) {
-            let alive = agent_alive(&*state.read().await, task, pane);
+            let alive = agent_alive(&*state.read().await, task, pane)
+                && !replace_unrooted(state, task, step, pane, quoted.as_ref()).await;
             let role = if step.kind.by_planner() {
                 "planner"
             } else {
@@ -1209,8 +1210,7 @@ async fn launch(state: &AppState, task: &Placed, index: usize) -> Result<(), Str
             if alive {
                 let started = now_millis();
                 let epic =
-                    crate::epics::context::follow_up(state, task, step, epic_commit.as_deref())
-                        .await;
+                    crate::epics::context::follow_up(state, task, step, quoted.as_ref()).await?;
                 match crate::automation::send_prompt_unless(
                     state,
                     pane,
@@ -1231,8 +1231,7 @@ async fn launch(state: &AppState, task: &Placed, index: usize) -> Result<(), Str
                 {
                     Ok(_) => {
                         let roles = Roles::default();
-                        mark_launched(state, task.id, index, pane, roles, started, epic_commit)
-                            .await;
+                        mark_launched(state, task.id, index, pane, roles, started, quoted).await;
                         let mgr = state.read().await;
                         if let Some(chat) = mgr.chats.info(pane) {
                             mgr.tasks.record_chat(pane, &chat);
@@ -1318,17 +1317,7 @@ pane to start a new {role}."
         implementer: task.by_implementer(step),
         planner: step.kind.by_planner(),
     };
-    if !mark_launched(
-        state,
-        task.id,
-        index,
-        pane_id,
-        roles,
-        now_millis(),
-        epic_commit,
-    )
-    .await
-    {
+    if !mark_launched(state, task.id, index, pane_id, roles, now_millis(), quoted).await {
         // Canceled while the pane was made, so nothing else would close it.
         let mut mgr = state.write().await;
         let _ = mgr.kill_pane_by_id(pane_id);
@@ -1351,6 +1340,36 @@ pane to start a new {role}."
     Ok(())
 }
 
+/// Whether a follow-up quoting `quoted` needs a new agent, as the one in
+/// `pane` was started without access to that epic's folder: it joined or
+/// moved since, or the agent is one the task borrowed. The old agent's pane
+/// closes, unless it was borrowed, which stays, idle.
+async fn replace_unrooted(
+    state: &AppState,
+    task: &Task,
+    step: &Step,
+    pane: Uuid,
+    quoted: Option<&crate::epics::context::Quoted>,
+) -> bool {
+    let Some(quoted) = quoted else {
+        return false;
+    };
+    if crate::epics::context::agent_epic(task, pane) == Some(quoted.epic) {
+        return false;
+    }
+    let borrowed = step.adopted
+        || task
+            .steps
+            .iter()
+            .any(|s| s.pane_id == Some(pane) && s.adopted);
+    if !borrowed {
+        let mut mgr = state.write().await;
+        super::close_agent_pane(state, &mut mgr, pane);
+        broadcast_state(&mgr);
+    }
+    true
+}
+
 /// Which follow-ups a new agent's pane takes.
 #[derive(Default, Clone, Copy)]
 struct Roles {
@@ -1366,7 +1385,7 @@ async fn mark_launched(
     pane: Uuid,
     roles: Roles,
     started: u64,
-    epic_commit: Option<String>,
+    quoted: Option<crate::epics::context::Quoted>,
 ) -> bool {
     let marked = state.read().await.tasks.update(id, |task| {
         if task.phase != Phase::Running || task.steps.len() != index + 1 {
@@ -1381,7 +1400,7 @@ async fn mark_launched(
         let step = &mut task.steps[index];
         step.pane_id = Some(pane);
         step.launched = true;
-        step.epic_commit = epic_commit;
+        step.quoted = quoted;
         step.started_at = started / 1000;
         step.model_window = Some(ModelWindow {
             since: started,
@@ -2052,6 +2071,89 @@ mod tests {
         task.plan.as_mut().unwrap().review = None;
         let implement = next_step(&task, &reported(plan, ReportKind::Done)).unwrap();
         assert_eq!(implement.kind, StepKind::Implement);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_implementer_started_outside_the_epic_is_replaced_for_its_fix() {
+        let (parent, state, id) = repository().await;
+        let scratch = crate::epics::Scratch::new();
+        state
+            .read()
+            .await
+            .epics
+            .set_dir(scratch.path().to_path_buf());
+        let split = async || {
+            let mut mgr = state.write().await;
+            let shell = get_sync(&mgr, id).shell_pane().unwrap();
+            mgr.split_pane_with(
+                shell,
+                "right",
+                None,
+                false,
+                crate::pane_exit::Launch::default(),
+            )
+            .await
+            .unwrap()
+            .unwrap()
+        };
+        let (implementer, borrowed) = (split().await, split().await);
+        state.read().await.tasks.update(id, |t| {
+            let step = &mut t.steps[0];
+            step.pane_id = Some(implementer);
+            step.launched = true;
+            step.new_agent = true;
+            t.implementer_pane = Some(implementer);
+        });
+        set_state(&state, implementer, AgentState::Idle).await;
+        // The task joins an epic before its first fix.
+        let new = crate::epics::control::NewEpic {
+            title: "Ship it".into(),
+            body: "Goal.".into(),
+            repo: None,
+        };
+        let epic = crate::epics::control::create(&state, new)
+            .await
+            .unwrap()
+            .epic
+            .epic
+            .id;
+        {
+            let mgr = state.read().await;
+            mgr.tasks.set_epic(id, Some(epic), &mgr.epics).unwrap();
+        }
+        let fix = Step::new(StepKind::Fix, Some(0), agent(AgentCli::Claude));
+        let task = get(&state, id).await;
+        let quoted = crate::epics::context::quote_for(&state, &task, &fix)
+            .await
+            .unwrap();
+        assert_eq!(quoted.as_ref().map(|q| q.epic), Some(epic));
+        // Its agent lacks the epic's folder, so a new one takes the fix.
+        assert!(replace_unrooted(&state, &task, &fix, implementer, quoted.as_ref()).await);
+        assert!(state.read().await.find_pane(implementer).is_none());
+
+        // One started with the folder takes it.
+        state.read().await.tasks.update(id, |t| {
+            let step = &mut t.steps[0];
+            step.pane_id = Some(borrowed);
+            step.quoted = quoted.clone();
+        });
+        let task = get(&state, id).await;
+        assert!(!replace_unrooted(&state, &task, &fix, borrowed, quoted.as_ref()).await);
+        // Outside an epic, any agent takes it.
+        assert!(!replace_unrooted(&state, &task, &fix, borrowed, None).await);
+        // A borrowed agent is left as it is.
+        let mut adopted = fix.clone();
+        adopted.adopted = true;
+        state
+            .read()
+            .await
+            .tasks
+            .update(id, |t| t.steps[0].quoted = None);
+        let task = get(&state, id).await;
+        assert!(replace_unrooted(&state, &task, &adopted, borrowed, quoted.as_ref()).await);
+        assert!(state.read().await.find_pane(borrowed).is_some());
+        let _ = std::fs::remove_dir_all(parent);
     }
 
     #[tokio::test]

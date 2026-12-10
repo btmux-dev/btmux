@@ -579,11 +579,24 @@ async fn agent(State(state): State<AppState>, Path(pane_id): Path<Uuid>) -> Resp
         }
         _ => None,
     };
-    let epic = crate::epics::context::start(&state, &task, step).await;
+    let epic = match crate::epics::context::start(&state, &task, step).await {
+        Ok(epic) => epic,
+        Err(error) => return (StatusCode::CONFLICT, error).into_response(),
+    };
     let mut prompt = prompts::start(&task, step, &epic);
+    // The folder of the epic it quotes, which follow-ups check it has.
     let epic_dir = {
         let mgr = state.read().await;
-        task.epic.and_then(|id| mgr.epics.dir(id))
+        mgr.tasks.update(task.id, |t| {
+            if let Some(s) = t
+                .steps
+                .get_mut(index)
+                .filter(|s| s.pane_id == Some(pane_id))
+            {
+                s.new_agent = true;
+            }
+        });
+        step.quoted.as_ref().and_then(|q| mgr.epics.dir(q.epic))
     }
     .filter(|dir| dir.is_dir());
     let add_dirs: Vec<String> = epic_dir
