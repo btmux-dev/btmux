@@ -22,14 +22,18 @@ pub fn spawn(state: AppState) {
             return;
         }
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let watched = root.clone();
+        // Events may name the root with symlinks resolved (macOS's /private).
+        let roots = [
+            root.clone(),
+            std::fs::canonicalize(&root).unwrap_or(root.clone()),
+        ];
         let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
             let Ok(event) = event else { return };
             if matches!(event.kind, notify::EventKind::Access(_)) {
                 return;
             }
             for path in event.paths {
-                if let Some(id) = epic_of(&watched, &path) {
+                if let Some(id) = roots.iter().find_map(|root| epic_of(root, &path)) {
                     let _ = tx.send(id);
                 }
             }
