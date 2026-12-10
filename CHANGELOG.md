@@ -61,9 +61,9 @@ actions, saved state, and API types can change in any release.
   every client once the pane is viewed in any of them or its agent is working
   again, a task's once it no longer needs you, and a pane shows one toast at
   a time.
-- Fixed blur bleeding over the chat frame's rounded bottom corners in Chrome
-  and obscuring composer buttons on iOS. Messages now fade under the composer
-  ([#330](https://github.com/btmux-dev/btmux/pull/330)).
+- A chat's composer no longer blurs over the chat frame's rounded bottom
+  corners in Chrome or over its own buttons on iOS; messages fade under it
+  instead ([#330](https://github.com/btmux-dev/btmux/pull/330)).
 
 ## [0.0.245] - 2026-12-08
 
