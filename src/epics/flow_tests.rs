@@ -536,3 +536,63 @@ async fn drafts_keep_their_epic_when_edited_or_started() {
     assert!(!matches!(task.phase, Phase::Draft), "{:?}", task.phase);
     assert_eq!(task.epic, Some(id));
 }
+
+#[tokio::test]
+async fn deleting_claims_the_epic_and_creating_lists_it_once_ready() {
+    let (state, scratch) = app().await;
+    let caller = TaskCaller::default();
+    let id = epic(&state, "").await;
+    let dir = state.read().await.epics.dir(id).unwrap();
+    // While a deletion holds its claim, no task joins.
+    state.read().await.epics.claim(id).unwrap();
+    {
+        let mgr = state.read().await;
+        let joined = crate::tasks::submit_in(
+            &mgr,
+            crate::tasks::TaskRequest::Explicit(spec()),
+            &[],
+            true,
+            Some(id),
+        );
+        assert!(joined.unwrap_err().contains("being deleted"));
+    }
+    state.read().await.epics.release(id);
+    // A deletion that fails releases its claim, keeping the epic.
+    let moved = scratch.path().join("moved");
+    std::fs::rename(&dir, &moved).unwrap();
+    std::fs::write(&dir, "not a folder").unwrap();
+    assert!(control::act(&state, caller, id, EpicAction::Delete)
+        .await
+        .is_err());
+    assert!(state.read().await.epics.get(id).is_some());
+    let task = task_in(&state, Some(id)).await;
+    std::fs::remove_file(&dir).unwrap();
+    std::fs::rename(&moved, &dir).unwrap();
+    // A finished task leaves with the epic.
+    state
+        .read()
+        .await
+        .tasks
+        .update(task, |t| t.phase = Phase::Done);
+    assert!(control::act(&state, caller, id, EpicAction::Delete)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(state.read().await.tasks.get(task).unwrap().epic, None);
+    assert!(!dir.exists());
+
+    // An epic whose folder can't be made is never listed.
+    let mut events = state.read().await.events().subscribe();
+    let next = state.read().await.epics.reserve() + 1;
+    std::fs::write(scratch.path().join(next.to_string()), "in the way").unwrap();
+    let new = NewEpic {
+        title: "Blocked".into(),
+        body: String::new(),
+        repo: None,
+    };
+    assert!(control::create(&state, new).await.is_err());
+    assert!(state.read().await.epics.list().is_empty());
+    while let Ok(message) = events.try_recv() {
+        assert!(!message.contains("Blocked"), "{message}");
+    }
+}

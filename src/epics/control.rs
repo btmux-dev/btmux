@@ -214,6 +214,14 @@ pub async fn context(state: &AppState, id: EpicId) -> Result<EpicContext, String
 
 /// Creates an epic and its folder, with `index.md` from its body.
 pub async fn create(state: &AppState, new: NewEpic) -> Result<EpicSummary, String> {
+    // A disconnected client mustn't leave it halfway.
+    let state = state.clone();
+    tokio::spawn(async move { create_inner(&state, new).await })
+        .await
+        .map_err(|error| format!("Creating the epic failed: {error}"))?
+}
+
+async fn create_inner(state: &AppState, new: NewEpic) -> Result<EpicSummary, String> {
     let title = new.title.trim();
     if title.is_empty() {
         return Err("An epic needs a title".into());
@@ -241,18 +249,20 @@ pub async fn create(state: &AppState, new: NewEpic) -> Result<EpicSummary, Strin
         return Err("btmux keeps no state here, so it has nowhere to keep an epic's docs".into());
     }
     let title = title.to_string();
-    let id = epics.insert(|id| super::new_epic(id, title.clone(), repo));
+    // Listed only once its folder has its first commit, so no task joins an
+    // epic without docs.
+    let id = epics.reserve();
     let dir = epics.dir(id).ok_or("No folder for the epic")?;
     let created = {
         let _git = epics.git.lock().await;
         folder::create(&dir, &title, &new.body).await
     };
     if let Err(error) = created {
-        epics.remove(id);
         let _ = tokio::fs::remove_dir_all(&dir).await;
         return Err(format!("Can't create the epic's docs: {error}"));
     }
     refresh(&epics, id).await;
+    epics.add(super::new_epic(id, title, repo));
     let mgr = state.read().await;
     summary(&mgr.epics, &mgr.tasks.list(), id).ok_or_else(|| "The epic was deleted".into())
 }
@@ -271,6 +281,19 @@ delete an epic's tasks."
 
 /// Runs an action on an epic; the epic after it, unless deleted.
 pub async fn act(
+    state: &AppState,
+    caller: TaskCaller,
+    id: EpicId,
+    action: EpicAction,
+) -> Result<Option<EpicSummary>, String> {
+    // A disconnected client mustn't interrupt it halfway.
+    let state = state.clone();
+    tokio::spawn(async move { act_inner(&state, caller, id, action).await })
+        .await
+        .map_err(|error| format!("The epic action failed: {error}"))?
+}
+
+async fn act_inner(
     state: &AppState,
     caller: TaskCaller,
     id: EpicId,
@@ -471,35 +494,42 @@ pub async fn delete(state: &AppState, id: EpicId) -> Result<(), String> {
             ))
         }
     };
+    // Claimed under the lock joins are checked under, so none joins until
+    // the epic is gone or the deletion failed.
     let epics = {
         let mgr = state.read().await;
-        mgr.tasks.with_tasks(refuse)?;
+        mgr.tasks.with_tasks(|tasks| {
+            refuse(tasks)?;
+            mgr.epics.claim(id)
+        })?;
         mgr.epics.clone()
     };
-    if let Some(dir) = epics.dir(id).filter(|dir| dir.exists()) {
-        let _git = epics.git.lock().await;
-        // Tests leave the user's trash alone.
-        #[cfg(not(test))]
-        let trashed = tokio::task::spawn_blocking(move || trash::delete(&dir))
-            .await
-            .map_err(|e| e.to_string())?
-            .map_err(|e| e.to_string());
-        #[cfg(test)]
-        let trashed = std::fs::remove_dir_all(&dir).map_err(|e| e.to_string());
-        trashed.map_err(|e| format!("Can't move the epic's docs to the trash: {e}"))?;
+    if let Err(error) = trash_folder(&epics, id).await {
+        epics.release(id);
+        return Err(error);
     }
     let mgr = state.read().await;
-    let left = mgr.tasks.try_update_all(|tasks| {
-        refuse(tasks)?;
+    mgr.tasks.try_update_all(|tasks| {
         for task in tasks.iter_mut().filter(|t| t.epic == Some(id)) {
             task.epic = None;
         }
         mgr.epics.remove(id);
         Ok(())
-    });
-    if left.is_err() {
-        // A task started meanwhile: the epic stays, without its docs.
-        tracing::warn!("epic E{id}: docs trashed, but a task started meanwhile");
-    }
-    left
+    })
+}
+
+async fn trash_folder(epics: &super::Epics, id: EpicId) -> Result<(), String> {
+    let Some(dir) = epics.dir(id).filter(|dir| dir.exists()) else {
+        return Ok(());
+    };
+    let _git = epics.git.lock().await;
+    // Tests leave the user's trash alone.
+    #[cfg(not(test))]
+    let trashed = tokio::task::spawn_blocking(move || trash::delete(&dir))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string());
+    #[cfg(test)]
+    let trashed = std::fs::remove_dir_all(&dir).map_err(|e| e.to_string());
+    trashed.map_err(|e| format!("Can't move the epic's docs to the trash: {e}"))
 }

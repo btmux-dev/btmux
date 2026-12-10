@@ -20,7 +20,7 @@ pub(crate) mod log;
 mod watch;
 pub use watch::spawn;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -125,6 +125,8 @@ struct Inner {
     path: Option<PathBuf>,
     /// `<state dir>/epics`, where folders go.
     dir: Option<PathBuf>,
+    /// Epics being deleted, which no task may join.
+    claimed: HashSet<EpicId>,
 }
 
 /// Every epic, saved to `epics.json` on each change and broadcast.
@@ -200,20 +202,53 @@ impl Epics {
     }
 
     /// Adds the epic `make` returns, given its number.
+    #[cfg(test)]
     pub(crate) fn insert(&self, make: impl FnOnce(EpicId) -> Epic) -> EpicId {
+        let id = self.reserve();
+        self.add(make(id));
+        id
+    }
+
+    /// Takes the next number, saved so it's never given out again, for an
+    /// epic `add` publishes once its folder is ready.
+    pub(crate) fn reserve(&self) -> EpicId {
         let mut inner = self.inner.lock().unwrap();
         let id = inner.saved.next_id.max(1);
         inner.saved.next_id = id + 1;
-        inner.saved.epics.push(make(id));
+        Self::save(&inner);
+        id
+    }
+
+    /// Lists `epic`, which tasks may join from now on.
+    pub(crate) fn add(&self, epic: Epic) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.saved.epics.push(epic);
         Self::save(&inner);
         drop(inner);
         self.publish();
-        id
+    }
+
+    /// Claims epic `id` for deletion: tasks can't join it until `release`
+    /// or `remove`. Taken under the tasks lock, as joins are checked.
+    pub(crate) fn claim(&self, id: EpicId) -> Result<(), String> {
+        let mut inner = self.inner.lock().unwrap();
+        if !inner.saved.epics.iter().any(|e| e.id == id) {
+            return Err(format!("No epic E{id}"));
+        }
+        if !inner.claimed.insert(id) {
+            return Err(format!("E{id} is being deleted already"));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn release(&self, id: EpicId) {
+        self.inner.lock().unwrap().claimed.remove(&id);
     }
 
     /// Forgets epic `id`.
     pub(crate) fn remove(&self, id: EpicId) {
         let mut inner = self.inner.lock().unwrap();
+        inner.claimed.remove(&id);
         inner.saved.epics.retain(|e| e.id != id);
         Self::save(&inner);
         drop(inner);
@@ -237,6 +272,9 @@ impl Epics {
 
     /// Refuses unless epic `id` exists and is open, for a task joining it.
     pub(crate) fn check_joinable(&self, id: EpicId) -> Result<(), String> {
+        if self.inner.lock().unwrap().claimed.contains(&id) {
+            return Err(format!("E{id} is being deleted"));
+        }
         match self.get(id) {
             None => Err(format!("No epic E{id}")),
             Some(epic) if epic.state == EpicState::Closed => {
