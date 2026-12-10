@@ -326,7 +326,8 @@ Every option with its default, as `btmux generate-config` prints it. Uncomment a
 # prompt-suggestions = true   # show the agent's guess at your next prompt (Claude Code); off, it isn't asked
 
 # Language servers for the native editor. Built in: rust-analyzer,
-# typescript-language-server, ty and ruff, gopls, clangd, roslyn (C#,
+# typescript-language-server (or tsc, TypeScript 7's own, in projects with
+# it), ty and ruff, gopls, clangd, roslyn (C#,
 # Microsoft.CodeAnalysis.LanguageServer or roslyn-language-server),
 # lua-language-server, nil, bash-language-server, taplo, just-lsp,
 # yaml-language-server, the vscode-langservers-extracted servers (JSON, CSS,

@@ -642,10 +642,18 @@ impl Inner {
             b.language_id = Some(target.language_id);
         }
         let mut ids = Vec::new();
-        for (name, root) in target.servers {
-            let Some(server_config) = config.servers.get(&name).cloned() else {
+        for config::TargetServer {
+            name,
+            root,
+            program,
+        } in target.servers
+        {
+            let Some(mut server_config) = config.servers.get(&name).cloned() else {
                 continue;
             };
+            if let Some(program) = program {
+                server_config.command = program.to_string_lossy().into_owned();
+            }
             let key = (name.clone(), root.clone(), target.sandbox.clone());
             let id = match self.lsp.by_key.get(&key) {
                 Some(id) => *id,

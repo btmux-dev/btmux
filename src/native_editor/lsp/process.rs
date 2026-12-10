@@ -138,11 +138,18 @@ async fn on_host(
 
 /// The first of the server's programs (its command, then its fallbacks)
 /// found on `PATH`, else the shell's, with the shell's `PATH` if it was there.
+/// An absolute path is taken as is.
 pub async fn locate(
     config: &LanguageServerConfig,
     shell: &str,
 ) -> Option<(PathBuf, Option<OsString>)> {
     for program in config.programs() {
+        if std::path::Path::new(program).is_absolute() {
+            if std::path::Path::new(program).is_file() {
+                return Some((program.into(), None));
+            }
+            continue;
+        }
         let program = OsString::from(program);
         let [shell_path] = crate::agent_limits::programs_paths(
             shell,
@@ -453,6 +460,25 @@ mod tests {
             .status()
             .unwrap();
         assert_eq!(status.code(), Some(NOT_FOUND));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn absolute_commands_skip_the_path_search() {
+        let (dir, tool) = crate::health::tests::test_script("exit 0", 0o755);
+        let config = LanguageServerConfig {
+            command: tool.to_str().unwrap().into(),
+            ..Default::default()
+        };
+        // No shell asked, as the shell would fail.
+        let found = locate(&config, "/btmux-no-such-shell").await;
+        assert_eq!(found, Some((tool.clone(), None)));
+        let config = LanguageServerConfig {
+            command: dir.join("missing").to_str().unwrap().into(),
+            ..Default::default()
+        };
+        assert_eq!(locate(&config, "/btmux-no-such-shell").await, None);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

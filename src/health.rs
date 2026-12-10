@@ -633,11 +633,11 @@ fn language_servers() -> Vec<(String, LanguageServerConfig, String)> {
                 .map(|l| l.name.as_str())
                 .collect();
             (!languages.is_empty() && !server.command.is_empty()).then(|| {
-                (
-                    name.clone(),
-                    server.clone(),
-                    format!("The native editor's {}.", languages.join(", ")),
-                )
+                let mut purpose = format!("The native editor's {}.", languages.join(", "));
+                if name == "typescript-language-server" && !config.typescript_7.is_empty() {
+                    purpose.push_str(" Workspaces with TypeScript 7 run its own server instead.");
+                }
+                (name.clone(), server.clone(), purpose)
             })
         })
         .collect()
