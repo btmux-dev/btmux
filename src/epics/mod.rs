@@ -213,7 +213,16 @@ impl Epics {
     /// epic `add` publishes once its folder is ready.
     pub(crate) fn reserve(&self) -> EpicId {
         let mut inner = self.inner.lock().unwrap();
-        let id = inner.saved.next_id.max(1);
+        // Past every listed epic and folder, should epics.json be lost.
+        let listed = inner.saved.epics.iter().map(|e| e.id).max().unwrap_or(0);
+        let mut id = inner.saved.next_id.max(listed + 1).max(1);
+        while inner
+            .dir
+            .as_ref()
+            .is_some_and(|d| folder_of(d, id).exists())
+        {
+            id += 1;
+        }
         inner.saved.next_id = id + 1;
         Self::save(&inner);
         id

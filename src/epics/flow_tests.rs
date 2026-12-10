@@ -583,8 +583,9 @@ async fn deleting_claims_the_epic_and_creating_lists_it_once_ready() {
 
     // An epic whose folder can't be made is never listed.
     let mut events = state.read().await.events().subscribe();
-    let next = state.read().await.epics.reserve() + 1;
-    std::fs::write(scratch.path().join(next.to_string()), "in the way").unwrap();
+    let blocked = scratch.path().join("blocked");
+    std::fs::write(&blocked, "in the way").unwrap();
+    state.read().await.epics.set_dir(blocked.join("epics"));
     let new = NewEpic {
         title: "Blocked".into(),
         body: String::new(),
@@ -595,4 +596,20 @@ async fn deleting_claims_the_epic_and_creating_lists_it_once_ready() {
     while let Ok(message) = events.try_recv() {
         assert!(!message.contains("Blocked"), "{message}");
     }
+}
+
+#[tokio::test]
+async fn numbers_skip_folders_left_behind() {
+    let (state, scratch) = app().await;
+    let id = epic(&state, "Keep me").await;
+    let dir = state.read().await.epics.dir(id).unwrap();
+    // epics.json lost: the old folder keeps its number.
+    let mgr = manager();
+    mgr.epics.set_dir(scratch.path().to_path_buf());
+    let state = Arc::new(RwLock::new(mgr));
+    let next = epic(&state, "").await;
+    assert_ne!(next, id);
+    assert!(std::fs::read_to_string(dir.join("index.md"))
+        .unwrap()
+        .contains("Keep me"));
 }

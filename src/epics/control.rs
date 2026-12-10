@@ -258,7 +258,6 @@ async fn create_inner(state: &AppState, new: NewEpic) -> Result<EpicSummary, Str
         folder::create(&dir, &title, &new.body).await
     };
     if let Err(error) = created {
-        let _ = tokio::fs::remove_dir_all(&dir).await;
         return Err(format!("Can't create the epic's docs: {error}"));
     }
     refresh(&epics, id).await;

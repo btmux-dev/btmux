@@ -70,9 +70,23 @@ async fn git(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
 /// Creates the folder with `index.md` (the title and `body`), an empty
 /// `log.md`, and a `.gitignore` for prompt files, as its first commit.
 pub async fn create(dir: &Path, title: &str, body: &str) -> Result<String, String> {
-    tokio::fs::create_dir_all(dir)
+    if let Some(parent) = dir.parent() {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|e| format!("Can't create {}: {e}", parent.display()))?;
+    }
+    // Never another epic's folder.
+    tokio::fs::create_dir(dir)
         .await
         .map_err(|e| format!("Can't create {}: {e}", dir.display()))?;
+    let made = fill(dir, title, body).await;
+    if made.is_err() {
+        let _ = tokio::fs::remove_dir_all(dir).await;
+    }
+    made
+}
+
+async fn fill(dir: &Path, title: &str, body: &str) -> Result<String, String> {
     let mut index = format!("# {title}\n");
     if !body.trim().is_empty() {
         index.push('\n');
