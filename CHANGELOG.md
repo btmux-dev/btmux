@@ -79,7 +79,8 @@ actions, saved state, and API types can change in any release.
   its pages, which replace its tabs: **Needs you** (new, the tasks waiting
   on you), Epics, Tasks, Workspaces, Live panes, and Usage, with counts, a
   **+** to create, and recent tasks and epics. The status bar, key bar, and
-  phone dock show only in Panes, and the Tasks filter moved into its header.
+  phone dock show only in Panes; the Tasks filter moved into the Agents
+  header, and its key hints behind a keyboard button there.
 - The task timeline shows the time a task waited for the tasks it runs after
   as its own dashed bar, **Waiting on tasks**, rather than as setup, and a
   task still blocked shows on the timeline with a bar that grows until it
