@@ -160,7 +160,7 @@ even with `--cancel-tasks`. If removing the workspace fails after the epic
 closed, close it again to retry; until then the planner keeps its limits. A
 reopened epic can start a new planner.
 Its workspace can't be cleaned up on its own while the epic is open, nor
-promoted to a task.
+promoted to a task, nor retried once the epic closed.
 
 ## Lifecycle
 

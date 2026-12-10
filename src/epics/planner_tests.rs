@@ -525,6 +525,27 @@ async fn a_failed_cleanup_is_retried_by_closing_again() {
     state.read().await.epics.update(mine, |e| {
         e.state = EpicState::Closed;
     });
+    // Retrying its agent would start a planner for a closed epic.
+    state.read().await.workspaces.update(ws, |w| {
+        w.agent = Some(crate::workspaces::WorkspaceAgent {
+            interface: crate::workspaces::WorkspaceInterface::Terminal,
+            cli: crate::tasks::AgentCli::Claude,
+            model: None,
+            effort: None,
+            prompt: None,
+            pane_id: None,
+            chat_id: None,
+            error: Some("failed".into()),
+            launched_at: None,
+        });
+    });
+    let retry = crate::workspaces::control::WorkspaceAction::Retry;
+    let refused = crate::workspaces::control::act(&state, ws, retry, Default::default())
+        .await
+        .err()
+        .unwrap()
+        .message();
+    assert!(refused.contains("isn't open"), "{refused}");
     let planner = from(pane);
     assert_eq!(
         crate::tasks::control::role_of(&state, planner).await,

@@ -586,16 +586,25 @@ pub async fn act(
                 owner.describe()
             )));
         }
-        // A planner's is retried, and deleted once cleaned up, as a
-        // standalone one is; cleaned up only once its epic closed.
+        // A planner's is retried while its epic is open, which starts its
+        // agent, and cleaned up only once it closed; deleted once cleaned up,
+        // as a standalone one is.
         let allowed = match (owner, &action) {
             (_, WorkspaceAction::Open | WorkspaceAction::Refresh) => true,
             (Owner::Task(_), _) => false,
-            (Owner::Epic(_), WorkspaceAction::Retry | WorkspaceAction::Delete) => true,
+            (Owner::Epic(_), WorkspaceAction::Delete) => true,
+            (Owner::Epic(epic), WorkspaceAction::Retry) => {
+                crate::epics::planner::wanted(&*state.read().await, epic)
+            }
             (Owner::Epic(epic), _) => !crate::epics::planner::wanted(&*state.read().await, epic),
         };
         if !allowed {
-            return Err(ActError::conflict(owned_message(id, owner)));
+            return Err(ActError::conflict(match (owner, &action) {
+                (Owner::Epic(epic), WorkspaceAction::Retry) => {
+                    format!("E{epic} isn't open, so its planner doesn't start: clean W{id} up")
+                }
+                _ => owned_message(id, owner),
+            }));
         }
     }
     match action {
