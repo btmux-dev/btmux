@@ -391,7 +391,9 @@ impl BtmuxMcpServer {
         }
     }
 
-    #[tool(description = "List all sessions (id and name).")]
+    #[tool(
+        description = "List all sessions: id, name, runtime, and owner (set on system sessions btmux keeps for an epic, which can't be renamed)."
+    )]
     async fn list_sessions(&self) -> Result<CallToolResult, ErrorData> {
         let mgr = self.state.read().await;
         ok_json(mgr.session_summaries())
@@ -1059,7 +1061,7 @@ impl BtmuxMcpServer {
     }
 
     #[tool(
-        description = "Start compacting an epic's docs: an agent rewrites one doc, or every included doc, shorter (keeping decisions, interfaces, and open questions; log.md becomes one summary entry), in a worktree of its folder, as a chat in a window of the epics session. Nothing changes until the user reviews the diff on the epic's page and accepts it. One compaction at a time. Compact only when the user asked for it, or when they agreed the context is too large."
+        description = "Start compacting an epic's docs: an agent rewrites one doc, or every included doc, shorter (keeping decisions, interfaces, and open questions; log.md becomes one summary entry), in a worktree of its folder, as a chat in a window of the epic's system session (named \"Epic #N\"). Nothing changes until the user reviews the diff on the epic's page and accepts it. One compaction at a time. Compact only when the user asked for it, or when they agreed the context is too large."
     )]
     async fn compact_epic(
         &self,

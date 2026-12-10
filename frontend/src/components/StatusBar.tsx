@@ -4,10 +4,12 @@ import { TabList, Tab } from '@astryxdesign/core/TabList';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Button } from '@astryxdesign/core/Button';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
+import { Token } from '@astryxdesign/core/Token';
+import { SYSTEM_SESSION_TIP } from '../state/sessionNavigation';
 import { Spinner } from './Spinner';
 import { KeyCap } from './KeyHint';
 import { HStack } from '@astryxdesign/core/Layout';
-import { Activity, Box, Cast, Ellipsis, FolderOpen, GitBranch, Globe, Grid2X2, Menu } from 'lucide-react';
+import { Activity, Box, Cast, Cog, Ellipsis, FolderOpen, GitBranch, Globe, Grid2X2, Menu } from 'lucide-react';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
@@ -124,6 +126,17 @@ export function StatusBar({ sessionId, send }: { sessionId: string; send: (messa
           else state().setSwitcherOpen(true);
         }}
       />
+      {session.owner && (
+        // Narrow, just its icon.
+        <Token
+          label="system"
+          size="sm"
+          color="teal"
+          icon={<Cog />}
+          isLabelHidden={narrow}
+          description={SYSTEM_SESSION_TIP}
+        />
+      )}
       <ToggleButton
         label="Overview"
         isIconOnly

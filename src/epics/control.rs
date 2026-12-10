@@ -885,6 +885,16 @@ pub async fn delete(state: &AppState, id: EpicId) -> Result<(), String> {
         })?;
         mgr.epics.clone()
     };
+    // Its compaction's pane may be the server's last, which can't close.
+    {
+        let mut mgr = state.write().await;
+        let before = mgr.sessions.len();
+        mgr.outlive_owned_session(crate::session::SessionOwner::Epic { id })
+            .await;
+        if mgr.sessions.len() != before {
+            crate::ws::control::broadcast_state(&mgr);
+        }
+    }
     if let Err(error) = super::compact::discard_any(state, &epics, id).await {
         epics.release(id);
         return Err(format!("Can't discard E{id}'s compaction: {error}"));
@@ -907,6 +917,14 @@ pub async fn delete(state: &AppState, id: EpicId) -> Result<(), String> {
             .workspaces
             .retain(|w| !(w.owner == owned && w.cleaned_up()));
     });
+    drop(mgr);
+    let mut mgr = state.write().await;
+    if mgr
+        .kill_owned_session(crate::session::SessionOwner::Epic { id })
+        .await
+    {
+        crate::ws::control::broadcast_state(&mgr);
+    }
     Ok(())
 }
 

@@ -355,6 +355,16 @@
           "404": {
             "description": "No such session"
           },
+          "409": {
+            "description": "It is a system session",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "413": {
             "description": "A body over the size limit",
             "content": {
@@ -4749,7 +4759,7 @@
           "Epics"
         ],
         "summary": "Act on an epic",
-        "description": "Closes or reopens it, deletes it (its folder goes to the trash and its tasks leave it), starts every draft, cancels every unfinished task, starts its planner, switches a doc between included in full and listed by reference, or compacts its docs. Closing and deleting are refused while a task is unfinished, unless closing with `cancel_tasks`; group actions name the tasks that failed. Closing cleans up its planner's workspace, refused while it has uncommitted changes, unpushed commits, or programs running (but the planner) unless `force`; deleting is refused while that workspace is there. From the panes of an unfinished task only docs switches and reopening are allowed; from its planner's, docs switches, closing without canceling tasks or `force`, and starting drafts if the epic lets it; from another planner's, nothing. `compact` starts an agent rewriting a doc, or every included doc, shorter in a worktree of the folder; once it finishes, `accept` merges what it did as one commit, keeping edits made meanwhile, and `discard` deletes it. Both name the compaction's `number`; `accept` also names the `head` reviewed and is refused if it moved since, or while the compaction changed files it wasn't asked to. Docs both changed need a side in `resolutions`, which count only while `current`, the folder's commit the conflicts were shown at, is still its head. Tasks' agents and planners may start a compaction (a planner, of its own epic's docs) but not accept or discard one, nor may the compaction's own agent; cleanup (window, worktree, branch) is retried until it succeeds.",
+        "description": "Closes or reopens it, deletes it (its folder goes to the trash, its system session is killed with every window in it, and its tasks leave it), starts every draft, cancels every unfinished task, starts its planner, switches a doc between included in full and listed by reference, or compacts its docs. Closing and deleting are refused while a task is unfinished, unless closing with `cancel_tasks`; group actions name the tasks that failed. Closing cleans up its planner's workspace, refused while it has uncommitted changes, unpushed commits, or programs running (but the planner) unless `force`; deleting is refused while that workspace is there. From the panes of an unfinished task only docs switches and reopening are allowed; from its planner's, docs switches, closing without canceling tasks or `force`, and starting drafts if the epic lets it; from another planner's, nothing. `compact` starts an agent rewriting a doc, or every included doc, shorter in a worktree of the folder; once it finishes, `accept` merges what it did as one commit, keeping edits made meanwhile, and `discard` deletes it. Both name the compaction's `number`; `accept` also names the `head` reviewed and is refused if it moved since, or while the compaction changed files it wasn't asked to. Docs both changed need a side in `resolutions`, which count only while `current`, the folder's commit the conflicts were shown at, is still its head. Tasks' agents and planners may start a compaction (a planner, of its own epic's docs) but not accept or discard one, nor may the compaction's own agent; cleanup (window, worktree, branch) is retried until it succeeds.",
         "operationId": "act-on-an-epic",
         "parameters": [
           {
@@ -10683,6 +10693,17 @@
           "session_name": {
             "type": "string"
           },
+          "session_owner": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SessionOwner",
+                "description": "Set on a system session."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "window_id": {
             "type": "string",
             "format": "uuid"
@@ -12011,6 +12032,30 @@
           }
         }
       },
+      "SessionOwner": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "An epic's session, where its compactions run.",
+            "required": [
+              "id",
+              "type"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/u64"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "epic"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "What a system session exists for. btmux creates it when needed, finds it\nby owner (never by name), and kills it with its owner."
+      },
       "SessionRef": {
         "type": "object",
         "required": [
@@ -12047,6 +12092,17 @@
           "runtime": {
             "$ref": "#/components/schemas/Runtime"
           },
+          "owner": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SessionOwner",
+                "description": "Set on a system session."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "windows": {
             "type": "array",
             "items": {
@@ -12077,6 +12133,17 @@
           },
           "runtime": {
             "$ref": "#/components/schemas/Runtime"
+          },
+          "owner": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SessionOwner",
+                "description": "Set on a system session."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

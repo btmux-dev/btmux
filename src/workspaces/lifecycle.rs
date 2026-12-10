@@ -285,7 +285,8 @@ pub(crate) async fn session(state: &AppState, ws: &Workspace, root: &Path) -> (U
     };
     let existing = local()
         .find(|s| Some(s.id) == ws.session_id)
-        .or_else(|| local().find(|s| s.name == name))
+        // A system session is its owner's, whatever its name.
+        .or_else(|| local().find(|s| s.name == name && s.owner.is_none()))
         .map(|s| s.id);
     match existing {
         Some(id) => (id, ws.created_session && Some(id) == ws.session_id),
@@ -581,5 +582,24 @@ mod tests {
             .await
             .is_err());
         let _ = std::fs::remove_dir_all(parent);
+    }
+
+    #[tokio::test]
+    async fn a_system_session_is_never_a_repositorys() {
+        let mut mgr = crate::tasks::tests::manager();
+        let owner = crate::session::SessionOwner::Epic { id: 3 };
+        mgr.open_owned_window(owner, "w".into(), None)
+            .await
+            .unwrap();
+        let system = mgr.owned_session(owner).unwrap();
+        let ws = Workspace::new(1, "t".into(), "/tmp/Epic #3".into(), None);
+        let state: AppState = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
+        let (id, created) = session(&state, &ws, Path::new("/tmp/Epic #3")).await;
+        assert!(created && id != system);
+        let mgr = state.read().await;
+        assert_eq!(
+            mgr.sessions.iter().find(|s| s.id == id).unwrap().name,
+            "Epic #3-2"
+        );
     }
 }

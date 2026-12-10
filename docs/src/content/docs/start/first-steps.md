@@ -85,6 +85,11 @@ In the switcher, press `/` to filter by session, window, repository, or branch.
 Enter switches to the selected row. Use `c` to create, `m` to rename, or `x`
 to close.
 
+Sessions with a **system** token are btmux's own, such as
+[an epic's](../agents/epics.md#the-epics-session). The switcher and the side
+nav list them after yours, and `<prefix> + (` / `)` skip them. Use them like
+any session, but they can't be renamed.
+
 ![The session switcher: a tree of sessions and windows with branch tokens, and a preview of the selected window](../../../assets/screenshots/session-switcher-dark.png)
 ![The session switcher: a tree of sessions and windows with branch tokens, and a preview of the selected window](../../../assets/screenshots/session-switcher-light.png)
 

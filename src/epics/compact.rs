@@ -29,8 +29,6 @@ use crate::AppState;
 /// How long a launched agent may take to show up before it counts as stopped.
 const START_GRACE: Duration = Duration::from_secs(60);
 const TICK: Duration = Duration::from_secs(3);
-/// The session compactions' windows open in.
-const SESSION: &str = "epics";
 
 /// Where a compaction is.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -920,7 +918,7 @@ fn ended(reason: crate::chat::event::TurnEnd, message: Option<String>) -> Option
     })
 }
 
-/// Opens the agent's window in the `epics` session (made if missing), in
+/// Opens the agent's window in the epic's session (made if missing), in
 /// the worktree; returns its pane.
 async fn open_window(
     state: &AppState,
@@ -930,41 +928,13 @@ async fn open_window(
 ) -> Result<Uuid, String> {
     let name = format!("E{id} {}", branch(number));
     let mut mgr = state.write().await;
-    let session = mgr
-        .sessions
-        .iter()
-        .find(|s| s.name == SESSION && matches!(s.runtime, crate::session::Runtime::Local))
-        .map(|s| s.id);
-    let pane = match session {
-        Some(session) => mgr
-            .create_window_with(
-                session,
-                Some(name),
-                Some(worktree.to_path_buf()),
-                false,
-                crate::pane_exit::Launch::default(),
-            )
-            .await
-            .map_err(|e| e.to_string())?
-            .ok_or("The epics session was closed")?,
-        None => {
-            let session = mgr
-                .create_session_in(
-                    Some(SESSION.into()),
-                    Some(worktree.to_path_buf()),
-                    Some(name),
-                    crate::session::Runtime::Local,
-                )
-                .await;
-            mgr.sessions
-                .iter()
-                .find(|s| s.id == session)
-                .and_then(|s| s.windows.first())
-                .and_then(|w| w.panes.first())
-                .map(|p| p.id)
-                .ok_or("The epics session has no pane")?
-        }
-    };
+    let pane = mgr
+        .open_owned_window(
+            crate::session::SessionOwner::Epic { id },
+            name,
+            Some(worktree.to_path_buf()),
+        )
+        .await?;
     broadcast_state(&mgr);
     Ok(pane)
 }

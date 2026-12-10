@@ -19,3 +19,18 @@ test('session cycling is a no-op without a distinct current neighbor', () => {
   expect(adjacentSession(sessions.slice(0, 1), 'one', 1)).toBeNull();
   expect(adjacentSession(sessions, 'missing', 1)).toBeNull();
 });
+
+test('session cycling skips system sessions', () => {
+  const epic = { type: 'epic' as const, id: 1 };
+  const withSystem = [
+    { id: 'one', name: 'One', owner: null },
+    { id: 'epic', name: 'Epic #1', owner: epic },
+    { id: 'two', name: 'Two', owner: null },
+  ];
+  expect(adjacentSession(withSystem, 'one', 1)?.id).toBe('two');
+  expect(adjacentSession(withSystem, 'two', -1)?.id).toBe('one');
+  // From a system session, to the user's around it.
+  expect(adjacentSession(withSystem, 'epic', 1)?.id).toBe('two');
+  expect(adjacentSession(withSystem, 'epic', -1)?.id).toBe('one');
+  expect(adjacentSession(withSystem.slice(0, 2), 'one', 1)).toBeNull();
+});

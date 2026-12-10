@@ -7,6 +7,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { Text } from '@astryxdesign/core/Text';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Token } from '@astryxdesign/core/Token';
+import { InfoTip } from '@astryxdesign/core/InfoTip';
 import { AspectRatio } from '@astryxdesign/core/AspectRatio';
 import { Icon } from '@astryxdesign/core/Icon';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
@@ -18,6 +19,7 @@ import { PaneGit, SessionState } from '../state/types';
 import { WindowThumbnail } from './WindowThumbnail';
 import { SessionIcon } from './SessionIcon';
 import { sortSessions } from '../state/sessionMru';
+import { SYSTEM_SESSION_TIP } from '../state/sessionNavigation';
 import { sortWindows } from '../state/windowMru';
 import { getAnimations, getSessionSort, getWindowSort } from '../state/configDefaults';
 import { KeyHint } from './KeyHint';
@@ -305,6 +307,10 @@ export function SessionSwitcher({ send }: Props) {
       });
       return;
     }
+    if (sess.owner) {
+      useStore.getState().showToast(SYSTEM_SESSION_TIP, 'attention');
+      return;
+    }
     setOverlay({
       mode: 'prompt',
       title: 'rename-session',
@@ -449,6 +455,93 @@ export function SessionSwitcher({ send }: Props) {
   const c = chromePalette(config?.theme ?? null);
   const animations = getAnimations(config);
 
+  // System sessions come last (`sortSessions`), in a group of their own.
+  const firstSystem = rows.findIndex((row) => sessionById.get(row.sessionId)?.owner);
+  const selectedSystem = !!(selected && sessionById.get(selected.sessionId)?.owner);
+  const renderRow = (row: Row, i: number) => {
+    const isSelected = i === clampedIdx;
+    const sess = sessionById.get(row.sessionId);
+    if (!sess) return null;
+    if (row.kind === 'session') {
+      return (
+        <ListItem
+          key={`s-${row.sessionId}`}
+          ref={isSelected ? selectedRef : null}
+          label={
+            <RowLabel
+              name={sess.name}
+              gits={sessionRepos(sess)}
+              kind="repo"
+              max={2}
+              colors={colors}
+              counts={(repo) => repoCounts(sess, repo, statuses)}
+            />
+          }
+          isSelected={isSelected}
+          startContent={
+            <HStack gap={2} vAlign="center">
+              <Icon icon={row.expanded ? ChevronDown : ChevronRight} size="sm" color="secondary" />
+              <SessionIcon session={sess} />
+            </HStack>
+          }
+          endContent={
+            <HStack gap={1} vAlign="center">
+              {sess.owner && <Token label="system" size="sm" color="teal" />}
+              {sess.runtime.type === 'multipass' && <Token label="sandbox" size="sm" color="purple" />}
+              {sess.id === activeSession?.id && <Token label="attached" size="sm" color="blue" />}
+              <Badge variant="neutral" label={sess.windows.length} />
+            </HStack>
+          }
+          onClick={() => {
+            setSelectedIdx(i);
+            setSessionExpanded(row.sessionId, !row.expanded);
+          }}
+          onDoubleClick={() => activate(row)}
+        />
+      );
+    }
+    const win = sess.windows[row.windowIndex];
+    if (!win) return null;
+    const paneCount = win.panes.length;
+    return (
+      <ListItem
+        key={`w-${row.windowId}`}
+        ref={isSelected ? selectedRef : null}
+        label={
+          <RowLabel
+            name={win.name}
+            gits={windowWorktrees(win)}
+            kind="worktree"
+            max={1}
+            colors={colors}
+            counts={worktreeCounts}
+          />
+        }
+        isSelected={isSelected}
+        className="pl-8"
+        startContent={
+          <Token
+            label={String(row.displayIndex)}
+            size="sm"
+            className="tabular-nums"
+            color={win.id === activeWindowId ? 'blue' : 'gray'}
+          />
+        }
+        endContent={
+          <HStack gap={2} vAlign="center">
+            {win.zoomed_pane && <Icon icon={Maximize2} size="sm" color="secondary" label="Zoomed" />}
+            <Text color="secondary" className="min-w-[4.5em] text-end">
+              {paneCount} {paneCount === 1 ? 'pane' : 'panes'}
+            </Text>
+          </HStack>
+        }
+        // Touch has no double-click: a tap switches.
+        onClick={() => (touch ? activate(row) : setSelectedIdx(i))}
+        onDoubleClick={() => activate(row)}
+      />
+    );
+  };
+
   const tree = (
     <VStack gap={2}>
       {filterMode && (
@@ -469,90 +562,28 @@ export function SessionSwitcher({ send }: Props) {
       {rows.length === 0 ? (
         <Text color="secondary">{query ? `No sessions matching "${filterQuery.trim()}".` : 'No sessions.'}</Text>
       ) : (
-        <List density="compact">
-          {rows.map((row, i) => {
-            const isSelected = i === clampedIdx;
-            const sess = sessionById.get(row.sessionId);
-            if (!sess) return null;
-            if (row.kind === 'session') {
-              return (
-                <ListItem
-                  key={`s-${row.sessionId}`}
-                  ref={isSelected ? selectedRef : null}
-                  label={
-                    <RowLabel
-                      name={sess.name}
-                      gits={sessionRepos(sess)}
-                      kind="repo"
-                      max={2}
-                      colors={colors}
-                      counts={(repo) => repoCounts(sess, repo, statuses)}
-                    />
-                  }
-                  isSelected={isSelected}
-                  startContent={
-                    <HStack gap={2} vAlign="center">
-                      <Icon icon={row.expanded ? ChevronDown : ChevronRight} size="sm" color="secondary" />
-                      <SessionIcon session={sess} />
-                    </HStack>
-                  }
-                  endContent={
-                    <HStack gap={1} vAlign="center">
-                      {sess.runtime.type === 'multipass' && <Token label="sandbox" size="sm" color="purple" />}
-                      {sess.id === activeSession?.id && <Token label="attached" size="sm" color="blue" />}
-                      <Badge variant="neutral" label={sess.windows.length} />
-                    </HStack>
-                  }
-                  onClick={() => {
-                    setSelectedIdx(i);
-                    setSessionExpanded(row.sessionId, !row.expanded);
-                  }}
-                  onDoubleClick={() => activate(row)}
-                />
-              );
-            }
-            const win = sess.windows[row.windowIndex];
-            if (!win) return null;
-            const paneCount = win.panes.length;
-            return (
-              <ListItem
-                key={`w-${row.windowId}`}
-                ref={isSelected ? selectedRef : null}
-                label={
-                  <RowLabel
-                    name={win.name}
-                    gits={windowWorktrees(win)}
-                    kind="worktree"
-                    max={1}
-                    colors={colors}
-                    counts={worktreeCounts}
-                  />
-                }
-                isSelected={isSelected}
-                className="pl-8"
-                startContent={
-                  <Token
-                    label={String(row.displayIndex)}
-                    size="sm"
-                    className="tabular-nums"
-                    color={win.id === activeWindowId ? 'blue' : 'gray'}
-                  />
-                }
-                endContent={
-                  <HStack gap={2} vAlign="center">
-                    {win.zoomed_pane && <Icon icon={Maximize2} size="sm" color="secondary" label="Zoomed" />}
-                    <Text color="secondary" className="min-w-[4.5em] text-end">
-                      {paneCount} {paneCount === 1 ? 'pane' : 'panes'}
-                    </Text>
-                  </HStack>
-                }
-                // Touch has no double-click: a tap switches.
-                onClick={() => (touch ? activate(row) : setSelectedIdx(i))}
-                onDoubleClick={() => activate(row)}
-              />
-            );
-          })}
-        </List>
+        <>
+          {firstSystem !== 0 && (
+            <List density="compact">
+              {rows.slice(0, firstSystem < 0 ? undefined : firstSystem).map((row, i) => renderRow(row, i))}
+            </List>
+          )}
+          {firstSystem >= 0 && (
+            <List
+              density="compact"
+              header={
+                <HStack gap={1} vAlign="center" paddingInline={2}>
+                  <Text size="sm" color="secondary">
+                    System
+                  </Text>
+                  <InfoTip label="About system sessions" content={SYSTEM_SESSION_TIP} />
+                </HStack>
+              }
+            >
+              {rows.slice(firstSystem).map((row, i) => renderRow(row, i + firstSystem))}
+            </List>
+          )}
+        </>
       )}
     </VStack>
   );
@@ -646,9 +677,10 @@ export function SessionSwitcher({ send }: Props) {
                   <KeyHint keys={['n']} label="cancel" onPress={pressHint} />
                 </>
               ) : (
-                (filterMode ? FILTER_HINTS : HINTS).map(([keys, label]) => (
-                  <KeyHint key={label} keys={keys} label={label} onPress={pressHint} />
-                ))
+                (filterMode ? FILTER_HINTS : HINTS)
+                  // A system session's name is btmux's.
+                  .filter(([, label]) => !(label === 'rename' && selectedSystem && selected?.kind === 'session'))
+                  .map(([keys, label]) => <KeyHint key={label} keys={keys} label={label} onPress={pressHint} />)
               )}
             </HStack>
           </LayoutFooter>

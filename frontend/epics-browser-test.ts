@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Page } from 'playwright';
 import { launchBrowser, poll, settled, step, waitForAsync, writeConfig } from './browser-test-utils';
-import type { EpicView, TaskView } from './src/generated/protocol';
+import type { EpicView, SessionSnapshot, TaskView } from './src/generated/protocol';
 
 const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
 const token = process.env.BTMUX_AUTH_TOKEN;
@@ -294,14 +294,16 @@ try {
     await page1.locator('[data-epic-commit]').first().getByText('Revert "Edit design.md"').waitFor();
   });
 
-  /** Windows in the epics session, where compaction agents run. */
-  const compactionWindows = () =>
-    page.evaluate(async () => {
+  /** The epic's system session, where compaction agents run. */
+  const systemSession = async () => {
+    const sessions = await page.evaluate(async () => {
       const { useStore } = await import('/src/state/store.tsx' as string);
-      const session = useStore.getState().allSessions.find((s: { name: string }) => s.name === 'epics') as
-        { windows: { name: string }[] } | undefined;
-      return session?.windows.map((w) => w.name) ?? [];
+      return useStore.getState().allSessions;
     });
+    const epicId: EpicView['id'] = 1;
+    return (sessions as SessionSnapshot[]).find((s) => s.owner?.type === 'epic' && s.owner.id === epicId) ?? null;
+  };
+  const compactionWindows = async () => (await systemSession())?.windows.map((w) => w.name) ?? [];
   let compactCommit = '';
 
   await step('compacting a doc shows its diff and counts, and accepting keeps edits made meanwhile', async () => {
@@ -360,8 +362,16 @@ try {
     assert(readFileSync(path.join(await dir(), 'index.md'), 'utf8').endsWith(MEANWHILE));
   });
 
-  await step('discarding a compaction leaves the docs as they were', async () => {
-    const head = (await history())[0].id;
+  let head = '';
+  await step("a compaction runs in the epic's system session, grouped apart and skipped by cycling", async () => {
+    // A user session with its name is never the epic's.
+    const created = await fetch(`${url}/api/sessions`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Epic #1' }),
+    });
+    assert.equal(created.status, 200, await created.text());
+    head = (await history())[0].id;
     await page1.getByRole('tab', { name: /Docs/ }).click();
     await page1.getByRole('button', { name: 'Compact all' }).click();
     const confirm = page.getByRole('dialog', { name: "Compact E1's docs?" });
@@ -374,6 +384,76 @@ try {
     // One at a time.
     await page1.getByRole('tab', { name: /Docs/ }).click();
     assert(await page1.getByRole('button', { name: 'Compact all' }).isDisabled());
+    const system = (await systemSession())!;
+    assert.equal(system.name, 'Epic #1-2');
+    assert.deepEqual(
+      system.windows.map((w) => w.name),
+      ['E1 compact-2'],
+    );
+
+    await go(page, '/s/0');
+    await settled(page);
+    await page.evaluate(async () => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      useStore.getState().setSwitcherOpen(true);
+    });
+    const switcher = page.getByRole('dialog', { name: 'Sessions', exact: true });
+    const lists = switcher.getByRole('list');
+    await switcher.getByText('System', { exact: true }).waitFor();
+    assert.equal(await lists.count(), 2);
+    // The user's sessions, then the system group, with its token.
+    await lists.first().getByText('Epic #1', { exact: true }).waitFor();
+    assert.equal(await lists.first().getByText('system', { exact: true }).count(), 0);
+    const row = lists.last().getByRole('listitem').filter({ hasText: 'Epic #1-2' });
+    await row.getByText('system', { exact: true }).waitFor();
+    // Its rename isn't offered.
+    await switcher.getByText('rename', { exact: true }).waitFor();
+    await row.click();
+    await switcher.getByText('rename', { exact: true }).waitFor({ state: 'detached' });
+    await page.keyboard.press('Escape');
+    await switcher.waitFor({ state: 'hidden' });
+
+    // Cycling passes every user session, never the system one.
+    const users = await page.evaluate(async () => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      const sessions: { name: string; owner: unknown }[] = useStore.getState().allSessions;
+      return sessions.filter((s) => !s.owner).map((s) => s.name);
+    });
+    assert(users.includes('Epic #1') && users.length >= 2, JSON.stringify(users));
+    const at = (name: string) =>
+      page.waitForURL((u) => {
+        const route = `/s/${encodeURIComponent(name)}`;
+        return u.pathname === route || u.pathname.startsWith(`${route}/`);
+      });
+    const start = users.indexOf('0');
+    for (let i = 1; i <= users.length; i++) {
+      await page.keyboard.press('Control+a');
+      await page.keyboard.press(')');
+      await at(users[(start + i) % users.length]);
+    }
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('(');
+    await at(users[(start - 1 + users.length) % users.length]);
+    // Navigating to it works as for any session, and the status bar marks it.
+    await go(page, `/s/${encodeURIComponent(system.name)}`);
+    const toolbar = page.getByRole('toolbar', { name: 'Terminal controls' });
+    await toolbar.getByText('system', { exact: true }).waitFor();
+    // Narrow, it stays, as an icon.
+    await page.setViewportSize({ width: 700, height: 900 });
+    await waitForAsync(page, async () => {
+      const token = document.querySelector('[role="toolbar"] .astryx-token[aria-label="system"]');
+      const label = token?.querySelector('span');
+      return !!token?.querySelector('svg') && !!label && label.getBoundingClientRect().width <= 1;
+    });
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await go(page, '/agents/epics/1');
+    await page1.waitFor();
+  });
+
+  await step('discarding a compaction leaves the docs as they were', async () => {
+    const card = page1.locator('[data-epic-compaction="2"][data-compaction-phase="review"]');
+    const compaction = (await epic(page))!.compaction!;
+    await page1.getByRole('tab', { name: /Docs/ }).click();
     await page1.locator('[data-epic-compaction-link]').click();
     await card.getByRole('button', { name: 'Discard' }).click();
     await page.getByRole('dialog', { name: 'Discard compact-2?' }).getByRole('button', { name: 'Discard' }).click();

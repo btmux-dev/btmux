@@ -1303,6 +1303,7 @@ mod tests {
             id,
             name: name.into(),
             runtime: Default::default(),
+            owner: None,
             windows,
             active_window: 0,
         }

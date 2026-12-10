@@ -33,7 +33,7 @@ use crate::ws::control::ServerMessage;
 use crate::AppState;
 
 /// Bump on any change to the handoff file.
-pub const VERSION: u32 = 25;
+pub const VERSION: u32 = 26;
 const ENV: &str = "BTMUX_HANDOFF";
 
 struct Context {
@@ -743,6 +743,7 @@ mod tests {
             crate::pty::program_status::State::decl(&config),
             crate::pty::program_status::Kind::decl(&config),
             SessionSnapshot::decl(&config),
+            crate::session::SessionOwner::decl(&config),
             WindowSnapshot::decl(&config),
             PaneSnapshot::decl(&config),
             crate::session::PaneEditor::decl(&config),

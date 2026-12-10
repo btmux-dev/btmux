@@ -1738,7 +1738,7 @@ Commands:
   context     Print the context prompts quote, as a new agent of its tasks gets it, then its estimated token count on stderr
   include     Quote a doc in full in prompts (the default)
   reference   List a doc in prompts by path and first line only, for agents to read when they need it
-  compact     Have an agent rewrite a doc, or every included doc, shorter, in a worktree of the folder, as a chat in a window of the `epics` session. Nothing changes until you accept it
+  compact     Have an agent rewrite a doc, or every included doc, shorter, in a worktree of the folder, as a chat in a window of the epic's session. Nothing changes until you accept it
   accept      Merge the epic's compaction into its folder as one commit, keeping edits made meanwhile. Review it first on the epic's page, or with `git -C "$(btmux epic docs E3)" show compact-N`
   discard     Delete the epic's compaction: its agent, window, worktree, and branch
   start-all   Start every draft in the epic; dependencies still hold
@@ -1746,7 +1746,7 @@ Commands:
   close       Close an epic, keeping its docs, and clean up its planner's workspace. Refused while a task is unfinished, or the workspace has uncommitted changes, unpushed commits, or programs running but the planner
   planner     Manage an epic's planner
   reopen      Open a closed epic again
-  delete      Move an epic's docs folder to the trash and forget it; its tasks stay and leave it. Refused while a task is unfinished
+  delete      Move an epic's docs folder to the trash and forget it, killing its session with every window in it; its tasks stay and leave it. Refused while a task is unfinished
   help        Print this message or the help of the given subcommand(s)
 ```
 
@@ -1836,7 +1836,7 @@ Arguments:
 
 #### `btmux epic compact`
 
-Have an agent rewrite a doc, or every included doc, shorter, in a worktree of the folder, as a chat in a window of the `epics` session. Nothing changes until you accept it
+Have an agent rewrite a doc, or every included doc, shorter, in a worktree of the folder, as a chat in a window of the epic's session. Nothing changes until you accept it
 
 ```text
 Usage: btmux epic compact <ID> [DOC]
@@ -1938,7 +1938,7 @@ Arguments:
 
 #### `btmux epic delete`
 
-Move an epic's docs folder to the trash and forget it; its tasks stay and leave it. Refused while a task is unfinished
+Move an epic's docs folder to the trash and forget it, killing its session with every window in it; its tasks stay and leave it. Refused while a task is unfinished
 
 ```text
 Usage: btmux epic delete <ID>

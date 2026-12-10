@@ -483,12 +483,22 @@ while a Git operation is in progress (`folder::busy`), then commit pending
 edits first. `new_doc` creates folders one at a time, never through a
 symlink, refuses ignored paths, and checks the commit holds the doc. `Quoted::tokens` records the included
 tokens a step launched with.
+Each epic has a system session (`Session::owner`, `SessionOwner::Epic`,
+named `Epic #N` or a unique variant), local, made on first need
+(`open_owned_window`) and found by owner, never by name. Deleting the epic
+kills it with every window (`kill_owned_session`, which first makes a
+default session if it's the last); startup drops one whose epic is gone
+(`drop_orphaned_sessions`; the last session just loses its owner). Users
+may change it freely and kill it, but never rename it (`check_renamable`,
+for the control socket, REST, and so the CLI). The switcher and side nav
+list system sessions in their own group, and `next-session`/`prev-session`
+skip them.
 `compact.rs` runs compactions (`Epic::compaction`, one at a time, numbered
 by `Epic::compactions`): `compact` commits pending edits and records the
 base; its own loop (`compact::spawn`, a 3 s tick, woken by epic changes and
 agent statuses) reconciles each from saved state: `Starting` makes a
 worktree at `<epics root>/.compactions/<id>-<N>` on `compact-N` and a window
-in the `epics` session running `agent-host` with the prompt (`[epics]
+in the epic's system session running `agent-host` with the prompt (`[epics]
 compact-agent`, `[tasks] permissions`); `Running` waits for the chat's turn
 to end after it was asked (`Launched::seq`), then squashes what it left into
 one commit on the base (`folder::squash_worktree`) and counts tokens before

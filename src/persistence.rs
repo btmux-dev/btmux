@@ -189,6 +189,7 @@ mod agent_status_tests {
             id: Uuid::new_v4(),
             name: "test".to_string(),
             runtime: Default::default(),
+            owner: None,
             windows: vec![WindowSnapshot {
                 id: Uuid::new_v4(),
                 name: "shell".to_string(),
@@ -230,6 +231,7 @@ mod agent_status_tests {
             id: Uuid::new_v4(),
             name: "test".to_string(),
             runtime: Default::default(),
+            owner: None,
             windows: vec![WindowSnapshot {
                 id: Uuid::new_v4(),
                 name: "shell".to_string(),

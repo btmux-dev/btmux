@@ -204,17 +204,21 @@ impl Epics {
     }
 
     /// Loads `path` and keeps folders beside it, saving changes there from
-    /// now on.
-    pub fn load(&self, path: PathBuf) {
-        let saved = match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .map_err(|error| tracing::warn!("ignoring {}: {error}", path.display()))
-                .unwrap_or_default(),
-            Err(error) => {
-                if error.kind() != std::io::ErrorKind::NotFound {
-                    tracing::warn!("cannot read {}: {error}", path.display());
+    /// now on. False if it couldn't be read or parsed, so the list is empty
+    /// without saying the epics are gone.
+    pub fn load(&self, path: PathBuf) -> bool {
+        let (saved, read) = match std::fs::read(&path) {
+            Ok(bytes) => match serde_json::from_slice(&bytes) {
+                Ok(saved) => (saved, true),
+                Err(error) => {
+                    tracing::warn!("ignoring {}: {error}", path.display());
+                    (Saved::default(), false)
                 }
-                Saved::default()
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (Saved::default(), true),
+            Err(error) => {
+                tracing::warn!("cannot read {}: {error}", path.display());
+                (Saved::default(), false)
             }
         };
         let mut inner = self.inner.lock().unwrap();
@@ -223,6 +227,7 @@ impl Epics {
         inner.path = Some(path);
         drop(inner);
         self.publish();
+        read
     }
 
     /// Keeps folders in `dir` without saving epics, for tests.
@@ -447,6 +452,19 @@ impl Epics {
     }
 }
 
+/// Loads the epics at `path`, then drops system sessions whose epic is
+/// gone, as when a deletion was cut short. If the file can't be read, no
+/// session counts as orphaned.
+pub fn load_and_prune(mgr: &mut crate::session::manager::SessionManager, path: PathBuf) {
+    if !mgr.epics.load(path) {
+        return;
+    }
+    let epics = mgr.epics.clone();
+    mgr.drop_orphaned_sessions(|owner| match owner {
+        crate::session::SessionOwner::Epic { id } => epics.get(id).is_some(),
+    });
+}
+
 /// Epic `id`'s folder in `root`.
 pub fn folder_of(root: &Path, id: EpicId) -> PathBuf {
     root.join(id.to_string())
@@ -565,5 +583,46 @@ mod tests {
         again.load(path);
         assert_eq!(again.list(), epics.list());
         assert_eq!(again.insert(|id| new_epic(id, "Two".into(), None)), 2);
+    }
+
+    /// Startup drops a system session whose epic is gone, but not when the
+    /// epics couldn't be read.
+    #[tokio::test]
+    async fn orphans_are_dropped_only_from_a_registry_that_loaded() {
+        use crate::session::SessionOwner;
+        let dir = Scratch::new();
+        let path = dir.path().join(FILE_NAME);
+        let owner = SessionOwner::Epic { id: 4 };
+        let mut mgr = crate::tasks::tests::manager();
+        mgr.create_session(None).await;
+        mgr.open_owned_window(owner, "w".into(), None)
+            .await
+            .unwrap();
+        let session = mgr.owned_session(owner).unwrap();
+        mgr.create_window(session).await;
+
+        std::fs::write(&path, "{ not json").unwrap();
+        load_and_prune(&mut mgr, path.clone());
+        assert_eq!(mgr.owned_session(owner), Some(session));
+        assert_eq!(
+            mgr.sessions
+                .iter()
+                .find(|s| s.id == session)
+                .unwrap()
+                .windows
+                .len(),
+            2
+        );
+        // Unreadable, not missing: a directory.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        load_and_prune(&mut mgr, path.clone());
+        assert_eq!(mgr.owned_session(owner), Some(session));
+
+        // Read, without the epic: it goes.
+        std::fs::remove_dir(&path).unwrap();
+        load_and_prune(&mut mgr, path);
+        assert_eq!(mgr.owned_session(owner), None);
+        assert_eq!(mgr.sessions.len(), 1);
     }
 }

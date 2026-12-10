@@ -12,6 +12,7 @@ import { useStore } from '../state/store';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
 import { PHONE_QUERY } from '../lib/touch';
 import { sortSessions, SESSION_MRU_EVENT } from '../state/sessionMru';
+import type { SessionState } from '../state/types';
 import { sortWindows, WINDOW_MRU_EVENT } from '../state/windowMru';
 import { getAnimations, getSessionSort, getWindowSort } from '../state/configDefaults';
 import { SessionNavItem } from './SessionNavItem';
@@ -71,6 +72,34 @@ export function AppFrame({ children, send }: { children: ReactNode; send: (messa
     state.setFileBrowserOpen(false);
     state.setMobileNavOpen(false);
   };
+  const sorted = sortSessions(sessions, getSessionSort(config));
+  const userSessions = sorted.filter((session) => !session.owner);
+  const systemSessions = sorted.filter((session) => session.owner);
+  const sessionItem = (session: SessionState) => (
+    <SessionNavItem
+      key={session.id}
+      session={session}
+      collapsed={collapsed}
+      isSelected={session.id === active?.id}
+      onClick={() => {
+        closeSurfaces(session.windows[session.active_window]?.id);
+        navigate(`/s/${encodeURIComponent(session.name)}`);
+      }}
+    >
+      {sortWindows(session.windows, getWindowSort(config)).map(({ win, index }, displayIndex) => (
+        <SideNavItem
+          key={win.id}
+          label={`${displayIndex} · ${win.name}`}
+          isSelected={session.id === active?.id && index === session.active_window}
+          onClick={() => {
+            closeSurfaces(win.id);
+            send({ type: 'switch_window', session_id: session.id, index });
+            navigate(`/s/${encodeURIComponent(session.name)}/w/${encodeURIComponent(win.name)}`);
+          }}
+        />
+      ))}
+    </SessionNavItem>
+  );
   const appearanceIndex = Math.max(
     0,
     APPEARANCES.findIndex(({ value }) => value === (config?.appearance ?? 'auto')),
@@ -257,35 +286,14 @@ export function AppFrame({ children, send }: { children: ReactNode; send: (messa
               }
             >
               {/* Session and window names are identifiers. */}
-              <div className="btm-mono contents">
-                {sortSessions(sessions, getSessionSort(config)).map((session) => (
-                  <SessionNavItem
-                    key={session.id}
-                    session={session}
-                    collapsed={collapsed}
-                    isSelected={session.id === active?.id}
-                    onClick={() => {
-                      closeSurfaces(session.windows[session.active_window]?.id);
-                      navigate(`/s/${encodeURIComponent(session.name)}`);
-                    }}
-                  >
-                    {sortWindows(session.windows, getWindowSort(config)).map(({ win, index }, displayIndex) => (
-                      <SideNavItem
-                        key={win.id}
-                        label={`${displayIndex} · ${win.name}`}
-                        isSelected={session.id === active?.id && index === session.active_window}
-                        onClick={() => {
-                          closeSurfaces(win.id);
-                          send({ type: 'switch_window', session_id: session.id, index });
-                          navigate(`/s/${encodeURIComponent(session.name)}/w/${encodeURIComponent(win.name)}`);
-                        }}
-                      />
-                    ))}
-                  </SessionNavItem>
-                ))}
-              </div>
+              <div className="btm-mono contents">{userSessions.map(sessionItem)}</div>
               {collapsed && <SideNavItem label="New session" icon={Plus} onClick={newSession} />}
             </SideNavSection>
+            {systemSessions.length > 0 && (
+              <SideNavSection title="System">
+                <div className="btm-mono contents">{systemSessions.map(sessionItem)}</div>
+              </SideNavSection>
+            )}
           </div>
         </SideNav>
       }
