@@ -6554,6 +6554,31 @@
           }
         }
       },
+      "Blocked": {
+        "type": "object",
+        "description": "A start that waited for its dependencies, for the timeline.",
+        "required": [
+          "after"
+        ],
+        "properties": {
+          "after": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/u64"
+            },
+            "description": "The tasks it waited for: unmerged when it started, or added while\nblocked. Kept when links change or their tasks are deleted."
+          },
+          "until": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix seconds when its dependencies were met; `None` while blocked,\nor if it was canceled blocked.",
+            "minimum": 0
+          }
+        }
+      },
       "ChatEvent": {
         "oneOf": [
           {
@@ -12778,6 +12803,17 @@
             ],
             "format": "int64",
             "minimum": 0
+          },
+          "blocked": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Blocked",
+                "description": "Set if this start waited, blocked, for its dependencies."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "phase": {
             "$ref": "#/components/schemas/Phase"

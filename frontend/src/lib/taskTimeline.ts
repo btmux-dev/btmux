@@ -2,9 +2,10 @@ import type { AgentUsage, ChecksRound, Step, TaskView as Task, Wait } from '../g
 import { ATTENTION_LABELS, stepLabel } from './tasks';
 
 /** What a timeline segment shows, colored by role rather than stage. */
-export type SegmentRole = 'setup' | 'plan' | 'implement' | 'review' | 'fix' | 'ci' | 'waiting' | 'merge';
+export type SegmentRole = 'blocked' | 'setup' | 'plan' | 'implement' | 'review' | 'fix' | 'ci' | 'waiting' | 'merge';
 
 export const ROLE_LABELS: Record<SegmentRole, string> = {
+  blocked: 'Waiting on tasks',
   setup: 'Setup',
   plan: 'Planning',
   implement: 'Implementing',
@@ -16,7 +17,17 @@ export const ROLE_LABELS: Record<SegmentRole, string> = {
 };
 
 /** Legend order, which is also the order of the categorical colors. */
-export const ROLES: SegmentRole[] = ['setup', 'plan', 'implement', 'review', 'fix', 'ci', 'waiting', 'merge'];
+export const ROLES: SegmentRole[] = [
+  'blocked',
+  'setup',
+  'plan',
+  'implement',
+  'review',
+  'fix',
+  'ci',
+  'waiting',
+  'merge',
+];
 
 export function stepRole(kind: Step['kind']): SegmentRole {
   switch (kind) {
@@ -58,6 +69,8 @@ export interface Segment {
   usage: AgentUsage | null;
   wait: Wait | null;
   round: ChecksRound | null;
+  /** The tasks a `blocked` segment waited for. */
+  after: number[] | null;
   /** Its span before clipping to a day, when it runs into the day before or after. */
   whole: { start: number; end: number } | null;
 }
@@ -76,6 +89,7 @@ const segment = (role: SegmentRole, start: number, end: number | null, now: numb
   usage: null,
   wait: null,
   round: null,
+  after: null,
   whole: null,
   ...extra,
 });
@@ -106,26 +120,38 @@ function subtractUsage(a: AgentUsage | null, b: (AgentUsage | null)[]): AgentUsa
   return Object.values(counts).every((v) => v === 0) && !cost_usd ? null : left;
 }
 
-/** Whether the task's row moves with the clock: it ran and hasn't finished. */
-export const isLive = (task: Task) => task.finished_at == null && task.phase !== 'draft' && task.phase !== 'blocked';
+/** Whether the task's row moves with the clock: it started and hasn't finished. */
+export const isLive = (task: Task) => task.finished_at == null && task.phase !== 'draft';
 
 /** When the task stops moving: when it finished, else now. */
 const taskEnd = (task: Task, now: number) => task.finished_at ?? now;
 
-/** Whether the timeline has anything to show for the task: drafts and blocked tasks haven't run. */
-export const hasTimeline = (task: Task) => task.phase !== 'draft' && task.phase !== 'blocked';
+/** Whether the timeline has anything to show for the task: drafts haven't started. */
+export const hasTimeline = (task: Task) => task.phase !== 'draft';
 
-/** The task's segments, from its own record: setup, step attempts and waits, checks, and the merge queue. */
+/**
+ * The task's segments, from its own record: waiting on its dependencies,
+ * setup, step attempts and waits, checks, and the merge queue.
+ */
 export function taskSegments(task: Task, now: number): Segment[] {
   if (!hasTimeline(task)) return [];
   const end = taskEnd(task, now);
   const fin = task.finished_at;
   const segments: Segment[] = [];
+  // Blocked at most once per start, from it: until its dependencies were met, it was canceled, or now.
+  const { blocked } = task;
+  if (blocked) {
+    const stop = blocked.until ?? (task.phase === 'blocked' ? null : fin);
+    segments.push(segment('blocked', task.created_at, stop, now, { after: blocked.after }));
+  }
+  // Canceled while blocked: setup never ran.
+  const setUp = !blocked || blocked.until != null;
+  const setupFrom = blocked?.until ?? task.created_at;
   const firstStart = task.steps.length
     ? Math.min(...task.steps.flatMap((s) => [s.started_at, ...s.attempts.map((a) => a.started_at)]))
     : null;
-  if (firstStart != null) segments.push(segment('setup', task.created_at, firstStart, now));
-  else if (task.phase === 'setup' || fin != null) segments.push(segment('setup', task.created_at, fin, now));
+  if (firstStart != null) segments.push(segment('setup', setupFrom, firstStart, now));
+  else if (setUp && (task.phase === 'setup' || fin != null)) segments.push(segment('setup', setupFrom, fin, now));
   task.steps.forEach((step, stepIndex) => {
     const role = stepRole(step.kind);
     step.attempts.forEach((attempt, index) => {
@@ -195,8 +221,7 @@ export const waitReason = (wait: Wait) => ATTENTION_LABELS[wait.reason];
 
 /**
  * Time spans [start, end] where agents or checks were at work. A wait cuts
- * out only its own task's work. Setup isn't work: a task's `created_at` may
- * be from long before it started, as a draft or blocked.
+ * out only its own task's work. Waiting on dependencies and setup aren't work.
  */
 function busySpans(segments: Segment[]): [number, number][] {
   const busy: [number, number][] = [];
@@ -205,7 +230,7 @@ function busySpans(segments: Segment[]): [number, number][] {
     if (w.role === 'waiting') waitsOf.set(w.task, [...(waitsOf.get(w.task) ?? []), w]);
   }
   for (const s of segments) {
-    if (s.role === 'waiting' || s.role === 'merge' || s.role === 'setup') continue;
+    if (s.role === 'waiting' || s.role === 'merge' || s.role === 'setup' || s.role === 'blocked') continue;
     const waits = waitsOf.get(s.task) ?? [];
     // Cut out the waits.
     let pieces: [number, number][] = [[s.start, s.end]];
@@ -317,8 +342,10 @@ export function timeScale(segments: Segment[], mode: TimeMode, width = DEFAULT_W
     cursor = Math.max(cursor, b);
   }
   if (end > cursor) idle.push([cursor, end]);
-  // Split at waits and merge queues, so each long one keeps a break of its own rather than vanishing in a gap.
-  const cuts = segments.filter((s) => s.role === 'waiting' || s.role === 'merge').flatMap((s) => [s.start, s.end]);
+  // Split at waits, merge queues, and blocks, so each long one keeps a break of its own rather than vanishing in a gap.
+  const cuts = segments
+    .filter((s) => s.role === 'waiting' || s.role === 'merge' || s.role === 'blocked')
+    .flatMap((s) => [s.start, s.end]);
   const pieces = idle.flatMap(([a, b]) => {
     const inside = [...new Set(cuts.filter((t) => t > a && t < b))].sort((x, y) => x - y);
     const bounds = [a, ...inside, b];

@@ -543,6 +543,12 @@
 .btm-timeline-seg[data-timeline-segment='merge'] {
   background: color-mix(in oklab, var(--btm-seg) 35%, transparent);
 }
+.btm-timeline-seg[data-timeline-segment='blocked'] {
+  top: 25%;
+  bottom: 25%;
+  background: transparent;
+  border: 1px dashed var(--btm-seg);
+}
 .btm-timeline-seg[data-timeline-segment='waiting'] {
   --btm-seg: var(--color-text-primary);
   z-index: 1;

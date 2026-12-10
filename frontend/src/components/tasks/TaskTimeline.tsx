@@ -106,7 +106,7 @@ function useLiveNow(live: boolean, now: number) {
 }
 
 const TIMELINE_TIP =
-  'Each bar is a step’s agent at work, colored by its role; a faded bar is an attempt stopped by restarting the step. Hatched spans are time spent waiting on you, outlined ones the pull request’s checks, and muted ones the merge queue. Active time collapses the longest idle spans into break marks, as many as the width has room for; wall clock shows real time, with day boundaries.';
+  'Each bar is a step’s agent at work, colored by its role; a faded bar is an attempt stopped by restarting the step. Hatched spans are time spent waiting on you, outlined ones the pull request’s checks, muted ones the merge queue, and dashed ones waiting for the tasks it runs after. Active time collapses the longest idle spans into break marks, as many as the width has room for; wall clock shows real time, with day boundaries.';
 
 export function ModeSwitch({ mode, onChange }: { mode: TimeMode; onChange: (mode: TimeMode) => void }) {
   return (
@@ -171,6 +171,7 @@ function SegmentDetails({ segment, now }: { segment: Segment; now: number }) {
   );
   if (step && !wait) lines.push(formatStepUsage(segment.usage));
   if (round) lines.push(checksSummary(round));
+  if (segment.after?.length) lines.push(`After ${segment.after.map((id) => `#${id}`).join(', ')}`);
   const summary = step && !wait && !segment.faded ? step.report?.summary.split('\n', 1)[0] : null;
   return (
     <VStack gap={0.5} className="max-w-80">
@@ -443,7 +444,7 @@ export function TaskTimeline({
     () =>
       sorted.flatMap((task, i) => {
         const timed = index.tasks[i].days.size > 0 || index.tasks[i].openFrom != null;
-        // Drafts and blocked tasks have no time: they're listed with the latest day.
+        // Drafts have no time: they're listed with the latest day.
         if (!timed) return day === latest ? [{ task, segments: [] as Segment[] }] : [];
         if (day == null || !onDay(index.tasks[i], day, now)) return [];
         const segments = clipToDay(taskSegments(task, now), day);
