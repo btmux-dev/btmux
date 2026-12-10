@@ -28,8 +28,7 @@ import {
   sortEpics,
 } from '../../lib/epics';
 import { EpicPage, EpicTokens, PLANNER_BADGE, usePlannerState } from './EpicPage';
-import { NewEpicDialog } from './NewEpicDialog';
-import { NewTaskDialog } from './NewTaskDialog';
+import type { NewRequest } from '../../lib/newItem';
 import { TaskListRow, useNow } from './TasksView';
 
 interface Props {
@@ -42,9 +41,8 @@ interface Props {
   selectedId: number | null;
   /** Selects an epic, or none; `replace` replaces the history entry. */
   onSelect: (id: number | null, replace?: boolean) => void;
-  /** The New epic dialog's primary repository while it's open, else null. */
-  creating: string | null;
-  onCreatingChange: (repo: string | null) => void;
+  /** Opens the New dialog. */
+  onNew: (request: NewRequest) => void;
 }
 
 export interface EpicsKeys {
@@ -57,16 +55,7 @@ const OWN_KEYS =
   'input, textarea, select, [contenteditable="true"], [role="combobox"], [role="listbox"], [role="menu"]';
 
 /** Epics in the Agents view: each with its progress, planner, and docs' tokens, beside the selected one's page. */
-export function EpicsView({
-  send,
-  request,
-  onGoToPane,
-  keys,
-  selectedId,
-  onSelect,
-  creating,
-  onCreatingChange,
-}: Props) {
+export function EpicsView({ send, request, onGoToPane, keys, selectedId, onSelect, onNew }: Props) {
   const navigate = useNavigate();
   const epics = useStore((s) => s.epics);
   const epicsLoaded = useStore((s) => s.epicsLoaded);
@@ -97,9 +86,6 @@ export function EpicsView({
   const nothing = epics.length === 0;
   const showList = !narrow || (!selected && !nothing && !missing);
   const showDetail = !narrow || !!selected || nothing || missing;
-  // The epic a new task from the page joins.
-  const [creatingTaskIn, setCreatingTaskIn] = useState<number | null>(null);
-  const [creatingTask, setCreatingTask] = useState(false);
 
   useImperativeHandle(
     keys,
@@ -150,7 +136,7 @@ export function EpicsView({
         icon={<Icon icon={Layers} size="lg" color="secondary" />}
         title="No epics yet"
         description="An epic groups tasks toward one goal. Its docs are quoted in every prompt of its tasks' agents, and a planner agent can split the goal into tasks."
-        actions={<Button label="New epic" icon={<Plus />} onClick={() => onCreatingChange('')} />}
+        actions={<Button label="New epic" icon={<Plus />} onClick={() => onNew({ kind: 'epic' })} />}
       />
     </VStack>
   );
@@ -207,18 +193,6 @@ export function EpicsView({
 
   return (
     <HStack gap={4} className="h-full min-h-0" vAlign="stretch" data-epic-view>
-      <NewEpicDialog
-        isOpen={creating !== null}
-        repo={creating ?? ''}
-        onClose={() => onCreatingChange(null)}
-        onCreated={(id) => onSelect(id)}
-      />
-      <NewTaskDialog
-        isOpen={creatingTask}
-        onClose={() => setCreatingTask(false)}
-        request={request}
-        epic={creatingTaskIn}
-      />
       {showList && (
         <VStack className={narrow ? 'min-w-0 flex-1 overflow-auto' : 'w-80 shrink-0 overflow-auto'} gap={3}>
           {list}
@@ -244,10 +218,7 @@ export function EpicsView({
                   onSelect={() => navigate(taskPath(task.id))}
                 />
               )}
-              onNewTask={() => {
-                setCreatingTaskIn(selected.state === 'open' ? selected.id : null);
-                setCreatingTask(true);
-              }}
+              onNewTask={() => onNew({ kind: 'task', epic: selected.state === 'open' ? selected.id : null })}
               onDeleted={() => onSelect(null, true)}
               onGoToPane={onGoToPane}
               back={narrow && back}

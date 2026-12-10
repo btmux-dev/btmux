@@ -1,23 +1,19 @@
-import { useLayoutEffect, useRef, useState } from 'react';
-import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Layout, LayoutContent, LayoutFooter, HStack, VStack } from '@astryxdesign/core/Layout';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { Button } from '@astryxdesign/core/Button';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Switch } from '@astryxdesign/core/Switch';
-import { dialogSize } from '../../lib/dialogSize';
-import { layerTakesEscape } from '../../lib/layerEscape';
 import type { EpicView, NewEpic } from '../../generated/protocol';
 import { useStore } from '../../state/store';
 import { RepoField } from './NewTaskDialog';
 import { PLANNER_STARTS_TIP, PLANNER_TIP } from './EpicPage';
+import { submitKey, type NewFormProps } from './newForm';
 
-interface Props {
-  isOpen: boolean;
+interface Props extends NewFormProps {
   /** The primary repository to start from, such as the active pane's. */
   repo: string;
-  onClose: () => void;
   /** Called with the new epic's number. */
   onCreated: (id: number) => void;
 }
@@ -40,7 +36,7 @@ function listed(id: number): Promise<void> {
 }
 
 /** An epic: a goal, which becomes its index.md, an optional primary repository, and its planner there. */
-export function NewEpicDialog({ isOpen, repo: initialRepo, onClose, onCreated }: Props) {
+export function NewEpicForm({ isOpen, isActive, repo: initialRepo, onClose, onBusyChange, onCreated }: Props) {
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [repo, setRepo] = useState('');
@@ -60,10 +56,11 @@ export function NewEpicDialog({ isOpen, repo: initialRepo, onClose, onCreated }:
       setPlanner(false);
       setPlannerStarts(false);
       setError(null);
-      requestAnimationFrame(() => titleRef.current?.querySelector('input')?.focus());
+      if (isActive) requestAnimationFrame(() => titleRef.current?.querySelector('input')?.focus());
     }
     wasOpen.current = isOpen;
-  }, [isOpen, initialRepo]);
+  }, [isOpen, isActive, initialRepo]);
+  useEffect(() => onBusyChange?.(submitting), [submitting, onBusyChange]);
 
   const canSubmit = !submitting && title.trim() !== '';
   const close = () => {
@@ -112,29 +109,8 @@ export function NewEpicDialog({ isOpen, repo: initialRepo, onClose, onCreated }:
   };
 
   return (
-    <Dialog
-      isOpen={isOpen}
-      onOpenChange={(value) => {
-        if (!value) close();
-      }}
-      purpose="form"
-      {...dialogSize('M')}
-      onKeyDown={(e: React.KeyboardEvent) => {
-        if (layerTakesEscape(e)) return;
-        // React bubbles portal events to the Agents view's handler.
-        e.stopPropagation();
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          close();
-        }
-        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-          e.preventDefault();
-          void submit();
-        }
-      }}
-    >
+    <VStack className="h-full min-h-0" onKeyDown={submitKey(submit)}>
       <Layout
-        header={<DialogHeader title="New epic" onOpenChange={(value) => !value && close()} />}
         content={
           <LayoutContent padding={4}>
             <VStack gap={4}>
@@ -199,6 +175,6 @@ export function NewEpicDialog({ isOpen, repo: initialRepo, onClose, onCreated }:
           </LayoutFooter>
         }
       />
-    </Dialog>
+    </VStack>
   );
 }

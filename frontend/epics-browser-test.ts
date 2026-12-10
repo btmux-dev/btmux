@@ -139,11 +139,14 @@ try {
     // The Epics page lists it, selected, and the nav keeps it as recent.
     await page.locator('[data-epic-list] [data-epic-row="1"] [aria-current="true"]').waitFor();
     await page.locator('[data-epic-row="1"]').getByText('Storage').waitFor();
-    assert.equal(await page.locator('[data-agents-page][aria-current="page"]').getAttribute('data-agents-page'), 'epics');
-    assert.deepEqual(
-      await page.evaluate(() => JSON.parse(localStorage.getItem('btmux-recent-agents') ?? '[]')[0]),
-      { kind: 'epic', id: 1 },
+    assert.equal(
+      await page.locator('[data-agents-page][aria-current="page"]').getAttribute('data-agents-page'),
+      'epics',
     );
+    assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('btmux-recent-agents') ?? '[]')[0]), {
+      kind: 'epic',
+      id: 1,
+    });
   });
 
   await step('a new doc opens in the native editor on the epic page, whose edits reach the folder', async () => {
@@ -331,6 +334,7 @@ try {
   await step('only the epic page’s New task presets the epic', async () => {
     // The Tasks tab's header has New task, not New epic.
     await go(page, '/agents/tasks');
+    await page.locator('[data-agents-view]').getByRole('button', { name: 'New task', exact: true }).first().waitFor();
     assert.equal(await page.getByRole('button', { name: 'New epic' }).count(), 0);
     // The header's comes before the empty list's.
     await page.getByRole('button', { name: 'New task', exact: true }).first().click();
@@ -349,6 +353,18 @@ try {
     await form.getByRole('combobox', { name: 'Epic' }).getByText('E1 Storage').waitFor();
     await page.keyboard.press('Escape');
     await form.waitFor({ state: 'hidden' });
+    // So does the nav's +, which opens a new epic on the Epics page without one.
+    const nav = page.getByRole('navigation', { name: 'Navigation' });
+    await nav.getByRole('button', { name: 'New task', exact: true }).click();
+    await form.getByRole('tab', { name: 'Task', selected: true }).waitFor();
+    await form.getByRole('combobox', { name: 'Epic' }).getByText('E1 Storage').waitFor();
+    await page.keyboard.press('Escape');
+    await form.waitFor({ state: 'hidden' });
+    await go(page, '/agents/epics');
+    await nav.getByRole('button', { name: 'New epic', exact: true }).click();
+    await page.getByRole('dialog', { name: 'New epic' }).getByRole('tab', { name: 'Epic', selected: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog', { name: 'New epic' }).waitFor({ state: 'hidden' });
   });
 
   await step('a task in the epic quotes the edited doc', async () => {

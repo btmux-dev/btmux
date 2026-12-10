@@ -1190,16 +1190,60 @@ try {
     assert(!footer, `${name} has a footer`);
     assert.equal(await nav.locator(`a[data-agents-page="${name}"]`).getAttribute('aria-current'), 'page');
   }
-  // The section's + opens what the page's New button does.
+  // The section's + opens the New dialog on what the page creates.
+  for (const [name, kind] of [
+    ['needs-you', 'Task'],
+    ['epics', 'Epic'],
+    ['tasks', 'Task'],
+    ['workspaces', 'Workspace'],
+    ['live', 'Task'],
+    ['usage', 'Task'],
+  ] as const) {
+    await nav.locator(`a[data-agents-page="${name}"]`).click();
+    await nav.getByRole('button', { name: `New ${kind.toLowerCase()}`, exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: `New ${kind.toLowerCase()}` });
+    await dialog.getByRole('tab', { name: kind, selected: true }).waitFor();
+    await dialog.locator(`[data-new-form="${kind.toLowerCase()}"]`).waitFor();
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+    assert.equal(await nav.locator(`a[data-agents-page="${name}"]`).getAttribute('aria-current'), 'page');
+  }
+  // Switching kinds keeps each form's text and the dialog's height.
   await nav.locator('a[data-agents-page="epics"]').click();
   await nav.getByRole('button', { name: 'New epic', exact: true }).click();
-  const newEpic = page.getByRole('dialog', { name: 'New epic' });
-  await newEpic.waitFor();
+  const newDialog = page.getByRole('dialog', { name: 'New epic' });
+  await newDialog.getByRole('textbox', { name: 'Title' }).fill('An epic');
+  await settled(page);
+  const height = (await newDialog.boundingBox())!.height;
+  await newDialog.getByRole('tab', { name: 'Workspace' }).click();
+  await page
+    .getByRole('dialog', { name: 'New workspace' })
+    .getByRole('textbox', { name: 'Prompt' })
+    .fill('Look around');
+  await page.getByRole('dialog', { name: 'New workspace' }).getByRole('tab', { name: 'Task' }).click();
+  const taskForm = page.getByRole('dialog', { name: 'New task' });
+  await taskForm.getByRole('textbox', { name: 'Title' }).fill('A task');
+  await settled(page);
+  assert.equal((await taskForm.boundingBox())!.height, height);
+  await taskForm.getByRole('tab', { name: 'Epic' }).click();
+  assert.equal(await newDialog.getByRole('textbox', { name: 'Title' }).inputValue(), 'An epic');
+  await newDialog.getByRole('tab', { name: 'Workspace' }).click();
+  assert.equal(
+    await page.getByRole('dialog', { name: 'New workspace' }).getByRole('textbox', { name: 'Prompt' }).inputValue(),
+    'Look around',
+  );
   await page.keyboard.press('Escape');
-  await newEpic.waitFor({ state: 'hidden' });
+  await page.getByRole('dialog', { name: 'New workspace' }).waitFor({ state: 'hidden' });
   // Collapsed, the + is a nav item after Usage, as New session is after the sessions, and the stats
   // are a column of icons over small bars, each with its full numbers.
   await expanded(false);
+  await nav.getByRole('button', { name: 'New epic', exact: true }).click();
+  await page.getByRole('dialog', { name: 'New epic' }).getByRole('tab', { name: 'Epic', selected: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog', { name: 'New epic' }).waitFor({ state: 'hidden' });
+  // Chromium can leave the page unclickable after a dialog opened from the rail, as before
+  // the New dialog; start over.
+  await page.reload();
   await nav.getByRole('button', { name: 'New epic', exact: true }).waitFor();
   assert.equal(await nav.locator('[data-page-count]').count(), 0, 'the rail shows counts');
   for (const name of ['Memory', 'Server home volume'])

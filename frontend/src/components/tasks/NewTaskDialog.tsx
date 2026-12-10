@@ -18,6 +18,7 @@ import { layerTakesEscape } from '../../lib/layerEscape';
 import { Plus, Trash2, X } from 'lucide-react';
 import { STAGE_ICONS } from './stageIcons';
 import { DependencyPicker } from './DependencyPicker';
+import { submitKey, type NewFormProps } from './newForm';
 import type {
   Interface,
   Permissions,
@@ -587,17 +588,58 @@ function useWorkspaceAgent(ws: Workspace | null | undefined): { cli: AgentCli; b
   return null;
 }
 
+/** A draft to amend and start, or a workspace to make a task of, in a dialog of its own. */
+export function NewTaskDialog(props: Props) {
+  const { isOpen, onClose, draft, promote } = props;
+  const [busy, setBusy] = useState(false);
+  const close = () => {
+    if (!busy) onClose();
+  };
+  return (
+    <Dialog
+      isOpen={isOpen}
+      onOpenChange={(value) => {
+        if (!value) close();
+      }}
+      purpose="form"
+      {...dialogSize('L')}
+      onKeyDown={(e: React.KeyboardEvent) => {
+        if (layerTakesEscape(e)) return;
+        // React bubbles portal events to the Agents view's handler.
+        e.stopPropagation();
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          close();
+        }
+      }}
+    >
+      <Layout
+        header={
+          <DialogHeader
+            title={draft ? `Draft #${draft.id}` : promote ? `Make W${promote.id} a task` : 'New task'}
+            onOpenChange={(value) => !value && close()}
+          />
+        }
+        content={<NewTaskForm {...props} isActive onBusyChange={setBusy} />}
+      />
+    </Dialog>
+  );
+}
+
 /** A task to queue: what to do, where, and which agents plan, implement, and review it. */
-export function NewTaskDialog({
+export function NewTaskForm({
   isOpen,
+  isActive,
   onClose,
+  onBusyChange,
   request,
   draft,
   onDelete,
   promote,
   onPromoted,
   epic: presetEpic = null,
-}: Props) {
+  onCreated,
+}: Props & NewFormProps & { onCreated?: () => void }) {
   const [spec, setSpec] = useState<TaskSpec>(loadDefaults);
   // The profile last applied or saved.
   const [profileName, setProfileName] = useState('');
@@ -620,7 +662,7 @@ export function NewTaskDialog({
   // The planner's agent when it implements.
   const implementer = spec.implementer ?? spec.plan?.planner ?? defaultAgent();
   // Each CLI's models, asked for once per opening.
-  const models = useAgentModels(isOpen, [
+  const models = useAgentModels(isOpen && isActive, [
     implementer.cli,
     ...(spec.plan ? [spec.plan.planner.cli] : []),
     ...(spec.plan?.review ? [spec.plan.review.reviewer.cli] : []),
@@ -678,10 +720,11 @@ export function NewTaskDialog({
       }
       // Negative: a promotion, after which a new task starts from the defaults.
       shown.current = draft?.id ?? (promote ? -promote.id : null);
-      requestAnimationFrame(() => titleRef.current?.querySelector('input')?.focus());
+      if (isActive) requestAnimationFrame(() => titleRef.current?.querySelector('input')?.focus());
     }
     wasOpen.current = isOpen;
-  }, [isOpen, draft, profiles, promote, presetEpic]);
+  }, [isOpen, isActive, draft, profiles, promote, presetEpic]);
+  useEffect(() => onBusyChange?.(!!submitting), [submitting, onBusyChange]);
 
   const update = (change: Partial<TaskSpec>) => setSpec((prev) => ({ ...prev, ...change }));
   const canSubmit = !submitting && spec.title.trim() !== '' && spec.repo.trim() !== '';
@@ -780,6 +823,7 @@ export function NewTaskDialog({
     setDependencies([]);
     shown.current = null;
     onClose();
+    if (!draft) onCreated?.();
   };
 
   const setStage = (index: number, change: { reviewer?: AgentSpec | null; fixer?: Fixer }) =>
@@ -835,30 +879,8 @@ export function NewTaskDialog({
   const pickedProfile = profiles.some((p) => p.name === profileName) ? profileName : undefined;
 
   return (
-    <Dialog
-      isOpen={isOpen}
-      onOpenChange={(value) => {
-        if (!value) close();
-      }}
-      purpose="form"
-      {...dialogSize('L')}
-      onKeyDown={(e: React.KeyboardEvent) => {
-        if (layerTakesEscape(e)) return;
-        // React bubbles portal events to the Agents view's handler.
-        e.stopPropagation();
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          close();
-        }
-      }}
-    >
+    <VStack className="h-full min-h-0" onKeyDown={submitKey(() => submit('start'))}>
       <Layout
-        header={
-          <DialogHeader
-            title={draft ? `Draft #${draft.id}` : promote ? `Make W${promote.id} a task` : 'New task'}
-            onOpenChange={(value) => !value && close()}
-          />
-        }
         content={
           <LayoutContent padding={4}>
             <VStack gap={4}>
@@ -1180,6 +1202,6 @@ export function NewTaskDialog({
           </LayoutFooter>
         }
       />
-    </Dialog>
+    </VStack>
   );
 }

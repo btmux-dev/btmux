@@ -99,6 +99,7 @@ import {
   type TaskStage,
 } from '../../lib/tasks';
 import { MAX_STAGES, NewTaskDialog } from './NewTaskDialog';
+import type { NewRequest } from '../../lib/newItem';
 import { AddReviewDialog } from './AddReviewDialog';
 import { DependencyPicker } from './DependencyPicker';
 import { STAGE_ICONS } from './stageIcons';
@@ -128,8 +129,8 @@ interface Props {
   /** Switches the layout; the timeline clears the selection. */
   onLayoutChange: (layout: TasksLayout) => void;
   /** Whether the New task dialog is open. */
-  creating: boolean;
-  onCreatingChange: (creating: boolean) => void;
+  /** Opens the New dialog. */
+  onNew: (request: NewRequest) => void;
   /** The text filter; wider screens edit it in the Agents view's header (`TasksFilter`). */
   filter: string;
   onFilterChange: (filter: string) => void;
@@ -279,8 +280,7 @@ export function TasksView({
   onSelect: setSelectedId,
   layout,
   onLayoutChange,
-  creating,
-  onCreatingChange: setCreating,
+  onNew,
   filter,
   onFilterChange: setFilter,
   needsYou = false,
@@ -331,10 +331,6 @@ export function TasksView({
   useEffect(() => {
     if (editingId !== null && !editing) setEditingId(null);
   }, [editingId, editing]);
-  // A new task asked for while amending a draft keeps the draft.
-  useEffect(() => {
-    if (creating && editing) setCreating(false);
-  }, [creating, editing, setCreating]);
   // The task a review stage is being added to.
   const [addingTo, setAddingTo] = useState<number | null>(null);
   const [confirm, setConfirm] = useState<(Confirm & { id: number }) | null>(null);
@@ -468,7 +464,7 @@ export function TasksView({
           icon={<Icon icon={ListTodo} size="lg" color="secondary" />}
           title="No tasks yet"
           description="A task is carried out by an implementer agent in its own worktree, checked by review stages, and ends in a pull request."
-          actions={<Button label="New task" icon={<Plus />} onClick={() => setCreating(true)} />}
+          actions={<Button label="New task" icon={<Plus />} onClick={() => onNew({ kind: 'task' })} />}
         />
       )}
     </VStack>
@@ -536,12 +532,9 @@ export function TasksView({
         onKeyDown={(e) => e.stopPropagation()}
       />
       <NewTaskDialog
-        isOpen={creating || !!editing}
+        isOpen={!!editing}
         draft={editing}
-        onClose={() => {
-          setCreating(false);
-          setEditingId(null);
-        }}
+        onClose={() => setEditingId(null)}
         onDelete={() => {
           if (!editing) return;
           setConfirm({ ...deleteDraft(editing, tasks), id: editing.id });

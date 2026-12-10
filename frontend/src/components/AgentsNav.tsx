@@ -1,4 +1,3 @@
-import { useNavigate } from 'react-router-dom';
 import { SideNavItem, SideNavSection, useSideNavCollapse } from '@astryxdesign/core/SideNav';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Icon } from '@astryxdesign/core/Icon';
@@ -20,15 +19,8 @@ import { useStore } from '../state/store';
 import { needsYouCount, taskGroup } from '../lib/tasks';
 import { epicStatus, epicTasks, unfinished, type EpicStatus } from '../lib/epics';
 import { useRecentItems } from '../lib/recentAgents';
-import {
-  AGENTS_PAGE_TITLES,
-  agentsPagePath,
-  epicPath,
-  isTasksTab,
-  taskPath,
-  type AgentsRoute,
-  type AgentsTab,
-} from '../lib/views';
+import { AGENTS_PAGE_TITLES, agentsPagePath, epicPath, taskPath, type AgentsRoute, type AgentsTab } from '../lib/views';
+import { NEW_LABELS, newRequestFor } from '../lib/newItem';
 import { GROUP_DOT } from './tasks/TasksView';
 import { RouterLink } from './RouterLink';
 
@@ -49,11 +41,6 @@ const EPIC_DOT: Record<EpicStatus, 'accent' | 'success' | 'neutral'> = {
 
 /** How many recent tasks and epics the nav lists. */
 const RECENT_SHOWN = 5;
-
-/** What the "+" creates: what the page's header button does, else a task. */
-function newLabel(tab: AgentsTab | undefined): string {
-  return tab === 'epics' ? 'New epic' : tab === 'workspaces' ? 'New workspace' : 'New task';
-}
 
 /**
  * Each page's count: what it lists that is still open; Usage has none. Needs you counts
@@ -80,21 +67,17 @@ function usePageCounts(): Partial<Record<AgentsTab, number>> {
 export function AgentsNav({ route, closeSurfaces }: { route: AgentsRoute | null; closeSurfaces: () => void }) {
   // The rail, not the saved setting: the mobile drawer is expanded either way.
   const { isCollapsed: rail } = useSideNavCollapse();
-  const navigate = useNavigate();
   const counts = usePageCounts();
   const tab = route?.tab;
+  // The New dialog, on what this page creates.
+  const epics = useStore((s) => s.epics);
+  const next = newRequestFor(route, epics);
   const create = () => {
     closeSurfaces();
-    const state = useStore.getState();
-    // Each request waits for its page, as the keys' new-task and the like do (AgentsView).
-    if (tab === 'epics') state.setNewEpicRequested({ repo: '' });
-    else if (tab === 'workspaces') state.setNewWorkspaceRequested({ repo: '' });
-    else {
-      if (!isTasksTab(tab)) navigate(agentsPagePath('tasks'));
-      state.setNewTaskRequested(true);
-    }
+    // The Agents view opens it (AgentsView).
+    useStore.getState().setNewRequested(next);
   };
-  const label = newLabel(tab);
+  const label = NEW_LABELS[next.kind];
   return (
     <>
       <SideNavSection

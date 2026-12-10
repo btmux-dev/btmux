@@ -43,6 +43,8 @@ import { WorkspacesView, type WorkspacesKeys } from './tasks/WorkspacesView';
 import { EpicsView, type EpicsKeys } from './tasks/EpicsView';
 import { layerTakesEscape } from '../lib/layerEscape';
 import { AgentBroadcastDialog, type BroadcastTarget } from './AgentBroadcastDialog';
+import { NewDialog } from './tasks/NewDialog';
+import { NEW_LABELS, type NewKind, type NewRequest } from '../lib/newItem';
 import { cycleTabs, enterTabPanel, TABLIST } from '../lib/tabKeys';
 import { NARROW_QUERY, PHONE_QUERY } from '../lib/touch';
 import { ReconnectingIndicator } from './ConnectionBanner';
@@ -469,17 +471,11 @@ export function AgentsView({ route, send, request }: Props) {
   // The header shows these on the Tasks and Needs you pages.
   const [tasksLayout, setTasksLayout] = useTasksLayout();
   const [taskFilter, setTaskFilter] = useState('');
-  const [creatingTask, setCreatingTask] = useState(false);
-  // Leaving the page unmounts the dialog: don't reopen it on return.
-  if (creatingTask && (!open || !isTasksTab(view))) setCreatingTask(false);
   const epicsKeys = useRef<EpicsKeys>(null);
-  // The New epic dialog's primary repository while it's open.
-  const [creatingEpic, setCreatingEpic] = useState<string | null>(null);
-  if (creatingEpic !== null && (!open || view !== 'epics')) setCreatingEpic(null);
   const workspacesKeys = useRef<WorkspacesKeys>(null);
-  // The New workspace dialog's repository while it's open.
-  const [creatingWorkspace, setCreatingWorkspace] = useState<string | null>(null);
-  if (creatingWorkspace !== null && (!open || view !== 'workspaces')) setCreatingWorkspace(null);
+  // The New dialog, while it's open; leaving the view closes it.
+  const [creating, setCreating] = useState<NewRequest | null>(null);
+  if (creating && !open) setCreating(null);
   const wasOpen = useRef(false);
 
   // Closing a modal over the view gives the keyboard back to it. The switcher
@@ -659,53 +655,31 @@ export function AgentsView({ route, send, request }: Props) {
     },
     [workspaceId, navigate],
   );
-  const createWorkspace = useCallback(
-    (repo: string) => {
-      focusDialog();
-      setCreatingWorkspace(repo);
-    },
-    [focusDialog],
-  );
-  // The new-workspace action, once the Workspaces tab shows.
-  const newWorkspaceRequested = useStore((s) => s.newWorkspaceRequested);
-  useEffect(() => {
-    if (!newWorkspaceRequested || !open || view !== 'workspaces') return;
-    useStore.getState().setNewWorkspaceRequested(null);
-    createWorkspace(newWorkspaceRequested.repo);
-  }, [newWorkspaceRequested, open, view, createWorkspace]);
 
   const changeTasksLayout = (layout: TasksLayout) => {
     setTasksLayout(layout);
     // The timeline shows all tasks until one is chosen.
     if (layout === 'timeline') selectTask(null);
   };
-  const createTask = useCallback(() => {
-    // Focus the view first, so closing the dialog gives the keyboard back to it.
-    focusDialog();
-    setCreatingTask(true);
-  }, [focusDialog]);
-  const createEpic = useCallback(
-    (repo: string) => {
+  const create = useCallback(
+    (request: NewRequest) => {
+      // Focus the view first, so closing the dialog gives the keyboard back to it.
       focusDialog();
-      setCreatingEpic(repo);
+      setCreating(request);
     },
     [focusDialog],
   );
-  // The new-epic action, likewise.
-  const newEpicRequested = useStore((s) => s.newEpicRequested);
+  // The new-* actions and the nav's "+", once the view shows.
+  const newRequested = useStore((s) => s.newRequested);
   useEffect(() => {
-    if (!newEpicRequested || !open || view !== 'epics') return;
-    useStore.getState().setNewEpicRequested(null);
-    createEpic(newEpicRequested.repo);
-  }, [newEpicRequested, open, view, createEpic]);
-
-  // The new-task action, once a tasks page shows; earlier, leaving the page would close it.
-  const newTaskRequested = useStore((s) => s.newTaskRequested);
-  useEffect(() => {
-    if (!newTaskRequested || !open || !isTasksTab(view)) return;
-    useStore.getState().setNewTaskRequested(false);
-    createTask();
-  }, [newTaskRequested, open, view, createTask]);
+    if (!newRequested || !open) return;
+    useStore.getState().setNewRequested(null);
+    create(newRequested);
+  }, [newRequested, open, create]);
+  // A task created where tasks aren't listed shows on the Tasks page.
+  const taskCreated = useCallback(() => {
+    if (!isTasksTab(view) && view !== 'epics') navigate(agentsTabPath('tasks'));
+  }, [view, navigate]);
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
     if (layerTakesEscape(e)) return;
@@ -1239,11 +1213,9 @@ export function AgentsView({ route, send, request }: Props) {
                   }
                   onPress={pressHint}
                 />
-                {isTasksTab(view) && <NewButton label="New task" iconOnly={isNarrow} onClick={createTask} />}
-                {view === 'epics' && <NewButton label="New epic" iconOnly={isNarrow} onClick={() => createEpic('')} />}
-                {view === 'workspaces' && (
-                  <NewButton label="New workspace" iconOnly={isNarrow} onClick={() => createWorkspace('')} />
-                )}
+                {isTasksTab(view) && <NewButton kind="task" iconOnly={isNarrow} onClick={create} />}
+                {view === 'epics' && <NewButton kind="epic" iconOnly={isNarrow} onClick={create} />}
+                {view === 'workspaces' && <NewButton kind="workspace" iconOnly={isNarrow} onClick={create} />}
               </HStack>
             </HStack>
           </LayoutHeader>
@@ -1296,8 +1268,7 @@ export function AgentsView({ route, send, request }: Props) {
                   keys={epicsKeys}
                   selectedId={epicId}
                   onSelect={selectEpic}
-                  creating={creatingEpic}
-                  onCreatingChange={setCreatingEpic}
+                  onNew={create}
                 />
               </VStack>
             )}
@@ -1318,8 +1289,7 @@ export function AgentsView({ route, send, request }: Props) {
                   onSelect={selectTask}
                   layout={tasksLayout}
                   onLayoutChange={changeTasksLayout}
-                  creating={creatingTask}
-                  onCreatingChange={setCreatingTask}
+                  onNew={create}
                   filter={taskFilter}
                   onFilterChange={setTaskFilter}
                   needsYou={view === 'needs-you'}
@@ -1335,8 +1305,7 @@ export function AgentsView({ route, send, request }: Props) {
                   keys={workspacesKeys}
                   selectedId={workspaceId}
                   onSelect={selectWorkspace}
-                  creating={creatingWorkspace}
-                  onCreatingChange={setCreatingWorkspace}
+                  onNew={create}
                 />
               </VStack>
             )}
@@ -1347,6 +1316,15 @@ export function AgentsView({ route, send, request }: Props) {
             )}
           </LayoutContent>
         }
+      />
+      {/* After the page, whose controls come first in the document. */}
+      <NewDialog
+        opened={creating}
+        onClose={() => setCreating(null)}
+        request={request}
+        onTaskCreated={taskCreated}
+        onEpicCreated={(id) => navigate(epicPath(id))}
+        onWorkspaceCreated={(id) => navigate(workspacePath(id))}
       />
     </Card>
   );
@@ -1384,12 +1362,28 @@ function KeyHintsButton({ hints, onPress }: { hints: [string[], string][]; onPre
   );
 }
 
-/** A page's primary New button; narrow screens show its icon. */
-function NewButton({ label, iconOnly, onClick }: { label: string; iconOnly: boolean; onClick: () => void }) {
+/** A page's primary New button, opening the New dialog on its kind; narrow screens show its icon. */
+function NewButton({
+  kind,
+  iconOnly,
+  onClick,
+}: {
+  kind: NewKind;
+  iconOnly: boolean;
+  onClick: (request: NewRequest) => void;
+}) {
+  const label = NEW_LABELS[kind];
   return iconOnly ? (
-    <IconButton label={label} tooltip={label} icon={<Plus />} variant="primary" size="sm" onClick={onClick} />
+    <IconButton
+      label={label}
+      tooltip={label}
+      icon={<Plus />}
+      variant="primary"
+      size="sm"
+      onClick={() => onClick({ kind })}
+    />
   ) : (
-    <Button label={label} icon={<Plus />} variant="primary" size="sm" onClick={onClick} />
+    <Button label={label} icon={<Plus />} variant="primary" size="sm" onClick={() => onClick({ kind })} />
   );
 }
 

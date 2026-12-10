@@ -17,10 +17,12 @@ and no pull request unless you open one.
 ## Creating a workspace
 
 **New workspace** on the **Workspaces** page of the
-[Agents view](index.md#agents-view) opens the form. So does the
-`new-workspace` action, which is unbound: run it from the command palette or
-[bind a key](../configuration/keybindings.md). It fills in the repository of
-the pane you were in.
+[Agents view](index.md#agents-view), or the **+** beside the nav's
+**Agents** heading there, opens the
+[New dialog](index.md#creating-tasks-epics-and-workspaces) on its
+**Workspace** form. So does the `new-workspace` action, which is unbound: run
+it from the command palette or [bind a key](../configuration/keybindings.md).
+It fills in the repository of the pane you were in.
 
 | Field       | What it does                                                                                       |
 | ----------- | -------------------------------------------------------------------------------------------------- |
