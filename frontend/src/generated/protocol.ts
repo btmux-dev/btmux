@@ -1789,7 +1789,100 @@ by_reference: Array<string>,
 /**
  * Unix seconds.
  */
-created_at: number, closed_at: number | null, };
+created_at: number, closed_at: number | null,
+/**
+ * A compaction of its docs under way or waiting for review; one at a
+ * time.
+ */
+compaction: Compaction | null,
+/**
+ * Compactions started, which number their branches (`compact-N`).
+ */
+compactions: number, };
+
+// prettier-ignore
+export type CompactionPhase = "starting" | "running" | "review" | "closing";
+
+// prettier-ignore
+export type CompactedDoc = { path: string,
+/**
+ * Estimated tokens when it began; null for a doc it added.
+ */
+before: number | null,
+/**
+ * Estimated tokens after it; null for a doc it removed.
+ */
+after: number | null, };
+
+// prettier-ignore
+export type Compaction = {
+/**
+ * Numbers its branch, `compact-N`.
+ */
+number: number,
+/**
+ * The docs it compacts, in prompt order.
+ */
+docs: Array<string>,
+/**
+ * Every included doc, rather than one.
+ */
+all: boolean,
+/**
+ * The folder's commit it began from.
+ */
+base: string, agent: AgentCli, phase: CompactionPhase,
+/**
+ * Its worktree of the folder.
+ */
+worktree: string,
+/**
+ * Its agent's pane.
+ */
+pane: string | null,
+/**
+ * Its branch's commit under review: `base` if it changed nothing.
+ */
+head: string | null,
+/**
+ * What it changed, under review.
+ */
+counts: Array<CompactedDoc>,
+/**
+ * Files it changed that it wasn't asked to: Accept is refused while
+ * there are any.
+ */
+unexpected: Array<string>,
+/**
+ * Docs the folder changed meanwhile that conflict with it, from the
+ * last Accept, which needs a side for each.
+ */
+conflicts: Array<string>,
+/**
+ * The folder's commit `conflicts` were found at: sides chosen count
+ * only while it is the folder's head.
+ */
+conflicts_at: string | null,
+/**
+ * The commit Accept is applying to the folder, for finding it there
+ * if btmux stopped meanwhile.
+ */
+applying: string | null,
+/**
+ * In `Closing`: whether it was accepted, rather than discarded.
+ */
+accepted: boolean,
+/**
+ * Why it stopped short, such as its agent stopping.
+ */
+error: string | null,
+/**
+ * Unix seconds.
+ */
+started_at: number, };
+
+// prettier-ignore
+export type Resolution = "current" | "compacted";
 
 // prettier-ignore
 export type Doc = {
@@ -1850,7 +1943,16 @@ by_reference: Array<string>,
 /**
  * Unix seconds.
  */
-created_at: number, closed_at: number | null, };
+created_at: number, closed_at: number | null,
+/**
+ * A compaction of its docs under way or waiting for review; one at a
+ * time.
+ */
+compaction: Compaction | null,
+/**
+ * Compactions started, which number their branches (`compact-N`).
+ */
+compactions: number, };
 
 // prettier-ignore
 export type Quoted = { epic: number, commit: string, by_reference: Array<string>,
@@ -1893,7 +1995,7 @@ planner_starts?: boolean,
 from_workspace?: number, };
 
 // prettier-ignore
-export type EpicAction = { "type": "close", cancel_tasks?: boolean, force?: boolean, } | { "type": "reopen" } | { "type": "delete" } | { "type": "start_all" } | { "type": "cancel_all" } | { "type": "include", doc: string, } | { "type": "reference", doc: string, } | { "type": "start_planner", repo?: string, planner_starts?: boolean, } | { "type": "new_doc", doc: string, } | { "type": "revert", commit: string, };
+export type EpicAction = { "type": "close", cancel_tasks?: boolean, force?: boolean, } | { "type": "reopen" } | { "type": "delete" } | { "type": "start_all" } | { "type": "cancel_all" } | { "type": "include", doc: string, } | { "type": "reference", doc: string, } | { "type": "start_planner", repo?: string, planner_starts?: boolean, } | { "type": "new_doc", doc: string, } | { "type": "revert", commit: string, } | { "type": "compact", doc?: string, } | { "type": "accept", number: number, head: string, current?: string, resolutions?: { [key in string]: Resolution }, } | { "type": "discard", number: number, };
 
 // prettier-ignore
 export type Task = { id: number, title: string, body: string,

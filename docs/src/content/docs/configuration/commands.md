@@ -1738,6 +1738,9 @@ Commands:
   context     Print the context prompts quote, as a new agent of its tasks gets it, then its estimated token count on stderr
   include     Quote a doc in full in prompts (the default)
   reference   List a doc in prompts by path and first line only, for agents to read when they need it
+  compact     Have an agent rewrite a doc, or every included doc, shorter, in a worktree of the folder, as a chat in a window of the `epics` session. Nothing changes until you accept it
+  accept      Merge the epic's compaction into its folder as one commit, keeping edits made meanwhile. Review it first on the epic's page, or with `git -C "$(btmux epic docs E3)" show compact-N`
+  discard     Delete the epic's compaction: its agent, window, worktree, and branch
   start-all   Start every draft in the epic; dependencies still hold
   cancel-all  Cancel every unfinished task in the epic, drafts too
   close       Close an epic, keeping its docs, and clean up its planner's workspace. Refused while a task is unfinished, or the workspace has uncommitted changes, unpushed commits, or programs running but the planner
@@ -1829,6 +1832,45 @@ Usage: btmux epic reference <ID> <DOC>
 Arguments:
   <ID>
   <DOC>  Its path in the folder, such as `specs/api.md`
+```
+
+#### `btmux epic compact`
+
+Have an agent rewrite a doc, or every included doc, shorter, in a worktree of the folder, as a chat in a window of the `epics` session. Nothing changes until you accept it
+
+```text
+Usage: btmux epic compact <ID> [DOC]
+
+Arguments:
+  <ID>
+  [DOC]  The doc, such as `log.md`; omitted, every included doc
+```
+
+#### `btmux epic accept`
+
+Merge the epic's compaction into its folder as one commit, keeping edits made meanwhile. Review it first on the epic's page, or with `git -C "$(btmux epic docs E3)" show compact-N`
+
+```text
+Usage: btmux epic accept [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+
+Options:
+      --head <COMMIT>    Accept only if its commit is still this one, the one you reviewed
+      --current <DOC>    For a doc edited meanwhile in lines the compaction changed: keep the folder's, dropping its compaction
+      --compacted <DOC>  For a doc edited meanwhile in lines the compaction changed: take the compaction's, dropping those edits
+```
+
+#### `btmux epic discard`
+
+Delete the epic's compaction: its agent, window, worktree, and branch
+
+```text
+Usage: btmux epic discard <ID>
+
+Arguments:
+  <ID>
 ```
 
 #### `btmux epic start-all`

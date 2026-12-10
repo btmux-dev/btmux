@@ -845,3 +845,49 @@ async fn tasks_agents_draft_in_their_epic_and_change_no_tasks() {
         Some(other)
     );
 }
+
+#[tokio::test]
+async fn planners_compact_their_docs_but_leave_accepting_to_the_user() {
+    let (state, _scratch, pane, mine, other) = app().await;
+    plan_in(&state, pane, mine).await;
+    let planner = from(pane);
+    let compact = || EpicAction::Compact { doc: None };
+    let refused = epic_act(&state, planner, other, compact()).await;
+    assert!(refused.unwrap_err().contains("can't compact the docs of"));
+    epic_act(&state, planner, mine, compact()).await.unwrap();
+    let number = state
+        .read()
+        .await
+        .epics
+        .get(mine)
+        .unwrap()
+        .compaction
+        .unwrap()
+        .number;
+    let accept = EpicAction::Accept {
+        number,
+        head: "0123456789abcdef0123456789abcdef01234567".into(),
+        current: None,
+        resolutions: Default::default(),
+    };
+    let refused = epic_act(&state, planner, mine, accept).await;
+    assert!(refused
+        .unwrap_err()
+        .contains("can't accept the compaction of"));
+    let discard = || EpicAction::Discard { number };
+    let refused = epic_act(&state, planner, mine, discard()).await;
+    assert!(refused
+        .unwrap_err()
+        .contains("can't discard the compaction of"));
+    epic_act(&state, TaskCaller::default(), mine, discard())
+        .await
+        .unwrap();
+    assert!(state
+        .read()
+        .await
+        .epics
+        .get(mine)
+        .unwrap()
+        .compaction
+        .is_none());
+}

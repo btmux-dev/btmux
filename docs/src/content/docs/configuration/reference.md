@@ -312,6 +312,7 @@ Every option with its default, as `btmux generate-config` prints it. Uncomment a
 # interface = "chat"   # the planner: "chat" or "terminal"; unset, as [tasks] interface says
 # agent = "claude"   # the planner's agent; unset, [chat] default-agent
 # notify-planner = true   # tell the planner when one of its epic's tasks finishes
+# compact-agent = "claude"   # the chat agent that compacts docs: "claude", "codex", "agy", or "grok"; unset, [chat] default-agent
 
 # Chats: Claude Code, Codex, Antigravity CLI, or Grok Build run headless in a pane and shown
 # as a chat over it (`btmux chat`, the chat button, or the new-chat key binding).

@@ -1,4 +1,4 @@
-import type { EpicView, TaskView as Task } from '../generated/protocol';
+import type { CompactedDoc, CompactionPhase, EpicView, TaskView as Task } from '../generated/protocol';
 import { taskGroup } from './tasks';
 
 /** Where an epic stands: open while a task is unfinished, idle once all finished (or before it has any). */
@@ -67,6 +67,21 @@ export function tokenLevel(tokens: number, warn: number): TokenLevel {
   if (warn <= 0 || tokens <= warn) return 'normal';
   return tokens > 2 * warn ? 'critical' : 'warning';
 }
+
+/** What a compaction's docs count before and after it; a doc it added or removed counts 0 on its missing side. */
+export function compactionTotals(counts: CompactedDoc[]): { before: number; after: number } {
+  return counts.reduce(
+    (sum, doc) => ({ before: sum.before + (doc.before ?? 0), after: sum.after + (doc.after ?? 0) }),
+    { before: 0, after: 0 },
+  );
+}
+
+export const COMPACTION_PHASE_LABELS: Record<CompactionPhase, string> = {
+  starting: 'Starting',
+  running: 'Agent working',
+  review: 'Ready to review',
+  closing: 'Cleaning up',
+};
 
 export const TOKENS_TIP =
   'Estimated tokens of the docs included in full, a token per four bytes. Every prompt of every agent of every task in the epic quotes them, so each agent pays for them. Past [epics] context-warn-tokens the count turns to the warning color, past twice that to the critical color. List long docs by reference to keep it down.';

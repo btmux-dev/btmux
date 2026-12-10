@@ -121,6 +121,10 @@ async fn host_socket(state: AppState, pane_id: Uuid, socket: WebSocket) {
         // A task's agent asks as tasks say.
         let permissions = match mgr.tasks.step_of_pane(pane_id) {
             Some((task, _)) => task.permissions,
+            // A compaction runs unattended, as tasks' agents do.
+            None if mgr.epics.compacting_pane(pane_id).is_some() => {
+                mgr.file_config().tasks.permissions
+            }
             None => resolved.chat_permissions,
         };
         // A resumed chat goes on in the mode it was last in.

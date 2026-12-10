@@ -44,6 +44,13 @@ actions, saved state, and API types can change in any release.
   It changes only its own epic, starts tasks only with `--planner-starts`,
   and never cancels or deletes; closing the epic cleans up its workspace.
   `[epics] interface`, `agent`, and `notify-planner` configure it.
+- Compact an epic's docs: **Compact** on a doc, or **Compact all** for the
+  included ones, on the epic's page (`btmux epic compact`, REST, MCP
+  `compact_epic`) has an agent rewrite them shorter in a worktree of the
+  folder, as a chat in a window you can watch. The History tab shows its
+  diff with token counts before and after; **Accept** merges it as one
+  commit, keeping edits made meanwhile, and **Discard** deletes it. Set the
+  agent with `[epics] compact-agent`.
 - **Dismiss all** above two or more notification toasts, also the
   `dismiss-notifications` action, clears them all, including those waiting
   behind the five shown.

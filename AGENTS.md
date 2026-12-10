@@ -483,6 +483,37 @@ while a Git operation is in progress (`folder::busy`), then commit pending
 edits first. `new_doc` creates folders one at a time, never through a
 symlink, refuses ignored paths, and checks the commit holds the doc. `Quoted::tokens` records the included
 tokens a step launched with.
+`compact.rs` runs compactions (`Epic::compaction`, one at a time, numbered
+by `Epic::compactions`): `compact` commits pending edits and records the
+base; its own loop (`compact::spawn`, a 3 s tick, woken by epic changes and
+agent statuses) reconciles each from saved state: `Starting` makes a
+worktree at `<epics root>/.compactions/<id>-<N>` on `compact-N` and a window
+in the `epics` session running `agent-host` with the prompt (`[epics]
+compact-agent`, `[tasks] permissions`); `Running` waits for the chat's turn
+to end after it was asked (`Launched::seq`), then squashes what it left into
+one commit on the base (`folder::squash_worktree`) and counts tokens before
+and after (`Review`); a host gone after a restart is resumed once on its
+session, and a closed window or stopped agent goes to `Review` with `error`.
+A turn started from its chat during review goes back to `Running`. Review
+records the files changed outside its docs (`unexpected`), which refuse
+Accept. `accept` (only in `Review`, not mid-turn) names the number and the
+`head` shown; a worktree changed since is squashed again and refused. It
+merges in Git's object store under `in_folder` (`folder::merge_compaction`:
+`merge-tree`, conflicts resolved in a scratch index, `commit-tree` on the
+folder's head), so the checkout never holds a merge: only `log.md` with
+task entries appended merges by itself; others both changed need a
+`Resolution`, given for `current`, the head they were shown at
+(`conflicts_at`), else it records `conflicts` and refuses. `folder::apply`
+then runs `read-tree -m -u` (refused if an edit touches a changed file) and
+a compare-and-swap `update-ref`; `applying` remembers the commit, so a
+retry after a crash between the two finds it (`folder::holds`). Accept and
+discard move it to `Closing`, which closes the pane (stopping its chat
+first), then removes the worktree and branch, and drops the compaction
+only once all succeed; failures stay as `error`, retried each pass. Both
+are refused from task panes and the compaction's, and `Epics::compacting`
+serializes them with the loop (taken before `git`). `GET
+/api/epics/{id}/compaction` gives the diff, and for conflicts the folder's
+changes from the base to `conflicts_at` (`folder::range_commit`).
 
 An epic's planner (`planner.rs`) is an agent in a workspace whose `owner` is
 `Owner::Epic` (`Workspace::owner` is `Option<Owner>`, a bare number loading

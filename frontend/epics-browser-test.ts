@@ -1,7 +1,7 @@
 /** Run with `bun browser-test-stack.ts epics-browser-test.ts`. */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Page } from 'playwright';
@@ -37,6 +37,9 @@ writeFileSync(path.join(agents, 'hold-implementer'), '');
 writeConfig('[tasks]\ninterface = "tui"\n');
 
 const DECISION = 'Decided: keep the docs in SQLite.';
+const LONG = `# design\n\n${'A long story of how we got here. '.repeat(60)}\n\n${DECISION}\n`;
+const COMPACTED = '# design\n\nCompacted.\n';
+const MEANWHILE = '\nAdded while it compacted.\n';
 
 const store = <T>(page: Page, pick: 'epics' | 'tasks') =>
   page.evaluate(async (pick) => {
@@ -264,6 +267,97 @@ try {
     await page1.locator('[data-epic-commit]').first().getByText('Revert "Edit design.md"').waitFor();
   });
 
+  /** Windows in the epics session, where compaction agents run. */
+  const compactionWindows = () =>
+    page.evaluate(async () => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      const session = useStore
+        .getState()
+        .allSessions.find((s: { name: string }) => s.name === 'epics') as { windows: { name: string }[] } | undefined;
+      return session?.windows.map((w) => w.name) ?? [];
+    });
+  let compactCommit = '';
+
+  await step('compacting a doc shows its diff and counts, and accepting keeps edits made meanwhile', async () => {
+    const design = path.join(await dir(), 'design.md');
+    const index = path.join(await dir(), 'index.md');
+    writeFileSync(design, LONG);
+    await page1.getByRole('tab', { name: /Docs/ }).click();
+    await page1
+      .locator('[data-epic-doc="design.md"]')
+      .getByRole('button', { name: 'Compact', exact: true })
+      .click();
+    // It starts from the edit, committed first, and the page shows it in History.
+    const card = page1.locator('[data-epic-compaction="1"]');
+    await card.waitFor();
+    await page1.locator('[data-epic-compaction-link]').waitFor();
+    const started = (await epic(page))!.compaction!;
+    assert.deepEqual(started.docs, ['design.md']);
+    assert.equal((await history())[0].summary, 'Edit design.md');
+    // Edited while it compacts.
+    writeFileSync(index, readFileSync(index, 'utf8') + MEANWHILE);
+    await page1.locator('[data-epic-compaction="1"][data-compaction-phase="review"]').waitFor({ timeout: 60_000 });
+    assert.deepEqual(await compactionWindows(), ['E1 compact-1']);
+    const review = (await epic(page))!.compaction!;
+    const counted = review.counts.find((d) => d.path === 'design.md')!;
+    assert(counted.after! < counted.before!, JSON.stringify(review.counts));
+    const totals = card.locator('[data-compaction-total-before]');
+    assert.equal(Number(await totals.getAttribute('data-compaction-total-before')), counted.before);
+    assert.equal(Number(await totals.getAttribute('data-compaction-total-after')), counted.after);
+    await card.locator('[data-compaction-doc="design.md"]').waitFor();
+    await card.locator('[data-epic-diff="compact-1"]').getByText('Compacted.').waitFor();
+    // Nothing reaches the folder, or a prompt, before it's accepted.
+    assert.equal(readFileSync(design, 'utf8'), LONG);
+    await card.getByRole('button', { name: 'Accept' }).click();
+    await poll(async () => (await epic(page))!.compaction === null, { message: 'never accepted' });
+    assert.equal(readFileSync(design, 'utf8'), COMPACTED);
+    assert(readFileSync(index, 'utf8').endsWith(MEANWHILE), 'the edit made meanwhile was lost');
+    const top = (await history())[0];
+    assert.equal(top.summary, 'Compact design.md (compact-1)');
+    compactCommit = top.id;
+    assert(!existsSync(review.worktree), 'the worktree stayed');
+    assert.equal(git('-C', await dir(), 'branch', '--list', 'compact-1'), '');
+    await poll(async () => (await compactionWindows()).length === 0, { message: 'its window stayed' });
+    await page1.locator('[data-epic-compaction-link]').waitFor({ state: 'detached' });
+    await page1.locator(`[data-epic-tokens="${(await epic(page))!.tokens}"]`).first().waitFor();
+  });
+
+  await step('a revert from history undoes the compaction', async () => {
+    const row = page1.locator(`[data-epic-commit="${compactCommit}"]`);
+    await row.getByRole('button', { name: 'Revert' }).click();
+    const confirm = page.getByRole('dialog', { name: /Revert/ });
+    await confirm.getByRole('button', { name: 'Revert' }).click();
+    await poll(async () => (await history())[0].summary === 'Revert "Compact design.md (compact-1)"', {
+      message: 'no revert commit',
+    });
+    assert.equal(readFileSync(path.join(await dir(), 'design.md'), 'utf8'), LONG);
+    assert(readFileSync(path.join(await dir(), 'index.md'), 'utf8').endsWith(MEANWHILE));
+  });
+
+  await step('discarding a compaction leaves the docs as they were', async () => {
+    const head = (await history())[0].id;
+    await page1.getByRole('tab', { name: /Docs/ }).click();
+    await page1.getByRole('button', { name: 'Compact all' }).click();
+    const confirm = page.getByRole('dialog', { name: "Compact E1's docs?" });
+    await confirm.getByText('docs people wrote too').waitFor();
+    await confirm.getByRole('button', { name: 'Compact' }).click();
+    const card = page1.locator('[data-epic-compaction="2"][data-compaction-phase="review"]');
+    await card.waitFor({ timeout: 60_000 });
+    const compaction = (await epic(page))!.compaction!;
+    assert.deepEqual(compaction.docs, ['index.md', 'design.md', 'log.md', 'notes/plan.md']);
+    // One at a time.
+    await page1.getByRole('tab', { name: /Docs/ }).click();
+    assert(await page1.getByRole('button', { name: 'Compact all' }).isDisabled());
+    await page1.locator('[data-epic-compaction-link]').click();
+    await card.getByRole('button', { name: 'Discard' }).click();
+    await page.getByRole('dialog', { name: 'Discard compact-2?' }).getByRole('button', { name: 'Discard' }).click();
+    await poll(async () => (await epic(page))!.compaction === null, { message: 'never discarded' });
+    assert.equal((await history())[0].id, head);
+    assert.equal(readFileSync(path.join(await dir(), 'design.md'), 'utf8'), LONG);
+    assert(!existsSync(compaction.worktree), 'the worktree stayed');
+    await poll(async () => (await compactionWindows()).length === 0, { message: 'its window stayed' });
+  });
+
   await step('closing with unfinished tasks is refused, and cancels them when asked', async () => {
     const actions = page1.locator('[data-epic-actions]');
     await actions.getByRole('button', { name: 'Close', exact: true }).click();
@@ -271,6 +365,10 @@ try {
     await confirm.getByRole('button', { name: 'Close epic' }).click();
     await page1.locator('[data-epic-error]').getByText(/unfinished tasks/).waitFor();
     assert.equal((await epic(page))!.state, 'open');
+    // Its toast would cover the list's controls until it hides.
+    const refusal = page.locator('.astryx-toast').filter({ hasText: /unfinished tasks/ });
+    await refusal.getByRole('button', { name: 'Dismiss notification' }).click();
+    await refusal.waitFor({ state: 'detached' });
     await actions.getByRole('button', { name: 'Close', exact: true }).click();
     confirm = page.getByRole('dialog', { name: 'Close E1?' });
     await confirm.getByRole('switch', { name: 'Cancel its unfinished tasks' }).click();
@@ -278,6 +376,15 @@ try {
     await poll(async () => (await epic(page))!.state === 'closed', { message: 'never closed' });
     await page1.locator('[data-epic-progress]').getByText('1 canceled').waitFor();
     await actions.getByRole('button', { name: 'Reopen' }).waitFor();
+    // No toast left to cover the view's controls.
+    await settled(page);
+    await page.evaluate(() => {
+      for (const button of document.querySelectorAll<HTMLButtonElement>(
+        '.astryx-toast button[aria-label="Dismiss notification"]',
+      ))
+        button.click();
+    });
+    await page.waitForFunction(() => !document.querySelector('.astryx-toast'));
   });
 
   await step('the timeline lists epics, closed ones behind a button', async () => {

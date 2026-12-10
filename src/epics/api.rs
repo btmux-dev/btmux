@@ -23,6 +23,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/epics/{epic_id}/action", post(epic_action))
         .route("/api/epics/{epic_id}/history", get(epic_history))
         .route("/api/epics/{epic_id}/history/{commit}", get(epic_commit))
+        .route("/api/epics/{epic_id}/compaction", get(epic_compaction))
 }
 
 /// The most commits a history lists.
@@ -134,7 +135,7 @@ pub(crate) async fn epic_context(
     tag = "Epics",
     operation_id = "act-on-an-epic",
     summary = "Act on an epic",
-    description = "Closes or reopens it, deletes it (its folder goes to the trash and its tasks leave it), starts every draft, cancels every unfinished task, starts its planner, or switches a doc between included in full and listed by reference. Closing and deleting are refused while a task is unfinished, unless closing with `cancel_tasks`; group actions name the tasks that failed. Closing cleans up its planner's workspace, refused while it has uncommitted changes, unpushed commits, or programs running (but the planner) unless `force`; deleting is refused while that workspace is there. From the panes of an unfinished task only docs switches and reopening are allowed; from its planner's, docs switches, closing without canceling tasks or `force`, and starting drafts if the epic lets it; from another planner's, nothing.",
+    description = "Closes or reopens it, deletes it (its folder goes to the trash and its tasks leave it), starts every draft, cancels every unfinished task, starts its planner, switches a doc between included in full and listed by reference, or compacts its docs. Closing and deleting are refused while a task is unfinished, unless closing with `cancel_tasks`; group actions name the tasks that failed. Closing cleans up its planner's workspace, refused while it has uncommitted changes, unpushed commits, or programs running (but the planner) unless `force`; deleting is refused while that workspace is there. From the panes of an unfinished task only docs switches and reopening are allowed; from its planner's, docs switches, closing without canceling tasks or `force`, and starting drafts if the epic lets it; from another planner's, nothing. `compact` starts an agent rewriting a doc, or every included doc, shorter in a worktree of the folder; once it finishes, `accept` merges what it did as one commit, keeping edits made meanwhile, and `discard` deletes it. Both name the compaction's `number`; `accept` also names the `head` reviewed and is refused if it moved since, or while the compaction changed files it wasn't asked to. Docs both changed need a side in `resolutions`, which count only while `current`, the folder's commit the conflicts were shown at, is still its head. Tasks' agents and planners may start a compaction (a planner, of its own epic's docs) but not accept or discard one, nor may the compaction's own agent; cleanup (window, worktree, branch) is retried until it succeeds.",
     params(
         ("epic_id" = u64, Path, description = "Epic number"),
     ),
@@ -249,4 +250,39 @@ async fn folder(state: &AppState, id: EpicId) -> Option<std::path::PathBuf> {
     let mgr = state.read().await;
     mgr.epics.get(id)?;
     mgr.epics.dir(id)
+}
+
+#[cfg_attr(test, utoipa::path(
+    get,
+    path = "/api/epics/{epic_id}/compaction",
+    tag = "Epics",
+    operation_id = "get-an-epics-compaction",
+    summary = "Review an epic's compaction",
+    description = "The compaction under way or waiting for review: its phase, the docs it changed with their estimated tokens before and after, and, once its agent finished, its diff. After an Accept refused for conflicts, also what the folder changed meanwhile in the conflicting docs, up to `conflicts_at`. Accept it or discard it with the `accept` and `discard` actions.",
+    params(
+        ("epic_id" = u64, Path, description = "Epic number"),
+    ),
+    responses(
+        (status = 200, description = "The compaction", body = super::compact::CompactionReview),
+        (status = 404, description = "No such epic, or it has no compaction", body = String, content_type = "text/plain"),
+        (status = 409, description = "Its diff can't be read", body = String, content_type = "text/plain"),
+    ),
+))]
+pub(crate) async fn epic_compaction(
+    State(state): State<AppState>,
+    Path(id): Path<EpicId>,
+) -> Response {
+    let epics = state.read().await.epics.clone();
+    match epics.get(id) {
+        None => return no_epic(id),
+        Some(epic) if epic.compaction.is_none() => {
+            let error = format!("E{id} has no compaction");
+            return (StatusCode::NOT_FOUND, error).into_response();
+        }
+        Some(_) => {}
+    }
+    match super::compact::review(&epics, id).await {
+        Ok(review) => Json(review).into_response(),
+        Err(error) => (StatusCode::CONFLICT, error).into_response(),
+    }
 }

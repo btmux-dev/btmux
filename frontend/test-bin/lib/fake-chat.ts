@@ -9,7 +9,9 @@
 // whose prompt says "suggest", once the result is out, as Claude Code does.
 // Claude's "background work" starts a background shell that runs until
 // $BTMUX_FAKE_AGENTS/background-done exists, then starts a turn by itself.
-import { appendFileSync, existsSync, mkdirSync, rmSync } from 'node:fs';
+// Asked to compact an epic's docs, it rewrites each in its worktree to its
+// first line and "Compacted.", and log.md to one summary entry.
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { join } from 'node:path';
 
@@ -45,6 +47,14 @@ type Step =
 function script(text: string): Step[] {
   const words = text.toLowerCase();
   if (/btmux task \d+/.test(text)) return [{ kind: 'think', text: 'A task step.' }];
+  if (text.includes('You are compacting the docs of btmux epic')) {
+    const docs = (text.split('Make these docs shorter:\n')[1] ?? '')
+      .split('\n\n')[0]
+      .split('\n')
+      .map((line) => line.replace(/^- /, ''));
+    for (const doc of docs) compactDoc(doc);
+    return [{ kind: 'say', text: `Compacted ${docs.join(', ')}.` }];
+  }
   // The agent dies: its host ends without saying bye.
   if (words.includes('crash')) process.exit(3);
   if (words.includes('permission'))
@@ -109,6 +119,15 @@ function script(text: string): Step[] {
     { kind: 'think', text: 'Thinking about it.' },
     { kind: 'say', text: `You said: ${text}` },
   ];
+}
+
+/** A doc in the working directory, shortened. */
+function compactDoc(doc: string) {
+  const path = join(process.cwd(), doc);
+  const text = readFileSync(path, 'utf8');
+  const tasks = [...text.matchAll(/^## (#\d+)/gm)].map((m) => m[1]);
+  const first = text.split('\n').find((line) => line.trim()) ?? doc;
+  writeFileSync(path, doc === 'log.md' ? `## Summary of ${tasks.join(', ')}\n\nCompacted.\n` : `${first}\n\nCompacted.\n`);
 }
 
 // Tokens in context each turn reports: 42k, then 2k more a turn; "full context" fills 85%.

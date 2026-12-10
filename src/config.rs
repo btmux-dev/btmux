@@ -1141,6 +1141,9 @@ pub struct EpicsConfig {
     pub agent: Option<crate::tasks::AgentCli>,
     /// Tell an epic's planner when one of its tasks finishes.
     pub notify_planner: bool,
+    /// The agent that compacts an epic's docs, as a chat; unset, `[chat]
+    /// default-agent`.
+    pub compact_agent: Option<crate::tasks::AgentCli>,
 }
 
 impl Default for EpicsConfig {
@@ -1150,6 +1153,7 @@ impl Default for EpicsConfig {
             interface: None,
             agent: None,
             notify_planner: true,
+            compact_agent: None,
         }
     }
 }
@@ -2841,6 +2845,7 @@ pub fn generate_config_toml() -> String {
 # interface = "chat"   # the planner: "chat" or "terminal"; unset, as [tasks] interface says
 # agent = "claude"   # the planner's agent; unset, [chat] default-agent
 # notify-planner = true   # tell the planner when one of its epic's tasks finishes
+# compact-agent = "claude"   # the chat agent that compacts docs: "claude", "codex", "agy", or "grok"; unset, [chat] default-agent
 
 # Chats: Claude Code, Codex, Antigravity CLI, or Grok Build run headless in a pane and shown
 # as a chat over it (`btmux chat`, the chat button, or the new-chat key binding).
