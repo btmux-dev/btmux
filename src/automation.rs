@@ -163,6 +163,50 @@ pub async fn send_keys<S: AsRef<str>>(
     Ok(newly_spawned)
 }
 
+/// Runs `command` in the pane's shell, spawning it if needed: typed with
+/// Enter once the shell is at its prompt, waiting a few seconds for a
+/// program it runs (a prompt hook) to end, and refused while anything typed
+/// there may be an unsent draft, which the Enter would run along with it.
+pub async fn run_in_shell(state: &AppState, pane_id: Uuid, command: &str) -> Result<(), String> {
+    {
+        let mut mgr = state.write().await;
+        let pane = mgr
+            .find_pane_mut(pane_id)
+            .ok_or_else(|| "The pane is gone".to_string())?;
+        if pane.pty.exited() {
+            return Err("The pane's program has exited".into());
+        }
+        pane.pty
+            .ensure_spawned(config::DEFAULT_PTY_COLS, config::DEFAULT_PTY_ROWS)
+            .map_err(|e| e.to_string())?;
+    }
+    let mut bytes = command.as_bytes().to_vec();
+    bytes.push(b'\r');
+    let deadline = Instant::now() + SHELL_WAIT;
+    loop {
+        let result = {
+            let mgr = state.read().await;
+            let pane = mgr
+                .find_pane(pane_id)
+                .ok_or_else(|| "The pane is gone".to_string())?;
+            let result = pane.pty.send_fresh_shell_command(bytes.clone()).await;
+            if result.is_ok() {
+                pane.pty.input_tx.note_typed(&bytes);
+            }
+            result
+        };
+        match result {
+            Err(error) if error.contains("not at a shell prompt") && Instant::now() < deadline => {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            result => return result,
+        }
+    }
+}
+
+/// How long `run_in_shell` waits for the shell's prompt.
+const SHELL_WAIT: Duration = Duration::from_secs(5);
+
 /// The pane's rendered screen, with up to `history` rows of retained history
 /// above it, cut to the last `lines`.
 pub async fn capture_pane(

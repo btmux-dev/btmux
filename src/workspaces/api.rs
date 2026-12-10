@@ -283,6 +283,7 @@ mod tests {
             pane_id: None,
             chat_id: None,
             error: None,
+            launched_at: None,
         };
         assert_eq!(
             terminal_args(&agent, Permissions::Auto, &[]).unwrap(),

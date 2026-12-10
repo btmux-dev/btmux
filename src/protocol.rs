@@ -192,6 +192,7 @@ fn generated_protocol_is_current() {
         crate::workspaces::control::WorkspaceError::decl(&config),
         crate::epics::EpicState::decl(&config),
         crate::epics::Planner::decl(&config),
+        crate::epics::Heard::decl(&config),
         crate::epics::Epic::decl(&config),
         crate::epics::Doc::decl(&config),
         crate::epics::EpicView::decl(&config),

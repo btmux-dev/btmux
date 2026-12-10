@@ -1574,7 +1574,12 @@ chat_id: string | null,
 /**
  * Why it couldn't start.
  */
-error: string | null, };
+error: string | null,
+/**
+ * When btmux last started it in `pane_id` (Unix ms), so a program
+ * there soon after is taken for it until it reports.
+ */
+launched_at: number | null, };
 
 // prettier-ignore
 export type WorkspaceGit = {
@@ -1752,10 +1757,13 @@ export type Planner = {
  */
 briefed: boolean,
 /**
- * Tasks that finished since it last heard, whose log entries it's yet
- * to get.
+ * Log entries of tasks that finished since it last heard, as
+ * committed, which it's yet to get.
  */
-unheard: number[], };
+unheard: Array<Heard>, };
+
+// prettier-ignore
+export type Heard = { task: number, entry: string, };
 
 // prettier-ignore
 export type Epic = { id: number, title: string, state: EpicState,

@@ -381,13 +381,13 @@ async fn create_inner(state: &AppState, new: NewEpic) -> Result<EpicSummary, Str
 /// Refuses `action` from a task's agents or an epic's planner where they
 /// may not: tasks' agents never start, cancel, close, or delete; a planner
 /// edits its own epic's docs, closes it (without canceling tasks), and
-/// starts its drafts only if the epic lets it.
+/// starts its drafts only if the epic lets it. Returns the caller's role.
 async fn check_role(
     state: &AppState,
     caller: TaskCaller,
     id: EpicId,
     action: &EpicAction,
-) -> Result<(), String> {
+) -> Result<Option<Role>, String> {
     let docs = matches!(
         action,
         EpicAction::Include { .. } | EpicAction::Reference { .. }
@@ -399,8 +399,9 @@ async fn check_role(
             verb(action)
         ))
     };
-    match crate::tasks::control::role_of(state, caller).await {
-        Some(Role::Task(_)) if docs || matches!(action, EpicAction::Reopen) => Ok(()),
+    let role = crate::tasks::control::role_of(state, caller).await;
+    match role {
+        Some(Role::Task(_)) if docs || matches!(action, EpicAction::Reopen) => Ok(role),
         Some(role @ Role::Task(_)) => refuse(role),
         Some(role @ Role::Planner(own)) if own != id => refuse(role),
         Some(role @ Role::Planner(_)) => {
@@ -417,12 +418,12 @@ async fn check_role(
                 _ => false,
             };
             if allowed {
-                Ok(())
+                Ok(Some(role))
             } else {
                 refuse(role)
             }
         }
-        None => Ok(()),
+        None => Ok(None),
     }
 }
 
@@ -465,7 +466,7 @@ async fn act_inner(
     if epics.get(id).is_none() {
         return Err(format!("No epic E{id}"));
     }
-    check_role(state, caller, id, &action).await?;
+    let role = check_role(state, caller, id, &action).await?;
     match action {
         EpicAction::Include { doc } => set_included(&epics, id, &doc, true)?,
         EpicAction::Reference { doc } => set_included(&epics, id, &doc, false)?,
@@ -490,20 +491,33 @@ async fn act_inner(
                 peer: caller.peer,
                 ending: None,
             };
-            if epics.get(id).is_some_and(|e| e.state == EpicState::Closed) {
+            // Closed already, it's closed again only to retry its
+            // planner's cleanup.
+            let closed = epics.get(id).is_some_and(|e| e.state == EpicState::Closed);
+            if closed && planner::workspace(&*state.read().await, id).is_none() {
                 return Err(format!("E{id} is already closed"));
             }
-            if !cancel_tasks {
+            if !closed && !cancel_tasks {
                 refuse_unfinished(state, id).await?;
             }
-            planner::check_closing(state, id, cleanup, force).await?;
-            if cancel_tasks {
-                cancel_all(state, id).await?;
-            }
-            close(state, id).await?;
-            planner::clean_up(state, id, cleanup, force).await?;
+            let closing_state = state.clone();
+            let closing: crate::workspaces::control::Then = Box::new(move || {
+                Box::pin(async move {
+                    if closed {
+                        return Ok(());
+                    }
+                    if cancel_tasks {
+                        cancel_all(&closing_state, id).await?;
+                    }
+                    close(&closing_state, id).await
+                })
+            });
+            planner::close(state, id, cleanup, force, closing).await?;
         }
-        EpicAction::StartAll => start_all(state, id).await?,
+        EpicAction::StartAll => {
+            let planner = matches!(role, Some(Role::Planner(_)));
+            start_all(state, id, planner).await?
+        }
         EpicAction::CancelAll => cancel_all(state, id).await?,
         EpicAction::Delete => {
             delete(state, id).await?;
@@ -594,15 +608,16 @@ pub async fn close(state: &AppState, id: EpicId) -> Result<(), String> {
                 }
                 epic.state = EpicState::Closed;
                 epic.closed_at = Some(crate::tasks::now());
-                epic.planner = None;
                 Ok(())
             })
             .unwrap_or_else(|| Err(format!("No epic E{id}")))
     })
 }
 
-/// Starts every draft in epic `id`, as one start each.
-pub async fn start_all(state: &AppState, id: EpicId) -> Result<(), String> {
+/// Starts every draft in epic `id`, as one start each, checking each is
+/// still in it as it starts; for its `planner`, only while it may start
+/// tasks.
+pub async fn start_all(state: &AppState, id: EpicId, planner: bool) -> Result<(), String> {
     let drafts: Vec<TaskId> = {
         let mgr = state.read().await;
         if mgr
@@ -623,7 +638,8 @@ pub async fn start_all(state: &AppState, id: EpicId) -> Result<(), String> {
     let mut errors = Vec::new();
     for task in drafts {
         let start = TaskAction::Start { request: None };
-        if let Err(error) = crate::tasks::act(state, task, start).await {
+        let within = crate::tasks::Within { epic: id, planner };
+        if let Err(error) = crate::tasks::act_within(state, task, start, Some(within)).await {
             errors.push(format!("task {task}: {error}"));
         }
     }

@@ -337,9 +337,8 @@ impl CreateError {
 }
 
 /// Creates a task, or a draft, which a task's agents may create too: in
-/// `epic`, else in the epic of the task whose pane creates it. An epic's
-/// planner creates drafts in its epic, and tasks it starts only with
-/// `planner_starts`.
+/// its task's epic, if it has one, else in `epic`. An epic's planner creates
+/// drafts in its epic, and tasks it starts only with `planner_starts`.
 pub async fn create(
     state: &AppState,
     caller: TaskCaller,
@@ -348,25 +347,24 @@ pub async fn create(
     draft: bool,
     epic: Option<crate::epics::EpicId>,
 ) -> Result<TaskSummary, CreateError> {
-    // A task's agents may draft, so without planners only a start is worth
-    // tracing the caller for; a draft takes the epic of the pane named.
-    let role = {
-        let mgr = state.read().await;
-        if draft && !planners(&mgr) {
-            caller.pane.and_then(|pane| role_of_pane(&mgr, pane))
-        } else {
-            drop(mgr);
-            role_of(state, caller).await
-        }
-    };
+    let role = role_of(state, caller).await;
     let epic = match role {
         Some(Role::Task(id)) if !draft => {
             return Err(CreateError::TaskPane(task_refusal(id)));
         }
-        Some(Role::Task(id)) => match epic {
-            Some(epic) => Some(epic),
-            None => state.read().await.tasks.get(id).and_then(|t| t.epic),
-        },
+        Some(Role::Task(id)) => {
+            let own = state.read().await.tasks.get(id).and_then(|t| t.epic);
+            match (own, epic) {
+                (Some(own), Some(epic)) if epic != own => {
+                    return Err(CreateError::TaskPane(format!(
+                        "This pane belongs to task {id}, whose drafts join its epic, E{own}, not \
+E{epic}. Suggest the task to the user instead."
+                    )));
+                }
+                (Some(own), _) => Some(own),
+                (None, epic) => epic,
+            }
+        }
         Some(Role::Planner(own)) => {
             let epic = epic.unwrap_or(own);
             planner_may(state, own, epic, !draft, "create tasks")
@@ -418,10 +416,11 @@ user to start: E{own} doesn't let its planner start tasks."
 }
 
 /// Runs a user action on a task, returning the task it created, if any. A
-/// task's agents may amend and delete drafts, but not start them, nor free
-/// a blocked task to start. An epic's planner may amend its epic's drafts,
-/// set their dependencies, and turn blocked ones back into drafts, start
-/// them only with `planner_starts`, and do nothing else.
+/// task's agents may not start, edit, reorder, cancel, delete, or move
+/// tasks. An epic's planner may amend its epic's drafts, set their
+/// dependencies, and turn blocked ones back into drafts, start them only
+/// with `planner_starts`, and do nothing else; what it may is checked again
+/// with the write.
 pub async fn act(
     state: &AppState,
     caller: TaskCaller,
@@ -441,13 +440,17 @@ pub async fn act(
         TaskAction::SetDependencies { .. } => blocked,
         _ => false,
     };
-    let role = if starts || planners(&*state.read().await) {
-        role_of(state, caller).await
-    } else {
-        None
-    };
-    match role {
+    let mut within = None;
+    match role_of(state, caller).await {
         Some(Role::Task(task)) if starts => return Err(task_refusal(task)),
+        Some(Role::Task(task)) => {
+            if let Some(what) = changes_tasks(&action) {
+                return Err(format!(
+                    "This pane belongs to task {task}, and a task's agents can't {what}. Suggest \
+it to the user, or in your report, instead."
+                ));
+            }
+        }
         Some(Role::Planner(own)) => {
             let allowed = match &action {
                 TaskAction::UpdateDraft { epic: moved, .. } => {
@@ -472,17 +475,36 @@ in an epic."
                 )
             })?;
             planner_may(state, own, epic, starts, "change tasks").await?;
+            within = Some(super::Within {
+                epic: own,
+                planner: true,
+            });
         }
         _ => {}
     }
-    let Some(created) = super::act(state, id, action).await? else {
+    let Some(created) = super::act_within(state, id, action, within).await? else {
         return Ok(None);
     };
     let task = state.read().await.tasks.placed(created);
     Ok(task.map(|task| (&task).into()))
 }
 
-/// What an action does, for a planner's refusal.
+/// What `action` does, if it edits, reorders, cancels, deletes, copies, or
+/// moves a task, which tasks' agents may not.
+fn changes_tasks(action: &TaskAction) -> Option<&'static str> {
+    Some(match action {
+        TaskAction::UpdateDraft { .. } => "edit drafts",
+        TaskAction::SetDependencies { .. } => "change dependencies",
+        TaskAction::BackToDraft => "turn tasks back into drafts",
+        TaskAction::Cancel { .. } => "cancel tasks",
+        TaskAction::Delete => "delete tasks",
+        TaskAction::Duplicate => "duplicate tasks",
+        TaskAction::SetEpic { .. } => "move tasks between epics",
+        _ => return None,
+    })
+}
+
+/// What an action does, for a refusal.
 fn action_name(action: &TaskAction) -> String {
     let value = serde_json::to_value(action).unwrap_or_default();
     let name = value["type"].as_str().unwrap_or("this").replace('_', " ");
@@ -542,13 +564,13 @@ impl TaskCaller {
 pub enum Role {
     /// An unfinished task's: one of its agents', or one in its workspace.
     Task(TaskId),
-    /// An open epic's planner's: one in its workspace.
+    /// An epic's planner's: one in its workspace, until it's cleaned up.
     Planner(crate::epics::EpicId),
 }
 
 /// Whose pane `pane` is: an unfinished task's (one of its agents', or one
 /// in the workspace it owns: its window, or its shell in the worktree), or
-/// an open epic's planner's (in the workspace the epic owns). Panes of a
+/// an epic's planner's (in the workspace the epic owns). Panes of a
 /// standalone workspace are no one's.
 pub(crate) fn role_of_pane(mgr: &SessionManager, pane: Uuid) -> Option<Role> {
     let tasks = mgr.tasks.list_placed();
@@ -563,11 +585,8 @@ pub(crate) fn role_of_pane(mgr: &SessionManager, pane: Uuid) -> Option<Role> {
             .iter()
             .any(|task| task.id == owner && active(task))
             .then_some(Role::Task(owner)),
-        crate::workspaces::Owner::Epic(epic) => mgr
-            .epics
-            .get(epic)
-            .is_some_and(|e| e.state == crate::epics::EpicState::Open)
-            .then_some(Role::Planner(epic)),
+        // Until its workspace is cleaned up, also once the epic closed.
+        crate::workspaces::Owner::Epic(epic) => Some(Role::Planner(epic)),
     }
 }
 
@@ -930,7 +949,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn tasks_panes_may_draft_but_not_start_tasks() {
+    async fn tasks_panes_may_draft_but_not_start_or_change_tasks() {
         let (state, id, pane) = app().await;
         state
             .read()
@@ -949,11 +968,17 @@ mod tests {
             .await
             .ok()
             .unwrap();
+        // Nor edit or delete them.
         let update = TaskAction::UpdateDraft {
             request: Box::new(request()),
             epic: None,
         };
-        act(&state, caller, draft.id, update).await.unwrap();
+        let error = act(&state, caller, draft.id, update).await.unwrap_err();
+        assert!(error.contains("can't edit drafts"), "{error}");
+        let error = act(&state, caller, draft.id, TaskAction::Delete)
+            .await
+            .unwrap_err();
+        assert!(error.contains("can't delete tasks"), "{error}");
         let error = act(
             &state,
             caller,
@@ -965,7 +990,7 @@ mod tests {
         .await
         .unwrap_err();
         assert!(error.contains(&format!("task {id}")), "{error}");
-        act(&state, caller, draft.id, TaskAction::Delete)
+        act(&state, TaskCaller::default(), draft.id, TaskAction::Delete)
             .await
             .unwrap();
 

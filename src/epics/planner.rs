@@ -7,14 +7,15 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use uuid::Uuid;
 
-use super::{context, EpicId, EpicState, Planner};
+use super::{context, EpicId, EpicState, Heard, Planner};
 use crate::session::manager::SessionManager;
 use crate::session::AgentState;
-use crate::tasks::{AgentCli, Placed, TaskId};
+use crate::tasks::{AgentCli, TaskId};
 use crate::workspaces::control::{self as ws_control, Caller};
 use crate::workspaces::{
     Owner, Workspace, WorkspaceAgent, WorkspaceId, WorkspaceInterface, WorkspacePhase,
@@ -48,14 +49,33 @@ pub fn workspace(mgr: &SessionManager, id: EpicId) -> Option<Workspace> {
         .max_by_key(|w| w.id)
 }
 
-/// The pane its agent runs in, while one runs (or is starting) there.
+/// How long after btmux starts a planner's agent any program in its pane is
+/// taken for it, until the agent reports (Unix ms).
+const LAUNCH_GRACE: u64 = 60_000;
+
+/// The agent CLI reporting in `pane`, if one btmux knows does.
+fn reporting(mgr: &SessionManager, pane: Uuid) -> Option<AgentCli> {
+    let status = mgr.agent_status(pane)?;
+    <AgentCli as clap::ValueEnum>::from_str(status.agent.as_deref()?, false).ok()
+}
+
+/// The pane `ws`'s planner agent runs in, while it runs there: a live chat,
+/// the agent reporting as the CLI btmux started or found, or, just after
+/// btmux started it, any program, until it reports. Another program in that
+/// pane later is no planner.
 pub fn agent_pane(mgr: &SessionManager, ws: &Workspace) -> Option<Uuid> {
-    let pane = ws.agent.as_ref()?.pane_id?;
+    let agent = ws.agent.as_ref()?;
+    let pane = agent.pane_id?;
     let found = mgr.find_pane(pane)?;
-    let running = mgr.chats.live(pane)
-        || found.chat.is_some()
-        || mgr.agent_status(pane).is_some()
-        || found.pty.foreground_program().is_some();
+    let starting = agent
+        .launched_at
+        .is_some_and(|at| crate::tasks::now().saturating_sub(at) < LAUNCH_GRACE)
+        && (found.chat.is_some() || found.pty.foreground_program().is_some());
+    let running = match agent.interface {
+        WorkspaceInterface::Chat => mgr.chats.live(pane) || starting,
+        WorkspaceInterface::Terminal => reporting(mgr, pane) == Some(agent.cli) || starting,
+        WorkspaceInterface::None => false,
+    };
     running.then_some(pane)
 }
 
@@ -79,13 +99,15 @@ fn new_agent(config: &crate::config::FileConfig) -> WorkspaceAgent {
         pane_id: None,
         chat_id: None,
         error: None,
+        launched_at: None,
     }
 }
 
 /// Starts epic `id`'s planner: sets up a workspace in its primary
 /// repository (`repo`, which becomes it, else the epic's) with a new agent,
 /// or, if the epic has a workspace whose agent is gone, starts a new agent
-/// there. `starts` sets whether it may start tasks. Returns the workspace.
+/// there. `starts` sets whether it may start tasks, only once it's started.
+/// Returns the workspace.
 pub async fn start(
     state: &AppState,
     id: EpicId,
@@ -112,8 +134,7 @@ pub async fn start(
                 ws.id
             ));
         }
-        set_planner(state, id, starts, true).await;
-        return restart(state, id, ws).await;
+        return restart(state, id, ws, starts).await;
     }
     let repo = repo
         .or(epic.repo.clone())
@@ -138,38 +159,52 @@ pub async fn start(
             }))
         })?;
         mgr.epics.update(id, |e| e.repo = Some(repo));
+        // Its first prompt has its job and the context as of then.
+        set_starts(&mgr, id, starts);
+        note_planner(&mgr, id, true);
         (mgr.workspaces.clone(), ws_id)
     };
-    // Its first prompt has its job and the context as of then.
-    set_planner(state, id, starts, true).await;
     ws_control::spawn_setup(state, &workspaces, ws_id);
     Ok(ws_id)
 }
 
-/// Records that epic `id` has a planner, `briefed` or yet to be.
-async fn set_planner(state: &AppState, id: EpicId, starts: Option<bool>, briefed: bool) {
-    state.read().await.epics.update(id, |e| {
-        if let Some(starts) = starts {
-            e.planner_starts = starts;
-        }
-        e.planner = Some(Planner {
-            briefed,
-            unheard: Vec::new(),
-        });
+/// Sets whether epic `id`'s planner may start tasks, if `starts` says;
+/// returns what it was, to undo it.
+fn set_starts(mgr: &SessionManager, id: EpicId, starts: Option<bool>) -> Option<bool> {
+    let starts = starts?;
+    mgr.epics
+        .update(id, |e| std::mem::replace(&mut e.planner_starts, starts))
+}
+
+/// Records that epic `id` has a planner, `briefed` or yet to be, keeping
+/// what it's yet to hear.
+fn note_planner(mgr: &SessionManager, id: EpicId, briefed: bool) {
+    mgr.epics.update(id, |e| {
+        e.planner.get_or_insert_with(Planner::default).briefed = briefed;
     });
 }
 
-/// Starts a new planner agent in the epic's workspace `ws`, unless one runs.
-async fn restart(state: &AppState, id: EpicId, ws: Workspace) -> Result<WorkspaceId, String> {
+/// Starts a new planner agent in the epic's workspace `ws`, unless one
+/// runs. Nothing changes if it's refused or fails to start.
+async fn restart(
+    state: &AppState,
+    id: EpicId,
+    ws: Workspace,
+    starts: Option<bool>,
+) -> Result<WorkspaceId, String> {
     let workspaces = state.read().await.workspaces.clone();
     match ws.phase {
         WorkspacePhase::Setup => {
             return Err(format!("E{id}'s planner is being set up in W{}", ws.id));
         }
         WorkspacePhase::Error => {
-            ws_control::retry_setup(state, ws.id)
-                .await
-                .map_err(ws_control::ActError::message)?;
+            // Set first: the agent's prompt, once set up, says it.
+            let before = set_starts(&*state.read().await, id, starts);
+            if let Err(error) = ws_control::retry_setup(state, ws.id).await {
+                set_starts(&*state.read().await, id, before);
+                return Err(error.message());
+            }
+            note_planner(&*state.read().await, id, true);
             return Ok(ws.id);
         }
         WorkspacePhase::Active | WorkspacePhase::CleanedUp => {}
@@ -177,26 +212,35 @@ async fn restart(state: &AppState, id: EpicId, ws: Workspace) -> Result<Workspac
     let _busy = workspaces
         .claim(ws.id)
         .ok_or_else(|| format!("W{} is busy", ws.id))?;
-    let agent = {
+    let (ws, agent) = {
         let mgr = state.read().await;
+        let ws = workspaces
+            .get(ws.id)
+            .filter(|w| w.owner == Some(Owner::Epic(id)) && !w.cleaned_up())
+            .ok_or_else(|| format!("W{} is no longer E{id}'s planner's", ws.id))?;
         if agent_pane(&mgr, &ws).is_some() {
             return Err(format!("E{id}'s planner runs in W{} already", ws.id));
         }
-        new_agent(mgr.file_config())
+        (ws, new_agent(mgr.file_config()))
     };
     let target = target_pane(state, &ws).await?;
+    let before = set_starts(&*state.read().await, id, starts);
     workspaces.update(ws.id, |w| w.agent = Some(agent));
     ws_control::launch_agent_in(state, ws.id, Some(target)).await;
-    let error = workspaces
-        .get(ws.id)
-        .and_then(|w| w.agent?.error)
-        .map(|error| format!("E{id}'s planner didn't start: {error}"));
-    error.map_or(Ok(ws.id), Err)
+    let error = workspaces.get(ws.id).and_then(|w| w.agent?.error);
+    let mgr = state.read().await;
+    if let Some(error) = error {
+        set_starts(&mgr, id, before);
+        return Err(format!("E{id}'s planner didn't start: {error}"));
+    }
+    // Its prompt has its job and the context; news of tasks waits.
+    note_planner(&mgr, id, true);
+    Ok(ws.id)
 }
 
 /// Where a new agent starts in `ws`: its shell's pane while only the shell
-/// runs there, else a new pane beside it, so nothing running is typed
-/// into; with no window, a new one.
+/// runs there and nothing typed is left unsent, else a new pane beside it,
+/// so nothing running or typed is typed into; with no window, a new one.
 async fn target_pane(state: &AppState, ws: &Workspace) -> Result<Uuid, String> {
     let worktree = ws.worktree.clone().map(PathBuf::from);
     let beside = {
@@ -205,6 +249,7 @@ async fn target_pane(state: &AppState, ws: &Workspace) -> Result<Uuid, String> {
             mgr.find_pane(pane).is_some_and(|p| {
                 p.chat.is_none()
                     && p.pty.foreground_program().is_none()
+                    && !p.pty.input_tx.draft()
                     && mgr.agent_status(pane).is_none()
             })
         };
@@ -250,15 +295,15 @@ async fn target_pane(state: &AppState, ws: &Workspace) -> Result<Uuid, String> {
 }
 
 /// The agent already in standalone workspace `ws` that can be a planner:
-/// one btmux knows how to prompt, in the pane it started in or the shell's.
+/// one btmux knows how to prompt, reporting in the pane it started in or
+/// the shell's.
 fn found_agent(mgr: &SessionManager, ws: &Workspace) -> Option<WorkspaceAgent> {
     let started = ws.agent.as_ref().and_then(|a| a.pane_id);
     let mut panes: Vec<Uuid> = started.into_iter().chain(ws.shell_pane).collect();
     panes.dedup();
     panes.into_iter().find_map(|pane| {
         mgr.find_pane(pane)?;
-        let status = mgr.agent_status(pane)?;
-        let cli = <AgentCli as clap::ValueEnum>::from_str(status.agent.as_deref()?, false).ok()?;
+        let cli = reporting(mgr, pane)?;
         if let Some(agent) = ws
             .agent
             .clone()
@@ -266,7 +311,10 @@ fn found_agent(mgr: &SessionManager, ws: &Workspace) -> Option<WorkspaceAgent> {
         {
             return Some(agent);
         }
-        let chat = mgr.chats.live(pane) || status.source.as_deref() == Some("chat");
+        let chat = mgr.chats.live(pane)
+            || mgr
+                .agent_status(pane)
+                .is_some_and(|s| s.source.as_deref() == Some("chat"));
         Some(WorkspaceAgent {
             interface: if chat {
                 WorkspaceInterface::Chat
@@ -280,6 +328,7 @@ fn found_agent(mgr: &SessionManager, ws: &Workspace) -> Option<WorkspaceAgent> {
             pane_id: Some(pane),
             chat_id: None,
             error: None,
+            launched_at: None,
         })
     })
 }
@@ -308,7 +357,7 @@ pub fn adoptable(mgr: &SessionManager, id: WorkspaceId) -> Result<String, String
 /// Makes standalone workspace `ws_id` epic `id`'s planner's, and its
 /// repository the epic's primary one. Its agent, if it has one btmux can
 /// prompt, becomes the planner, keeping its conversation, and gets its job
-/// once idle; else a new planner agent starts there.
+/// once idle; else a new planner agent starts there, beside whatever runs.
 pub async fn adopt(state: &AppState, id: EpicId, ws_id: WorkspaceId) -> Result<(), String> {
     let workspaces = state.read().await.workspaces.clone();
     let busy = workspaces
@@ -335,97 +384,106 @@ pub async fn adopt(state: &AppState, id: EpicId, ws_id: WorkspaceId) -> Result<(
                     return Err(format!("W{ws_id} already belongs to another"));
                 }
                 w.owner = Some(Owner::Epic(id));
-                if let Some(agent) = agent {
-                    w.agent = Some(agent);
-                }
+                // An agent that ended isn't the planner, nor is what runs
+                // in its pane now.
+                w.agent = agent;
                 w.quiet_since = None;
                 Ok(())
             })
             .unwrap_or_else(|| Err(format!("No workspace W{ws_id}")))?;
         mgr.epics.update(id, |e| e.repo = Some(repo));
+        // A new agent gets its job in its first prompt.
+        note_planner(&mgr, id, found.is_none());
         found
     };
-    set_planner(state, id, None, found.is_none()).await;
     if found.is_none() {
         drop(busy);
         let ws = workspaces
             .get(ws_id)
             .ok_or_else(|| format!("No workspace W{ws_id}"))?;
-        restart(state, id, ws).await?;
+        restart(state, id, ws, None).await?;
     }
     Ok(())
 }
 
-/// Refuses closing epic `id` while its planner's workspace has what a
-/// cleanup would lose or stop, unless `force`. Its planner's own agent,
-/// which closing ends, doesn't count.
-pub async fn check_closing(
+/// Closes epic `id` with `closing`, cleaning up its planner's workspace:
+/// `closing` runs only once the workspace passed what a cleanup checks
+/// (unless `force`) and is claimed, so a refusal changes nothing. The
+/// planner's own agent, which closing ends, doesn't count as a program
+/// running there. If the cleanup fails after `closing` ran, the epic stays
+/// closed with its planner, and closing it again retries.
+pub async fn close(
     state: &AppState,
     id: EpicId,
     caller: Caller,
     force: bool,
+    closing: ws_control::Then,
 ) -> Result<(), String> {
-    let Some(ws) = workspace(&*state.read().await, id) else {
+    let found = {
+        let mgr = state.read().await;
+        workspace(&mgr, id).map(|ws| (ws.id, agent_pane(&mgr, &ws)))
+    };
+    let Some((ws, ending)) = found else {
+        closing().await?;
+        forget(state, id).await;
         return Ok(());
     };
-    if force || ws.missing || ws.phase != WorkspacePhase::Active {
-        return Ok(());
-    }
-    let caller = Caller {
-        ending: ws.agent.as_ref().and_then(|a| a.pane_id),
-        ..caller
-    };
-    let reasons = ws_control::holds(state, &ws, false, caller).await;
-    if reasons.is_empty() {
-        return Ok(());
-    }
-    Err(format!(
-        "E{id} wasn't closed: its planner's {}",
-        ws_control::describe(ws.id, &reasons).replace(" with force", " with --force")
-    ))
-}
-
-/// Cleans up closed epic `id`'s planner's workspace, stopping its agent.
-pub async fn clean_up(
-    state: &AppState,
-    id: EpicId,
-    caller: Caller,
-    force: bool,
-) -> Result<(), String> {
-    let Some(ws) = workspace(&*state.read().await, id) else {
-        return Ok(());
-    };
-    let caller = Caller {
-        ending: ws.agent.as_ref().and_then(|a| a.pane_id),
-        ..caller
-    };
-    let state = state.clone();
-    // Its own task: the caller may be the planner, whose pane it closes.
-    tokio::spawn(async move {
-        ws_control::clean_up_owned(&state, ws.id, Some(Owner::Epic(id)), force, false, caller)
-            .await
-            .map_err(|error| {
-                format!(
-                    "E{id} closed, but its planner's workspace W{} wasn't cleaned up: {}",
-                    ws.id,
-                    error.message()
-                )
+    let outcome: Arc<Mutex<Option<Result<(), String>>>> = Arc::default();
+    let then: ws_control::Then = {
+        let outcome = outcome.clone();
+        Box::new(move || {
+            Box::pin(async move {
+                let result = closing().await;
+                *outcome.lock().unwrap() = Some(result.clone());
+                result
             })
-    })
-    .await
-    .map_err(|e| format!("Cleaning up E{id}'s planner failed: {e}"))?
+        })
+    };
+    let caller = Caller { ending, ..caller };
+    let owner = Some(Owner::Epic(id));
+    let result =
+        ws_control::clean_up_owned_then(state, ws, owner, force, false, caller, then).await;
+    let closed = outcome.lock().unwrap().take();
+    match (result, closed) {
+        (Ok(()), _) => {
+            forget(state, id).await;
+            Ok(())
+        }
+        (Err(_), Some(Err(error))) => Err(error),
+        (Err(error), Some(Ok(()))) => Err(format!(
+            "E{id} is closed, but its planner's workspace W{ws} wasn't cleaned up: {}. Close the \
+epic again to retry.",
+            error.message().replace(" with force", " with --force")
+        )),
+        (Err(error), None) => Err(format!(
+            "E{id} wasn't closed: its planner's {}",
+            error.message().replace(" with force", " with --force")
+        )),
+    }
 }
 
-/// Queues news of finished task `task` for epic `id`'s planner, if it has
-/// one and `[epics] notify-planner` is on.
-pub fn heard_of(mgr: &SessionManager, id: EpicId, task: TaskId) {
+/// Forgets closed epic `id`'s planner, once its workspace is gone.
+async fn forget(state: &AppState, id: EpicId) {
+    let mgr = state.read().await;
+    if workspace(&mgr, id).is_none() {
+        mgr.epics.update(id, |e| {
+            if e.state == EpicState::Closed {
+                e.planner = None;
+            }
+        });
+    }
+}
+
+/// Queues news of finished task `task`, logged as `entry`, for epic `id`'s
+/// planner, if it has one and `[epics] notify-planner` is on.
+pub fn heard_of(mgr: &SessionManager, id: EpicId, task: TaskId, entry: String) {
     if !mgr.file_config().epics.notify_planner {
         return;
     }
     mgr.epics.update(id, |e| {
         if let Some(planner) = &mut e.planner {
-            if !planner.unheard.contains(&task) {
-                planner.unheard.push(task);
+            if !planner.unheard.iter().any(|h| h.task == task) {
+                planner.unheard.push(Heard { task, entry });
             }
         }
     });
@@ -511,21 +569,13 @@ pub fn add_dirs(mgr: &SessionManager, id: EpicId) -> Vec<String> {
         .collect()
 }
 
-/// What finished since the planner last heard: each task's log entry, then
-/// the epic's tasks.
-pub(crate) async fn news(state: &AppState, id: EpicId, unheard: &[TaskId]) -> String {
-    let tasks: Vec<Placed> = state.read().await.tasks.list_placed();
+/// What finished since the planner last heard: each task's log entry, as
+/// committed, then the epic's tasks.
+pub(crate) async fn news(state: &AppState, id: EpicId, unheard: &[Heard]) -> String {
     let mut text = format!("Tasks of epic E{id} finished since you last heard from btmux:\n\n");
-    for task in unheard {
-        match tasks.iter().find(|t| t.id == *task) {
-            Some(placed) => {
-                let outcome = super::log::outcome(placed).unwrap_or("finished");
-                let date = super::log::date(placed.finished_at.unwrap_or_else(crate::tasks::now));
-                text.push_str(&super::log::entry(placed, outcome, &date));
-                text.push('\n');
-            }
-            None => text.push_str(&format!("## #{task}: deleted since it finished\n\n")),
-        }
+    for heard in unheard {
+        text.push_str(&heard.entry);
+        text.push('\n');
     }
     let others = context::others(state, id, None).await;
     text.push_str("The epic's tasks now:\n\n");
@@ -600,34 +650,46 @@ pub async fn tend(state: &AppState, tending: &mut Tending) {
     }
 }
 
+/// Whether the agent in `pane` is waiting for a prompt.
+fn idle(mgr: &SessionManager, pane: Uuid) -> bool {
+    mgr.agent_status(pane)
+        .is_some_and(|s| matches!(s.state, AgentState::Idle | AgentState::Done))
+}
+
+/// How often someone typed in `pane`, to its chat or its terminal.
+fn typed(mgr: &SessionManager, pane: Uuid) -> Option<u64> {
+    if mgr.chats.live(pane) {
+        return Some(mgr.chats.typed(pane));
+    }
+    Some(mgr.find_pane(pane)?.pty.input_tx.typed())
+}
+
+/// Epic `id`'s planner's agent, as what tells it apart from another.
+fn identity(mgr: &SessionManager, id: EpicId) -> Option<(Uuid, AgentCli, Option<Uuid>)> {
+    let ws = workspace(mgr, id).filter(|w| w.phase == WorkspacePhase::Active)?;
+    let pane = agent_pane(mgr, &ws)?;
+    let agent = ws.agent?;
+    Some((pane, agent.cli, agent.chat_id))
+}
+
 async fn tend_one(
     state: &AppState,
     tending: &mut Tending,
     id: EpicId,
     planner: &Planner,
 ) -> Result<(), String> {
-    let pane = {
+    let (agent, seen) = {
         let mgr = state.read().await;
-        let Some(ws) = workspace(&mgr, id).filter(|w| w.phase == WorkspacePhase::Active) else {
+        let Some(agent) = identity(&mgr, id) else {
             return Ok(());
         };
-        let Some(pane) = ws.agent.and_then(|a| a.pane_id) else {
-            return Ok(());
-        };
-        let Some(found) = mgr.find_pane(pane) else {
-            return Ok(());
-        };
-        let idle = mgr
-            .agent_status(pane)
-            .is_some_and(|s| matches!(s.state, AgentState::Idle | AgentState::Done));
-        if !idle || crate::automation::refuse_draft(&mgr, pane).is_some() {
+        let pane = agent.0;
+        if !idle(&mgr, pane) || crate::automation::refuse_draft(&mgr, pane).is_some() {
             tending.typed.remove(&id);
             return Ok(());
         }
-        let typed = if mgr.chats.live(pane) {
-            mgr.chats.typed(pane)
-        } else {
-            found.pty.input_tx.typed()
+        let Some(typed) = typed(&mgr, pane) else {
+            return Ok(());
         };
         let seen = tending.typed.entry(id).or_insert((typed, Instant::now()));
         if seen.0 != typed {
@@ -636,34 +698,45 @@ async fn tend_one(
         if seen.1.elapsed() < QUIET {
             return Ok(());
         }
-        pane
+        (agent, typed)
     };
-    let message = if planner.briefed {
-        news(state, id, &planner.unheard).await
+    let pane = agent.0;
+    // Its briefing carries no news, which follows once it's idle again.
+    let (message, sent) = if planner.briefed {
+        let sent: Vec<TaskId> = planner.unheard.iter().map(|h| h.task).collect();
+        (news(state, id, &planner.unheard).await, sent)
     } else {
-        prompt(
-            state,
-            id,
-            "btmux made this workspace the planner's of a new epic, and you its planner. Go on \
-from what you know from this conversation.",
-        )
-        .await?
+        let lead =
+            "btmux made this workspace the planner's of a new epic, and you its planner. Go \
+on from what you know from this conversation.";
+        (prompt(state, id, lead).await?, Vec::new())
     };
     let message = fitted(state, id, message).await?;
-    crate::automation::send_prompt_unless(state, pane, &message, &|mgr| {
+    // Checked again before the paste and before its Enter: a prompt the user
+    // sent meanwhile, or another agent, must not get it.
+    let unchanged = move |mgr: &SessionManager| -> Option<&'static str> {
         if !wanted(mgr, id) {
             return Some("the epic was closed");
         }
+        if identity(mgr, id) != Some(agent) {
+            return Some("the planner's agent changed");
+        }
+        if !idle(mgr, pane) {
+            return Some("the planner is busy");
+        }
+        if typed(mgr, pane) != Some(seen) {
+            return Some("someone typed to the planner");
+        }
         crate::automation::refuse_draft(mgr, pane)
-    })
-    .await
-    .map_err(|e| e.to_string())?;
+    };
+    crate::automation::send_prompt_unless(state, pane, &message, &unchanged)
+        .await
+        .map_err(|e| e.to_string())?;
     tending.typed.remove(&id);
-    let sent = planner.unheard.clone();
     state.read().await.epics.update(id, |e| {
         if let Some(planner) = &mut e.planner {
             planner.briefed = true;
-            planner.unheard.retain(|task| !sent.contains(task));
+            planner.unheard.retain(|h| !sent.contains(&h.task));
         }
     });
     Ok(())

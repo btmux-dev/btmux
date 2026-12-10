@@ -328,6 +328,7 @@ fn checked(
         pane_id: None,
         chat_id: None,
         error: None,
+        launched_at: None,
     });
     let title = new
         .title
@@ -479,6 +480,7 @@ pub(crate) async fn launch_agent_in(state: &AppState, id: WorkspaceId, target: O
             agent.pane_id = Some(pane);
             agent.chat_id = chat;
             agent.error = None;
+            agent.launched_at = Some(crate::tasks::now());
         }
     });
     let result = match agent.interface {
@@ -507,19 +509,8 @@ pub(crate) async fn launch_agent_in(state: &AppState, id: WorkspaceId, target: O
                     None => return,
                 }
             };
-            crate::automation::send_keys(
-                state,
-                pane,
-                &command,
-                &["Enter"],
-                Some((
-                    crate::config::DEFAULT_PTY_COLS,
-                    crate::config::DEFAULT_PTY_ROWS,
-                )),
-            )
-            .await
-            .map(drop)
-            .map_err(|e| e.to_string())
+            // Never after a draft, or into a program, that came meanwhile.
+            crate::automation::run_in_shell(state, pane, &command).await
         }
         WorkspaceInterface::None => Ok(()),
     };
@@ -528,6 +519,7 @@ pub(crate) async fn launch_agent_in(state: &AppState, id: WorkspaceId, target: O
         state.read().await.workspaces.update(id, |w| {
             if let Some(agent) = &mut w.agent {
                 agent.pane_id = None;
+                agent.launched_at = None;
                 agent.chat_id = None;
                 agent.error = Some(error);
             }
@@ -621,14 +613,22 @@ pub async fn act(
             .map_err(|e| ActError::conflict(format!("W{id}'s cleanup failed: {e}")))??
         }
         WorkspaceAction::Promote { task } => {
-            crate::tasks::control::refuse_task_agents(state, caller.task_caller(), |task| {
-                format!(
+            // A task starts, outside any epic: neither tasks' agents nor
+            // planners may.
+            let refusal = match crate::tasks::control::role_of(state, caller.task_caller()).await {
+                Some(crate::tasks::control::Role::Task(task)) => Some(format!(
                     "This pane belongs to task {task}, and a task's agents can't promote \
 workspaces. Suggest it in your report instead."
-                )
-            })
-            .await
-            .map_err(ActError::conflict)?;
+                )),
+                Some(crate::tasks::control::Role::Planner(epic)) => Some(format!(
+                    "This pane is epic E{epic}'s planner's, which can't promote workspaces: that \
+starts a task outside the epic. Suggest it to the user instead."
+                )),
+                None => None,
+            };
+            if let Some(refusal) = refusal {
+                return Err(ActError::conflict(refusal));
+            }
             // Its own task, so it finishes when the caller goes.
             let state = state.clone();
             let task = *task;
@@ -983,13 +983,33 @@ pub async fn clean_up_owned(
     keep_branch: bool,
     caller: Caller,
 ) -> Result<(), ActError> {
+    let then: Then = Box::new(|| Box::pin(async { Ok(()) }));
+    clean_up_owned_then(state, id, expected, force, keep_branch, caller, then).await
+}
+
+/// What runs once a cleanup's checks passed, before anything stops.
+pub(crate) type Then =
+    Box<dyn FnOnce() -> futures_util::future::BoxFuture<'static, Result<(), String>> + Send>;
+
+/// `clean_up_owned`, running `then` once the workspace is claimed and
+/// passed every check that comes before stopping anything (or is already
+/// cleaned up); its error refuses the cleanup.
+pub(crate) async fn clean_up_owned_then(
+    state: &AppState,
+    id: WorkspaceId,
+    expected: Option<Owner>,
+    force: bool,
+    keep_branch: bool,
+    caller: Caller,
+    then: Then,
+) -> Result<(), ActError> {
     let workspaces = state.read().await.workspaces.clone();
     let Some(_busy) = workspaces.claim(id) else {
         return Err(ActError::conflict(format!("W{id} is busy")));
     };
     let ws = workspaces.get(id).ok_or(ActError::Missing(id))?;
     if ws.cleaned_up() {
-        return Ok(());
+        return then().await.map_err(ActError::conflict);
     }
     // Checked again under the claim: a promotion may have come first.
     if ws.owner != expected {
@@ -1022,6 +1042,7 @@ pub async fn clean_up_owned(
                 .map_err(|e| ActError::conflict(format!("W{id} wasn't cleaned up: {e}")))?;
         }
     }
+    then().await.map_err(ActError::conflict)?;
     let panes = {
         let mgr = state.read().await;
         panes_of(&mgr, &ws)

@@ -352,7 +352,12 @@ async fn planners_hear_of_finished_tasks_once_logged() {
     super::log::log_finished(&state).await;
     super::log::log_finished(&state).await;
     let planner = state.read().await.epics.get(mine).unwrap().planner.unwrap();
-    assert_eq!(planner.unheard, [task]);
+    let heard: Vec<TaskId> = planner.unheard.iter().map(|h| h.task).collect();
+    assert_eq!(heard, [task]);
+    // Deleted meanwhile, it's still told as logged.
+    task_act(&state, TaskCaller::default(), task, TaskAction::Delete)
+        .await
+        .unwrap();
     let news = super::planner::news(&state, mine, &planner.unheard).await;
     assert!(
         news.contains(&format!("## #{task} Split the work: canceled")),
@@ -370,7 +375,7 @@ async fn planners_hear_of_finished_tasks_once_logged() {
     drop(mgr);
     super::log::log_finished(&state).await;
     let planner = state.read().await.epics.get(mine).unwrap().planner.unwrap();
-    assert_eq!(planner.unheard, [task]);
+    assert_eq!(planner.unheard.len(), 1);
 }
 
 #[tokio::test]
@@ -435,5 +440,320 @@ async fn standalone_workspaces_become_planners() {
     assert_eq!(
         crate::tasks::control::role_of(&state, from(pane)).await,
         Some(Role::Planner(mine))
+    );
+}
+
+fn git(dir: &std::path::Path, args: &[&str]) {
+    let status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?}");
+}
+
+/// Gives workspace `ws` a real worktree on its own branch.
+async fn with_worktree(state: &AppState, scratch: &Scratch, ws: WorkspaceId) -> std::path::PathBuf {
+    let root = crate::pane_git::real_path(scratch.path()).join("repo");
+    std::fs::create_dir_all(&root).unwrap();
+    git(&root, &["init", "-q", "-b", "main"]);
+    git(&root, &["commit", "-q", "--allow-empty", "-m", "a"]);
+    let worktree = root.with_file_name("repo-ws");
+    let path = worktree.to_str().unwrap();
+    git(&root, &["worktree", "add", "-q", "-b", "ws-1", path]);
+    state.read().await.workspaces.update(ws, |w| {
+        w.repo_root = Some(root.display().to_string());
+        w.worktree = Some(path.to_string());
+        w.branch = Some("ws-1".into());
+        w.own_branch = true;
+    });
+    worktree
+}
+
+#[tokio::test]
+async fn closing_changes_nothing_until_the_planners_workspace_can_go() {
+    let (state, scratch, pane, mine, _) = app().await;
+    let ws = plan_in(&state, pane, mine).await;
+    let worktree = with_worktree(&state, &scratch, ws).await;
+    let root = worktree.with_file_name("repo");
+    git(&root, &["worktree", "lock", worktree.to_str().unwrap()]);
+    let planner = from(pane);
+    let close = |force| EpicAction::Close {
+        cancel_tasks: true,
+        force,
+    };
+    let user = TaskCaller::default();
+    let task = draft(&state, Some(mine)).await;
+    // Locked: nothing is canceled or closed, and the planner stays one.
+    for force in [false, true] {
+        let refused = epic_act(&state, user, mine, close(force))
+            .await
+            .unwrap_err();
+        assert!(refused.contains("wasn't closed"), "{refused}");
+        assert!(refused.contains("locked"), "{refused}");
+    }
+    {
+        let mgr = state.read().await;
+        let epic = mgr.epics.get(mine).unwrap();
+        assert_eq!(epic.state, EpicState::Open);
+        assert!(epic.planner.is_some());
+        assert_eq!(mgr.tasks.get(task).unwrap().phase, Phase::Draft);
+        assert!(!mgr.workspaces.get(ws).unwrap().cleaned_up());
+    }
+    assert_eq!(
+        crate::tasks::control::role_of(&state, planner).await,
+        Some(Role::Planner(mine))
+    );
+    git(&root, &["worktree", "unlock", worktree.to_str().unwrap()]);
+    epic_act(&state, user, mine, close(false)).await.unwrap();
+    let mgr = state.read().await;
+    assert_eq!(mgr.epics.get(mine).unwrap().state, EpicState::Closed);
+    assert_eq!(mgr.tasks.get(task).unwrap().phase, Phase::Canceled);
+    assert!(mgr.workspaces.get(ws).unwrap().cleaned_up());
+    assert!(!worktree.exists());
+}
+
+#[tokio::test]
+async fn a_failed_cleanup_is_retried_by_closing_again() {
+    let (state, _scratch, pane, mine, _) = app().await;
+    let ws = plan_in(&state, pane, mine).await;
+    // As left by a cleanup that failed after the epic closed.
+    state.read().await.epics.update(mine, |e| {
+        e.state = EpicState::Closed;
+    });
+    let planner = from(pane);
+    assert_eq!(
+        crate::tasks::control::role_of(&state, planner).await,
+        Some(Role::Planner(mine))
+    );
+    let close = EpicAction::Close {
+        cancel_tasks: false,
+        force: false,
+    };
+    epic_act(&state, planner, mine, close.clone())
+        .await
+        .unwrap();
+    let mgr = state.read().await;
+    assert!(mgr.workspaces.get(ws).unwrap().cleaned_up());
+    assert_eq!(mgr.epics.get(mine).unwrap().planner, None);
+    drop(mgr);
+    let again = epic_act(&state, TaskCaller::default(), mine, close)
+        .await
+        .unwrap_err();
+    assert!(again.contains("already closed"), "{again}");
+}
+
+#[tokio::test]
+async fn planners_promote_no_workspaces() {
+    let (state, _scratch, pane, mine, _) = app().await;
+    plan_in(&state, pane, mine).await;
+    let standalone = state.read().await.workspaces.transact(|saved| {
+        saved.insert(|id| Workspace {
+            phase: WorkspacePhase::Active,
+            ..Workspace::new(id, "loose".into(), "/r".into(), None)
+        })
+    });
+    let promote = crate::workspaces::control::WorkspaceAction::Promote {
+        task: Box::new(request()),
+    };
+    let caller = crate::workspaces::control::Caller {
+        pane: Some(pane),
+        ..Default::default()
+    };
+    let refused = crate::workspaces::control::act(&state, standalone, promote, caller)
+        .await
+        .err()
+        .unwrap()
+        .message();
+    assert!(refused.contains("E1's planner"), "{refused}");
+    let mgr = state.read().await;
+    assert_eq!(mgr.workspaces.get(standalone).unwrap().owner, None);
+    assert!(mgr.tasks.list().is_empty());
+}
+
+#[tokio::test]
+async fn a_refused_restart_changes_nothing() {
+    let (state, _scratch, pane, mine, _) = app().await;
+    let ws = plan_in(&state, pane, mine).await;
+    let heard = super::Heard {
+        task: 7,
+        entry: "## #7 Done: merged\n".into(),
+    };
+    {
+        let mut mgr = state.write().await;
+        mgr.workspaces.update(ws, |w| {
+            w.agent = Some(crate::workspaces::WorkspaceAgent {
+                interface: crate::workspaces::WorkspaceInterface::Terminal,
+                cli: crate::tasks::AgentCli::Claude,
+                model: None,
+                effort: None,
+                prompt: None,
+                pane_id: Some(pane),
+                chat_id: None,
+                error: None,
+                launched_at: None,
+            });
+        });
+        mgr.epics.update(mine, |e| {
+            e.planner = Some(super::Planner {
+                briefed: false,
+                unheard: vec![heard.clone()],
+            });
+        });
+        mgr.set_agent_status(
+            pane,
+            crate::session::AgentStatus {
+                state: crate::session::AgentState::Working,
+                agent: Some("claude".into()),
+                ..Default::default()
+            },
+        );
+    }
+    let start = EpicAction::StartPlanner {
+        repo: None,
+        planner_starts: Some(true),
+    };
+    let refused = epic_act(&state, TaskCaller::default(), mine, start)
+        .await
+        .unwrap_err();
+    assert!(refused.contains("runs in"), "{refused}");
+    let epic = state.read().await.epics.get(mine).unwrap();
+    assert!(!epic.planner_starts);
+    let planner = epic.planner.unwrap();
+    assert!(!planner.briefed);
+    assert_eq!(planner.unheard, [heard]);
+}
+
+#[tokio::test]
+async fn only_the_planners_agent_counts_as_it() {
+    let (state, _scratch, pane, mine, _) = app().await;
+    let ws = plan_in(&state, pane, mine).await;
+    let mut mgr = state.write().await;
+    let agent = |launched_at| crate::workspaces::WorkspaceAgent {
+        interface: crate::workspaces::WorkspaceInterface::Terminal,
+        cli: crate::tasks::AgentCli::Claude,
+        model: None,
+        effort: None,
+        prompt: None,
+        pane_id: Some(pane),
+        chat_id: None,
+        error: None,
+        launched_at,
+    };
+    mgr.workspaces
+        .update(ws, |w| w.agent = Some(agent(Some(crate::tasks::now()))));
+    let runs = |mgr: &crate::session::manager::SessionManager| {
+        super::planner::agent_pane(mgr, &mgr.workspaces.get(ws).unwrap())
+    };
+    // Just started, with nothing running yet, and nothing reporting.
+    assert_eq!(runs(&mgr), None);
+    let report = |agent: &str| crate::session::AgentStatus {
+        state: crate::session::AgentState::Idle,
+        agent: Some(agent.into()),
+        ..Default::default()
+    };
+    // Another agent in its pane isn't it.
+    mgr.set_agent_status(pane, report("codex"));
+    assert_eq!(runs(&mgr), None);
+    mgr.set_agent_status(pane, report("claude"));
+    assert_eq!(runs(&mgr), Some(pane));
+}
+
+#[tokio::test]
+async fn planners_writes_are_checked_with_them() {
+    let (state, _scratch, _, mine, other) = app().await;
+    let within = crate::tasks::Within {
+        epic: mine,
+        planner: true,
+    };
+    let act = |id, action| crate::tasks::act_within(&state, id, action, Some(within));
+    // Moved out of its epic meanwhile.
+    let moved = draft(&state, Some(other)).await;
+    let update = TaskAction::UpdateDraft {
+        request: Box::new(request()),
+        epic: None,
+    };
+    assert!(act(moved, update)
+        .await
+        .unwrap_err()
+        .contains("isn't in epic E1"));
+    // Started meanwhile and blocked: changing its dependencies would start it.
+    let blocked = draft(&state, Some(mine)).await;
+    state
+        .read()
+        .await
+        .tasks
+        .update(blocked, |t| t.phase = Phase::Blocked);
+    let deps = TaskAction::SetDependencies {
+        dependencies: Vec::new(),
+    };
+    let refused = act(blocked, deps.clone()).await.unwrap_err();
+    assert!(
+        refused.contains("doesn't let its planner start"),
+        "{refused}"
+    );
+    state
+        .read()
+        .await
+        .epics
+        .update(mine, |e| e.planner_starts = true);
+    act(blocked, deps).await.unwrap();
+    // Never anything else.
+    assert!(act(blocked, TaskAction::Delete).await.is_err());
+}
+
+#[tokio::test]
+async fn tasks_agents_draft_in_their_epic_and_change_no_tasks() {
+    let (state, _scratch, _, mine, other) = app().await;
+    let (task, agent) = {
+        let mgr = state.read().await;
+        let task = crate::tasks::create(&mgr, spec()).unwrap();
+        let agent = mgr.sessions.last().unwrap().windows[0].panes[0].id;
+        mgr.tasks.update(task, |t| {
+            t.implementer_pane = Some(agent);
+            t.epic = Some(mine);
+        });
+        (task, agent)
+    };
+    let caller = from(agent);
+    // Its drafts join its epic, never another.
+    let id = control_create(&state, caller, true, None).await.unwrap();
+    assert_eq!(state.read().await.tasks.get(id).unwrap().epic, Some(mine));
+    let refused = control_create(&state, caller, true, Some(other))
+        .await
+        .unwrap_err();
+    assert!(refused.contains("join its epic, E1"), "{refused}");
+    // No planner anywhere, and still it changes no task.
+    assert!(!super::planner::workspace(&*state.read().await, mine).is_some());
+    for action in [
+        TaskAction::UpdateDraft {
+            request: Box::new(request()),
+            epic: None,
+        },
+        TaskAction::SetDependencies {
+            dependencies: Vec::new(),
+        },
+        TaskAction::Delete,
+        TaskAction::SetEpic { epic: None },
+    ] {
+        let refused = task_act(&state, caller, id, action).await.unwrap_err();
+        assert!(refused.contains(&format!("task {task}")), "{refused}");
+    }
+    let cancel = TaskAction::Cancel {
+        keep_workspace: false,
+    };
+    assert!(task_act(&state, caller, task, cancel).await.is_err());
+    // A task outside an epic drafts where it's asked to.
+    state.read().await.tasks.update(task, |t| t.epic = None);
+    let loose = control_create(&state, caller, true, Some(other))
+        .await
+        .unwrap();
+    assert_eq!(
+        state.read().await.tasks.get(loose).unwrap().epic,
+        Some(other)
     );
 }

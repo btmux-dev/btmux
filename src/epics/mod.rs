@@ -87,10 +87,18 @@ pub struct Planner {
     /// It has its job: in its first prompt, or, for an agent that was in
     /// its workspace before, as a follow-up once idle.
     pub briefed: bool,
-    /// Tasks that finished since it last heard, whose log entries it's yet
-    /// to get.
-    #[cfg_attr(test, ts(type = "number[]"))]
-    pub unheard: Vec<crate::tasks::TaskId>,
+    /// Log entries of tasks that finished since it last heard, as
+    /// committed, which it's yet to get.
+    pub unheard: Vec<Heard>,
+}
+
+/// A finished task's log entry, as committed to `log.md`.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
+pub struct Heard {
+    #[cfg_attr(test, ts(type = "number"))]
+    pub task: crate::tasks::TaskId,
+    pub entry: String,
 }
 
 /// A doc in an epic's folder, as of its last commit.

@@ -127,6 +127,36 @@ try {
     assert.equal(await planner(2), undefined);
   });
 
+  await step('a workspace becomes a planner’s beside what was typed in its shell', async () => {
+    const created = await rest('POST', '/api/workspaces', { repo, title: 'Research', interface: 'none' });
+    assert.equal(created.status, 200, String(created.body));
+    const id = (created.body as Workspace).id;
+    let shell = '';
+    await poll(
+      async () => {
+        const ws = (await workspaces()).find((w) => w.id === id);
+        shell = ws?.phase === 'active' ? (ws.shell_pane ?? '') : '';
+        return !!shell;
+      },
+      { timeout: 30_000, message: 'W never set up' },
+    );
+    // Typed, never sent: the planner mustn't run it.
+    const marker = path.join(parent, 'unsent');
+    const typed = await rest('POST', `/api/panes/${shell}/input`, { text: `touch ${marker}` });
+    assert.equal(typed.status, 200, String(typed.body));
+    const adopted = await rest('POST', '/api/epics', { title: 'Adopted', from_workspace: id });
+    assert.equal(adopted.status, 200, String(adopted.body));
+    const ws = (await planner(3))!;
+    assert.equal(ws.id, id);
+    assert.notEqual(ws.agent?.pane_id, shell);
+    // Its own pane, split beside the shell.
+    await poll(() => read('epic-planner-pane').trim() === ws.agent?.pane_id, {
+      timeout: 30_000,
+      message: 'the planner never ran there',
+    });
+    assert(!existsSync(marker), 'the unsent command ran');
+  });
+
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

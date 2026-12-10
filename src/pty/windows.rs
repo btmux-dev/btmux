@@ -270,8 +270,13 @@ impl PtyHandle {
                     PtyInput::ShellCommand {
                         data,
                         shell_pid,
+                        unless_draft,
                         reply,
                     } => {
+                        if let Some(refusal) = super::Typed::refusal(&unless_draft) {
+                            let _ = reply.send(Err(refusal.into()));
+                            continue;
+                        }
                         let state = probe
                             .lock()
                             .unwrap()
