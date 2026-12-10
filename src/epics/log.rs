@@ -44,11 +44,9 @@ fn heading_prefix(id: u64) -> String {
 /// implementation on. Reviews are left out: their findings show in the
 /// fixes.
 pub fn entry(task: &Placed, outcome: &str, date: &str) -> String {
-    let mut text = format!(
-        "{}{}: {outcome} {date}\n\n",
-        heading_prefix(task.id),
-        task.title
-    );
+    // One line, as a heading.
+    let title = task.title.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut text = format!("{}{title}: {outcome} {date}\n\n", heading_prefix(task.id));
     let repo = task
         .workspace
         .as_ref()
@@ -217,7 +215,7 @@ mod tests {
         let mgr = manager();
         let id = crate::tasks::create(&mgr, spec()).unwrap();
         mgr.tasks.update(id, |t| {
-            t.title = "Workspaces 1/3".into();
+            t.title = "Workspaces\n 1/3".into();
             t.steps = vec![
                 report(StepKind::Plan, "The plan", false),
                 report(StepKind::Implement, "Did it.\n", false),
