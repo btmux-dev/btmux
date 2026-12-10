@@ -613,3 +613,20 @@ async fn numbers_skip_folders_left_behind() {
         .unwrap()
         .contains("Keep me"));
 }
+
+#[tokio::test]
+async fn quotes_take_edits_not_yet_committed() {
+    let (state, _scratch) = app().await;
+    let id = epic(&state, "See [notes](notes.md).").await;
+    let before = write(&state, id, "notes.md", "Old.").await;
+    let dir = state.read().await.epics.dir(id).unwrap();
+    std::fs::write(dir.join("notes.md"), "New.").unwrap();
+    let quoted = quote(&state, id).await;
+    assert_ne!(quoted.commit, before);
+    let docs = folder::docs_at(&dir, &quoted.commit).await.unwrap();
+    assert_eq!(docs["notes.md"], "New.");
+    // The listing's head follows.
+    let epics = state.read().await.epics.clone();
+    let view = epics.view(epics.get(id).unwrap());
+    assert_eq!(view.head.as_deref(), Some(quoted.commit.as_str()));
+}

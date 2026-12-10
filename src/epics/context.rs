@@ -186,6 +186,11 @@ pub async fn quote_now(state: &AppState, id: EpicId) -> Result<Quoted, String> {
         (epic, mgr.epics.dir(id))
     };
     let dir = dir.ok_or("No state directory for epics' docs")?;
+    // Edits not yet quiet count too.
+    let epics = state.read().await.epics.clone();
+    if super::watch::commit_pending(&epics, id).await {
+        super::refresh(&epics, id).await;
+    }
     let commit = folder::head(&dir)
         .await
         .ok_or_else(|| format!("E{id}'s docs folder {} has no commit", dir.display()))?;

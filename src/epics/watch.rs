@@ -98,24 +98,28 @@ fn epic_of(root: &Path, path: &Path) -> Option<EpicId> {
 /// Commits what changed in epic `id`'s folder, naming the files, then
 /// recounts its docs.
 pub async fn commit_edits(epics: &Epics, id: EpicId) {
+    commit_pending(epics, id).await;
+    refresh(epics, id).await;
+}
+
+/// Commits what changed in epic `id`'s folder; true if it made a commit.
+pub async fn commit_pending(epics: &Epics, id: EpicId) -> bool {
     if epics.get(id).is_none() {
-        return;
+        return false;
     }
     let Some(dir) = epics.dir(id).filter(|dir| dir.join(".git").exists()) else {
-        return;
+        return false;
     };
-    {
-        let _git = epics.git.lock().await;
-        let committed = match folder::changed(&dir).await {
-            Ok(changed) if changed.is_empty() => Ok(false),
-            Ok(changed) => folder::commit(&dir, &message(&changed)).await,
-            Err(error) => Err(error),
-        };
-        if let Err(error) = committed {
-            tracing::warn!("epic E{id}: cannot commit edits: {error}");
-        }
-    }
-    refresh(epics, id).await;
+    let _git = epics.git.lock().await;
+    let committed = match folder::changed(&dir).await {
+        Ok(changed) if changed.is_empty() => Ok(false),
+        Ok(changed) => folder::commit(&dir, &message(&changed)).await,
+        Err(error) => Err(error),
+    };
+    committed.unwrap_or_else(|error| {
+        tracing::warn!("epic E{id}: cannot commit edits: {error}");
+        false
+    })
 }
 
 fn message(changed: &[String]) -> String {
