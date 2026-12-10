@@ -81,6 +81,8 @@ pub struct SessionManager {
     pub tasks: crate::tasks::Tasks,
     /// Where tasks work; also held by `tasks`.
     pub workspaces: std::sync::Arc<crate::workspaces::Workspaces>,
+    /// Groups of tasks sharing context docs.
+    pub epics: std::sync::Arc<crate::epics::Epics>,
     pub chats: crate::chat::store::Chats,
     shell: String,
     cli_shell: Option<String>,
@@ -171,6 +173,7 @@ impl SessionManager {
         crate::native_editor::lsp::config::configure(&file_config, &shell);
         let workspaces = std::sync::Arc::new(crate::workspaces::Workspaces::new(events.clone()));
         let tasks = crate::tasks::Tasks::new(events.clone(), workspaces.clone());
+        let epics = std::sync::Arc::new(crate::epics::Epics::new(events.clone()));
         Self {
             sessions: Vec::new(),
             telemetry: crate::telemetry::TelemetryStore::default(),
@@ -200,6 +203,7 @@ impl SessionManager {
             exits: Default::default(),
             tasks,
             workspaces,
+            epics,
             chats: Default::default(),
             git: GitTracker::new(pty_env.meta_tx.clone()),
             pty_env,

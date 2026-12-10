@@ -48,13 +48,29 @@ fn no_task(id: TaskId) -> Response {
     tag = "Tasks",
     operation_id = "list-tasks",
     summary = "List tasks",
+    params(ListQuery),
     responses(
         (status = 200, description = "Every task, oldest first", body = Vec<TaskSummary>),
     ),
 ))]
-pub(crate) async fn list_tasks(State(state): State<AppState>) -> Response {
+pub(crate) async fn list_tasks(
+    State(state): State<AppState>,
+    Query(query): Query<ListQuery>,
+) -> Response {
     let tasks = state.read().await.tasks.list_placed();
-    Json(tasks.iter().map(TaskSummary::from).collect::<Vec<_>>()).into_response()
+    let tasks = tasks
+        .iter()
+        .filter(|task| query.epic.is_none_or(|epic| task.epic == Some(epic)))
+        .map(TaskSummary::from);
+    Json(tasks.collect::<Vec<_>>()).into_response()
+}
+
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(utoipa::IntoParams))]
+#[cfg_attr(test, into_params(parameter_in = Query))]
+pub(crate) struct ListQuery {
+    /// Only the tasks in this epic.
+    epic: Option<crate::epics::EpicId>,
 }
 
 #[cfg_attr(test, utoipa::path(
@@ -81,7 +97,16 @@ pub(crate) async fn create_task(
         &headers,
         peer.map(|axum::Extension(ConnectInfo(addr))| addr),
     );
-    match control::create(&state, caller, task.request, &task.dependencies, task.draft).await {
+    match control::create(
+        &state,
+        caller,
+        task.request,
+        &task.dependencies,
+        task.draft,
+        task.epic,
+    )
+    .await
+    {
         Ok(task) => Json(task).into_response(),
         Err(CreateError::TaskPane(error)) => (StatusCode::CONFLICT, error).into_response(),
         Err(CreateError::Invalid(error)) => (StatusCode::BAD_REQUEST, error).into_response(),
@@ -449,20 +474,29 @@ fn agy_session(
     Ok(())
 }
 
-/// The configured arguments, the approval mode, the model and effort, then
-/// the prompt. `agy_trust` is a `--settings` value for agy (see `trust.rs`).
+/// The configured arguments, the approval mode, directories outside the
+/// worktree the agent may work in (`add_dirs`, such as its epic's folder),
+/// the model and effort, then the prompt. `agy_trust` is a `--settings`
+/// value for agy (see `trust.rs`).
 pub fn launch_args(
     config: &TasksConfig,
     agent: &AgentSpec,
     permissions: Permissions,
     prompt: String,
     agy_trust: Option<String>,
+    add_dirs: &[String],
 ) -> Result<Vec<String>, String> {
     let model = agent.model.clone();
     let effort = agent.effort.clone();
+    // Each of the four CLIs takes `--add-dir`.
     let mode = permission_args(agent.cli, permissions)
         .iter()
-        .map(|a| a.to_string());
+        .map(|a| a.to_string())
+        .chain(
+            add_dirs
+                .iter()
+                .flat_map(|dir| ["--add-dir".to_string(), dir.clone()]),
+        );
     match agent.cli {
         AgentCli::Claude | AgentCli::Agy => {
             let mut args = if agent.cli == AgentCli::Claude {
@@ -545,7 +579,17 @@ async fn agent(State(state): State<AppState>, Path(pane_id): Path<Uuid>) -> Resp
         }
         _ => None,
     };
-    let prompt = prompts::start(&task, step);
+    let epic = crate::epics::context::start(&state, &task, step).await;
+    let mut prompt = prompts::start(&task, step, &epic);
+    let epic_dir = {
+        let mgr = state.read().await;
+        task.epic.and_then(|id| mgr.epics.dir(id))
+    }
+    .filter(|dir| dir.is_dir());
+    let add_dirs: Vec<String> = epic_dir
+        .iter()
+        .map(|dir| dir.to_string_lossy().into_owned())
+        .collect();
     if task.interface == super::Interface::Chat {
         // An interrupted step resumes its chat; a restarted one has none.
         let resumed = step
@@ -563,11 +607,26 @@ async fn agent(State(state): State<AppState>, Path(pane_id): Path<Uuid>) -> Resp
                 resume: resumed.as_ref().map(|(_, session)| session.clone()),
                 chat: Some(resumed.map_or_else(Uuid::new_v4, |(id, _)| id)),
                 prompt: Some(prompt),
+                add_dirs,
             }),
         })
         .into_response();
     }
-    match launch_args(&config, &step.agent, task.permissions, prompt, agy_settings) {
+    // Past what one argument may hold, through a file in the epic's folder.
+    if let Some(dir) = epic_dir.filter(|_| prompt.len() > crate::epics::context::MAX_ARGUMENT) {
+        match crate::epics::context::prompt_file(&dir, task.id, index + 1, &prompt).await {
+            Ok(short) => prompt = short,
+            Err(error) => return (StatusCode::CONFLICT, error).into_response(),
+        }
+    }
+    match launch_args(
+        &config,
+        &step.agent,
+        task.permissions,
+        prompt,
+        agy_settings,
+        &add_dirs,
+    ) {
         Ok(args) => Json(AgentLaunch {
             cli: step.agent.cli,
             args,
@@ -675,7 +734,7 @@ mod tests {
         prompt: String,
         trust: Option<String>,
     ) -> Vec<String> {
-        launch_args(config, agent, permissions, prompt, trust).unwrap()
+        launch_args(config, agent, permissions, prompt, trust, &[]).unwrap()
     }
 
     #[test]
@@ -858,7 +917,7 @@ mod tests {
         // Ask is a setting, in the one `--settings` agy reads: with the trust,
         // or in the user's own JSON. A settings file can't take it.
         assert!(
-            launch_args(&config, &agy, Permissions::Ask, "p".into(), trust())
+            launch_args(&config, &agy, Permissions::Ask, "p".into(), trust(), &[])
                 .unwrap_err()
                 .contains("JSON object")
         );

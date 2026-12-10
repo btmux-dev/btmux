@@ -34,6 +34,9 @@ impl Flavor {
                 if options.permissions == Permissions::Bypass {
                     args.push("--dangerously-skip-permissions".into());
                 }
+                for dir in &options.add_dirs {
+                    args.extend(["--add-dir".into(), dir.clone()]);
+                }
                 args.extend(options.extra_args.iter().cloned());
                 args
             }
@@ -454,6 +457,11 @@ impl Acp {
                 }
                 self.phase = Phase::Opening;
                 let mut params = json!({ "cwd": self.options.cwd, "mcpServers": [] });
+                // Grok's `agent stdio` has no `--add-dir`; ACP's field is
+                // ignored by agents without it.
+                if !self.options.add_dirs.is_empty() {
+                    params["additionalDirectories"] = json!(self.options.add_dirs);
+                }
                 if let Some(meta) = self.flavor.session_meta(self.options.permissions) {
                     params["_meta"] = meta;
                 }
@@ -1423,6 +1431,24 @@ mod tests {
     }
 
     #[test]
+    fn sessions_add_directories() {
+        let options = Options {
+            add_dirs: vec!["/epics/3".into()],
+            ..Options::default()
+        };
+        let (acp, _, writes) = replay("acp-edit.jsonl", options.clone());
+        assert_eq!(
+            writes[1]["params"]["additionalDirectories"],
+            json!(["/epics/3"])
+        );
+        assert!(acp
+            .args()
+            .windows(2)
+            .any(|w| w == ["--add-dir", "/epics/3"]));
+        assert!(!Flavor::Grok.args(&options).iter().any(|a| a == "--add-dir"));
+    }
+
+    #[test]
     fn edits_commands_and_permissions() {
         let (acp, events, writes) = replay(
             "acp-edit.jsonl",
@@ -1434,6 +1460,7 @@ mod tests {
         );
         assert_eq!(writes[1]["method"], "session/new");
         assert_eq!(writes[1]["params"]["cwd"], "/work");
+        assert!(writes[1]["params"].get("additionalDirectories").is_none());
         let edit = events
             .iter()
             .find_map(|e| match e {

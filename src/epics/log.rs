@@ -1,0 +1,248 @@
+//! `log.md`: one entry per task that finished in the epic, so later tasks
+//! know what earlier ones did and decided.
+
+use std::path::Path;
+
+use super::folder::{self, LOG};
+use crate::tasks::{Phase, Placed, PrStatus, ReportKind, Step, StepKind, Task};
+
+/// How a task ended, once it has: merged, done, or canceled.
+pub fn outcome(task: &Task) -> Option<&'static str> {
+    let merged = task
+        .pr
+        .as_ref()
+        .is_some_and(|pr| pr.status == PrStatus::Merged);
+    match task.phase {
+        Phase::Merged => Some("merged"),
+        Phase::Done if merged => Some("merged"),
+        Phase::Done => Some("done"),
+        Phase::Canceled => Some("canceled"),
+        _ => None,
+    }
+}
+
+fn label(step: &Step) -> String {
+    let stage = step.stage.map(|s| s + 1).unwrap_or(1);
+    match step.kind {
+        StepKind::Plan | StepKind::Revise => "Plan".into(),
+        StepKind::Implement => "Implementation".into(),
+        StepKind::SelfReview => format!("Self-review {stage}"),
+        StepKind::Fix => format!("Fixes from review {stage}"),
+        StepKind::FixChecks => "Fixes for failed checks".into(),
+        StepKind::ResolveConflicts => "Conflict resolution".into(),
+        StepKind::Review | StepKind::PlanReview => "Review".into(),
+    }
+}
+
+/// The heading that starts task `id`'s entry.
+fn heading_prefix(id: u64) -> String {
+    format!("## #{id} ")
+}
+
+/// Task `task`'s entry, ending as `outcome` on `date` (YYYY-MM-DD): the
+/// repository and pull request, then the implementer's reports from the
+/// implementation on. Reviews are left out: their findings show in the
+/// fixes.
+pub fn entry(task: &Placed, outcome: &str, date: &str) -> String {
+    let mut text = format!(
+        "{}{}: {outcome} {date}\n\n",
+        heading_prefix(task.id),
+        task.title
+    );
+    let repo = task
+        .workspace
+        .as_ref()
+        .and_then(|w| w.repo_name.clone())
+        .unwrap_or_else(|| task.repo.clone());
+    text.push_str(&format!("Repository: {repo}"));
+    match &task.pr {
+        Some(pr) => text.push_str(&format!(", pull request: {}\n", pr.url)),
+        None => text.push_str(", no pull request\n"),
+    }
+    if let Some(reason) = &task.cancel_reason {
+        text.push_str(&format!("\nCanceled: {reason}\n"));
+    }
+    let start = task
+        .steps
+        .iter()
+        .position(|s| s.kind == StepKind::Implement);
+    let reports = start
+        .map(|start| &task.steps[start..])
+        .unwrap_or_default()
+        .iter()
+        .filter(|s| task.by_implementer(s))
+        .filter_map(|s| Some((s, s.report.as_ref()?)))
+        .filter(|(_, r)| r.kind == ReportKind::Done && !r.summary.trim().is_empty());
+    for (step, report) in reports {
+        let by = if report.by_user {
+            " (marked done by the user)"
+        } else {
+            ""
+        };
+        text.push_str(&format!(
+            "\n### {}{by}\n\n{}\n",
+            label(step),
+            report.summary.trim()
+        ));
+    }
+    text
+}
+
+/// Today's date, as entries name it.
+pub fn date(unix: u64) -> String {
+    time::OffsetDateTime::from_unix_timestamp(unix as i64)
+        .ok()
+        .and_then(|t| {
+            t.format(time::macros::format_description!("[year]-[month]-[day]"))
+                .ok()
+        })
+        .unwrap_or_default()
+}
+
+/// Appends task `id`'s `entry` to the folder's log and commits it, unless
+/// the log has it already (written before a crash).
+pub async fn append(dir: &Path, id: u64, outcome: &str, entry: &str) -> Result<(), String> {
+    let path = dir.join(LOG);
+    let mut log = match tokio::fs::read_to_string(&path).await {
+        Ok(log) => log,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(format!("Can't read {}: {error}", path.display())),
+    };
+    let prefix = heading_prefix(id);
+    if !log.lines().any(|line| line.starts_with(&prefix)) {
+        if !log.is_empty() {
+            while !log.ends_with("\n\n") {
+                log.push('\n');
+            }
+        }
+        log.push_str(entry);
+        tokio::fs::write(&path, log)
+            .await
+            .map_err(|e| format!("Can't write {}: {e}", path.display()))?;
+    }
+    folder::commit(dir, &format!("Log task {id}: {outcome}")).await?;
+    Ok(())
+}
+
+/// Appends and commits an entry for each task that finished in an epic
+/// whose log lacks it. Returns the tasks whose entry couldn't be written,
+/// whose dependents wait for it.
+pub async fn log_finished(state: &crate::AppState) -> std::collections::HashSet<u64> {
+    let (pending, epics) = {
+        let mgr = state.read().await;
+        let pending: Vec<Placed> = mgr
+            .tasks
+            .list_placed()
+            .into_iter()
+            .filter(|t| t.epic.is_some() && t.epic != t.epic_logged && outcome(t).is_some())
+            .collect();
+        (pending, mgr.epics.clone())
+    };
+    let mut failed = std::collections::HashSet::new();
+    for task in pending {
+        let (Some(epic), Some(outcome)) = (task.epic, outcome(&task)) else {
+            continue;
+        };
+        // Nowhere to log it, as when the folder was removed.
+        let dir = epics
+            .dir(epic)
+            .filter(|dir| epics.get(epic).is_some() && dir.join(".git").exists());
+        if let Some(dir) = dir {
+            let date = date(task.finished_at.unwrap_or_else(crate::tasks::now));
+            let text = entry(&task, outcome, &date);
+            let appended = {
+                let _git = epics.git.lock().await;
+                append(&dir, task.id, outcome, &text).await
+            };
+            if let Err(error) = appended {
+                tracing::warn!("epic E{epic}: cannot log task {}: {error}", task.id);
+                failed.insert(task.id);
+                continue;
+            }
+            super::refresh(&epics, epic).await;
+        }
+        state.read().await.tasks.update(task.id, |t| {
+            if t.epic == Some(epic) {
+                t.epic_logged = Some(epic);
+            }
+        });
+    }
+    failed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tasks::tests::{manager, spec};
+    use crate::tasks::{Report, StepKind};
+
+    fn report(kind: StepKind, summary: &str, by_user: bool) -> Step {
+        let mut step = Step::new(kind, Some(0), crate::tasks::tests::agent());
+        step.report = Some(Report {
+            kind: if kind == StepKind::Review {
+                ReportKind::Findings
+            } else {
+                ReportKind::Done
+            },
+            summary: summary.into(),
+            findings: Some("1. a finding".into()),
+            by_user,
+        });
+        step
+    }
+
+    #[test]
+    fn entries_hold_the_implementers_reports() {
+        let mgr = manager();
+        let id = crate::tasks::create(&mgr, spec()).unwrap();
+        mgr.tasks.update(id, |t| {
+            t.title = "Workspaces 1/3".into();
+            t.steps = vec![
+                report(StepKind::Plan, "The plan", false),
+                report(StepKind::Implement, "Did it.\n", false),
+                report(StepKind::Review, "Found one", false),
+                report(StepKind::Fix, "Fixed it; kept X because Y.", false),
+                report(StepKind::FixChecks, "", false),
+            ];
+            t.phase = Phase::Done;
+        });
+        let task = mgr.tasks.placed(id).unwrap();
+        assert_eq!(outcome(&task), Some("done"));
+        let text = entry(&task, "done", "2026-12-12");
+        assert_eq!(
+            text,
+            format!(
+                "## #{id} Workspaces 1/3: done 2026-12-12\n\n\
+Repository: {}, no pull request\n\n\
+### Implementation\n\nDid it.\n\n\
+### Fixes from review 1\n\nFixed it; kept X because Y.\n",
+                task.repo
+            )
+        );
+        assert_eq!(date(0), "1970-01-01");
+    }
+
+    #[tokio::test]
+    async fn appends_once() {
+        let root = crate::epics::Scratch::new();
+        let dir = root.path().join("1");
+        let first = folder::create(&dir, "E", "").await.unwrap();
+        append(&dir, 4, "merged", "## #4 A: merged 2026-01-01\n\nOne.\n")
+            .await
+            .unwrap();
+        append(&dir, 5, "done", "## #5 B: done 2026-01-02\n\nTwo.\n")
+            .await
+            .unwrap();
+        // Again, as after a crash before tasks.json recorded it.
+        append(&dir, 5, "done", "## #5 B: done 2026-01-02\n\nTwo.\n")
+            .await
+            .unwrap();
+        let log = std::fs::read_to_string(dir.join(LOG)).unwrap();
+        assert_eq!(
+            log,
+            "## #4 A: merged 2026-01-01\n\nOne.\n\n## #5 B: done 2026-01-02\n\nTwo.\n"
+        );
+        let head = folder::head(&dir).await.unwrap();
+        assert_ne!(head, first);
+    }
+}

@@ -847,6 +847,9 @@ impl Driver for Claude {
         if let Some(effort) = &self.options.effort {
             args.extend(["--effort".into(), effort.clone()]);
         }
+        for dir in &self.options.add_dirs {
+            args.extend(["--add-dir".into(), dir.clone()]);
+        }
         // Sent after turns, maybe not every one; off, it costs nothing.
         if self.options.prompt_suggestions {
             args.extend(["--prompt-suggestions".into(), "true".into()]);
@@ -1128,6 +1131,18 @@ mod tests {
             permissions: Permissions::Ask,
             ..Options::default()
         })
+    }
+
+    #[test]
+    fn args_add_directories() {
+        let claude = Claude::new(Options {
+            add_dirs: vec!["/state/epics/3".into()],
+            ..Options::default()
+        });
+        assert!(claude
+            .args()
+            .windows(2)
+            .any(|w| w == ["--add-dir", "/state/epics/3"]));
     }
 
     #[test]

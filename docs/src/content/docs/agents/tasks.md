@@ -577,12 +577,18 @@ btmux task create 'Use the settings API in the UI' --after "$first" --after 12:u
 btmux task deps 14 "$first"
 ```
 
+`--epic E3` makes the task part of an [epic](epics.md), whose docs its
+agents' prompts quote; `btmux task set-epic ID E3` moves a task into an epic
+at any time, and `none` takes it out. `btmux task list --epic E3` lists one
+epic's tasks.
+
 | Shell                                    | MCP tool        | REST                          | Does                                          |
 | ---------------------------------------- | --------------- | ----------------------------- | --------------------------------------------- |
 | `btmux task create`                      | `create_task`   | `POST /api/tasks`             | Creates a task, or a draft with `draft`       |
 | `btmux task edit`                        | `task_action`   | `POST /api/tasks/<id>/action` | Replaces a draft's request (`update_draft`)   |
 | `btmux task start`                       | `task_action`   | `POST /api/tasks/<id>/action` | Starts a draft (`start`)                      |
 | `btmux task deps`                        | `task_action`   | `POST /api/tasks/<id>/action` | Replaces dependencies (`set_dependencies`)    |
+| `btmux task set-epic`                    | `task_action`   | `POST /api/tasks/<id>/action` | Joins or leaves an epic (`set_epic`)          |
 | `btmux task duplicate`                   | `task_action`   | `POST /api/tasks/<id>/action` | Saves a draft like a finished task (`duplicate`) |
 | `btmux task list`                        | `list_tasks`    | `GET /api/tasks`              | Lists tasks, without descriptions and reports |
 | `btmux task show`                        | `get_task`      | `GET /api/tasks/<id>`         | Returns one with everything                   |

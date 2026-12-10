@@ -209,11 +209,10 @@ type Need = Option<(AttentionReason, Option<String>, Option<Uuid>)>;
 
 impl Runner {
     async fn pass(&mut self, state: &AppState) {
-        let tasks = {
-            let mgr = state.read().await;
-            mgr.tasks.settle_dependencies();
-            mgr.tasks.list_placed()
-        };
+        state.read().await.tasks.settle_dependencies();
+        // Before any step launches, so a dependent's prompt has the entry.
+        let unlogged = crate::epics::log::log_finished(state).await;
+        let tasks = state.read().await.tasks.list_placed();
         self.watches.retain(|(id, index), _| {
             tasks
                 .iter()
@@ -223,6 +222,10 @@ impl Runner {
             .retain(|id, _| tasks.iter().any(|t| t.id == *id && t.phase == Phase::Ready));
         for task in tasks {
             if matches!(task.phase, Phase::Draft | Phase::Blocked) {
+                continue;
+            }
+            // Its epic's log lacks a dependency's entry, so it waits.
+            if task.dependencies.iter().any(|d| unlogged.contains(&d.task)) {
                 continue;
             }
             if task.phase.finished() || task.attention.as_ref().is_some_and(|a| a.reason.holds()) {
@@ -1193,6 +1196,8 @@ async fn setup(state: &AppState, task: &Placed) -> Result<(), String> {
 async fn launch(state: &AppState, task: &Placed, index: usize) -> Result<(), String> {
     let step = &task.steps[index];
     let worktree = PathBuf::from(task.worktree().ok_or("The task has no worktree")?);
+    // The docs it quotes, kept for a restart.
+    let epic_commit = crate::epics::context::commit_for(state, task, step).await;
     if task.follows_up(step) {
         if let Some(pane) = task.follow_up_pane(step) {
             let alive = agent_alive(&*state.read().await, task, pane);
@@ -1203,10 +1208,13 @@ async fn launch(state: &AppState, task: &Placed, index: usize) -> Result<(), Str
             };
             if alive {
                 let started = now_millis();
+                let epic =
+                    crate::epics::context::follow_up(state, task, step, epic_commit.as_deref())
+                        .await;
                 match crate::automation::send_prompt_unless(
                     state,
                     pane,
-                    &prompts::follow_up(task, step),
+                    &prompts::follow_up(task, step, &epic),
                     &|mgr| {
                         // Canceled meanwhile: a borrowed agent stays, idle.
                         let current = mgr.tasks.get(task.id).is_some_and(|t| {
@@ -1222,7 +1230,9 @@ async fn launch(state: &AppState, task: &Placed, index: usize) -> Result<(), Str
                 .await
                 {
                     Ok(_) => {
-                        mark_launched(state, task.id, index, pane, Roles::default(), started).await;
+                        let roles = Roles::default();
+                        mark_launched(state, task.id, index, pane, roles, started, epic_commit)
+                            .await;
                         let mgr = state.read().await;
                         if let Some(chat) = mgr.chats.info(pane) {
                             mgr.tasks.record_chat(pane, &chat);
@@ -1308,7 +1318,17 @@ pane to start a new {role}."
         implementer: task.by_implementer(step),
         planner: step.kind.by_planner(),
     };
-    if !mark_launched(state, task.id, index, pane_id, roles, now_millis()).await {
+    if !mark_launched(
+        state,
+        task.id,
+        index,
+        pane_id,
+        roles,
+        now_millis(),
+        epic_commit,
+    )
+    .await
+    {
         // Canceled while the pane was made, so nothing else would close it.
         let mut mgr = state.write().await;
         let _ = mgr.kill_pane_by_id(pane_id);
@@ -1346,6 +1366,7 @@ async fn mark_launched(
     pane: Uuid,
     roles: Roles,
     started: u64,
+    epic_commit: Option<String>,
 ) -> bool {
     let marked = state.read().await.tasks.update(id, |task| {
         if task.phase != Phase::Running || task.steps.len() != index + 1 {
@@ -1360,6 +1381,7 @@ async fn mark_launched(
         let step = &mut task.steps[index];
         step.pane_id = Some(pane);
         step.launched = true;
+        step.epic_commit = epic_commit;
         step.started_at = started / 1000;
         step.model_window = Some(ModelWindow {
             since: started,
@@ -1858,6 +1880,8 @@ mod tests {
             cancel_reason: None,
             released_workspace: None,
             promoted: false,
+            epic: None,
+            epic_logged: None,
         }
     }
 

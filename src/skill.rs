@@ -926,7 +926,18 @@ fn workspace_text(ws: &Value) -> String {
         ws["worktree"].as_str().unwrap_or("(not yet created)"),
     );
     match ws["owner"].as_u64() {
-        Some(task) => text.push_str(&format!(" It belongs to btmux task {task}.\n")),
+        Some(task) => {
+            text.push_str(&format!(" It belongs to btmux task {task}.\n"));
+            if let Some(epic) = ws["epic"]["id"].as_u64() {
+                text.push_str(&format!(
+                    "The task is part of btmux epic E{epic} ({:?}), whose shared context docs \
+                     are in {}: read them, and record decisions there. `btmux epic show E{epic}` \
+                     prints the epic.\n",
+                    ws["epic"]["title"].as_str().unwrap_or_default(),
+                    ws["epic"]["dir"].as_str().unwrap_or("its folder"),
+                ));
+            }
+        }
         None => text.push_str(
             " It is standalone: no task or pull request is expected; commit on its branch \
              as the user asks. `btmux workspace show` prints it.\n",
@@ -1233,5 +1244,16 @@ mod tests {
         }));
         assert!(text.contains("a detached checkout of \"v1.0\""), "{text}");
         assert!(text.contains("task 7"));
+        assert!(!text.contains("epic"));
+        let text = workspace_text(&json!({
+            "id": 3, "title": "t", "branch": "task-7", "base": "main", "worktree": "/w",
+            "owner": 7, "epic": {"id": 2, "title": "Ship", "dir": "/state/epics/2"},
+        }));
+        assert!(
+            text.contains(
+                "part of btmux epic E2 (\"Ship\"), whose shared context docs are in /state/epics/2"
+            ),
+            "{text}"
+        );
     }
 }

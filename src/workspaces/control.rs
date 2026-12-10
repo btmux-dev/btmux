@@ -116,14 +116,39 @@ pub struct WorkspaceSummary {
     pub workspace: Workspace,
     /// Merged and clean for `[workspaces] stale-after-days`: safe to clean up.
     pub stale: bool,
+    /// The epic its task belongs to.
+    pub epic: Option<WorkspaceEpic>,
+}
+
+/// The epic a workspace's task belongs to, for its agents.
+#[derive(Serialize, Debug)]
+#[cfg_attr(test, derive(utoipa::ToSchema))]
+pub struct WorkspaceEpic {
+    pub id: crate::epics::EpicId,
+    pub title: String,
+    /// Its docs folder.
+    pub dir: Option<String>,
 }
 
 impl WorkspaceSummary {
     pub fn of(mgr: &SessionManager, workspace: Workspace) -> Self {
         let days = mgr.file_config().workspaces.stale_after_days;
+        let epic = workspace
+            .owner
+            .and_then(|task| mgr.tasks.get(task)?.epic)
+            .and_then(|id| mgr.epics.get(id))
+            .map(|epic| WorkspaceEpic {
+                id: epic.id,
+                dir: mgr
+                    .epics
+                    .dir(epic.id)
+                    .map(|dir| dir.to_string_lossy().into_owned()),
+                title: epic.title,
+            });
         Self {
             stale: workspace.stale(days, crate::tasks::now()),
             workspace,
+            epic,
         }
     }
 }
@@ -425,6 +450,7 @@ async fn launch_agent(state: &AppState, id: WorkspaceId) {
                 resume: None,
                 chat,
                 prompt: agent.prompt.clone(),
+                add_dirs: Vec::new(),
             };
             crate::chat::sockets::start(state, pane, launch).await
         }

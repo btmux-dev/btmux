@@ -141,6 +141,7 @@ pub async fn create(state: &AppState, chat: NewChat) -> Result<CreatedChat, Erro
         resume: chat.resume,
         chat: Some(chat_id),
         prompt: chat.prompt.filter(|p| !p.trim().is_empty()),
+        add_dirs: Vec::new(),
     };
     super::sockets::start(state, pane_id, launch).await?;
     Ok(CreatedChat { pane_id, chat_id })

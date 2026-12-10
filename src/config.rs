@@ -583,6 +583,12 @@ pub enum SubCommand {
         #[command(subcommand)]
         command: crate::tasks::cli::TaskCommand,
     },
+    /// Create and manage epics: groups of tasks toward one outcome, sharing a
+    /// folder of Markdown docs that their agents' prompts quote.
+    Epic {
+        #[command(subcommand)]
+        command: crate::epics::cli::EpicCommand,
+    },
     /// Create and manage workspaces: isolated worktrees, each on its own
     /// branch with a window and usually an agent, that btmux tracks and
     /// cleans up.
@@ -1118,6 +1124,24 @@ impl WorkspacesConfig {
     }
 }
 
+/// `[epics]`: groups of tasks sharing a folder of context docs.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
+pub struct EpicsConfig {
+    /// Estimated tokens of an epic's included docs past which its count
+    /// shows a warning, and past twice this a critical one: every agent of
+    /// every task in it reads them.
+    pub context_warn_tokens: u64,
+}
+
+impl Default for EpicsConfig {
+    fn default() -> Self {
+        Self {
+            context_warn_tokens: 40_000,
+        }
+    }
+}
+
 /// `[chat]`: agents run headless and shown as a chat over their pane.
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
@@ -1452,6 +1476,8 @@ pub struct FileConfig {
     pub tasks: TasksConfig,
     /// Workspaces in the Agents view.
     pub workspaces: WorkspacesConfig,
+    /// Epics in the Agents view.
+    pub epics: EpicsConfig,
     /// Agents as chats.
     pub chat: ChatConfig,
     /// The native editor.
@@ -1552,6 +1578,7 @@ impl Default for FileConfig {
             gitea: ForgeConfig::default(),
             tasks: TasksConfig::default(),
             workspaces: WorkspacesConfig::default(),
+            epics: EpicsConfig::default(),
             chat: ChatConfig::default(),
             native_editor: NativeEditorConfig::default(),
             key_overlay: KeyOverlayConfig::default(),
@@ -2092,6 +2119,9 @@ pub struct ClientConfig {
     pub workspace_interface: crate::workspaces::WorkspaceInterface,
     /// `[workspaces] stale-after-days`; 0 turns marking off.
     pub workspace_stale_after_days: f64,
+    /// `[epics] context-warn-tokens`.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub epic_context_warn_tokens: u64,
     /// `[native-editor] virtual-text`.
     pub virtual_text: bool,
     /// `[native-editor] soft-wrap`.
@@ -2769,6 +2799,11 @@ pub fn generate_config_toml() -> String {
 # interface = "chat"   # the first agent: "chat", "terminal", or "none"; unset, as [tasks] interface says
 # stale-after-days = 3   # days until a merged, clean workspace is marked stale (0.5 is 12 hours); 0 is off
 
+# Epics: groups of tasks toward one outcome, sharing a folder of Markdown docs their agents
+# read in every prompt (`btmux epic`).
+# [epics]
+# context-warn-tokens = 40000   # estimated tokens of included docs past which the count warns
+
 # Chats: Claude Code, Codex, Antigravity CLI, or Grok Build run headless in a pane and shown
 # as a chat over it (`btmux chat`, the chat button, or the new-chat key binding).
 # [chat]
@@ -3146,6 +3181,7 @@ pub fn resolve_binds(file: &FileConfig, system: ColorMode) -> ClientConfig {
         task_permissions: file.tasks.permissions,
         workspace_interface: file.workspaces.interface(&file.tasks),
         workspace_stale_after_days: file.workspaces.stale_after_days,
+        epic_context_warn_tokens: file.epics.context_warn_tokens,
         chat_permissions: file.chat.permissions,
         chat_prompt_suggestions: file.chat.prompt_suggestions,
         virtual_text: file.native_editor.virtual_text,

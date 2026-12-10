@@ -304,6 +304,30 @@ btmux workspace rm "$id"            # refused, with reasons, if it would lose wo
 Clean up (`rm`, `--force`, `--keep-branch`) only when the user asked. The
 context hook names the workspace you are in.
 
+## Epics
+
+An epic groups tasks toward one outcome. Its tasks share a folder of Markdown
+docs (a Git repository btmux commits), which every prompt of their agents
+quotes after the task's description:
+
+```sh
+epic=$(btmux epic create 'Search' --repo "$PWD" <<'EOF'
+Add full-text search: an index, an API, and a page.
+EOF
+)
+btmux task create 'Build the index' --epic "$epic" --draft
+btmux task set-epic 12 "$epic"      # or none, to leave it
+btmux epic show "$epic"             # its tasks and docs, as JSON
+btmux epic docs "$epic"             # the folder's path
+btmux epic context "$epic"          # what a new agent of its tasks reads
+```
+
+If your task is part of an epic (your prompt or the context hook says so),
+read its docs, and record decisions other tasks need there: edit the files,
+or add new ones and link them from `index.md`. btmux commits your edits and
+writes `log.md` itself. Create, close, or delete epics only when the user
+asked.
+
 ## Notifying the user
 
 ```sh

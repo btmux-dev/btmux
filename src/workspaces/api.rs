@@ -231,6 +231,7 @@ fn terminal_args(
         permissions,
         prompt,
         None,
+        &[],
     )?;
     // The separator, or agy's flag, and an empty prompt.
     if agent.prompt.is_none() {

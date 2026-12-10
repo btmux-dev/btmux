@@ -309,7 +309,7 @@ base commit, branch, worktree, session, window, and shell pane, in a
 `Workspaces` store saved to `workspaces.json` and broadcast as
 `ServerMessage::Workspaces` on connect and every change. Its lock is taken
 after the tasks' (`Tasks` holds the store too), so a task and its workspace
-change together; readers take both as one snapshot (`Placed`, from
+change together (the epics lock, when needed, comes after the tasks' and never with the workspaces'); readers take both as one snapshot (`Placed`, from
 `Tasks::placed`/`list_placed`). `workspaces::setup` (resolve, clone, branch,
 session, `worktree::create_in`), `reopen_window`, and `clean_up` (worktree,
 window, branch, session, `owns_branch`) do the work, given what the owner
@@ -428,6 +428,33 @@ Follow-ups and reminders are prompt commands; a chat message counts as typing
 (`Chats::typed_at`) unless automated (btmux's prompts, the launch prompt). A
 host that ended is an exited agent, and cancel and cleanup send `stop` before
 closing panes (`close_agent_pane`).
+
+### Epics
+
+`src/epics/` groups tasks (`Task::epic`) that share a docs folder,
+`<state dir>/epics/<id>/`: `index.md` from the epic's body, `log.md`, and
+any other Markdown, in a Git repository `folder.rs` commits as `btmux`
+(no user or system config, no hooks; `.prompts/` ignored). `Epics` (on
+`SessionManager`) keeps them in `epics.json` beside `tasks.json` and
+broadcasts `ServerMessage::Epics` on connect and every change, with each
+doc's token estimate (bytes / 4, `docs.rs`) and the folder's head, computed
+by `refresh`, never saved. Lock order: tasks, then epics; the epics lock is
+never held with the workspaces lock, and Git runs off every lock, serialized
+by `Epics::git`. `watch.rs` commits edits after 10 s of quiet (and at
+startup) and recounts. Prompts quote the epic after the task's body
+(`context.rs`): included docs in full, in link order from `index.md`, others
+by path and first line, and the other tasks; a step snapshots the commit it
+quotes (`Step::epic_commit`, kept across restarts, cleared by
+`restart-step`), and a follow-up carries only the docs' diff since its
+agent's last prompt. Agents get the folder through `--add-dir` (Codex chats:
+the sandbox's `writableRoots`; Grok chats: ACP `additionalDirectories`). A
+terminal prompt over `MAX_ARGUMENT` goes through a file in `.prompts/`. Each
+runner pass first appends finished tasks to `log.md` (`log.rs`,
+`Task::epic_logged`) and skips tasks whose dependencies aren't logged yet.
+`control.rs` serves the control commands (`create_epic`, `epic_action`),
+REST (`/api/epics`), MCP, and `btmux epic`; group actions (start, cancel,
+close with `cancel_tasks`, delete) are refused from task panes, as creating
+tasks is, and delete trashes the folder and detaches the tasks.
 
 ### Chat
 

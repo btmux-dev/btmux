@@ -50,6 +50,8 @@ pub struct Options {
     pub extra_args: Vec<String>,
     /// Ask the agent for `PromptSuggestion`s, where it can make them.
     pub prompt_suggestions: bool,
+    /// Directories outside `cwd` the agent may work in too.
+    pub add_dirs: Vec<String>,
 }
 
 impl Default for Options {
@@ -62,6 +64,7 @@ impl Default for Options {
             permissions: Permissions::default(),
             extra_args: Vec::new(),
             prompt_suggestions: true,
+            add_dirs: Vec::new(),
         }
     }
 }
