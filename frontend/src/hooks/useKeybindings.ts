@@ -572,6 +572,18 @@ function inAgentsDialog(e: KeyboardEvent): boolean {
   return isAgentsPath(window.location.pathname) && e.target instanceof Element && !!e.target.closest('dialog[open]');
 }
 
+/** Says what editor command `action` needed. */
+function editorCommandFailed(action: string) {
+  useStore
+    .getState()
+    .showToast(
+      LSP_COMMANDS.includes(action)
+        ? 'Needs a file with a language server open in the editor'
+        : 'Needs a file open in the editor',
+      'info',
+    );
+}
+
 /** Shows the Panes view if Agents is shown. */
 function leaveAgents() {
   const { navigateFn, allSessions } = useStore.getState();
@@ -585,6 +597,12 @@ export function runAction(
   onSwitchToSession: (sessionName: string) => void,
   target?: ActionTarget,
 ) {
+  // An epic's page showing an editor keeps its commands, and the Agents view.
+  const pageEditor = useStore.getState().pageEditorPaneId;
+  if (pageEditor && EDITOR_COMMANDS.includes(action) && isAgentsPath(window.location.pathname)) {
+    runEditorCommandWhenShown(pageEditor, action, () => editorCommandFailed(action));
+    return;
+  }
   if (!EITHER_VIEW.has(action)) leaveAgents();
   const store = useStore.getState();
   const paneId = target?.paneId ?? store.getActivePaneId(sessionId);
@@ -1023,15 +1041,7 @@ export function runAction(
       if (EDITOR_COMMANDS.includes(action)) {
         const win = session?.windows[session.active_window];
         const paneId = win?.zoomed_pane ?? win?.panes[win.active_pane]?.id ?? null;
-        const failed = () =>
-          useStore
-            .getState()
-            .showToast(
-              LSP_COMMANDS.includes(action)
-                ? 'Needs a file with a language server open in the editor'
-                : 'Needs a file open in the editor',
-              'info',
-            );
+        const failed = () => editorCommandFailed(action);
         if (!paneId || !nativeEditorOver(store, paneId)) failed();
         else runEditorCommand(paneId, action, failed);
         break;

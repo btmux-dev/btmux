@@ -474,15 +474,21 @@ the request, as task actions do.
 In the Agents view, the Tasks tab folds each epic's tasks under one row and
 `/agents/epics/<id>` (`EpicPage.tsx`, under the Tasks tab) shows its page;
 progress and status are derived in `lib/epics.ts` as `Progress::of` does.
-Docs open on the page in the native editor of the epic's docs window
-(`open_doc`, `docs_pane`): a window in its system session, in its folder,
-known by its tag (`Window::tag`, `WindowTag::Docs`, saved and handed off,
-never by name) and made again once closed (`ensure_owned_window`).
-`EpicPage.tsx` shows that pane's `NativeEditor` without a `rect`, filling its
-panel, until the editor is hidden or the Epics tab is left; `pageEditorPaneId`
-in the store keeps `SessionPane` from mounting another for the pane, and
-`[data-page-editor]` keeps the Agents view's keys off it, as
-`[data-task-agent]` does, while `<prefix> <prefix>` goes to the editor. History and diffs
+Docs open on the page in the native editor of the epic's docs pane
+(`open_doc`, which takes a listed path as it is, unlike `new_doc`, and
+`docs_pane`): a pane in a `docs` window of its system session, in its
+folder. Both carry a tag (`SystemTag::Docs` on `Window::tag` and
+`Pane::tag`, saved and handed off) and are found by it, never by name; a
+closed docs pane is made again beside what's left of its window, else in a
+new one (`ensure_owned_pane`), and its editor's workspace is pinned to the
+folder (`PaneEditor::root`, which `editor_folder` and `workspaceFolder`
+prefer to the cwd). `EpicPage.tsx` shows that pane's `NativeEditor` without
+a `rect`, filling its panel, until the editor is hidden or the Epics tab is
+left; `pageEditorPaneId` in the store keeps `SessionPane` from mounting
+another for the pane, and `runAction` sends editor commands to it rather
+than leaving the Agents view. `[data-page-editor]` keeps the Agents view's
+keys off it, as `[data-task-agent]` does, while `<prefix> <prefix>` goes to
+the editor. History and diffs
 come from `GET /api/epics/{id}/history[/{commit}]` (`file_git`'s log of
 HEAD and commit diff, only of HEAD's ancestors, which `revert` takes);
 `new_doc` and `revert` are epic actions that, holding `Epics::git`, refuse

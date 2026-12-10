@@ -865,7 +865,7 @@ async fn resumed_chats_keep_their_epics_folder() {
 
 #[tokio::test]
 async fn docs_open_over_the_docs_window_made_again_when_closed() {
-    use crate::session::{SessionOwner, WindowTag};
+    use crate::session::{SessionOwner, SystemTag};
     let (state, _scratch) = app().await;
     let id = epic(&state, "Goal").await;
     let owner = SessionOwner::Epic { id };
@@ -880,15 +880,42 @@ async fn docs_open_over_the_docs_window_made_again_when_closed() {
     let dir = state.read().await.epics.dir(id).unwrap();
     let pane = {
         let mgr = state.read().await;
-        let pane = mgr.owned_window_pane(owner, WindowTag::Docs).unwrap();
+        let pane = mgr.owned_pane(owner, SystemTag::Docs).unwrap();
         let editor = &mgr.find_pane(pane).unwrap().editor;
         assert!(editor.shown);
         let index = crate::fs_ops::client_path(&dir.canonicalize().unwrap().join("index.md"));
         assert_eq!(editor.active.as_deref(), Some(index.as_str()));
         let cwd = mgr.find_pane(pane).unwrap().pty.effective_cwd();
         assert_eq!(cwd, Some(crate::fs_ops::client_path(&dir)));
+        // The editor's workspace is the folder, wherever the shell goes.
+        let folder = Some(crate::fs_ops::client_path(&dir));
+        assert_eq!(editor.root, folder);
+        assert_eq!(mgr.editor_folder(mgr.find_pane(pane).unwrap()), folder);
         pane
     };
+    // Listed paths are taken as they are, and must name a file in the folder.
+    write(&state, id, " spaced.md", "# Spaced\n").await;
+    write(&state, id, "spaced.md", "# Not it\n").await;
+    control::act(&state, TaskCaller::default(), id, open(" spaced.md"))
+        .await
+        .unwrap();
+    {
+        let mgr = state.read().await;
+        let editor = &mgr.find_pane(pane).unwrap().editor;
+        let spaced = crate::fs_ops::client_path(&dir.canonicalize().unwrap().join(" spaced.md"));
+        assert_eq!(editor.active.as_deref(), Some(spaced.as_str()));
+    }
+    for wrong in ["", "missing.md", "/etc/hosts", "notes/../../x.md"] {
+        let refused = control::act(&state, TaskCaller::default(), id, open(wrong)).await;
+        assert!(refused.is_err(), "{wrong:?} opened");
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("/etc/hosts", dir.join("out.md")).unwrap();
+        let refused = control::act(&state, TaskCaller::default(), id, open("out.md")).await;
+        assert!(refused.is_err(), "a link out of the folder opened");
+        std::fs::remove_file(dir.join("out.md")).unwrap();
+    }
     // The same window opens the next.
     write(&state, id, "notes.md", "# Notes\n").await;
     control::act(&state, TaskCaller::default(), id, open("notes.md"))
@@ -896,8 +923,8 @@ async fn docs_open_over_the_docs_window_made_again_when_closed() {
         .unwrap();
     {
         let mgr = state.read().await;
-        assert_eq!(mgr.owned_window_pane(owner, WindowTag::Docs), Some(pane));
-        assert_eq!(mgr.find_pane(pane).unwrap().editor.files.len(), 2);
+        assert_eq!(mgr.owned_pane(owner, SystemTag::Docs), Some(pane));
+        assert_eq!(mgr.find_pane(pane).unwrap().editor.files.len(), 3);
         let session = mgr.owned_session(owner).unwrap();
         let windows = mgr.sessions.iter().find(|s| s.id == session).unwrap();
         assert_eq!(windows.windows.len(), 1);
@@ -910,7 +937,7 @@ async fn docs_open_over_the_docs_window_made_again_when_closed() {
     let again = state
         .read()
         .await
-        .owned_window_pane(owner, WindowTag::Docs)
+        .owned_pane(owner, SystemTag::Docs)
         .unwrap();
     assert_ne!(again, pane);
     // Deleting the epic kills it with the session.

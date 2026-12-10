@@ -668,17 +668,47 @@ async fn act_inner(
 
 /// Opens `doc` in the native editor over epic `id`'s docs window.
 async fn open_doc(state: &AppState, epics: &Epics, id: EpicId, doc: &str) -> Result<(), String> {
-    let path = epics
-        .dir(id)
-        .ok_or("No folder for the epic")?
-        .join(check_doc(doc)?);
+    let dir = epics.dir(id).ok_or("No folder for the epic")?;
+    let path = existing_doc(&dir, doc).await?;
     let pane = docs_pane(state, id).await?;
     let path = crate::fs_ops::client_path(&path);
     let open = crate::session::EditorViewOp::Open { path, line: None };
     crate::native_editor::view(state, pane, open).await
 }
 
-/// The pane of epic `id`'s docs window, made in its folder if missing.
+/// Doc `doc` in `dir`, as listed: a relative path, taken as it is (unlike
+/// a new doc's name), to a file inside the folder.
+async fn existing_doc(dir: &std::path::Path, doc: &str) -> Result<std::path::PathBuf, String> {
+    let relative = std::path::Path::new(doc);
+    let plain = !doc.is_empty()
+        && relative
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)));
+    if !plain {
+        return Err(format!("{doc:?} isn't a path in the epic's folder"));
+    }
+    let (dir, path) = (dir.to_path_buf(), dir.join(relative));
+    tokio::task::spawn_blocking(move || {
+        let root = dir
+            .canonicalize()
+            .map_err(|e| format!("The epic's folder: {e}"))?;
+        let file = path
+            .canonicalize()
+            .map_err(|_| format!("No doc {:?} in the epic's folder", path.display()))?;
+        if !file.starts_with(&root) || !file.is_file() {
+            return Err(format!(
+                "{:?} isn't a doc in the epic's folder",
+                path.display()
+            ));
+        }
+        Ok(path)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Epic `id`'s docs pane, made in its folder if missing, whose editor's
+/// workspace stays the folder wherever its shell goes.
 pub async fn docs_pane(state: &AppState, id: EpicId) -> Result<uuid::Uuid, String> {
     let mut mgr = state.write().await;
     // Not for an epic being deleted, whose session goes with it.
@@ -687,13 +717,16 @@ pub async fn docs_pane(state: &AppState, id: EpicId) -> Result<uuid::Uuid, Strin
     }
     let dir = mgr.epics.dir(id).ok_or("No folder for the epic")?;
     let pane = mgr
-        .ensure_owned_window(
+        .ensure_owned_pane(
             crate::session::SessionOwner::Epic { id },
-            crate::session::WindowTag::Docs,
+            crate::session::SystemTag::Docs,
             "docs",
-            Some(dir),
+            Some(dir.clone()),
         )
         .await?;
+    if let Some(pane) = mgr.find_pane_mut(pane) {
+        pane.editor.root = Some(crate::fs_ops::client_path(&dir));
+    }
     crate::ws::control::broadcast_state(&mgr);
     Ok(pane)
 }

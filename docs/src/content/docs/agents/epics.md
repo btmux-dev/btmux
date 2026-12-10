@@ -74,7 +74,8 @@ Select an epic to show its page (`/agents/epics/3`):
   ignores. **Compact** on a doc, or **Compact all** for the included ones,
   starts a [compaction](#compacting-docs). Click a doc to edit it right
   there, in the [native editor](../features/native-editor.md). Quick open
-  (`Cmd+P`, `Ctrl+P` elsewhere) finds the epic's other docs. **Close**, `:q`
+  (`Cmd+P`, `Ctrl+P` elsewhere, or from the command palette) finds the
+  epic's other docs. **Close**, `:q`
   in Vim mode, or `Esc` twice closes the editor; **Go to window** shows it
   over the epic's [docs window](#the-epics-session) in the Panes view.
   Several people and agents can edit a doc at once.
@@ -216,6 +217,9 @@ skip them; open one from the switcher or with **Open in Panes**.
 Use it like any session: add, split, close, and rearrange windows and panes,
 or kill it, and btmux makes it again next time; the same goes for the docs
 window, which btmux knows by a tag rather than its name, so you may rename it.
+Close its docs pane and keep a split, and btmux adds a new docs pane beside
+the split; the editor always works in the epic's folder, wherever the docs
+pane's shell goes.
 Only renaming the session is refused,
 since btmux finds the session by its owner and names it. If a session of
 yours already has its name, btmux picks another, such as `Epic #3-2`, and

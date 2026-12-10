@@ -74,7 +74,7 @@ fn generated_protocol_is_current() {
         crate::multipass::GuestShell::decl(&config),
         crate::session::Runtime::decl(&config),
         crate::session::SessionOwner::decl(&config),
-        crate::session::WindowTag::decl(&config),
+        crate::session::SystemTag::decl(&config),
         crate::multipass::InstanceStatus::decl(&config),
         crate::multipass::HealthLevel::decl(&config),
         crate::multipass::SandboxHealth::decl(&config),

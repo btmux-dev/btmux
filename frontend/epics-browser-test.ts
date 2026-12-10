@@ -34,7 +34,8 @@ git('commit', '-qm', 'Initial');
 // The implementer holds before it reports, so its task stays unfinished.
 writeFileSync(path.join(agents, 'hold-implementer'), '');
 // Its prompt is its last argument.
-writeConfig('[tasks]\ninterface = "tui"\n');
+// An editor command bound to a key.
+writeConfig('[tasks]\ninterface = "tui"\n\n[keys]\neditor-quick-open = "P"\n');
 
 const DECISION = 'Decided: keep the docs in SQLite.';
 const LONG = `# design\n\n${'A long story of how we got here. '.repeat(60)}\n\n${DECISION}\n`;
@@ -198,6 +199,59 @@ try {
     await page.keyboard.press('Escape');
     await page1.locator('[data-page-editor]').waitFor({ state: 'detached' });
     await page1.locator('[data-epic-docs]').waitFor();
+  });
+
+  await step('a split left in the docs window never takes over its editor', async () => {
+    await page1.locator('[data-epic-doc="index.md"]').click();
+    await pageEditor.getByText('# Storage').waitFor();
+    const docs = (await docsWindow())!;
+    const first = docs.panes[0].id;
+    // The user splits it, in another folder, and closes the docs pane.
+    const split = await fetch(`${url}/api/panes/${first}/split`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ direction: 'right', cwd: repo, select: false }),
+    });
+    assert.equal(split.status, 200, await split.text());
+    const kept = (await docsWindow())!.panes.find((p) => p.id !== first)!.id;
+    const killed = await fetch(`${url}/api/panes/${first}`, { method: 'DELETE', headers });
+    assert.equal(killed.status, 204, await killed.text());
+    await page1.locator('[data-page-editor]').waitFor({ state: 'detached' });
+    // A new docs pane joins the split in its window.
+    await page1.locator('[data-epic-doc="index.md"]').click();
+    await pageEditor.getByText('# Storage').waitFor();
+    const after = (await docsWindow())!;
+    assert.equal(after.id, docs.id);
+    const replaced = after.panes.find((p) => p.tag === 'docs')!;
+    assert(replaced && replaced.id !== first && replaced.id !== kept, JSON.stringify(after.panes));
+    assert.equal(await page1.locator('[data-page-editor]').getAttribute('data-page-editor'), replaced.id);
+    const editorPanel = page1.locator('[data-page-editor]');
+    const goToFile = editorPanel.getByRole('combobox', { name: 'Go to file' });
+    /** Quick open searches the epic's folder, never the split's. */
+    const searchesTheFolder = async () => {
+      await goToFile.waitFor();
+      await page.keyboard.type('.md');
+      await editorPanel.getByRole('option', { name: /^index\.md/ }).waitFor();
+      assert.equal(await editorPanel.getByRole('option', { name: /README/ }).count(), 0);
+      assert.match(new URL(page.url()).pathname, /^\/agents\/epics\/1$/);
+      await page.keyboard.press('Escape');
+      await goToFile.waitFor({ state: 'detached' });
+    };
+    // From the command palette, it runs in the page's editor, staying in the Agents view.
+    await pageEditor.click();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press(':');
+    await page.keyboard.type('editor quick open');
+    await page.keyboard.press('Enter');
+    await searchesTheFolder();
+    // And from its key binding.
+    await pageEditor.click();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Shift+P');
+    await searchesTheFolder();
+    await closeEditor();
+    const gone = await fetch(`${url}/api/panes/${kept}`, { method: 'DELETE', headers });
+    assert.equal(gone.status, 204, await gone.text());
   });
 
   await step('a closed docs window is made again', async () => {
@@ -602,6 +656,31 @@ try {
     assert.equal(await page.locator('[data-epic-page]').count(), 0);
     await page.locator('[data-epic-missing]').getByRole('button', { name: 'All epics' }).click();
     await page.waitForURL(/\/agents\/epics$/);
+  });
+
+  await step('a listed doc opens at its exact path', async () => {
+    const epic2 = async () => (await store<EpicView[]>(page, 'epics')).find((e) => e.id === 2)!;
+    const folder = (await epic2()).dir!;
+    writeFileSync(path.join(folder, ' leading-space.md'), '# Leading\n');
+    writeFileSync(path.join(folder, 'leading-space.md'), '# Decoy\n');
+    // Listed once the folder is quiet and committed.
+    await poll(async () => (await epic2()).docs.some((d) => d.path === ' leading-space.md'), {
+      timeout: 30_000,
+      message: 'the doc was never listed',
+    });
+    await go(page, '/agents/epics/2');
+    const page2 = page.locator('[data-epic-page="2"]');
+    await page2.getByRole('tab', { name: /Docs/ }).click();
+    await page2.locator('[data-epic-doc=" leading-space.md"]').click();
+    await page2.locator('[data-page-editor] .cm-content[data-native-editor]').getByText('# Leading').waitFor();
+    await waitForAsync(page, async () => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      return useStore
+        .getState()
+        .allSessions.some((s: SessionSnapshot) =>
+          s.windows.some((w) => w.panes.some((p) => p.editor.active?.endsWith('/ leading-space.md'))),
+        );
+    });
   });
 
   assert.deepEqual(errors, []);

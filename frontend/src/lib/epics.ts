@@ -120,10 +120,10 @@ export function docName(input: string): string {
   return doc && !doc.endsWith('.md') ? `${doc}.md` : doc;
 }
 
-/** The pane of epic `id`'s docs window, found by its tag (never its name) in the epic's session. */
+/** Epic `id`'s docs pane, found by its tag (never its window or name) in the epic's session. */
 export function docsPane(sessions: SessionSnapshot[], id: number): PaneSnapshot | undefined {
   const session = sessions.find((s) => s.owner?.type === 'epic' && s.owner.id === id);
-  return session?.windows.find((w) => w.tag === 'docs')?.panes[0];
+  return session?.windows.flatMap((w) => w.panes).find((p) => p.tag === 'docs');
 }
 
 /** Epic `id`'s planner's workspace: the newest it owns that isn't cleaned up, as `planner::workspace` picks. */

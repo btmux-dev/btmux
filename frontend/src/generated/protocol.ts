@@ -155,7 +155,12 @@ export type PaneEditor = { shown: boolean,
 /**
  * Open files (absolute paths), in tab order.
  */
-files: Array<string>, active: string | null, };
+files: Array<string>, active: string | null,
+/**
+ * The editor's workspace folder whatever the pane's cwd, as for an
+ * epic's docs pane; else its worktree or cwd.
+ */
+root?: string, };
 
 // prettier-ignore
 export type EditorViewOp = { "kind": "show" } | { "kind": "hide" } | { "kind": "toggle" } | { "kind": "open", path: string, line: number | null, } | { "kind": "close", path: string, } | { "kind": "activate", path: string, } | { "kind": "move", path: string, index: number, } | { "kind": "cycle", step: number, };
@@ -408,14 +413,18 @@ agent_since: number | null, unread: PaneAlert | null, git: PaneGit | null, edito
 /**
  * The chat shown over the pane.
  */
-chat: PaneChat | null, };
+chat: PaneChat | null,
+/**
+ * Set on a pane btmux made for a system session's owner.
+ */
+tag?: SystemTag, };
 
 // prettier-ignore
 export type WindowSnapshot = { id: string, name: string,
 /**
  * Set on a window btmux made for a system session's owner.
  */
-tag: WindowTag | null, panes: Array<PaneSnapshot>, active_pane: number, layout: Layout, zoomed_pane: string | null, };
+tag: SystemTag | null, panes: Array<PaneSnapshot>, active_pane: number, layout: Layout, zoomed_pane: string | null, };
 
 // prettier-ignore
 export type GuestShell = "bash" | "zsh" | "fish";
@@ -427,7 +436,7 @@ export type Runtime = { "type": "local" } | { "type": "multipass", mounts: Array
 export type SessionOwner = { "type": "epic", id: number, };
 
 // prettier-ignore
-export type WindowTag = "docs";
+export type SystemTag = "docs";
 
 // prettier-ignore
 export type InstanceStatus = { instance: string,

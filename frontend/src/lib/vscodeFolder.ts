@@ -1,14 +1,15 @@
 import type { PaneState, SessionState } from '../state/types';
 
-type FolderPane = Pick<PaneState, 'cwd' | 'cwd_remote' | 'git'>;
+type FolderPane = Pick<PaneState, 'cwd' | 'cwd_remote' | 'git'> & { editor?: { root?: string } };
 
 /**
- * The folder an editor opens for a pane: its worktree's root, else its cwd,
- * unless that's on another host. Mirrors `editor_folder` in manager.rs.
+ * The folder an editor opens for a pane: the one its editor is pinned to (an
+ * epic's docs pane), else its worktree's root, else its cwd, unless that's on
+ * another host. Mirrors `editor_folder` in manager.rs.
  */
 export function workspaceFolder(pane: FolderPane | null | undefined): string | null {
   if (!pane) return null;
-  return pane.git?.worktree_root ?? (pane.cwd_remote ? null : pane.cwd);
+  return pane.editor?.root ?? pane.git?.worktree_root ?? (pane.cwd_remote ? null : pane.cwd);
 }
 
 /** The folder VS Code shows once opened over `pane`: the pane's, else the one it shows. */

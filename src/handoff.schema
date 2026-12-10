@@ -1,4 +1,4 @@
-// handoff version 27
+// handoff version 28
 type Header = { version: number, listener: number, lock: number | null, sessions: Array<SessionSnapshot>, popups: PopupsHandoff, panes: Array<PaneHeader>, telemetry: TelemetryStore, editor: EditorHandoff, captures: Captures, exits: ExitsHeader, };
 type PaneHeader = { id: string, fd: number, pid: number, cols: number, rows: number,
 journal: Array<Event>, title: string | null, cwd: string | null, cwd_remote: boolean, spawn_cwd: string | null, color_reports: boolean, colors: Array<[number, number, number] | null>, kitty: KittyKeyboard,
@@ -35,16 +35,18 @@ type ProgramKind = "permission" | "question" | "auth";
 type SessionSnapshot = { id: string, name: string, runtime: Runtime,
 owner: SessionOwner | null, windows: Array<WindowSnapshot>, active_window: number, };
 type SessionOwner = { "type": "epic", id: number, };
-type WindowTag = "docs";
+type SystemTag = "docs";
 type WindowSnapshot = { id: string, name: string,
-tag: WindowTag | null, panes: Array<PaneSnapshot>, active_pane: number, layout: Layout, zoomed_pane: string | null, };
+tag: SystemTag | null, panes: Array<PaneSnapshot>, active_pane: number, layout: Layout, zoomed_pane: string | null, };
 type PaneSnapshot = { id: string, title: string | null, cwd: string | null,
 cwd_remote: boolean, agent_status: AgentStatus,
 agent_id: number | null,
 agent_since: number | null, unread: PaneAlert | null, git: PaneGit | null, editor: PaneEditor,
-chat: PaneChat | null, };
+chat: PaneChat | null,
+tag?: SystemTag, };
 type PaneEditor = { shown: boolean,
-files: Array<string>, active: string | null, };
+files: Array<string>, active: string | null,
+root?: string, };
 type PaneGit = {
 repo_id: string, repo_name: string, worktree_root: string,
 branch: string | null,

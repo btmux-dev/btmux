@@ -8,7 +8,7 @@ use super::{
     agent::{AgentEvent, AgentLifecycle, AgentProcess, AgentReport, Authority, ToolCall},
     layout::{Layout, LayoutPreset},
     AgentPane, AgentState, AgentStatus, Pane, PaneAlert, PaneInfo, PaneSnapshot, Runtime, Session,
-    SessionOwner, SessionSummary, Window, WindowTag,
+    SessionOwner, SessionSummary, SystemTag, Window,
 };
 use crate::config::{ClientConfig, ColorMode, ConfigUpdate, FileConfig};
 use crate::git::RepoLayout;
@@ -147,7 +147,7 @@ pub struct WindowSnapshot {
     pub name: String,
     /// Set on a window btmux made for a system session's owner.
     #[serde(default)]
-    pub tag: Option<WindowTag>,
+    pub tag: Option<SystemTag>,
     pub panes: Vec<PaneSnapshot>,
     pub active_pane: usize,
     pub layout: Layout,
@@ -1216,6 +1216,9 @@ impl SessionManager {
     /// The folder an editor opens for `pane`: its worktree's root, else its
     /// cwd, unless that's on another host. Mirrors `workspaceFolder` in the frontend.
     pub fn editor_folder(&self, pane: &Pane) -> Option<String> {
+        if let Some(root) = &pane.editor.root {
+            return Some(root.clone());
+        }
         let cwd = pane.pty.local_cwd()?;
         Some(self.git.lookup(&cwd).map_or(cwd, |git| git.worktree_root))
     }
@@ -1974,34 +1977,61 @@ impl SessionManager {
         Ok(session.windows[0].panes[0].id)
     }
 
-    /// The first pane of the window tagged `tag` in `owner`'s system session.
-    pub fn owned_window_pane(&self, owner: SessionOwner, tag: WindowTag) -> Option<Uuid> {
+    /// The pane tagged `tag` in `owner`'s system session.
+    pub fn owned_pane(&self, owner: SessionOwner, tag: SystemTag) -> Option<Uuid> {
         let session = self.sessions.iter().find(|s| s.owner == Some(owner))?;
-        let window = session.windows.iter().find(|w| w.tag == Some(tag))?;
-        window.panes.first().map(|p| p.id)
+        session
+            .windows
+            .iter()
+            .flat_map(|w| &w.panes)
+            .find(|p| p.tag == Some(tag))
+            .map(|p| p.id)
     }
 
-    /// The first pane of `owner`'s window tagged `tag`, opening the window
-    /// (named `name`, in `cwd`) if missing, as after the user closed it.
-    pub async fn ensure_owned_window(
+    /// `owner`'s pane tagged `tag`, made if missing, as after the user
+    /// closed it: beside the panes left in its window, also tagged, or in a
+    /// new window (named `name`). Either starts in `cwd`.
+    pub async fn ensure_owned_pane(
         &mut self,
         owner: SessionOwner,
-        tag: WindowTag,
+        tag: SystemTag,
         name: &str,
         cwd: Option<std::path::PathBuf>,
     ) -> Result<Uuid, String> {
-        if let Some(pane) = self.owned_window_pane(owner, tag) {
+        if let Some(pane) = self.owned_pane(owner, tag) {
             return Ok(pane);
         }
-        let pane = self.open_owned_window(owner, name.into(), cwd).await?;
-        let window = self
+        let beside = self
             .sessions
+            .iter()
+            .find(|s| s.owner == Some(owner))
+            .and_then(|s| s.windows.iter().find(|w| w.tag == Some(tag)))
+            .and_then(|w| w.panes.first())
+            .map(|p| p.id);
+        let pane = match beside {
+            Some(beside) => self
+                .split_pane(beside, "right", cwd, true)
+                .await
+                .ok_or("Can't split the window")?,
+            None => {
+                let pane = self.open_owned_window(owner, name.into(), cwd).await?;
+                if let Some(window) = self.window_of_mut(pane) {
+                    window.tag = Some(tag);
+                }
+                pane
+            }
+        };
+        if let Some(pane) = self.find_pane_mut(pane) {
+            pane.tag = Some(tag);
+        }
+        Ok(pane)
+    }
+
+    fn window_of_mut(&mut self, pane: Uuid) -> Option<&mut Window> {
+        self.sessions
             .iter_mut()
             .flat_map(|s| s.windows.iter_mut())
             .find(|w| w.panes.iter().any(|p| p.id == pane))
-            .expect("just opened");
-        window.tag = Some(tag);
-        Ok(pane)
     }
 
     /// Kills `owner`'s system session with every window in it. If it's the
@@ -2342,6 +2372,7 @@ impl SessionManager {
                 let mut pane = Pane::new(p.id, pty);
                 pane.editor = p.editor;
                 pane.chat = p.chat;
+                pane.tag = p.tag;
                 pane
             })
             .collect();
@@ -2650,6 +2681,7 @@ impl SessionManager {
                             git: p.pty.local_cwd().and_then(|cwd| self.git.lookup(&cwd)),
                             editor: p.editor.clone(),
                             chat: p.chat.clone(),
+                            tag: p.tag,
                         })
                         .collect(),
                     active_pane: w.active_pane,
@@ -3748,7 +3780,7 @@ mod system_session_tests {
     }
 
     #[tokio::test]
-    async fn a_tagged_window_is_found_by_tag_never_by_name() {
+    async fn a_tagged_pane_is_found_by_tag_never_by_name() {
         let mut mgr = manager();
         mgr.create_session(None).await;
         let dir = std::env::temp_dir();
@@ -3757,15 +3789,15 @@ mod system_session_tests {
             .open_owned_window(EPIC, "docs".into(), None)
             .await
             .unwrap();
-        assert_eq!(mgr.owned_window_pane(EPIC, WindowTag::Docs), None);
+        assert_eq!(mgr.owned_pane(EPIC, SystemTag::Docs), None);
         let pane = mgr
-            .ensure_owned_window(EPIC, WindowTag::Docs, "docs", Some(dir.clone()))
+            .ensure_owned_pane(EPIC, SystemTag::Docs, "docs", Some(dir.clone()))
             .await
             .unwrap();
         assert_ne!(pane, other);
         let session = mgr.owned_session(EPIC).unwrap();
         assert_eq!(mgr.session_of_pane(pane), Some(session));
-        assert_eq!(window_of(&mgr, pane).tag, Some(WindowTag::Docs));
+        assert_eq!(window_of(&mgr, pane).tag, Some(SystemTag::Docs));
         assert_eq!(window_of(&mgr, pane).name, "docs-2");
         assert_eq!(window_of(&mgr, other).tag, None);
         let spawn_cwd = mgr.find_pane(pane).unwrap().pty.effective_cwd();
@@ -3774,30 +3806,49 @@ mod system_session_tests {
         let id = window_of(&mgr, pane).id;
         mgr.rename_window_by_id(id, "mine".into());
         let again = mgr
-            .ensure_owned_window(EPIC, WindowTag::Docs, "docs", None)
+            .ensure_owned_pane(EPIC, SystemTag::Docs, "docs", None)
             .await
             .unwrap();
         assert_eq!(again, pane);
         let elsewhere = SessionOwner::Epic { id: 2 };
-        assert_eq!(mgr.owned_window_pane(elsewhere, WindowTag::Docs), None);
+        assert_eq!(mgr.owned_pane(elsewhere, SystemTag::Docs), None);
         // Closed, it's made again.
         mgr.kill_pane_by_id(pane).unwrap();
-        assert_eq!(mgr.owned_window_pane(EPIC, WindowTag::Docs), None);
+        assert_eq!(mgr.owned_pane(EPIC, SystemTag::Docs), None);
         let made = mgr
-            .ensure_owned_window(EPIC, WindowTag::Docs, "docs", Some(dir.clone()))
+            .ensure_owned_pane(EPIC, SystemTag::Docs, "docs", Some(dir.clone()))
             .await
             .unwrap();
         assert_ne!(made, pane);
         assert_eq!(mgr.session_of_pane(made), Some(session));
-        assert_eq!(mgr.owned_window_pane(EPIC, WindowTag::Docs), Some(made));
+        assert_eq!(mgr.owned_pane(EPIC, SystemTag::Docs), Some(made));
+        // A split the user left in its window is never it: a new one joins it.
+        let window = window_of(&mgr, made).id;
+        let split = mgr
+            .split_pane(made, "right", Some("/".into()), false)
+            .await
+            .unwrap();
+        mgr.kill_pane_by_id(made).unwrap();
+        assert_eq!(mgr.owned_pane(EPIC, SystemTag::Docs), None);
+        let replaced = mgr
+            .ensure_owned_pane(EPIC, SystemTag::Docs, "docs", Some(dir.clone()))
+            .await
+            .unwrap();
+        assert!(replaced != split && replaced != made);
+        assert_eq!(window_of(&mgr, replaced).id, window);
+        assert_eq!(window_of(&mgr, replaced).panes.len(), 2);
+        let spawn_cwd = mgr.find_pane(replaced).unwrap().pty.effective_cwd();
+        assert_eq!(spawn_cwd.as_deref(), dir.to_str());
+        assert_eq!(mgr.find_pane(split).unwrap().tag, None);
+        assert_eq!(mgr.owned_pane(EPIC, SystemTag::Docs), Some(replaced));
         // With its session gone too.
         assert!(mgr.kill_owned_session(EPIC).await);
         let fresh = mgr
-            .ensure_owned_window(EPIC, WindowTag::Docs, "docs", None)
+            .ensure_owned_pane(EPIC, SystemTag::Docs, "docs", None)
             .await
             .unwrap();
         assert_eq!(window_of(&mgr, fresh).name, "docs");
-        assert_eq!(mgr.owned_window_pane(EPIC, WindowTag::Docs), Some(fresh));
+        assert_eq!(mgr.owned_pane(EPIC, SystemTag::Docs), Some(fresh));
     }
 
     #[tokio::test]
@@ -3805,16 +3856,13 @@ mod system_session_tests {
         let mut mgr = manager();
         mgr.create_session(None).await;
         let pane = mgr
-            .ensure_owned_window(EPIC, WindowTag::Docs, "docs", None)
+            .ensure_owned_pane(EPIC, SystemTag::Docs, "docs", None)
             .await
             .unwrap();
         let json = serde_json::to_string(&mgr.all_snapshots()).unwrap();
         let mut restored = manager();
         restored.restore_from_snapshots(serde_json::from_str(&json).unwrap());
-        assert_eq!(
-            restored.owned_window_pane(EPIC, WindowTag::Docs),
-            Some(pane)
-        );
+        assert_eq!(restored.owned_pane(EPIC, SystemTag::Docs), Some(pane));
         // Saved before tags existed.
         let old: Vec<SessionSnapshot> = serde_json::from_str(
             &json
@@ -3831,7 +3879,7 @@ mod system_session_tests {
         let mut mgr = manager();
         mgr.create_session(None).await;
         let pane = mgr
-            .ensure_owned_window(EPIC, WindowTag::Docs, "docs", None)
+            .ensure_owned_pane(EPIC, SystemTag::Docs, "docs", None)
             .await
             .unwrap();
         let (sessions, _, panes, exits) = mgr.export_handoff(Duration::from_secs(2)).unwrap();
@@ -3840,9 +3888,6 @@ mod system_session_tests {
         restored
             .restore_handoff(sessions, Default::default(), Vec::new(), exits)
             .await;
-        assert_eq!(
-            restored.owned_window_pane(EPIC, WindowTag::Docs),
-            Some(pane)
-        );
+        assert_eq!(restored.owned_pane(EPIC, SystemTag::Docs), Some(pane));
     }
 }

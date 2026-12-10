@@ -10632,6 +10632,13 @@
               "string",
               "null"
             ]
+          },
+          "root": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The editor's workspace folder whatever the pane's cwd, as for an\nepic's docs pane; else its worktree or cwd."
           }
         }
       },
@@ -11135,6 +11142,17 @@
               {
                 "$ref": "#/components/schemas/PaneChat",
                 "description": "The chat shown over the pane."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tag": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SystemTag",
+                "description": "Set on a pane btmux made for a system session's owner."
               },
               {
                 "type": "null"
@@ -12607,6 +12625,13 @@
           }
         }
       },
+      "SystemTag": {
+        "type": "string",
+        "description": "What btmux made a window or pane in a system session for. btmux finds\nthem by their tag (never by name) and makes them again once closed.",
+        "enum": [
+          "docs"
+        ]
+      },
       "TailscaleStatus": {
         "oneOf": [
           {
@@ -14045,7 +14070,7 @@
           "tag": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/WindowTag",
+                "$ref": "#/components/schemas/SystemTag",
                 "description": "Set on a window btmux made for a system session's owner."
               },
               {
@@ -14074,13 +14099,6 @@
             "format": "uuid"
           }
         }
-      },
-      "WindowTag": {
-        "type": "string",
-        "description": "What a window in a system session is for. btmux finds the window by its\ntag (never by name) and makes it again once closed.",
-        "enum": [
-          "docs"
-        ]
       },
       "Workspace": {
         "type": "object",
