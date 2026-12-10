@@ -1973,7 +1973,12 @@ mod tests {
         let config = crate::config::FileConfig::default();
         let new = |f: &dyn Fn(&mut NewWorkspace)| {
             let mut new = NewWorkspace {
-                repo: "/src/repo".into(),
+                repo: if cfg!(windows) {
+                    r"C:\src\repo"
+                } else {
+                    "/src/repo"
+                }
+                .into(),
                 ..NewWorkspace::default()
             };
             f(&mut new);
