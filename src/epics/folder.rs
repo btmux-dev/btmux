@@ -483,9 +483,11 @@ pub async fn squash_worktree(path: &Path, base: &str, message: &str) -> Result<S
     let parent = git(path, &["rev-parse", "-q", "--verify", "HEAD~1"])
         .await
         .ok();
+    let parent = parent.map(|p| String::from_utf8_lossy(&p).trim().to_string());
     let on_base = match ahead {
-        0 => true,
-        1 => parent.is_some_and(|p| String::from_utf8_lossy(&p).trim() == base),
+        // Not behind it, as a reset could leave it.
+        0 => head(path).await.as_deref() == Some(base),
+        1 => parent.as_deref() == Some(base),
         _ => false,
     };
     if !status.is_empty() || !on_base {

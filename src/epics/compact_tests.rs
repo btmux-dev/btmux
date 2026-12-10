@@ -111,6 +111,14 @@ async fn worktrees_come_and_go_with_their_branch() {
         head
     );
 
+    // Reset behind its base, it's put back on it.
+    git(&tree, &["reset", "-q", "--hard", &format!("{base}~1")]);
+    let reset = folder::squash_worktree(&tree, &base, message)
+        .await
+        .unwrap();
+    assert_eq!(git(&tree, &["rev-parse", "HEAD~1"]), base);
+    assert_ne!(reset, head);
+
     // A folder left behind without Git knowing it goes too.
     folder::remove_worktree(&dir, &tree, "compact-1")
         .await
