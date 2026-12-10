@@ -168,8 +168,46 @@ try {
     await page1.locator(`[data-epic-tokens="${total}"]`).first().waitFor();
   });
 
-  await step('a task in the epic quotes the edited doc', async () => {
+  await step('a doc named with backslashes opens at the path the server created', async () => {
+    await page1.getByRole('button', { name: 'New doc' }).click();
+    const form = page.getByRole('dialog', { name: 'New doc' });
+    await form.getByRole('textbox', { name: 'Path' }).fill('notes\\plan');
+    await form.getByRole('button', { name: 'Create and edit' }).click();
+    await page.waitForURL(/\/s\//);
+    const file = path.join(await dir(), 'notes', 'plan.md');
+    await page.locator('.cm-content[data-native-editor]').getByText('# plan').waitFor();
+    // The editor names files with symlinks resolved.
+    await waitForAsync(page, async () => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      return useStore
+        .getState()
+        .allSessions.some((s: { windows: { panes: { editor: { active: string | null } }[] }[] }) =>
+          s.windows.some((w) => w.panes.some((p) => p.editor.active?.endsWith('/notes/plan.md'))),
+        );
+    });
+    assert.equal(readFileSync(file, 'utf8'), '# plan\n');
+    await go(page, '/agents/epics/1');
+    await page1.waitFor();
+  });
+
+  await step('only the epic page’s New task presets the epic', async () => {
+    // The header's comes first.
+    await page.getByRole('button', { name: 'New task', exact: true }).first().click();
+    let form = page.getByRole('dialog', { name: 'New task' });
+    await form.waitFor();
+    await form.getByRole('combobox', { name: 'Epic' }).getByText('None').waitFor();
+    await page.keyboard.press('Escape');
+    await form.waitFor({ state: 'hidden' });
     await page1.getByRole('tab', { name: /Tasks/ }).click();
+    await page1.getByRole('button', { name: 'New task' }).click();
+    form = page.getByRole('dialog', { name: 'New task' });
+    await form.waitFor();
+    await form.getByRole('combobox', { name: 'Epic' }).getByText('E1 Storage').waitFor();
+    await page.keyboard.press('Escape');
+    await form.waitFor({ state: 'hidden' });
+  });
+
+  await step('a task in the epic quotes the edited doc', async () => {
     await page1.getByRole('button', { name: 'New task' }).click();
     const form = page.getByRole('dialog', { name: 'New task' });
     await form.waitFor();
@@ -233,6 +271,27 @@ try {
     await poll(async () => (await epic(page))!.state === 'closed', { message: 'never closed' });
     await page1.locator('[data-epic-progress]').getByText('1 canceled').waitFor();
     await actions.getByRole('button', { name: 'Reopen' }).waitFor();
+  });
+
+  await step('the timeline lists epics, closed ones behind a button', async () => {
+    await go(page, '/agents/tasks');
+    await page.getByRole('radio', { name: 'Timeline', exact: true }).click();
+    const epics = page.locator('[data-timeline-epics]');
+    await epics.getByRole('button', { name: 'Show closed epics (1)' }).click();
+    await epics.locator('[data-epic-row="1"]').getByText('Storage').click();
+    await page.waitForURL(/\/agents\/epics\/1$/);
+    await page1.waitFor();
+    await page.getByRole('button', { name: 'Timeline', exact: true }).click();
+    await epics.waitFor();
+    await page.getByRole('radio', { name: 'List', exact: true }).click();
+  });
+
+  await step('an epic route naming no epic says so', async () => {
+    await go(page, '/agents/epics/99');
+    await page.locator('[data-epic-missing]').getByText('No epic E99').waitFor();
+    assert.equal(await page.locator('[data-epic-page]').count(), 0);
+    await page.locator('[data-epic-missing]').getByRole('button', { name: 'All tasks' }).click();
+    await page.waitForURL(/\/agents\/tasks$/);
   });
 
   assert.deepEqual(errors, []);

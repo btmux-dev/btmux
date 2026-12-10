@@ -167,7 +167,7 @@ pub(crate) async fn epic_action(
     tag = "Epics",
     operation_id = "get-an-epics-history",
     summary = "Get an epic's history",
-    description = "The commits of its docs folder, newest first, at most 500: btmux's own (log entries) and the edits of people and agents, committed once the folder is quiet.",
+    description = "The commits of its docs folder's current branch (HEAD), newest first, at most 500: btmux's own (log entries) and the edits of people and agents, committed once the folder is quiet.",
     params(
         ("epic_id" = u64, Path, description = "Epic number"),
     ),
@@ -189,7 +189,7 @@ pub(crate) async fn epic_history(
         let error = format!("E{id}'s docs folder isn't a Git repository");
         return (StatusCode::CONFLICT, error).into_response();
     }
-    match crate::file_git::git_log(&dir, HISTORY).await {
+    match crate::file_git::git_head_log(&dir, HISTORY).await {
         Ok(log) => Json(log).into_response(),
         Err(error) => (StatusCode::CONFLICT, error).into_response(),
     }
@@ -201,7 +201,7 @@ pub(crate) async fn epic_history(
     tag = "Epics",
     operation_id = "get-an-epic-commit",
     summary = "Get a commit of an epic's docs",
-    description = "What a commit of its docs folder changed, file by file. Long diffs are cut, with exact totals.",
+    description = "What a commit in its history changed, file by file. Long diffs are cut, with exact totals.",
     params(
         ("epic_id" = u64, Path, description = "Epic number"),
         ("commit" = String, Path, description = "The commit's full hash"),
@@ -221,13 +221,20 @@ pub(crate) async fn epic_commit(
     else {
         return no_epic(id);
     };
-    match crate::file_git::git_commit_diff(&dir, &commit, CONTEXT_LINES).await {
-        Ok(diff) => Json(diff).into_response(),
-        Err(_) => (
+    let missing = || {
+        (
             StatusCode::NOT_FOUND,
             format!("No commit {commit} in E{id}'s history"),
         )
-            .into_response(),
+            .into_response()
+    };
+    // Only what Revert accepts.
+    let Ok(full) = super::folder::in_history(&dir, &commit).await else {
+        return missing();
+    };
+    match crate::file_git::git_commit_diff(&dir, &full, CONTEXT_LINES).await {
+        Ok(diff) => Json(diff).into_response(),
+        Err(_) => missing(),
     }
 }
 

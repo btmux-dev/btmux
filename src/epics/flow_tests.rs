@@ -149,7 +149,7 @@ async fn new_docs_and_reverts_commit_and_recount() {
         std::fs::read_to_string(dir.join("specs/api.md")).unwrap(),
         "# api\n"
     );
-    let log = crate::file_git::git_log(&dir, 10).await.unwrap();
+    let log = crate::file_git::git_head_log(&dir, 10).await.unwrap();
     let summaries: Vec<&str> = log.commits.iter().map(|c| c.summary.as_str()).collect();
     assert_eq!(
         summaries,
@@ -206,6 +206,72 @@ async fn new_docs_and_reverts_commit_and_recount() {
         std::fs::read_to_string(dir.join("specs/api.md")).unwrap(),
         "# API\nv3\n"
     );
+}
+
+#[tokio::test]
+async fn new_docs_stay_in_the_folder_and_in_git() {
+    let (state, _scratch) = app().await;
+    let id = epic(&state, "Goal.").await;
+    let act = |action: EpicAction| control::act(&state, TaskCaller::default(), id, action);
+    let new_doc = |doc: &str| act(EpicAction::NewDoc { doc: doc.into() });
+    let dir = state.read().await.epics.dir(id).unwrap();
+    // Other separators name the same doc.
+    new_doc("notes\\design.md").await.unwrap();
+    assert!(dir.join("notes/design.md").is_file());
+    assert!(new_doc(".\\notes/design.md").await.is_err());
+
+    // Ignored docs are refused before anything is written.
+    std::fs::write(dir.join(".gitignore"), ".prompts/\n*.secret.md\ndrafts/\n").unwrap();
+    let refused = new_doc("a/b.secret.md").await.unwrap_err();
+    assert!(refused.contains("ignored"), "{refused}");
+    assert!(!dir.join("a").exists());
+    assert!(new_doc("drafts/x.md").await.is_err());
+    assert!(!dir.join("drafts/x.md").exists());
+
+    // Never through a symlink out of the folder.
+    #[cfg(unix)]
+    {
+        let outside = Scratch::new();
+        std::os::unix::fs::symlink(outside.path(), dir.join("out")).unwrap();
+        for doc in ["out/x.md", "out/sub/x.md"] {
+            assert!(new_doc(doc).await.is_err(), "{doc}");
+        }
+        assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+        std::fs::remove_file(dir.join("out")).unwrap();
+    }
+
+    // Nothing runs while a Git operation is in progress, not even the
+    // commit of pending edits, and btmux aborts no revert it didn't start.
+    let head = state.read().await.epics.head(id).unwrap();
+    let edit = crate::file_git::git_head_log(&dir, 10)
+        .await
+        .unwrap()
+        .commits[0]
+        .id
+        .clone();
+    std::fs::write(dir.join("index.md"), "# Ship it\n\nPending.\n").unwrap();
+    for (name, what) in [("MERGE_HEAD", "a merge"), ("REVERT_HEAD", "a revert")] {
+        std::fs::write(dir.join(".git").join(name), format!("{head}\n")).unwrap();
+        let refused = new_doc("later.md").await.unwrap_err();
+        assert!(refused.contains(what), "{refused}");
+        let refused = act(EpicAction::Revert {
+            commit: edit.clone(),
+        })
+        .await
+        .unwrap_err();
+        assert!(refused.contains(what), "{refused}");
+        assert!(dir.join(".git").join(name).exists());
+        assert!(!super::watch::commit_pending(&state.read().await.epics, id).await);
+        std::fs::remove_file(dir.join(".git").join(name)).unwrap();
+    }
+    assert!(!dir.join("later.md").exists());
+    assert_eq!(state.read().await.epics.head(id), Some(head));
+    new_doc("later.md").await.unwrap();
+    let log = crate::file_git::git_head_log(&dir, 10).await.unwrap();
+    let summaries: Vec<&str> = log.commits.iter().map(|c| c.summary.as_str()).collect();
+    // The pending edit is committed first, once nothing is in progress.
+    assert_eq!(summaries[0], "Add later.md");
+    assert!(summaries[1].starts_with("Edit index.md"), "{summaries:?}");
 }
 
 #[tokio::test]
@@ -605,10 +671,31 @@ async fn drafts_keep_their_epic_when_edited_or_started() {
         }
     ));
 
+    // Starting into an epic it can't join changes nothing.
+    let refused = act(
+        draft,
+        TaskAction::Start {
+            request: Some(Box::new(crate::tasks::TaskRequest::Explicit(spec()))),
+            epic: Some(Some(99)),
+        },
+    )
+    .await;
+    assert!(refused.is_err());
+    let task = get(draft).await;
+    assert_eq!(
+        (task.phase, task.epic, task.title.as_str()),
+        (Phase::Draft, Some(id), "In")
+    );
     // Started, it waits for its dependency, still in the epic.
-    act(draft, TaskAction::Start { request: None })
-        .await
-        .unwrap();
+    act(
+        draft,
+        TaskAction::Start {
+            request: None,
+            epic: Some(Some(id)),
+        },
+    )
+    .await
+    .unwrap();
     let task = get(draft).await;
     assert_eq!((task.phase, task.epic), (Phase::Blocked, Some(id)));
 

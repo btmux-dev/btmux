@@ -56,16 +56,20 @@ Click an epic to open its page (`/agents/epics/3`):
   chosen.
 - **Docs**: the docs in the order prompts quote them, those included in full
   apart from those by reference, each with its tokens and an **Included**
-  switch. **New doc** creates one. Click a doc to edit it in the
+  switch. **New doc** creates one and commits it, refused for a path Git
+  ignores. Click a doc to edit it in the
   [native editor](../features/native-editor.md) over the pane you were last
   in: btmux switches to the Panes view, and `<prefix> + a` brings you back.
   Several people and agents can edit a doc at once.
-- **History**: the folder's commits, newest first. Click one for its diff;
-  **Revert** undoes it with a new commit, refused when later edits changed
-  the same lines.
+- **History**: the commits of the folder's current branch, newest first.
+  Click one for its diff; **Revert** undoes it with a new commit, refused
+  when later edits changed the same lines. New doc and Revert wait for you
+  to finish or abort a Git operation you started in the folder, such as a
+  merge.
 
-A task's details link its epic and show the tokens its current step's prompt
-quoted when it launched.
+The Timeline layout lists epics above the timeline. A task's details link
+its epic and show the tokens its current step's prompt quoted when it
+launched; a finished task shows its last step's.
 
 ## The docs folder
 
@@ -162,7 +166,8 @@ task, as [creating tasks](tasks.md#tasks-cant-create-tasks) is.
 Actions over REST are `{"type": "close", "cancel_tasks": false}`, `reopen`,
 `delete`, `start_all`, `cancel_all`, `include`, `reference`, and `new_doc`
 with a `doc`, and `revert` with a `commit`. `POST /api/tasks` and `create_task` take `epic`, and the task action
-`set_epic` takes `epic` (`null` leaves).
+`set_epic` takes `epic` (`null` leaves), as do `update_draft` and `start`,
+which change it only if the rest succeeds.
 
 ## Configuration
 

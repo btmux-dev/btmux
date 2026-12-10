@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  docName,
   epicProgress,
   epicStatus,
   formatTokens,
@@ -57,5 +58,12 @@ describe('epics', () => {
       { id: 4, state: 'open', closed_at: null },
     ] as const;
     expect(sortEpics([...epics]).map((e) => e.id)).toEqual([4, 2, 3, 1]);
+  });
+
+  test('names new docs as the server does', () => {
+    expect(docName('notes\\design')).toBe('notes/design.md');
+    expect(docName(' ./specs/api.md ')).toBe('specs/api.md');
+    expect(docName('.\\a\\b')).toBe('a/b.md');
+    expect(docName('  ')).toBe('');
   });
 });

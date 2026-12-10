@@ -103,6 +103,7 @@ pub async fn commit_edits(epics: &Epics, id: EpicId) {
 }
 
 /// Commits what changed in epic `id`'s folder; true if it made a commit.
+/// Waits while a Git operation is in progress there.
 pub async fn commit_pending(epics: &Epics, id: EpicId) -> bool {
     if epics.get(id).is_none() {
         return false;
@@ -111,15 +112,28 @@ pub async fn commit_pending(epics: &Epics, id: EpicId) -> bool {
         return false;
     };
     let _git = epics.git.lock().await;
-    let committed = match folder::changed(&dir).await {
-        Ok(changed) if changed.is_empty() => Ok(false),
-        Ok(changed) => folder::commit(&dir, &message(&changed)).await,
+    let committed = match folder::busy(&dir).await {
+        Ok(Some(what)) => {
+            tracing::debug!("epic E{id}: not committing edits during {what}");
+            return false;
+        }
+        Ok(None) => commit_changes(&dir).await,
         Err(error) => Err(error),
     };
     committed.unwrap_or_else(|error| {
         tracing::warn!("epic E{id}: cannot commit edits: {error}");
         false
     })
+}
+
+/// Commits what changed in `dir`, naming the files; true if it made a
+/// commit. Run under the folder's Git lock.
+pub async fn commit_changes(dir: &Path) -> Result<bool, String> {
+    let changed = folder::changed(dir).await?;
+    if changed.is_empty() {
+        return Ok(false);
+    }
+    folder::commit(dir, &message(&changed)).await
 }
 
 fn message(changed: &[String]) -> String {

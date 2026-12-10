@@ -154,7 +154,15 @@ pub async fn git_status(root: &Path, include_diff_stats: bool) -> Result<GitStat
 
 pub async fn git_log(root: &Path, max_count: usize) -> Result<GitLogResult, String> {
     let root = root.to_path_buf();
-    tokio::task::spawn_blocking(move || git_log_sync(&root, max_count))
+    tokio::task::spawn_blocking(move || git_log_sync(&root, max_count, true))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Like `git_log`, but only HEAD's history.
+pub async fn git_head_log(root: &Path, max_count: usize) -> Result<GitLogResult, String> {
+    let root = root.to_path_buf();
+    tokio::task::spawn_blocking(move || git_log_sync(&root, max_count, false))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -410,7 +418,7 @@ fn git_status_sync(root: &Path, include_diff_stats: bool) -> Result<GitStatusRes
     })
 }
 
-fn git_log_sync(root: &Path, max_count: usize) -> Result<GitLogResult, String> {
+fn git_log_sync(root: &Path, max_count: usize, all_refs: bool) -> Result<GitLogResult, String> {
     let repo = open_repo(root)?;
     let max_count = max_count.max(1);
 
@@ -449,7 +457,7 @@ fn git_log_sync(root: &Path, max_count: usize) -> Result<GitLogResult, String> {
         .set_sorting(Sort::TOPOLOGICAL | Sort::TIME)
         .map_err(|e| format!("Failed to sort history: {}", e))?;
 
-    let has_refs = revwalk.push_glob("refs/*").is_ok();
+    let has_refs = all_refs && revwalk.push_glob("refs/*").is_ok();
     let has_head = if head_oid.is_some() {
         revwalk
             .push_head()
@@ -1469,7 +1477,7 @@ mod tests {
         let commit = repo.find_commit(oid).unwrap();
         repo.branch("feature", &commit, false).unwrap();
 
-        let log = git_log_sync(&root, 10).unwrap();
+        let log = git_log_sync(&root, 10, true).unwrap();
         assert_eq!(log.commits.len(), 1);
         assert!(!log.truncated);
         assert_eq!(log.commits[0].summary, "initial");

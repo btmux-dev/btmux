@@ -88,5 +88,14 @@ export function sortEpics<T extends Pick<EpicView, 'id' | 'state' | 'closed_at'>
   });
 }
 
+/** A new doc's path as the server names it (`check_doc`): `/` separators, no leading `./`, and `.md`. */
+export function docName(input: string): string {
+  const doc = input
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^(\.\/)+/, '');
+  return doc && !doc.endsWith('.md') ? `${doc}.md` : doc;
+}
+
 /** A doc's absolute path. */
 export const docPath = (epic: Pick<EpicView, 'dir'>, doc: string) => (epic.dir ? `${epic.dir}/${doc}` : null);

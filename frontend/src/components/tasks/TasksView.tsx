@@ -33,7 +33,7 @@ import { Selector } from '@astryxdesign/core/Selector';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { ArrowLeft, ChevronDown, ChevronRight, ChevronUp, ListTodo, Plus, X } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronRight, ChevronUp, Layers, ListTodo, Plus, X } from 'lucide-react';
 import clsx from 'clsx';
 import { NARROW_QUERY } from '../../lib/touch';
 import { getAnimations } from '../../state/configDefaults';
@@ -287,6 +287,7 @@ export function TasksView({
     [tasks, workspaces, filter],
   );
   const epics = useStore((s) => s.epics);
+  const epicsLoaded = useStore((s) => s.epicsLoaded);
   const epicIds = useMemo(() => new Set(epics.map((e) => e.id)), [epics]);
   const [showClosed, setShowClosed] = useState(false);
   const filtering = filter.trim() !== '';
@@ -363,6 +364,11 @@ export function TasksView({
   useEffect(() => {
     if (creating && editing) setCreating(false);
   }, [creating, editing, setCreating]);
+  // The epic a new task joins: only the epic page's New task presets one.
+  const [creatingIn, setCreatingIn] = useState<number | null>(null);
+  useEffect(() => {
+    if (!creating) setCreatingIn(null);
+  }, [creating]);
   // The task a review stage is being added to.
   const [addingTo, setAddingTo] = useState<number | null>(null);
   const [confirm, setConfirm] = useState<(Confirm & { id: number }) | null>(null);
@@ -371,14 +377,18 @@ export function TasksView({
   const alertWidth = useAlertWidth();
   // The timeline shows a task only once one is chosen; the list on wide screens, the first.
   const selectedEpic = epics.find((epic) => epic.id === selectedEpicId);
-  const fallback = narrow || timeline || selectedEpic ? undefined : ordered[0];
+  // An epic route naming no epic (deleted, or a stale link) says so rather than showing another.
+  const missingEpic = selectedEpicId !== null && !selectedEpic && epicsLoaded;
+  const fallback = narrow || timeline || selectedEpicId !== null ? undefined : ordered[0];
   const selected = selectedEpic ? undefined : (tasks.find((task) => task.id === selectedId) ?? fallback?.task);
   const shownEpic = selectedEpic ?? (selected ? undefined : fallback?.epic);
   const nothing = tasks.length === 0 && epics.length === 0;
-  const showList = !timeline && (!narrow || (!selected && !shownEpic && !nothing));
+  const showList = !timeline && (!narrow || (!selected && !shownEpic && !nothing && !missingEpic));
   // The timeline keeps its toolbar with no tasks: narrow screens switch the layout back there.
-  const showTimeline = timeline && !selected && !shownEpic;
-  const showDetail = timeline ? !!selected || !!shownEpic : !narrow || !!selected || !!shownEpic || nothing;
+  const showTimeline = timeline && !selected && !shownEpic && !missingEpic;
+  const showDetail = timeline
+    ? !!selected || !!shownEpic || missingEpic
+    : !narrow || !!selected || !!shownEpic || nothing || missingEpic;
 
   useImperativeHandle(
     keys,
@@ -514,9 +524,8 @@ export function TasksView({
     />
   );
 
-  const list = (
-    <VStack gap={3}>
-      {toolbar}
+  const epicList = (
+    <>
       {listedEpics.length > 0 && (
         <List
           density="compact"
@@ -557,6 +566,13 @@ export function TasksView({
           />
         </div>
       )}
+    </>
+  );
+
+  const list = (
+    <VStack gap={3}>
+      {toolbar}
+      {epicList}
       {groups.map(([group, members]) => (
         <List
           key={group}
@@ -609,6 +625,7 @@ export function TasksView({
         draft={editing}
         onClose={() => {
           setCreating(false);
+          setCreatingIn(null);
           setEditingId(null);
         }}
         onDelete={() => {
@@ -616,7 +633,7 @@ export function TasksView({
           setConfirm({ ...deleteDraft(editing, tasks), id: editing.id });
         }}
         request={request}
-        epic={shownEpic?.state === 'open' ? shownEpic.id : null}
+        epic={creatingIn}
       />
       <AddReviewDialog
         task={tasks.find((task) => task.id === addingTo && canChangeStages(task)) ?? null}
@@ -639,6 +656,11 @@ export function TasksView({
       {showTimeline && (
         <VStack className="min-w-0 flex-1" gap={3}>
           {toolbar}
+          {(listedEpics.length > 0 || closedHidden > 0) && (
+            <VStack gap={3} className="max-h-[40%] shrink-0 overflow-auto" data-timeline-epics>
+              {epicList}
+            </VStack>
+          )}
           {shown.length > 0 && (
             <TaskTimeline tasks={shown} now={now} onSelect={(id) => setSelectedId(id)} keys={timelineKeys} />
           )}
@@ -658,7 +680,10 @@ export function TasksView({
               request={request}
               send={send}
               taskRow={(task) => taskRow(task)}
-              onNewTask={() => setCreating(true)}
+              onNewTask={() => {
+                setCreatingIn(shownEpic.state === 'open' ? shownEpic.id : null);
+                setCreating(true);
+              }}
               onDeleted={() => setSelectedId(null)}
               back={
                 (narrow || timeline) && (
@@ -700,6 +725,22 @@ export function TasksView({
                 )
               }
             />
+          ) : missingEpic ? (
+            <VStack hAlign="center" vAlign="center" className="h-full" data-epic-missing>
+              <EmptyState
+                icon={<Icon icon={Layers} size="lg" color="secondary" />}
+                title={`No epic E${selectedEpicId}`}
+                description="It was deleted, or the link is out of date."
+                actions={
+                  <Button
+                    label={timeline ? 'Timeline' : 'All tasks'}
+                    icon={<ArrowLeft />}
+                    variant="secondary"
+                    onClick={() => setSelectedId(null)}
+                  />
+                }
+              />
+            </VStack>
           ) : (
             <VStack className="min-h-0 flex-1 overflow-auto" gap={4}>
               {nothing && empty}
@@ -1356,8 +1397,11 @@ function TaskFacts({ task, now, act, isBusy }: { task: Task; now: number } & Pic
   const time = taskTime(task, now);
   const workspace = useTaskWorkspace(task);
   const epic = useStore((s) => (task.epic == null ? undefined : s.epics.find((e) => e.id === task.epic)));
-  // What its current step's prompt quoted from its epic.
-  const quoted = [...task.steps].reverse().find((step) => step.launched)?.quoted;
+  // What its prompt quoted from its epic: a running task's current (last) step's, once launched, else its last
+  // launched step's.
+  const running = task.phase === 'running';
+  const current = running ? task.steps[task.steps.length - 1] : [...task.steps].reverse().find((step) => step.launched);
+  const quoted = current?.launched ? current.quoted : undefined;
   const cleanedUp = workspace?.phase === 'cleaned_up';
   const switchable = !['draft', 'blocked', 'merged', 'done', 'canceled'].includes(task.phase) && !cleanedUp;
   const profile = task.request && 'profile' in task.request ? task.request.profile.trim() : null;
@@ -1378,10 +1422,13 @@ function TaskFacts({ task, now, act, isBusy }: { task: Task; now: number } & Pic
       ),
     ],
     [
-      'Step context',
+      running ? 'Step context' : 'Last step context',
       quoted?.tokens != null && (
         <HStack key="quoted" gap={2} vAlign="center" data-task-step-tokens={quoted.tokens}>
-          <EpicTokens tokens={quoted.tokens} label={`${formatTokens(quoted.tokens)} at launch`} />
+          <EpicTokens
+            tokens={quoted.tokens}
+            label={`${formatTokens(quoted.tokens)} at ${running ? 'the step' : 'the last step'}'s launch`}
+          />
           <Text type="supporting" color="secondary" className="btm-mono">
             E{quoted.epic} at {quoted.commit.slice(0, 7)}
           </Text>

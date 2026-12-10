@@ -733,11 +733,8 @@ export function NewTaskDialog({
     }
     const asked = requestOf(draft || mode === 'draft' ? spec : task);
     const changedDependencies = !!draft && JSON.stringify(dependencies) !== JSON.stringify(draft.dependencies);
-    let failure =
-      draft && epic !== draft.epic
-        ? await request({ type: 'task_action', id: draft.id, action: { type: 'set_epic', epic } })
-        : null;
-    if (!failure && changedDependencies)
+    let failure: string | null = null;
+    if (changedDependencies)
       failure = await request({
         type: 'task_action',
         id: draft.id,
@@ -747,7 +744,12 @@ export function NewTaskDialog({
       failure = await request({
         type: 'task_action',
         id: draft.id,
-        action: { type: mode === 'start' ? 'start' : 'update_draft', request: asked },
+        // The epic changes with the rest, so a refusal changes nothing.
+        action: {
+          type: mode === 'start' ? 'start' : 'update_draft',
+          request: asked,
+          ...(epic !== draft.epic ? { epic } : {}),
+        },
       });
     } else if (!failure) {
       failure = await request({

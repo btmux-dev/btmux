@@ -26,6 +26,7 @@ import { lastSession, showPanes } from '../../lib/views';
 import {
   EPIC_STATUS_LABELS,
   TOKENS_TIP,
+  docName,
   docPath,
   epicProgress,
   epicStatus,
@@ -505,8 +506,8 @@ function NewDocDialog({
       setError(null);
     }
   }, [isOpen]);
-  const doc = name.trim().replace(/^\.\//, '');
-  const path = doc && !doc.endsWith('.md') ? `${doc}.md` : doc;
+  // Normalized once, so the editor opens the doc the server creates.
+  const path = docName(name);
   const submit = async () => {
     if (!path || submitting) return;
     setSubmitting(true);

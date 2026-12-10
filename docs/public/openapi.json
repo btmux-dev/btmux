@@ -4860,7 +4860,7 @@
           "Epics"
         ],
         "summary": "Get an epic's history",
-        "description": "The commits of its docs folder, newest first, at most 500: btmux's own (log entries) and the edits of people and agents, committed once the folder is quiet.",
+        "description": "The commits of its docs folder's current branch (HEAD), newest first, at most 500: btmux's own (log entries) and the edits of people and agents, committed once the folder is quiet.",
         "operationId": "get-an-epics-history",
         "parameters": [
           {
@@ -4938,7 +4938,7 @@
           "Epics"
         ],
         "summary": "Get a commit of an epic's docs",
-        "description": "What a commit of its docs folder changed, file by file. Long diffs are cut, with exact totals.",
+        "description": "What a commit in its history changed, file by file. Long diffs are cut, with exact totals.",
         "operationId": "get-an-epic-commit",
         "parameters": [
           {
@@ -12559,6 +12559,15 @@
                     "type": "null"
                   }
                 ]
+              },
+              "epic": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "Moves it into an epic (`null`: out of one) as it starts.",
+                "minimum": 0
               },
               "type": {
                 "type": "string",

@@ -2040,7 +2040,11 @@ export type TaskAction = { "type": "cancel", keep_workspace?: boolean, } | { "ty
 /**
  * The stage list the caller selected from, if it has one.
  */
-expected_stages: Array<ReviewStage> | null, } | { "type": "clean_up", keep_branch: boolean, } | { "type": "delete" } | { "type": "update_draft", request: TaskRequest, epic?: number | null, } | { "type": "start", request?: TaskRequest, } | { "type": "set_dependencies", dependencies: Array<Dependency>, } | { "type": "back_to_draft" } | { "type": "duplicate" } | { "type": "set_epic", epic: number | null, };
+expected_stages: Array<ReviewStage> | null, } | { "type": "clean_up", keep_branch: boolean, } | { "type": "delete" } | { "type": "update_draft", request: TaskRequest, epic?: number | null, } | { "type": "start", request?: TaskRequest,
+/**
+ * Moves it into an epic (`null`: out of one) as it starts.
+ */
+epic?: number | null, } | { "type": "set_dependencies", dependencies: Array<Dependency>, } | { "type": "back_to_draft" } | { "type": "duplicate" } | { "type": "set_epic", epic: number | null, };
 
 // prettier-ignore
 export type ConfigUpdate = { prefix?: string, shell?: string, show_pane_titles?: boolean, keys?: { [key in string]: string }, session_sort?: SessionSort, window_sort?: WindowSort, start_view?: StartView, editor?: Editor,

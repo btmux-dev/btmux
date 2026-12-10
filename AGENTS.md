@@ -476,9 +476,12 @@ In the Agents view, the Tasks tab folds each epic's tasks under one row and
 progress and status are derived in `lib/epics.ts` as `Progress::of` does.
 Docs open in the native editor over the tab's last pane (`lastSession`),
 since the view shows no panes, keeping the shared buffers. History and diffs
-come from `GET /api/epics/{id}/history[/{commit}]` (`file_git`'s log and
-commit diff); `new_doc` and `revert` are epic actions that commit pending
-edits first, under `Epics::git`. `Quoted::tokens` records the included
+come from `GET /api/epics/{id}/history[/{commit}]` (`file_git`'s log of
+HEAD and commit diff, only of HEAD's ancestors, which `revert` takes);
+`new_doc` and `revert` are epic actions that, holding `Epics::git`, refuse
+while a Git operation is in progress (`folder::busy`), then commit pending
+edits first. `new_doc` creates folders one at a time, never through a
+symlink, refuses ignored paths, and checks the commit holds the doc. `Quoted::tokens` records the included
 tokens a step launched with.
 
 ### Chat

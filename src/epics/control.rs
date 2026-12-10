@@ -367,7 +367,8 @@ async fn act_inner(
 
 /// A doc's path in the folder, checked: relative, inside it, and Markdown.
 pub fn check_doc(doc: &str) -> Result<String, String> {
-    let doc = doc.trim().trim_start_matches("./").replace('\\', "/");
+    let doc = doc.trim().replace('\\', "/");
+    let doc = doc.trim_start_matches("./").to_string();
     let inside = !doc.is_empty()
         && !doc.starts_with('/')
         && doc
@@ -383,19 +384,27 @@ pub fn check_doc(doc: &str) -> Result<String, String> {
 }
 
 /// Runs `change` in epic `id`'s folder once pending edits are committed,
-/// holding the folder's Git lock, then recounts its docs.
+/// all under the folder's Git lock, then recounts its docs. Refused while
+/// a Git operation is in progress there.
 async fn in_folder<F, Fut>(epics: &Epics, id: EpicId, change: F) -> Result<(), String>
 where
     F: FnOnce(std::path::PathBuf) -> Fut,
     Fut: std::future::Future<Output = Result<(), String>>,
 {
-    let dir = epics
-        .dir(id)
-        .filter(|dir| dir.join(".git").exists())
-        .ok_or_else(|| format!("E{id}'s docs folder isn't a Git repository"))?;
-    super::watch::commit_pending(epics, id).await;
     let changed = {
         let _git = epics.git.lock().await;
+        let dir = epics
+            .dir(id)
+            .filter(|dir| dir.join(".git").exists())
+            .ok_or_else(|| format!("E{id}'s docs folder isn't a Git repository"))?;
+        if let Some(what) = folder::busy(&dir).await? {
+            return Err(format!(
+                "E{id}'s docs folder is in the middle of {what}: finish or abort it first"
+            ));
+        }
+        super::watch::commit_changes(&dir)
+            .await
+            .map_err(|error| format!("Can't commit E{id}'s pending edits: {error}"))?;
         change(dir).await
     };
     refresh(epics, id).await;
@@ -474,7 +483,10 @@ pub async fn start_all(state: &AppState, id: EpicId) -> Result<(), String> {
     };
     let mut errors = Vec::new();
     for task in drafts {
-        let start = TaskAction::Start { request: None };
+        let start = TaskAction::Start {
+            request: None,
+            epic: None,
+        };
         if let Err(error) = crate::tasks::act(state, task, start).await {
             errors.push(format!("task {task}: {error}"));
         }

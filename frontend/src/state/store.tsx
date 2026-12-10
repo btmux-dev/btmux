@@ -66,6 +66,8 @@ interface AppStore {
   workspaces: Workspace[];
   setWorkspaces: (workspaces: Workspace[]) => void;
   epics: EpicView[];
+  /** Whether the server has sent its epics yet. */
+  epicsLoaded: boolean;
   setEpics: (epics: EpicView[]) => void;
   taskProfiles: TaskProfile[];
   setTaskProfiles: (taskProfiles: TaskProfile[]) => void;
@@ -344,7 +346,8 @@ export const useStore = create<AppStore>((set, get) => ({
   workspaces: [],
   setWorkspaces: (workspaces) => set({ workspaces }),
   epics: [],
-  setEpics: (epics) => set({ epics }),
+  epicsLoaded: false,
+  setEpics: (epics) => set({ epics, epicsLoaded: true }),
   taskProfiles: [],
   setTaskProfiles: (taskProfiles) => set({ taskProfiles }),
   setForges: (statuses) => set({ forges: new Map(statuses.map((s) => [forgeKey(s.repo_id, s.branch), s])) }),
