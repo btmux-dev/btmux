@@ -545,7 +545,7 @@ function WorkspaceDetail({
   const task = ownerTask(ws);
   const epicId = ownerEpic(ws);
   const epic = useStore((s) => (epicId == null ? undefined : s.epics.find((e) => e.id === epicId)));
-  // A planner's goes with its epic: cleaned up as it closes, else as a standalone one is.
+  // A planner's goes with its epic: retried while it's open, cleaned up once it closed.
   const planner = epicId != null;
   const released = planner && epic?.state !== 'open';
   const cleanable = standalone || released;
@@ -675,9 +675,10 @@ function WorkspaceDetail({
               onClick={onPromote}
             />
           )}
-          {(standalone || planner) && (ws.phase === 'error' || (ws.phase === 'active' && !!ws.agent?.error)) && (
-            <Button label="Retry" size="sm" variant="secondary" isDisabled={isBusy('retry')} onClick={onRetry} />
-          )}
+          {(standalone || (planner && !released)) &&
+            (ws.phase === 'error' || (ws.phase === 'active' && !!ws.agent?.error)) && (
+              <Button label="Retry" size="sm" variant="secondary" isDisabled={isBusy('retry')} onClick={onRetry} />
+            )}
           {cleanable && !cleanedUp && ws.phase !== 'setup' && (
             <>
               <Button
