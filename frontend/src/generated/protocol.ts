@@ -1766,7 +1766,7 @@ compaction: Compaction | null,
 compactions: number, };
 
 // prettier-ignore
-export type CompactionPhase = "starting" | "running" | "review";
+export type CompactionPhase = "starting" | "running" | "review" | "closing";
 
 // prettier-ignore
 export type CompactedDoc = { path: string,
@@ -1814,10 +1814,29 @@ head: string | null,
  */
 counts: Array<CompactedDoc>,
 /**
+ * Files it changed that it wasn't asked to: Accept is refused while
+ * there are any.
+ */
+unexpected: Array<string>,
+/**
  * Docs the folder changed meanwhile that conflict with it, from the
  * last Accept, which needs a side for each.
  */
 conflicts: Array<string>,
+/**
+ * The folder's commit `conflicts` were found at: sides chosen count
+ * only while it is the folder's head.
+ */
+conflicts_at: string | null,
+/**
+ * The commit Accept is applying to the folder, for finding it there
+ * if btmux stopped meanwhile.
+ */
+applying: string | null,
+/**
+ * In `Closing`: whether it was accepted, rather than discarded.
+ */
+accepted: boolean,
 /**
  * Why it stopped short, such as its agent stopping.
  */
@@ -1913,7 +1932,7 @@ body?: string,
 repo?: string, };
 
 // prettier-ignore
-export type EpicAction = { "type": "close", cancel_tasks?: boolean, } | { "type": "reopen" } | { "type": "delete" } | { "type": "start_all" } | { "type": "cancel_all" } | { "type": "include", doc: string, } | { "type": "reference", doc: string, } | { "type": "new_doc", doc: string, } | { "type": "revert", commit: string, } | { "type": "compact", doc?: string, } | { "type": "accept", resolutions?: { [key in string]: Resolution }, } | { "type": "discard" };
+export type EpicAction = { "type": "close", cancel_tasks?: boolean, } | { "type": "reopen" } | { "type": "delete" } | { "type": "start_all" } | { "type": "cancel_all" } | { "type": "include", doc: string, } | { "type": "reference", doc: string, } | { "type": "new_doc", doc: string, } | { "type": "revert", commit: string, } | { "type": "compact", doc?: string, } | { "type": "accept", number: number, head: string, current?: string, resolutions?: { [key in string]: Resolution }, } | { "type": "discard", number: number, };
 
 // prettier-ignore
 export type Task = { id: number, title: string, body: string,

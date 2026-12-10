@@ -151,17 +151,25 @@ needs, and drops narration and what later decisions superseded. It replaces
 Once its turn ends, btmux commits what it left, and the History tab shows
 the diff with each doc's tokens before and after:
 
-- **Accept** merges it into the folder as one commit, keeping edits made
-  meanwhile, and log entries added meanwhile follow the summary. If someone
-  changed the same lines of a doc, Accept lists the conflicting docs with
-  those edits; choose **Keep current** (the edits, without that doc's
-  compaction) or **Use compacted** (dropping the edits) for each, then
-  accept again, or discard and compact again.
+- **Accept** merges the diff shown into the folder as one commit, keeping
+  edits made meanwhile, and task entries added to `log.md` meanwhile follow
+  the summary. If the agent changed anything since the diff was shown,
+  Accept refuses and shows the new diff. If someone changed the same lines
+  of a doc, Accept lists the conflicting docs with those edits; choose
+  **Keep current** (the edits, without that doc's compaction) or **Use
+  compacted** (dropping the edits) for each, then accept again, or discard
+  and compact again. Choices count only for the edits shown: if the doc
+  changes again, Accept shows the conflicts again.
 - **Discard** deletes it.
 
-Either way btmux stops the agent and removes its window, worktree, and
-branch. Nothing reaches a prompt before you accept, and **Revert** on the
-accepted commit brings every original back. Ask the agent for more in its
+If the agent changed a file it wasn't asked to compact, the review lists it
+and Accept is refused: ask the agent to undo it, or discard.
+
+Either way btmux stops the agent and closes its window, then removes its
+worktree and branch. If that fails (its window is the server's last, say),
+the History tab shows why and btmux keeps trying. Nothing reaches a prompt
+before you accept, and **Revert** on the accepted commit brings every
+original back. Ask the agent for more in its
 chat before accepting; the diff follows once it's done. One compaction runs
 at a time per epic. If btmux restarts while the agent works, the agent
 resumes its session; if it stops, the History tab shows what it did, with
@@ -169,7 +177,7 @@ why.
 
 ```sh
 btmux epic compact E3 log.md   # or every included doc without a doc
-btmux epic accept E3           # --current DOC or --compacted DOC for conflicts
+btmux epic accept E3           # --head COMMIT to pin what you reviewed; --current DOC or --compacted DOC for conflicts
 btmux epic discard E3
 ```
 
@@ -215,8 +223,9 @@ task, as [creating tasks](tasks.md#tasks-cant-create-tasks) is.
 Actions over REST are `{"type": "close", "cancel_tasks": false}`, `reopen`,
 `delete`, `start_all`, `cancel_all`, `include`, `reference`, `new_doc` with
 a `doc`, `revert` with a `commit`, `compact` with an optional `doc`, `accept`
-with optional `resolutions` (`{"design.md": "current"}` or `"compacted"`),
-and `discard`. `POST /api/tasks` and `create_task` take `epic`, and the task action `set_epic` takes `epic`
+with the compaction's `number`, the `head` reviewed, and for conflicts
+`resolutions` (`{"design.md": "current"}` or `"compacted"`) with `current`,
+the compaction's `conflicts_at`, and `discard` with its `number`. `POST /api/tasks` and `create_task` take `epic`, and the task action `set_epic` takes `epic`
 (`null` leaves), as do `update_draft` and `start`, which change it only if
 the rest succeeds.
 

@@ -80,6 +80,9 @@ pub enum EpicCommand {
     Accept {
         #[arg(value_parser = parse_epic)]
         id: EpicId,
+        /// Accept only if its commit is still this one, the one you reviewed.
+        #[arg(long, value_name = "COMMIT")]
+        head: Option<String>,
         /// For a doc edited meanwhile in lines the compaction changed: keep
         /// the folder's, dropping its compaction.
         #[arg(long = "current", value_name = "DOC")]
@@ -150,10 +153,21 @@ pub async fn run(profile: Option<&str>, command: &EpicCommand) -> i32 {
         EpicCommand::Compact { id, doc } => (id, EpicAction::Compact { doc: doc.clone() }),
         EpicCommand::Accept {
             id,
+            head,
             current,
             compacted,
         } => {
             use super::folder::Resolution;
+            let review = match compaction(profile, *id).await {
+                Ok(review) => review,
+                Err(error) => return fail(&error),
+            };
+            let shown = review["head"].as_str().unwrap_or_default().to_string();
+            // As given, unless it abbreviates the one shown.
+            let head = match head {
+                Some(head) if head.len() < 4 || !shown.starts_with(head.as_str()) => head.clone(),
+                _ => shown,
+            };
             let resolutions = current
                 .iter()
                 .map(|doc| (doc.clone(), Resolution::Current))
@@ -163,9 +177,25 @@ pub async fn run(profile: Option<&str>, command: &EpicCommand) -> i32 {
                         .map(|doc| (doc.clone(), Resolution::Compacted)),
                 )
                 .collect();
-            (id, EpicAction::Accept { resolutions })
+            (
+                id,
+                EpicAction::Accept {
+                    number: review["number"].as_u64().unwrap_or_default(),
+                    head,
+                    current: review["conflicts_at"].as_str().map(str::to_owned),
+                    resolutions,
+                },
+            )
         }
-        EpicCommand::Discard { id } => (id, EpicAction::Discard),
+        EpicCommand::Discard { id } => match compaction(profile, *id).await {
+            Ok(review) => (
+                id,
+                EpicAction::Discard {
+                    number: review["number"].as_u64().unwrap_or_default(),
+                },
+            ),
+            Err(error) => return fail(&error),
+        },
         EpicCommand::StartAll { id } => (id, EpicAction::StartAll),
         EpicCommand::CancelAll { id } => (id, EpicAction::CancelAll),
         EpicCommand::Close { id, cancel_tasks } => (
@@ -205,6 +235,12 @@ pub async fn run(profile: Option<&str>, command: &EpicCommand) -> i32 {
         }
         Err(error) => fail(&error),
     }
+}
+
+/// Epic `id`'s compaction, as its review shows it.
+async fn compaction(profile: Option<&str>, id: EpicId) -> Result<serde_json::Value, String> {
+    let review = get(profile, &format!("/api/epics/{id}/compaction")).await?;
+    Ok(review["compaction"].clone())
 }
 
 async fn get(profile: Option<&str>, path: &str) -> Result<serde_json::Value, String> {
@@ -353,9 +389,20 @@ mod tests {
         );
         assert!(parse(&["create", "Ship it", "goal", "--body", "goal"]).is_err());
         assert_eq!(
-            parse(&["accept", "E1", "--current", "a.md", "--compacted", "log.md"]).unwrap(),
+            parse(&[
+                "accept",
+                "E1",
+                "--current",
+                "a.md",
+                "--compacted",
+                "log.md",
+                "--head",
+                "abc123"
+            ])
+            .unwrap(),
             EpicCommand::Accept {
                 id: 1,
+                head: Some("abc123".into()),
                 current: vec!["a.md".into()],
                 compacted: vec!["log.md".into()],
             }

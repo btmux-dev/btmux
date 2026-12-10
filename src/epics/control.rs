@@ -165,10 +165,20 @@ pub enum EpicAction {
         #[cfg_attr(test, ts(optional))]
         doc: Option<String>,
     },
-    /// Merge the compaction into the folder as one commit, keeping edits
-    /// made meanwhile; docs both changed take their side in `resolutions`.
-    /// Refused while its agent works, and from task and compaction panes.
+    /// Merge compaction `number` into the folder as one commit, keeping
+    /// edits made meanwhile, if its head is still `head`, the commit
+    /// reviewed. Docs both changed take their side in `resolutions`, which
+    /// count only while `current`, the folder's commit the conflicts were
+    /// shown at (`conflicts_at`), is its head. Refused while its agent
+    /// works, while it changed files it wasn't asked to, and from task and
+    /// compaction panes.
     Accept {
+        #[cfg_attr(test, ts(type = "number"))]
+        number: u64,
+        head: String,
+        #[serde(default)]
+        #[cfg_attr(test, ts(optional))]
+        current: Option<String>,
         #[serde(default)]
         #[cfg_attr(
             test,
@@ -176,8 +186,11 @@ pub enum EpicAction {
         )]
         resolutions: BTreeMap<String, super::folder::Resolution>,
     },
-    /// Delete the compaction: its agent, window, worktree, and branch.
-    Discard,
+    /// Delete compaction `number`: its agent, window, worktree, and branch.
+    Discard {
+        #[cfg_attr(test, ts(type = "number"))]
+        number: u64,
+    },
 }
 
 /// Epic `id` as REST and the CLI list it.
@@ -352,15 +365,26 @@ async fn act_inner(
             .await?
         }
         EpicAction::Compact { doc } => super::compact::start(state, id, doc).await?,
-        EpicAction::Accept { resolutions } => {
+        EpicAction::Accept {
+            number,
+            head,
+            current,
+            resolutions,
+        } => {
             refuse_agents(state, caller).await?;
             refuse_compactor(&epics, id, caller)?;
-            super::compact::accept(state, id, resolutions).await?
+            let reviewed = super::compact::Reviewed {
+                number,
+                head,
+                current,
+                resolutions,
+            };
+            super::compact::accept(state, id, reviewed).await?
         }
-        EpicAction::Discard => {
+        EpicAction::Discard { number } => {
             refuse_agents(state, caller).await?;
             refuse_compactor(&epics, id, caller)?;
-            super::compact::discard(state, id).await?
+            super::compact::discard(state, id, number).await?
         }
         EpicAction::Reopen => {
             let reopened = epics.update(id, |epic| {
@@ -601,7 +625,10 @@ pub async fn delete(state: &AppState, id: EpicId) -> Result<(), String> {
         })?;
         mgr.epics.clone()
     };
-    super::compact::discard_any(state, &epics, id).await;
+    if let Err(error) = super::compact::discard_any(state, &epics, id).await {
+        epics.release(id);
+        return Err(format!("Can't discard E{id}'s compaction: {error}"));
+    }
     if let Err(error) = trash_folder(&epics, id).await {
         epics.release(id);
         return Err(error);

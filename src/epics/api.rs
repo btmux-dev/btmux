@@ -129,7 +129,7 @@ pub(crate) async fn epic_context(
     tag = "Epics",
     operation_id = "act-on-an-epic",
     summary = "Act on an epic",
-    description = "Closes or reopens it, deletes it (its folder goes to the trash and its tasks leave it), starts every draft, cancels every unfinished task, or switches a doc between included in full and listed by reference. Closing and deleting are refused while a task is unfinished, unless closing with `cancel_tasks`; group actions name the tasks that failed. Starting, canceling, and deleting are refused from the panes of an unfinished task. `compact` starts an agent rewriting a doc, or every included doc, shorter in a worktree of the folder; once it finishes, `accept` merges what it did as one commit, keeping edits made meanwhile (docs both changed need a side in `resolutions`), and `discard` deletes it. Accepting and discarding are refused from task panes and the compaction's own.",
+    description = "Closes or reopens it, deletes it (its folder goes to the trash and its tasks leave it), starts every draft, cancels every unfinished task, or switches a doc between included in full and listed by reference. Closing and deleting are refused while a task is unfinished, unless closing with `cancel_tasks`; group actions name the tasks that failed. Starting, canceling, and deleting are refused from the panes of an unfinished task. `compact` starts an agent rewriting a doc, or every included doc, shorter in a worktree of the folder; once it finishes, `accept` merges what it did as one commit, keeping edits made meanwhile, and `discard` deletes it. Both name the compaction's `number`; `accept` also names the `head` reviewed and is refused if it moved since, or while the compaction changed files it wasn't asked to. Docs both changed need a side in `resolutions`, which count only while `current`, the folder's commit the conflicts were shown at, is still its head. Accepting and discarding are refused from task panes and the compaction's own; their cleanup (window, worktree, branch) is retried until it succeeds.",
     params(
         ("epic_id" = u64, Path, description = "Epic number"),
     ),
@@ -252,7 +252,7 @@ async fn folder(state: &AppState, id: EpicId) -> Option<std::path::PathBuf> {
     tag = "Epics",
     operation_id = "get-an-epics-compaction",
     summary = "Review an epic's compaction",
-    description = "The compaction under way or waiting for review: its phase, the docs it changed with their estimated tokens before and after, and, once its agent finished, its diff. After an Accept refused for conflicts, also what the folder changed meanwhile in the conflicting docs. Accept it or discard it with the `accept` and `discard` actions.",
+    description = "The compaction under way or waiting for review: its phase, the docs it changed with their estimated tokens before and after, and, once its agent finished, its diff. After an Accept refused for conflicts, also what the folder changed meanwhile in the conflicting docs, up to `conflicts_at`. Accept it or discard it with the `accept` and `discard` actions.",
     params(
         ("epic_id" = u64, Path, description = "Epic number"),
     ),

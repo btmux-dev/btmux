@@ -1853,6 +1853,7 @@ Arguments:
   <ID>
 
 Options:
+      --head <COMMIT>    Accept only if its commit is still this one, the one you reviewed
       --current <DOC>    For a doc edited meanwhile in lines the compaction changed: keep the folder's, dropping its compaction
       --compacted <DOC>  For a doc edited meanwhile in lines the compaction changed: take the compaction's, dropping those edits
 ```

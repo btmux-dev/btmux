@@ -1286,14 +1286,20 @@ mod tests {
                 M::POST,
                 action,
                 uri("/action"),
-                Some(json!({"type": "accept", "resolutions": {"log.md": "current"}})),
+                Some(json!({
+                    "type": "accept",
+                    "number": 1,
+                    "head": "0123456789abcdef0123456789abcdef01234567",
+                    "current": "0123456789abcdef0123456789abcdef01234567",
+                    "resolutions": {"log.md": "current"},
+                })),
             ),
             (
                 S::OK,
                 M::POST,
                 action,
                 uri("/action"),
-                Some(json!({"type": "discard"})),
+                Some(json!({"type": "discard", "number": 1})),
             ),
             (
                 S::BAD_REQUEST,

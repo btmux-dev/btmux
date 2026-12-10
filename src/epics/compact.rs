@@ -2,12 +2,15 @@
 //! its folder, on a `compact-N` branch, as a chat in a window the user can
 //! watch. Once its turn ends, btmux commits what it left as one commit, and
 //! the epic's page shows the diff with token counts before and after.
-//! Accepting squash-merges it into the folder, keeping edits made meanwhile;
-//! discarding deletes it. Either way the worktree, branch, and window go.
+//! Accepting the commit shown merges it into the folder as one commit,
+//! keeping edits made meanwhile (in Git's object store, so the folder's
+//! checkout never holds a half-done merge); discarding drops it. Either way
+//! the window, worktree, and branch go (`Closing`, retried until done).
 //! Nothing reaches a prompt before it's accepted.
 //!
 //! The compaction is saved with its epic, and `spawn`'s loop reconciles it,
-//! so a restart resumes its agent, or shows what it did.
+//! so a restart resumes its agent, shows what it did, or finishes cleaning
+//! up.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -16,7 +19,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::folder::{self, Merge, Resolution};
+use super::folder::{self, Merged, Resolution};
 use super::{docs, refresh, Epic, EpicId, Epics};
 use crate::chat::store::Launch;
 use crate::tasks::{now, AgentCli};
@@ -40,6 +43,9 @@ pub enum CompactionPhase {
     Running,
     /// Its agent finished (or stopped): waiting for Accept or Discard.
     Review,
+    /// Accepted or discarded: closing its window and removing its worktree
+    /// and branch, retried until done.
+    Closing,
 }
 
 /// A doc a compaction changed, or was asked to.
@@ -81,10 +87,25 @@ pub struct Compaction {
     /// What it changed, under review.
     #[serde(default)]
     pub counts: Vec<CompactedDoc>,
+    /// Files it changed that it wasn't asked to: Accept is refused while
+    /// there are any.
+    #[serde(default)]
+    pub unexpected: Vec<String>,
     /// Docs the folder changed meanwhile that conflict with it, from the
     /// last Accept, which needs a side for each.
     #[serde(default)]
     pub conflicts: Vec<String>,
+    /// The folder's commit `conflicts` were found at: sides chosen count
+    /// only while it is the folder's head.
+    #[serde(default)]
+    pub conflicts_at: Option<String>,
+    /// The commit Accept is applying to the folder, for finding it there
+    /// if btmux stopped meanwhile.
+    #[serde(default)]
+    pub applying: Option<String>,
+    /// In `Closing`: whether it was accepted, rather than discarded.
+    #[serde(default)]
+    pub accepted: bool,
     /// Why it stopped short, such as its agent stopping.
     #[serde(default)]
     pub error: Option<String>,
@@ -142,7 +163,8 @@ needs.\n\
 - Drop narration, repetition, and detail that later entries or decisions superseded.\n\
 - Keep each doc's first line meaningful, as prompts list docs by reference by path and first \
 line, and keep relative links between docs working.\n\
-- Don't rename or delete docs: other docs and people link to them.\n",
+- Don't rename or delete docs: other docs and people link to them.\n\
+- Change no other file: btmux won't apply a compaction that does.\n",
     );
     if docs.iter().any(|d| d == folder::LOG) {
         text.push_str(&format!(
@@ -228,7 +250,11 @@ pub async fn start(state: &AppState, id: EpicId, doc: Option<String>) -> Result<
             pane: None,
             head: None,
             counts: Vec::new(),
+            unexpected: Vec::new(),
             conflicts: Vec::new(),
+            conflicts_at: None,
+            applying: None,
+            accepted: false,
             error: None,
             started_at: now(),
         });
@@ -237,85 +263,181 @@ pub async fn start(state: &AppState, id: EpicId, doc: Option<String>) -> Result<
     started.unwrap_or_else(|| Err(format!("No epic E{id}")))
 }
 
-/// Merges epic `id`'s compaction into its folder, taking `resolutions`'
-/// side for docs both changed, then cleans it up. Refused while its agent
-/// works; a conflict without a side is recorded and refused.
-pub async fn accept(
-    state: &AppState,
-    id: EpicId,
-    resolutions: BTreeMap<String, Resolution>,
-) -> Result<(), String> {
+/// What Accept merges: the compaction the user reviewed.
+pub struct Reviewed {
+    pub number: u64,
+    /// Its head as shown.
+    pub head: String,
+    /// The folder's commit the conflicts were shown at, for `resolutions`.
+    pub current: Option<String>,
+    pub resolutions: BTreeMap<String, Resolution>,
+}
+
+const WORKING: &str = "The compaction agent is still working: wait for it to finish, or stop it";
+
+/// Merges epic `id`'s compaction, as `reviewed`, into its folder, taking
+/// the chosen side for docs both changed, then cleans it up. Refused while
+/// its agent works, if it changed since it was shown (which shows the
+/// change), and while it changed files it wasn't asked to; a conflict
+/// without a side chosen at the folder's head is recorded and refused.
+pub async fn accept(state: &AppState, id: EpicId, reviewed: Reviewed) -> Result<(), String> {
     let epics = state.read().await.epics.clone();
     let _compacting = epics.compacting.lock().await;
     let c = current(&epics, id)?;
-    if c.phase != CompactionPhase::Review {
-        return Err(
-            "The compaction agent is still working: wait for it to finish, or stop it".into(),
-        );
+    check_number(id, &c, reviewed.number)?;
+    match c.phase {
+        CompactionPhase::Closing if c.accepted => {
+            return close(state, &epics, id, &c).await;
+        }
+        CompactionPhase::Closing => return Err(format!("{} is being discarded", c.branch())),
+        CompactionPhase::Review => {}
+        _ => return Err(WORKING.into()),
     }
     if let Some(pane) = c.pane {
         let mgr = state.read().await;
         if mgr.chats.state(pane).is_some_and(|chat| chat.running) {
-            return Err(
-                "The compaction agent is still working: wait for it to finish, or stop it".into(),
-            );
+            return Err(WORKING.into());
         }
     }
-    // What the agent left since it was last committed.
-    let head = {
-        let dir = epics.dir(id).ok_or("No folder for the epic")?;
-        let _git = epics.git.lock().await;
-        let worktree = Path::new(&c.worktree);
-        if !worktree.join(".git").exists() {
-            return Err(format!("{} is gone: discard the compaction", c.worktree));
-        }
-        let head = folder::squash_worktree(worktree, &c.base, &message(&c)).await?;
-        if c.head.as_deref() != Some(head.as_str()) {
-            let counts = counts(&dir, &c, &head).await?;
-            set(&epics, id, c.number, |c| {
-                c.head = Some(head.clone());
-                c.counts = counts;
-            });
-        }
-        head
-    };
-    let merged = if head == c.base {
-        Merge::Merged(false)
-    } else {
-        let branch = c.branch();
-        let message = message(&c);
-        super::control::in_folder(&epics, id, |dir| async move {
-            folder::merge_squash(&dir, &branch, &message, &resolutions).await
-        })
-        .await?
-    };
-    if let Merge::Conflicts(conflicts) = merged {
-        let names = names(&conflicts);
-        set(&epics, id, c.number, |c| c.conflicts = conflicts);
+    let head = c
+        .head
+        .clone()
+        .ok_or("The compaction has no commit to accept")?;
+    if reviewed.head != head {
+        return Err(changed_since(&c));
+    }
+    // Edited in its worktree since: show that instead.
+    if moved(&epics, &c, &head).await? {
+        to_review(&epics, id, &c, c.error.clone()).await?;
+        return Err(changed_since(&c));
+    }
+    if !c.unexpected.is_empty() {
         return Err(format!(
-            "Edits made during the compaction conflict with it in {names}: choose a side for \
-each, or discard it"
+            "The agent changed files it wasn't asked to ({}): ask it to undo that in its \
+window, or discard the compaction",
+            names(&c.unexpected)
         ));
     }
-    clean_up(state, &epics, id, &c).await;
-    Ok(())
+    if head != c.base {
+        let base = c.base.clone();
+        let message = message(&c);
+        let Reviewed {
+            current,
+            resolutions,
+            ..
+        } = reviewed;
+        let (store, applying, number) = (epics.clone(), c.applying.clone(), c.number);
+        let merged = super::control::in_folder(&epics, id, |dir| async move {
+            // Applied before btmux stopped.
+            if let Some(commit) = applying {
+                if folder::holds(&dir, &commit).await? {
+                    return Ok(None);
+                }
+            }
+            let now = folder::head(&dir)
+                .await
+                .ok_or("The epic's folder has no commit")?;
+            // Sides chosen for what the folder holds now, else none.
+            let resolutions = match current {
+                Some(current) if current == now => resolutions,
+                _ => BTreeMap::new(),
+            };
+            match folder::merge_compaction(&dir, &base, &now, &head, &message, &resolutions).await?
+            {
+                Merged::Conflicts(conflicts) => Ok(Some((conflicts, now))),
+                Merged::Commit(None) => Ok(None),
+                Merged::Commit(Some(commit)) => {
+                    set(&store, id, number, |c| c.applying = Some(commit.clone()));
+                    let applied = folder::apply(&dir, &now, &commit).await;
+                    if applied.is_err() {
+                        set(&store, id, number, |c| c.applying = None);
+                    }
+                    applied.map(|()| None)
+                }
+            }
+        })
+        .await?;
+        if let Some((conflicts, at)) = merged {
+            let names = names(&conflicts);
+            set(&epics, id, c.number, |c| {
+                c.conflicts = conflicts;
+                c.conflicts_at = Some(at);
+            });
+            return Err(format!(
+                "Edits made during the compaction conflict with it in {names}: choose a side \
+for each, or discard it"
+            ));
+        }
+    }
+    set(&epics, id, c.number, |c| {
+        c.phase = CompactionPhase::Closing;
+        c.accepted = true;
+        c.error = None;
+    });
+    close(state, &epics, id, &c)
+        .await
+        .map_err(|error| format!("Accepted, but {error}"))
 }
 
-/// Deletes epic `id`'s compaction: its agent, window, worktree, and branch.
-pub async fn discard(state: &AppState, id: EpicId) -> Result<(), String> {
+fn changed_since(c: &Compaction) -> String {
+    format!("{} changed since it was shown: review it again", c.branch())
+}
+
+fn check_number(id: EpicId, c: &Compaction, number: u64) -> Result<(), String> {
+    if c.number == number {
+        Ok(())
+    } else {
+        Err(format!(
+            "E{id}'s compaction is {}, not {}",
+            c.branch(),
+            branch(number)
+        ))
+    }
+}
+
+/// Whether the compaction's worktree holds anything but `head`.
+async fn moved(epics: &Epics, c: &Compaction, head: &str) -> Result<bool, String> {
+    let worktree = Path::new(&c.worktree);
+    if !worktree.join(".git").exists() {
+        return Ok(false);
+    }
+    let _git = epics.git.lock().await;
+    Ok(folder::head(worktree).await.as_deref() != Some(head) || folder::dirty(worktree).await?)
+}
+
+/// Discards epic `id`'s compaction `number`: its agent, window, worktree,
+/// and branch.
+pub async fn discard(state: &AppState, id: EpicId, number: u64) -> Result<(), String> {
     let epics = state.read().await.epics.clone();
     let _compacting = epics.compacting.lock().await;
     let c = current(&epics, id)?;
-    clean_up(state, &epics, id, &c).await;
-    Ok(())
+    check_number(id, &c, number)?;
+    close_now(state, &epics, id, c).await
 }
 
-/// Discards epic `id`'s compaction, if any, before the epic goes.
-pub(crate) async fn discard_any(state: &AppState, epics: &Epics, id: EpicId) {
+/// Discards epic `id`'s compaction, if any, before the epic goes; refused
+/// if it can't be cleaned up.
+pub(crate) async fn discard_any(state: &AppState, epics: &Epics, id: EpicId) -> Result<(), String> {
     let _compacting = epics.compacting.lock().await;
-    if let Ok(c) = current(epics, id) {
-        clean_up(state, epics, id, &c).await;
+    match current(epics, id) {
+        Ok(c) => close_now(state, epics, id, c).await,
+        Err(_) => Ok(()),
     }
+}
+
+async fn close_now(
+    state: &AppState,
+    epics: &Epics,
+    id: EpicId,
+    c: Compaction,
+) -> Result<(), String> {
+    if c.phase != CompactionPhase::Closing {
+        set(epics, id, c.number, |c| {
+            c.phase = CompactionPhase::Closing;
+            c.error = None;
+        });
+    }
+    close(state, epics, id, &c).await
 }
 
 fn current(epics: &Epics, id: EpicId) -> Result<Compaction, String> {
@@ -343,27 +465,65 @@ fn set(epics: &Epics, id: EpicId, number: u64, f: impl FnOnce(&mut Compaction)) 
         .unwrap_or(false)
 }
 
-async fn clean_up(state: &AppState, epics: &Epics, id: EpicId, c: &Compaction) {
-    if let Some(pane) = c.pane {
-        let mut mgr = state.write().await;
-        if mgr.find_pane(pane).is_some() {
-            crate::tasks::close_agent_pane(state, &mut mgr, pane);
-            broadcast_state(&mgr);
+/// Closes a closing compaction's window, then removes its worktree and
+/// branch, and forgets it once all are gone. A failure is kept as its
+/// error, and the runner tries again.
+async fn close(state: &AppState, epics: &Epics, id: EpicId, c: &Compaction) -> Result<(), String> {
+    let closed = async {
+        if let Some(pane) = c.pane {
+            close_pane(state, pane).await?;
         }
-    }
-    if let Some(dir) = epics.dir(id) {
+        let dir = epics.dir(id).ok_or("No folder for the epic")?;
         let _git = epics.git.lock().await;
-        if let Err(error) = folder::remove_worktree(&dir, Path::new(&c.worktree), &c.branch()).await
-        {
-            tracing::warn!("epic E{id}: cannot remove {}: {error}", c.branch());
+        folder::remove_worktree(&dir, Path::new(&c.worktree), &c.branch())
+            .await
+            .map_err(|error| format!("can't remove {}: {error}", c.branch()))
+    }
+    .await;
+    match closed {
+        Ok(()) => {
+            epics.update(id, |epic| {
+                if epic.compaction.as_ref().map(|x| x.number) == Some(c.number) {
+                    epic.compaction = None;
+                }
+            });
+            refresh(epics, id).await;
+            Ok(())
+        }
+        Err(error) => {
+            let changed = c.error.as_deref() != Some(error.as_str());
+            if changed {
+                tracing::warn!("epic E{id}: cleaning up {}: {error}", c.branch());
+                set(epics, id, c.number, |c| c.error = Some(error.clone()));
+            }
+            Err(format!(
+                "cleaning it up failed, and btmux keeps trying: {error}"
+            ))
         }
     }
-    epics.update(id, |epic| {
-        if epic.compaction.as_ref().map(|x| x.number) == Some(c.number) {
-            epic.compaction = None;
+}
+
+/// Stops the agent in `pane` and closes the pane, if it's there.
+async fn close_pane(state: &AppState, pane: Uuid) -> Result<(), String> {
+    let stopping = {
+        let mgr = state.read().await;
+        if mgr.find_pane(pane).is_none() {
+            return Ok(());
         }
-    });
-    refresh(epics, id).await;
+        crate::tasks::stop_chat(&mgr, pane)
+    };
+    if stopping {
+        crate::tasks::wait_for_chats_to_stop(state, &[pane]).await;
+    }
+    let mut mgr = state.write().await;
+    if mgr.find_pane(pane).is_none() {
+        return Ok(());
+    }
+    let killed = mgr.kill_pane_by_id(pane);
+    broadcast_state(&mgr);
+    killed.map_err(|error| {
+        format!("can't close the compaction's window ({error}): open another window, or close it")
+    })
 }
 
 /// The docs compaction `c` was asked to change, and any others its `head`
@@ -398,7 +558,8 @@ pub struct CompactionReview {
     /// From where it began to its head; null before review or if it
     /// changed nothing.
     pub diff: Option<crate::file_git::GitCommitDiff>,
-    /// The folder's changes since it began to its conflicting docs.
+    /// The folder's changes from where it began to `conflicts_at`, in its
+    /// conflicting docs.
     pub meanwhile: Option<crate::file_git::GitCommitDiff>,
 }
 
@@ -412,7 +573,7 @@ pub async fn review(epics: &Epics, id: EpicId) -> Result<CompactionReview, Strin
         Some(head) => Some(crate::file_git::git_commit_diff(&dir, head, CONTEXT_LINES).await?),
         None => None,
     };
-    let meanwhile = match (c.conflicts.is_empty(), epics.head(id)) {
+    let meanwhile = match (c.conflicts.is_empty(), c.conflicts_at.clone()) {
         (false, Some(now)) => {
             let range = {
                 let _git = epics.git.lock().await;
@@ -499,6 +660,11 @@ impl Runner {
             let _compacting = epics.compacting.lock().await;
             // As it is now, under the lock.
             let Ok(c) = current(&epics, id) else { continue };
+            if c.phase == CompactionPhase::Closing {
+                // Its error says why, until it's gone.
+                let _ = close(state, &epics, id, &c).await;
+                continue;
+            }
             if let Err(error) = self.advance(state, &epics, id, &c).await {
                 tracing::warn!("epic E{id}: compaction: {error}");
                 set(&epics, id, c.number, |c| {
@@ -539,6 +705,7 @@ impl Runner {
                 }
             },
             // Asked for more in its window.
+            CompactionPhase::Closing => Ok(()),
             CompactionPhase::Review => {
                 let working = match c.pane {
                     Some(pane) => {
@@ -790,7 +957,7 @@ async fn open_window(
 }
 
 /// Commits what the agent left and shows it for review.
-async fn to_review(
+pub(super) async fn to_review(
     epics: &Epics,
     id: EpicId,
     c: &Compaction,
@@ -798,20 +965,28 @@ async fn to_review(
 ) -> Result<(), String> {
     let dir = epics.dir(id).ok_or("No folder for the epic")?;
     let worktree = Path::new(&c.worktree);
-    let head = {
+    let (head, changed) = {
         let _git = epics.git.lock().await;
-        if worktree.join(".git").exists() {
+        let head = if worktree.join(".git").exists() {
             folder::squash_worktree(worktree, &c.base, &message(c)).await?
         } else {
-            c.base.clone()
-        }
+            c.head.clone().unwrap_or_else(|| c.base.clone())
+        };
+        let changed = folder::changed_between(&dir, &c.base, &head).await?;
+        (head, changed)
     };
     let counts = counts(&dir, c, &head).await?;
+    let unexpected = changed
+        .into_iter()
+        .filter(|path| !c.docs.contains(path))
+        .collect();
     set(epics, id, c.number, |c| {
         c.phase = CompactionPhase::Review;
         c.head = Some(head);
         c.counts = counts;
+        c.unexpected = unexpected;
         c.conflicts.clear();
+        c.conflicts_at = None;
         c.error = error;
     });
     Ok(())

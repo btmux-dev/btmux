@@ -19,7 +19,7 @@ interface CompactionReview {
   meanwhile: GitCommitDiffResult | null;
 }
 
-const PHASE_BADGE = { starting: 'neutral', running: 'info', review: 'success' } as const;
+const PHASE_BADGE = { starting: 'neutral', running: 'info', review: 'success', closing: 'neutral' } as const;
 
 export async function fetchJson<T>(url: string): Promise<T> {
   const response = await fetch(url, { cache: 'no-store' });
@@ -70,12 +70,20 @@ export function DiffFiles({ diff, label }: { diff: GitCommitDiffResult; label: s
   );
 }
 
+/** What Accept sends: the compaction and commit shown, and sides chosen for the folder as shown. */
+export interface Acceptance {
+  number: number;
+  head: string;
+  current?: string;
+  resolutions: Record<string, Resolution>;
+}
+
 interface Props {
   epic: EpicView;
   compaction: Compaction;
   /** Whether an Accept or Discard awaits its result. */
   busy: boolean;
-  onAccept: (resolutions: Record<string, Resolution>) => void;
+  onAccept: (accept: Acceptance) => void;
   onDiscard: () => void;
   onGoToPane: (paneId: string) => void;
 }
@@ -83,10 +91,25 @@ interface Props {
 /** The epic's compaction: its agent while it works, then its diff and counts, to accept or discard. */
 export function CompactionCard({ epic, compaction, busy, onAccept, onDiscard, onGoToPane }: Props) {
   const review = compaction.phase === 'review';
+  const closing = compaction.phase === 'closing';
   const [fetched, setFetched] = useState<CompactionReview | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [sides, setSides] = useState<Record<string, Resolution>>({});
+  // Sides chosen for the folder's commit the conflicts were found at.
+  const [chosen, setChosen] = useState<{ at: string | null; sides: Record<string, Resolution> }>({
+    at: null,
+    sides: {},
+  });
   const conflicts = compaction.conflicts;
+  const conflictsAt = compaction.conflicts_at ?? null;
+  const sides = chosen.at === conflictsAt ? chosen.sides : {};
+  // The review fetched is of this compaction as it is now.
+  const shown =
+    fetched &&
+    fetched.compaction.number === compaction.number &&
+    fetched.compaction.head === compaction.head &&
+    (fetched.compaction.conflicts_at ?? null) === conflictsAt
+      ? fetched
+      : null;
   // Again with each head and refusal, so the diff is what Accept merges.
   useEffect(() => {
     if (!review) return;
@@ -101,9 +124,26 @@ export function CompactionCard({ epic, compaction, busy, onAccept, onDiscard, on
     return () => {
       current = false;
     };
-  }, [epic.id, review, compaction.head, conflicts.join('\n'), epic.head]);
+  }, [epic.id, review, compaction.number, compaction.head, conflictsAt]);
   const totals = compactionTotals(compaction.counts);
   const unresolved = conflicts.some((doc) => !sides[doc]);
+  const unexpected = compaction.unexpected;
+  const refusal = !shown
+    ? 'Loading the diff'
+    : unexpected.length > 0
+      ? 'It changed files it wasn’t asked to'
+      : unresolved
+        ? 'Choose a side for each conflicting doc first'
+        : undefined;
+  const accept = () => {
+    if (!shown?.compaction.head) return;
+    onAccept({
+      number: shown.compaction.number,
+      head: shown.compaction.head,
+      current: shown.compaction.conflicts_at ?? undefined,
+      resolutions: Object.fromEntries(conflicts.map((doc) => [doc, sides[doc]])),
+    });
+  };
   const branch = `compact-${compaction.number}`;
   const what = compaction.all ? 'every included doc' : compaction.docs[0];
 
@@ -139,21 +179,38 @@ export function CompactionCard({ epic, compaction, busy, onAccept, onDiscard, on
               label="Accept"
               size="sm"
               variant="primary"
-              isDisabled={busy || unresolved}
-              tooltip={unresolved ? 'Choose a side for each conflicting doc first' : undefined}
-              onClick={() => onAccept(Object.fromEntries(conflicts.map((doc) => [doc, sides[doc]])))}
+              isDisabled={busy || refusal !== undefined}
+              tooltip={refusal}
+              onClick={accept}
             />
           )}
-          <Button label="Discard" size="sm" variant="secondary" isDisabled={busy} onClick={onDiscard} />
+          {!closing && <Button label="Discard" size="sm" variant="secondary" isDisabled={busy} onClick={onDiscard} />}
         </HStack>
       </HStack>
-      {!review && (
+      {!review && !closing && (
         <Text type="supporting" color="secondary">
           {compaction.agent} is compacting {compaction.docs.join(', ')}. Its diff shows here once it's done.
         </Text>
       )}
+      {closing && (
+        <Text type="supporting" color="secondary">
+          {compaction.accepted ? 'Accepted' : 'Discarded'}: closing its window and removing its worktree and branch.
+        </Text>
+      )}
       {compaction.error && (
-        <Banner status="warning" title="The compaction stopped short" description={compaction.error} />
+        <Banner
+          status="warning"
+          title={closing ? 'Cleaning up failed, and btmux keeps trying' : 'The compaction stopped short'}
+          description={compaction.error}
+        />
+      )}
+      {review && unexpected.length > 0 && (
+        <Banner
+          status="error"
+          title="It changed files it wasn’t asked to"
+          description={`${unexpected.join(', ')}. Ask its agent to undo that in its window, then review it again, or discard it.`}
+          data-compaction-unexpected
+        />
       )}
       {review && compaction.counts.length > 0 && (
         <List
@@ -203,31 +260,31 @@ export function CompactionCard({ epic, compaction, busy, onAccept, onDiscard, on
                 label={`Side for ${doc}`}
                 size="sm"
                 value={sides[doc] ?? ''}
-                onChange={(value) => setSides((prev) => ({ ...prev, [doc]: value as Resolution }))}
+                onChange={(value) => setChosen({ at: conflictsAt, sides: { ...sides, [doc]: value as Resolution } })}
               >
                 <SegmentedControlItem value="current" label="Keep current" />
                 <SegmentedControlItem value="compacted" label="Use compacted" />
               </SegmentedControl>
             </HStack>
           ))}
-          {fetched?.meanwhile && fetched.meanwhile.files.length > 0 && (
+          {shown?.meanwhile && shown.meanwhile.files.length > 0 && (
             <VStack gap={1}>
               <Text type="label">Edits made meanwhile</Text>
-              <DiffFiles diff={fetched.meanwhile} label="meanwhile" />
+              <DiffFiles diff={shown.meanwhile} label="meanwhile" />
             </VStack>
           )}
         </VStack>
       )}
       {review && error && <Banner status="error" title="Can't read the compaction's diff" description={error} />}
-      {review && fetched && !fetched.diff && (
+      {review && shown && !shown.diff && (
         <Text type="supporting" color="secondary">
           It changed nothing.
         </Text>
       )}
-      {review && fetched?.diff && (
+      {review && shown?.diff && (
         <VStack gap={1}>
           {conflicts.length > 0 && <Text type="label">The compaction</Text>}
-          <DiffFiles diff={fetched.diff} label={branch} />
+          <DiffFiles diff={shown.diff} label={branch} />
         </VStack>
       )}
     </VStack>

@@ -4739,7 +4739,7 @@
           "Epics"
         ],
         "summary": "Act on an epic",
-        "description": "Closes or reopens it, deletes it (its folder goes to the trash and its tasks leave it), starts every draft, cancels every unfinished task, or switches a doc between included in full and listed by reference. Closing and deleting are refused while a task is unfinished, unless closing with `cancel_tasks`; group actions name the tasks that failed. Starting, canceling, and deleting are refused from the panes of an unfinished task. `compact` starts an agent rewriting a doc, or every included doc, shorter in a worktree of the folder; once it finishes, `accept` merges what it did as one commit, keeping edits made meanwhile (docs both changed need a side in `resolutions`), and `discard` deletes it. Accepting and discarding are refused from task panes and the compaction's own.",
+        "description": "Closes or reopens it, deletes it (its folder goes to the trash and its tasks leave it), starts every draft, cancels every unfinished task, or switches a doc between included in full and listed by reference. Closing and deleting are refused while a task is unfinished, unless closing with `cancel_tasks`; group actions name the tasks that failed. Starting, canceling, and deleting are refused from the panes of an unfinished task. `compact` starts an agent rewriting a doc, or every included doc, shorter in a worktree of the folder; once it finishes, `accept` merges what it did as one commit, keeping edits made meanwhile, and `discard` deletes it. Both name the compaction's `number`; `accept` also names the `head` reviewed and is refused if it moved since, or while the compaction changed files it wasn't asked to. Docs both changed need a side in `resolutions`, which count only while `current`, the folder's commit the conflicts were shown at, is still its head. Accepting and discarding are refused from task panes and the compaction's own; their cleanup (window, worktree, branch) is retried until it succeeds.",
         "operationId": "act-on-an-epic",
         "parameters": [
           {
@@ -5015,7 +5015,7 @@
           "Epics"
         ],
         "summary": "Review an epic's compaction",
-        "description": "The compaction under way or waiting for review: its phase, the docs it changed with their estimated tokens before and after, and, once its agent finished, its diff. After an Accept refused for conflicts, also what the folder changed meanwhile in the conflicting docs. Accept it or discard it with the `accept` and `discard` actions.",
+        "description": "The compaction under way or waiting for review: its phase, the docs it changed with their estimated tokens before and after, and, once its agent finished, its diff. After an Accept refused for conflicts, also what the folder changed meanwhile in the conflicting docs, up to `conflicts_at`. Accept it or discard it with the `accept` and `discard` actions.",
         "operationId": "get-an-epics-compaction",
         "parameters": [
           {
@@ -7445,12 +7445,37 @@
             },
             "description": "What it changed, under review."
           },
+          "unexpected": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Files it changed that it wasn't asked to: Accept is refused while\nthere are any."
+          },
           "conflicts": {
             "type": "array",
             "items": {
               "type": "string"
             },
             "description": "Docs the folder changed meanwhile that conflict with it, from the\nlast Accept, which needs a side for each."
+          },
+          "conflicts_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The folder's commit `conflicts` were found at: sides chosen count\nonly while it is the folder's head."
+          },
+          "applying": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The commit Accept is applying to the folder, for finding it there\nif btmux stopped meanwhile."
+          },
+          "accepted": {
+            "type": "boolean",
+            "description": "In `Closing`: whether it was accepted, rather than discarded."
           },
           "error": {
             "type": [
@@ -7473,7 +7498,8 @@
         "enum": [
           "starting",
           "running",
-          "review"
+          "review",
+          "closing"
         ]
       },
       "CompactionReview": {
@@ -7501,7 +7527,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/GitCommitDiff",
-                "description": "The folder's changes since it began to its conflicting docs."
+                "description": "The folder's changes from where it began to `conflicts_at`, in its\nconflicting docs."
               },
               {
                 "type": "null"
@@ -8194,11 +8220,27 @@
           },
           {
             "type": "object",
-            "description": "Merge the compaction into the folder as one commit, keeping edits\nmade meanwhile; docs both changed take their side in `resolutions`.\nRefused while its agent works, and from task and compaction panes.",
+            "description": "Merge compaction `number` into the folder as one commit, keeping\nedits made meanwhile, if its head is still `head`, the commit\nreviewed. Docs both changed take their side in `resolutions`, which\ncount only while `current`, the folder's commit the conflicts were\nshown at (`conflicts_at`), is its head. Refused while its agent\nworks, while it changed files it wasn't asked to, and from task and\ncompaction panes.",
             "required": [
+              "number",
+              "head",
               "type"
             ],
             "properties": {
+              "number": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "head": {
+                "type": "string"
+              },
+              "current": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "resolutions": {
                 "type": "object",
                 "additionalProperties": {
@@ -8218,11 +8260,17 @@
           },
           {
             "type": "object",
-            "description": "Delete the compaction: its agent, window, worktree, and branch.",
+            "description": "Delete compaction `number`: its agent, window, worktree, and branch.",
             "required": [
+              "number",
               "type"
             ],
             "properties": {
+              "number": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
               "type": {
                 "type": "string",
                 "enum": [

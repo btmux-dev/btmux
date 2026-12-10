@@ -8,9 +8,9 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
-use super::compact::{self, CompactionPhase, Runner};
+use super::compact::{self, Compaction, CompactionPhase, Runner};
 use super::control::{self, EpicAction, NewEpic};
-use super::folder::{self, Merge, Resolution};
+use super::folder::{self, Merged, Resolution};
 use super::{EpicId, Scratch};
 use crate::chat::event::{ChatEvent, SeqEvent, TurnEnd};
 use crate::tasks::control::TaskCaller;
@@ -147,35 +147,74 @@ async fn edit(dir: &Path, path: &str, text: &str) {
     assert!(folder::commit(dir, "Edit").await.unwrap());
 }
 
+/// Merges `head` into the folder as Accept does.
+async fn merge(
+    dir: &Path,
+    base: &str,
+    head: &str,
+    resolutions: &BTreeMap<String, Resolution>,
+) -> Merged {
+    let now = folder::head(dir).await.unwrap();
+    let merged = folder::merge_compaction(dir, base, &now, head, "Compact docs", resolutions)
+        .await
+        .unwrap();
+    if let Merged::Commit(Some(commit)) = &merged {
+        folder::apply(dir, &now, commit).await.unwrap();
+    }
+    merged
+}
+
 #[tokio::test]
 async fn accepting_merges_one_commit_and_keeps_edits_made_meanwhile() {
     let (state, _scratch, id) = app().await;
     let dir = state.read().await.epics.dir(id).unwrap();
     let short = "# Design\n\nDecided: SQLite.\n";
     let summary = "## Summary of #4\n\nSQLite.\n";
-    compacted(&dir, &[("design.md", short), (folder::LOG, summary)]).await;
+    let (base, head) = compacted(&dir, &[("design.md", short), (folder::LOG, summary)]).await;
     // Meanwhile: a new doc, and a log entry appended.
     edit(&dir, "notes.md", "# Notes\n").await;
     let entry = "## #5 API: merged 2026-12-02\n\nAdded the API.\n";
     edit(&dir, folder::LOG, &format!("{LOG}\n{entry}")).await;
     let before = folder::head(&dir).await.unwrap();
 
-    let merged = folder::merge_squash(&dir, "compact-9", "Compact docs", &BTreeMap::new())
-        .await
-        .unwrap();
-    assert_eq!(merged, Merge::Merged(true));
+    let none = BTreeMap::new();
+    let Merged::Commit(Some(commit)) =
+        folder::merge_compaction(&dir, &base, &before, &head, "Compact docs", &none)
+            .await
+            .unwrap()
+    else {
+        panic!("nothing to merge");
+    };
+    // Nothing touches the checkout until it's applied, and an edit there
+    // to a doc it changes refuses it.
+    assert_eq!(folder::head(&dir).await.unwrap(), before);
+    std::fs::write(dir.join("design.md"), "# Design, edited\n").unwrap();
+    assert!(folder::apply(&dir, &before, &commit).await.is_err());
+    assert_eq!(read(&dir, "design.md"), "# Design, edited\n");
+    assert_eq!(folder::head(&dir).await.unwrap(), before);
+    git(&dir, &["checkout", "--", "design.md"]);
+    // One to another doc stays out of it, for its own commit.
+    std::fs::write(dir.join("notes.md"), "# Notes, edited\n").unwrap();
+    folder::apply(&dir, &before, &commit).await.unwrap();
+    assert_eq!(git(&dir, &["status", "--porcelain"]), "M notes.md");
+    assert_eq!(git(&dir, &["show", "HEAD:notes.md"]), "# Notes");
+    assert_eq!(read(&dir, "notes.md"), "# Notes, edited\n");
+    assert!(folder::commit(&dir, "Edit notes").await.unwrap());
+
     assert_eq!(read(&dir, "design.md"), short);
-    assert_eq!(read(&dir, "notes.md"), "# Notes\n");
     // The compacted log, then the entry appended meanwhile.
     assert_eq!(read(&dir, folder::LOG), format!("{summary}\n{entry}"));
     // One commit on the folder's history, not a merge.
-    assert_eq!(git(&dir, &["rev-parse", "HEAD~1"]), before);
-    assert_eq!(git(&dir, &["log", "-1", "--format=%s"]), "Compact docs");
-    assert_eq!(git(&dir, &["status", "--porcelain"]), "");
+    assert_eq!(git(&dir, &["rev-parse", "HEAD~2"]), before);
+    assert_eq!(git(&dir, &["rev-parse", "HEAD~1"]), commit);
+    assert_eq!(
+        git(&dir, &["log", "-1", "--format=%s", &commit]),
+        "Compact docs"
+    );
+    assert!(folder::holds(&dir, &commit).await.unwrap());
 
     // Reverting it brings every original back.
-    let accepted = folder::head(&dir).await.unwrap();
-    folder::revert(&dir, &accepted).await.unwrap();
+    folder::revert(&dir, &commit).await.unwrap();
     assert!(read(&dir, "design.md").contains("A long story"));
     assert_eq!(read(&dir, folder::LOG), format!("{LOG}\n{entry}"));
 }
@@ -184,43 +223,42 @@ async fn accepting_merges_one_commit_and_keeps_edits_made_meanwhile() {
 async fn conflicts_merge_nothing_until_each_has_a_side() {
     let (state, _scratch, id) = app().await;
     let dir = state.read().await.epics.dir(id).unwrap();
-    let short = "# Design\n\nDecided: SQLite.\n";
-    compacted(&dir, &[("design.md", short), ("index.md", "# Storage\n")]).await;
-    // Meanwhile, the same lines.
-    let edited = "# Design\n\nA long story, now longer.\n\nDecided: SQLite.\n";
-    edit(&dir, "design.md", edited).await;
+    let short = "# Design\n\nSQLite.\n";
+    let (base, head) = compacted(&dir, &[("design.md", short), ("index.md", "# Storage\n")]).await;
+    // Meanwhile, the same lines; appending to a doc other than the log
+    // conflicts too.
+    let edited = format!("{}\nAlso WAL.\n", read(&dir, "design.md"));
+    edit(&dir, "design.md", &edited).await;
     edit(&dir, "index.md", "# Storage, edited\n").await;
     let before = folder::head(&dir).await.unwrap();
 
-    let refused = folder::merge_squash(&dir, "compact-9", "Compact", &BTreeMap::new())
-        .await
-        .unwrap();
+    let refused = merge(&dir, &base, &head, &BTreeMap::new()).await;
     assert_eq!(
         refused,
-        Merge::Conflicts(vec!["design.md".into(), "index.md".into()])
+        Merged::Conflicts(vec!["design.md".into(), "index.md".into()])
     );
     // The folder is as it was, in no merge.
-    assert_eq!(folder::head(&dir).await.unwrap(), before);
-    assert_eq!(git(&dir, &["status", "--porcelain"]), "");
-    assert_eq!(folder::busy(&dir).await.unwrap(), None);
-    assert_eq!(read(&dir, "design.md"), edited);
+    let untouched = || async {
+        assert_eq!(folder::head(&dir).await.unwrap(), before);
+        assert_eq!(git(&dir, &["status", "--porcelain"]), "");
+        assert_eq!(folder::busy(&dir).await.unwrap(), None);
+        assert!(!dir.join(".git/SQUASH_MSG").exists());
+        assert_eq!(read(&dir, "design.md"), edited);
+    };
+    untouched().await;
 
     // One side isn't enough.
     let one = BTreeMap::from([("design.md".to_string(), Resolution::Current)]);
-    let refused = folder::merge_squash(&dir, "compact-9", "Compact", &one)
-        .await
-        .unwrap();
-    assert!(matches!(refused, Merge::Conflicts(_)));
-    assert_eq!(git(&dir, &["status", "--porcelain"]), "");
+    let refused = merge(&dir, &base, &head, &one).await;
+    assert!(matches!(refused, Merged::Conflicts(_)));
+    untouched().await;
 
     let both = BTreeMap::from([
         ("design.md".to_string(), Resolution::Current),
         ("index.md".to_string(), Resolution::Compacted),
     ]);
-    let merged = folder::merge_squash(&dir, "compact-9", "Compact", &both)
-        .await
-        .unwrap();
-    assert_eq!(merged, Merge::Merged(true));
+    let merged = merge(&dir, &base, &head, &both).await;
+    assert!(matches!(merged, Merged::Commit(Some(_))));
     assert_eq!(read(&dir, "design.md"), edited);
     assert_eq!(read(&dir, "index.md"), "# Storage\n");
     assert_eq!(git(&dir, &["status", "--porcelain"]), "");
@@ -312,15 +350,7 @@ async fn the_runner_starts_the_agent_and_shows_what_it_did() {
         assert!(session.windows.iter().any(|w| w.name == "E1 compact-1"));
     }
     // Accepting waits for the agent.
-    let early = control::act(
-        &state,
-        caller,
-        id,
-        EpicAction::Accept {
-            resolutions: BTreeMap::new(),
-        },
-    )
-    .await;
+    let early = control::act(&state, caller, id, accept(&c, "x")).await;
     assert!(early.unwrap_err().contains("still working"));
 
     // The agent works, then its turn ends.
@@ -355,11 +385,22 @@ async fn the_runner_starts_the_agent_and_shows_what_it_did() {
         pane: Some(pane),
         peer: None,
     };
-    let accept = || EpicAction::Accept {
-        resolutions: BTreeMap::new(),
+    let head = c.head.clone().unwrap();
+    assert!(control::act(&state, own, id, accept(&c, &head))
+        .await
+        .is_err());
+    // Not the commit shown, or not this compaction.
+    let stale = control::act(&state, caller, id, accept(&c, &c.base)).await;
+    assert!(stale.unwrap_err().contains("changed since"));
+    let other = Compaction {
+        number: 7,
+        ..c.clone()
     };
-    assert!(control::act(&state, own, id, accept()).await.is_err());
-    control::act(&state, caller, id, accept()).await.unwrap();
+    let other = control::act(&state, caller, id, accept(&other, &head)).await;
+    assert!(other.unwrap_err().contains("not compact-7"));
+    control::act(&state, caller, id, accept(&c, &head))
+        .await
+        .unwrap();
     assert_eq!(phase(&state, id).await, None);
     assert_eq!(read(&dir, "design.md"), "# Design\n\nDecided: SQLite.\n");
     assert_eq!(read(&dir, "notes.md"), "# Notes\n");
@@ -380,20 +421,218 @@ async fn the_runner_starts_the_agent_and_shows_what_it_did() {
     let c = phase(&state, id).await.unwrap();
     assert_eq!(c.number, 2);
     let head = folder::head(&dir).await;
-    control::act(&state, caller, id, EpicAction::Discard)
+    let wrong = control::act(&state, caller, id, EpicAction::Discard { number: 1 }).await;
+    assert!(wrong.is_err());
+    control::act(&state, caller, id, EpicAction::Discard { number: 2 })
         .await
         .unwrap();
     assert_eq!(phase(&state, id).await, None);
     assert!(!Path::new(&c.worktree).exists());
     assert_eq!(folder::head(&dir).await, head);
-    // Its agent's pane closes.
-    for _ in 0..100 {
-        if state.read().await.find_pane(c.pane.unwrap()).is_none() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
+    // Its agent's pane closed first.
     assert!(state.read().await.find_pane(c.pane.unwrap()).is_none());
+}
+
+fn accept(c: &Compaction, head: &str) -> EpicAction {
+    EpicAction::Accept {
+        number: c.number,
+        head: head.into(),
+        current: c.conflicts_at.clone(),
+        resolutions: BTreeMap::new(),
+    }
+}
+
+/// Starts compacting `doc` and puts what `docs` say in its worktree up for
+/// review, as if its agent had.
+async fn reviewing(state: &AppState, id: EpicId, doc: &str, docs: &[(&str, &str)]) -> Compaction {
+    let compact = EpicAction::Compact {
+        doc: Some(doc.into()),
+    };
+    control::act(state, TaskCaller::default(), id, compact)
+        .await
+        .unwrap();
+    let epics = state.read().await.epics.clone();
+    let dir = epics.dir(id).unwrap();
+    let c = phase(state, id).await.unwrap();
+    let tree = Path::new(&c.worktree);
+    folder::add_worktree(&dir, tree, &c.branch(), &c.base)
+        .await
+        .unwrap();
+    for (path, text) in docs {
+        std::fs::write(tree.join(path), text).unwrap();
+    }
+    compact::to_review(&epics, id, &c, None).await.unwrap();
+    phase(state, id).await.unwrap()
+}
+
+#[tokio::test]
+async fn accept_takes_only_what_was_reviewed() {
+    let (state, _scratch, id) = app().await;
+    let caller = TaskCaller::default();
+    let dir = state.read().await.epics.dir(id).unwrap();
+    // It changed a doc it wasn't asked to.
+    let short = "# Design\n\nSQLite.\n";
+    let c = reviewing(
+        &state,
+        id,
+        "design.md",
+        &[("design.md", short), ("index.md", "# S\n")],
+    )
+    .await;
+    assert_eq!(c.phase, CompactionPhase::Review);
+    assert_eq!(c.unexpected, ["index.md"]);
+    let head = c.head.clone().unwrap();
+    let refused = control::act(&state, caller, id, accept(&c, &head)).await;
+    assert!(refused.unwrap_err().contains("wasn't asked to"), "{c:?}");
+
+    // Undone in its worktree after the review: shown again, not merged.
+    let tree = Path::new(&c.worktree);
+    git(tree, &["checkout", &c.base, "--", "index.md"]);
+    let refused = control::act(&state, caller, id, accept(&c, &head)).await;
+    assert!(refused.unwrap_err().contains("changed since"));
+    let c = phase(&state, id).await.unwrap();
+    assert_ne!(c.head.as_deref(), Some(head.as_str()));
+    assert!(c.unexpected.is_empty());
+    assert_eq!(folder::head(&dir).await.unwrap(), c.base);
+
+    // A conflict, then sides chosen for a folder that changed since.
+    let edited = format!("{}\nAlso WAL.\n", read(&dir, "design.md"));
+    edit(&dir, "design.md", &edited).await;
+    let head = c.head.clone().unwrap();
+    let refused = control::act(&state, caller, id, accept(&c, &head)).await;
+    assert!(refused.unwrap_err().contains("conflict"));
+    let c = phase(&state, id).await.unwrap();
+    assert_eq!(c.conflicts, ["design.md"]);
+    let shown = c.conflicts_at.clone().unwrap();
+    assert_eq!(folder::head(&dir).await.unwrap(), shown);
+    assert_eq!(git(&dir, &["status", "--porcelain"]), "");
+    assert_eq!(folder::busy(&dir).await.unwrap(), None);
+    let review = compact::review(&state.read().await.epics, id)
+        .await
+        .unwrap();
+    let meanwhile = review.meanwhile.unwrap();
+    assert_eq!(meanwhile.files[0].diff.path, "design.md");
+
+    let compacted = EpicAction::Accept {
+        number: c.number,
+        head: head.clone(),
+        current: Some(shown.clone()),
+        resolutions: BTreeMap::from([("design.md".to_string(), Resolution::Compacted)]),
+    };
+    let later = format!("{edited}\nAnd backups.\n");
+    edit(&dir, "design.md", &later).await;
+    let refused = control::act(&state, caller, id, compacted.clone()).await;
+    assert!(refused.unwrap_err().contains("conflict"));
+    let c = phase(&state, id).await.unwrap();
+    assert_ne!(c.conflicts_at, Some(shown));
+    assert_eq!(read(&dir, "design.md"), later);
+
+    // Chosen for the folder as shown: merged.
+    let compacted = EpicAction::Accept {
+        number: c.number,
+        head,
+        current: c.conflicts_at.clone(),
+        resolutions: BTreeMap::from([("design.md".to_string(), Resolution::Compacted)]),
+    };
+    control::act(&state, caller, id, compacted).await.unwrap();
+    assert_eq!(read(&dir, "design.md"), short);
+    assert_eq!(phase(&state, id).await, None);
+}
+
+#[tokio::test]
+async fn an_accept_cut_short_leaves_the_folder_clean() {
+    let (state, _scratch, id) = app().await;
+    let caller = TaskCaller::default();
+    let epics = state.read().await.epics.clone();
+    let dir = epics.dir(id).unwrap();
+    let summary = "## Summary of #4\n\nSQLite.\n";
+    let c = reviewing(&state, id, folder::LOG, &[(folder::LOG, summary)]).await;
+    let head = c.head.clone().unwrap();
+    let entry = "## #5 API: merged 2026-12-02\n\nAdded the API.\n";
+    edit(&dir, folder::LOG, &format!("{LOG}\n{entry}")).await;
+    // Stopped after updating the checkout, before the folder's head moved.
+    let now = folder::head(&dir).await.unwrap();
+    let none = BTreeMap::new();
+    let Merged::Commit(Some(commit)) =
+        folder::merge_compaction(&dir, &c.base, &now, &head, "Compact", &none)
+            .await
+            .unwrap()
+    else {
+        panic!("nothing to merge");
+    };
+    epics.update(id, |epic| {
+        epic.compaction.as_mut().unwrap().applying = Some(commit.clone());
+    });
+    git(&dir, &["read-tree", "-m", "-u", &now, &commit]);
+    assert_eq!(folder::busy(&dir).await.unwrap(), None);
+    // After a restart the watcher commits it, and Accept finds it there.
+    super::watch::commit_edits(&epics, id).await;
+    let merged = format!("{summary}\n{entry}");
+    assert_eq!(read(&dir, folder::LOG), merged);
+    control::act(&state, caller, id, accept(&c, &head))
+        .await
+        .unwrap();
+    assert_eq!(phase(&state, id).await, None);
+    assert_eq!(git(&dir, &["status", "--porcelain"]), "");
+    assert_eq!(read(&dir, folder::LOG), merged);
+
+    // A conflicting one, then a discard: the folder holds neither.
+    let c = reviewing(&state, id, "design.md", &[("design.md", "# D\n")]).await;
+    edit(&dir, "design.md", "# Design, edited\n").await;
+    let refused = control::act(&state, caller, id, accept(&c, c.head.as_ref().unwrap())).await;
+    assert!(refused.is_err());
+    assert_eq!(git(&dir, &["status", "--porcelain"]), "");
+    assert_eq!(folder::busy(&dir).await.unwrap(), None);
+    control::act(&state, caller, id, EpicAction::Discard { number: c.number })
+        .await
+        .unwrap();
+    assert_eq!(read(&dir, "design.md"), "# Design, edited\n");
+    assert!(!Path::new(&c.worktree).exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn cleanup_that_fails_is_shown_and_retried() {
+    let (state, _scratch, id) = app().await;
+    let caller = TaskCaller::default();
+    let compact = EpicAction::Compact {
+        doc: Some("design.md".into()),
+    };
+    control::act(&state, caller, id, compact).await.unwrap();
+    let mut runner = Runner::default();
+    runner.pass(&state).await;
+    let c = phase(&state, id).await.unwrap();
+    let pane = c.pane.unwrap();
+    // Its window is the server's last.
+    {
+        let mut mgr = state.write().await;
+        let others: Vec<_> = mgr
+            .sessions
+            .iter()
+            .filter(|s| s.name != "epics")
+            .map(|s| s.id)
+            .collect();
+        for session in others {
+            mgr.kill_session(session);
+        }
+    }
+    let discard = EpicAction::Discard { number: c.number };
+    let refused = control::act(&state, caller, id, discard.clone()).await;
+    assert!(refused.unwrap_err().contains("can't close"));
+    let c = phase(&state, id).await.unwrap();
+    assert_eq!(c.phase, CompactionPhase::Closing);
+    assert!(c.error.unwrap().contains("can't close"));
+    // Its worktree stays until its window is gone.
+    assert!(Path::new(&c.worktree).exists());
+    runner.pass(&state).await;
+    assert!(phase(&state, id).await.is_some());
+
+    // Another window opens: the runner finishes.
+    state.write().await.create_session(None).await;
+    runner.pass(&state).await;
+    assert_eq!(phase(&state, id).await, None);
+    assert!(state.read().await.find_pane(pane).is_none());
+    assert!(!Path::new(&c.worktree).exists());
 }
 
 #[cfg(unix)]
@@ -451,7 +690,7 @@ async fn a_restart_resumes_the_agent_once_then_shows_what_it_did() {
     let c = phase(&state, id).await.unwrap();
     assert_eq!(c.phase, CompactionPhase::Review);
     assert!(c.error.unwrap().contains("window closed"));
-    control::act(&state, caller, id, EpicAction::Discard)
+    control::act(&state, caller, id, EpicAction::Discard { number: c.number })
         .await
         .unwrap();
     assert!(!tree.exists());

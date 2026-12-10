@@ -497,6 +497,13 @@ pub async fn squash_worktree(path: &Path, base: &str, message: &str) -> Result<S
         .ok_or_else(|| "The compaction's worktree has no commit".into())
 }
 
+/// Whether the checkout at `path` has changes not committed.
+pub async fn dirty(path: &Path) -> Result<bool, String> {
+    Ok(!git(path, &["status", "--porcelain", "-z"])
+        .await?
+        .is_empty())
+}
+
 /// A commit whose diff from its parent, `from`, is what `to` changed since:
 /// for showing a range as one commit. Nothing refers to it.
 pub async fn range_commit(dir: &Path, from: &str, to: &str) -> Result<String, String> {
@@ -518,152 +525,285 @@ pub enum Resolution {
     Compacted,
 }
 
+/// What merging a compaction would make.
 #[derive(Debug, PartialEq)]
-pub enum Merge {
-    /// Whether it changed anything.
-    Merged(bool),
-    /// Docs both changed, unresolved: nothing was merged.
+pub enum Merged {
+    /// The commit to apply on the folder's head; none if that has it all.
+    Commit(Option<String>),
+    /// Docs both changed that need a side: nothing was made.
     Conflicts(Vec<String>),
 }
 
-/// The unmerged paths, each with the stages it has.
-async fn unmerged(dir: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
-    let out = git(dir, &["ls-files", "-u", "-z"]).await?;
-    let mut paths: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+/// Runs git with `input` on stdin.
+async fn git_stdin(dir: &Path, args: &[&str], input: Vec<u8>) -> Result<Vec<u8>, String> {
+    let mut command = command(dir);
+    command.args(args).stdin(Stdio::piped());
+    let mut child = command
+        .spawn()
+        .map_err(|e| format!("Could not run git: {e}"))?;
+    let mut stdin = child.stdin.take().ok_or("git has no stdin")?;
+    let writer = tokio::spawn(async move {
+        let _ = stdin.write_all(&input).await;
+    });
+    let output = tokio::time::timeout(GIT_TIMEOUT, child.wait_with_output())
+        .await
+        .map_err(|_| "git timed out".to_string())?
+        .map_err(|e| format!("Could not run git: {e}"))?;
+    let _ = writer.await;
+    if output.status.success() {
+        Ok(output.stdout)
+    } else {
+        Err(failed(&output))
+    }
+}
+
+/// `path`'s mode and blob at `commit`, if it has it.
+async fn entry_at(
+    dir: &Path,
+    commit: &str,
+    path: &str,
+) -> Result<Option<(String, String)>, String> {
+    let out = git(dir, &["ls-tree", "-z", commit, "--", path]).await?;
     for entry in out.split(|b| *b == 0).filter(|e| !e.is_empty()) {
         let entry = String::from_utf8_lossy(entry);
-        let Some((meta, path)) = entry.split_once('\t') else {
+        let Some((meta, name)) = entry.split_once('\t') else {
             continue;
         };
-        let stage = meta.rsplit(' ').next().and_then(|s| s.parse().ok());
-        if let Some(stage) = stage {
-            paths.entry(path.to_string()).or_default().push(stage);
+        let mut fields = meta.split(' ');
+        if let (Some(mode), Some("blob"), Some(oid)) = (fields.next(), fields.next(), fields.next())
+        {
+            if name == path {
+                return Ok(Some((mode.to_string(), oid.to_string())));
+            }
         }
     }
-    Ok(paths)
+    Ok(None)
 }
 
-async fn stage_text(dir: &Path, stage: u8, path: &str) -> Option<Vec<u8>> {
-    git(dir, &["show", &format!(":{stage}:{path}")]).await.ok()
+async fn text_at(dir: &Path, commit: &str, path: &str) -> Option<Vec<u8>> {
+    git(dir, &["cat-file", "blob", &format!("{commit}:{path}")])
+        .await
+        .ok()
 }
 
-/// Undoes a squash merge that stopped, leaving edits it didn't touch.
-async fn abort_squash(dir: &Path) {
-    let _ = git(dir, &["reset", "-q", "--merge"]).await;
-    let _ = tokio::fs::remove_file(dir.join(".git").join("SQUASH_MSG")).await;
+/// The paths commit `to` changes since `from`, every file, renames as a
+/// deletion and an addition.
+pub async fn changed_between(dir: &Path, from: &str, to: &str) -> Result<Vec<String>, String> {
+    let out = git(
+        dir,
+        &["diff", "--name-only", "-z", "--no-renames", from, to, "--"],
+    )
+    .await?;
+    Ok(out
+        .split(|b| *b == 0)
+        .filter(|p| !p.is_empty())
+        .map(|p| String::from_utf8_lossy(p).into_owned())
+        .collect())
 }
 
-/// Merges `branch` into the folder as one commit (a squash merge), keeping
-/// what the folder changed meanwhile. A doc both changed takes its side in
-/// `resolutions`; one the folder only appended to (a log entry) gets the
-/// compacted text with the appended part after it. With any other conflict,
-/// nothing is merged. Run under the folder's Git lock with no operation in
-/// progress (`busy`) and no pending edits.
-pub async fn merge_squash(
+/// Merges `head`, a compaction begun at `base`, with `current`, the
+/// folder's head, in Git's object store, never its checkout. A doc both
+/// changed takes its side in `resolutions`, which the caller gives only for
+/// `current`; the log, if the folder only appended task entries to it, gets
+/// the compacted text with them after it. Returns a commit on `current`
+/// (`message`), none if `current` has it all. Run under the folder's Git
+/// lock.
+pub async fn merge_compaction(
     dir: &Path,
-    branch: &str,
+    base: &str,
+    current: &str,
+    head: &str,
     message: &str,
     resolutions: &BTreeMap<String, Resolution>,
-) -> Result<Merge, String> {
+) -> Result<Merged, String> {
+    let merge_base = format!("--merge-base={base}");
     let mut merge = command(dir);
-    merge.args(["merge", "--squash", "-q", branch]);
+    merge.args([
+        "merge-tree",
+        "--write-tree",
+        "-z",
+        "--name-only",
+        "--no-messages",
+        "-X",
+        "no-renames",
+        &merge_base,
+        current,
+        head,
+    ]);
     let output = run(merge).await?;
-    if !output.status.success() {
-        let conflicts = match unmerged(dir).await {
-            Ok(conflicts) if !conflicts.is_empty() => conflicts,
-            Ok(_) => {
-                abort_squash(dir).await;
-                return Err(failed(&output));
-            }
-            Err(error) => {
-                abort_squash(dir).await;
-                return Err(error);
-            }
+    let clean = match output.status.code() {
+        Some(0) => true,
+        Some(1) => false,
+        _ => return Err(failed(&output)),
+    };
+    let mut fields = output
+        .stdout
+        .split(|b| *b == 0)
+        .filter(|f| !f.is_empty())
+        .map(|f| String::from_utf8_lossy(f).trim().to_string());
+    let tree = fields.next().ok_or("git merge-tree made no tree")?;
+    let conflicts: std::collections::BTreeSet<String> = if clean {
+        Default::default()
+    } else {
+        fields.collect()
+    };
+    // Each conflict's mode and blob, or none to delete it.
+    let mut resolved: Vec<(String, Option<(String, String)>)> = Vec::new();
+    let mut need_side = Vec::new();
+    for path in &conflicts {
+        if let Some(text) = appended_log(dir, base, current, head, path).await {
+            let oid = git_stdin(dir, &["hash-object", "-w", "--stdin"], text).await?;
+            let oid = String::from_utf8_lossy(&oid).trim().to_string();
+            resolved.push((path.clone(), Some(("100644".into(), oid))));
+        } else {
+            need_side.push(path.clone());
+        }
+    }
+    if need_side.iter().any(|path| !resolutions.contains_key(path)) {
+        return Ok(Merged::Conflicts(need_side));
+    }
+    for path in need_side {
+        let side = match resolutions[&path] {
+            Resolution::Current => current,
+            Resolution::Compacted => head,
         };
-        let mut resolved: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-        for (path, stages) in &conflicts {
-            let text = match resolutions.get(path) {
-                Some(side) => {
-                    let stage = match side {
-                        Resolution::Current => 2,
-                        Resolution::Compacted => 3,
-                    };
-                    // Missing: that side deleted it.
-                    if stages.contains(&stage) {
-                        stage_text(dir, stage, path).await
-                    } else {
-                        None
-                    }
-                }
-                None => match appended(dir, path, stages).await {
-                    Some(text) => Some(text),
-                    None => {
-                        abort_squash(dir).await;
-                        return Ok(Merge::Conflicts(conflicts.into_keys().collect()));
-                    }
-                },
-            };
-            match text {
-                Some(text) => {
-                    resolved.insert(path.clone(), text);
-                }
-                None => {
-                    let literal = format!(":(literal){path}");
-                    if let Err(error) =
-                        git(dir, &["rm", "-q", "-f", "--ignore-unmatch", "--", &literal]).await
-                    {
-                        abort_squash(dir).await;
-                        return Err(error);
-                    }
-                }
-            }
-        }
-        for (path, text) in resolved {
-            let file = dir.join(&path);
-            let written = tokio::fs::write(&file, text)
-                .await
-                .map_err(|e| format!("Can't write {}: {e}", file.display()));
-            let added = match written {
-                Ok(()) => git(dir, &["add", "--", &format!(":(literal){path}")])
-                    .await
-                    .map(drop),
-                Err(error) => Err(error),
-            };
-            if let Err(error) = added {
-                abort_squash(dir).await;
-                return Err(error);
-            }
-        }
+        resolved.push((path.clone(), entry_at(dir, side, &path).await?));
     }
-    let committed = commit(dir, message).await;
-    let _ = tokio::fs::remove_file(dir.join(".git").join("SQUASH_MSG")).await;
-    match committed {
-        Ok(changed) => Ok(Merge::Merged(changed)),
-        Err(error) => {
-            abort_squash(dir).await;
-            Err(error)
-        }
+    let tree = if resolved.is_empty() {
+        tree
+    } else {
+        resolve_tree(dir, &tree, &resolved).await?
+    };
+    let current_tree = git(dir, &["rev-parse", &format!("{current}^{{tree}}")]).await?;
+    if String::from_utf8_lossy(&current_tree).trim() == tree {
+        return Ok(Merged::Commit(None));
     }
+    let commit = git(dir, &["commit-tree", &tree, "-p", current, "-m", message]).await?;
+    Ok(Merged::Commit(Some(
+        String::from_utf8_lossy(&commit).trim().to_string(),
+    )))
 }
 
-/// For a doc the folder only appended to since the compaction began: the
-/// compacted text, then what was appended.
-async fn appended(dir: &Path, path: &str, stages: &[u8]) -> Option<Vec<u8>> {
-    if stages != [1, 2, 3] {
+/// `tree` with `entries` set, in a scratch index.
+async fn resolve_tree(
+    dir: &Path,
+    tree: &str,
+    entries: &[(String, Option<(String, String)>)],
+) -> Result<String, String> {
+    let index = dir.join(".git").join("btmux-merge-index");
+    let _ = tokio::fs::remove_file(&index).await;
+    let in_index = |args: &[&str]| {
+        let mut command = command(dir);
+        command.env("GIT_INDEX_FILE", &index).args(args);
+        async move {
+            let output = run(command).await?;
+            if output.status.success() {
+                Ok(output.stdout)
+            } else {
+                Err(failed(&output))
+            }
+        }
+    };
+    let made = async {
+        in_index(&["read-tree", tree]).await?;
+        for (path, entry) in entries {
+            match entry {
+                Some((mode, oid)) => {
+                    let info = format!("{mode},{oid},{path}");
+                    in_index(&["update-index", "--add", "--cacheinfo", &info]).await?;
+                }
+                None => {
+                    in_index(&["update-index", "--force-remove", "--", path]).await?;
+                }
+            }
+        }
+        let tree = in_index(&["write-tree"]).await?;
+        Ok::<_, String>(String::from_utf8_lossy(&tree).trim().to_string())
+    }
+    .await;
+    let _ = tokio::fs::remove_file(&index).await;
+    made
+}
+
+/// Makes `commit`, a child of `current`, the folder's head and updates its
+/// checkout. Refused, changing nothing, if an edit not yet committed touches
+/// a file it changes. Run under the folder's Git lock.
+pub async fn apply(dir: &Path, current: &str, commit: &str) -> Result<(), String> {
+    git(dir, &["read-tree", "-m", "-u", current, commit])
+        .await
+        .map_err(|error| format!("A doc it changes was edited just now: try again ({error})"))?;
+    // Only if no one moved it; the checkout then shows the compaction as
+    // an edit, which the watcher commits.
+    git(
+        dir,
+        &[
+            "update-ref",
+            "-m",
+            "btmux: accept compaction",
+            "HEAD",
+            commit,
+            current,
+        ],
+    )
+    .await
+    .map(drop)
+}
+
+/// Whether the folder holds `commit`, made by `merge_compaction`: it is in
+/// its history, or every file it changed is as it left it (its checkout
+/// was updated, then committed as an edit).
+pub async fn holds(dir: &Path, commit: &str) -> Result<bool, String> {
+    let mut ancestor = command(dir);
+    ancestor.args(["merge-base", "--is-ancestor", commit, "HEAD"]);
+    if run(ancestor).await?.status.success() {
+        return Ok(true);
+    }
+    let parent = format!("{commit}^");
+    for path in changed_between(dir, &parent, commit).await? {
+        if entry_at(dir, commit, &path).await? != entry_at(dir, "HEAD", &path).await? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// For the log, if the folder only appended task entries (`## #N …`) to it
+/// since the compaction began: the compacted text, then those entries,
+/// byte for byte.
+async fn appended_log(
+    dir: &Path,
+    base: &str,
+    current: &str,
+    head: &str,
+    path: &str,
+) -> Option<Vec<u8>> {
+    if path != LOG {
         return None;
     }
-    let base = stage_text(dir, 1, path).await?;
-    let current = stage_text(dir, 2, path).await?;
-    let compacted = stage_text(dir, 3, path).await?;
-    let added = current.strip_prefix(base.as_slice())?;
-    let added = String::from_utf8_lossy(added);
-    let added = added.trim_start_matches('\n');
-    let mut text = String::from_utf8_lossy(&compacted).trim_end().to_string();
-    if !text.is_empty() {
-        text.push_str("\n\n");
+    let base = text_at(dir, base, path).await?;
+    let current = text_at(dir, current, path).await?;
+    let compacted = text_at(dir, head, path).await?;
+    log_with_entries(&base, &current, &compacted)
+}
+
+fn log_with_entries(base: &[u8], current: &[u8], compacted: &[u8]) -> Option<Vec<u8>> {
+    if !(base.is_empty() || base.ends_with(b"\n")) {
+        return None;
     }
-    text.push_str(added);
-    Some(text.into_bytes())
+    let added = current.strip_prefix(base)?;
+    let start = added.iter().position(|b| *b != b'\n')?;
+    let added = &added[start..];
+    let heading = added.strip_prefix(b"## #")?;
+    let digits = heading.iter().take_while(|b| b.is_ascii_digit()).count();
+    if digits == 0 || heading.get(digits) != Some(&b' ') {
+        return None;
+    }
+    let mut text = compacted.trim_ascii_end().to_vec();
+    if !text.is_empty() {
+        text.extend_from_slice(b"\n\n");
+    }
+    text.extend_from_slice(added);
+    Some(text)
 }
 
 #[cfg(test)]
@@ -713,6 +853,31 @@ mod tests {
             .unwrap();
         assert!(diff.contains("+# API"), "{diff}");
         assert!(!diff.contains("image.png"), "{diff}");
+    }
+
+    #[test]
+    fn only_appended_task_entries_merge_into_a_compacted_log() {
+        let entry = b"## #7 Seven: done 2026-01-03\n\nSeven.\n";
+        let base = b"## #5 Five: done\n\nLong.\n".to_vec();
+        let current = [base.clone(), b"\n".to_vec(), entry.to_vec()].concat();
+        let merged = log_with_entries(&base, &current, b"## Summary of #5\n\nShort.\n");
+        assert_eq!(
+            merged.unwrap(),
+            [b"## Summary of #5\n\nShort.\n\n".to_vec(), entry.to_vec()].concat()
+        );
+        // Not an entry, or not only appended.
+        for current in [
+            [base.clone(), b"More text\n".to_vec()].concat(),
+            [base.clone(), b"## #x Seven\n".to_vec()].concat(),
+            b"## #5 Five: done\n\nEdited.\n".to_vec(),
+        ] {
+            assert_eq!(log_with_entries(&base, &current, b"Short\n"), None);
+        }
+        // A line extended in place isn't an appended entry.
+        assert_eq!(
+            log_with_entries(b"Timeout is ten", b"Timeout is ten seconds.", b"x"),
+            None
+        );
     }
 
     #[tokio::test]

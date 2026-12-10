@@ -80,6 +80,7 @@ export const COMPACTION_PHASE_LABELS: Record<CompactionPhase, string> = {
   starting: 'Starting',
   running: 'Agent working',
   review: 'Ready to review',
+  closing: 'Cleaning up',
 };
 
 export const TOKENS_TIP =

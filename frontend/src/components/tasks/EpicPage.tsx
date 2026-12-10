@@ -321,8 +321,8 @@ export function EpicPage({ epic, tasks, now, request, send, taskRow, onNewTask, 
                 compaction={compaction}
                 busy={isBusy('accept') || isBusy('discard')}
                 onGoToPane={onGoToPane}
-                onAccept={(resolutions) =>
-                  void act({ type: 'accept', resolutions }, "Can't accept the compaction").then(
+                onAccept={(accept) =>
+                  void act({ type: 'accept', ...accept }, "Can't accept the compaction").then(
                     (done) => done && useStore.getState().showToast(`Accepted compact-${compaction.number}`, 'success'),
                   )
                 }
@@ -332,7 +332,7 @@ export function EpicPage({ epic, tasks, now, request, send, taskRow, onNewTask, 
                     description:
                       'Stops its agent, closes its window, and deletes its worktree and branch. The docs stay as they are.',
                     actionLabel: 'Discard',
-                    action: () => ({ type: 'discard' }),
+                    action: () => ({ type: 'discard', number: compaction.number }),
                   })
                 }
               />
