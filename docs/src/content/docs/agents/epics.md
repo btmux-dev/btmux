@@ -57,8 +57,8 @@ history shows who changed what. Run `git log` in it to read that history.
 
 When a task finishes (merged, done, or canceled), btmux appends an entry to
 `log.md`: the task, its outcome, its pull request, and its implementer's
-reports. That happens before any task that depends on it starts its next
-step, so a dependent's agent reads it.
+reports. That happens before any task in the epic that depends on it
+starts its next step, so a dependent's agent reads it.
 
 ## What agents get
 

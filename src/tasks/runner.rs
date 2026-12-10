@@ -215,10 +215,10 @@ impl Runner {
         let tasks = state.read().await.tasks.list_placed();
         // From the list steps launch from: a task finished since the logging
         // above is unlogged here too.
-        let unlogged: HashSet<TaskId> = tasks
+        let unlogged: HashSet<(TaskId, Option<crate::epics::EpicId>)> = tasks
             .iter()
             .filter(|t| crate::epics::log::unlogged(t))
-            .map(|t| t.id)
+            .map(|t| (t.id, t.epic))
             .collect();
         self.watches.retain(|(id, index), _| {
             tasks
@@ -232,7 +232,12 @@ impl Runner {
                 continue;
             }
             // Its epic's log lacks a dependency's entry, so it waits.
-            if task.dependencies.iter().any(|d| unlogged.contains(&d.task)) {
+            if task.epic.is_some()
+                && task
+                    .dependencies
+                    .iter()
+                    .any(|d| unlogged.contains(&(d.task, task.epic)))
+            {
                 continue;
             }
             if task.phase.finished() || task.attention.as_ref().is_some_and(|a| a.reason.holds()) {
@@ -2108,10 +2113,11 @@ mod tests {
             .epic
             .epic
             .id;
-        let (upstream, dependent) = {
+        let (upstream, dependent, outside) = {
             let mgr = state.read().await;
             let spec = super::super::tests::spec;
-            (create(&mgr, spec()).unwrap(), create(&mgr, spec()).unwrap())
+            let new = || create(&mgr, spec()).unwrap();
+            (new(), new(), new())
         };
         state.read().await.tasks.update(upstream, |t| {
             t.epic = Some(epic);
@@ -2119,7 +2125,8 @@ mod tests {
             t.finished_at = Some(0);
         });
         // Held, so a pass that gets past the log's wait only marks its poll.
-        state.read().await.tasks.update(dependent, |t| {
+        let held = |t: &mut Task, epic| {
+            t.epic = epic;
             t.phase = Phase::Ready;
             t.dependencies = vec![Dependency {
                 task: upstream,
@@ -2131,7 +2138,13 @@ mod tests {
                 pane_id: None,
                 since: 0,
             });
-        });
+        };
+        {
+            let mgr = state.read().await;
+            mgr.tasks.update(dependent, |t| held(t, Some(epic)));
+            // Only a dependent in the same epic quotes its log.
+            mgr.tasks.update(outside, |t| held(t, None));
+        }
         let poll = || Poll {
             at: Instant::now(),
             merge_requested_at: None,
@@ -2147,10 +2160,12 @@ mod tests {
         std::fs::rename(dir.join(".git"), dir.join("git-away")).unwrap();
         let mut runner = Runner::default();
         runner.polled.insert(dependent, poll());
+        runner.polled.insert(outside, poll());
         runner.pass(&state).await;
         assert_eq!(logged().await, None);
         assert_eq!(log(), "");
         assert!(!runner.polled[&dependent].held, "the dependent went on");
+        assert!(runner.polled[&outside].held);
         // Once it is again, the entry is committed, and the dependent goes on.
         std::fs::rename(dir.join("git-away"), dir.join(".git")).unwrap();
         runner.pass(&state).await;
