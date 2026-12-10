@@ -849,6 +849,10 @@ pub struct Task {
     pub created_at: u64,
     #[cfg_attr(test, ts(type = "number | null"))]
     pub finished_at: Option<u64>,
+    /// Unix seconds when its dependencies were met, if it was blocked on them.
+    #[serde(default)]
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub unblocked_at: Option<u64>,
     pub phase: Phase,
     pub steps: Vec<Step>,
     /// Where it works: its worktree, branch, and window, created in setup.
@@ -2284,6 +2288,7 @@ fn checked(spec: TaskSpec, config: &crate::config::TasksConfig) -> Result<Task, 
         permissions: spec.permissions.unwrap_or(config.permissions),
         created_at: now(),
         finished_at: None,
+        unblocked_at: None,
         phase: Phase::Setup,
         steps: Vec::new(),
         workspace: None,

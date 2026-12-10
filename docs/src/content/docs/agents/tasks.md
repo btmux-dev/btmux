@@ -410,8 +410,8 @@ reduced motion setting, stops this.
 
 ## Timeline
 
-The timeline shows where a task's time went: agents working, reviews, checks,
-waiting for you, and the merge queue. Switch the Tasks tab from **List** to
+The timeline shows where a task's time went: waiting for the tasks it runs
+after, agents working, reviews, checks, waiting for you, and the merge queue. Switch the Tasks tab from **List** to
 **Timeline** to see every task as a row on one time axis, newest first, so you
 also see how tasks overlap. The filter above applies to both. Select a row to
 open its task. The tab remembers your choice for each browser tab. A task's
@@ -425,15 +425,18 @@ that step.
 | Hatched | Waiting for you |
 | Outlined | The pull request's checks |
 | Muted | The merge queue, from the merge request until the merge |
+| Dashed | Waiting on tasks: blocked until the tasks it runs after merged |
 | Thin gray | Setup, before the first step |
 
 Hover over or focus a bar to see its step, agent and model, start and end,
 duration, tokens, cost when known, tool calls, and the first line of its
-report.
+report. A Waiting on tasks bar names the tasks it waited for; while the task
+is still blocked, its bar grows until it starts.
 
 Idle time can hide the work: a task that waited overnight for its merge would
 squash its steps into a sliver. **Active time**, the default for all tasks,
-collapses the longest idle spans into break marks, as many as the width has
+collapses the longest idle spans, such as a long wait on other tasks, into
+break marks, as many as the width has
 room for, and keeps every run of work wide enough to see. A task's row shows
 a break only if the task ran across it. **Wall clock** shows real time, with
 day boundaries.

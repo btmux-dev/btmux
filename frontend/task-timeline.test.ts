@@ -14,6 +14,8 @@ import {
   dayIndex,
   dayLabel,
   dayStart,
+  hasTimeline,
+  isLive,
   indexDays,
   nearestDay,
   nextDay,
@@ -23,6 +25,7 @@ import {
   maxBreaks,
   segmentName,
   spansBreak,
+  taskDays,
   taskSegments,
   ticks,
   timeScale,
@@ -73,6 +76,7 @@ function task(change: Partial<Task> = {}): Task {
     permissions: 'auto',
     created_at: 0,
     finished_at: null,
+    unblocked_at: null,
     phase: 'running',
     steps: [],
     workspace: 1,
@@ -158,6 +162,60 @@ test('a running task extends to now; drafts have no segments', () => {
   ]);
   expect(taskSegments(task({ phase: 'draft' }), 100)).toEqual([]);
   expect(taskSegments(task({ phase: 'setup' }), 100).map((s) => [s.role, s.end])).toEqual([['setup', 100]]);
+});
+
+test('a task that waited for its dependencies: then setup from when they were met', () => {
+  const t = task({
+    created_at: 0,
+    unblocked_at: 500,
+    dependencies: [
+      { task: 12, on_cancel: 'cancel' },
+      { task: 14, on_cancel: 'unblock' },
+    ],
+    steps: [step({ started_at: 520, ended_at: 600 })],
+    phase: 'done',
+    finished_at: 600,
+  });
+  const segments = taskSegments(t, 1000);
+  expect(segments.map((s) => [s.role, s.start, s.end, s.open])).toEqual([
+    ['blocked', 0, 500, false],
+    ['setup', 500, 520, false],
+    ['implement', 520, 600, false],
+  ]);
+  expect(segments[0].after).toEqual([12, 14]);
+  expect(segmentName(segments[0])).toBe('Waiting on tasks');
+  // Never blocked: setup from the start.
+  const never = task({ created_at: 0, dependencies: [{ task: 12, on_cancel: 'cancel' }], steps: [step({ started_at: 20 })] });
+  expect(taskSegments(never, 100).map((s) => [s.role, s.start, s.end])).toEqual([
+    ['setup', 0, 20],
+    ['implement', 20, 100],
+  ]);
+});
+
+test('a blocked task is live, and its wait grows with the clock', () => {
+  const blocked = task({ created_at: 100, phase: 'blocked', dependencies: [{ task: 3, on_cancel: 'cancel' }] });
+  expect(hasTimeline(blocked)).toBe(true);
+  expect(isLive(blocked)).toBe(true);
+  expect(taskSegments(blocked, 400).map((s) => [s.role, s.start, s.end, s.open])).toEqual([['blocked', 100, 400, true]]);
+  expect(taskSegments(blocked, 900)[0].end).toBe(900);
+  expect(taskDays(taskSegments(blocked, 400)).openFrom).toBe(100);
+  expect(hasTimeline(task({ phase: 'draft' }))).toBe(false);
+  expect(isLive(task({ phase: 'draft' }))).toBe(false);
+});
+
+test('a long block is idle in active time, with a break of its own, while setup stays drawn', () => {
+  const hour = 3600;
+  const t = task({
+    created_at: 0,
+    unblocked_at: 10 * hour,
+    steps: [step({ started_at: 10 * hour + 60, ended_at: 11 * hour })],
+    phase: 'done',
+    finished_at: 11 * hour,
+  });
+  const scale = timeScale(taskSegments(t, 12 * hour), 'active');
+  // Cut at the block's end: the minute of setup after it isn't in the break.
+  expect(scale.breaks.map((b) => [b.start, b.end])).toEqual([[0, 10 * hour]]);
+  expect(scale.x(10 * hour + 60) - scale.x(10 * hour)).toBeCloseTo((60 / 3600) * (1 - BREAK_PX / DEFAULT_WIDTH));
 });
 
 test('a round of checks left open ends where the next step starts', () => {

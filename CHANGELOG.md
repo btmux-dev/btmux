@@ -70,6 +70,13 @@ actions, saved state, and API types can change in any release.
   `dismiss-notifications` action, clears them all, including those waiting
   behind the five shown.
 
+### Changed
+
+- The task timeline shows the time a task waited for the tasks it runs after
+  as its own dashed bar, **Waiting on tasks**, rather than as setup, and a
+  task still blocked shows on the timeline with a bar that grows until it
+  starts.
+
 ### Fixed
 
 - The native editor runs TypeScript 7's own language server (`tsc --lsp`)

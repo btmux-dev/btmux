@@ -224,6 +224,7 @@ pub fn settle(tasks: &mut [Task]) -> bool {
             } else if met(&tasks[index], tasks) {
                 let task = &mut tasks[index];
                 task.phase = Phase::Setup;
+                task.unblocked_at = Some(now());
                 task.request = None;
                 moved = true;
             }
@@ -379,6 +380,9 @@ mod tests {
         );
         // Started anyway.
         assert_eq!(phase(&tasks, 4), Phase::Setup);
+        assert!(tasks[3].unblocked_at.is_some());
+        // Canceled ones never unblocked.
+        assert_eq!(tasks[1].unblocked_at, None);
         // Drafts stay drafts, showing the dead link.
         assert_eq!(phase(&tasks, 5), Phase::Draft);
         assert!(dead(&tasks[4], &tasks).is_some());
@@ -389,9 +393,11 @@ mod tests {
             task(2, Phase::Blocked, &[(1, OnCancel::Cancel)]),
         ];
         assert!(!settle(&mut tasks));
+        assert_eq!(tasks[1].unblocked_at, None);
         tasks[0] = merged(1, Phase::Merged);
         assert!(settle(&mut tasks));
         assert_eq!(phase(&tasks, 2), Phase::Setup);
+        assert!(tasks[1].unblocked_at.is_some());
         assert!(!settle(&mut tasks));
     }
 

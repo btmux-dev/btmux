@@ -2051,7 +2051,11 @@ planner_implements: boolean, stages: Array<ReviewStage>, merge: MergeMode, plann
 /**
  * When its agents ask before acting.
  */
-permissions: Permissions, created_at: number, finished_at: number | null, phase: Phase, steps: Array<Step>,
+permissions: Permissions, created_at: number, finished_at: number | null,
+/**
+ * Unix seconds when its dependencies were met, if it was blocked on them.
+ */
+unblocked_at: number | null, phase: Phase, steps: Array<Step>,
 /**
  * Where it works: its worktree, branch, and window, created in setup.
  */
@@ -2155,7 +2159,11 @@ planner_implements: boolean, stages: Array<ReviewStage>, merge: MergeMode, plann
 /**
  * When its agents ask before acting.
  */
-permissions: Permissions, created_at: number, finished_at: number | null, phase: Phase, steps: Array<Step>,
+permissions: Permissions, created_at: number, finished_at: number | null,
+/**
+ * Unix seconds when its dependencies were met, if it was blocked on them.
+ */
+unblocked_at: number | null, phase: Phase, steps: Array<Step>,
 /**
  * Where it works: its worktree, branch, and window, created in setup.
  */

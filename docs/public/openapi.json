@@ -12779,6 +12779,15 @@
             "format": "int64",
             "minimum": 0
           },
+          "unblocked_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix seconds when its dependencies were met, if it was blocked on them.",
+            "minimum": 0
+          },
           "phase": {
             "$ref": "#/components/schemas/Phase"
           },
