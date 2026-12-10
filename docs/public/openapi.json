@@ -12059,7 +12059,7 @@
           },
           {
             "type": "object",
-            "description": "Replace a draft's request.",
+            "description": "Replace a draft's request, and with `epic`, move it into that epic,\nor out of its epic with `null`; without, it stays in its epic.",
             "required": [
               "request",
               "type"
@@ -12067,6 +12067,14 @@
             "properties": {
               "request": {
                 "$ref": "#/components/schemas/TaskRequest"
+              },
+              "epic": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "minimum": 0
               },
               "type": {
                 "type": "string",

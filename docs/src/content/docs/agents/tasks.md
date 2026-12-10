@@ -625,8 +625,10 @@ blocked task), and, for drafts, `start` and `update_draft`. Over REST the body i
 (`restart_step`); `mark_done` takes a `summary`, `set_merge` a `merge`
 (`auto` or `manual`), `set_dependencies` a `dependencies` list as
 `POST /api/tasks` takes it (`[{"task": 3, "on_cancel": "unblock"}]`;
-`on_cancel` defaults to `cancel`), and `update_draft` a `request` with the
-fields `POST /api/tasks` takes, without `draft` and `dependencies`.
+`on_cancel` defaults to `cancel`), `update_draft` a `request` with the
+fields `POST /api/tasks` takes, without `draft` and `dependencies`, and an
+optional `epic` to move the draft into (`null` takes it out; without it, the
+draft stays in its epic), and `set_epic` an `epic` (MCP: `epic_id`).
 `cancel` takes `keep_workspace` (`btmux task cancel --keep-workspace`),
 which leaves its workspace as a standalone one, its shell and first agent
 open. `duplicate` replies with the new draft. REST and MCP also accept an optional

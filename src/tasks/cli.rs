@@ -701,16 +701,10 @@ async fn edit(
             Ok(request) => Box::new(request),
             Err(error) => return fail(&error.to_string()),
         },
+        epic: epic.map(|EpicChoice(epic)| epic),
     };
     let path = format!("/api/tasks/{id}/action");
     let body = serde_json::to_value(action).unwrap();
-    if let Err(error) = request(profile, Method::POST, &path, Some(body), timeout).await {
-        return fail(&error);
-    }
-    let Some(EpicChoice(epic)) = epic else {
-        return 0;
-    };
-    let body = serde_json::to_value(TaskAction::SetEpic { epic }).unwrap();
     match request(profile, Method::POST, &path, Some(body), timeout).await {
         Ok(_) => 0,
         Err(error) => fail(&error),

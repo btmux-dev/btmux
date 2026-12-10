@@ -728,6 +728,7 @@ mod tests {
             .is_err());
         let update = |request| TaskAction::UpdateDraft {
             request: Box::new(request),
+            epic: None,
         };
         assert!(act(&state, caller, id, update(invalid.clone()))
             .await
@@ -823,6 +824,7 @@ mod tests {
             .unwrap();
         let update = TaskAction::UpdateDraft {
             request: Box::new(request()),
+            epic: None,
         };
         act(&state, caller, draft.id, update).await.unwrap();
         let error = act(

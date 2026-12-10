@@ -184,6 +184,8 @@ enum TaskActionName {
     BackToDraft,
     /// Save a new draft with a finished task's settings as it ran; returns it.
     Duplicate,
+    /// Move the task into the epic `epic_id`, or out of its epic without it; its next step's prompt follows.
+    SetEpic,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -209,6 +211,8 @@ struct TaskActionParams {
     merge: Option<tasks::MergeMode>,
     /// For set_dependencies: every task to wait for, as in create_task; empty for none.
     dependencies: Option<Vec<tasks::Dependency>>,
+    /// For set_epic: the epic to join (E3 is 3); omit it to leave the task's epic.
+    epic_id: Option<crate::epics::EpicId>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -884,6 +888,7 @@ impl BtmuxMcpServer {
             request: draft,
             merge,
             dependencies,
+            epic_id,
         }): Parameters<TaskActionParams>,
     ) -> Result<CallToolResult, ErrorData> {
         let action = match action {
@@ -920,6 +925,7 @@ impl BtmuxMcpServer {
                 request: Box::new(draft.ok_or_else(|| {
                     ErrorData::invalid_params("update_draft needs request", None)
                 })?),
+                epic: None,
             },
             TaskActionName::Start => TaskAction::Start {
                 request: draft.map(Box::new),
@@ -931,6 +937,7 @@ impl BtmuxMcpServer {
             },
             TaskActionName::BackToDraft => TaskAction::BackToDraft,
             TaskActionName::Duplicate => TaskAction::Duplicate,
+            TaskActionName::SetEpic => TaskAction::SetEpic { epic: epic_id },
         };
         let peer = parts
             .extensions

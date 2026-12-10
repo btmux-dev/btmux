@@ -359,3 +359,84 @@ async fn task_agents_drafts_join_their_tasks_epic() {
         .unwrap();
     assert_eq!(draft.epic, Some(id));
 }
+
+#[tokio::test]
+async fn drafts_keep_their_epic_when_edited_or_started() {
+    let (state, _scratch) = app().await;
+    let caller = TaskCaller::default();
+    let id = epic(&state, "").await;
+    let upstream = task_in(&state, Some(id)).await;
+    let draft = {
+        let mgr = state.read().await;
+        let after = crate::tasks::Dependency {
+            task: upstream,
+            on_cancel: Default::default(),
+        };
+        crate::tasks::submit_in(
+            &mgr,
+            crate::tasks::TaskRequest::Explicit(spec()),
+            &[after],
+            true,
+            Some(id),
+        )
+        .unwrap()
+    };
+    let get = |task: TaskId| {
+        let state = state.clone();
+        async move { state.read().await.tasks.get(task).unwrap() }
+    };
+    let edit = |title: &str, epic: Option<Option<EpicId>>| {
+        let mut request = spec();
+        request.title = title.into();
+        TaskAction::UpdateDraft {
+            request: Box::new(crate::tasks::TaskRequest::Explicit(request)),
+            epic,
+        }
+    };
+    let act = |task: TaskId, action: TaskAction| {
+        let state = state.clone();
+        async move { crate::tasks::control::act(&state, caller, task, action).await }
+    };
+
+    // An edit keeps the draft's epic unless it names another.
+    act(draft, edit("Renamed", None)).await.unwrap();
+    let task = get(draft).await;
+    assert_eq!((task.title.as_str(), task.epic), ("Renamed", Some(id)));
+    // A refused move changes nothing.
+    assert!(act(draft, edit("Again", Some(Some(99)))).await.is_err());
+    let task = get(draft).await;
+    assert_eq!((task.title.as_str(), task.epic), ("Renamed", Some(id)));
+    act(draft, edit("Out", Some(None))).await.unwrap();
+    assert_eq!(get(draft).await.epic, None);
+    act(draft, edit("In", Some(Some(id)))).await.unwrap();
+    assert_eq!(get(draft).await.epic, Some(id));
+    // As the CLI sends it: an absent epic keeps it, null leaves.
+    let json = serde_json::to_value(edit("Kept", None)).unwrap();
+    assert!(json.get("epic").is_none());
+    let left: TaskAction = serde_json::from_value(
+        serde_json::json!({"type": "update_draft", "request": json["request"], "epic": null}),
+    )
+    .unwrap();
+    assert!(matches!(
+        left,
+        TaskAction::UpdateDraft {
+            epic: Some(None),
+            ..
+        }
+    ));
+
+    // Started, it waits for its dependency, still in the epic.
+    act(draft, TaskAction::Start { request: None })
+        .await
+        .unwrap();
+    let task = get(draft).await;
+    assert_eq!((task.phase, task.epic), (Phase::Blocked, Some(id)));
+
+    // Start-all starts the rest the same way.
+    control::act(&state, caller, id, EpicAction::StartAll)
+        .await
+        .unwrap();
+    let task = get(upstream).await;
+    assert!(!matches!(task.phase, Phase::Draft), "{:?}", task.phase);
+    assert_eq!(task.epic, Some(id));
+}

@@ -1248,6 +1248,15 @@ pub struct TaskView {
     pub repo_name: Option<String>,
 }
 
+/// `Some(None)` for an explicit `null`, where an absent field is `None`.
+fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
 /// What can be done to a task.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -1295,8 +1304,19 @@ pub enum TaskAction {
     CleanUp { keep_branch: bool },
     /// Forget a finished task or a draft.
     Delete,
-    /// Replace a draft's request.
-    UpdateDraft { request: Box<TaskRequest> },
+    /// Replace a draft's request, and with `epic`, move it into that epic,
+    /// or out of its epic with `null`; without, it stays in its epic.
+    UpdateDraft {
+        request: Box<TaskRequest>,
+        #[serde(
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        #[cfg_attr(test, ts(optional, type = "number | null"))]
+        #[cfg_attr(test, schema(value_type = Option<u64>))]
+        epic: Option<Option<EpicId>>,
+    },
     /// Start a draft, keeping its number. An optional request replaces its
     /// settings as part of the same action. With dependencies not yet
     /// merged, it waits, blocked, until they are.
@@ -2937,17 +2957,23 @@ async fn act_inner(
             Ok(())
         }
         TaskAction::Delete => state.read().await.tasks.remove(id),
-        TaskAction::UpdateDraft { request } => {
+        TaskAction::UpdateDraft { request, epic } => {
             let mgr = state.read().await;
             let draft = draft_of(&mgr.tasks.profiles, *request, mgr.tasks_config())?;
             let updated = mgr.tasks.update(id, |task| {
                 if task.phase != Phase::Draft {
-                    return Err(NOT_DRAFT);
+                    return Err(NOT_DRAFT.to_string());
+                }
+                // Checked with the rest, so a refusal changes nothing.
+                let epic = epic.unwrap_or(task.epic);
+                if let Some(joined) = epic.filter(|e| task.epic != Some(*e)) {
+                    mgr.epics.check_joinable(joined)?;
                 }
                 *task = Task {
                     id,
                     created_at: task.created_at,
                     dependencies: std::mem::take(&mut task.dependencies),
+                    epic,
                     ..draft
                 };
                 Ok(())
@@ -2977,6 +3003,7 @@ async fn act_inner(
                 let mut started = Task {
                     id,
                     dependencies: task.dependencies.clone(),
+                    epic: task.epic,
                     ..started
                 };
                 begin(&mut started, request, tasks)?;
@@ -4758,6 +4785,7 @@ esac
             TaskAction::AddStages { stages: Vec::new() },
             TaskAction::UpdateDraft {
                 request: Box::new(explicit()),
+                epic: None,
             },
             TaskAction::Duplicate,
         ] {
@@ -4773,6 +4801,7 @@ esac
             second,
             TaskAction::UpdateDraft {
                 request: Box::new(explicit()),
+                epic: None,
             },
         )
         .await
