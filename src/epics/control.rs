@@ -317,9 +317,6 @@ pub async fn context(state: &AppState, id: EpicId) -> Result<EpicContext, String
     })
 }
 
-/// Creates an epic and its folder, with `index.md` from its body, and
-/// starts its planner if asked. A planner is refused from the panes of an
-/// unfinished task or another epic's planner.
 /// Why an epic wasn't created, or, with `created`, why its planner didn't
 /// start once it was.
 #[derive(Debug)]
@@ -355,6 +352,9 @@ impl std::fmt::Display for CreateError {
     }
 }
 
+/// Creates an epic and its folder, with `index.md` from its body, and
+/// starts its planner if asked. A planner is refused from the panes of an
+/// unfinished task or another epic's planner.
 pub async fn create(
     state: &AppState,
     caller: TaskCaller,
