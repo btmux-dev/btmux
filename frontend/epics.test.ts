@@ -1,0 +1,61 @@
+import { describe, expect, test } from 'bun:test';
+import {
+  epicProgress,
+  epicStatus,
+  formatTokens,
+  matchesEpicFilter,
+  progressText,
+  sortEpics,
+  tokenLevel,
+} from './src/lib/epics';
+import type { TaskView } from './src/generated/protocol';
+
+const task = (phase: TaskView['phase'], pr: 'merged' | null = null) =>
+  ({ phase, pr: pr && { status: pr } }) as unknown as TaskView;
+
+describe('epics', () => {
+  test('progress counts tasks by phase, merged apart from done', () => {
+    const tasks = [
+      task('merged'),
+      task('done', 'merged'),
+      task('done'),
+      task('running'),
+      task('setup'),
+      task('draft'),
+      task('canceled'),
+    ];
+    expect(progressText(epicProgress(tasks))).toBe('2 merged, 1 done, 2 running, 1 draft, 1 canceled');
+    expect(progressText(epicProgress([]))).toBe('No tasks yet');
+  });
+
+  test('an epic is open while a task is unfinished, else idle', () => {
+    expect(epicStatus({ state: 'open' }, [task('merged'), task('ready')])).toBe('open');
+    expect(epicStatus({ state: 'open' }, [task('merged'), task('canceled')])).toBe('idle');
+    expect(epicStatus({ state: 'open' }, [])).toBe('idle');
+    expect(epicStatus({ state: 'closed' }, [task('draft')])).toBe('closed');
+  });
+
+  test('tokens warn past the threshold, critical past twice it', () => {
+    expect(tokenLevel(40_000, 40_000)).toBe('normal');
+    expect(tokenLevel(40_001, 40_000)).toBe('warning');
+    expect(tokenLevel(80_001, 40_000)).toBe('critical');
+    expect(tokenLevel(1_000_000, 0)).toBe('normal');
+    expect(formatTokens(850)).toBe('~850 tokens');
+    expect(formatTokens(1_000)).toBe('~1k tokens');
+    expect(formatTokens(2_450)).toBe('~2.5k tokens');
+    expect(formatTokens(18_400)).toBe('~18k tokens');
+  });
+
+  test('filters name epics by title or number, and closed ones sort last', () => {
+    expect(matchesEpicFilter({ id: 3, title: 'Search' }, 'sear')).toBe(true);
+    expect(matchesEpicFilter({ id: 3, title: 'Search' }, 'E3')).toBe(true);
+    expect(matchesEpicFilter({ id: 3, title: 'Search' }, 'E33')).toBe(false);
+    const epics = [
+      { id: 1, state: 'closed', closed_at: 10 },
+      { id: 2, state: 'open', closed_at: null },
+      { id: 3, state: 'closed', closed_at: 20 },
+      { id: 4, state: 'open', closed_at: null },
+    ] as const;
+    expect(sortEpics([...epics]).map((e) => e.id)).toEqual([4, 2, 3, 1]);
+  });
+});

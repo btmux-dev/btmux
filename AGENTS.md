@@ -471,6 +471,15 @@ claims the epic under the tasks lock (`Epics::claim`, which `check_joinable`
 refuses) until it's gone or trashing failed; a new epic is listed only after
 its folder's first commit (`reserve`, then `add`). Both run detached from
 the request, as task actions do.
+In the Agents view, the Tasks tab folds each epic's tasks under one row and
+`/agents/epics/<id>` (`EpicPage.tsx`, under the Tasks tab) shows its page;
+progress and status are derived in `lib/epics.ts` as `Progress::of` does.
+Docs open in the native editor over the tab's last pane (`lastSession`),
+since the view shows no panes, keeping the shared buffers. History and diffs
+come from `GET /api/epics/{id}/history[/{commit}]` (`file_git`'s log and
+commit diff); `new_doc` and `revert` are epic actions that commit pending
+edits first, under `Epics::git`. `Quoted::tokens` records the included
+tokens a step launched with.
 
 ### Chat
 

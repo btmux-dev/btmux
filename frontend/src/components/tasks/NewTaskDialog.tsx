@@ -71,6 +71,8 @@ interface Props {
   promote?: Workspace | null;
   /** The task the workspace became. */
   onPromoted?: (task: number) => void;
+  /** The epic a new task joins unless changed, such as the epic page's. */
+  epic?: number | null;
 }
 
 /** A profile the form took its settings from, which the request names while they're unchanged. */
@@ -422,8 +424,22 @@ export function StageFields({
   );
 }
 
+const REPO_TIP = 'A directory in a Git repository, or a URL to clone into the clone directory ([tasks] clone-dir).';
+
 /** A repository's directory or URL, with a menu of the repositories panes are in. */
-export function RepoField({ value, onChange }: { value: string; onChange: (repo: string) => void }) {
+export function RepoField({
+  value,
+  onChange,
+  label = 'Repository',
+  tooltip = REPO_TIP,
+  isRequired = true,
+}: {
+  value: string;
+  onChange: (repo: string) => void;
+  label?: string;
+  tooltip?: string;
+  isRequired?: boolean;
+}) {
   const allSessions = useStore((s) => s.allSessions);
   // Main worktrees of panes' repos, for picking one quickly.
   const knownRepos = useMemo(() => {
@@ -436,9 +452,10 @@ export function RepoField({ value, onChange }: { value: string; onChange: (repo:
   return (
     <HStack gap={2} vAlign="end" wrap="wrap">
       <TextInput
-        label="Repository"
-        isRequired
-        labelTooltip="A directory in a Git repository, or a URL to clone into the clone directory ([tasks] clone-dir)."
+        label={label}
+        isRequired={isRequired}
+        isOptional={!isRequired}
+        labelTooltip={tooltip}
         value={value}
         onChange={onChange}
         placeholder="~/src/project or https://github.com/owner/project"
@@ -463,6 +480,30 @@ export function RepoField({ value, onChange }: { value: string; onChange: (repo:
         />
       )}
     </HStack>
+  );
+}
+
+const NO_EPIC = 'none';
+
+/** The epic a task belongs to, if any: open epics, and the one it's in. */
+function EpicField({ value, onChange }: { value: number | null; onChange: (epic: number | null) => void }) {
+  const epics = useStore((s) => s.epics);
+  const options = epics.filter((e) => e.state === 'open' || e.id === value);
+  if (!options.length) return null;
+  return (
+    <Selector
+      label="Epic"
+      isOptional
+      labelTooltip="An epic groups tasks toward one outcome. Its agents get the epic's docs in every prompt, and may edit them."
+      width={360}
+      hasSearch={options.length >= SEARCH_FROM}
+      options={[
+        { value: NO_EPIC, label: 'None' },
+        ...[...options].sort((a, b) => b.id - a.id).map((e) => ({ value: String(e.id), label: `E${e.id} ${e.title}` })),
+      ]}
+      value={value == null ? NO_EPIC : String(value)}
+      onChange={(next) => onChange(next === NO_EPIC ? null : Number(next))}
+    />
   );
 }
 
@@ -547,7 +588,16 @@ function useWorkspaceAgent(ws: Workspace | null | undefined): { cli: AgentCli; b
 }
 
 /** A task to queue: what to do, where, and which agents plan, implement, and review it. */
-export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete, promote, onPromoted }: Props) {
+export function NewTaskDialog({
+  isOpen,
+  onClose,
+  request,
+  draft,
+  onDelete,
+  promote,
+  onPromoted,
+  epic: presetEpic = null,
+}: Props) {
   const [spec, setSpec] = useState<TaskSpec>(loadDefaults);
   // The profile last applied or saved.
   const [profileName, setProfileName] = useState('');
@@ -556,6 +606,8 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete, promo
   // The tasks it waits for.
   const [dependencies, setDependencies] = useState<Dependency[]>([]);
   const tasks = useStore((s) => s.tasks);
+  // The epic it joins.
+  const [epic, setEpic] = useState<number | null>(null);
   // What the form was last opened for: a draft's number, or null for a new task.
   const shown = useRef<number | null>(null);
   const [submitting, setSubmitting] = useState<'start' | 'draft' | null>(null);
@@ -580,6 +632,7 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete, promo
   useLayoutEffect(() => {
     if (isOpen && !wasOpen.current) {
       setError(null);
+      setEpic(draft ? draft.epic : promote ? null : presetEpic);
       if (draft) {
         // Opened when the draft was, not as it changes.
         const opened = draftSpec(draft, profiles);
@@ -628,7 +681,7 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete, promo
       requestAnimationFrame(() => titleRef.current?.querySelector('input')?.focus());
     }
     wasOpen.current = isOpen;
-  }, [isOpen, draft, profiles, promote]);
+  }, [isOpen, draft, profiles, promote, presetEpic]);
 
   const update = (change: Partial<TaskSpec>) => setSpec((prev) => ({ ...prev, ...change }));
   const canSubmit = !submitting && spec.title.trim() !== '' && spec.repo.trim() !== '';
@@ -680,9 +733,16 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete, promo
     }
     const asked = requestOf(draft || mode === 'draft' ? spec : task);
     const changedDependencies = !!draft && JSON.stringify(dependencies) !== JSON.stringify(draft.dependencies);
-    let failure = changedDependencies
-      ? await request({ type: 'task_action', id: draft.id, action: { type: 'set_dependencies', dependencies } })
-      : null;
+    let failure =
+      draft && epic !== draft.epic
+        ? await request({ type: 'task_action', id: draft.id, action: { type: 'set_epic', epic } })
+        : null;
+    if (!failure && changedDependencies)
+      failure = await request({
+        type: 'task_action',
+        id: draft.id,
+        action: { type: 'set_dependencies', dependencies },
+      });
     if (!failure && draft) {
       failure = await request({
         type: 'task_action',
@@ -695,6 +755,7 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete, promo
         task: mode === 'draft' ? asked : task,
         draft: mode === 'draft',
         dependencies,
+        epic,
       });
     }
     setSubmitting(null);
@@ -910,6 +971,7 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete, promo
                   onChange={(value) => update({ permissions: value as Permissions })}
                 />
               </HStack>
+              {!promote && <EpicField value={epic} onChange={setEpic} />}
               {!promote && (
                 <DependencyPicker
                   value={dependencies}

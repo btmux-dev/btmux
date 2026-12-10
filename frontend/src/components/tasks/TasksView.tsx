@@ -33,7 +33,7 @@ import { Selector } from '@astryxdesign/core/Selector';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { ArrowLeft, ChevronDown, ChevronUp, ListTodo, Plus, X } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronRight, ChevronUp, ListTodo, Plus, X } from 'lucide-react';
 import clsx from 'clsx';
 import { NARROW_QUERY } from '../../lib/touch';
 import { getAnimations } from '../../state/configDefaults';
@@ -104,7 +104,19 @@ import type { Segment } from '../../lib/taskTimeline';
 import { FORGES, changeRef } from '../ForgeBadge';
 import { TaskAgent } from './TaskAgent';
 import { RouterLink } from '../RouterLink';
-import { workspacePath } from '../../lib/views';
+import { epicPath, workspacePath } from '../../lib/views';
+import { EpicPage, EpicTokens } from './EpicPage';
+import {
+  EPIC_STATUS_LABELS,
+  epicProgress,
+  epicStatus,
+  formatTokens,
+  matchesEpicFilter,
+  needsYou,
+  progressText,
+  sortEpics,
+} from '../../lib/epics';
+import type { EpicView } from '../../generated/protocol';
 
 interface Props {
   send: (msg: ClientMessage) => void;
@@ -117,6 +129,10 @@ interface Props {
   selectedId: number | null;
   /** Selects a task, or none; `replace` replaces the history entry. */
   onSelect: (id: number | null, replace?: boolean) => void;
+  /** The epic the URL shows, instead of a task. */
+  selectedEpicId?: number | null;
+  /** Shows an epic's page; `replace` replaces the history entry. */
+  onSelectEpic: (id: number, replace?: boolean) => void;
   /** The list or the timeline, from `useTasksLayout`. */
   layout: TasksLayout;
   /** Switches the layout; the timeline clears the selection. */
@@ -156,6 +172,9 @@ const FOLLOW_UPS: Partial<Record<Step['kind'], [string, string]>> = {
   fix_checks: ['failed checks', 'implementer'],
   resolve_conflicts: ['request to resolve conflicts', 'implementer'],
 };
+
+/** A row of the list: an epic, or a task. */
+type Entry = { epic: EpicView; task?: undefined } | { task: Task; epic?: undefined };
 
 export type TasksLayout = 'list' | 'timeline';
 const LAYOUT_KEY = 'btmux.tasks.layout';
@@ -246,6 +265,8 @@ export function TasksView({
   onLayoutChange,
   creating,
   onCreatingChange: setCreating,
+  selectedEpicId = null,
+  onSelectEpic,
 }: Props) {
   const stored = useStore((s) => s.tasks);
   const profiles = useStore((s) => s.taskProfiles);
@@ -265,7 +286,50 @@ export function TasksView({
     () => tasks.filter((task) => matchesTaskFilter(task, taskWorkspace(task, workspaces), filter)),
     [tasks, workspaces, filter],
   );
-  const allGroups = useMemo(() => groupTasks(shown), [shown]);
+  const epics = useStore((s) => s.epics);
+  const epicIds = useMemo(() => new Set(epics.map((e) => e.id)), [epics]);
+  const [showClosed, setShowClosed] = useState(false);
+  const filtering = filter.trim() !== '';
+  // Epics the list shows, each with its tasks: all of them if the filter names the epic, else those it matches.
+  const allEpics = useMemo(
+    () =>
+      sortEpics(epics).flatMap((epic) => {
+        const named = matchesEpicFilter(epic, filter);
+        const members = (named ? tasks : shown).filter((t) => t.epic === epic.id).sort((a, b) => a.id - b.id);
+        return named || members.length ? [{ epic, members }] : [];
+      }),
+    [epics, tasks, shown, filter],
+  );
+  // Closed epics wait behind a button, unless filtered for or selected.
+  const listedEpics = allEpics.filter(
+    ({ epic, members }) =>
+      epic.state !== 'closed' ||
+      showClosed ||
+      filtering ||
+      epic.id === selectedEpicId ||
+      members.some((t) => t.id === selectedId),
+  );
+  const closedHidden = allEpics.length - listedEpics.length;
+  // Tasks in epics show under them.
+  const allGroups = useMemo(
+    () => groupTasks(shown.filter((task) => task.epic == null || !epicIds.has(task.epic))),
+    [shown, epicIds],
+  );
+  const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set());
+  const toggleEpic = (id: number) =>
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  // A task selected in an epic unfolds it, once per selection.
+  const [unfoldedFor, setUnfoldedFor] = useState<number | null>(null);
+  if (selectedId !== unfoldedFor) {
+    setUnfoldedFor(selectedId);
+    const epic = tasks.find((task) => task.id === selectedId)?.epic;
+    if (epic != null && epicIds.has(epic) && !expanded.has(epic)) setExpanded(new Set(expanded).add(epic));
+  }
+  const isExpanded = (id: number, members: Task[]) => expanded.has(id) || (filtering && members.length > 0);
   // The finished group grows without bound: the list renders it a batch at a time.
   const [finishedLimit, setFinishedLimit] = useState(FINISHED_BATCH);
   const capped = useMemo(
@@ -279,14 +343,16 @@ export function TasksView({
     if (!timeline && capped.limit > finishedLimit) setFinishedLimit(capped.limit);
   }, [capped.limit, finishedLimit, timeline]);
   const showMoreFinished = useCallback(() => setFinishedLimit((limit) => limit + FINISHED_BATCH), []);
-  // In the order shown: by group in the list, newest first in the timeline.
-  const ordered = useMemo(
-    () =>
-      timeline
-        ? [...shown].sort((a, b) => b.created_at - a.created_at || b.id - a.id)
-        : groups.flatMap(([, members]) => members),
-    [groups, shown, timeline],
-  );
+  // In the order shown: epics and their unfolded tasks, then by group in the list; newest first in the timeline.
+  const ordered: Entry[] = timeline
+    ? [...shown].sort((a, b) => b.created_at - a.created_at || b.id - a.id).map((task) => ({ task }))
+    : [
+        ...listedEpics.flatMap(({ epic, members }) => [
+          { epic },
+          ...(isExpanded(epic.id, members) ? members.map((task) => ({ task })) : []),
+        ]),
+        ...groups.flatMap(([, members]) => members.map((task) => ({ task }))),
+      ];
   // The draft being amended, while it's still one.
   const [editingId, setEditingId] = useState<number | null>(null);
   const editing = tasks.find((task) => task.id === editingId && task.phase === 'draft') ?? null;
@@ -304,18 +370,22 @@ export function TasksView({
   const narrow = useMediaQuery(NARROW_QUERY);
   const alertWidth = useAlertWidth();
   // The timeline shows a task only once one is chosen; the list on wide screens, the first.
-  const selected = tasks.find((task) => task.id === selectedId) ?? (narrow || timeline ? undefined : ordered[0]);
-  const showList = !timeline && (!narrow || (!selected && tasks.length > 0));
+  const selectedEpic = epics.find((epic) => epic.id === selectedEpicId);
+  const fallback = narrow || timeline || selectedEpic ? undefined : ordered[0];
+  const selected = selectedEpic ? undefined : (tasks.find((task) => task.id === selectedId) ?? fallback?.task);
+  const shownEpic = selectedEpic ?? (selected ? undefined : fallback?.epic);
+  const nothing = tasks.length === 0 && epics.length === 0;
+  const showList = !timeline && (!narrow || (!selected && !shownEpic && !nothing));
   // The timeline keeps its toolbar with no tasks: narrow screens switch the layout back there.
-  const showTimeline = timeline && !selected;
-  const showDetail = timeline ? !!selected : !narrow || !!selected || tasks.length === 0;
+  const showTimeline = timeline && !selected && !shownEpic;
+  const showDetail = timeline ? !!selected || !!shownEpic : !narrow || !!selected || !!shownEpic || nothing;
 
   useImperativeHandle(
     keys,
     () => ({
       keyDown(e) {
         if (e.metaKey || e.ctrlKey || e.altKey) return false;
-        if (timeline && !selected && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.shiftKey) {
+        if (timeline && !selected && !shownEpic && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.shiftKey) {
           // Left and Right page the timeline by day, unless a field or a radio group has them.
           const target = e.target as Element;
           if (target !== e.currentTarget && !target.closest('[data-task-view]')) return false;
@@ -329,25 +399,33 @@ export function TasksView({
         const up = e.key === 'ArrowUp' || e.key === 'k';
         if (!down && !up) return false;
         // The timeline's rows are buttons, which Tab moves between.
-        if (timeline && !selected) return false;
+        if (timeline && !selected && !shownEpic) return false;
         const target = e.target as Element;
         // Dialogs over the tab and fields keep their keys.
         if (target !== e.currentTarget && !target.closest('[data-task-view]')) return false;
         if (target.closest(OWN_KEYS)) return false;
         e.preventDefault();
-        const index = selected ? ordered.indexOf(selected) : -1;
-        let next = index < 0 ? ordered[down ? 0 : ordered.length - 1] : ordered[index + (down ? 1 : -1)];
+        const index = ordered.findIndex((entry) =>
+          selected ? entry.task === selected : !!shownEpic && entry.epic === shownEpic,
+        );
+        let next: Entry | undefined =
+          index < 0 ? ordered[down ? 0 : ordered.length - 1] : ordered[index + (down ? 1 : -1)];
         // Down from the last finished task shown renders the next batch.
-        if (!next && down && !timeline && index >= 0 && hiddenFinished > 0) {
+        if (!next && down && !timeline && index >= 0 && hiddenFinished > 0 && selected) {
           const finished = allGroups.find(([group]) => group === 'finished')?.[1] ?? [];
-          next = finished[finished.indexOf(selected!) + 1];
-          if (next) showMoreFinished();
+          const task = finished[finished.indexOf(selected) + 1];
+          if (task) {
+            next = { task };
+            showMoreFinished();
+          }
         }
         if (!next) return true;
-        setSelectedId(next.id, true);
+        if (next.task) setSelectedId(next.task.id, true);
+        else onSelectEpic(next.epic.id, true);
+        const rowSelector = next.task ? `[data-task-row="${next.task.id}"]` : `[data-epic-row="${next.epic.id}"]`;
         const dialog = e.currentTarget;
         requestAnimationFrame(() => {
-          const row = document.querySelector<HTMLElement>(`[data-task-row="${next.id}"]`);
+          const row = document.querySelector<HTMLElement>(rowSelector);
           row?.scrollIntoView({ block: 'nearest' });
           // Focus follows into the list, as Down once entered the panel, and Tab goes on from there.
           // The detail's controls are replaced, and narrow screens hide the list: keep keys on the view.
@@ -358,7 +436,7 @@ export function TasksView({
         return true;
       },
     }),
-    [allGroups, hiddenFinished, ordered, selected, setSelectedId, showMoreFinished, timeline],
+    [allGroups, hiddenFinished, ordered, selected, shownEpic, setSelectedId, onSelectEpic, showMoreFinished, timeline],
   );
 
   const paneExists = (paneId: string | null) =>
@@ -405,7 +483,7 @@ export function TasksView({
         </div>
         {narrow && <TasksLayoutSwitch layout={layout} onChange={onLayoutChange} />}
       </HStack>
-      {shown.length === 0 && tasks.length > 0 && (
+      {shown.length === 0 && allEpics.length === 0 && !nothing && (
         <Text type="supporting" color="secondary">
           No tasks match the filter.
         </Text>
@@ -424,9 +502,61 @@ export function TasksView({
     </VStack>
   );
 
+  const taskRow = (task: Task, nested = false) => (
+    <TaskRow
+      key={task.id}
+      task={task}
+      tasks={tasks}
+      now={now}
+      isSelected={task === selected}
+      nested={nested}
+      onSelect={() => setSelectedId(task.id)}
+    />
+  );
+
   const list = (
     <VStack gap={3}>
       {toolbar}
+      {listedEpics.length > 0 && (
+        <List
+          density="compact"
+          data-epic-list
+          header={
+            <HStack gap={2} vAlign="center">
+              <Text type="label">Epics</Text>
+              <Text type="supporting" color="secondary" hasTabularNumbers>
+                {listedEpics.length}
+              </Text>
+            </HStack>
+          }
+        >
+          {listedEpics.flatMap(({ epic, members }) => {
+            const unfolded = isExpanded(epic.id, members);
+            return [
+              <EpicRow
+                key={`epic-${epic.id}`}
+                epic={epic}
+                tasks={tasks.filter((t) => t.epic === epic.id)}
+                isSelected={epic === shownEpic}
+                isExpanded={unfolded}
+                onSelect={() => onSelectEpic(epic.id)}
+                onToggle={() => toggleEpic(epic.id)}
+              />,
+              ...(unfolded ? members.map((task) => taskRow(task, true)) : []),
+            ];
+          })}
+        </List>
+      )}
+      {(closedHidden > 0 || (showClosed && allEpics.some(({ epic }) => epic.state === 'closed'))) && !filtering && (
+        <div>
+          <Button
+            label={showClosed ? 'Hide closed epics' : `Show closed epics (${closedHidden})`}
+            variant="ghost"
+            size="sm"
+            onClick={() => setShowClosed(!showClosed)}
+          />
+        </div>
+      )}
       {groups.map(([group, members]) => (
         <List
           key={group}
@@ -442,16 +572,7 @@ export function TasksView({
             </HStack>
           }
         >
-          {members.map((task) => (
-            <TaskRow
-              key={task.id}
-              task={task}
-              tasks={tasks}
-              now={now}
-              isSelected={task === selected}
-              onSelect={() => setSelectedId(task.id)}
-            />
-          ))}
+          {members.map((task) => taskRow(task))}
         </List>
       ))}
       {hiddenFinished > 0 && <ShowMoreFinished hidden={hiddenFinished} onShow={showMoreFinished} />}
@@ -495,6 +616,7 @@ export function TasksView({
           setConfirm({ ...deleteDraft(editing, tasks), id: editing.id });
         }}
         request={request}
+        epic={shownEpic?.state === 'open' ? shownEpic.id : null}
       />
       <AddReviewDialog
         task={tasks.find((task) => task.id === addingTo && canChangeStages(task)) ?? null}
@@ -520,14 +642,38 @@ export function TasksView({
           {shown.length > 0 && (
             <TaskTimeline tasks={shown} now={now} onSelect={(id) => setSelectedId(id)} keys={timelineKeys} />
           )}
-          {tasks.length === 0 && empty}
+          {nothing && empty}
         </VStack>
       )}
       {showDetail && (
         // The container the detail's split measures: the list or timeline may take part of the width. A size
         // container, as the stacked agent takes its height; flex-1 and the row's stretch give it both sizes.
         <div className="@container-size/detail flex min-h-0 min-w-0 flex-1 flex-col">
-          {selected ? (
+          {shownEpic ? (
+            <EpicPage
+              key={shownEpic.id}
+              epic={shownEpic}
+              tasks={tasks}
+              now={now}
+              request={request}
+              send={send}
+              taskRow={(task) => taskRow(task)}
+              onNewTask={() => setCreating(true)}
+              onDeleted={() => setSelectedId(null)}
+              back={
+                (narrow || timeline) && (
+                  <Button
+                    label={timeline ? 'Timeline' : 'All tasks'}
+                    icon={<ArrowLeft />}
+                    variant="ghost"
+                    size="sm"
+                    className="justify-self-start self-start"
+                    onClick={() => setSelectedId(null)}
+                  />
+                )
+              }
+            />
+          ) : selected ? (
             <TaskDetail
               key={selected.id}
               task={selected}
@@ -556,7 +702,7 @@ export function TasksView({
             />
           ) : (
             <VStack className="min-h-0 flex-1 overflow-auto" gap={4}>
-              {tasks.length === 0 && empty}
+              {nothing && empty}
             </VStack>
           )}
         </div>
@@ -623,17 +769,82 @@ function currentStage(task: Task): TaskStage | null {
   return task.phase === 'ready' || task.phase === 'merged' ? 'merge' : null;
 }
 
+/** An epic folded to one row: where it stands, its progress, and its tokens; unfolds to its tasks. */
+function EpicRow({
+  epic,
+  tasks,
+  isSelected,
+  isExpanded,
+  onSelect,
+  onToggle,
+}: {
+  epic: EpicView;
+  /** Its tasks. */
+  tasks: Task[];
+  isSelected: boolean;
+  isExpanded: boolean;
+  onSelect: () => void;
+  onToggle: () => void;
+}) {
+  const status = epicStatus(epic, tasks);
+  const waiting = needsYou(tasks);
+  return (
+    <ListItem
+      data-epic-row={epic.id}
+      isSelected={isSelected}
+      align="start"
+      startContent={
+        <IconButton
+          label={isExpanded ? `Fold E${epic.id}` : `Unfold E${epic.id}`}
+          icon={isExpanded ? <ChevronDown /> : <ChevronRight />}
+          variant="ghost"
+          size="sm"
+          isDisabled={tasks.length === 0}
+          onClick={onToggle}
+          data-epic-toggle={epic.id}
+        />
+      }
+      label={
+        <Text maxLines={1}>
+          <Text type="inherit" color="secondary" hasTabularNumbers>
+            E{epic.id}
+          </Text>{' '}
+          {epic.title}
+        </Text>
+      }
+      description={
+        <VStack gap={0.5}>
+          <HStack gap={1.5} vAlign="center" wrap="wrap">
+            {status !== 'open' && (
+              <Badge label={EPIC_STATUS_LABELS[status]} variant={status === 'idle' ? 'success' : 'neutral'} />
+            )}
+            {waiting > 0 && <Badge label={`${waiting} need${waiting === 1 ? 's' : ''} you`} variant="warning" />}
+            <Text type="supporting" maxLines={1} data-epic-row-progress>
+              {progressText(epicProgress(tasks))}
+            </Text>
+          </HStack>
+        </VStack>
+      }
+      endContent={<EpicTokens tokens={epic.tokens} label={formatTokens(epic.tokens).replace(' tokens', '')} />}
+      onClick={onSelect}
+    />
+  );
+}
+
 function TaskRow({
   task,
   tasks,
   now,
   isSelected,
+  nested = false,
   onSelect,
 }: {
   task: Task;
   tasks: Task[];
   now: number;
   isSelected: boolean;
+  /** Listed under its epic. */
+  nested?: boolean;
   onSelect: () => void;
 }) {
   const animate = useAnimate(task);
@@ -645,6 +856,7 @@ function TaskRow({
     <ListItem
       data-task-row={task.id}
       isSelected={isSelected}
+      className={nested ? 'ml-8' : undefined}
       align="start"
       label={
         <Text maxLines={1}>
@@ -1144,7 +1356,8 @@ function TaskFacts({ task, now, act, isBusy }: { task: Task; now: number } & Pic
   const time = taskTime(task, now);
   const workspace = useTaskWorkspace(task);
   const epic = useStore((s) => (task.epic == null ? undefined : s.epics.find((e) => e.id === task.epic)));
-  const warnTokens = useStore((s) => s.config?.epic_context_warn_tokens ?? 40000);
+  // What its current step's prompt quoted from its epic.
+  const quoted = [...task.steps].reverse().find((step) => step.launched)?.quoted;
   const cleanedUp = workspace?.phase === 'cleaned_up';
   const switchable = !['draft', 'blocked', 'merged', 'done', 'canceled'].includes(task.phase) && !cleanedUp;
   const profile = task.request && 'profile' in task.request ? task.request.profile.trim() : null;
@@ -1155,17 +1368,23 @@ function TaskFacts({ task, now, act, isBusy }: { task: Task; now: number } & Pic
     [
       'Epic',
       task.epic != null && (
-        <HStack key="epic" gap={2} vAlign="center" data-task-epic="">
-          <Text>
+        <HStack key="epic" gap={2} vAlign="center" wrap="wrap" data-task-epic="">
+          <Link href={epicPath(task.epic)} as={RouterLink} data-task-epic-link>
             E{task.epic}
             {epic && ` ${epic.title}`}
+          </Link>
+          {epic && <EpicTokens tokens={epic.tokens} label={`${formatTokens(epic.tokens)} of context`} />}
+        </HStack>
+      ),
+    ],
+    [
+      'Step context',
+      quoted?.tokens != null && (
+        <HStack key="quoted" gap={2} vAlign="center" data-task-step-tokens={quoted.tokens}>
+          <EpicTokens tokens={quoted.tokens} label={`${formatTokens(quoted.tokens)} at launch`} />
+          <Text type="supporting" color="secondary" className="btm-mono">
+            E{quoted.epic} at {quoted.commit.slice(0, 7)}
           </Text>
-          {epic && warnTokens > 0 && epic.tokens > warnTokens && (
-            <Badge
-              variant={epic.tokens > 2 * warnTokens ? 'error' : 'warning'}
-              label={`~${Math.round(epic.tokens / 1000)}k tokens of context`}
-            />
-          )}
         </HStack>
       ),
     ],

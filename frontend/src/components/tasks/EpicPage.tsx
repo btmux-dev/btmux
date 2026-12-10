@@ -1,0 +1,726 @@
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { HStack, VStack, Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
+import { List, ListItem } from '@astryxdesign/core/List';
+import { Button } from '@astryxdesign/core/Button';
+import { Text } from '@astryxdesign/core/Text';
+import { Badge } from '@astryxdesign/core/Badge';
+import { Banner } from '@astryxdesign/core/Banner';
+import { Tooltip } from '@astryxdesign/core/Tooltip';
+import { InfoTip } from '@astryxdesign/core/InfoTip';
+import { Switch } from '@astryxdesign/core/Switch';
+import { TabList, Tab } from '@astryxdesign/core/TabList';
+import { EmptyState } from '@astryxdesign/core/EmptyState';
+import { Icon } from '@astryxdesign/core/Icon';
+import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import { TextInput } from '@astryxdesign/core/TextInput';
+import { FileText, ListTodo, Plus } from 'lucide-react';
+import type { Doc, EpicAction, EpicView, TaskView as Task } from '../../generated/protocol';
+import type { GitCommitDiffResult, GitLogCommit, GitLogResult } from '../../protocol/file-messages';
+import type { ClientMessage } from '../../protocol/messages';
+import { useStore } from '../../state/store';
+import { dialogSize } from '../../lib/dialogSize';
+import { layerTakesEscape } from '../../lib/layerEscape';
+import { formatSince } from '../../lib/agentGroups';
+import { lastSession, showPanes } from '../../lib/views';
+import {
+  EPIC_STATUS_LABELS,
+  TOKENS_TIP,
+  docPath,
+  epicProgress,
+  epicStatus,
+  formatTokens,
+  progressText,
+  tokenLevel,
+  unfinished,
+  type EpicStatus,
+} from '../../lib/epics';
+import { chunkDiffs, DiffRows } from '../files/DiffRows';
+
+type Section = 'tasks' | 'docs' | 'history';
+
+const STATUS_BADGE: Record<EpicStatus, 'info' | 'neutral' | 'success'> = {
+  open: 'info',
+  idle: 'success',
+  closed: 'neutral',
+};
+
+const LEVEL_BADGE = { normal: 'neutral', warning: 'warning', critical: 'error' } as const;
+
+interface Confirm {
+  title: string;
+  description: string;
+  actionLabel: string;
+  /** A switch that changes the action. */
+  option?: { label: string; tip: string };
+  action: (on: boolean) => EpicAction;
+}
+
+interface Props {
+  epic: EpicView;
+  /** Every task, for the epic's. */
+  tasks: Task[];
+  now: number;
+  request: (msg: ClientMessage) => Promise<string | null>;
+  send: (msg: ClientMessage) => void;
+  /** A task's row, as the Tasks tab lists it. */
+  taskRow: (task: Task) => ReactNode;
+  /** Opens the New task form, preset to this epic. */
+  onNewTask: () => void;
+  /** Called once the epic is deleted. */
+  onDeleted: () => void;
+  /** Leads back to the list, where it doesn't show beside it. */
+  back: ReactNode;
+}
+
+/** The estimated included tokens, in the warning or critical color past `[epics] context-warn-tokens`. */
+export function EpicTokens({ tokens, label }: { tokens: number; label?: string }) {
+  const warn = useStore((s) => s.config?.epic_context_warn_tokens ?? 40000);
+  const level = tokenLevel(tokens, warn);
+  return (
+    <Tooltip content={TOKENS_TIP}>
+      <span className="inline-flex" data-epic-tokens={tokens} data-epic-token-level={level}>
+        <Badge variant={LEVEL_BADGE[level]} label={label ?? formatTokens(tokens)} />
+      </span>
+    </Tooltip>
+  );
+}
+
+/** An epic's page: where it stands, its group actions, its tasks, its docs, and their history. */
+export function EpicPage({ epic, tasks, now, request, send, taskRow, onNewTask, onDeleted, back }: Props) {
+  const mine = useMemo(() => tasks.filter((t) => t.epic === epic.id).sort((a, b) => a.id - b.id), [tasks, epic.id]);
+  const progress = epicProgress(mine);
+  const status = epicStatus(epic, mine);
+  const [section, setSection] = useState<Section>('tasks');
+  const panel = useId();
+  const [confirm, setConfirm] = useState<Confirm | null>(null);
+  const [error, setError] = useState<{ title: string; description: string } | null>(null);
+  const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
+  const sent = useRef(new Set<string>());
+
+  /** Runs an action once at a time per kind; true if it succeeded. */
+  const act = async (action: EpicAction, failure: string): Promise<boolean> => {
+    const key = action.type;
+    if (sent.current.has(key)) return false;
+    sent.current.add(key);
+    setBusy(new Set(sent.current));
+    try {
+      const refused = await request({ type: 'epic_action', id: epic.id, action });
+      if (refused) {
+        setError({ title: failure, description: refused });
+        return false;
+      }
+      setError(null);
+      if (action.type === 'delete') onDeleted();
+      return true;
+    } finally {
+      sent.current.delete(key);
+      setBusy(new Set(sent.current));
+    }
+  };
+  const isBusy = (type: EpicAction['type']) => busy.has(type);
+
+  const open = mine.filter(unfinished);
+  const drafts = mine.filter((t) => t.phase === 'draft');
+  const closed = epic.state === 'closed';
+  const actions = (
+    <HStack gap={2} wrap="wrap" data-epic-actions>
+      {!closed && drafts.length > 0 && (
+        <Button
+          label="Start all"
+          size="sm"
+          variant="primary"
+          tooltip="Starts every draft. Tasks waiting for others stay blocked until those merge."
+          isDisabled={isBusy('start_all')}
+          onClick={() => void act({ type: 'start_all' }, "Can't start every draft")}
+        />
+      )}
+      {!closed && open.length > 0 && (
+        <Button
+          label="Cancel all"
+          size="sm"
+          variant="secondary"
+          isDisabled={isBusy('cancel_all')}
+          onClick={() =>
+            setConfirm({
+              title: `Cancel E${epic.id}'s tasks?`,
+              description: `Cancels its ${open.length} unfinished ${open.length === 1 ? 'task' : 'tasks'}, drafts included, one at a time. Running tasks stop their agents; their worktrees, branches, and pull requests stay until you clean up.`,
+              actionLabel: 'Cancel all',
+              action: () => ({ type: 'cancel_all' }),
+            })
+          }
+        />
+      )}
+      {!closed && (
+        <Button
+          label="Close"
+          size="sm"
+          variant="secondary"
+          isDisabled={isBusy('close')}
+          onClick={() =>
+            setConfirm({
+              title: `Close E${epic.id}?`,
+              description: open.length
+                ? `It has ${open.length} unfinished ${open.length === 1 ? 'task' : 'tasks'}, so it can't close unless they're canceled. Its docs stay, and you can reopen it.`
+                : 'No task can join it until you reopen it. Its docs stay.',
+              actionLabel: 'Close epic',
+              option: open.length
+                ? {
+                    label: 'Cancel its unfinished tasks',
+                    tip: 'Cancels them first, as Cancel all does, then closes the epic.',
+                  }
+                : undefined,
+              action: (cancel_tasks) => ({ type: 'close', cancel_tasks }),
+            })
+          }
+        />
+      )}
+      {closed && (
+        <Button
+          label="Reopen"
+          size="sm"
+          variant="secondary"
+          isDisabled={isBusy('reopen')}
+          onClick={() => void act({ type: 'reopen' }, "Can't reopen the epic")}
+        />
+      )}
+      {status !== 'open' && (
+        <Button
+          label="Delete"
+          size="sm"
+          variant="ghost"
+          isDisabled={isBusy('delete')}
+          onClick={() =>
+            setConfirm({
+              title: `Delete E${epic.id}?`,
+              description: `Moves its docs folder to the trash. Its ${mine.length === 1 ? 'task stays and leaves' : 'tasks stay and leave'} the epic.`,
+              actionLabel: 'Delete',
+              action: () => ({ type: 'delete' }),
+            })
+          }
+        />
+      )}
+    </HStack>
+  );
+
+  return (
+    <VStack gap={4} className="min-h-0 min-w-0 flex-1 overflow-auto" data-epic-page={epic.id}>
+      <EpicConfirm
+        confirm={confirm}
+        onClose={() => setConfirm(null)}
+        onAction={(action) => {
+          setConfirm(null);
+          void act(action, action.type === 'close' ? "Can't close the epic" : "Can't change the epic");
+        }}
+      />
+      {back}
+      <VStack gap={1}>
+        <HStack gap={2} vAlign="center" wrap="wrap">
+          <Text type="large" hasTabularNumbers className="min-w-0 [overflow-wrap:anywhere]">
+            E{epic.id} {epic.title}
+          </Text>
+          <Badge label={EPIC_STATUS_LABELS[status]} variant={STATUS_BADGE[status]} />
+          <EpicTokens tokens={epic.tokens} />
+        </HStack>
+        <Text type="supporting" color="secondary" data-epic-progress>
+          {progressText(progress)} · created {formatSince(epic.created_at, now)} ago
+          {epic.closed_at != null && ` · closed ${formatSince(epic.closed_at, now)} ago`}
+        </Text>
+      </VStack>
+      {error && (
+        <div data-epic-error>
+          <Banner status="error" title={error.title} description={error.description} onDismiss={() => setError(null)} />
+        </div>
+      )}
+      {actions}
+      <TabList
+        role="tablist"
+        value={section}
+        onChange={(value) => setSection(value as Section)}
+        aria-label="Epic sections"
+      >
+        <Tab value="tasks" label={`Tasks (${mine.length})`} panelId={panel} />
+        <Tab value="docs" label={`Docs (${epic.docs.length})`} panelId={panel} />
+        <Tab value="history" label="History" panelId={panel} />
+      </TabList>
+      <div id={panel} role="tabpanel" aria-label={section} className="min-w-0">
+        {section === 'tasks' && (
+          <VStack gap={2} data-epic-tasks>
+            <HStack hAlign="end">
+              {!closed && <Button label="New task" icon={<Plus />} size="sm" variant="secondary" onClick={onNewTask} />}
+            </HStack>
+            {mine.length ? (
+              <List density="compact">{mine.map(taskRow)}</List>
+            ) : (
+              <EmptyState
+                icon={<Icon icon={ListTodo} size="lg" color="secondary" />}
+                title="No tasks yet"
+                description={
+                  closed
+                    ? 'Reopen the epic to add tasks to it.'
+                    : 'Tasks in this epic get its docs in every prompt. Create one here, or with btmux task create --epic.'
+                }
+              />
+            )}
+          </VStack>
+        )}
+        {section === 'docs' && <EpicDocs epic={epic} request={request} send={send} />}
+        {section === 'history' && <EpicHistory epic={epic} now={now} request={request} />}
+      </div>
+    </VStack>
+  );
+}
+
+/** A confirmation, with a switch when the action has an option. */
+function EpicConfirm({
+  confirm,
+  onClose,
+  onAction,
+}: {
+  confirm: Confirm | null;
+  onClose: () => void;
+  onAction: (action: EpicAction) => void;
+}) {
+  const [on, setOn] = useState(false);
+  useEffect(() => setOn(false), [confirm]);
+  return (
+    <Dialog
+      isOpen={confirm !== null}
+      onOpenChange={(value) => {
+        if (!value) onClose();
+      }}
+      {...dialogSize('S')}
+      onKeyDown={(e: React.KeyboardEvent) => {
+        if (layerTakesEscape(e)) return;
+        // React bubbles portal events to the Agents view's handler.
+        e.stopPropagation();
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          onClose();
+        }
+      }}
+    >
+      <Layout
+        header={<DialogHeader title={confirm?.title ?? ''} onOpenChange={(value) => !value && onClose()} />}
+        content={
+          <LayoutContent padding={4}>
+            <VStack gap={3} data-epic-confirm>
+              <Text>{confirm?.description}</Text>
+              {confirm?.option && (
+                <Switch
+                  label={confirm.option.label}
+                  labelTooltip={confirm.option.tip}
+                  size="sm"
+                  value={on}
+                  onChange={setOn}
+                />
+              )}
+            </VStack>
+          </LayoutContent>
+        }
+        footer={
+          <LayoutFooter hasDivider>
+            <HStack gap={2} hAlign="end">
+              <Button label="Back" variant="secondary" onClick={onClose} />
+              <Button
+                label={confirm?.actionLabel ?? ''}
+                variant="destructive"
+                onClick={() => confirm && onAction(confirm.action(on))}
+              />
+            </HStack>
+          </LayoutFooter>
+        }
+      />
+    </Dialog>
+  );
+}
+
+/** Opens `path` in the native editor over this tab's last pane, and shows it. */
+function useOpenDoc(send: (msg: ClientMessage) => void) {
+  const navigate = useNavigate();
+  return (path: string) => {
+    const store = useStore.getState();
+    const session = lastSession(store.allSessions);
+    const window = session?.windows[session.active_window];
+    const pane = window?.panes[window.active_pane];
+    if (!pane) {
+      store.showToast('No pane to open the doc over', 'error');
+      return;
+    }
+    send({ type: 'editor_view', pane_id: pane.id, op: { kind: 'open', path, line: null } });
+    // This tab's other surfaces over the pane would hide it.
+    store.hideEditorSurfaces(pane.id);
+    showPanes(navigate, store.allSessions);
+  };
+}
+
+/** The docs in prompt order, included ones apart from those by reference, each with its switch. */
+function EpicDocs({
+  epic,
+  request,
+  send,
+}: {
+  epic: EpicView;
+  request: (msg: ClientMessage) => Promise<string | null>;
+  send: (msg: ClientMessage) => void;
+}) {
+  const openDoc = useOpenDoc(send);
+  const [creating, setCreating] = useState(false);
+  // Docs whose switch awaits its result.
+  const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
+  const included = epic.docs.filter((d) => d.included);
+  const referenced = epic.docs.filter((d) => !d.included);
+  const open = (doc: string) => {
+    const path = docPath(epic, doc);
+    if (path) openDoc(path);
+  };
+  const toggle = async (doc: Doc, include: boolean) => {
+    setPending((prev) => new Set(prev).add(doc.path));
+    const failure = await request({
+      type: 'epic_action',
+      id: epic.id,
+      action: include ? { type: 'include', doc: doc.path } : { type: 'reference', doc: doc.path },
+    });
+    setPending((prev) => {
+      const next = new Set(prev);
+      next.delete(doc.path);
+      return next;
+    });
+    if (failure) useStore.getState().showToast(`Can't change ${doc.path}: ${failure}`, 'error');
+  };
+  const row = (doc: Doc) => (
+    <ListItem
+      key={doc.path}
+      data-epic-doc={doc.path}
+      label={<Text className="btm-mono [overflow-wrap:anywhere]">{doc.path}</Text>}
+      description={doc.first_line || undefined}
+      onClick={() => open(doc.path)}
+      endContent={
+        <HStack gap={3} vAlign="center" className="shrink-0">
+          <Text type="supporting" color="secondary" hasTabularNumbers data-epic-doc-tokens={doc.tokens}>
+            {formatTokens(doc.tokens)}
+          </Text>
+          {/* A click on the switch isn't one on the row. */}
+          <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+            <Switch
+              label="Included"
+              size="sm"
+              value={doc.included}
+              isLoading={pending.has(doc.path)}
+              onChange={(on) => void toggle(doc, on)}
+            />
+          </span>
+        </HStack>
+      }
+    />
+  );
+  return (
+    <VStack gap={4} data-epic-docs>
+      <NewDocDialog
+        isOpen={creating}
+        onClose={() => setCreating(false)}
+        create={async (doc) => {
+          const failure = await request({ type: 'epic_action', id: epic.id, action: { type: 'new_doc', doc } });
+          if (!failure) open(doc);
+          return failure;
+        }}
+      />
+      <HStack gap={2} vAlign="center" hAlign="between" wrap="wrap">
+        <Text type="supporting" color="secondary" className="min-w-0 flex-1">
+          Click a doc to edit it in the native editor over your last pane. btmux commits edits once the folder is quiet
+          for 10 seconds.
+        </Text>
+        <Button label="New doc" icon={<Plus />} size="sm" variant="secondary" onClick={() => setCreating(true)} />
+      </HStack>
+      <List
+        density="compact"
+        data-epic-docs-included
+        header={
+          <HStack gap={2} vAlign="center">
+            <Text type="label">Included</Text>
+            <InfoTip
+              label="About included docs"
+              content="Quoted in full in every prompt of the epic's agents, in link order: index.md first, then what it links to, then docs nothing links to, by name."
+            />
+            <EpicTokens tokens={epic.tokens} />
+          </HStack>
+        }
+      >
+        {included.map(row)}
+      </List>
+      {included.length === 0 && (
+        <Text type="supporting" color="secondary">
+          No doc is included: prompts list them all by path and first line.
+        </Text>
+      )}
+      {referenced.length > 0 && (
+        <List
+          density="compact"
+          data-epic-docs-referenced
+          header={
+            <HStack gap={2} vAlign="center">
+              <Text type="label">By reference</Text>
+              <InfoTip
+                label="About docs by reference"
+                content="Listed in prompts by path and first line only, for agents to read when they need them. Their tokens don't count toward the total."
+              />
+            </HStack>
+          }
+        >
+          {referenced.map(row)}
+        </List>
+      )}
+      {epic.docs.length === 0 && (
+        <EmptyState
+          icon={<Icon icon={FileText} size="lg" color="secondary" />}
+          title="No docs"
+          description="The epic's folder has no Markdown docs."
+        />
+      )}
+      {epic.dir && (
+        <Text type="supporting" color="secondary" className="btm-mono [overflow-wrap:anywhere]">
+          {epic.dir}
+        </Text>
+      )}
+    </VStack>
+  );
+}
+
+/** Names a new doc. */
+function NewDocDialog({
+  isOpen,
+  onClose,
+  create,
+}: {
+  isOpen: boolean;
+  onClose: () => void;
+  create: (doc: string) => Promise<string | null>;
+}) {
+  const [name, setName] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  useEffect(() => {
+    if (isOpen) {
+      setName('');
+      setError(null);
+    }
+  }, [isOpen]);
+  const doc = name.trim().replace(/^\.\//, '');
+  const path = doc && !doc.endsWith('.md') ? `${doc}.md` : doc;
+  const submit = async () => {
+    if (!path || submitting) return;
+    setSubmitting(true);
+    const failure = await create(path);
+    setSubmitting(false);
+    if (failure) setError(failure);
+    else onClose();
+  };
+  return (
+    <Dialog
+      isOpen={isOpen}
+      onOpenChange={(value) => {
+        if (!value) onClose();
+      }}
+      purpose="form"
+      {...dialogSize('S')}
+      onKeyDown={(e: React.KeyboardEvent) => {
+        if (layerTakesEscape(e)) return;
+        e.stopPropagation();
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          onClose();
+        }
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          void submit();
+        }
+      }}
+    >
+      <Layout
+        header={<DialogHeader title="New doc" onOpenChange={(value) => !value && onClose()} />}
+        content={
+          <LayoutContent padding={4}>
+            <VStack gap={3}>
+              <TextInput
+                label="Path"
+                isRequired
+                labelTooltip="Relative to the epic's folder, such as design.md or specs/api.md. Link it from index.md to quote it in that order; docs nothing links to come last."
+                value={name}
+                onChange={setName}
+                placeholder="design.md"
+                controlClassName="btm-mono"
+                hasAutoFocus
+              />
+              {error && <Banner status="error" title="Can't create the doc" description={error} />}
+            </VStack>
+          </LayoutContent>
+        }
+        footer={
+          <LayoutFooter hasDivider>
+            <HStack gap={2} hAlign="end">
+              <Button label="Cancel" variant="secondary" isDisabled={submitting} onClick={onClose} />
+              <Button
+                label="Create and edit"
+                variant="primary"
+                isDisabled={!path}
+                isLoading={submitting}
+                onClick={() => void submit()}
+              />
+            </HStack>
+          </LayoutFooter>
+        }
+      />
+    </Dialog>
+  );
+}
+
+async function fetchJson<T>(url: string): Promise<T> {
+  const response = await fetch(url, { cache: 'no-store' });
+  if (!response.ok) throw new Error((await response.text()) || response.statusText);
+  return (await response.json()) as T;
+}
+
+/** The folder's commits, newest first, each with its diff and a revert. */
+function EpicHistory({
+  epic,
+  now,
+  request,
+}: {
+  epic: EpicView;
+  now: number;
+  request: (msg: ClientMessage) => Promise<string | null>;
+}) {
+  const [log, setLog] = useState<GitLogResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [reverting, setReverting] = useState<GitLogCommit | null>(null);
+  // Again with each new head, so commits show as they're made.
+  useEffect(() => {
+    let current = true;
+    fetchJson<GitLogResult>(`/api/epics/${epic.id}/history`)
+      .then((result) => {
+        if (!current) return;
+        setLog(result);
+        setError(null);
+      })
+      .catch((failure: Error) => current && setError(failure.message));
+    return () => {
+      current = false;
+    };
+  }, [epic.id, epic.head]);
+
+  const revert = async (commit: GitLogCommit) => {
+    setReverting(null);
+    const failure = await request({
+      type: 'epic_action',
+      id: epic.id,
+      action: { type: 'revert', commit: commit.id },
+    });
+    if (failure) useStore.getState().showToast(`Can't revert: ${failure}`, 'error');
+    else useStore.getState().showToast(`Reverted ${commit.short_id}: ${commit.summary}`, 'success');
+  };
+
+  if (error) return <Banner status="error" title="Can't read the epic's history" description={error} />;
+  if (!log) return null;
+  return (
+    <VStack gap={2} data-epic-history>
+      <EpicConfirm
+        confirm={
+          reverting && {
+            title: `Revert ${reverting.short_id}?`,
+            description: `Undoes “${reverting.summary}” with a new commit, keeping later edits. It's refused if later edits changed the same lines.`,
+            actionLabel: 'Revert',
+            action: () => ({ type: 'revert', commit: reverting.id }),
+          }
+        }
+        onClose={() => setReverting(null)}
+        onAction={() => reverting && void revert(reverting)}
+      />
+      <List density="compact">
+        {log.commits.map((commit) => (
+          <VStack key={commit.id} gap={1}>
+            <ListItem
+              data-epic-commit={commit.id}
+              isSelected={expanded === commit.id}
+              label={commit.summary}
+              description={
+                <Text type="supporting" color="secondary" hasTabularNumbers>
+                  <span className="btm-mono">{commit.short_id}</span> · {commit.author} ·{' '}
+                  {formatSince(commit.timestamp, now)} ago
+                </Text>
+              }
+              onClick={() => setExpanded(expanded === commit.id ? null : commit.id)}
+              endContent={
+                // The first commit created the folder, so there's nothing to revert to.
+                commit.parents.length > 0 ? (
+                  <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                    <Button label="Revert" size="sm" variant="ghost" onClick={() => setReverting(commit)} />
+                  </span>
+                ) : undefined
+              }
+            />
+            {expanded === commit.id && <CommitDiff epic={epic.id} commit={commit.id} />}
+          </VStack>
+        ))}
+      </List>
+      {log.truncated && (
+        <Text type="supporting" color="secondary">
+          Older commits aren't listed. The folder is a Git repository: {epic.dir}
+        </Text>
+      )}
+    </VStack>
+  );
+}
+
+function CommitDiff({ epic, commit }: { epic: number; commit: string }) {
+  const [diff, setDiff] = useState<GitCommitDiffResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let current = true;
+    fetchJson<GitCommitDiffResult>(`/api/epics/${epic}/history/${commit}`)
+      .then((result) => current && setDiff(result))
+      .catch((failure: Error) => current && setError(failure.message));
+    return () => {
+      current = false;
+    };
+  }, [epic, commit]);
+  const chunks = useMemo(() => (diff ? chunkDiffs(diff.files.map((file) => file.hunks)) : []), [diff]);
+  if (error) return <Banner status="error" title="Can't read the commit" description={error} />;
+  if (!diff) return null;
+  return (
+    <VStack gap={3} className="btm-mono rounded-md border border-default p-3 text-sm" data-epic-diff={commit}>
+      {diff.files.map((file, index) => (
+        <VStack key={file.path} gap={1}>
+          <HStack gap={2} vAlign="center">
+            <Text weight="medium" className="[overflow-wrap:anywhere]">
+              {file.old_path ? `${file.old_path} → ${file.path}` : file.path}
+            </Text>
+            <Text size="sm" hasTabularNumbers className="text-green-vivid">
+              +{file.additions}
+            </Text>
+            <Text size="sm" hasTabularNumbers className="text-red-vivid">
+              −{file.deletions}
+            </Text>
+          </HStack>
+          {file.is_binary ? (
+            <Text type="supporting" color="secondary">
+              Binary
+            </Text>
+          ) : (
+            <DiffRows chunks={chunks[index]} />
+          )}
+          {file.truncated && (
+            <Text type="supporting" color="secondary">
+              Cut short.
+            </Text>
+          )}
+        </VStack>
+      ))}
+      {diff.total_files > diff.files.length && (
+        <Text type="supporting" color="secondary">
+          {diff.total_files - diff.files.length} more files changed.
+        </Text>
+      )}
+    </VStack>
+  );
+}
