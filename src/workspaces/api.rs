@@ -123,7 +123,7 @@ pub(crate) async fn get_workspace(
     tag = "Workspaces",
     operation_id = "act-on-a-workspace",
     summary = "Act on a workspace",
-    description = "Opens its window again, retries its setup or agent, checks its Git state, cleans it up, or deletes a cleaned-up one. A cleanup is refused while it has uncommitted changes, commits no other branch, tag, or remote branch has on the branch it would delete (none with `keep_branch`) or on a detached HEAD, programs running in its panes (but the CLI that asks), or Git can't check, unless `force`: the refusal lists them. A task's workspace takes only `open` and `refresh`.",
+    description = "Opens its window again, retries its setup or agent, checks its Git state, cleans it up, deletes a cleaned-up one, or promotes it to a task (`promote`), which then owns it: its `owner` in the reply. A cleanup is refused while it has uncommitted changes, commits no other branch, tag, or remote branch has on the branch it would delete (none with `keep_branch`) or on a detached HEAD, programs running in its panes (but the CLI that asks), or Git can't check, unless `force`: the refusal lists them. A promotion is refused for a detached checkout until its worktree is on a branch, and from the panes of an unfinished task. A task's workspace takes only `open` and `refresh`.",
     params(
         ("workspace_id" = u64, Path, description = "Workspace number"),
     ),
@@ -132,16 +132,20 @@ pub(crate) async fn get_workspace(
         (status = 200, description = "The workspace after it", body = WorkspaceSummary),
         (status = 204, description = "Deleted"),
         (status = 404, description = "No such workspace", body = String, content_type = "text/plain"),
-        (status = 409, description = "Refused, with what a cleanup would lose, or Git failed", body = WorkspaceError),
+        (status = 409, description = "Refused, with what a cleanup would lose, or Git failed, or an invalid task", body = WorkspaceError),
     ),
 ))]
 pub(crate) async fn workspace_action(
     State(state): State<AppState>,
     Path(id): Path<WorkspaceId>,
+    peer: Option<axum::Extension<ConnectInfo<std::net::SocketAddr>>>,
     headers: HeaderMap,
     Json(action): Json<WorkspaceAction>,
 ) -> Response {
-    let caller = control::Caller::from_headers(&headers);
+    let caller = control::Caller::from_request(
+        &headers,
+        peer.map(|axum::Extension(ConnectInfo(addr))| addr),
+    );
     match control::act(&state, id, action, caller).await {
         Ok(Some(ws)) => Json(ws).into_response(),
         Ok(None) => StatusCode::NO_CONTENT.into_response(),

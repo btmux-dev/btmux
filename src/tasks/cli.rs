@@ -66,7 +66,13 @@ pub enum TaskCommand {
         timeout: u64,
     },
     /// Stop a task's agents, keeping its worktree, branch, and pull request.
-    Cancel { id: TaskId },
+    Cancel {
+        id: TaskId,
+        /// Hand its workspace back as a standalone one, which you clean up
+        /// (`btmux workspace rm`), rather than the task.
+        #[arg(long)]
+        keep_workspace: bool,
+    },
     /// Try again after an error.
     Retry { id: TaskId },
     /// Start the current step again with a new agent.
@@ -174,7 +180,7 @@ pub struct RequestArgs {
 }
 
 /// The flags of `SettingsArgs` a profile replaces; `--permissions` overrides it.
-const SETTINGS: [&str; 9] = [
+pub(crate) const SETTINGS: [&str; 9] = [
     "plan",
     "plan_review",
     "implementer",
@@ -188,7 +194,7 @@ const SETTINGS: [&str; 9] = [
 
 /// A task's agents, stages, questions, and merging.
 #[derive(clap::Args, Clone)]
-pub struct SettingsArgs {
+pub(crate) struct SettingsArgs {
     /// Plan first: AGENT[,model=MODEL][,effort=EFFORT], where AGENT is
     /// claude, codex, agy, or grok.
     #[arg(long, value_name = "AGENT", value_parser = parse_agent)]
@@ -231,7 +237,11 @@ pub struct SettingsArgs {
 
 impl SettingsArgs {
     /// The settings' fields in a task or profile.
-    fn json(&self) -> serde_json::Map<String, serde_json::Value> {
+    pub(crate) fn permissions(&self) -> Option<super::Permissions> {
+        self.permissions
+    }
+
+    pub(crate) fn json(&self) -> serde_json::Map<String, serde_json::Value> {
         let value = serde_json::json!({
             "plan": self.plan.clone().map(|planner| PlanStage {
                 planner,
@@ -403,7 +413,12 @@ pub async fn run(profile: Option<&str>, command: &TaskCommand) -> i32 {
         } => return wait(profile, *id, states, *timeout).await,
         TaskCommand::Report { report } => return self::report(profile, report).await,
         TaskCommand::RunAgent => return run_agent(profile).await,
-        TaskCommand::Cancel { id } => (id, TaskAction::Cancel),
+        TaskCommand::Cancel { id, keep_workspace } => (
+            id,
+            TaskAction::Cancel {
+                keep_workspace: *keep_workspace,
+            },
+        ),
         TaskCommand::Retry { id } => (id, TaskAction::Retry),
         TaskCommand::RestartStep { id } => (id, TaskAction::RestartStep),
         TaskCommand::MarkDone { id, summary } => {

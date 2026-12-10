@@ -673,7 +673,7 @@ fn block_id(message: &str, thinking: bool, counts: &mut (u32, u32)) -> String {
 
 /// Claude's mode ids. The CLI lists `manual` for Ask but still takes
 /// `default`, which is what Claude reports either way.
-fn mode_for(permissions: Permissions) -> &'static str {
+pub(super) fn mode_for(permissions: Permissions) -> &'static str {
     match permissions {
         Permissions::Ask => "default",
         Permissions::AcceptEdits => "acceptEdits",
@@ -1054,6 +1054,12 @@ impl Driver for Claude {
                     self.prompt(text, images, out);
                 }
             }
+            HostCommand::Halt => {
+                self.queue.clear();
+                if self.running {
+                    return self.command(HostCommand::Interrupt, out);
+                }
+            }
             HostCommand::Interrupt => {
                 if !self.running {
                     return Err("no turn is running".into());
@@ -1404,6 +1410,28 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn halts_drop_queued_prompts_and_interrupt() {
+        let mut claude = driver();
+        let mut out = Out::default();
+        claude.command(HostCommand::Halt, &mut out).unwrap();
+        assert!(out.writes.is_empty() && out.events.is_empty());
+        for text in ["go", "then this"] {
+            let prompt = HostCommand::Prompt {
+                text: text.into(),
+                images: vec![],
+            };
+            claude.command(prompt, &mut out).unwrap();
+        }
+        assert_eq!(claude.queue.len(), 1);
+        claude.command(HostCommand::Halt, &mut out).unwrap();
+        assert!(claude.queue.is_empty());
+        assert_eq!(
+            out.writes.last().unwrap()["request"]["subtype"],
+            "interrupt"
+        );
     }
 
     fn prompted() -> Claude {

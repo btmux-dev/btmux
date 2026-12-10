@@ -23,7 +23,11 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Stepper, Step as StepperStep } from '@astryxdesign/core/Stepper';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
-import { useAlertWidth } from '../../lib/dialogSize';
+import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
+import { Switch } from '@astryxdesign/core/Switch';
+import { useAlertWidth, dialogSize } from '../../lib/dialogSize';
+import { layerTakesEscape } from '../../lib/layerEscape';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Selector } from '@astryxdesign/core/Selector';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
@@ -213,6 +217,8 @@ interface Confirm {
   description: string;
   actionLabel: string;
   action: TaskAction;
+  /** A switch that changes the action, such as keeping the task's workspace. */
+  option?: { label: string; tip: string; apply: (on: boolean) => TaskAction };
 }
 
 /** The time in Unix seconds, updated every `intervalMs` unless null. */
@@ -454,8 +460,16 @@ export function TasksView({
 
   return (
     <HStack gap={4} className="h-full min-h-0" vAlign="stretch" data-task-view>
+      <OptionConfirmDialog
+        confirm={confirm?.option ? confirm : null}
+        onClose={() => setConfirm(null)}
+        onAction={(action) => {
+          if (confirm) void act(confirm.id, action);
+          setConfirm(null);
+        }}
+      />
       <AlertDialog
-        isOpen={confirm !== null}
+        isOpen={confirm !== null && !confirm.option}
         onOpenChange={(open) => {
           if (!open) setConfirm(null);
         }}
@@ -876,6 +890,14 @@ function TaskDetail({
                 dependentsNote(task, tasks),
               actionLabel: 'Cancel task',
               action: { type: 'cancel' },
+              option:
+                workspace?.phase === 'active' && !workspace.missing
+                  ? {
+                      label: 'Keep the workspace',
+                      tip: `W${workspace.id} stays as a standalone workspace, with its worktree, branch, window, and first agent, for you to go on working in and clean up when you're done. The task's own agents stop.`,
+                      apply: (keep_workspace) => ({ type: 'cancel', keep_workspace }),
+                    }
+                  : undefined,
             })
           }
         />
@@ -1137,10 +1159,21 @@ function TaskFacts({ task, now, act, isBusy }: { task: Task; now: number } & Pic
     ['Worktree', !cleanedUp && workspace?.worktree],
     [
       'Workspace',
-      workspace && (
+      workspace ? (
         <Link key="workspace" href={workspacePath(workspace.id)} as={RouterLink} data-task-workspace-link>
           W{workspace.id}
         </Link>
+      ) : (
+        task.released_workspace != null && (
+          <HStack key="workspace" gap={2} vAlign="center">
+            <Link href={workspacePath(task.released_workspace)} as={RouterLink} data-task-workspace-link>
+              W{task.released_workspace}
+            </Link>
+            <Text type="supporting" color="secondary">
+              kept as a standalone workspace
+            </Text>
+          </HStack>
+        )
       ),
     ],
     [
@@ -1497,4 +1530,67 @@ function rowKey(row: TaskRow, index: number): string {
     case 'merge':
       return 'merge';
   }
+}
+
+/** A confirmation with a switch that changes what it does. */
+function OptionConfirmDialog({
+  confirm,
+  onClose,
+  onAction,
+}: {
+  confirm: Confirm | null;
+  onClose: () => void;
+  onAction: (action: TaskAction) => void;
+}) {
+  const [on, setOn] = useState(false);
+  useEffect(() => setOn(false), [confirm]);
+  return (
+    <Dialog
+      isOpen={confirm !== null}
+      onOpenChange={(value) => {
+        if (!value) onClose();
+      }}
+      {...dialogSize('S')}
+      onKeyDown={(e: React.KeyboardEvent) => {
+        if (layerTakesEscape(e)) return;
+        e.stopPropagation();
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          onClose();
+        }
+      }}
+    >
+      <Layout
+        header={<DialogHeader title={confirm?.title ?? ''} onOpenChange={(value) => !value && onClose()} />}
+        content={
+          <LayoutContent padding={4}>
+            <VStack gap={3} data-task-confirm>
+              <Text>{confirm?.description}</Text>
+              {confirm?.option && (
+                <Switch
+                  label={confirm.option.label}
+                  labelTooltip={confirm.option.tip}
+                  size="sm"
+                  value={on}
+                  onChange={setOn}
+                />
+              )}
+            </VStack>
+          </LayoutContent>
+        }
+        footer={
+          <LayoutFooter hasDivider>
+            <HStack gap={2} hAlign="end">
+              <Button label="Back" variant="secondary" onClick={onClose} />
+              <Button
+                label={confirm?.actionLabel ?? ''}
+                variant="destructive"
+                onClick={() => confirm?.option && onAction(confirm.option.apply(on))}
+              />
+            </HStack>
+          </LayoutFooter>
+        }
+      />
+    </Dialog>
+  );
 }

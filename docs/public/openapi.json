@@ -4264,7 +4264,7 @@
           "Workspaces"
         ],
         "summary": "Act on a workspace",
-        "description": "Opens its window again, retries its setup or agent, checks its Git state, cleans it up, or deletes a cleaned-up one. A cleanup is refused while it has uncommitted changes, commits no other branch, tag, or remote branch has on the branch it would delete (none with `keep_branch`) or on a detached HEAD, programs running in its panes (but the CLI that asks), or Git can't check, unless `force`: the refusal lists them. A task's workspace takes only `open` and `refresh`.",
+        "description": "Opens its window again, retries its setup or agent, checks its Git state, cleans it up, deletes a cleaned-up one, or promotes it to a task (`promote`), which then owns it: its `owner` in the reply. A cleanup is refused while it has uncommitted changes, commits no other branch, tag, or remote branch has on the branch it would delete (none with `keep_branch`) or on a detached HEAD, programs running in its panes (but the CLI that asks), or Git can't check, unless `force`: the refusal lists them. A promotion is refused for a detached checkout until its worktree is on a branch, and from the panes of an unfinished task. A task's workspace takes only `open` and `refresh`.",
         "operationId": "act-on-a-workspace",
         "parameters": [
           {
@@ -4337,7 +4337,7 @@
             }
           },
           "409": {
-            "description": "Refused, with what a cleanup would lose, or Git failed",
+            "description": "Refused, with what a cleanup would lose, or Git failed, or an invalid task",
             "content": {
               "application/json": {
                 "schema": {
@@ -8359,12 +8359,12 @@
             "type": "object",
             "description": "A task that takes its agents, stages, questions, and merging from a profile.",
             "required": [
-              "title",
               "profile"
             ],
             "properties": {
               "title": {
-                "type": "string"
+                "type": "string",
+                "description": "Required, but when promoting a workspace, whose title it takes."
               },
               "body": {
                 "type": "string",
@@ -8440,13 +8440,10 @@
           {
             "type": "object",
             "description": "A task as submitted.",
-            "required": [
-              "title",
-              "repo"
-            ],
             "properties": {
               "title": {
-                "type": "string"
+                "type": "string",
+                "description": "Required, but when promoting a workspace, whose title it takes."
               },
               "body": {
                 "type": "string",
@@ -8454,7 +8451,7 @@
               },
               "repo": {
                 "type": "string",
-                "description": "A directory in a Git repository (absolute, or `~/…`), or a URL to clone."
+                "description": "A directory in a Git repository (absolute, or `~/…`), or a URL to\nclone. Required, but when promoting a workspace, which has its own."
               },
               "base": {
                 "type": [
@@ -9603,12 +9600,12 @@
         "type": "object",
         "description": "A task that takes its agents, stages, questions, and merging from a profile.",
         "required": [
-          "title",
           "profile"
         ],
         "properties": {
           "title": {
-            "type": "string"
+            "type": "string",
+            "description": "Required, but when promoting a workspace, whose title it takes."
           },
           "body": {
             "type": "string",
@@ -10434,6 +10431,10 @@
               }
             ]
           },
+          "adopted": {
+            "type": "boolean",
+            "description": "It goes to the agent already in the workspace the task was promoted\nfrom, which keeps its context."
+          },
           "usage": {
             "oneOf": [
               {
@@ -10904,6 +10905,21 @@
               "null"
             ],
             "description": "Why btmux canceled it, as when a task it depends on was."
+          },
+          "released_workspace": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/u64",
+                "description": "The workspace it handed back when canceled, now a standalone one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "promoted": {
+            "type": "boolean",
+            "description": "Made from a standalone workspace, whose changes its first step\ncommits, even a plan (see `promote`)."
           }
         }
       },
@@ -10911,11 +10927,14 @@
         "oneOf": [
           {
             "type": "object",
-            "description": "Stop its agents; the worktree stays until cleaned up.",
+            "description": "Stop its agents; the worktree stays until cleaned up. With\n`keep_workspace`, its workspace becomes a standalone one instead,\nwhich the user cleans up.",
             "required": [
               "type"
             ],
             "properties": {
+              "keep_workspace": {
+                "type": "boolean"
+              },
               "type": {
                 "type": "string",
                 "enum": [
@@ -11517,13 +11536,10 @@
       "TaskSpec": {
         "type": "object",
         "description": "A task as submitted.",
-        "required": [
-          "title",
-          "repo"
-        ],
         "properties": {
           "title": {
-            "type": "string"
+            "type": "string",
+            "description": "Required, but when promoting a workspace, whose title it takes."
           },
           "body": {
             "type": "string",
@@ -11531,7 +11547,7 @@
           },
           "repo": {
             "type": "string",
-            "description": "A directory in a Git repository (absolute, or `~/…`), or a URL to clone."
+            "description": "A directory in a Git repository (absolute, or `~/…`), or a URL to\nclone. Required, but when promoting a workspace, which has its own."
           },
           "base": {
             "type": [
@@ -12243,6 +12259,25 @@
                 "type": "string",
                 "enum": [
                   "delete"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Make it task `task`'s, which then owns it: the task skips setup and\nworks on the workspace's branch, from its base (a detached one's,\nonce on a branch, is `task`'s `base` or the remote's default), and\nits first step goes to the workspace's agent if that is an idle\nClaude Code or Codex chat and the task runs chats, switched to the task's approval mode, else\nto a new one. `task` takes\ncreate_task's fields; `repo` is the workspace's, and `title` its\ntitle unless given. Refused for a detached checkout until its\nworktree is on a branch, and from the panes of an unfinished task.",
+            "required": [
+              "task",
+              "type"
+            ],
+            "properties": {
+              "task": {
+                "$ref": "#/components/schemas/TaskRequest"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "promote"
                 ]
               }
             }

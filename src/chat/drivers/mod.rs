@@ -122,6 +122,16 @@ pub fn permissions_of(agent: AgentCli, mode: &str) -> Option<Permissions> {
     }
 }
 
+/// The chat mode for approval mode `permissions`, for agents whose chats
+/// report their mode and switch it (see `permissions_of`).
+pub fn mode_id(agent: AgentCli, permissions: Permissions) -> Option<&'static str> {
+    match agent {
+        AgentCli::Claude => Some(claude::mode_for(permissions)),
+        AgentCli::Codex => Some(codex::mode_id(permissions)),
+        AgentCli::Agy | AgentCli::Grok => None,
+    }
+}
+
 /// The agent's TUI command line resuming `session`.
 pub fn tui_resume_args(agent: AgentCli, session: &str) -> Vec<String> {
     match agent {

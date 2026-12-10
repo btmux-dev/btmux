@@ -459,6 +459,9 @@ pub enum HostCommand {
         images: Vec<ChatImage>,
     },
     Interrupt,
+    /// Ends the running turn, if any, and drops queued prompts, as when a
+    /// task that borrowed the agent ends.
+    Halt,
     Answer {
         request_id: String,
         #[serde(flatten)]

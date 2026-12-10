@@ -37,7 +37,9 @@ import type {
   TaskProfile,
   TaskRequest,
   TaskSpec,
+  Workspace,
 } from '../../generated/protocol';
+import { workspaceAction } from '../../lib/workspaces';
 import type { ClientMessage } from '../../protocol/messages';
 import { useStore } from '../../state/store';
 import {
@@ -65,6 +67,10 @@ interface Props {
   draft?: Task | null;
   /** Asks to delete the draft. */
   onDelete?: () => void;
+  /** A standalone workspace to make a task of, instead of a new task. */
+  promote?: Workspace | null;
+  /** The task the workspace became. */
+  onPromoted?: (task: number) => void;
 }
 
 /** A profile the form took its settings from, which the request names while they're unchanged. */
@@ -526,8 +532,22 @@ const QUESTION_OPTIONS = [
   { value: 'decide', label: 'Decide itself' },
 ];
 
+/** The agent in a workspace that may take a promoted task's first step, as the server picks it. */
+function useWorkspaceAgent(ws: Workspace | null | undefined): { cli: AgentCli; borrowable: boolean } | null {
+  const allSessions = useStore((s) => s.allSessions);
+  if (!ws) return null;
+  const panes = allSessions.flatMap((s) => s.windows).flatMap((w) => w.panes);
+  for (const id of [ws.agent?.pane_id, ws.shell_pane]) {
+    const status = panes.find((p) => p.id === id)?.agent_status;
+    const cli = AGENT_CLIS.find((c) => c.value === status?.agent)?.value;
+    // Only chats that switch approval modes: see `agrees` in promote.rs.
+    if (cli) return { cli, borrowable: status?.source === 'chat' && (cli === 'claude' || cli === 'codex') };
+  }
+  return null;
+}
+
 /** A task to queue: what to do, where, and which agents plan, implement, and review it. */
-export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete }: Props) {
+export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete, promote, onPromoted }: Props) {
   const [spec, setSpec] = useState<TaskSpec>(loadDefaults);
   // The profile last applied or saved.
   const [profileName, setProfileName] = useState('');
@@ -543,6 +563,7 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete }: Pro
   const titleRef = useRef<HTMLDivElement>(null);
   const defaultInterface = useStore((s) => s.config?.task_interface ?? 'chat');
   const defaultPermissions = useStore((s) => s.config?.task_permissions ?? 'auto');
+  const workspaceAgent = useWorkspaceAgent(promote);
 
   // The planner's agent when it implements.
   const implementer = spec.implementer ?? spec.plan?.planner ?? defaultAgent();
@@ -577,6 +598,24 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete }: Pro
               }
             : null,
         );
+      } else if (promote) {
+        // Its agent, if it has one, so the first step can go to it.
+        const defaults = loadDefaults();
+        const agent: AgentSpec | null = promote.agent
+          ? { cli: promote.agent.cli, model: promote.agent.model, effort: promote.agent.effort }
+          : null;
+        setSpec({
+          ...defaults,
+          title: promote.title,
+          body: promote.agent?.prompt?.trim() ?? '',
+          repo: promote.repo_root ?? promote.repo,
+          base: null,
+          ...(agent && defaults.plan ? { plan: { ...defaults.plan, planner: agent } } : {}),
+          ...(agent && !defaults.plan ? { implementer: agent } : {}),
+        });
+        setDependencies([]);
+        setProfileName('');
+        setLink(null);
       } else if (shown.current !== null) {
         // A new task after a draft starts from the defaults.
         setSpec({ ...loadDefaults(), title: '', body: '' });
@@ -584,11 +623,12 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete }: Pro
         setProfileName('');
         setLink(null);
       }
-      shown.current = draft?.id ?? null;
+      // Negative: a promotion, after which a new task starts from the defaults.
+      shown.current = draft?.id ?? (promote ? -promote.id : null);
       requestAnimationFrame(() => titleRef.current?.querySelector('input')?.focus());
     }
     wasOpen.current = isOpen;
-  }, [isOpen, draft, profiles]);
+  }, [isOpen, draft, profiles, promote]);
 
   const update = (change: Partial<TaskSpec>) => setSpec((prev) => ({ ...prev, ...change }));
   const canSubmit = !submitting && spec.title.trim() !== '' && spec.repo.trim() !== '';
@@ -625,6 +665,19 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete }: Pro
     setSubmitting(mode);
     setError(null);
     const task = { ...spec, base: spec.base?.trim() || null };
+    if (promote) {
+      const result = await workspaceAction(promote.id, { type: 'promote', task: requestOf(task) });
+      setSubmitting(null);
+      if (!result.ok) {
+        setError({ title: `Can't make W${promote.id} a task`, description: result.error });
+        return;
+      }
+      const id = result.workspace?.owner;
+      useStore.getState().showToast(`Task ${id != null ? `#${id} ` : ''}queued: ${task.title.trim()}`, 'success');
+      onClose();
+      if (id != null) onPromoted?.(id);
+      return;
+    }
     const asked = requestOf(draft || mode === 'draft' ? spec : task);
     const changedDependencies = !!draft && JSON.stringify(dependencies) !== JSON.stringify(draft.dependencies);
     let failure = changedDependencies
@@ -738,7 +791,10 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete }: Pro
     >
       <Layout
         header={
-          <DialogHeader title={draft ? `Draft #${draft.id}` : 'New task'} onOpenChange={(value) => !value && close()} />
+          <DialogHeader
+            title={draft ? `Draft #${draft.id}` : promote ? `Make W${promote.id} a task` : 'New task'}
+            onOpenChange={(value) => !value && close()}
+          />
         }
         content={
           <LayoutContent padding={4}>
@@ -798,17 +854,42 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete }: Pro
                 onChange={(body) => update({ body })}
                 rows={8}
               />
-              <RepoField value={spec.repo} onChange={(repo) => update({ repo })} />
+              {promote ? (
+                <VStack gap={1} data-promote-place>
+                  <Text type="supporting" color="secondary">
+                    {promote.detached
+                      ? `It works in W${promote.id}'s worktree, on the branch checked out there, which must be a branch by then. Reviews cover everything since the ref it started from.`
+                      : `It works in W${promote.id}'s worktree, on ${promote.branch ?? 'its branch'}, and its pull request goes to ${promote.base ?? 'its base'}. Reviews cover everything since the workspace started.`}
+                  </Text>
+                  <Text type="supporting" color="secondary" data-promote-agent>
+                    {workspaceAgent?.borrowable && (spec.interface ?? defaultInterface) === 'chat'
+                      ? `W${promote.id}'s agent (${cliLabel(workspaceAgent.cli)}) takes the first step if it's idle, switched to the task's approval mode, keeping what it knows; otherwise a new agent does.`
+                      : workspaceAgent?.borrowable
+                        ? `A new agent takes the first step: W${promote.id}'s agent is a chat, and this task's agents run in terminals.`
+                        : workspaceAgent
+                          ? `A new agent takes the first step: btmux can't set the approval mode of W${promote.id}'s agent (${cliLabel(workspaceAgent.cli)}), which stays as it is.`
+                          : 'A new agent takes the first step.'}
+                  </Text>
+                </VStack>
+              ) : (
+                <RepoField value={spec.repo} onChange={(repo) => update({ repo })} />
+              )}
               <HStack gap={2} vAlign="end" wrap="wrap">
-                <TextInput
-                  label="Base branch"
-                  isOptional
-                  labelTooltip="Where the work starts and its pull request goes. Empty: the remote's default branch."
-                  value={spec.base ?? ''}
-                  onChange={(base) => update({ base })}
-                  placeholder="The remote's default branch"
-                  width={320}
-                />
+                {(!promote || promote.detached) && (
+                  <TextInput
+                    label="Base branch"
+                    isOptional
+                    labelTooltip={
+                      promote
+                        ? "Where its pull request goes. Reviews cover what was done since the ref the workspace was checked out from. Empty: the remote's default branch."
+                        : "Where the work starts and its pull request goes. Empty: the remote's default branch."
+                    }
+                    value={spec.base ?? ''}
+                    onChange={(base) => update({ base })}
+                    placeholder="The remote's default branch"
+                    width={320}
+                  />
+                )}
                 <Selector
                   label="Agents run as"
                   labelTooltip="For every agent of the task. Chats run agents headless, shown as a chat over their pane. Unset, [tasks] interface decides."
@@ -829,12 +910,14 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete }: Pro
                   onChange={(value) => update({ permissions: value as Permissions })}
                 />
               </HStack>
-              <DependencyPicker
-                value={dependencies}
-                onChange={setDependencies}
-                tasks={tasks}
-                self={draft?.id ?? null}
-              />
+              {!promote && (
+                <DependencyPicker
+                  value={dependencies}
+                  onChange={setDependencies}
+                  tasks={tasks}
+                  self={draft?.id ?? null}
+                />
+              )}
               {(spec.permissions ?? defaultPermissions) === 'bypass' && (
                 <Banner
                   status="warning"
@@ -1009,16 +1092,20 @@ export function NewTaskDialog({ isOpen, onClose, request, draft, onDelete }: Pro
                   <Button label="Delete" variant="ghost" isDisabled={!!submitting} onClick={onDelete} />
                 )}
                 <Button label="Cancel" variant="secondary" isDisabled={!!submitting} onClick={close} />
+                {!promote && (
+                  <Button
+                    label={draft ? 'Save draft' : 'Save as draft'}
+                    tooltip={
+                      draft ? undefined : 'Saves the task without starting it, for you to review and start later.'
+                    }
+                    variant="secondary"
+                    isDisabled={!canSubmit}
+                    isLoading={submitting === 'draft'}
+                    onClick={() => void submit('draft')}
+                  />
+                )}
                 <Button
-                  label={draft ? 'Save draft' : 'Save as draft'}
-                  tooltip={draft ? undefined : 'Saves the task without starting it, for you to review and start later.'}
-                  variant="secondary"
-                  isDisabled={!canSubmit}
-                  isLoading={submitting === 'draft'}
-                  onClick={() => void submit('draft')}
-                />
-                <Button
-                  label={draft ? 'Start' : 'Create task'}
+                  label={draft ? 'Start' : promote ? 'Make task' : 'Create task'}
                   variant="primary"
                   isDisabled={!canSubmit}
                   isLoading={submitting === 'start'}

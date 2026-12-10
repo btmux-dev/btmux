@@ -51,6 +51,13 @@ pub enum WorkspaceCommand {
         #[arg(long)]
         keep_branch: bool,
     },
+    /// Make a workspace a task's and print the task's number. The task
+    /// works on the workspace's branch from its base, skipping setup, and
+    /// its first step goes to the workspace's agent if that is an idle
+    /// Claude Code or Codex chat and the task runs chats, switched to the task's approval mode, else
+    /// to a new agent. Takes `btmux task create`'s settings. Refused for a
+    /// detached checkout until its worktree is on a branch.
+    Promote(Box<PromoteArgs>),
     /// Remove a cleaned-up workspace from the list.
     Delete {
         /// The workspace's number; by default this pane's.
@@ -96,6 +103,59 @@ pub struct NewArgs {
     title: Option<String>,
 }
 
+#[derive(clap::Args, Clone)]
+pub struct PromoteArgs {
+    /// The workspace's number; by default this pane's.
+    #[arg(value_parser = parse_id)]
+    id: Option<WorkspaceId>,
+    /// The task's title; by default the workspace's.
+    #[arg(long)]
+    title: Option<String>,
+    /// What should be accomplished; agents read it as written. Read from
+    /// stdin if `-`.
+    #[arg(long)]
+    body: Option<String>,
+    /// For a workspace that started as a detached checkout: the branch its
+    /// pull request goes to; by default the remote's default branch. Others
+    /// keep the base they started from.
+    #[arg(long)]
+    base: Option<String>,
+    /// Take the agents, stages, questions, and merging from a saved task
+    /// profile (see `btmux task profile`).
+    #[arg(long, conflicts_with_all = crate::tasks::cli::SETTINGS)]
+    profile: Option<String>,
+    #[command(flatten)]
+    settings: crate::tasks::cli::SettingsArgs,
+}
+
+impl PromoteArgs {
+    /// The task's request: its settings or profile, without a repository.
+    fn request(&self) -> Result<serde_json::Value, String> {
+        let mut spec = match &self.profile {
+            Some(name) => {
+                let mut spec = serde_json::Map::new();
+                spec.insert("profile".into(), name.clone().into());
+                if let Some(permissions) = self.settings.permissions() {
+                    spec.insert("permissions".into(), serde_json::json!(permissions));
+                }
+                spec
+            }
+            None => self.settings.json(),
+        };
+        let body = match &self.body {
+            Some(_) => text_or_stdin(&self.body)?,
+            None => String::new(),
+        };
+        spec.insert(
+            "title".into(),
+            self.title.clone().unwrap_or_default().into(),
+        );
+        spec.insert("body".into(), body.into());
+        spec.insert("base".into(), self.base.clone().into());
+        Ok(serde_json::Value::Object(spec))
+    }
+}
+
 /// `12` or `W12`.
 fn parse_id(text: &str) -> Result<WorkspaceId, String> {
     text.trim_start_matches(['W', 'w'])
@@ -124,6 +184,13 @@ pub async fn run(profile: Option<&str>, command: &WorkspaceCommand) -> i32 {
             serde_json::json!({"type": "clean_up", "force": force, "keep_branch": keep_branch}),
         ),
         WorkspaceCommand::Delete { id } => (id, serde_json::json!({"type": "delete"})),
+        WorkspaceCommand::Promote(args) => match args.request() {
+            Ok(task) => (
+                &args.id,
+                serde_json::json!({"type": "promote", "task": task}),
+            ),
+            Err(error) => return fail(&error),
+        },
     };
     let id = match this_or(profile, *id).await {
         Ok(id) => id,
@@ -136,6 +203,15 @@ pub async fn run(profile: Option<&str>, command: &WorkspaceCommand) -> i32 {
         Ok((status, body)) if status.is_success() => {
             if action["type"] == "open" {
                 println!("{body}");
+            }
+            if action["type"] == "promote" {
+                match serde_json::from_str::<serde_json::Value>(&body)
+                    .ok()
+                    .and_then(|ws| ws["owner"].as_u64())
+                {
+                    Some(task) => println!("{task}"),
+                    None => return fail("the server did not return the task's number"),
+                }
             }
             0
         }

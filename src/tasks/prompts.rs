@@ -172,6 +172,9 @@ pub fn start(task: &Placed, step: &Step) -> String {
 
 /// What a follow-up step sends the implementer.
 pub fn follow_up(task: &Placed, step: &Step) -> String {
+    if step.adopted {
+        return adopt(task, step);
+    }
     match step.kind {
         StepKind::Implement => implement_planned(task, step),
         StepKind::Revise => revise(task, step),
@@ -180,6 +183,32 @@ pub fn follow_up(task: &Placed, step: &Step) -> String {
         StepKind::ResolveConflicts => resolve_conflicts(task, step),
         _ => fix(task, step),
     }
+}
+
+/// Sent to the agent already in a promoted workspace, which knows the work
+/// but not the task.
+fn adopt(task: &Placed, step: &Step) -> String {
+    let workspace = task
+        .workspace
+        .as_ref()
+        .map(|w| format!(" (workspace W{})", w.id))
+        .unwrap_or_default();
+    format!(
+        "The work in this worktree{workspace} is now btmux task {}. Carry it on with what you \
+know of it so far; what you did here already counts toward the task.\n\n{}",
+        task.id,
+        start(task, step)
+    )
+}
+
+/// Whether the implementer names the branch: only one btmux made and named,
+/// such as `task-N` or a workspace's `ws-N`, not one the user asked for,
+/// checked out, or named before promoting its workspace.
+fn names_branch(task: &Placed) -> bool {
+    let Some(ws) = &task.workspace else {
+        return true;
+    };
+    ws.branch.is_none() || (ws.own_branch && ws.requested_branch.is_none())
 }
 
 /// At most this many failed checks are named.
@@ -329,15 +358,25 @@ fn implement_steps(task: &Placed, step: &Step) -> String {
     } else {
         " Reviewers will check your work next, and you may be asked to fix what they find."
     };
+    let branch = if names_branch(task) {
+        format!(
+            "First rename the branch to a short descriptive name that starts with the task \
+number, for example `git branch -m {}-fix-login-timeout`.",
+            task.id
+        )
+    } else {
+        format!(
+            "Keep the branch's name, {}.",
+            task.branch().unwrap_or("as it is")
+        )
+    };
     format!(
-        "First rename the branch to a short descriptive name that starts with the task number, \
-for example `git branch -m {}-fix-login-timeout`.\n\n\
+        "{branch}\n\n\
 Implement the task completely, with tests where the project has them. Commit your work with \
 clear messages and leave the working tree clean. Don't push or open a pull request: btmux \
 does that, using your summary as the pull request's description.\n\n{ask}\n\n\
 When you're finished, report a summary of what you changed and why, written as a pull \
-request description:\n\n{done}\n\n{TAIL}{next}\n",
-        task.id
+request description:\n\n{done}\n\n{TAIL}{next}\n"
     )
 }
 
@@ -594,6 +633,8 @@ mod tests {
             request: None,
             dependencies: Vec::new(),
             cancel_reason: None,
+            released_workspace: None,
+            promoted: false,
         };
         let workspace = crate::workspaces::Workspace {
             repo_root: Some("/r".into()),
@@ -619,6 +660,35 @@ mod tests {
         assert!(text.contains("Logins time out."));
         assert!(text.contains("git branch -m 12-"));
         assert!(text.contains("btmux task report done"));
+    }
+
+    #[test]
+    fn promoted_workspaces_agents_learn_the_task() {
+        let mut task = task(Fixer::Reviewer);
+        let ws = task.workspace.as_mut().unwrap();
+        ws.id = 3;
+        ws.branch = Some("ws-3".into());
+        let mut step = Step::new(StepKind::Implement, None, task.implementer.clone());
+        step.adopted = true;
+        let text = follow_up(&task, &step);
+        assert!(text.starts_with("The work in this worktree (workspace W3) is now btmux task 12."));
+        assert!(text.contains("You are the implementer for btmux task 12"));
+        // Named like a task's, as btmux named it.
+        assert!(text.contains("git branch -m 12-"));
+        // As is one btmux named around an existing `ws-3`.
+        task.workspace.as_mut().unwrap().branch = Some("ws-3-2".into());
+        assert!(start(&task, &step).contains("git branch -m 12-"));
+        // A name the user asked for stays, even btmux's pattern.
+        let ws = task.workspace.as_mut().unwrap();
+        ws.branch = Some("ws-3".into());
+        ws.requested_branch = Some("ws-3".into());
+        let text = follow_up(&task, &step);
+        assert!(!text.contains("git branch -m") && text.contains("Keep the branch's name, ws-3."));
+        // As does a branch it checked out.
+        let ws = task.workspace.as_mut().unwrap();
+        ws.requested_branch = None;
+        ws.own_branch = false;
+        assert!(!start(&task, &step).contains("git branch -m"));
     }
 
     #[test]

@@ -75,6 +75,51 @@ worktree is, and the branch it started from. **Open** goes to its window,
 opening a new one on the worktree if you closed it: closing the window
 doesn't end the workspace. A task's detail links to its workspace.
 
+## Making it a task
+
+When work in a workspace should end in a reviewed pull request, make it a
+[task](tasks.md). **Make a task** in a standalone workspace's detail opens
+the new task form without the repository: the task takes the workspace as it
+is. Setup is skipped, the task works on the workspace's branch, and its
+pull request goes to the branch the workspace started from. Reviews cover
+everything since the commit it started from, including what you and its
+agent did before.
+
+If the workspace's agent is an idle Claude Code or Codex chat and the task's
+agents run as chats, it takes the task's first step (planning or
+implementing) as a follow-up, keeping what it knows. It's switched to the
+task's [approval mode](tasks.md#approval-mode) first. btmux can't tell or set
+the mode of an agent in a terminal, or of Antigravity CLI and Grok Build in a
+chat, so those stay as they are and a new agent takes the step, as it does
+when the agent is busy. Uncommitted changes are committed with the first
+step's work, even a plan's. The task closes the workspace's agent only when
+it cleans up the workspace: when the plan goes to another implementer, or a
+step is restarted, the agent stays.
+
+A branch btmux named, such as `ws-12`, is renamed after the task, as a task's
+`task-N` branch is. A branch you asked for, checked out, or renamed keeps its
+name, even one that looks like btmux's.
+
+A detached checkout has no branch for a pull request: switch its worktree to
+one first (`git switch -c NAME`). **Base branch** then says where the pull
+request goes, the remote's default branch if empty. Reviews still start at
+the ref it was checked out from, so its branch must contain that commit; if
+the ref isn't on the base branch, the pull request also shows the commits
+between the two.
+
+The workspace moves to the **Tasks'** group. Canceling the task with **Keep
+the workspace** hands it back as a standalone workspace: its agent's turn
+for the task is stopped and prompts queued for it are dropped, but the agent
+and its chat stay. Cleanup, promotion, and keeping a workspace wait for each
+other, so a cleanup started before the cancel can't remove a workspace you
+kept.
+
+```sh
+btmux workspace promote 12 --title "Speed up the build" --review codex
+```
+
+`promote` takes the settings `btmux task create` takes, or `--profile`.
+
 ## Cleaning up
 
 **Clean up** (`btmux workspace rm [ID]`) stops the workspace's agents, closes
@@ -100,7 +145,7 @@ forgotten, and its branch kept.
 
 A cleaned-up workspace stays in the list until **Delete**
 (`btmux workspace delete [ID]`). A task's workspace is cleaned up with the
-task.
+task, unless the task was canceled with **Keep the workspace**.
 
 ## Stale workspaces
 
@@ -139,10 +184,12 @@ workspace of the pane it runs in:
 | `list`                         | Prints every workspace as JSON                       |
 | `show [ID]`                    | Prints one as JSON                                   |
 | `open [ID]`                    | Opens its window again if it was closed              |
+| `promote [ID]`                 | Makes it a task's and prints the task's number      |
 | `rm [ID] [--force] [--keep-branch]` | Cleans it up                                    |
 | `delete [ID]`                  | Removes a cleaned-up one from the list               |
 
 The REST API has the same under `/api/workspaces` (see the
 [API reference](/automation/api/)), where a refused cleanup answers 409
-with its reasons. MCP has `create_workspace`, `list_workspaces`, and
-`clean_up_workspace`.
+with its reasons, and `promote` takes a `task` as `POST /api/tasks` does,
+without `repo`. MCP has `create_workspace`, `list_workspaces`,
+`clean_up_workspace`, and `promote_workspace`.

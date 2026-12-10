@@ -4,7 +4,8 @@
 # saves its arguments in $BTMUX_FAKE_AGENTS, does what the prompt asks, reports
 # with `btmux task report`, and then, as an interactive agent, takes pasted
 # prompts. A reviewer waits while $BTMUX_FAKE_AGENTS/ask exists, as if for the
-# user's answer. One that fixes stops without reporting, until reminded, if
+# user's answer, and an implementer while $BTMUX_FAKE_AGENTS/hold-implementer
+# does, before it changes anything. One that fixes stops without reporting, until reminded, if
 # $BTMUX_FAKE_AGENTS/stall exists. Asked to fix failed checks, it adds ci-fixed.txt, which the
 # fake `gh` passes, unless $BTMUX_FAKE_AGENTS/flaky exists. Asked to resolve
 # conflicts, it runs the prompt's fetch and merge and keeps both sides. A planner
@@ -192,6 +193,8 @@ socket.onmessage = ({ data }) => {
 };
 socket.onclose = () => clearTimeout(timeout);
 JS
+    # Mid-turn while it exists, as if Git were slow.
+    while [ -e "$dir/hold-implementer" ]; do sleep 0.1; done
     git branch -m "$task-hello"
     echo "Hello." >hello.txt
     git add hello.txt

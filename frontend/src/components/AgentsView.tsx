@@ -1254,6 +1254,7 @@ export function AgentsView({ route, send, request }: Props) {
               <VStack id="agents-workspaces" data-tab-panel role="region" aria-label="Workspaces" className="h-full">
                 <WorkspacesView
                   send={send}
+                  request={request}
                   onGoToPane={goToPane}
                   keys={workspacesKeys}
                   selectedId={workspaceId}

@@ -1158,6 +1158,12 @@ impl Driver for Acp {
                     self.send_prompt(text, images, out);
                 }
             }
+            HostCommand::Halt => {
+                self.queue.clear();
+                if self.session.is_some() && self.running() {
+                    return self.command(HostCommand::Interrupt, out);
+                }
+            }
             HostCommand::Interrupt => {
                 let session = self.session.clone().ok_or("no session yet")?;
                 if !self.running() {

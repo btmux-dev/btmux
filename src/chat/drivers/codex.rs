@@ -37,6 +37,8 @@ pub struct Codex {
     pending: HashMap<String, (Value, Pending)>,
     /// Prompts waiting for a thread or for the new turn's ID.
     waiting: VecDeque<Vec<Value>>,
+    /// A halt came before the running turn's ID: interrupt it once known.
+    halting: bool,
     /// Why no thread opened: prompts are refused with it.
     failed: Option<String>,
     /// Steers' input until Codex takes it: a turn may end first.
@@ -80,7 +82,7 @@ struct Terminal {
 }
 
 /// The mode menu's ids, as `[chat] permissions` names them.
-fn mode_id(permissions: Permissions) -> &'static str {
+pub(super) fn mode_id(permissions: Permissions) -> &'static str {
     match permissions {
         Permissions::Ask => "ask",
         Permissions::AcceptEdits => "accept-edits",
@@ -153,6 +155,7 @@ impl Codex {
             requests: HashMap::new(),
             pending: HashMap::new(),
             waiting: VecDeque::new(),
+            halting: false,
             steering: HashMap::new(),
             failed: None,
             images: None,
@@ -310,6 +313,13 @@ impl Codex {
                 self.failure = None;
                 out.event(ChatEvent::TurnStarted);
             }
+        }
+    }
+
+    /// Interrupts the turn a halt came before.
+    fn halt_late(&mut self, out: &mut Out) {
+        if std::mem::take(&mut self.halting) && self.turn.is_some() {
+            let _ = self.command(HostCommand::Interrupt, out);
         }
     }
 
@@ -478,6 +488,7 @@ impl Codex {
                 }
                 if let Some(turn) = result["turn"]["id"].as_str() {
                     self.turn = Some(turn.into());
+                    self.halt_late(out);
                     self.send_waiting(out);
                 }
             }
@@ -995,6 +1006,7 @@ impl Codex {
                     self.running = true;
                     out.event(ChatEvent::TurnStarted);
                 }
+                self.halt_late(out);
                 self.send_waiting(out);
             }
             "turn/completed" => {
@@ -1023,6 +1035,7 @@ impl Codex {
                 self.outlive_turn(reason == TurnEnd::Interrupted, out);
                 self.running = false;
                 self.turn = None;
+                self.halting = false;
                 out.event(ChatEvent::TurnEnded {
                     reason,
                     usage: self.usage.take(),
@@ -1347,6 +1360,13 @@ impl Driver for Codex {
                 });
                 self.waiting.push_back(input);
                 self.send_waiting(out);
+            }
+            HostCommand::Halt => {
+                self.waiting.clear();
+                if self.thread.is_some() && self.turn.is_some() {
+                    return self.command(HostCommand::Interrupt, out);
+                }
+                self.halting = self.running;
             }
             HostCommand::Interrupt => {
                 let (Some(thread), Some(turn)) = (self.thread.clone(), self.turn.clone()) else {
@@ -2298,6 +2318,29 @@ mod tests {
             .iter()
             .any(|e| matches!(e, ChatEvent::ToolCall { .. })));
         assert!(codex.agents.is_empty() && codex.terminals.is_empty());
+    }
+
+    #[test]
+    fn a_halt_before_the_turn_id_interrupts_once_known() {
+        let mut codex = Codex::new(Options::default());
+        let mut out = Out::default();
+        codex.thread = Some("t".into());
+        codex.config_read = true;
+        let prompt = HostCommand::Prompt {
+            text: "go".into(),
+            images: vec![],
+        };
+        codex.command(prompt, &mut out).unwrap();
+        assert!(codex.running() && codex.turn.is_none());
+        codex.command(HostCommand::Halt, &mut out).unwrap();
+        assert!(!out.writes.iter().any(|w| w["method"] == "turn/interrupt"));
+        codex.receive(
+            json!({"method": "turn/started", "params": {"threadId": "t", "turn": {"id": "u"}}}),
+            &mut out,
+        );
+        let interrupt = out.writes.last().unwrap();
+        assert_eq!(interrupt["method"], "turn/interrupt");
+        assert_eq!(interrupt["params"]["turnId"], "u");
     }
 
     #[test]

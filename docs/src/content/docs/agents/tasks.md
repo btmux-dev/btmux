@@ -196,7 +196,9 @@ a draft's mode, edit the draft.
 
 1. **Setup.** btmux finds or creates a session named after the repository
    (never a sandboxed one), then a worktree on branch `task-<number>` from the base branch, with a
-   window of its own: the task's [workspace](workspaces.md).
+   window of its own: the task's [workspace](workspaces.md). A task
+   [made from a workspace](workspaces.md#making-it-a-task) skips this and
+   works there, its first step going to the workspace's idle agent.
 2. **Plan**, if you turned on **Plan first**. The planner starts in a pane
    beside the window's shell, explores the code without changing files, and
    reports its plan, which the task's steps show. With **Review the plan**, a
@@ -501,7 +503,7 @@ Other actions:
 | Add review         | Adds a review stage after the others; see [Changing review stages](#changing-review-stages) |
 | Fix checks         | Has the implementer fix the failed checks once more, or before the rest end |
 | Resolve conflicts  | Has the implementer merge the base and resolve conflicts once more        |
-| Cancel task        | Stops its agents and any auto-merge btmux turned on, keeping the rest     |
+| Cancel task        | Stops its agents and any auto-merge btmux turned on, keeping the rest; **Keep the workspace** hands its worktree, window, and branch back as a standalone [workspace](workspaces.md) |
 | Back to draft      | Makes a blocked task a draft again                                        |
 | Clean up           | Removes the worktree, discarding changes in it, and its window            |
 | Duplicate          | Saves a new draft like a finished task; see [Dependencies](#dependencies) |
@@ -619,7 +621,9 @@ blocked task), and, for drafts, `start` and `update_draft`. Over REST the body i
 `POST /api/tasks` takes it (`[{"task": 3, "on_cancel": "unblock"}]`;
 `on_cancel` defaults to `cancel`), and `update_draft` a `request` with the
 fields `POST /api/tasks` takes, without `draft` and `dependencies`.
-`duplicate` replies with the new draft. REST and MCP also accept an optional
+`cancel` takes `keep_workspace` (`btmux task cancel --keep-workspace`),
+which leaves its workspace as a standalone one, its shell and first agent
+open. `duplicate` replies with the new draft. REST and MCP also accept an optional
 `request` with `start` to apply edits and start the draft together. For
 `clean_up`, REST takes `keep_branch`. The CLI and MCP keep
 the branch by default. `--delete-branch` or `delete_branch` deletes the
