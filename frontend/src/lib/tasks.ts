@@ -890,7 +890,7 @@ export function draftView(task: Task, profiles: TaskProfile[], defaultPermission
   };
 }
 
-/** Whether the task matches a filter: every word is in its number (`#12` or `12`), title, repository, or branch. */
+/** Whether the task matches a filter: every word is in its number (`#12` or `12`), epic (`E3`), title, repository, or branch. */
 export function matchesTaskFilter(task: Task, workspace: Workspace | null, query: string): boolean {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return true;
@@ -898,6 +898,10 @@ export function matchesTaskFilter(task: Task, workspace: Workspace | null, query
   const text = [task.title, repoName, task.repo, workspace?.branch ?? ''].join('\n').toLowerCase();
   return words.every((word) => {
     const number = /^#?(\d+)$/.exec(word);
-    return (number && task.id === Number(number[1])) || (!word.startsWith('#') && text.includes(word));
+    if (number && task.id === Number(number[1])) return true;
+    // E3: its epic.
+    const epic = /^e(\d+)$/.exec(word);
+    if (epic && task.epic === Number(epic[1])) return true;
+    return !word.startsWith('#') && text.includes(word);
   });
 }

@@ -222,6 +222,14 @@ test('filters by number, title, repository, and branch', () => {
   expect(matchesTaskFilter(t, workspace, 'login')).toBe(false);
 });
 
+test('filters by epic', () => {
+  const t = task({ id: 12, epic: 3 });
+  expect(matchesTaskFilter(t, null, 'E3')).toBe(true);
+  expect(matchesTaskFilter(t, null, 'e3 timeline')).toBe(true);
+  expect(matchesTaskFilter(t, null, 'E4')).toBe(false);
+  expect(matchesTaskFilter(task({ id: 12 }), null, 'E3')).toBe(false);
+});
+
 test('a long merge queue keeps a break of its own', () => {
   const t = task({
     phase: 'done',

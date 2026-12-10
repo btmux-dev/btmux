@@ -44,6 +44,11 @@ actions, saved state, and API types can change in any release.
   It changes only its own epic, starts tasks only with `--planner-starts`,
   and never cancels or deletes; closing the epic cleans up its workspace.
   `[epics] interface`, `agent`, and `notify-planner` configure it.
+- Epics get their own tab in the Agents view, first, listing each epic with
+  its progress, planner, and tokens beside its page; the Tasks tab lists
+  tasks flat, with an `E3` badge that opens their epic, and its filter
+  matches `E3`. The New epic form and the epic's page start its planner,
+  and the page shows where it works and whether its agent runs.
 - Compact an epic's docs: **Compact** on a doc, or **Compact all** for the
   included ones, on the epic's page (`btmux epic compact`, REST, MCP
   `compact_epic`) has an agent rewrite them shorter in a worktree of the

@@ -3,7 +3,7 @@ import type { SessionState } from '../state/types';
 import { getSessionMruOrder } from '../state/sessionMru';
 
 /** The Agents view's tabs, in order; Tasks is the default. */
-export const AGENTS_TABS = ['tasks', 'workspaces', 'live', 'usage'] as const;
+export const AGENTS_TABS = ['epics', 'tasks', 'workspaces', 'live', 'usage'] as const;
 export type AgentsTab = (typeof AGENTS_TABS)[number];
 
 export interface AgentsRoute {
@@ -12,7 +12,7 @@ export interface AgentsRoute {
   taskId: number | null;
   /** The workspace `/agents/workspaces/:id` selects. */
   workspaceId?: number | null;
-  /** The epic `/agents/epics/:id` shows, in the Tasks tab. */
+  /** The epic `/agents/epics/:id` selects. */
   epicId?: number | null;
 }
 
@@ -22,14 +22,17 @@ export const isAgentsPath = (pathname: string) => pathname === AGENTS_PATH || pa
 
 /** The tab and task, epic, or workspace an Agents path shows; null for other paths and unknown ones. */
 export function parseAgentsPath(pathname: string): AgentsRoute | null {
-  const epic = /^\/agents\/epics\/(\d+)\/?$/.exec(pathname);
-  if (epic) return { tab: 'tasks', taskId: null, epicId: Number(epic[1]) };
-  const match = /^\/agents\/(tasks|workspaces|live|usage)(?:\/(\d+))?\/?$/.exec(pathname);
+  const match = /^\/agents\/(epics|tasks|workspaces|live|usage)(?:\/(\d+))?\/?$/.exec(pathname);
   if (!match) return null;
   const tab = match[1] as AgentsTab;
   const id = match[2] !== undefined ? Number(match[2]) : null;
-  if (id !== null && tab !== 'tasks' && tab !== 'workspaces') return null;
-  return { tab, taskId: tab === 'tasks' ? id : null, workspaceId: tab === 'workspaces' ? id : null };
+  if (id !== null && tab !== 'epics' && tab !== 'tasks' && tab !== 'workspaces') return null;
+  return {
+    tab,
+    taskId: tab === 'tasks' ? id : null,
+    workspaceId: tab === 'workspaces' ? id : null,
+    epicId: tab === 'epics' ? id : null,
+  };
 }
 
 export const agentsTabPath = (tab: AgentsTab) => `${AGENTS_PATH}/${tab}`;

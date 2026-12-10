@@ -209,7 +209,7 @@ try {
 
   await setOpen(page, false);
 
-  // Tasks is the Agents view's first tab, and /agents opens it.
+  // Tasks is the Agents view's default tab, which /agents opens.
   await setOpen(page, true);
   await page.waitForURL(/\/agents\/tasks$/);
   assert.equal(await page.locator('[data-agents-view] [data-tab-strip] [aria-current="true"]').innerText(), 'Tasks');

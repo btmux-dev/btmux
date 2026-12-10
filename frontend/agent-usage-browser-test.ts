@@ -305,6 +305,8 @@ try {
   assert.equal(await selectedView(), 'Usage');
   await page.getByRole('radio', { checked: true }).first().click();
   await page.getByText('next tab', { exact: true }).click();
+  assert.equal(await selectedView(), 'Epics');
+  await page.getByText('next tab', { exact: true }).click();
   assert.equal(await selectedView(), 'Tasks');
   await page.getByText('next tab', { exact: true }).click();
   assert.equal(await selectedView(), 'Workspaces');

@@ -35,17 +35,24 @@ epic. A closed epic takes no tasks.
 
 ## In the Agents view
 
-The [Agents view](index.md#agents-view)'s Tasks tab lists epics above the
-other tasks, each folded to one row: where it stands, its tasks counted by
-phase ("2 merged, 1 running, 1 draft"), and the estimated tokens of its
-included docs. Unfold an epic to list its tasks under it; tasks without an
-epic are grouped as before. Closed epics wait behind **Show closed epics**.
+The [Agents view](index.md#agents-view)'s Epics tab (`/agents/epics`) lists
+epics, one row each: where it stands, its tasks counted by phase ("2
+merged, 1 running, 1 draft"), its planner, and the estimated tokens of its
+included docs. Closed epics wait behind **Show closed epics**. The filter
+matches titles and numbers (`E3`), and Up and Down (or `j` and `k`) move
+through the list. The tab remembers the epic you last selected.
 
 **New epic** in the tab's header, or the unbound `new-epic` action, asks for
 a title, the goal, which becomes `index.md`, and an optional primary
-repository. The New task form's **Epic** menu puts a task in any open epic.
+repository. Once a repository is given, **Start a planner** starts the
+epic's [planner](#the-planner) there, and **Planner may start tasks** lets
+it start the tasks it creates. The New task form's **Epic** menu puts a
+task in any open epic.
 
-Click an epic to open its page (`/agents/epics/3`):
+The Tasks tab lists tasks with an `E3` badge for their epic, which opens the
+epic in the Epics tab, and its filter matches `E3` too.
+
+Select an epic to show its page (`/agents/epics/3`):
 
 - **Header**: its state, progress, and the included docs' tokens, in the
   warning color past `[epics] context-warn-tokens` and the critical color
@@ -53,8 +60,14 @@ Click an epic to open its page (`/agents/epics/3`):
   all**, **Cancel all**, **Close**, **Reopen**, and **Delete** act on the
   group. Close asks whether to cancel its unfinished tasks first; without,
   it's refused while any is unfinished.
-- **Tasks**: the epic's tasks. **New task** opens the form with the epic
-  chosen.
+- **Planner**: where the planner works, with links to its workspace and
+  pane, whether its agent is running, and whether it may start tasks.
+  Without one, **Start planner** starts it in the epic's primary
+  repository, asking for one if the epic has none. When its agent is gone,
+  **Start new agent** starts another in its workspace. A refused start
+  shows why. A closed epic starts none.
+- **Tasks**: the epic's tasks; click one to open it in the Tasks tab. **New
+  task** opens the form with the epic chosen.
 - **Docs**: the docs in the order prompts quote them, those included in full
   apart from those by reference, each with its tokens and an **Included**
   switch. **New doc** creates one and commits it, refused for a path Git
@@ -69,9 +82,8 @@ Click an epic to open its page (`/agents/epics/3`):
   to finish or abort a Git operation you started in the folder, such as a
   merge. A compaction shows above the commits, to accept or discard.
 
-The Timeline layout lists epics above the timeline. A task's details link
-its epic and show the tokens its current step's prompt quoted when it
-launched; a finished task shows its last step's.
+A task's details link its epic and show the tokens its current step's
+prompt quoted when it launched; a finished task shows its last step's.
 
 ## The docs folder
 
@@ -201,6 +213,10 @@ EOF
 btmux epic planner E3 start            # for an epic created without one
 btmux epic create 'Search' --from-workspace W12
 ```
+
+In the Agents view, the New epic form's **Start a planner** and the epic
+page's **Start planner** do the same as `--planner` and `btmux epic planner
+E3 start`.
 
 `--planner` sets up a workspace in the epic's repository, owned by the epic,
 and starts the planner there with the epic's context and its job as its
