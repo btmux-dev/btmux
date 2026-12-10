@@ -259,6 +259,14 @@ try {
     await row.locator('[data-task-epic-badge="1"]').click();
     await page.waitForURL(/\/agents\/epics\/1$/);
     await page1.waitFor();
+    // The timeline's row has it too.
+    await go(page, '/agents/tasks');
+    await page.getByRole('radio', { name: 'Timeline', exact: true }).click();
+    await page.locator(`[data-timeline-row="${task.id}"] [data-task-epic-badge="1"]`).click();
+    await page.waitForURL(/\/agents\/epics\/1$/);
+    await page1.waitFor();
+    await go(page, '/agents/tasks');
+    await page.getByRole('radio', { name: 'List', exact: true }).click();
     await go(page, `/agents/tasks/${task.id}`);
     // Its detail links its epic and the tokens its step launched with.
     const detail = page.locator(`[data-task-detail="${task.id}"]`);

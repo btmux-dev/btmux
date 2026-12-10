@@ -17,7 +17,6 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { Text, useTruncation } from '@astryxdesign/core/Text';
 import { Banner } from '@astryxdesign/core/Banner';
 import { InfoTip } from '@astryxdesign/core/InfoTip';
-import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { Link } from '@astryxdesign/core/Link';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Icon } from '@astryxdesign/core/Icon';
@@ -104,6 +103,7 @@ import { TaskTimeline, TaskTimelineRow, type TimelineKeys } from './TaskTimeline
 import type { Segment } from '../../lib/taskTimeline';
 import { FORGES, changeRef } from '../ForgeBadge';
 import { TaskAgent } from './TaskAgent';
+import { EpicBadge } from './EpicBadge';
 import { RouterLink } from '../RouterLink';
 import { epicPath, workspacePath } from '../../lib/views';
 import { EpicTokens } from './EpicPage';
@@ -707,26 +707,6 @@ export function TaskListRow({
       }
       onClick={onSelect}
     />
-  );
-}
-
-/** A task's epic, which opens it in the Epics tab. */
-function EpicBadge({ epic }: { epic: number }) {
-  const title = useStore((s) => s.epics.find((e) => e.id === epic)?.title);
-  return (
-    // A click on it isn't one on the row.
-    <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} className="flex">
-      <Tooltip content={title ? `E${epic} ${title}` : `E${epic}`}>
-        <RouterLink
-          href={epicPath(epic)}
-          aria-label={`Epic E${epic}`}
-          data-task-epic-badge={epic}
-          className="flex rounded-sm focus-visible:outline-2 focus-visible:outline-offset-1"
-        >
-          <Badge label={`E${epic}`} variant="info" />
-        </RouterLink>
-      </Tooltip>
-    </span>
   );
 }
 
