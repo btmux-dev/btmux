@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{docs, folder, Epic, EpicId};
+use crate::session::manager::SessionManager;
 use crate::tasks::{Phase, Placed, PrStatus, Step, Task};
 use crate::AppState;
 
@@ -273,6 +274,17 @@ pub fn agent_epic(task: &Task, pane: Uuid) -> Option<EpicId> {
         .rev()
         .find(|s| s.pane_id == Some(pane) && s.new_agent)
         .and_then(|s| s.quoted.as_ref().map(|q| q.epic))
+}
+
+/// The epic folder a task's agent in `pane` was started with, for a
+/// chat resumed there.
+pub fn agent_dirs(mgr: &SessionManager, pane: Uuid) -> Vec<String> {
+    let epic = mgr.tasks.list().iter().find_map(|t| agent_epic(t, pane));
+    epic.and_then(|id| mgr.epics.dir(id))
+        .filter(|dir| dir.is_dir())
+        .map(|dir| dir.to_string_lossy().into_owned())
+        .into_iter()
+        .collect()
 }
 
 /// The context a follow-up `step` to an agent already running gets,

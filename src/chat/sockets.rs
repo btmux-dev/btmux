@@ -654,6 +654,7 @@ pub async fn resume(state: &AppState, pane_id: Uuid) -> Result<(), String> {
             agent: chat.agent,
             resume: chat.session_id.clone(),
             chat: Some(chat.id),
+            add_dirs: crate::epics::context::agent_dirs(&mgr, pane_id),
             ..Launch::default()
         }
     };

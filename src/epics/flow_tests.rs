@@ -649,3 +649,21 @@ async fn quotes_take_edits_not_yet_committed() {
     let view = epics.view(epics.get(id).unwrap());
     assert_eq!(view.head.as_deref(), Some(quoted.commit.as_str()));
 }
+
+#[tokio::test]
+async fn resumed_chats_keep_their_epics_folder() {
+    let (state, _scratch) = app().await;
+    let id = epic(&state, "").await;
+    let task = task_in(&state, Some(id)).await;
+    let quoted = quote(&state, id).await;
+    let (pane, borrowed) = (Uuid::new_v4(), Uuid::new_v4());
+    state.read().await.tasks.update(task, |t| {
+        let mut adopted = launched(StepKind::Review, borrowed, Some(&quoted));
+        adopted.new_agent = false;
+        t.steps = vec![launched(StepKind::Implement, pane, Some(&quoted)), adopted];
+    });
+    let mgr = state.read().await;
+    let dir = mgr.epics.dir(id).unwrap().to_string_lossy().into_owned();
+    assert_eq!(super::context::agent_dirs(&mgr, pane), vec![dir]);
+    assert!(super::context::agent_dirs(&mgr, borrowed).is_empty());
+}
