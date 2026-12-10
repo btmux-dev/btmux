@@ -531,7 +531,8 @@ function NewDocDialog({
           e.preventDefault();
           onClose();
         }
-        if (e.key === 'Enter') {
+        // From the field only: Enter on a button presses it.
+        if (e.key === 'Enter' && (e.target as Element).tagName === 'INPUT') {
           e.preventDefault();
           void submit();
         }

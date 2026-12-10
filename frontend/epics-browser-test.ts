@@ -172,7 +172,7 @@ try {
     await page1.getByRole('button', { name: 'New doc' }).click();
     const form = page.getByRole('dialog', { name: 'New doc' });
     await form.getByRole('textbox', { name: 'Path' }).fill('notes\\plan');
-    await form.getByRole('button', { name: 'Create and edit' }).click();
+    await form.getByRole('textbox', { name: 'Path' }).press('Enter');
     await page.waitForURL(/\/s\//);
     const file = path.join(await dir(), 'notes', 'plan.md');
     await page.locator('.cm-content[data-native-editor]').getByText('# plan').waitFor();
@@ -231,6 +231,13 @@ try {
     await page.waitForURL(new RegExp(`/agents/tasks/${task.id}$`));
     await page.locator(`[data-epic-list] [data-task-row="${task.id}"]`).waitFor();
     assert.equal(await page.locator(`[data-task-group] [data-task-row="${task.id}"]`).count(), 0);
+    // The row's toggle folds and unfolds it without opening the epic.
+    const toggle = page.locator('[data-epic-toggle="1"]');
+    await toggle.click();
+    await page.locator(`[data-epic-list] [data-task-row="${task.id}"]`).waitFor({ state: 'detached' });
+    await toggle.click();
+    await page.locator(`[data-epic-list] [data-task-row="${task.id}"]`).waitFor();
+    assert.match(page.url(), new RegExp(`/agents/tasks/${task.id}$`));
     // Its detail links its epic and the tokens its step launched with.
     const detail = page.locator(`[data-task-detail="${task.id}"]`);
     await detail.locator('[data-task-step-tokens]').waitFor();
