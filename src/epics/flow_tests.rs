@@ -615,6 +615,25 @@ async fn numbers_skip_folders_left_behind() {
 }
 
 #[tokio::test]
+async fn titles_are_one_line() {
+    let (state, _scratch) = app().await;
+    let new = |title: &str| NewEpic {
+        title: title.into(),
+        body: String::new(),
+        repo: None,
+    };
+    let made = control::create(&state, new(" Ship\n  it\t")).await.unwrap();
+    assert_eq!(made.epic.epic.title, "Ship it");
+    let dir = state.read().await.epics.dir(made.epic.epic.id).unwrap();
+    assert!(std::fs::read_to_string(dir.join("index.md"))
+        .unwrap()
+        .starts_with("# Ship it\n"));
+    let refused = control::create(&state, new("a\u{1b}[2Jb")).await;
+    assert!(refused.unwrap_err().contains("control"));
+    assert!(control::create(&state, new(" \n ")).await.is_err());
+}
+
+#[tokio::test]
 async fn quotes_take_edits_not_yet_committed() {
     let (state, _scratch) = app().await;
     let id = epic(&state, "See [notes](notes.md).").await;

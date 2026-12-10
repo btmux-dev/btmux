@@ -222,9 +222,14 @@ pub async fn create(state: &AppState, new: NewEpic) -> Result<EpicSummary, Strin
 }
 
 async fn create_inner(state: &AppState, new: NewEpic) -> Result<EpicSummary, String> {
-    let title = new.title.trim();
+    // One line: it heads index.md.
+    let title = new.title.split_whitespace().collect::<Vec<_>>().join(" ");
+    let title = title.as_str();
     if title.is_empty() {
         return Err("An epic needs a title".into());
+    }
+    if title.chars().any(char::is_control) {
+        return Err("The title has control characters".into());
     }
     if title.len() > super::MAX_TITLE {
         return Err(format!(
