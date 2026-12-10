@@ -24,7 +24,7 @@ import type { Appearance } from '../state/types';
 import type { AgentCli } from '../generated/protocol';
 import { Overlay, PickerItem } from '../state/types';
 import { paneIdsInOrder } from '../state/layout';
-import { adjacentSession } from '../state/sessionNavigation';
+import { adjacentSession, SYSTEM_SESSION_TIP } from '../state/sessionNavigation';
 import { sortWindows } from '../state/windowMru';
 import {
   CONFIG_DEFAULTS,
@@ -777,6 +777,10 @@ export function runAction(
       break;
     }
     case 'rename-session':
+      if (session?.owner) {
+        store.showToast(SYSTEM_SESSION_TIP, 'attention');
+        break;
+      }
       openOverlay({
         mode: 'prompt',
         title: 'rename-session',

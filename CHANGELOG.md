@@ -55,6 +55,12 @@ actions, saved state, and API types can change in any release.
   diff with token counts before and after; **Accept** merges it as one
   commit, keeping edits made meanwhile, and **Discard** deletes it. Set the
   agent with `[epics] compact-agent`.
+- System sessions: each epic gets a session of its own, `Epic #N`, where its
+  compactions open their windows, instead of taking over any session named
+  `epics`. btmux creates it when needed and kills it with the epic. The
+  switcher and side nav list system sessions in their own group with a
+  **system** token, `next-session`/`prev-session` skip them, and they can't be
+  renamed. Session listings (REST, MCP, `btmux ls`) report their `owner`.
 - **Dismiss all** above two or more notification toasts, also the
   `dismiss-notifications` action, clears them all, including those waiting
   behind the five shown.

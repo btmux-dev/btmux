@@ -14,9 +14,31 @@ pub struct Session {
     pub id: Uuid,
     pub name: String,
     pub runtime: Runtime,
+    /// Set on a system session, which btmux creates and removes for its owner.
+    pub owner: Option<SessionOwner>,
     pub windows: Vec<Window>,
     pub active_window: usize,
     pub prev_window: Option<usize>,
+}
+
+/// What a system session exists for. btmux creates it when needed, finds it
+/// by owner (never by name), and kills it with its owner.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[serde(tag = "type", rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, derive(utoipa::ToSchema))]
+pub enum SessionOwner {
+    /// An epic's session, where its compactions run.
+    Epic { id: crate::epics::EpicId },
+}
+
+impl SessionOwner {
+    /// The name the session is created with, made unique if taken.
+    pub fn session_name(&self) -> String {
+        match self {
+            Self::Epic { id } => format!("Epic #{id}"),
+        }
+    }
 }
 
 pub struct Window {
@@ -393,6 +415,8 @@ pub struct SessionSummary {
     pub id: Uuid,
     pub name: String,
     pub runtime: Runtime,
+    /// Set on a system session.
+    pub owner: Option<SessionOwner>,
 }
 
 /// Where a session's shells run.
@@ -443,6 +467,8 @@ impl Runtime {
 pub struct PaneInfo {
     pub session_id: Uuid,
     pub session_name: String,
+    /// Set on a system session.
+    pub session_owner: Option<SessionOwner>,
     pub window_id: Uuid,
     pub window_index: usize,
     pub window_name: String,

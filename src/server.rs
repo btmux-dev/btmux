@@ -1751,6 +1751,66 @@ mod pane_notification_tests {
     }
 
     #[tokio::test]
+    async fn renaming_a_system_session_is_refused() {
+        use axum::http::Request;
+        use tower::ServiceExt;
+        let (exit_tx, _) = tokio::sync::mpsc::unbounded_channel();
+        let (meta_tx, _) = tokio::sync::mpsc::unbounded_channel();
+        let mut manager = crate::session::manager::SessionManager::new(
+            "/bin/sh".into(),
+            crate::config::FileConfig::default(),
+            exit_tx,
+            meta_tx,
+            8004,
+            None,
+        );
+        let user = manager.create_session(None).await;
+        let owner = crate::session::SessionOwner::Epic { id: 3 };
+        manager
+            .open_owned_window(owner, "w".into(), None)
+            .await
+            .unwrap();
+        let system = manager.owned_session(owner).unwrap();
+        let app = create_app(Arc::new(tokio::sync::RwLock::new(manager)));
+        let rename = |id: Uuid| {
+            Request::post(format!("/api/sessions/{id}/rename"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"name":"mine"}"#))
+                .unwrap()
+        };
+        let response = app.clone().oneshot(rename(system)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert!(String::from_utf8_lossy(&body).contains("system session"));
+        let response = app.clone().oneshot(rename(user)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        // Listings report the owner.
+        let response = app
+            .oneshot(Request::get("/api/sessions").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let sessions: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let owners: Vec<_> = sessions
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["owner"].clone())
+            .collect();
+        assert_eq!(
+            owners,
+            [
+                serde_json::Value::Null,
+                serde_json::json!({"type": "epic", "id": 3})
+            ]
+        );
+    }
+
+    #[tokio::test]
     async fn focus_pane_broadcasts_and_rejects_unknown_panes() {
         use axum::http::Request;
         use tower::ServiceExt;

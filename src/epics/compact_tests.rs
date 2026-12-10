@@ -364,7 +364,10 @@ async fn the_runner_starts_the_agent_and_shows_what_it_did() {
     assert!(state.read().await.epics.compacting_pane(pane) == Some(id));
     {
         let mgr = state.read().await;
-        let session = mgr.sessions.iter().find(|s| s.name == "epics").unwrap();
+        let owner = crate::session::SessionOwner::Epic { id };
+        let session = mgr.owned_session(owner).unwrap();
+        let session = mgr.sessions.iter().find(|s| s.id == session).unwrap();
+        assert_eq!(session.name, "Epic #1");
         assert!(session.windows.iter().any(|w| w.name == "E1 compact-1"));
     }
     // Accepting waits for the agent.
@@ -627,7 +630,7 @@ async fn cleanup_that_fails_is_shown_and_retried() {
         let others: Vec<_> = mgr
             .sessions
             .iter()
-            .filter(|s| s.name != "epics")
+            .filter(|s| s.owner.is_none())
             .map(|s| s.id)
             .collect();
         for session in others {
@@ -842,4 +845,60 @@ async fn one_that_cant_start_shows_why_with_nothing_to_accept() {
         .await
         .unwrap();
     assert!(!Path::new(&c.worktree).exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deleting_the_epic_kills_its_session() {
+    for last in [false, true] {
+        let (state, _scratch, id) = app().await;
+        let caller = TaskCaller::default();
+        let owner = crate::session::SessionOwner::Epic { id };
+        // A user session with its name is never used.
+        state
+            .write()
+            .await
+            .create_session(Some(owner.session_name()))
+            .await;
+        let compact = EpicAction::Compact {
+            doc: Some("design.md".into()),
+        };
+        control::act(&state, caller, id, compact).await.unwrap();
+        Runner::default().pass(&state).await;
+        let pane = phase(&state, id).await.unwrap().pane.unwrap();
+        let session = {
+            let mut mgr = state.write().await;
+            let session = mgr.owned_session(owner).unwrap();
+            assert_eq!(mgr.session_of_pane(pane), Some(session));
+            // One the user added goes too.
+            mgr.create_window(session).await;
+            if last {
+                let others: Vec<_> = mgr
+                    .sessions
+                    .iter()
+                    .filter(|s| s.id != session)
+                    .map(|s| s.id)
+                    .collect();
+                for other in others {
+                    mgr.kill_session(other);
+                }
+            }
+            session
+        };
+        let sessions = state.read().await.sessions.len();
+        control::act(&state, caller, id, EpicAction::Delete)
+            .await
+            .unwrap();
+        let mgr = state.read().await;
+        assert!(!mgr.has_session(session));
+        assert_eq!(mgr.owned_session(owner), None);
+        assert!(mgr.sessions.iter().all(|s| s.owner.is_none()));
+        if last {
+            assert_eq!(mgr.sessions.len(), 1);
+            assert_eq!(mgr.sessions[0].name, "0");
+        } else {
+            assert_eq!(mgr.sessions.len(), sessions - 1);
+            assert!(mgr.sessions.iter().any(|s| s.name == "Epic #1"));
+        }
+    }
 }

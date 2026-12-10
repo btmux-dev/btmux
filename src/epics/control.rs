@@ -907,6 +907,14 @@ pub async fn delete(state: &AppState, id: EpicId) -> Result<(), String> {
             .workspaces
             .retain(|w| !(w.owner == owned && w.cleaned_up()));
     });
+    drop(mgr);
+    let mut mgr = state.write().await;
+    if mgr
+        .kill_owned_session(crate::session::SessionOwner::Epic { id })
+        .await
+    {
+        crate::ws::control::broadcast_state(&mgr);
+    }
     Ok(())
 }
 

@@ -80,7 +80,7 @@ pub enum EpicCommand {
         doc: String,
     },
     /// Have an agent rewrite a doc, or every included doc, shorter, in a
-    /// worktree of the folder, as a chat in a window of the `epics`
+    /// worktree of the folder, as a chat in a window of the epic's
     /// session. Nothing changes until you accept it.
     Compact {
         #[arg(value_parser = parse_epic)]
@@ -318,7 +318,7 @@ pub async fn run(profile: Option<&str>, command: &EpicCommand) -> i32 {
                     .map(super::compact::branch)
                     .unwrap_or_else(|| "its branch".into());
                 println!(
-                    "Compacting on {branch}, in window \"E{id} {branch}\" of the epics session; \
+                    "Compacting on {branch}, in window \"E{id} {branch}\" of the epic's session; \
                      accept or discard it once its agent is done."
                 );
             }

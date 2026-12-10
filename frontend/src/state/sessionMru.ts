@@ -20,7 +20,13 @@ export function recordSessionMruVisit(sessionId: string): void {
   window.dispatchEvent(new Event(SESSION_MRU_EVENT));
 }
 
+/** Sessions in `sort` order, system sessions after the user's. */
 export function sortSessions(sessions: SessionState[], sort: SessionSort | string): SessionState[] {
+  const sorted = sortedBy(sessions, sort);
+  return [...sorted.filter((s) => !s.owner), ...sorted.filter((s) => s.owner)];
+}
+
+function sortedBy(sessions: SessionState[], sort: SessionSort | string): SessionState[] {
   if (sort === 'alphabetical') {
     return [...sessions].sort((a, b) => a.name.localeCompare(b.name));
   }

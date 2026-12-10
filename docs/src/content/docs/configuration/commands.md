@@ -1738,7 +1738,7 @@ Commands:
   context     Print the context prompts quote, as a new agent of its tasks gets it, then its estimated token count on stderr
   include     Quote a doc in full in prompts (the default)
   reference   List a doc in prompts by path and first line only, for agents to read when they need it
-  compact     Have an agent rewrite a doc, or every included doc, shorter, in a worktree of the folder, as a chat in a window of the `epics` session. Nothing changes until you accept it
+  compact     Have an agent rewrite a doc, or every included doc, shorter, in a worktree of the folder, as a chat in a window of the epic's session. Nothing changes until you accept it
   accept      Merge the epic's compaction into its folder as one commit, keeping edits made meanwhile. Review it first on the epic's page, or with `git -C "$(btmux epic docs E3)" show compact-N`
   discard     Delete the epic's compaction: its agent, window, worktree, and branch
   start-all   Start every draft in the epic; dependencies still hold
@@ -1836,7 +1836,7 @@ Arguments:
 
 #### `btmux epic compact`
 
-Have an agent rewrite a doc, or every included doc, shorter, in a worktree of the folder, as a chat in a window of the `epics` session. Nothing changes until you accept it
+Have an agent rewrite a doc, or every included doc, shorter, in a worktree of the folder, as a chat in a window of the epic's session. Nothing changes until you accept it
 
 ```text
 Usage: btmux epic compact <ID> [DOC]

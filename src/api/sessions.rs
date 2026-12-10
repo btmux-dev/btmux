@@ -73,6 +73,7 @@ pub(crate) struct RenameSessionResponse {
     responses(
         (status = 200, description = "The session's new name", body = RenameSessionResponse),
         (status = 404, description = "No such session"),
+        (status = 409, description = "It is a system session", body = String, content_type = "text/plain"),
     ),
 ))]
 pub(crate) async fn api_rename_session(
@@ -84,7 +85,9 @@ pub(crate) async fn api_rename_session(
     if !super::session_exists(&mgr, session_id) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    mgr.rename_session(session_id, body.name);
+    if let Err(error) = mgr.rename_session(session_id, body.name) {
+        return (StatusCode::CONFLICT, error).into_response();
+    }
     let name = mgr
         .sessions
         .iter()

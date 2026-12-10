@@ -573,6 +573,14 @@ async fn main() {
         }
         chat::store::spawn_saver(state.clone());
     }
+    {
+        // A system session outlives its owner only if its deletion was cut short.
+        let mut mgr = state.write().await;
+        let epics = mgr.epics.clone();
+        mgr.drop_orphaned_sessions(|owner| match owner {
+            session::SessionOwner::Epic { id } => epics.get(id).is_some(),
+        });
+    }
     tasks::spawn(state.clone());
     workspaces::spawn(state.clone());
     epics::spawn(state.clone());

@@ -668,7 +668,9 @@ async fn handle_command(
         ClientMessage::CyclePane { session_id, delta } => mgr.cycle_pane(session_id, delta),
         ClientMessage::SwapPane { session_id, delta } => mgr.swap_pane(session_id, delta),
         ClientMessage::NextLayout { session_id } => mgr.next_layout(session_id),
-        ClientMessage::RenameSession { session_id, name } => mgr.rename_session(session_id, name),
+        ClientMessage::RenameSession { session_id, name } => {
+            mgr.rename_session(session_id, name)?
+        }
         ClientMessage::KillSession { id } => mgr.kill_session(id),
         ClientMessage::ResizeSplit {
             session_id,
@@ -789,6 +791,7 @@ fn validate_command(
         RenameSession { name, .. } | RenameWindow { name, .. } if name.trim().is_empty() => {
             return Err("Name cannot be empty".into())
         }
+        RenameSession { session_id, .. } => mgr.check_renamable(*session_id)?,
         ResizeSplit { ratio, .. } if !ratio.is_finite() || *ratio <= 0.0 || *ratio >= 1.0 => {
             return Err("Split ratio must be between 0 and 1".into())
         }
@@ -1636,7 +1639,7 @@ mod tests {
         for _ in 0..100 {
             broadcast_state(&mgr);
         }
-        mgr.rename_session(id, "latest".into());
+        mgr.rename_session(id, "latest".into()).unwrap();
         broadcast_state(&mgr);
         assert!(matches!(
             events.recv().await,
@@ -1736,5 +1739,35 @@ mod tests {
             assert_eq!(handle_command(cmd, &state, caller).await, Ok(()));
         }
         assert!(events.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn renaming_a_system_session_is_refused() {
+        let (exit_tx, _) = tokio::sync::mpsc::unbounded_channel();
+        let (meta_tx, _) = tokio::sync::mpsc::unbounded_channel();
+        let mut mgr = crate::session::manager::SessionManager::new(
+            "/bin/sh".into(),
+            crate::config::FileConfig::default(),
+            exit_tx,
+            meta_tx,
+            8044,
+            None,
+        );
+        let owner = crate::session::SessionOwner::Epic { id: 3 };
+        mgr.open_owned_window(owner, "w".into(), None)
+            .await
+            .unwrap();
+        let session_id = mgr.owned_session(owner).unwrap();
+        let state = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
+        let caller = TaskCaller::from_request(&axum::http::HeaderMap::new(), None);
+        let cmd = ClientMessage::RenameSession {
+            session_id,
+            name: "mine".into(),
+        };
+        let error = handle_command(cmd, &state, caller).await.unwrap_err();
+        assert!(error.contains("system session"), "{error}");
+        let mgr = state.read().await;
+        let session = mgr.sessions.iter().find(|s| s.id == session_id).unwrap();
+        assert_eq!(session.name, "Epic #3");
     }
 }

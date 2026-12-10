@@ -156,7 +156,7 @@ review the result before anything changes.
 compacts every included doc, including ones people wrote, since you review
 each change. btmux commits pending edits, makes a Git worktree of the folder
 on a branch `compact-N`, and runs the agent there as a chat, in a window of
-the `epics` session (**Open in Panes** shows it). The agent keeps decisions
+the [epic's session](#the-epics-session) (**Open in Panes** shows it). The agent keeps decisions
 and their reasons, interfaces, open questions, and anything a later task
 needs, and drops narration and what later decisions superseded. It replaces
 `log.md`'s entries with one summary entry naming the tasks it covers.
@@ -198,6 +198,21 @@ The agent is `[epics] compact-agent`, else `[chat] default-agent`, in
 `[tasks] permissions`'s approval mode, as it runs unattended. Accept and
 Discard are refused from task and planner panes and from the compaction's
 own pane, so only you apply what it did; agents may start one.
+
+## The epic's session
+
+Each epic gets a session of its own, **Epic #3** for E3, where its
+compactions open their windows. It is a system session: btmux creates it
+when something needs it and kills it, with every window in it, when you
+delete the epic. The session switcher and the side nav list system sessions
+in a group after yours, with a **system** token, and `<prefix> + (` / `)`
+skip them; open one from the switcher or with **Open in Panes**.
+
+Use it like any session: add, split, close, and rearrange windows and panes,
+or kill it, and btmux makes it again next time. Only renaming is refused,
+since btmux finds the session by its owner and names it. If a session of
+yours already has its name, btmux picks another, such as `Epic #3-2`, and
+leaves yours alone.
 
 ## The planner
 
@@ -287,7 +302,7 @@ once you close it.
 | `btmux epic close E3 --cancel-tasks` | Cancels its unfinished tasks, then closes it             |
 | `btmux epic close E3 --force` | Closes it, cleaning up its planner's workspace even if that would lose work |
 | `btmux epic reopen E3`      | Opens it again                                                    |
-| `btmux epic delete E3`      | Moves its folder to the trash; its tasks stay and leave it. Refused while a task is unfinished |
+| `btmux epic delete E3`      | Moves its folder to the trash and kills [its session](#the-epics-session); its tasks stay and leave it. Refused while a task is unfinished |
 
 Starting, canceling, closing, and deleting are refused from the panes of an
 unfinished task, as [creating tasks](tasks.md#tasks-cant-create-tasks) is.

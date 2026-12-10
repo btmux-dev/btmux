@@ -8,7 +8,7 @@ use super::{
     agent::{AgentEvent, AgentLifecycle, AgentProcess, AgentReport, Authority, ToolCall},
     layout::{Layout, LayoutPreset},
     AgentPane, AgentState, AgentStatus, Pane, PaneAlert, PaneInfo, PaneSnapshot, Runtime, Session,
-    SessionSummary, Window,
+    SessionOwner, SessionSummary, Window,
 };
 use crate::config::{ClientConfig, ColorMode, ConfigUpdate, FileConfig};
 use crate::git::RepoLayout;
@@ -132,6 +132,9 @@ pub struct SessionSnapshot {
     pub name: String,
     #[serde(default)]
     pub runtime: Runtime,
+    /// Set on a system session.
+    #[serde(default)]
+    pub owner: Option<SessionOwner>,
     pub windows: Vec<WindowSnapshot>,
     pub active_window: usize,
 }
@@ -1136,6 +1139,7 @@ impl SessionManager {
             id: session_id,
             name: sname,
             runtime,
+            owner: None,
             windows: vec![window],
             active_window: 0,
             prev_window: None,
@@ -1899,11 +1903,102 @@ impl SessionManager {
         }
     }
 
-    pub fn rename_session(&mut self, session_id: Uuid, name: String) {
+    /// Refuses a system session, whose name btmux gives it.
+    pub fn rename_session(&mut self, session_id: Uuid, name: String) -> Result<(), String> {
+        self.check_renamable(session_id)?;
         let unique = self.unique_session_name(&name, Some(session_id));
         if let Some(session) = self.session_mut(session_id) {
             session.name = unique;
         }
+        Ok(())
+    }
+
+    /// Why renaming the session is refused, if it is.
+    pub fn check_renamable(&self, session_id: Uuid) -> Result<(), String> {
+        match self.sessions.iter().find(|s| s.id == session_id) {
+            Some(Session {
+                name,
+                owner: Some(_),
+                ..
+            }) => Err(format!(
+                "\"{name}\" is a system session, named by btmux: it can't be renamed"
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// The system session `owner` has, if it has one.
+    pub fn owned_session(&self, owner: SessionOwner) -> Option<Uuid> {
+        self.sessions
+            .iter()
+            .find(|s| s.owner == Some(owner))
+            .map(|s| s.id)
+    }
+
+    /// Opens a window in `owner`'s system session, creating the session (a
+    /// local one, named after its owner) if missing; returns its pane.
+    pub async fn open_owned_window(
+        &mut self,
+        owner: SessionOwner,
+        window_name: String,
+        cwd: Option<std::path::PathBuf>,
+    ) -> Result<Uuid, String> {
+        if let Some(session) = self.owned_session(owner) {
+            return self
+                .create_window_with(
+                    session,
+                    Some(window_name),
+                    cwd,
+                    false,
+                    crate::pane_exit::Launch::default(),
+                )
+                .await
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| format!("{} was closed", owner.session_name()));
+        }
+        let session = self
+            .create_session_in(
+                Some(owner.session_name()),
+                cwd,
+                Some(window_name),
+                Runtime::Local,
+            )
+            .await;
+        let session = self.session_mut(session).expect("just created");
+        session.owner = Some(owner);
+        Ok(session.windows[0].panes[0].id)
+    }
+
+    /// Kills `owner`'s system session with every window in it. If it's the
+    /// last session, a fresh default session takes its place.
+    pub async fn kill_owned_session(&mut self, owner: SessionOwner) -> bool {
+        let Some(session) = self.owned_session(owner) else {
+            return false;
+        };
+        if self.sessions.len() <= 1 {
+            self.create_session(Some("0".to_string())).await;
+        }
+        self.kill_session(session);
+        true
+    }
+
+    /// Drops system sessions whose owner is gone, as when its deletion was
+    /// interrupted. The last session stays, without an owner.
+    pub fn drop_orphaned_sessions(&mut self, exists: impl Fn(SessionOwner) -> bool) -> bool {
+        let orphans: Vec<Uuid> = self
+            .sessions
+            .iter()
+            .filter(|s| s.owner.is_some_and(|owner| !exists(owner)))
+            .map(|s| s.id)
+            .collect();
+        for &id in &orphans {
+            if self.sessions.len() > 1 {
+                self.kill_session(id);
+            } else if let Some(session) = self.session_mut(id) {
+                session.owner = None;
+            }
+        }
+        !orphans.is_empty()
     }
 
     pub fn resize_split(&mut self, session_id: Uuid, split_id: Uuid, ratio: f32) {
@@ -2064,6 +2159,7 @@ impl SessionManager {
                 id: s.id,
                 name: s.name.clone(),
                 runtime: s.runtime.clone(),
+                owner: s.owner,
             })
             .collect()
     }
@@ -2086,6 +2182,7 @@ impl SessionManager {
                     infos.push(PaneInfo {
                         session_id: session.id,
                         session_name: session.name.clone(),
+                        session_owner: session.owner,
                         window_id: window.id,
                         window_index,
                         window_name: window.name.clone(),
@@ -2175,6 +2272,7 @@ impl SessionManager {
             id: snap.id,
             name: snap.name,
             runtime: snap.runtime,
+            owner: snap.owner,
             windows,
             active_window,
             prev_window: None,
@@ -2486,6 +2584,7 @@ impl SessionManager {
             id: session.id,
             name: session.name.clone(),
             runtime: session.runtime.clone(),
+            owner: session.owner,
             windows: session
                 .windows
                 .iter()
@@ -3448,5 +3547,152 @@ mod agent_tests {
         assert!(mgr.reset_agent(pane_id));
         assert!(mgr.running_agent_panes().is_empty());
         assert!(!mgr.reset_agent(pane_id));
+    }
+}
+
+#[cfg(test)]
+mod system_session_tests {
+    use super::*;
+
+    const EPIC: SessionOwner = SessionOwner::Epic { id: 1 };
+
+    fn manager() -> SessionManager {
+        let (exit_tx, _) = mpsc::unbounded_channel();
+        let (meta_tx, _) = mpsc::unbounded_channel();
+        SessionManager::new(
+            "/bin/sh".to_string(),
+            FileConfig::default(),
+            exit_tx,
+            meta_tx,
+            8044,
+            None,
+        )
+    }
+
+    fn named(mgr: &SessionManager, id: Uuid) -> &Session {
+        mgr.sessions.iter().find(|s| s.id == id).unwrap()
+    }
+
+    #[tokio::test]
+    async fn found_by_owner_never_by_name() {
+        let mut mgr = manager();
+        let taken = mgr.create_session(Some("Epic #1".into())).await;
+        let epics = mgr.create_session(Some("epics".into())).await;
+        let pane = mgr
+            .open_owned_window(EPIC, "E1 compact-1".into(), None)
+            .await
+            .unwrap();
+        let session = mgr.owned_session(EPIC).unwrap();
+        assert!(session != taken && session != epics);
+        assert_eq!(named(&mgr, session).name, "Epic #1-2");
+        assert_eq!(mgr.session_of_pane(pane), Some(session));
+        assert_eq!(named(&mgr, taken).windows.len(), 1);
+        assert_eq!(named(&mgr, epics).windows.len(), 1);
+        // The next window joins it.
+        let next = mgr
+            .open_owned_window(EPIC, "E1 compact-2".into(), None)
+            .await
+            .unwrap();
+        assert_eq!(mgr.session_of_pane(next), Some(session));
+        assert_eq!(named(&mgr, session).windows.len(), 2);
+        // The name doesn't make a session the epic's.
+        mgr.kill_session(session);
+        mgr.rename_session(taken, "Epic #1".into()).unwrap();
+        assert_eq!(mgr.owned_session(EPIC), None);
+        mgr.open_owned_window(EPIC, "E1 compact-3".into(), None)
+            .await
+            .unwrap();
+        assert!(mgr.owned_session(EPIC).is_some_and(|s| s != taken));
+        let summary = mgr
+            .session_summaries()
+            .into_iter()
+            .find(|s| s.owner == Some(EPIC));
+        assert!(summary.is_some());
+        let info = mgr.pane_infos().into_iter().find(|p| p.pane_id == next);
+        assert!(info.is_none(), "killed with its session");
+    }
+
+    #[tokio::test]
+    async fn renaming_a_system_session_is_refused() {
+        let mut mgr = manager();
+        let user = mgr.create_session(None).await;
+        mgr.open_owned_window(EPIC, "w".into(), None).await.unwrap();
+        let session = mgr.owned_session(EPIC).unwrap();
+        let error = mgr.rename_session(session, "mine".into()).unwrap_err();
+        assert!(error.contains("system session"), "{error}");
+        assert_eq!(named(&mgr, session).name, "Epic #1");
+        mgr.rename_session(user, "mine".into()).unwrap();
+        assert_eq!(named(&mgr, user).name, "mine");
+    }
+
+    #[tokio::test]
+    async fn killing_the_last_session_with_its_owner_leaves_a_default_one() {
+        let mut mgr = manager();
+        let user = mgr.create_session(None).await;
+        mgr.open_owned_window(EPIC, "w".into(), None).await.unwrap();
+        let session = mgr.owned_session(EPIC).unwrap();
+        mgr.create_window(session).await;
+        mgr.kill_session(user);
+        assert_eq!(mgr.sessions.len(), 1);
+        assert!(mgr.kill_owned_session(EPIC).await);
+        assert_eq!(mgr.sessions.len(), 1);
+        assert_eq!(mgr.sessions[0].name, "0");
+        assert_eq!(mgr.sessions[0].owner, None);
+        assert!(!mgr.kill_owned_session(EPIC).await);
+    }
+
+    #[tokio::test]
+    async fn orphans_are_dropped_unless_last() {
+        let mut mgr = manager();
+        let user = mgr.create_session(None).await;
+        mgr.open_owned_window(EPIC, "w".into(), None).await.unwrap();
+        let kept = SessionOwner::Epic { id: 2 };
+        mgr.open_owned_window(kept, "w".into(), None).await.unwrap();
+        assert!(mgr.drop_orphaned_sessions(|owner| owner == kept));
+        assert_eq!(mgr.owned_session(EPIC), None);
+        assert!(mgr.owned_session(kept).is_some());
+        assert!(!mgr.drop_orphaned_sessions(|owner| owner == kept));
+        // The only session stays, as the user's.
+        mgr.kill_session(user);
+        assert!(mgr.drop_orphaned_sessions(|_| false));
+        assert_eq!(mgr.sessions.len(), 1);
+        assert_eq!(mgr.sessions[0].owner, None);
+        assert_eq!(mgr.sessions[0].name, "Epic #2");
+    }
+
+    #[tokio::test]
+    async fn the_owner_is_saved_and_restored() {
+        let mut mgr = manager();
+        mgr.create_session(None).await;
+        mgr.open_owned_window(EPIC, "w".into(), None).await.unwrap();
+        let session = mgr.owned_session(EPIC).unwrap();
+        let json = serde_json::to_string(&mgr.all_snapshots()).unwrap();
+        let mut restored = manager();
+        restored.restore_from_snapshots(serde_json::from_str(&json).unwrap());
+        assert_eq!(restored.owned_session(EPIC), Some(session));
+        // Saved before owners existed.
+        let old: Vec<SessionSnapshot> = serde_json::from_str(
+            &json
+                .replace(r#""owner":{"type":"epic","id":1},"#, "")
+                .replace(r#""owner":null,"#, ""),
+        )
+        .unwrap();
+        assert!(old.iter().all(|s| s.owner.is_none()));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_owner_survives_an_upgrade() {
+        let mut mgr = manager();
+        mgr.create_session(None).await;
+        mgr.open_owned_window(EPIC, "w".into(), None).await.unwrap();
+        let session = mgr.owned_session(EPIC).unwrap();
+        let (sessions, _, panes, exits) = mgr.export_handoff(Duration::from_secs(2)).unwrap();
+        mgr.resume_handoff(panes);
+        let mut restored = manager();
+        restored
+            .restore_handoff(sessions, Default::default(), Vec::new(), exits)
+            .await;
+        assert_eq!(restored.owned_session(EPIC), Some(session));
     }
 }

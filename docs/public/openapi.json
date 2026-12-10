@@ -355,6 +355,16 @@
           "404": {
             "description": "No such session"
           },
+          "409": {
+            "description": "It is a system session",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "413": {
             "description": "A body over the size limit",
             "content": {
@@ -10683,6 +10693,17 @@
           "session_name": {
             "type": "string"
           },
+          "session_owner": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SessionOwner",
+                "description": "Set on a system session."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "window_id": {
             "type": "string",
             "format": "uuid"
@@ -12011,6 +12032,30 @@
           }
         }
       },
+      "SessionOwner": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "An epic's session, where its compactions run.",
+            "required": [
+              "id",
+              "type"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/u64"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "epic"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "What a system session exists for. btmux creates it when needed, finds it\nby owner (never by name), and kills it with its owner."
+      },
       "SessionRef": {
         "type": "object",
         "required": [
@@ -12047,6 +12092,17 @@
           "runtime": {
             "$ref": "#/components/schemas/Runtime"
           },
+          "owner": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SessionOwner",
+                "description": "Set on a system session."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "windows": {
             "type": "array",
             "items": {
@@ -12077,6 +12133,17 @@
           },
           "runtime": {
             "$ref": "#/components/schemas/Runtime"
+          },
+          "owner": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SessionOwner",
+                "description": "Set on a system session."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

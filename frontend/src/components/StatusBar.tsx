@@ -4,6 +4,8 @@ import { TabList, Tab } from '@astryxdesign/core/TabList';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Button } from '@astryxdesign/core/Button';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
+import { Token } from '@astryxdesign/core/Token';
+import { SYSTEM_SESSION_TIP } from '../state/sessionNavigation';
 import { Spinner } from './Spinner';
 import { KeyCap } from './KeyHint';
 import { HStack } from '@astryxdesign/core/Layout';
@@ -124,6 +126,7 @@ export function StatusBar({ sessionId, send }: { sessionId: string; send: (messa
           else state().setSwitcherOpen(true);
         }}
       />
+      {session.owner && !narrow && <Token label="system" size="sm" color="teal" description={SYSTEM_SESSION_TIP} />}
       <ToggleButton
         label="Overview"
         isIconOnly

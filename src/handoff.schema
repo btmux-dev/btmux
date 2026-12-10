@@ -1,4 +1,4 @@
-// handoff version 25
+// handoff version 26
 type Header = { version: number, listener: number, lock: number | null, sessions: Array<SessionSnapshot>, popups: PopupsHandoff, panes: Array<PaneHeader>, telemetry: TelemetryStore, editor: EditorHandoff, captures: Captures, exits: ExitsHeader, };
 type PaneHeader = { id: string, fd: number, pid: number, cols: number, rows: number,
 journal: Array<Event>, title: string | null, cwd: string | null, cwd_remote: boolean, spawn_cwd: string | null, color_reports: boolean, colors: Array<[number, number, number] | null>, kitty: KittyKeyboard,
@@ -32,7 +32,9 @@ id: string, state: ProgramState, kind: ProgramKind | null, progress: number | nu
 group: number | null, };
 type ProgramState = "idle" | "working" | "done" | "blocked" | "error";
 type ProgramKind = "permission" | "question" | "auth";
-type SessionSnapshot = { id: string, name: string, runtime: Runtime, windows: Array<WindowSnapshot>, active_window: number, };
+type SessionSnapshot = { id: string, name: string, runtime: Runtime,
+owner: SessionOwner | null, windows: Array<WindowSnapshot>, active_window: number, };
+type SessionOwner = { "type": "epic", id: bigint, };
 type WindowSnapshot = { id: string, name: string, panes: Array<PaneSnapshot>, active_pane: number, layout: Layout, zoomed_pane: string | null, };
 type PaneSnapshot = { id: string, title: string | null, cwd: string | null,
 cwd_remote: boolean, agent_status: AgentStatus,

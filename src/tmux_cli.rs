@@ -868,6 +868,7 @@ mod tests {
         PaneInfo {
             session_id: Uuid::from_u128(session.1),
             session_name: session.0.into(),
+            session_owner: None,
             window_id: Uuid::from_u128(window.1),
             window_index: window.0,
             window_name: format!("w{}", window.0),

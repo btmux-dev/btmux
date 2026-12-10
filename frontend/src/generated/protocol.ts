@@ -420,6 +420,9 @@ export type GuestShell = "bash" | "zsh" | "fish";
 export type Runtime = { "type": "local" } | { "type": "multipass", mounts: Array<string>, shell: GuestShell, };
 
 // prettier-ignore
+export type SessionOwner = { "type": "epic", id: bigint, };
+
+// prettier-ignore
 export type InstanceStatus = { instance: string,
 /**
  * Multipass's state (`Running`, `Stopped`, …); `None` until created.
@@ -445,10 +448,18 @@ summary: string,
 chat_agents: { [key in GuestShell]?: Array<AgentCli> }, };
 
 // prettier-ignore
-export type SessionSnapshot = { id: string, name: string, runtime: Runtime, windows: Array<WindowSnapshot>, active_window: number, };
+export type SessionSnapshot = { id: string, name: string, runtime: Runtime,
+/**
+ * Set on a system session.
+ */
+owner: SessionOwner | null, windows: Array<WindowSnapshot>, active_window: number, };
 
 // prettier-ignore
-export type SessionSummary = { id: string, name: string, runtime: Runtime, };
+export type SessionSummary = { id: string, name: string, runtime: Runtime,
+/**
+ * Set on a system session.
+ */
+owner: SessionOwner | null, };
 
 // prettier-ignore
 export type SessionSort = "created" | "mru" | "alphabetical";
