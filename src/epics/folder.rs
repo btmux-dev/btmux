@@ -367,9 +367,13 @@ pub async fn create_doc(dir: &Path, doc: &str) -> Result<(), String> {
             std::io::ErrorKind::AlreadyExists => format!("{doc} exists already"),
             _ => format!("Can't create {doc}: {e}"),
         })?;
-    file.write_all(format!("# {name}\n").as_bytes())
-        .await
-        .map_err(|e| format!("Can't write {doc}: {e}"))?;
+    // tokio writes in the background: flush, or Git may commit it empty.
+    let written = file.write_all(format!("# {name}\n").as_bytes()).await;
+    if let Err(e) = written.and(file.flush().await) {
+        drop(file);
+        let _ = tokio::fs::remove_file(&path).await;
+        return Err(format!("Can't write {doc}: {e}"));
+    }
     drop(file);
     let committed = match commit(dir, &format!("Add {doc}")).await {
         Ok(committed) => committed,
