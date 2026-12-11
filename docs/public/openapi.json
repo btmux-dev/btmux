@@ -11553,12 +11553,13 @@
           "running": {
             "type": "integer",
             "format": "int32",
-            "description": "Setting up or running.",
+            "description": "Setting up, running, or ready but not yet mergeable: checks running,\nwaiting, or failed, conflicts, a draft or closed pull request.",
             "minimum": 0
           },
           "ready": {
             "type": "integer",
             "format": "int32",
+            "description": "Ready to merge or merging (`Readiness::ready`), or ready without a\npull request.",
             "minimum": 0
           },
           "merged": {
@@ -11726,6 +11727,24 @@
             "minimum": 0
           }
         }
+      },
+      "Readiness": {
+        "type": "string",
+        "description": "Where a ready task's pull request stands: whether it's really ready to\nmerge, or what it waits on. One judgment for the Tasks page, epic\nprogress, and epic prompts.",
+        "enum": [
+          "no_pr",
+          "merged",
+          "closed",
+          "conflicts",
+          "checks_failed",
+          "checks_stopped",
+          "checks_running",
+          "checks_waiting",
+          "draft",
+          "merging",
+          "merge_failed",
+          "mergeable"
+        ]
       },
       "Removed": {
         "type": "object",
@@ -13472,6 +13491,17 @@
               "cleaned_up": {
                 "type": "boolean",
                 "description": "The worktree and window were removed."
+              },
+              "readiness": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Readiness",
+                    "description": "Where it stands while ready: mergeable, merging, or what it waits on."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           }

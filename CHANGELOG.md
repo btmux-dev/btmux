@@ -26,6 +26,10 @@ actions, saved state, and API types can change in any release.
 - Chrome shows oodi's tab icon in light ink on a dark browser theme: it
   now uses the SVG icon, which follows the browser's color scheme, also when
   the scheme changes. The docs site's icon follows a change too.
+- An epic's progress ("2 ready, 1 running") counts a task as ready only once
+  its pull request can be merged or is merging, not while its checks run or
+  fail, it conflicts, or it is a draft; such tasks count as running, and
+  epic prompts say what they wait on.
 
 ## [0.0.248] - 2026-12-11
 

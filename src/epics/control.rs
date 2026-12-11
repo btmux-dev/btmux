@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::{folder, planner, refresh, EpicId, EpicState, EpicView, Epics};
 use crate::session::manager::SessionManager;
 use crate::tasks::control::{Role, TaskCaller, TaskSummary};
-use crate::tasks::{Phase, Task, TaskAction, TaskId};
+use crate::tasks::{Phase, Readiness, Task, TaskAction, TaskId};
 use crate::workspaces::{WorkspaceAgent, WorkspaceId, WorkspacePhase};
 use crate::AppState;
 
@@ -47,8 +47,11 @@ impl EpicStatus {
 pub struct Progress {
     pub draft: u32,
     pub blocked: u32,
-    /// Setting up or running.
+    /// Setting up, running, or ready but not yet mergeable: checks running,
+    /// waiting, or failed, conflicts, a draft or closed pull request.
     pub running: u32,
+    /// Ready to merge or merging (`Readiness::ready`), or ready without a
+    /// pull request.
     pub ready: u32,
     pub merged: u32,
     /// Done without a merged pull request.
@@ -66,7 +69,9 @@ impl Progress {
                 (_, Some(_)) => &mut progress.canceled,
                 (Phase::Draft, _) => &mut progress.draft,
                 (Phase::Blocked, _) => &mut progress.blocked,
-                (Phase::Ready, _) => &mut progress.ready,
+                (Phase::Ready, _) if task.readiness().is_some_and(Readiness::ready) => {
+                    &mut progress.ready
+                }
                 _ => &mut progress.running,
             };
             *count += 1;
@@ -1013,4 +1018,63 @@ async fn trash_folder(epics: &super::Epics, id: EpicId) -> Result<(), String> {
     #[cfg(test)]
     let trashed = std::fs::remove_dir_all(&dir).map_err(|e| e.to_string());
     trashed.map_err(|e| format!("Can't move the epic's docs to the trash: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Progress;
+    use crate::tasks::tests::{ready, task};
+    use crate::tasks::{Attention, AttentionReason, ChecksState as C, MergeMode, Phase, PrStatus};
+
+    #[test]
+    fn progress_counts_only_mergeable_tasks_as_ready() {
+        let mut merging = ready(Some(C::Passed));
+        merging.merge_requested_at = Some(1);
+        let mut no_pr = ready(None);
+        no_pr.pr = None;
+        let mut conflicts = ready(Some(C::Passed));
+        conflicts.pr.as_mut().unwrap().conflicts = true;
+        let mut draft = ready(Some(C::Passed));
+        draft.pr.as_mut().unwrap().status = PrStatus::Draft;
+        let mut accepted = ready(Some(C::Running));
+        accepted.merge_requested_at = Some(1);
+        let mut failed_merge = ready(Some(C::Passed));
+        failed_merge.merge = MergeMode::Auto;
+        failed_merge.attention = Some(Attention {
+            reason: AttentionReason::Error,
+            message: None,
+            pane_id: None,
+            since: 0,
+        });
+        let mut closed = ready(Some(C::Passed));
+        closed.pr.as_mut().unwrap().status = PrStatus::Closed;
+        let tasks = [
+            ready(Some(C::Passed)),
+            merging,
+            accepted,
+            failed_merge,
+            no_pr,
+            ready(Some(C::Running)),
+            ready(None),
+            ready(Some(C::Failed)),
+            conflicts,
+            draft,
+            closed,
+            task(1, Phase::Running),
+            task(2, Phase::Setup),
+            task(3, Phase::Draft),
+            task(4, Phase::Blocked),
+        ];
+        let progress = Progress::of(&tasks.iter().collect::<Vec<_>>());
+        assert_eq!(
+            progress,
+            Progress {
+                draft: 1,
+                blocked: 1,
+                running: 9,
+                ready: 4,
+                ..Progress::default()
+            }
+        );
+    }
 }

@@ -1,6 +1,6 @@
 // Run with `just test-frontend` (bun test).
 import { expect, test } from 'bun:test';
-import type { TaskView as Task, Workspace } from './src/generated/protocol';
+import type { Readiness, TaskView as Task, Workspace } from './src/generated/protocol';
 import {
   agentLabel,
   applyProfile,
@@ -49,6 +49,7 @@ function task(id: number, change: Partial<Task> = {}): Task {
     body: '',
     repo: '/r',
     repo_name: null,
+    readiness: null,
     requested_base: 'main',
     plan: null,
     implementer: spec.implementer!,
@@ -113,7 +114,7 @@ test('tasks needing the user come first, newest first in each group', () => {
     task(2),
     task(3, { attention }),
     task(4),
-    task(5, { phase: 'ready' }),
+    task(5, { phase: 'ready', readiness: 'no_pr' }),
     task(6, { phase: 'canceled', attention }),
   ]);
   expect(groups.map(([group, members]) => [group, members.map((t) => t.id)])).toEqual([
@@ -210,8 +211,12 @@ test('goes to the pane the task waits in, else the current agent, else the shell
   const passed = [
     { after: 0, head: 'a', started_at: 0, ended_at: 1, state: 'passed' as const, done: 1, total: 1, failed: [] },
   ];
-  expect(taskStatus(task(1, { phase: 'ready', pr, check_rounds: passed }))).toBe('Ready to merge');
-  expect(taskStatus(task(1, { phase: 'ready', pr, merge_requested_at: 5, check_rounds: passed }))).toBe('Merging');
+  expect(taskStatus(task(1, { phase: 'ready', pr, check_rounds: passed, readiness: 'mergeable' }))).toBe(
+    'Ready to merge',
+  );
+  expect(
+    taskStatus(task(1, { phase: 'ready', pr, merge_requested_at: 5, check_rounds: passed, readiness: 'merging' })),
+  ).toBe('Merging');
 });
 
 test('steps a task never ran are not shown as done', () => {
@@ -291,11 +296,15 @@ test('only tasks agents work on are animated', () => {
     conflicts: false,
     base: null,
   };
-  expect(taskIsActive(task(1, { phase: 'ready', pr }))).toBe(true);
+  expect(taskIsActive(task(1, { phase: 'ready', pr, readiness: 'checks_running' }))).toBe(true);
   const passed = [
     { after: 0, head: 'a', started_at: 0, ended_at: 1, state: 'passed' as const, done: 1, total: 1, failed: [] },
   ];
-  expect(taskIsActive(task(1, { phase: 'ready', pr: { ...pr, checks: 'success' }, check_rounds: passed }))).toBe(false);
+  expect(
+    taskIsActive(
+      task(1, { phase: 'ready', pr: { ...pr, checks: 'success' }, check_rounds: passed, readiness: 'mergeable' }),
+    ),
+  ).toBe(false);
 });
 
 test('the Agents nav dots: a stage for started, unfinished tasks, moving while agents work', () => {
@@ -379,42 +388,32 @@ function round(after: number, state: Task['check_rounds'][number]['state'], chan
   };
 }
 
-test('ready to merge only once checks passed, and only for the user', () => {
-  const ready = (change: Partial<Task>) =>
-    task(1, { phase: 'ready', steps: [step('implement')], pr: openPr, ...change });
-  expect(taskGroup(ready({}))).toBe('checks');
-  expect(taskGroup(ready({ check_rounds: [round(1, 'running')] }))).toBe('checks');
-  expect(taskGroup(ready({ check_rounds: [round(1, 'passed')] }))).toBe('ready');
-  expect(
-    taskGroup(
-      ready({
-        pr: { ...openPr, checks: null, checks_total: 0, checks_done: 0 },
-        check_rounds: [round(1, 'passed', { total: 0, done: 0 })],
-      }),
-    ),
-  ).toBe('ready');
-  expect(taskGroup(ready({ check_rounds: [round(1, 'passed')], merge: 'auto' }))).toBe('merging');
-  expect(taskGroup(ready({ check_rounds: [round(1, 'running')], merge: 'auto' }))).toBe('checks');
-  expect(taskGroup(ready({ check_rounds: [round(1, 'running')], merge_requested_at: 5 }))).toBe('checks');
-  expect(taskGroup(ready({ pr: null }))).toBe('cleanup');
-  expect(taskGroup(ready({ check_rounds: [round(1, 'passed')], pr: { ...openPr, auto_merge: true } }))).toBe('merging');
-  expect(taskGroup(ready({ check_rounds: [round(1, 'passed')], pr: { ...openPr, status: 'draft' } }))).toBe(
-    'attention',
-  );
-  expect(taskGroup(ready({ check_rounds: [round(1, 'passed')], pr: { ...openPr, head: 'new' } }))).toBe('checks');
-  // Passed before a later step, which pushed again.
-  expect(taskGroup(ready({ steps: [step('implement'), step('fix_checks')], check_rounds: [round(1, 'passed')] }))).toBe(
-    'checks',
-  );
+// The server judges readiness (`Task::readiness`); its tests cover the rules.
+test('ready tasks group and read as the server judges them', () => {
+  const ready = (readiness: Readiness, change: Partial<Task> = {}) =>
+    task(1, { phase: 'ready', steps: [step('implement')], pr: openPr, readiness, ...change });
+  const cases: [Readiness, string, string][] = [
+    ['no_pr', 'cleanup', 'Done; no pull request'],
+    ['merged', 'merging', 'Merged · cleaning up'],
+    ['closed', 'attention', 'Pull request closed'],
+    ['conflicts', 'running', 'Resolving pull request conflicts'],
+    ['checks_failed', 'running', 'Checks failed'],
+    ['checks_stopped', 'running', 'Checks stopped'],
+    ['checks_running', 'checks', 'Checks running: 1 of 3 done'],
+    ['checks_waiting', 'checks', 'Waiting for checks to start'],
+    ['draft', 'attention', 'Pull request is a draft'],
+    ['merging', 'merging', 'Merging'],
+    ['merge_failed', 'attention', 'Merge failed'],
+    ['mergeable', 'ready', 'Ready to merge'],
+  ];
+  for (const [readiness, group, status] of cases) {
+    const t = ready(readiness, { check_rounds: [round(1, 'running')] });
+    expect([readiness, taskGroup(t), taskStatus(t)]).toEqual([readiness, group, status]);
+  }
   expect(taskGroup(task(1, { phase: 'merged', pr: openPr }))).toBe('merging');
-  expect(
-    taskGroup(ready({ check_rounds: [round(1, 'failed')], attention: { ...attention, reason: 'checks_failed' } })),
-  ).toBe('attention');
-  expect(taskIsActive(ready({ check_rounds: [round(1, 'running')] }))).toBe(true);
-  expect(taskIsActive(ready({ check_rounds: [round(1, 'passed')] }))).toBe(false);
-  expect(taskStatus(ready({ check_rounds: [round(1, 'running')] }))).toBe('Checks running: 1 of 3 done');
-  expect(taskStatus(ready({}))).toBe('Waiting for checks to start');
-  expect(taskStatus(ready({ check_rounds: [round(1, 'passed')], merge: 'auto' }))).toBe('Merging');
+  expect(taskGroup(ready('checks_failed', { attention: { ...attention, reason: 'checks_failed' } }))).toBe('attention');
+  expect(taskIsActive(ready('checks_running'))).toBe(true);
+  expect(taskIsActive(ready('mergeable'))).toBe(false);
 });
 
 test('checks and the merge follow the steps that pushed', () => {
