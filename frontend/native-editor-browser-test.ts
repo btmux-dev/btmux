@@ -64,10 +64,10 @@ const editorText = (page: Page, paneId: string) =>
   page.evaluate((id) => {
     const content = document.querySelector(`[data-native-editor][data-pane-id="${id}"]`);
     if (!content) return null;
-    // Without inlay hints.
+    // Without inlay hints and virtual text.
     const text = (line: Element) => {
       const copy = line.cloneNode(true) as Element;
-      for (const hint of copy.querySelectorAll('.cm-lsp-inlay-hint')) hint.remove();
+      for (const hint of copy.querySelectorAll('.cm-lsp-inlay-hint, .cm-oodi-virtualText')) hint.remove();
       return copy.textContent;
     };
     return Array.from(content.querySelectorAll(':scope > .cm-line'), text).join('\n');
@@ -457,7 +457,7 @@ try {
     await page.locator(`[data-editor-pane="${paneId}"] .cm-lsp-code-lens`).first().waitFor();
     console.log('PASS diagnostics from the language server');
 
-    // Virtual text shows each line's diagnostic after it, live.
+    // Virtual text, on by default, shows each line's diagnostic after it, live.
     const virtualText = (on: boolean) =>
       waitForAsync(
         page,
@@ -468,8 +468,6 @@ try {
         on,
       );
     const inline = page.locator(`[data-editor-pane="${paneId}"] .cm-oodi-virtualText-error`);
-    assert.equal(await inline.count(), 0);
-    writeConfig(lspToml.replace('[native-editor]\n', '[native-editor]\nvirtual-text = true\n'));
     await virtualText(true);
     await inline.first().waitFor();
     // After the line's text (and its inlay hint).
@@ -478,9 +476,12 @@ try {
       line: el.closest('.cm-line')?.textContent,
     }));
     assert.deepEqual(shown, { text: 'bad word', line: 'let bad: hint = 1;bad word' });
-    writeConfig(lspToml);
+    writeConfig(lspToml.replace('[native-editor]\n', '[native-editor]\nvirtual-text = false\n'));
     await virtualText(false);
     await inline.first().waitFor({ state: 'detached' });
+    writeConfig(lspToml);
+    await virtualText(true);
+    await inline.first().waitFor();
     console.log('PASS virtual text shows diagnostics at the end of their lines');
 
     // A narrow pane's status line drops its least useful items rather than clip.

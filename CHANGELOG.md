@@ -10,10 +10,12 @@ actions, saved state, and API types can change in any release.
 
 ### Changed
 
+- The native editor shows diagnostics' messages at the end of their lines by
+  default; `[native-editor] virtual-text = false` turns them off.
 - A message sent to a Claude Code chat while it works steers the turn:
   Claude Code reads it after the tool call it's running, rather than after
   the whole turn
-  ([#357](https://github.com/oodi-dev/oodi/pull/357)).
+  ([#358](https://github.com/oodi-dev/oodi/pull/358)).
 
 ## [0.0.247] - 2026-12-11
 

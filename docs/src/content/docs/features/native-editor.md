@@ -299,11 +299,11 @@ completion with signature help need no keys. The rest:
 | Format the document or the selection   | `Shift-Alt-F`; `Mod-K Mod-F` the selection                           |
 | Fold or unfold everything              | `Mod-K Mod-0` / `Mod-K Mod-J`                                        |
 
-Diagnostics are underlined, and hovering one shows its message. With
-`[native-editor] virtual-text = true`, also in Settings as **Inline
-diagnostics**, each line's most severe error, warning, or info also shows at
-the end of the line, with a count of the others. Hints don't, since they
-mostly fade unused code.
+Diagnostics are underlined, and hovering one shows its message. Each line's
+most severe error, warning, or info also shows at the end of the line, with a
+count of the others. Hints don't, since they mostly fade unused code. To show
+messages only on hover, set `[native-editor] virtual-text = false`, or turn
+off **Inline diagnostics** in Settings.
 
 ### Problems list
 

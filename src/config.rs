@@ -907,7 +907,7 @@ impl Default for RawNativeEditor {
         Self {
             format_on_save: false,
             vim: false,
-            virtual_text: false,
+            virtual_text: true,
             soft_wrap: true,
             leader: vim_keys::DEFAULT_LEADER.into(),
             timeout: vim_keys::DEFAULT_TIMEOUT,
@@ -2881,7 +2881,7 @@ pub fn generate_config_toml() -> String {
 # [native-editor]
 # format-on-save = false
 # vim = false   # Vim keybindings; :w saves, :q hides, a double Esc hides only from normal mode
-# virtual-text = false   # show diagnostics' messages at the end of their lines
+# virtual-text = true   # show diagnostics' messages at the end of their lines
 # soft-wrap = true   # wrap long lines at the editor's width
 # leader = " "       # <leader> in vim-keys and vim-groups: one key, like "," or "<Space>"
 # timeout = {DEFAULT_VIM_TIMEOUT}     # ms a vim mapping that is also a prefix waits for more keys
@@ -4174,10 +4174,11 @@ palette:
     }
 
     #[test]
-    fn native_editor_settings_default_off_and_parse() {
+    fn native_editor_settings_defaults_and_parse() {
         let defaults = FileConfig::default().native_editor;
-        assert!(!defaults.format_on_save && !defaults.vim && !defaults.virtual_text);
-        assert!(defaults.soft_wrap);
+        assert!(!defaults.format_on_save && !defaults.vim);
+        assert!(defaults.virtual_text && defaults.soft_wrap);
+        assert!(resolve_binds(&FileConfig::default(), ColorMode::Dark).virtual_text);
         assert!(!resolve_binds(&FileConfig::default(), ColorMode::Dark).vim_mode);
         let example = generate_config_toml();
         let table = example
@@ -4191,11 +4192,11 @@ palette:
         let file: FileConfig = toml::from_str(&table).unwrap();
         assert_eq!(file.native_editor, NativeEditorConfig::default());
         let file: FileConfig = toml::from_str(
-            "[native-editor]\nvim = true\nformat-on-save = true\nvirtual-text = true\nsoft-wrap = false\n",
+            "[native-editor]\nvim = true\nformat-on-save = true\nvirtual-text = false\nsoft-wrap = false\n",
         )
         .unwrap();
         assert!(file.native_editor.vim && file.native_editor.format_on_save);
-        assert!(resolve_binds(&file, ColorMode::Dark).virtual_text);
+        assert!(!resolve_binds(&file, ColorMode::Dark).virtual_text);
         assert!(!resolve_binds(&file, ColorMode::Dark).soft_wrap);
         assert!(resolve_binds(&file, ColorMode::Dark).vim_mode);
         assert!(toml::from_str::<FileConfig>("[native-editor]\nvim-mode = true\n").is_err());
