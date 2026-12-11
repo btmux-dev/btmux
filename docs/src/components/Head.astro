@@ -1,10 +1,12 @@
 ---
 // Starlight's head plus the demo player (src/scripts/demo-player.ts), which
-// defines <oodi-demo> for pages that embed one.
+// defines <oodi-demo> for pages that embed one, and the favicon's scheme
+// listener (src/scripts/favicon.ts).
 import Default from "@astrojs/starlight/components/Head.astro";
 ---
 
 <Default />
 <script>
   import "../scripts/demo-player.ts";
+  import "../scripts/favicon.ts";
 </script>

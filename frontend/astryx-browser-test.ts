@@ -67,6 +67,35 @@ try {
   await startup.close();
   console.log('PASS cached loading-screen palette before config arrives');
 
+  const faviconContext = await browser.newContext({ colorScheme: 'light' });
+  const faviconPage = await faviconContext.newPage();
+  await faviconPage.goto(url);
+  const icons = () =>
+    faviconPage.evaluate(() =>
+      [...document.querySelectorAll<HTMLLinkElement>('link[rel="icon"]')].map((link) => ({
+        href: link.getAttribute('href'),
+        sizes: link.getAttribute('sizes'),
+        type: link.getAttribute('type'),
+      })),
+    );
+  // Chrome keeps an SVG favicon's bitmap per URL, across visits: one per scheme.
+  const svgLink = (href: string) =>
+    faviconPage.locator(`link[type="image/svg+xml"][href="${href}"]`).waitFor({ state: 'attached' });
+  await svgLink('/favicon.svg?light');
+  // A sized .ico keeps Chrome from preferring it to the scheme-aware SVG.
+  assert.deepEqual(await icons(), [
+    { href: '/favicon.ico', sizes: '32x32', type: null },
+    { href: '/favicon.svg?light', sizes: null, type: 'image/svg+xml' },
+  ]);
+  await faviconPage.emulateMedia({ colorScheme: 'dark' });
+  await svgLink('/favicon.svg?dark');
+  await faviconPage.emulateMedia({ colorScheme: 'light' });
+  await svgLink('/favicon.svg?light');
+  const svg = await faviconPage.request.get(`${url}/favicon.svg?light`);
+  assert.equal(svg.headers()['content-type'], 'image/svg+xml');
+  await faviconContext.close();
+  console.log('PASS favicon prefers the SVG and follows the color scheme');
+
   const context = await browser.newContext({
     viewport: { width: 1440, height: 900 },
     permissions: ['clipboard-write'],
