@@ -239,7 +239,7 @@ vm *args:
 # from a binary or a release tag (default: latest), in target/image
 [unix]
 image arch oodi="latest":
-    extras/image/build.sh {{arch}} {{oodi}}
+    extras/image/build.sh {{quote(arch)}} {{quote(oodi)}}
 
 # Kill all dev processes (vite, dev backend, concurrently)
 kill-dev:

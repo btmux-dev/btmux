@@ -53,7 +53,8 @@ the size you want: it is 20 GB, and the root file system grows to fill a
 larger disk at boot.
 
 On the first boot, the console shows the address and access token once oodi
-is up, which takes under a minute on a fast connection:
+is up, which takes under a minute. The agents install after that, in a
+minute or so on a fast connection:
 
 ```
 oodi is serving at:
@@ -84,8 +85,18 @@ qemu-system-aarch64 -machine virt,accel=hvf -cpu host -smp 4 -m 8G \
   -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:8004-:8004 -nographic
 ```
 
-On Linux, use `accel=kvm` and the firmware in `/usr/share/AAVMF`. amd64
-boots without the firmware lines, with `qemu-system-x86_64`.
+On Linux, use `accel=kvm` and the firmware in `/usr/share/AAVMF`.
+
+amd64 boots without firmware lines. Name the CPU model: QEMU's default
+lacks SSE4.2, which Bun needs. With KVM, use `-cpu host`. Without KVM,
+`-cpu max` emulates the machine, which is slow.
+
+```sh
+qemu-img create -f qcow2 -F qcow2 -b oodi-agent-ubuntu-26.04-amd64.qcow2 vm.qcow2 60G
+qemu-system-x86_64 -machine q35,accel=kvm -cpu host -smp 4 -m 8G \
+  -drive if=virtio,file=vm.qcow2 \
+  -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:8004-:8004 -nographic
+```
 
 ### UTM
 
@@ -118,7 +129,7 @@ write_files:
 
 | Variable | Effect |
 | --- | --- |
-| `TAILSCALE_AUTHKEY` | Joins your tailnet and serves oodi only there, over HTTPS (`--tailscale`), at `https://<machine>.<tailnet>.ts.net:8004`. Your tailnet needs HTTPS certificates turned on. |
+| `TAILSCALE_AUTHKEY` | Joins your tailnet and serves oodi only there, over HTTPS (`--tailscale`), at `https://<machine>.<tailnet>.ts.net:8004`. Your tailnet needs HTTPS certificates turned on. If joining fails, oodi serves only inside the VM; fix the key and reboot. |
 | `OODI_CONNECT_INVITE` | Registers the machine with [oodi connect](../features/remote-access.mdx). Setting it agrees to Let's Encrypt's Subscriber Agreement for the machine's certificate. The console then shows a link to enroll a passkey, valid for 5 minutes; run `oodi connect-enroll` in the VM for another. |
 
 To use the image without oodi's server, such as for your own setup, create
@@ -147,10 +158,12 @@ then writes the compressed disk.
 
 `oodi-firstboot.service` runs `/usr/local/lib/oodi/firstboot.sh` at every
 boot, after cloud-init if it runs; it works with cloud-init disabled, as it
-is when a hypervisor gives no datasource. The first time, it installs the
-agents (`install-agents.sh`) and oodi's agent hooks. Every time, it makes
-missing SSH host keys, turns on linger for `ubuntu`, and installs oodi's
-user service (`oodi install`) when its addresses changed, unless you
-replaced that service. It writes the address and token to the console,
-`/etc/issue.d/oodi.issue`, and `/var/lib/oodi/urls`, which
-`/etc/update-motd.d/90-oodi` reads.
+is when a hypervisor gives no datasource. Each time, it grows the root
+partition, makes missing SSH host keys, turns on linger for `ubuntu`, and
+reinstalls and restarts oodi's user service (`oodi install`) when its
+addresses changed, unless you replaced that service. Once oodi answers, it
+writes the address and token to the console, `/etc/issue.d/oodi.issue`, and
+`/var/lib/oodi/urls`, which `/etc/update-motd.d/90-oodi` reads. Then it
+installs the agents (`install-agents.sh`) and oodi's agent hooks, at every
+boot until that succeeds; `sudo systemctl restart oodi-firstboot` retries at
+once.
