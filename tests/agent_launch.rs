@@ -20,13 +20,21 @@ impl Fixture {
         std::fs::create_dir(&dir).unwrap();
         for agent in ["claude", "codex"] {
             let path = dir.join(agent);
-            std::fs::write(&path, r#"#!/bin/sh
+            // Written by a child: a write fd here could leak into a concurrent
+            // test's fork and make running the script fail with ETXTBSY.
+            let written = Command::new("/bin/sh")
+                .args(["-c", "printf '%s' \"$2\" > \"$1\"", "sh"])
+                .arg(&path)
+                .arg(r#"#!/bin/sh
 IFS= read -r input
 printf '%s\0' "$$" "$input" "$CLAUDE_CODE_ENABLE_TELEMETRY" "$OTEL_EXPORTER_OTLP_METRICS_ENDPOINT" "$OTEL_EXPORTER_OTLP_LOGS_ENDPOINT" "$OTEL_EXPORTER_OTLP_LOGS_HEADERS" "$OTEL_EXPORTER_OTLP_LOGS_PROTOCOL" "$@"
 printf 'agent stderr\n' >&2
 if [ "$OODI_TEST_SIGNAL" = yes ]; then kill -TERM "$$"; fi
 exit 23
-"#).unwrap();
+"#)
+                .status()
+                .unwrap();
+            assert!(written.success());
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
         }
         Self(dir)

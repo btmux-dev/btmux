@@ -39,6 +39,8 @@ run on demand, the shader wallpapers). `frontend/browser-test-stack.ts`
 gives each file a fresh stack (debug backend and Vite on free ports, a random token,
 `/bin/sh`, temporary XDG and Git config), so a running `just dev`, user config, and
 repo state don't affect it; failures keep the stack logs (CI uploads them).
+On macOS it keeps the display awake (`caffeinate`): WebKit can't click while
+it sleeps.
 Files run up to 4 at once by core count (`--jobs N`, 1 in CI, where the job is
 split into four `--shard I/N` jobs instead), with Vite's dependency cache built
 first (`vite optimize`) so concurrent stacks don't race to build it, and output
@@ -65,6 +67,10 @@ Open browsers with `launchBrowser` (`browser-test-utils.ts`), which records a
 Playwright trace per context; a failed file keeps them in its stack logs
 (`traces/`, `bunx playwright show-trace`), which CI uploads. Failures name the
 step after the last `PASS <name>`, or the `step(name, fn)` that threw.
+
+The debug backend reads `frontend/dist` from disk on each request, and a
+build of the checkout (`just check`, `just lint`) empties it for a moment, so
+load pages from Vite and don't assert on the backend's own pages' content.
 
 Wait on conditions, never on time. After an action, a REST call, or an
 `update_config` command, `await settled(page)`: it pings the page's control socket

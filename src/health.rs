@@ -909,30 +909,24 @@ pub(crate) mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn probes_run_programs_and_give_up_on_hung_ones() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("oodi-health-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let script = |name: &str, body: &str| {
-            let path = dir.join(name);
-            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut dirs = Vec::new();
+        let mut script = |body: &str| {
+            let (dir, path) = test_script(body, 0o755);
+            dirs.push(dir);
             Some(path)
         };
-        let timeout = Duration::from_secs(5);
+        let timeout = Duration::from_secs(30);
 
-        let ok = probe(script("ok", "echo tool 1.2.3"), &["--version"], timeout).await;
+        let ok = probe(script("echo tool 1.2.3"), &["--version"], timeout).await;
         assert_eq!(ok.output.as_deref(), Some("tool 1.2.3\n"));
-        let failed = probe(script("failed", "echo 1.2.3; exit 1"), &[], timeout).await;
+        let failed = probe(script("echo 1.2.3; exit 1"), &[], timeout).await;
         assert!(failed.path.is_some() && failed.output.is_none());
-        let hung = probe(
-            script("hung", "exec sleep 60"),
-            &[],
-            Duration::from_millis(50),
-        )
-        .await;
+        let hung = probe(script("exec sleep 60"), &[], Duration::from_millis(50)).await;
         assert!(hung.path.is_some() && hung.output.is_none());
         assert!(probe(None, &[], timeout).await.path.is_none());
-        std::fs::remove_dir_all(&dir).unwrap();
+        for dir in dirs {
+            std::fs::remove_dir_all(dir).unwrap();
+        }
     }
 
     #[cfg(windows)]
@@ -961,60 +955,112 @@ pub(crate) mod tests {
 
     #[cfg(unix)]
     pub(crate) fn test_script(body: &str, mode: u32) -> (PathBuf, PathBuf) {
-        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("oodi-health-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("tool");
-        // Written by a child: a write fd here could leak into a concurrent
-        // test's fork and make running the script fail with ETXTBSY.
+        write_script(&path, &format!("#!/bin/sh\n{body}"), mode);
+        (dir, path)
+    }
+
+    /// Writes a program a test runs. Written by a child: a write fd here
+    /// could leak into a concurrent test's fork and make running the script
+    /// fail with ETXTBSY.
+    #[cfg(unix)]
+    pub(crate) fn write_script(path: &Path, contents: &str, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
         let written = std::process::Command::new("/bin/sh")
             .args(["-c", "printf '%s\\n' \"$2\" > \"$1\"", "sh"])
-            .arg(&path)
-            .arg(format!("#!/bin/sh\n{body}"))
+            .arg(path)
+            .arg(contents)
             .status()
             .unwrap();
         assert!(written.success());
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
-        (dir, path)
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    /// Polls `done` on a blocking thread until it holds, or for a minute, a
+    /// bound only for failures. A blocking task also holds a paused clock still.
+    #[cfg(unix)]
+    async fn poll_blocking(done: impl Fn() -> bool + Send + 'static) -> bool {
+        tokio::task::spawn_blocking(move || {
+            let start = std::time::Instant::now();
+            while !done() {
+                if start.elapsed() > Duration::from_secs(60) {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            true
+        })
+        .await
+        .unwrap()
+    }
+
+    /// The pid of the child `spawns_child` started, once it has.
+    #[cfg(unix)]
+    pub(crate) async fn child_started(dir: &Path) -> libc::pid_t {
+        let file = dir.join("tool.child");
+        let polled = file.clone();
+        assert!(
+            poll_blocking(move || polled.exists()).await,
+            "the script never started its child"
+        );
+        std::fs::read_to_string(file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap()
+    }
+
+    /// Runs `run`, whose timeout is on a paused clock, holding the clock
+    /// still until the script's child started, so the timeout fires after
+    /// that however slowly the script starts.
+    #[cfg(unix)]
+    pub(crate) async fn once_child_started<T>(dir: &Path, run: impl Future<Output = T>) -> T {
+        tokio::join!(run, child_started(dir)).0
+    }
+
+    /// Drops `run` once the script's child started.
+    #[cfg(unix)]
+    pub(crate) async fn cancel_once_child_started<T>(dir: &Path, run: impl Future<Output = T>) {
+        tokio::select! {
+            _ = run => panic!("finished before its child started"),
+            _ = child_started(dir) => {}
+        }
     }
 
     /// Waits for the process whose pid `spawns_child` recorded to exit.
     #[cfg(unix)]
     pub(crate) async fn assert_child_exits(dir: &Path) {
-        let pid: libc::pid_t = std::fs::read_to_string(dir.join("tool.child"))
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
-        for _ in 0..200 {
-            // SAFETY: signal 0 only checks that the process exists.
-            if unsafe { libc::kill(pid, 0) } != 0 {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(25)).await;
+        let pid = child_started(dir).await;
+        // SAFETY: signal 0 only checks that the process exists.
+        if !poll_blocking(move || unsafe { libc::kill(pid, 0) } != 0).await {
+            // SAFETY: as above; this pid is the test's own stray child.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+            panic!("child {pid} outlived its probe");
         }
-        // SAFETY: as above; this pid is the test's own stray child.
-        unsafe { libc::kill(pid, libc::SIGKILL) };
-        panic!("child {pid} outlived its probe");
     }
 
-    /// Starts a child without `exec` and records its pid.
+    /// Starts a child without `exec` and records its pid, whole, once it runs.
+    /// The child outlives `assert_child_exits`' wait by far, so only a kill ends
+    /// it in time.
     #[cfg(unix)]
     pub(crate) fn spawns_child(end: &str) -> String {
-        format!("/bin/sleep 60 &\necho $! > \"$0.child\"\n{end}")
+        format!("/bin/sleep 3600 &\necho $! > \"$0.pid\" && mv \"$0.pid\" \"$0.child\"\n{end}")
     }
 
-    /// Long enough for a new script to start on a loaded machine.
+    /// A timeout for runs on a paused clock: through `once_child_started`,
+    /// it fires once the script's child started.
     #[cfg(unix)]
     pub(crate) const CHILD_STARTED: Duration = Duration::from_secs(2);
 
     #[cfg(unix)]
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn timeouts_kill_descendants() {
         for end in ["wait", "exit 0"] {
             // After `exit 0` the child still holds `stdout`, so the probe times out too.
             let (dir, path) = test_script(&spawns_child(end), 0o755);
-            let hung = probe(Some(path), &[], CHILD_STARTED).await;
+            let hung = once_child_started(&dir, probe(Some(path), &[], CHILD_STARTED)).await;
             assert!(hung.output.is_none() && hung.launch_error.is_none());
             assert_child_exits(&dir).await;
             std::fs::remove_dir_all(&dir).unwrap();
@@ -1025,12 +1071,8 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn cancelling_a_probe_kills_descendants() {
         let (dir, path) = test_script(&spawns_child("wait"), 0o755);
-        let cancelled = tokio::time::timeout(
-            CHILD_STARTED,
-            probe(Some(path), &[], Duration::from_secs(30)),
-        )
-        .await;
-        assert!(cancelled.is_err());
+        let probed = probe(Some(path), &[], Duration::from_secs(30));
+        cancel_once_child_started(&dir, probed).await;
         assert_child_exits(&dir).await;
         std::fs::remove_dir_all(&dir).unwrap();
     }

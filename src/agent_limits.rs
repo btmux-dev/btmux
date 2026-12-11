@@ -1383,7 +1383,10 @@ mod tests {
     #[cfg(unix)]
     mod exchange {
         use super::*;
-        use crate::health::tests::{assert_child_exits, spawns_child, test_script, CHILD_STARTED};
+        use crate::health::tests::{
+            assert_child_exits, cancel_once_child_started, once_child_started, spawns_child,
+            test_script, CHILD_STARTED,
+        };
 
         /// An agy that reports `version` and logs the arguments of other runs.
         fn fake_agy(version: &str, usage: &str) -> (std::path::PathBuf, std::path::PathBuf) {
@@ -1400,13 +1403,13 @@ mod tests {
         async fn agy_reads_only_from_a_version_that_answers_usage_itself() {
             let reply = r#"{"command":{"data":{"groups":[{"name":"G","buckets":[{"window":"5h","remaining_fraction":0.5}]}]}}}"#;
             let (dir, path) = fake_agy("1.1.10", &format!("echo '{reply}'"));
-            assert!(read_agy_at(&path, None, CHILD_STARTED).await.is_err());
+            assert!(read_agy_at(&path, None, READ_TIMEOUT).await.is_err());
             // Never asked, so it can't have sent `/usage` as a prompt.
             assert!(!dir.join("tool.calls").exists());
             std::fs::remove_dir_all(&dir).unwrap();
 
             let (dir, path) = fake_agy("1.5.14", &format!("echo '{reply}'"));
-            let limits = read_agy_at(&path, None, CHILD_STARTED)
+            let limits = read_agy_at(&path, None, READ_TIMEOUT)
                 .await
                 .unwrap()
                 .unwrap();
@@ -1421,7 +1424,7 @@ mod tests {
 
             // An API key has no account quota.
             let (dir, path) = fake_agy("1.5.14", "exit 2");
-            assert_eq!(read_agy_at(&path, None, CHILD_STARTED).await, Ok(None));
+            assert_eq!(read_agy_at(&path, None, READ_TIMEOUT).await, Ok(None));
             std::fs::remove_dir_all(&dir).unwrap();
 
             // A shim answers its version only with the `PATH` it was found on.
@@ -1430,27 +1433,24 @@ mod tests {
                  if [ \"$1\" = --version ]; then echo 1.5.14; else exit 2; fi",
                 0o755,
             );
-            assert!(read_agy_at(&path, None, CHILD_STARTED).await.is_err());
+            assert!(read_agy_at(&path, None, READ_TIMEOUT).await.is_err());
             let shim = Some(OsString::from("/oodi-shim:/usr/bin:/bin"));
-            assert_eq!(read_agy_at(&path, shim, CHILD_STARTED).await, Ok(None));
+            assert_eq!(read_agy_at(&path, shim, READ_TIMEOUT).await, Ok(None));
             std::fs::remove_dir_all(&dir).unwrap();
         }
 
-        #[tokio::test]
+        #[tokio::test(start_paused = true)]
         async fn agy_timeouts_and_cancellation_kill_its_children() {
             let (dir, path) = test_script(&spawns_child("wait"), 0o755);
-            let timed_out = run_to_end(&path, None, &[], CHILD_STARTED).await;
+            let run = run_to_end(&path, None, &[], CHILD_STARTED);
+            let timed_out = once_child_started(&dir, run).await;
             assert!(timed_out.unwrap_err().ends_with("timed out"));
             assert_child_exits(&dir).await;
             std::fs::remove_dir_all(&dir).unwrap();
 
             let (dir, path) = test_script(&spawns_child("wait"), 0o755);
-            let cancelled = tokio::time::timeout(
-                CHILD_STARTED,
-                run_to_end(&path, None, &[], Duration::from_secs(30)),
-            )
-            .await;
-            assert!(cancelled.is_err());
+            let run = run_to_end(&path, None, &[], Duration::from_secs(30));
+            cancel_once_child_started(&dir, run).await;
             assert_child_exits(&dir).await;
             std::fs::remove_dir_all(&dir).unwrap();
         }
@@ -1488,7 +1488,8 @@ mod tests {
                 .await
                 .unwrap_err();
             assert!(hung.contains("timed out"), "{hung}");
-            assert!(started.elapsed() < Duration::from_secs(5));
+            // A bound only for failures: the program never ends.
+            assert!(started.elapsed() < Duration::from_secs(30));
         }
 
         // More than a pipe holds, so the write always outlives the program.
@@ -1581,12 +1582,12 @@ mod tests {
             }
         }
 
-        #[tokio::test]
+        #[tokio::test(start_paused = true)]
         async fn shell_path_timeouts_kill_descendants() {
             for end in ["wait", "exit 0"] {
                 let (dir, shell) = test_script(&spawns_child(end), 0o755);
-                let shell = shell.to_str().unwrap();
-                assert!(shell_path(shell, CHILD_STARTED).await.is_err());
+                let asked = shell_path(shell.to_str().unwrap(), CHILD_STARTED);
+                assert!(once_child_started(&dir, asked).await.is_err());
                 assert_child_exits(&dir).await;
                 std::fs::remove_dir_all(&dir).unwrap();
             }
@@ -1596,8 +1597,7 @@ mod tests {
         async fn cancelling_shell_path_kills_descendants() {
             let (dir, shell) = test_script(&spawns_child("wait"), 0o755);
             let asked = shell_path(shell.to_str().unwrap(), Duration::from_secs(30));
-            let result = tokio::time::timeout(CHILD_STARTED, asked).await;
-            assert!(result.is_err(), "{result:?}");
+            cancel_once_child_started(&dir, asked).await;
             assert_child_exits(&dir).await;
             std::fs::remove_dir_all(&dir).unwrap();
         }
