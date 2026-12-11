@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use super::folder::INDEX;
+use super::folder::{INDEX, LOG};
 
 /// Estimated tokens: a byte per four, which BPE tokenizers come close to
 /// for English prose and Markdown. Shown as approximate, since agents'
@@ -15,6 +15,16 @@ pub fn tokens(text: &str) -> u64 {
 pub fn first_line(text: &str) -> String {
     let line = text.lines().map(str::trim).find(|l| !l.is_empty());
     crate::tasks::trimmed(line.unwrap_or_default(), 200)
+}
+
+/// How doc `path` is listed by reference: its first line, but a fixed
+/// description for the log, whose first line is its oldest entry's heading.
+pub fn describe(path: &str, text: &str) -> String {
+    if path == LOG {
+        super::log::description(text)
+    } else {
+        first_line(text)
+    }
 }
 
 /// Docs in link order: `index.md` first, then a depth-first walk of its
