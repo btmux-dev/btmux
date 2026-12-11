@@ -16,15 +16,20 @@ retry "${apt[@]}" install -y \
     build-essential \
     ca-certificates \
     curl \
+    fd-find \
     fish \
+    fzf \
     git \
     jq \
+    lsof \
     nodejs \
     npm \
     pkg-config \
     ripgrep \
     unzip \
     zsh
+# Ubuntu names it fdfind, as another package had the name.
+ln -sf /usr/bin/fdfind /usr/local/bin/fd
 
 # Neovim 0.12+ for the built-in editor (distro packages lag).
 nvim_ok() {
@@ -42,3 +47,39 @@ if ! nvim_ok; then
     rm -r "$tmp"
     ln -sf "/opt/nvim-linux-$arch/bin/nvim" /usr/local/bin/nvim
 fi
+
+# Everything below goes to /usr/local/bin, on every user's PATH, so the
+# ubuntu user and `multipass exec` login shells find it.
+runs() { /usr/local/bin/"$1" --version >/dev/null 2>&1; }
+
+# Bun.
+if ! runs bun; then
+    case "$(uname -m)" in
+        x86_64) target=x64 && { grep -q avx2 /proc/cpuinfo || target=x64-baseline; } ;;
+        *) target=aarch64 ;;
+    esac
+    tmp="$(mktemp -d)"
+    retry curl -fsSL -o "$tmp/bun.zip" \
+        "https://github.com/oven-sh/bun/releases/latest/download/bun-linux-$target.zip"
+    unzip -q "$tmp/bun.zip" -d "$tmp"
+    install -m 0755 "$tmp/bun-linux-$target/bun" /usr/local/bin/bun
+    ln -sf bun /usr/local/bin/bunx
+    rm -r "$tmp"
+fi
+
+# Codex and the Node language servers (npm's global prefix is /usr/local).
+packages=()
+runs codex || packages+=(@openai/codex)
+runs typescript-language-server || packages+=(typescript-language-server typescript)
+runs basedpyright || packages+=(basedpyright)
+if ((${#packages[@]})); then
+    retry timeout 600 npm install -g --no-fund --no-audit "${packages[@]}"
+fi
+
+# ty and ruff, from Astral's installers, without their updater or PATH edits.
+for tool in ty ruff; do
+    runs "$tool" && continue
+    upper="${tool^^}"
+    retry env "${upper}_UNMANAGED_INSTALL=/usr/local/bin" \
+        bash -c "set -o pipefail; curl -fsSL https://astral.sh/$tool/install.sh | sh"
+done

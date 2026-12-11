@@ -13,9 +13,15 @@ fish) and a directory to mount. The active pane's worktree is the default.
 ## How it works
 
 Sandboxed sessions share one VM per profile, `oodi-sandbox` by default.
-The first pane shows progress while Multipass downloads Ubuntu and installs
-build tools, Git, ripgrep, jq, Node, Neovim, the bash, zsh, and fish shells,
-Claude Code, and Codex. Later panes reuse the VM and start it if needed.
+The first pane shows progress while Multipass downloads Ubuntu and installs:
+
+- build tools, Git, ripgrep, fd, fzf, jq, lsof, Node, Bun, and Neovim;
+- the bash, zsh, and fish shells;
+- language servers for the native editor: typescript-language-server, ty,
+  ruff, and basedpyright;
+- the agents: Claude Code, Codex, Antigravity CLI (`agy`), and Grok Build.
+
+Later panes reuse the VM and start it if needed.
 
 The mounted directory appears at the **same path** in the instance, so the
 file browser, Git mode, and the editors work on a sandboxed pane's directory as
@@ -33,7 +39,7 @@ reaches the server on the Multipass network with a token that can only report
 for sandboxed panes: it can't type into panes, read their output, or create
 sessions.
 
-Log in to Claude Code or Codex once in the VM. Sandboxed sessions share
+Log in to each agent once in the VM. Sandboxed sessions share
 that login.
 
 The status bar's box button shows the instance's state, CPUs, memory, and
