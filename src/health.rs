@@ -1042,9 +1042,11 @@ pub(crate) mod tests {
     }
 
     /// Starts a child without `exec` and records its pid, whole, once it runs.
+    /// The child outlives `assert_child_exits`' wait by far, so only a kill ends
+    /// it in time.
     #[cfg(unix)]
     pub(crate) fn spawns_child(end: &str) -> String {
-        format!("/bin/sleep 60 &\necho $! > \"$0.pid\" && mv \"$0.pid\" \"$0.child\"\n{end}")
+        format!("/bin/sleep 3600 &\necho $! > \"$0.pid\" && mv \"$0.pid\" \"$0.child\"\n{end}")
     }
 
     /// A timeout for runs on a paused clock: through `once_child_started`,
