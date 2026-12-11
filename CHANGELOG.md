@@ -8,6 +8,13 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Changed
+
+- An epic's prompts name the current step of each other task in progress,
+  such as "in review" or "fixing failed checks", rather than "running", and
+  say when one needs you; a ready task whose merge was requested reads
+  "merging".
+
 ### Fixed
 
 - Chrome shows oodi's tab icon in light ink on a dark browser theme: it

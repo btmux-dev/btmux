@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::{docs, folder, Epic, EpicId};
 use crate::session::manager::SessionManager;
-use crate::tasks::{Phase, Placed, PrStatus, Step, Task, TaskId};
+use crate::tasks::{AttentionReason, Phase, Placed, PrStatus, Step, StepKind, Task, TaskId};
 use crate::AppState;
 
 /// The epic's part of a prompt.
@@ -219,21 +219,65 @@ fn doc_block(path: &str, text: &str) -> String {
     format!("\n<doc path=\"{path}\">\n{}\n</doc>\n", text.trim_end())
 }
 
-/// How a task in an epic stands, for the others' prompts.
-fn standing(task: &Task) -> &'static str {
+/// How a task in an epic stands, for the others' prompts: a task in
+/// progress names its current step, and one needing the user says why.
+fn standing(task: &Task) -> String {
     let merged = task
         .pr
         .as_ref()
         .is_some_and(|pr| pr.status == PrStatus::Merged);
-    match task.phase {
+    let state = match task.phase {
         Phase::Merged | Phase::Done if merged => "merged",
         Phase::Merged => "merged",
         Phase::Done => "done",
         Phase::Canceled => "canceled",
         Phase::Draft => "draft",
         Phase::Blocked => "blocked",
-        Phase::Setup | Phase::Running => "running",
+        Phase::Setup => "setting up",
+        Phase::Running => task.steps.last().map_or("starting", |s| doing(s.kind)),
+        Phase::Ready if task.merge_requested_at.is_some() => "merging",
         Phase::Ready => "ready to merge",
+    };
+    let pending = matches!(
+        task.phase,
+        Phase::Setup | Phase::Running | Phase::Ready | Phase::Blocked
+    );
+    match &task.attention {
+        Some(attention) if pending => {
+            format!("{state}, needs you: {}", needs(attention.reason))
+        }
+        _ => state.to_string(),
+    }
+}
+
+/// What a task is doing in a step of `kind`, after the Tasks page's labels.
+fn doing(kind: StepKind) -> &'static str {
+    match kind {
+        StepKind::Plan => "planning",
+        StepKind::PlanReview => "plan in review",
+        StepKind::Revise => "revising the plan",
+        StepKind::Implement => "implementing",
+        StepKind::Review => "in review",
+        StepKind::SelfReview => "reviewing itself",
+        StepKind::Fix => "fixing review findings",
+        StepKind::FixChecks => "fixing failed checks",
+        StepKind::ResolveConflicts => "resolving merge conflicts",
+    }
+}
+
+/// Why a task needs the user, as the Tasks page names it (`ATTENTION_LABELS`).
+fn needs(reason: AttentionReason) -> &'static str {
+    match reason {
+        AttentionReason::Question => "waiting for an answer",
+        AttentionReason::AgentError => "agent error",
+        AttentionReason::Blocked => "waiting for a decision",
+        AttentionReason::AgentExited => "agent stopped",
+        AttentionReason::PaneClosed => "pane closed",
+        AttentionReason::Error => "error",
+        AttentionReason::ChecksFailed => "checks failed",
+        AttentionReason::Conflicts => "conflicts",
+        AttentionReason::ForgeUnreachable => "forge unreachable",
+        AttentionReason::PrClosed => "pull request closed",
     }
 }
 
@@ -564,7 +608,118 @@ pub async fn current(state: &AppState, id: EpicId) -> Result<(String, u64, Strin
 
 #[cfg(test)]
 mod tests {
-    use super::fits_argument;
+    use super::{fits_argument, other_line, standing};
+    use crate::tasks::tests::{agent, task};
+    use crate::tasks::{Attention, AttentionReason, Phase, PrStatus, Step, StepKind, TaskPr};
+
+    fn at(phase: Phase, steps: &[StepKind]) -> crate::tasks::Task {
+        let mut task = task(22, phase);
+        task.steps = steps
+            .iter()
+            .map(|&kind| Step::new(kind, None, agent()))
+            .collect();
+        task
+    }
+
+    fn needing(mut task: crate::tasks::Task, reason: AttentionReason) -> crate::tasks::Task {
+        task.attention = Some(Attention {
+            reason,
+            message: None,
+            pane_id: None,
+            since: 0,
+        });
+        task
+    }
+
+    #[test]
+    fn tasks_in_progress_name_their_step() {
+        assert_eq!(standing(&at(Phase::Setup, &[])), "setting up");
+        assert_eq!(standing(&at(Phase::Running, &[])), "starting");
+        let steps = [
+            (StepKind::Plan, "planning"),
+            (StepKind::PlanReview, "plan in review"),
+            (StepKind::Revise, "revising the plan"),
+            (StepKind::Implement, "implementing"),
+            (StepKind::Review, "in review"),
+            (StepKind::SelfReview, "reviewing itself"),
+            (StepKind::Fix, "fixing review findings"),
+            (StepKind::FixChecks, "fixing failed checks"),
+            (StepKind::ResolveConflicts, "resolving merge conflicts"),
+        ];
+        for (kind, words) in steps {
+            // The last step counts.
+            let task = at(Phase::Running, &[StepKind::Implement, kind]);
+            assert_eq!(standing(&task), words, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn tasks_needing_the_user_say_why() {
+        let task = needing(
+            at(Phase::Running, &[StepKind::Implement]),
+            AttentionReason::Question,
+        );
+        assert_eq!(
+            standing(&task),
+            "implementing, needs you: waiting for an answer"
+        );
+        let task = needing(
+            at(Phase::Running, &[StepKind::Review]),
+            AttentionReason::AgentExited,
+        );
+        assert_eq!(standing(&task), "in review, needs you: agent stopped");
+        let task = needing(at(Phase::Ready, &[]), AttentionReason::ChecksFailed);
+        assert_eq!(standing(&task), "ready to merge, needs you: checks failed");
+        // Finished tasks need nothing.
+        let task = needing(at(Phase::Canceled, &[]), AttentionReason::Error);
+        assert_eq!(standing(&task), "canceled");
+    }
+
+    #[test]
+    fn ready_tasks_merge_once_requested() {
+        let mut task = at(Phase::Ready, &[StepKind::Implement, StepKind::Review]);
+        assert_eq!(standing(&task), "ready to merge");
+        task.merge_requested_at = Some(1);
+        assert_eq!(standing(&task), "merging");
+    }
+
+    #[test]
+    fn other_phases_stand_as_before() {
+        assert_eq!(standing(&at(Phase::Draft, &[])), "draft");
+        assert_eq!(standing(&at(Phase::Blocked, &[])), "blocked");
+        assert_eq!(standing(&at(Phase::Done, &[])), "done");
+        assert_eq!(standing(&at(Phase::Merged, &[])), "merged");
+        assert_eq!(standing(&at(Phase::Canceled, &[])), "canceled");
+    }
+
+    #[test]
+    fn lines_name_the_task_its_standing_and_pull_request() {
+        let mut task = at(Phase::Running, &[StepKind::Implement, StepKind::FixChecks]);
+        task.title = "Center the empty state".into();
+        assert_eq!(
+            other_line(&task),
+            "- task 22, Center the empty state: fixing failed checks"
+        );
+        task.pr = Some(TaskPr {
+            forge: Default::default(),
+            number: 362,
+            url: "https://github.com/oodi-dev/oodi/pull/362".into(),
+            status: PrStatus::Open,
+            checks: None,
+            failed: Vec::new(),
+            head: None,
+            auto_merge: false,
+            conflicts: false,
+            base: None,
+            checks_done: 0,
+            checks_total: 0,
+        });
+        assert_eq!(
+            other_line(&task),
+            "- task 22, Center the empty state: fixing failed checks, \
+             https://github.com/oodi-dev/oodi/pull/362"
+        );
+    }
 
     #[test]
     fn windows_prompts_go_through_a_file_sooner() {

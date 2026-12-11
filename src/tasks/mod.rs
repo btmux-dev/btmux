@@ -3415,6 +3415,14 @@ pub(crate) mod tests {
         }
     }
 
+    /// A checked task from `spec`, numbered `id`, in `phase`.
+    pub(crate) fn task(id: TaskId, phase: Phase) -> Task {
+        let mut task = super::checked(spec(), &crate::config::TasksConfig::default()).unwrap();
+        task.id = id;
+        task.phase = phase;
+        task
+    }
+
     #[test]
     fn agent_panes_are_the_unfinished_tasks_agents() {
         let mgr = manager();
