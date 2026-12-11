@@ -14,7 +14,9 @@
     <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <title>oodi</title>
-    <link rel="icon" type="image/x-icon" href="/favicon.ico" />
+    <!-- sizes keeps Chrome from preferring the .ico (light-scheme ink) to the
+         scheme-aware SVG; browsers without SVG favicons still use it. -->
+    <link rel="icon" href="/favicon.ico" sizes="32x32" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <style>
       html, body, #root { width: 100%; height: 100%; overflow: hidden; }
