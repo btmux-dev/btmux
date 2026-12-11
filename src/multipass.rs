@@ -1125,13 +1125,20 @@ const INSTALLED_FOR: &str = "/usr/local/lib/oodi/installed-for";
 
 /// Put this oodi version at `GUEST_BIN`, then install its agent hooks.
 fn install_oodi(instance: &str) -> Result<(), String> {
-    let version = run(&["exec", instance, "-n", "--", GUEST_BIN, "version"]).unwrap_or_default();
-    let installed_for = || run(&["exec", instance, "-n", "--", "cat", INSTALLED_FOR]);
+    // One exec in the usual case: the binary's version, the host version it
+    // was installed for, and the one its hooks were set up for.
+    let probe = format!(
+        "v=$({GUEST_BIN} version 2>/dev/null | tail -n 1); i=$(cat {INSTALLED_FOR} 2>/dev/null); \
+         h=$(cd && cat {HOOKS_FOR} 2>/dev/null); printf '%s\\n%s\\n%s\\n' \"$v\" \"$i\" \"$h\""
+    );
+    let probed = run(&["exec", instance, "-n", "--", "sh", "-c", &probe]).unwrap_or_default();
+    let (version, installed_for, hooks_for) = parse_probe(&probed);
+    let current = crate::config::VERSION;
     // The agent image bakes this binary but not the hooks.
-    if !(version.split_whitespace().last() == Some(crate::config::VERSION)
-        || installed_for().is_ok_and(|v| v.trim() == crate::config::VERSION))
-    {
+    if version != current && installed_for != current {
         install_binary(instance)?;
+    } else if hooks_for == current {
+        return Ok(());
     }
     let failed = run(&[
         "exec",
@@ -1149,6 +1156,21 @@ fn install_oodi(instance: &str) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// The guest binary's version, the host version it was installed for, and
+/// the one its hooks were set up for, from `install_oodi`'s probe.
+fn parse_probe(probed: &str) -> (&str, &str, &str) {
+    let mut lines = probed.lines().map(str::trim);
+    let version = lines
+        .next()
+        .and_then(|line| line.split_whitespace().last())
+        .unwrap_or_default();
+    (
+        version,
+        lines.next().unwrap_or_default(),
+        lines.next().unwrap_or_default(),
+    )
 }
 
 /// Where the guest records the oodi version whose hooks it set up.
@@ -2112,6 +2134,22 @@ mod tests {
         run("1.1");
         assert_eq!(setups(), 3);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn parses_the_guest_probe() {
+        assert_eq!(
+            parse_probe("oodi 0.0.248\n0.0.248\n0.0.248\n"),
+            ("0.0.248", "0.0.248", "0.0.248")
+        );
+        // No binary, nothing recorded.
+        assert_eq!(parse_probe("\n\n\n"), ("", "", ""));
+        assert_eq!(parse_probe(""), ("", "", ""));
+        // A release installed for a version without one.
+        assert_eq!(
+            parse_probe("oodi 0.0.247\n0.0.248\n\n"),
+            ("0.0.247", "0.0.248", "")
+        );
     }
 
     #[test]
