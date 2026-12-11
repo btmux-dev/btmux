@@ -829,6 +829,9 @@ pub enum Readiness {
     MergeFailed,
     /// Checks passed; it waits for the user to merge.
     Mergeable,
+    /// The forge keeps failing to reach the pull request, or finds none,
+    /// so what oodi knows of it may be stale.
+    Unreachable,
 }
 
 impl Readiness {
@@ -1021,7 +1024,12 @@ impl Task {
         let accepted = self.merge_requested_at.is_some() || pr.auto_merge;
         // A held error stops the runner, so no merge comes until Retry.
         let failed = self.attention.as_ref().is_some_and(|a| a.reason.holds());
+        let unreachable = self
+            .attention
+            .as_ref()
+            .is_some_and(|a| a.reason == AttentionReason::ForgeUnreachable);
         Some(match pr.status {
+            _ if unreachable => Readiness::Unreachable,
             PrStatus::Merged => Readiness::Merged,
             PrStatus::Closed => Readiness::Closed,
             _ if pr.conflicts => Readiness::Conflicts,
@@ -3633,6 +3641,17 @@ pub(crate) mod tests {
         // Unless a merge was accepted before.
         task.merge_requested_at = Some(1);
         assert_eq!(of(&task), Readiness::Merging);
+        // The forge can't find the pull request: what oodi knew is stale.
+        let mut task = ready(Some(C::Passed));
+        task.attention = Some(Attention {
+            reason: AttentionReason::ForgeUnreachable,
+            message: None,
+            pane_id: None,
+            since: 0,
+        });
+        assert_eq!(of(&task), Readiness::Unreachable);
+        task.merge_requested_at = Some(1);
+        assert_eq!(of(&task), Readiness::Unreachable);
         // Only mergeable or merging tasks count as ready.
         let ready_ones = [
             Readiness::NoPr,
@@ -3652,6 +3671,7 @@ pub(crate) mod tests {
             Readiness::ChecksWaiting,
             Readiness::Draft,
             Readiness::MergeFailed,
+            Readiness::Unreachable,
         ];
         for readiness in waiting {
             assert!(!readiness.ready(), "{readiness:?}");
@@ -4381,7 +4401,8 @@ pub(crate) mod tests {
     }
 
     /// A fake `gh` serving one pull request from files in its directory:
-    /// `state` (OPEN or MERGED), `automerge`, `queued`, and `fail`. While
+    /// `state` (OPEN or MERGED), `automerge`, `queued`, `fail`, and
+    /// `missing` (no pull request found). While
     /// `hold-NAME` exists, the first `view`, `disable`, or `queue` call waits,
     /// having made `held-NAME`.
     #[cfg(unix)]
@@ -4406,6 +4427,7 @@ hold() {{
 case "$*" in
 "pr view "*)
   hold view
+  [ -e "$d/missing" ] && {{ echo "no pull requests found for branch \"task-1\"" >&2; exit 1; }}
   auto=null; [ -e "$d/automerge" ] && auto='{{}}'
   printf '{{"number":7,"url":"https://github.com/o/r/pull/7","state":"%s","isDraft":false,"headRefOid":"a","baseRefName":"main","mergeable":"MERGEABLE","autoMergeRequest":%s,"statusCheckRollup":[]}}\n' "$(cat "$d/state")" "$auto" ;;
 *--disable-auto*)

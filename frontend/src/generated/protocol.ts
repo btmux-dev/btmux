@@ -1576,7 +1576,7 @@ head: string | null, started_at: number, ended_at: number | null, state: ChecksS
 done: number, total: number, failed: Array<FailedCheck>, };
 
 // prettier-ignore
-export type Readiness = "no_pr" | "merged" | "closed" | "conflicts" | "checks_failed" | "checks_stopped" | "checks_running" | "checks_waiting" | "draft" | "merging" | "merge_failed" | "mergeable";
+export type Readiness = "no_pr" | "merged" | "closed" | "conflicts" | "checks_failed" | "checks_stopped" | "checks_running" | "checks_waiting" | "draft" | "merging" | "merge_failed" | "mergeable" | "unreachable";
 
 // prettier-ignore
 export type OnCancel = "unblock" | "cancel";

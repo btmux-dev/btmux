@@ -96,6 +96,8 @@ const READINESS_GROUPS: Record<Readiness, TaskGroup> = {
   // Held with an error until the user retries.
   merge_failed: 'attention',
   mergeable: 'ready',
+  // Attention says why: the forge can't find the pull request.
+  unreachable: 'attention',
 };
 
 /** Whether a ready task is ready to merge or merging, as `Readiness::ready` judges it; else oodi still works on it. */
@@ -646,6 +648,8 @@ export function taskStatus(task: Task): string {
           return 'Merge failed';
         case 'mergeable':
           return 'Ready to merge';
+        case 'unreachable':
+          return 'Can’t reach the pull request';
         case 'checks_running':
           return round ? `Checks running: ${checksSummary(round)}` : 'Checks running';
         case 'checks_failed':

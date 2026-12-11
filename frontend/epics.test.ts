@@ -58,6 +58,7 @@ describe('epics', () => {
       ['checks_waiting', 'running'],
       ['draft', 'running'],
       ['merge_failed', 'running'],
+      ['unreachable', 'running'],
     ];
     for (const [readiness, kind] of counted)
       expect([readiness, progressKind(ready(readiness))]).toEqual([readiness, kind]);

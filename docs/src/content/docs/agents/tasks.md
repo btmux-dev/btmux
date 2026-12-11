@@ -481,6 +481,7 @@ task is paused until you retry. The task needs you in these cases:
 | Checks failed         | Checks still fail after the implementer's fixes, or it found none |
 | Conflicts             | The pull request still conflicts with its base after resolutions  |
 | Pull request closed   | The pull request was closed without merging                       |
+| Forge unreachable     | The forge's CLI keeps failing to reach the pull request, or finds none at its address (deleted, moved, or hidden from its login); oodi keeps checking and clears this once it finds it |
 | Error                 | Setup, a push, or the forge's CLI failed; the message says what   |
 
 Under a task's actions is the agent it most wants you to see, the current

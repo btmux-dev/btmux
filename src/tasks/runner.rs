@@ -590,6 +590,18 @@ its input with Ctrl+U in the pane, or submit it."
             }
         };
         let Some(current) = current else {
+            // Deleted, moved, or hidden from the CLI's login; or a hiccup,
+            // so counted as a failed poll.
+            tracing::warn!("task #{}: no pull request at {}", task.id, pr.url);
+            if failures + 1 >= POLL_FAILURES {
+                let error = format!(
+                    "{} has no pull request at {}: it may have been deleted or moved, or the \
+forge CLI's login can't see it. oodi keeps checking.",
+                    pr.forge.name(),
+                    pr.url
+                );
+                unreachable(state, task, error).await;
+            }
             return Ok(());
         };
         let mut seen_since = head_since;
@@ -3226,6 +3238,55 @@ mod tests {
         assert_eq!(task.attention, None);
         assert_eq!(task.merge, MergeMode::Manual);
         assert_eq!(task.merge_requested_at, None);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn missing_pull_requests_need_the_user_after_repeated_polls() {
+        let gh = crate::tasks::tests::FakeGh::new();
+        gh.touch("missing");
+        let (state, id) = crate::tasks::tests::asked_to_merge(&gh);
+        state.read().await.tasks.update(id, |task| {
+            task.merge = MergeMode::Manual;
+            task.merge_requested_at = None;
+            task.merge_armed = false;
+        });
+        let mut events = state.read().await.events().subscribe();
+        let mut runner = Runner::default();
+        let poll = async |runner: &mut Runner| {
+            // Due at once, as after PR_POLL.
+            if let Some(poll) = runner.polled.get_mut(&id) {
+                poll.held = true;
+            }
+            let task = get(&state, id).await;
+            runner.ready(&state, &task).await.unwrap();
+            get(&state, id).await
+        };
+        // A miss or two is a hiccup.
+        for _ in 1..POLL_FAILURES {
+            assert_eq!(poll(&mut runner).await.attention, None);
+        }
+        assert!(notifications(&mut events).is_empty());
+        let task = poll(&mut runner).await;
+        let attention = task.attention.clone().unwrap();
+        assert_eq!(attention.reason, AttentionReason::ForgeUnreachable);
+        let message = attention.message.unwrap();
+        assert!(
+            message.contains("no pull request at https://github.com/o/r/pull/7"),
+            "{message}"
+        );
+        assert_eq!(task.readiness(), Some(crate::tasks::Readiness::Unreachable));
+        let sent = notifications(&mut events);
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(sent[0]["task_id"], id);
+        // Once only, while it stays missing.
+        assert!(poll(&mut runner).await.attention.is_some());
+        assert!(notifications(&mut events).is_empty());
+        // Found again: cleared, and the count starts over.
+        gh.remove("missing");
+        assert_eq!(poll(&mut runner).await.attention, None);
+        gh.touch("missing");
+        assert_eq!(poll(&mut runner).await.attention, None);
     }
 
     #[tokio::test]

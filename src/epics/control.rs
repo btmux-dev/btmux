@@ -1046,6 +1046,13 @@ mod tests {
             pane_id: None,
             since: 0,
         });
+        let mut unreachable = ready(Some(C::Passed));
+        unreachable.attention = Some(Attention {
+            reason: AttentionReason::ForgeUnreachable,
+            message: None,
+            pane_id: None,
+            since: 0,
+        });
         let mut closed = ready(Some(C::Passed));
         closed.pr.as_mut().unwrap().status = PrStatus::Closed;
         let tasks = [
@@ -1053,6 +1060,7 @@ mod tests {
             merging,
             accepted,
             failed_merge,
+            unreachable,
             no_pr,
             ready(Some(C::Running)),
             ready(None),
@@ -1071,7 +1079,7 @@ mod tests {
             Progress {
                 draft: 1,
                 blocked: 1,
-                running: 9,
+                running: 10,
                 ready: 4,
                 ..Progress::default()
             }

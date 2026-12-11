@@ -37,6 +37,10 @@ actions, saved state, and API types can change in any release.
   its pull request can be merged or is merging, not while its checks run or
   fail, it conflicts, or it is a draft; such tasks count as running, and
   epic prompts say what they wait on.
+- A ready task whose pull request the forge no longer finds (deleted,
+  moved, or hidden from its CLI's login) now needs you, with "Forge
+  unreachable", after a few polls in a row, rather than waiting silently;
+  it no longer counts as ready in its epic's progress.
 
 ## [0.0.248] - 2026-12-11
 

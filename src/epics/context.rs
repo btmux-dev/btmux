@@ -264,6 +264,7 @@ fn waiting_on(readiness: Readiness) -> &'static str {
         Readiness::ChecksRunning => "checks running",
         Readiness::ChecksWaiting => "waiting for checks",
         Readiness::Draft => "draft pull request",
+        Readiness::Unreachable => "forge unreachable",
     }
 }
 
@@ -695,11 +696,12 @@ mod tests {
         let mut task = needing(ready(None), AttentionReason::Conflicts);
         task.pr.as_mut().unwrap().conflicts = true;
         assert_eq!(standing(&task), "needs you: conflicts");
-        let task = needing(ready(None), AttentionReason::ForgeUnreachable);
-        assert_eq!(
-            standing(&task),
-            "waiting for checks, needs you: forge unreachable"
+        // What oodi knew of the pull request may be stale.
+        let task = needing(
+            ready(Some(ChecksState::Passed)),
+            AttentionReason::ForgeUnreachable,
         );
+        assert_eq!(standing(&task), "needs you: forge unreachable");
         let task = needing(at(Phase::Merged, &[]), AttentionReason::Error);
         assert_eq!(standing(&task), "merged, needs you: error");
         // Finished tasks need nothing.
