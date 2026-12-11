@@ -32,7 +32,7 @@ pub fn foreground(probe: &Probe) -> Option<Pid> {
     }
 }
 
-/// ConPTY keeps no line discipline btmux can ask about.
+/// ConPTY keeps no line discipline oodi can ask about.
 pub(super) fn reads_lines(_probe: &Probe) -> bool {
     false
 }
@@ -49,14 +49,14 @@ pub fn attached(probe: &Probe) -> Option<Pid> {
 const POWERSHELL_CWD: &str = r#"if ($PWD.ProviderPath -eq $PSHOME) {
   Set-Location -LiteralPath ([Environment]::CurrentDirectory)
 }
-$global:__btmux_prompt = $function:prompt
+$global:__oodi_prompt = $function:prompt
 function global:prompt {
   $l = $ExecutionContext.SessionState.Path.CurrentLocation
   if ($l.Provider.Name -eq 'FileSystem') {
     $p = $l.ProviderPath.Replace('\', '/').Replace('%', '%25').Replace(' ', '%20')
     [Console]::Write("$([char]27)]7;file://localhost/$p$([char]7)")
   }
-  & $global:__btmux_prompt
+  & $global:__oodi_prompt
 }"#;
 
 /// bash hooks for Git Bash (drives under `/`, `cygpath`) and WSL (`/mnt/`,
@@ -66,12 +66,12 @@ function global:prompt {
 fn bash_prompt_command(mount: &str, convert: &str) -> String {
     let n = mount.len();
     format!(
-        "__btmux_s=$?; __btmux_prompt() {{ local p=$PWD d; case $p in \
+        "__oodi_s=$?; __oodi_prompt() {{ local p=$PWD d; case $p in \
          {mount}[A-Za-z]|{mount}[A-Za-z]/*) d=${{p:{n}:1}}; p=${{d^^}}:/${{p:{}}};; \
          *) p=$({convert} -m \"$p\" 2>/dev/null);; esac; p=${{p//\\%/%25}}; \
          [[ -n $p ]] && printf '\\e]7;file://localhost/%s\\a' \"${{p// /%20}}\"; \
          [[ $PS0 == *']133;C'* ]] && printf '\\e]133;A\\a'; return $1; }}; \
-         __btmux_prompt $__btmux_s",
+         __oodi_prompt $__oodi_s",
         n + 2
     )
 }
@@ -86,12 +86,12 @@ const WSL_ENV: [&str; 12] = [
     "COLORTERM/u",
     "TERM_PROGRAM/u",
     "TERM_PROGRAM_VERSION/u",
-    "BTMUX_PANE_ID/u",
-    "BTMUX_POPUP_ID/u",
-    "BTMUX_API_URL/u",
-    "BTMUX_OTEL_ENDPOINT/u",
-    "BTMUX_AUTH_TOKEN/u",
-    "BTMUX_BIN/pu",
+    "OODI_PANE_ID/u",
+    "OODI_POPUP_ID/u",
+    "OODI_API_URL/u",
+    "OODI_OTEL_ENDPOINT/u",
+    "OODI_AUTH_TOKEN/u",
+    "OODI_BIN/pu",
 ];
 
 /// Shell integration for `dialect`; new shells start in the home directory

@@ -33,7 +33,7 @@ export async function collectClientInfo(desktopVersion: string | null): Promise<
   const ua = navigator.userAgent;
   const [hz, gpu] = await Promise.all([refreshRate(), gpuName()]);
   return {
-    browser: desktopVersion ? `btmux desktop ${desktopVersion} (${engine(ua)})` : browserName(ua, hints),
+    browser: desktopVersion ? `oodi desktop ${desktopVersion} (${engine(ua)})` : browserName(ua, hints),
     os: osName(ua, hints ?? (uaData ? { platform: uaData.platform } : undefined)),
     display: display(hz),
     gpu,
@@ -53,7 +53,7 @@ function engine(ua: string): string {
 function browserName(ua: string, hints?: UADataValues): string {
   const brand = hints?.fullVersionList?.find((b) => !/Not.?A.?Brand|Chromium/i.test(b.brand));
   if (brand) return `${brand.brand} ${brand.version}`;
-  if (isDesktopApp()) return `btmux desktop (${engine(ua)})`;
+  if (isDesktopApp()) return `oodi desktop (${engine(ua)})`;
   for (const [pattern, name] of BROWSERS) {
     const match = ua.match(pattern);
     if (match) return `${name} ${match[1]}`;

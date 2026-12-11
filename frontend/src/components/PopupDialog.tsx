@@ -33,7 +33,7 @@ function useOtherModalOpen() {
 }
 
 /**
- * A `btmux popup` program over its pane's window, sized like the file browser.
+ * An `oodi popup` program over its pane's window, sized like the file browser.
  * It closes when the program exits; Esc and backdrop clicks go to the program.
  * It waits for a modal surface open before it to close, so it doesn't take
  * the keyboard from one in use.
@@ -88,7 +88,7 @@ function OpenPopupDialog({ popup, sessionId, send }: Props) {
   // The connection banner, during an upgrade.
   const disconnected = useControlReconnect().blocking;
   const coveredByAnother = otherModalOpen || disconnected;
-  // `btmux pick`, `confirm`, and `input` run in the popup, and search, show over it.
+  // `oodi pick`, `confirm`, and `input` run in the popup, and search, show over it.
   const searchOpen = useStore((s) => s.searchPaneId === popup.id);
   const widget = useStore((s) => s.widgets.find((widget) => widget.pane_id === popup.id));
   const widgetId = widget?.id ?? null;

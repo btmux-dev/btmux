@@ -15,9 +15,9 @@ import path from 'node:path';
 import { waitForAsync } from './browser-test-utils';
 import { createPlayground, stackCli } from './demo-playground';
 
-const url = process.env.BTMUX_TEST_URL!;
-const token = process.env.BTMUX_AUTH_TOKEN!;
-const configHome = process.env.BTMUX_TEST_CONFIG_HOME!;
+const url = process.env.OODI_TEST_URL!;
+const token = process.env.OODI_AUTH_TOKEN!;
+const configHome = process.env.OODI_TEST_CONFIG_HOME!;
 assert(url && token && configHome, 'run through browser-test-stack.ts');
 const root = path.dirname(import.meta.dir);
 const out = path.join(root, 'docs', 'src', 'assets', 'screenshots');
@@ -26,7 +26,7 @@ mkdirSync(out, { recursive: true });
 const only = (process.env.DOCS_SHOTS ?? '').split(',').filter(Boolean);
 
 const { repo, router, site } = createPlayground();
-const btmux = stackCli(root, configHome, token);
+const oodi = stackCli(root, configHome, token);
 
 // rust-analyzer needs the standard library's sources, which a toolchain
 // without `rust-src` lacks: point RUST_SRC_PATH at them.
@@ -88,14 +88,14 @@ vim.api.nvim_create_autocmd('LspAttach', {
 `,
 );
 
-const run = (pane: string, command: string) => btmux('send-keys', '-t', pane, command, 'Enter');
+const run = (pane: string, command: string) => oodi('send-keys', '-t', pane, command, 'Enter');
 const prompt = (pane: string) => run(pane, "PS1='$ '; clear");
 
-const dev = btmux('new-session', '-s', 'acme-api', '-n', 'dev', '-c', repo);
-const side = btmux('split-window', '-t', dev, '-h', '-d', '-c', repo);
-const below = btmux('split-window', '-t', side, '-v', '-d', '-c', repo);
-const server = btmux('new-window', '-t', 'acme-api', '-n', 'server', '-d', '-c', router);
-const web = btmux('new-session', '-s', 'website', '-n', 'site', '-c', site);
+const dev = oodi('new-session', '-s', 'acme-api', '-n', 'dev', '-c', repo);
+const side = oodi('split-window', '-t', dev, '-h', '-d', '-c', repo);
+const below = oodi('split-window', '-t', side, '-v', '-d', '-c', repo);
+const server = oodi('new-window', '-t', 'acme-api', '-n', 'server', '-d', '-c', router);
+const web = oodi('new-session', '-s', 'website', '-n', 'site', '-c', site);
 const agents = [
   ['orders-api', 'claude', 'working', 'Add pagination to GET /orders', null],
   ['flaky-tests', 'codex', 'blocked', 'Fix the race in tests/server.test.ts', 'Approve running cargo test?'],
@@ -106,10 +106,10 @@ const agents = [
   state,
   text,
   message,
-  pane: btmux('new-session', '-s', name, '-n', agent, '-c', repo),
+  pane: oodi('new-session', '-s', name, '-n', agent, '-c', repo),
 }));
 // The stack's default session.
-btmux('kill-session', '-t', '0');
+oodi('kill-session', '-t', '0');
 for (const pane of [dev, side, below, server, web, ...agents.map((a) => a.pane)]) prompt(pane);
 await Bun.sleep(800);
 // One at a time: a shell still starting a command drops typed characters.
@@ -144,7 +144,7 @@ const overlay = (mode: string, focus?: string) =>
     body: JSON.stringify({ path: repo, mode, focus_file: focus }),
   }).then((response) => assert(response.ok, `open ${mode}: ${response.status}`));
 
-const browser = await chromium.launch({ headless: true, channel: process.env.BTMUX_TEST_BROWSER });
+const browser = await chromium.launch({ headless: true, channel: process.env.OODI_TEST_BROWSER });
 try {
   // `appearance = "auto"` follows the browser's color scheme.
   for (const scheme of ['dark', 'light'] as const) {
@@ -312,7 +312,7 @@ try {
     };
 
     // Neovim over the single pane of the server window, with the config above.
-    btmux('select-window', '-t', 'acme-api:server');
+    oodi('select-window', '-t', 'acme-api:server');
     await closeUp('acme-api', ['neovim-completion', 'neovim-hover', 'neovim-cmdline'], async (page, save) => {
       await page.evaluate(async (pane) => {
         const { useStore } = await import('/src/state/store.tsx' as string);
@@ -456,7 +456,7 @@ try {
       },
       { width: 1200, height: 680 },
     );
-    btmux('select-window', '-t', 'acme-api:dev');
+    oodi('select-window', '-t', 'acme-api:dev');
 
     await closeUp('website', ['latex'], async (page, save) => {
       await page.evaluate(async (pane) => {

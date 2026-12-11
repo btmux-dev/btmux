@@ -6,10 +6,10 @@ import { join } from 'node:path';
 import type { Page } from 'playwright';
 import { launchBrowser, poll, settled, waitForAsync, writeConfig } from './browser-test-utils';
 
-const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
-const token = process.env.BTMUX_AUTH_TOKEN;
-const lspDir = process.env.BTMUX_TEST_LSP;
-const configHome = process.env.BTMUX_TEST_CONFIG_HOME;
+const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
+const token = process.env.OODI_AUTH_TOKEN;
+const lspDir = process.env.OODI_TEST_LSP;
+const configHome = process.env.OODI_TEST_CONFIG_HOME;
 assert(token && lspDir && configHome, 'run through browser-test-stack.ts');
 const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 const api = async (path: string, method = 'GET', body?: unknown) => {
@@ -19,7 +19,7 @@ const api = async (path: string, method = 'GET', body?: unknown) => {
   return text ? JSON.parse(text) : null;
 };
 
-const dir = realpathSync(mkdtempSync(join(tmpdir(), 'btmux-keys-')));
+const dir = realpathSync(mkdtempSync(join(tmpdir(), 'oodi-keys-')));
 const main = join(dir, 'main.fake');
 const MAIN = 'let thing = bad;   \nuse thing;\nend\n';
 writeFileSync(main, MAIN);
@@ -29,7 +29,7 @@ writeFileSync(long, Array.from({ length: 300 }, (_, i) => `line ${i + 1}`).join(
 const wrap = join(dir, 'wrap.txt');
 writeFileSync(wrap, Array.from({ length: 30 }, () => 'word').join(' ') + '\n');
 mkdirSync(lspDir, { recursive: true });
-mkdirSync(join(configHome, 'btmux'), { recursive: true });
+mkdirSync(join(configHome, 'oodi'), { recursive: true });
 const lsp =
   '[language-server.fake]\ncommand = "fake-lsp"\n[[language]]\nname = "fake"\nfile-types = ["fake"]\nlanguage-servers = ["fake"]\n';
 writeConfig(`[native-editor]\nvim = true\n${lsp}`);
@@ -319,33 +319,33 @@ try {
   await row('h').getByText('Hover (+git)').waitFor();
   assert.equal(await row('s').count(), 0);
   await page.keyboard.press('x');
-  await pane.locator('.cm-btmux-problems').waitFor();
+  await pane.locator('.cm-oodi-problems').waitFor();
   // :copen focuses the list once the command line has closed.
   await page.keyboard.press('Escape');
-  await pane.locator('.cm-btmux-problems').waitFor({ state: 'detached' });
+  await pane.locator('.cm-oodi-problems').waitFor({ state: 'detached' });
   // Tab completes command names, cycling through those that match.
   await page.keyboard.type(':co');
   const exLine = pane.locator('.cm-vim-panel input');
   await page.keyboard.press('Tab');
   assert.equal(await exLine.inputValue(), 'colorscheme');
-  await pane.locator('.cm-btmux-ex-matches').getByText('copen').waitFor();
+  await pane.locator('.cm-oodi-ex-matches').getByText('copen').waitFor();
   await page.keyboard.press('Tab');
   assert.equal(await exLine.inputValue(), 'copen');
   // Ctrl-U clears the line, and the names with it.
   await page.keyboard.press('Control+u');
   assert.equal(await exLine.inputValue(), '');
-  await pane.locator('.cm-btmux-ex-matches').waitFor({ state: 'detached' });
+  await pane.locator('.cm-oodi-ex-matches').waitFor({ state: 'detached' });
   await page.keyboard.type('copen');
   await page.keyboard.press('Enter');
-  await page.waitForFunction(() => document.activeElement?.closest('.cm-btmux-problems'));
+  await page.waitForFunction(() => document.activeElement?.closest('.cm-oodi-problems'));
   await page.keyboard.press('q');
-  await pane.locator('.cm-btmux-problems').waitFor({ state: 'detached' });
+  await pane.locator('.cm-oodi-problems').waitFor({ state: 'detached' });
   // :lopen lists the shown file's.
   await page.keyboard.type(':lopen');
   await page.keyboard.press('Enter');
-  await page.waitForFunction(() => document.activeElement?.closest('.cm-btmux-problems'));
+  await page.waitForFunction(() => document.activeElement?.closest('.cm-oodi-problems'));
   assert.equal(
-    await pane.locator('.cm-btmux-problems').getByRole('button', { name: 'This file' }).getAttribute('aria-pressed'),
+    await pane.locator('.cm-oodi-problems').getByRole('button', { name: 'This file' }).getAttribute('aria-pressed'),
     'true',
   );
   // :cclose leaves the location list; :lclose closes it.
@@ -353,10 +353,10 @@ try {
   await page.keyboard.type(':cclose');
   await page.keyboard.press('Enter');
   await settled(page);
-  assert.equal(await pane.locator('.cm-btmux-problems').count(), 1);
+  assert.equal(await pane.locator('.cm-oodi-problems').count(), 1);
   await page.keyboard.type(':lclose');
   await page.keyboard.press('Enter');
-  await pane.locator('.cm-btmux-problems').waitFor({ state: 'detached' });
+  await pane.locator('.cm-oodi-problems').waitFor({ state: 'detached' });
   await content.click();
   // ,h is a mapping and a prefix: it runs once no more keys come.
   await page.keyboard.type('ggw,h');
@@ -383,7 +383,7 @@ try {
   await until('jk not typed', async () => (await lines(page, paneId))!.split('\n')[1].startsWith('jxuse'));
   await page.keyboard.type('u');
   await until('undone', async () => (await lines(page, paneId))!.split('\n')[1].startsWith('use'));
-  // A btmux action.
+  // An oodi action.
   await page.keyboard.type(',p');
   await page.getByRole('dialog').getByRole('combobox').first().waitFor();
   await page.keyboard.press('Escape');

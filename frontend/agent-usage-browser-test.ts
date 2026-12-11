@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
 import { launchBrowser, poll, settled, waitForAsync } from './browser-test-utils';
 
-const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
-const token = process.env.BTMUX_AUTH_TOKEN;
+const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
+const token = process.env.OODI_AUTH_TOKEN;
 assert(token);
 const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 const post = async (path: string, data: unknown) => {
@@ -372,8 +372,8 @@ try {
   assert.deepEqual(await linesOf('Tokens'), ['codex-test']);
   assert.equal(await stroke('codex-test'), codexColor);
   await page.getByRole('button', { name: 'All agents', exact: true }).click();
-  if (process.env.BTMUX_TEST_SCREENSHOT)
-    await page.screenshot({ path: process.env.BTMUX_TEST_SCREENSHOT, fullPage: true });
+  if (process.env.OODI_TEST_SCREENSHOT)
+    await page.screenshot({ path: process.env.OODI_TEST_SCREENSHOT, fullPage: true });
   const other = await context.newPage();
   await prepare(other);
   assert.equal(await other.locator('[data-usage-total="Tokens"]').textContent(), '73.9K');

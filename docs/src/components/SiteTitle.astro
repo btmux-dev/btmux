@@ -1,16 +1,16 @@
 ---
-// Starlight's site title followed by the current btmux version, linking to its
+// Starlight's site title followed by the current oodi version, linking to its
 // entry on the Changelog page. The version is Cargo.toml's, through the
-// `__BTMUX_VERSION__` and `__BTMUX_VERSION_HREF__` defines in astro.config.mjs.
+// `__OODI_VERSION__` and `__OODI_VERSION_HREF__` defines in astro.config.mjs.
 import Default from "@astrojs/starlight/components/SiteTitle.astro";
 
-const version = __BTMUX_VERSION__;
-const href = __BTMUX_VERSION_HREF__;
+const version = __OODI_VERSION__;
+const href = __OODI_VERSION_HREF__;
 ---
 
 <div class="sl-flex title-with-version">
   <Default />
-  <a class="version" href={href} title={`btmux ${version} changelog`}>
+  <a class="version" href={href} title={`oodi ${version} changelog`}>
     v{version}
   </a>
 </div>

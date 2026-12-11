@@ -145,7 +145,7 @@ pub struct SessionSnapshot {
 pub struct WindowSnapshot {
     pub id: Uuid,
     pub name: String,
-    /// Set on a window btmux made for a system session's owner.
+    /// Set on a window oodi made for a system session's owner.
     #[serde(default)]
     pub tag: Option<SystemTag>,
     pub panes: Vec<PaneSnapshot>,
@@ -794,11 +794,11 @@ impl SessionManager {
             .collect()
     }
 
-    /// `check-for-updates`, unless the hidden `BTMUX_NO_UPDATE_CHECK` (test
+    /// `check-for-updates`, unless the hidden `OODI_NO_UPDATE_CHECK` (test
     /// stacks) is set.
     pub fn check_for_updates(&self) -> bool {
         static OFF: std::sync::LazyLock<bool> =
-            std::sync::LazyLock::new(|| std::env::var_os("BTMUX_NO_UPDATE_CHECK").is_some());
+            std::sync::LazyLock::new(|| std::env::var_os("OODI_NO_UPDATE_CHECK").is_some());
         self.file_config.check_for_updates && !*OFF
     }
 
@@ -1283,7 +1283,7 @@ impl SessionManager {
         }
     }
 
-    /// Mark a completed agent as seen by the shared btmux clients. Other
+    /// Mark a completed agent as seen by the shared oodi clients. Other
     /// lifecycle states remain untouched because focusing a pane does not mean
     /// that work has stopped or that a blocked prompt was answered.
     pub fn acknowledge_pane(&mut self, pane_id: Uuid) -> bool {
@@ -1911,7 +1911,7 @@ impl SessionManager {
         }
     }
 
-    /// Refuses a system session, whose name btmux gives it.
+    /// Refuses a system session, whose name oodi gives it.
     pub fn rename_session(&mut self, session_id: Uuid, name: String) -> Result<(), String> {
         self.check_renamable(session_id)?;
         let unique = self.unique_session_name(&name, Some(session_id));
@@ -1929,7 +1929,7 @@ impl SessionManager {
                 owner: Some(_),
                 ..
             }) => Err(format!(
-                "\"{name}\" is a system session, named by btmux: it can't be renamed"
+                "\"{name}\" is a system session, named by oodi: it can't be renamed"
             )),
             _ => Ok(()),
         }
@@ -2912,7 +2912,7 @@ mod palette_tests {
         );
         assert!(mgr.pty_env.palette.get().unwrap().is_dark());
         mgr.apply_config_override(&ConfigUpdate {
-            colors_dark: Some("btmux-default-light".into()),
+            colors_dark: Some("oodi-default-light".into()),
             ..Default::default()
         });
         assert!(!mgr.pty_env.palette.get().unwrap().is_dark());

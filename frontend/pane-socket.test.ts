@@ -21,7 +21,7 @@ function deflater() {
 }
 
 const encoder = new TextEncoder();
-const prompt = encoder.encode('\x1b[32m~/repos/btmux\x1b[0m main ❯ ');
+const prompt = encoder.encode('\x1b[32m~/repos/oodi\x1b[0m main ❯ ');
 const big = Uint8Array.from({ length: 300_000 }, (_, i) => (i * 7919) % 251);
 
 test('inflates each frame from one shared stream', async () => {

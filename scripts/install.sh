@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO="btmux-dev/btmux"
-BINARY="btmux"
-INSTALL_DIR="${BTMUX_INSTALL_DIR:-}"
+REPO="oodi-dev/oodi"
+BINARY="oodi"
+INSTALL_DIR="${OODI_INSTALL_DIR:-}"
 
 # Detect platform
 OS=$(uname -s)
@@ -25,7 +25,7 @@ if [ -z "$INSTALL_DIR" ]; then
 fi
 
 # Fetch the latest release tag
-echo "Fetching latest btmux release..."
+echo "Fetching latest oodi release..."
 TAG=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" \
   | grep '"tag_name"' \
   | sed -E 's/.*"tag_name": *"([^"]+)".*/\1/')
@@ -51,7 +51,7 @@ chmod +x "$TMP"
 mkdir -p "$INSTALL_DIR"
 mv "$TMP" "$INSTALL_DIR/$BINARY"
 
-echo "Installed btmux $TAG to $INSTALL_DIR/$BINARY"
+echo "Installed oodi $TAG to $INSTALL_DIR/$BINARY"
 
 # Warn if install dir is not on PATH
 case ":$PATH:" in
@@ -67,4 +67,4 @@ case ":$PATH:" in
 esac
 
 echo ""
-echo "Run 'btmux' to start the server, or 'btmux install' to register it as a background service."
+echo "Run 'oodi' to start the server, or 'oodi install' to register it as a background service."

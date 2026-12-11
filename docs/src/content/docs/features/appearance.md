@@ -25,9 +25,9 @@ button and `choose-appearance` switch it until the next restart.
 
 `colors-dark` and `colors-light` take base16 or base24 schemes, given as:
 
-- a bundled scheme: `btmux-default-dark`, `btmux-default-light` (the
+- a bundled scheme: `oodi-default-dark`, `oodi-default-light` (the
   defaults), `kauz-dark`, or `kauz-light`;
-- the name of a YAML file in `~/.config/btmux/colors/`, without its `.yaml` or
+- the name of a YAML file in `~/.config/oodi/colors/`, without its `.yaml` or
   `.yml` extension. It wins over a bundled scheme of the same name;
 - an absolute or `~/`-relative path to a YAML file; or
 - an `http://` or `https://` URL to one, fetched whenever the configuration
@@ -96,7 +96,7 @@ The server fetches remote images itself and serves them to the browser.
 
 ## For programs in panes
 
-Programs can ask for the scheme: btmux answers OSC 4/10/11/12 color queries
+Programs can ask for the scheme: oodi answers OSC 4/10/11/12 color queries
 and `CSI ? 996 n`, and sends `CSI ? 997 ; 1|2 n` to programs that enabled mode
 2031 whenever the theme changes, including a switch between dark and light.
 Fish uses this to pick its light or dark theme variant; see the

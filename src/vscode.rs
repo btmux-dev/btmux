@@ -5,9 +5,9 @@
 //!
 //! The bundled extension (`extras/vscode`) is installed into the profile's
 //! extensions and connects back over a second private socket
-//! (`BTMUX_VSCODE_SOCKET`), which carries newline-delimited JSON: user
+//! (`OODI_VSCODE_SOCKET`), which carries newline-delimited JSON: user
 //! settings and keybindings to use, the color palette and terminal font, and
-//! files to open. With `[vscode] desktop` (or explicit paths), btmux shares
+//! files to open. With `[vscode] desktop` (or explicit paths), oodi shares
 //! desktop VS Code's settings, keybindings, and extensions.
 //!
 //! Not yet supported on Windows.
@@ -62,7 +62,7 @@ static STOPPED: AtomicBool = AtomicBool::new(false);
 /// Shut down for an exit or upgrade: nothing starts it again, as reconnecting
 /// windows would, until a failed upgrade resumes.
 static HALTED: AtomicBool = AtomicBool::new(false);
-/// The pane shell's `PATH`, when btmux's own lacks the server program, as a
+/// The pane shell's `PATH`, when oodi's own lacks the server program, as a
 /// service's lacks what shell startup adds.
 static SHELL_PATH: std::sync::RwLock<Option<OsString>> = std::sync::RwLock::new(None);
 /// The last shutdown by the user, so tabs that missed it close the surface.
@@ -119,8 +119,8 @@ struct Server {
     extension_listener: JoinHandle<()>,
     /// Links shared extension folders again when they change.
     extension_watcher: JoinHandle<()>,
-    /// Its read end tells the watchdog (`WATCHDOG`) btmux is gone: this
-    /// close-on-exec write end closes when btmux exits, crashes, or upgrades.
+    /// Its read end tells the watchdog (`WATCHDOG`) oodi is gone: this
+    /// close-on-exec write end closes when oodi exits, crashes, or upgrades.
     _lifeline: Option<ChildStdin>,
     /// Recent output, reported if it exits before it's ready.
     output: std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<String>>>,
@@ -281,7 +281,7 @@ pub fn set_data_dir(dir: PathBuf) {
 }
 
 /// Pick the server to start next, what to share with desktop VS Code, and show
-/// the btmux color scheme and terminal font in VS Code.
+/// the oodi color scheme and terminal font in VS Code.
 pub fn configure(config: &ClientConfig) {
     *KIND.lock().unwrap() = config.vscode.server;
     let shared = Shared::new(&config.vscode);
@@ -779,7 +779,7 @@ fn program_name(kind: Kind) -> &'static str {
     }
 }
 
-/// The program `kind` runs, if installed: on btmux's `PATH`, the pane shell's,
+/// The program `kind` runs, if installed: on oodi's `PATH`, the pane shell's,
 /// or for `code`, in the macOS app bundle.
 pub(crate) fn program(kind: Kind) -> Option<PathBuf> {
     let name = program_name(kind);
@@ -798,7 +798,7 @@ pub fn available(kind: Kind) -> bool {
     cfg!(unix) && program(kind).is_some()
 }
 
-/// The pane shell's `PATH` if btmux's lacks `kind`'s program, which the server
+/// The pane shell's `PATH` if oodi's lacks `kind`'s program, which the server
 /// then runs with too, so its extensions find what panes do.
 async fn shell_path(shell: &str, kind: Kind, ask: AskShell) -> Option<OsString> {
     let [path] =
@@ -835,7 +835,7 @@ pub fn find_program(state: AppState) {
 }
 
 /// Runs the server (`"$@"`) and kills its process group once stdin, a pipe
-/// from btmux, closes: the server must not outlive btmux, even killed or
+/// from oodi, closes: the server must not outlive oodi, even killed or
 /// upgrading, when no `Drop` runs.
 const WATCHDOG: &str = r#"exec 3<&0
 "$@" 3<&- </dev/null &
@@ -860,7 +860,7 @@ fn server_command(kind: Kind, data: &Path) -> Result<Command, String> {
         }
     })?;
     let mut command = Command::new("/bin/sh");
-    command.args(["-c", WATCHDOG, "btmux-vscode"]).arg(binary);
+    command.args(["-c", WATCHDOG, "oodi-vscode"]).arg(binary);
     match kind {
         Kind::Code => {
             command
@@ -1005,16 +1005,16 @@ fn spawn(kind: Kind, path: Option<OsString>) -> Result<Server, String> {
     // Both servers keep extensions under `<data>/extensions`.
     let extensions = data.join("extensions");
     if let Err(error) = install_extension(&extensions) {
-        tracing::warn!("btmux VS Code extension: {error}");
+        tracing::warn!("oodi VS Code extension: {error}");
     }
     let linked = data.join("linked-extensions.json");
     let sources = SHARED.borrow().extensions.clone();
     if let Err(error) = link_extensions(&extensions, &linked, &sources, kind) {
         tracing::warn!("VS Code extensions: {error}");
     }
-    let extension_socket = directory.path().join("btmux.sock");
+    let extension_socket = directory.path().join("oodi.sock");
     let mut command = server_command(kind, &data)?;
-    // It isn't a pane, nor in the terminal btmux started from.
+    // It isn't a pane, nor in the terminal oodi started from.
     for var in crate::pty::OUTER_TERMINAL_ENV
         .iter()
         .chain(&crate::pty::PANE_ENV)
@@ -1025,7 +1025,7 @@ fn spawn(kind: Kind, path: Option<OsString>) -> Result<Server, String> {
         command.env("PATH", path);
     }
     let mut child = command
-        .env("BTMUX_VSCODE_SOCKET", &extension_socket)
+        .env("OODI_VSCODE_SOCKET", &extension_socket)
         .arg("--socket-path")
         .arg(directory.path().join("code.sock"))
         .args([
@@ -1070,7 +1070,7 @@ fn spawn(kind: Kind, path: Option<OsString>) -> Result<Server, String> {
         readers.push(tokio::spawn(async move {
             let mut lines = BufReader::new(out).lines();
             while let Ok(Some(line)) = lines.next_line().await {
-                tracing::debug!(target: "btmux::vscode", "{line}");
+                tracing::debug!(target: "oodi::vscode", "{line}");
                 let mut output = output.lock().unwrap();
                 if output.len() == 20 {
                     output.pop_front();
@@ -1096,7 +1096,7 @@ enum StartError {
     License,
     /// Shut down by the user and not started again.
     Stopped,
-    /// btmux is exiting or upgrading.
+    /// oodi is exiting or upgrading.
     Halted,
     Failed(String),
 }
@@ -1106,7 +1106,7 @@ impl std::fmt::Display for StartError {
         match self {
             Self::License => f.write_str("the VS Code Server license hasn't been accepted"),
             Self::Stopped => f.write_str("VS Code was shut down"),
-            Self::Halted => f.write_str("btmux is restarting"),
+            Self::Halted => f.write_str("oodi is restarting"),
             Self::Failed(message) => f.write_str(message),
         }
     }
@@ -1327,13 +1327,13 @@ mod tests {
     #[test]
     fn installs_and_registers_the_extension_once() {
         let dir =
-            std::env::temp_dir().join(format!("btmux-vscode-{}", uuid::Uuid::new_v4().simple()));
-        std::fs::create_dir_all(dir.join("btmux.btmux-0.0.0")).unwrap();
+            std::env::temp_dir().join(format!("oodi-vscode-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(dir.join("oodi.oodi-0.0.0")).unwrap();
         let registry = dir.join("extensions.json");
         std::fs::write(
             &registry,
             r#"[{"identifier":{"id":"other.ext"},"version":"1.0.0","location":"a","relativeLocation":"other.ext-1.0.0"},
-                {"identifier":{"id":"btmux.btmux"},"version":"0.0.0","location":"b","relativeLocation":"btmux.btmux-0.0.0"}]"#,
+                {"identifier":{"id":"oodi.oodi"},"version":"0.0.0","location":"b","relativeLocation":"oodi.oodi-0.0.0"}]"#,
         )
         .unwrap();
 
@@ -1343,9 +1343,9 @@ mod tests {
         let folder = entries[1]["relativeLocation"].as_str().unwrap().to_owned();
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0]["identifier"]["id"], "other.ext");
-        assert!(folder.starts_with("btmux.btmux-") && folder != "btmux.btmux-0.0.0");
+        assert!(folder.starts_with("oodi.oodi-") && folder != "oodi.oodi-0.0.0");
         assert!(dir.join(&folder).join("extension.js").is_file());
-        assert!(!dir.join("btmux.btmux-0.0.0").exists());
+        assert!(!dir.join("oodi.oodi-0.0.0").exists());
 
         // A current install rewrites nothing, so VS Code's cache stays valid.
         let modified = std::fs::metadata(&registry).unwrap().modified().unwrap();
@@ -1384,7 +1384,7 @@ mod tests {
     #[test]
     fn links_shared_extensions_and_replaces_them_later() {
         let root =
-            std::env::temp_dir().join(format!("btmux-vscode-{}", uuid::Uuid::new_v4().simple()));
+            std::env::temp_dir().join(format!("oodi-vscode-{}", uuid::Uuid::new_v4().simple()));
         let extensions = root.join("data/extensions");
         let linked = root.join("data/linked-extensions.json");
         // A desktop folder registered by `extensions.json`, with an obsolete entry.
@@ -1422,11 +1422,11 @@ mod tests {
         write_extension(&folder.join("a"), "Pub", "a", "2.0.0");
         write_extension(&folder.join("vim"), "vscodevim", "vim", "0.9.0");
         write_extension(&root.join("single"), "pub", "single", "3.0.0");
-        // Installed in btmux before: one replaced by a shared one, one kept.
+        // Installed in oodi before: one replaced by a shared one, one kept.
         std::fs::create_dir_all(&extensions).unwrap();
         std::fs::write(
             extensions.join("extensions.json"),
-            r#"[{"identifier":{"id":"btmux.btmux"},"version":"0.0.1","relativeLocation":"btmux.btmux-0.0.1"},
+            r#"[{"identifier":{"id":"oodi.oodi"},"version":"0.0.1","relativeLocation":"oodi.oodi-0.0.1"},
                 {"identifier":{"id":"pub.A"},"version":"1.0.0","relativeLocation":"pub.a-1.0.0"},
                 {"identifier":{"id":"user.ext"},"version":"1.0.0","relativeLocation":"user.ext-1.0.0"}]"#,
         )
@@ -1464,7 +1464,7 @@ mod tests {
         assert_eq!(
             registered(),
             [
-                ("btmux.btmux".into(), None),
+                ("oodi.oodi".into(), None),
                 ("user.ext".into(), None),
                 (
                     "vscodevim.vim".into(),
@@ -1507,7 +1507,7 @@ mod tests {
         assert_eq!(
             registered(),
             [
-                ("btmux.btmux".into(), None),
+                ("oodi.oodi".into(), None),
                 ("user.ext".into(), None),
                 ("pub.single".into(), path(root.join("single"))),
             ]
@@ -1538,7 +1538,7 @@ mod tests {
     #[test]
     fn finds_desktop_profiles_and_their_defaults() {
         let user =
-            std::env::temp_dir().join(format!("btmux-vscode-{}", uuid::Uuid::new_v4().simple()));
+            std::env::temp_dir().join(format!("oodi-vscode-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(user.join("globalStorage")).unwrap();
         std::fs::write(
             user.join("globalStorage/storage.json"),
@@ -1565,7 +1565,7 @@ mod tests {
     #[test]
     fn reads_a_profile_registry_relative_to_the_extensions_folder() {
         let root =
-            std::env::temp_dir().join(format!("btmux-vscode-{}", uuid::Uuid::new_v4().simple()));
+            std::env::temp_dir().join(format!("oodi-vscode-{}", uuid::Uuid::new_v4().simple()));
         let shared = root.join("extensions");
         write_extension(&shared.join("a.b-1.0.0"), "a", "b", "1.0.0");
         write_extension(&shared.join("c.d-1.0.0"), "c", "d", "1.0.0");
@@ -1628,7 +1628,7 @@ mod tests {
     #[tokio::test]
     async fn links_the_first_extension_installed_into_a_missing_folder() {
         let root =
-            std::env::temp_dir().join(format!("btmux-vscode-{}", uuid::Uuid::new_v4().simple()));
+            std::env::temp_dir().join(format!("oodi-vscode-{}", uuid::Uuid::new_v4().simple()));
         let extensions = root.join("data/extensions");
         std::fs::create_dir_all(&extensions).unwrap();
         let source = root.join("home/.vscode/extensions");

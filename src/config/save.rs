@@ -593,7 +593,7 @@ mod tests {
     #[test]
     fn writes_through_symlinks_and_refuses_read_only_files() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("btmux-save-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("oodi-save-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let real = dir.join("real.toml");
         let link = dir.join("config.toml");
@@ -631,7 +631,7 @@ mod tests {
     /// doesn't edit, and leaves out what it didn't change.
     #[test]
     fn previews_the_whole_file_as_nix() {
-        let dir = std::env::temp_dir().join(format!("btmux-preview-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("oodi-preview-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.toml");
         std::fs::write(
@@ -648,8 +648,8 @@ mod tests {
         };
         assert_eq!(
             preview(&path, &update).unwrap().nix,
-            "# All of config.toml: replace your programs.btmux.settings with it.
-programs.btmux.settings = {
+            "# All of config.toml: replace your programs.oodi.settings with it.
+programs.oodi.settings = {
   prefix = \"C-a\";
   repeat-time = 500;
   github = {

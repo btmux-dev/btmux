@@ -1,4 +1,4 @@
-//! `btmux chat`: an agent as a chat, in this pane or a new one.
+//! `oodi chat`: an agent as a chat, in this pane or a new one.
 
 use std::time::Duration;
 
@@ -32,11 +32,11 @@ pub struct ChatArgs {
 }
 
 pub async fn run(profile: Option<&str>, args: ChatArgs) -> i32 {
-    let Some(pane) = std::env::var("BTMUX_PANE_ID")
+    let Some(pane) = std::env::var("OODI_PANE_ID")
         .ok()
         .and_then(|id| uuid::Uuid::parse_str(&id).ok())
     else {
-        eprintln!("btmux: btmux chat runs in a btmux pane");
+        eprintln!("oodi: oodi chat runs in an oodi pane");
         return 1;
     };
     let prompt = (!args.prompt.is_empty()).then(|| args.prompt.join(" "));
@@ -62,7 +62,7 @@ pub async fn run(profile: Option<&str>, args: ChatArgs) -> i32 {
         {
             Ok(_) => 0,
             Err(error) => {
-                eprintln!("btmux: {error}");
+                eprintln!("oodi: {error}");
                 1
             }
         };
@@ -72,7 +72,7 @@ pub async fn run(profile: Option<&str>, args: ChatArgs) -> i32 {
         None => match default_agent(profile, pane).await {
             Ok(agent) => agent,
             Err(error) => {
-                eprintln!("btmux: {error}");
+                eprintln!("oodi: {error}");
                 return 1;
             }
         },

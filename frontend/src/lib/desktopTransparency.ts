@@ -1,7 +1,7 @@
 import { invokeDesktop } from './desktopApp';
 
 export const desktopTransparency = Boolean(
-  (window as Window & { __btmuxDesktopTransparency?: boolean }).__btmuxDesktopTransparency,
+  (window as Window & { __oodiDesktopTransparency?: boolean }).__oodiDesktopTransparency,
 );
 
 let generation = 0;

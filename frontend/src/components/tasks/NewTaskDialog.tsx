@@ -88,7 +88,7 @@ interface ProfileLink {
 }
 
 // The last submitted agents, stages, questions, merge mode, and repository, per browser.
-const DEFAULTS_KEY = 'btmux-task-defaults';
+const DEFAULTS_KEY = 'oodi-task-defaults';
 export const MAX_STAGES = 8;
 const DEFAULT_EFFORT = '';
 const DEFAULT_MODEL = '';
@@ -946,7 +946,7 @@ export function NewTaskForm({
                       : workspaceAgent?.borrowable
                         ? `A new agent takes the first step: W${promote.id}'s agent is a chat, and this task's agents run in terminals.`
                         : workspaceAgent
-                          ? `A new agent takes the first step: btmux can't set the approval mode of W${promote.id}'s agent (${cliLabel(workspaceAgent.cli)}), which stays as it is.`
+                          ? `A new agent takes the first step: oodi can't set the approval mode of W${promote.id}'s agent (${cliLabel(workspaceAgent.cli)}), which stays as it is.`
                           : 'A new agent takes the first step.'}
                   </Text>
                 </VStack>
@@ -1146,7 +1146,7 @@ export function NewTaskForm({
               <StageSection
                 stage="merge"
                 title="Merge"
-                tip="btmux opens a draft pull request after the implementation and marks it ready after the last review. Merging uses [tasks] merge-method, squash by default. Afterward btmux removes the worktree, its window, and the branch."
+                tip="oodi opens a draft pull request after the implementation and marks it ready after the last review. Merging uses [tasks] merge-method, squash by default. Afterward oodi removes the worktree, its window, and the branch."
               >
                 <Selector
                   label="Merging"

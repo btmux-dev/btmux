@@ -49,18 +49,18 @@ pub fn workspace(mgr: &SessionManager, id: EpicId) -> Option<Workspace> {
         .max_by_key(|w| w.id)
 }
 
-/// How long after btmux starts a planner's agent any program in its pane is
+/// How long after oodi starts a planner's agent any program in its pane is
 /// taken for it, until the agent reports (seconds).
 const LAUNCH_GRACE: u64 = 60;
 
-/// The agent CLI reporting in `pane`, if one btmux knows does.
+/// The agent CLI reporting in `pane`, if one oodi knows does.
 fn reporting(mgr: &SessionManager, pane: Uuid) -> Option<AgentCli> {
     let status = mgr.agent_status(pane)?;
     <AgentCli as clap::ValueEnum>::from_str(status.agent.as_deref()?, false).ok()
 }
 
 /// Whether an agent reports in `pane` as `cli`, or unnamed (hooks from a
-/// process btmux couldn't place) while a program runs there.
+/// process oodi couldn't place) while a program runs there.
 fn reporting_as(mgr: &SessionManager, pane: Uuid, cli: AgentCli) -> bool {
     match mgr.agent_status(pane) {
         Some(status) if status.agent.is_none() => mgr
@@ -72,8 +72,8 @@ fn reporting_as(mgr: &SessionManager, pane: Uuid, cli: AgentCli) -> bool {
 }
 
 /// The pane `ws`'s planner agent runs in, while it runs there: a live chat,
-/// the agent reporting as the CLI btmux started or found (or unnamed), or, just after
-/// btmux started it, any program, until it reports. Another program in that
+/// the agent reporting as the CLI oodi started or found (or unnamed), or, just after
+/// oodi started it, any program, until it reports. Another program in that
 /// pane later is no planner.
 pub fn agent_pane(mgr: &SessionManager, ws: &Workspace) -> Option<Uuid> {
     let agent = ws.agent.as_ref()?;
@@ -320,7 +320,7 @@ async fn target_pane(state: &AppState, ws: &Workspace) -> Result<Uuid, String> {
 }
 
 /// The agent already in standalone workspace `ws` that can be a planner:
-/// one btmux knows how to prompt, reporting in the pane it started in or
+/// one oodi knows how to prompt, reporting in the pane it started in or
 /// the shell's.
 fn found_agent(mgr: &SessionManager, ws: &Workspace) -> Option<WorkspaceAgent> {
     let started = ws.agent.as_ref().and_then(|a| a.pane_id);
@@ -385,7 +385,7 @@ pub fn adoptable(mgr: &SessionManager, id: WorkspaceId) -> Result<String, String
 }
 
 /// Makes standalone workspace `ws_id` epic `id`'s planner's, and its
-/// repository the epic's primary one. Its agent, if it has one btmux can
+/// repository the epic's primary one. Its agent, if it has one oodi can
 /// prompt, becomes the planner, keeping its conversation, and gets its job
 /// once idle; else a new planner agent starts there, beside whatever runs.
 pub async fn adopt(state: &AppState, id: EpicId, ws_id: WorkspaceId) -> Result<(), String> {
@@ -524,7 +524,7 @@ fn job(id: EpicId, title: &str, dir: &str, repo: &str, starts: bool) -> String {
     let starting = if starts {
         format!(
             "E{id} lets you start tasks: create them without `--draft`, or start a draft with \
-`btmux task start N`, once its plan is settled. Tasks start in a worktree of their own and end \
+`oodi task start N`, once its plan is settled. Tasks start in a worktree of their own and end \
 in a pull request."
         )
     } else {
@@ -534,25 +534,25 @@ doesn't let you start tasks."
         )
     };
     format!(
-        "You are the planner of btmux epic E{id}: {title}. You split its goal into tasks, keep \
-its docs current, and add tasks whenever the work shows they're needed. btmux's agents carry \
+        "You are the planner of oodi epic E{id}: {title}. You split its goal into tasks, keep \
+its docs current, and add tasks whenever the work shows they're needed. oodi's agents carry \
 out each task in a worktree of its own, and each ends in one pull request.\n\n\
 - Write the design and the decisions into the epic's docs in {dir}, not only into this \
 conversation: index.md holds the goal and links to the other docs; add docs such as design.md \
 or decisions.md and link them from it with relative links. Every agent of every task reads the \
-included docs in full, so keep them to what tasks need. btmux commits edits there by itself.\n\
-- Create tasks with `btmux task create --epic E{id} --draft --repo DIR TITLE -- DESCRIPTION`, \
+included docs in full, so keep them to what tasks need. oodi commits edits there by itself.\n\
+- Create tasks with `oodi task create --epic E{id} --draft --repo DIR TITLE -- DESCRIPTION`, \
 with `--after N` for each task one must wait for, where order matters. The primary repository \
 is {repo}; a task may be in another (`--repo`). Keep each task small enough for one pull \
 request, and its description complete: its agents read it with the docs, not this \
 conversation.\n\
 - {starting}\n\
-- You may edit drafts (`btmux task edit N`) and their dependencies (`btmux task deps N \
-TASK...`) in this epic, and turn a blocked task back into a draft (`btmux task back-to-draft \
+- You may edit drafts (`oodi task edit N`) and their dependencies (`oodi task deps N \
+TASK...`) in this epic, and turn a blocked task back into a draft (`oodi task back-to-draft \
 N`). You can't cancel or delete tasks, nor change tasks outside this epic: ask the user.\n\
-- When a task finishes, btmux sends you its log entry and the epic's tasks. Then update the \
+- When a task finishes, oodi sends you its log entry and the epic's tasks. Then update the \
 docs and the plan.\n\
-- Once the goal is met and every task has finished, close the epic with `btmux epic close \
+- Once the goal is met and every task has finished, close the epic with `oodi epic close \
 E{id}`. That also cleans up this workspace, ending this conversation.\n"
     )
 }
@@ -602,7 +602,7 @@ pub fn add_dirs(mgr: &SessionManager, id: EpicId) -> Vec<String> {
 /// What finished since the planner last heard: each task's log entry, as
 /// committed, then the epic's tasks.
 pub(crate) async fn news(state: &AppState, id: EpicId, unheard: &[Heard]) -> String {
-    let mut text = format!("Tasks of epic E{id} finished since you last heard from btmux:\n\n");
+    let mut text = format!("Tasks of epic E{id} finished since you last heard from oodi:\n\n");
     for heard in unheard {
         text.push_str(&heard.entry);
         text.push('\n');
@@ -616,7 +616,7 @@ pub(crate) async fn news(state: &AppState, id: EpicId, unheard: &[Heard]) -> Str
     text.push_str(&format!(
         "\nUpdate the docs with what these tasks decided, and the plan: create the tasks the work \
 now needs and edit drafts, or, once the goal is met and every task has finished, close the epic \
-(`btmux epic close E{id}`)."
+(`oodi epic close E{id}`)."
     ));
     text
 }
@@ -641,7 +641,7 @@ async fn fitted(state: &AppState, id: EpicId, message: String) -> Result<String,
         .await
         .map_err(|e| format!("Can't write {}: {e}", path.display()))?;
     Ok(format!(
-        "btmux has news for you as epic E{id}'s planner, too long to send here, in {}: read that \
+        "oodi has news for you as epic E{id}'s planner, too long to send here, in {}: read that \
 file in full, then follow it.",
         path.display()
     ))
@@ -736,8 +736,7 @@ async fn tend_one(
         let sent: Vec<TaskId> = planner.unheard.iter().map(|h| h.task).collect();
         (news(state, id, &planner.unheard).await, sent)
     } else {
-        let lead =
-            "btmux made this workspace the planner's of a new epic, and you its planner. Go \
+        let lead = "oodi made this workspace the planner's of a new epic, and you its planner. Go \
 on from what you know from this conversation.";
         (prompt(state, id, lead).await?, Vec::new())
     };

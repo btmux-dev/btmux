@@ -87,7 +87,7 @@ export function NewEpicForm({ isOpen, isActive, repo: initialRepo, onClose, onBu
         body: JSON.stringify(epic),
       });
       // Created, but its planner didn't start: its page can start one.
-      const createdId = Number(response.headers.get('X-Btmux-Epic'));
+      const createdId = Number(response.headers.get('X-Oodi-Epic'));
       if (!response.ok && !createdId) {
         setError((await response.text()) || response.statusText);
         return;

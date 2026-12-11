@@ -414,7 +414,7 @@ impl ProcessSampler {
         };
 
         if pid == std::process::id() {
-            return result(false, "Refusing to signal the btmux server");
+            return result(false, "Refusing to signal the oodi server");
         }
         if pid <= 1 {
             return result(false, "Refusing to signal the init process");

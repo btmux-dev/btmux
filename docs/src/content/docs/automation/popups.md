@@ -4,13 +4,13 @@ sidebar:
   order: 6
 ---
 
-`btmux popup` (alias `display-popup`) runs a program in a terminal over a
+`oodi popup` (alias `display-popup`) runs a program in a terminal over a
 pane. The popup closes when the program exits and returns its exit status.
 
 ```sh
-btmux popup lazygit
-btmux popup -T Log git log --oneline --graph
-btmux popup 'git diff | delta'
+oodi popup lazygit
+oodi popup -T Log git log --oneline --graph
+oodi popup 'git diff | delta'
 ```
 
 Several arguments are a program and its arguments, run as given. A single
@@ -46,16 +46,16 @@ title = "Git" # optional; the command by default
   bindings still work, and `<prefix> <prefix>` sends the prefix key to the
   program.
 - A popup belongs to its pane. Switching windows hides it while it keeps
-  running, it outlives reloads and `btmux upgrade`, and closing the pane
+  running, it outlives reloads and `oodi upgrade`, and closing the pane
   closes it. A pane has one popup at a time.
 - The close button in its title bar hangs the program up (status 129).
-- [`btmux pick`, `confirm`, and `input`](widgets.md) run in a popup show in
+- [`oodi pick`, `confirm`, and `input`](widgets.md) run in a popup show in
   it, and pane search (`<prefix> + /`) and clipboard pastes go to it.
 - Popups of [sandboxed](../features/sandbox.md) panes run in the sandbox, in
   its login shell's environment.
 - A popup opened while a dialog such as Settings or the file browser is open
   waits for it to close.
-- The program runs in the current terminal outside btmux or if no client
+- The program runs in the current terminal outside oodi or if no client
   shows the pane within 3 s. If it can't start, the command exits 127.
 
 ## API

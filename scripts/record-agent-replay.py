@@ -47,12 +47,12 @@ parser.add_argument("command", nargs="*", default=["claude"])
 args = parser.parse_args()
 answer = args.answer.encode().decode("unicode_escape").encode()
 
-workdir = tempfile.mkdtemp(prefix="btmux-replay-")
-# Don't report to the btmux or Claude Code session this runs in.
+workdir = tempfile.mkdtemp(prefix="oodi-replay-")
+# Don't report to the oodi or Claude Code session this runs in.
 env = {
     k: v
     for k, v in os.environ.items()
-    if not k.startswith(("CLAUDE", "BTMUX", "TMUX"))
+    if not k.startswith(("CLAUDE", "OODI", "TMUX"))
 }
 env.update(TERM="xterm-256color", COLORTERM="truecolor")
 

@@ -1,6 +1,6 @@
 //! Chats for automation: `POST /api/chats` starts one, `GET
 //! /api/panes/{id}/chat` reads one; MCP's `create_chat` and `read_chat` and
-//! `btmux chat --split/--window` share them.
+//! `oodi chat --split/--window` share them.
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;

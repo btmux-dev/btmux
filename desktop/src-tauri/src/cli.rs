@@ -1,4 +1,4 @@
-//! Installs the bundled `btmux` as `/usr/local/bin/btmux`, a symlink into the
+//! Installs the bundled `oodi` as `/usr/local/bin/oodi`, a symlink into the
 //! app bundle, so it updates with the app.
 
 use std::path::{Path, PathBuf};
@@ -22,7 +22,7 @@ enum Existing {
     Broken,
     /// A folder, which `ln` would link into rather than replace.
     Directory,
-    /// Anything else, such as another app's or a Homebrew btmux.
+    /// Anything else, such as another app's or a Homebrew oodi.
     Other(Option<PathBuf>),
 }
 
@@ -45,11 +45,11 @@ fn existing(link: &Path, target: &Path) -> Existing {
 fn bundled() -> Result<PathBuf, String> {
     let exe = std::env::current_exe()
         .and_then(std::fs::canonicalize)
-        .map_err(|_| "Could not find the btmux app.".to_string())?;
-    let target = exe.with_file_name("btmux");
+        .map_err(|_| "Could not find the oodi app.".to_string())?;
+    let target = exe.with_file_name("oodi");
     stable(&target)?;
     if !target.is_file() {
-        return Err("Could not find the bundled btmux command.".into());
+        return Err("Could not find the bundled oodi command.".into());
     }
     Ok(target)
 }
@@ -58,14 +58,13 @@ fn stable(target: &Path) -> Result<(), String> {
     let path = target.to_string_lossy();
     if path.contains("/AppTranslocation/") || path.starts_with("/Volumes/") {
         return Err(
-            "Move btmux to your Applications folder and open it from there, then install the command again."
+            "Move oodi to your Applications folder and open it from there, then install the command again."
                 .into(),
         );
     }
     if path.starts_with("/nix/store/") {
         return Err(
-            "Nix moves this app on every update. Install the btmux package with Nix instead."
-                .into(),
+            "Nix moves this app on every update. Install the oodi package with Nix instead.".into(),
         );
     }
     Ok(())
@@ -80,21 +79,21 @@ pub fn install(app: AppHandle) {
                 return alert(
                     &app,
                     MessageDialogKind::Error,
-                    "Could not install the btmux command",
+                    "Could not install the oodi command",
                     &error,
                 );
             }
         };
-        let link = Path::new(LINK_DIR).join("btmux");
+        let link = Path::new(LINK_DIR).join("oodi");
         match existing(&link, &target) {
             Existing::Ours => {
                 let removing = app
                     .dialog()
                     .message(format!(
-                        "{} runs this app's btmux and updates with the app.",
+                        "{} runs this app's oodi and updates with the app.",
                         link.display()
                     ))
-                    .title("The btmux command is installed")
+                    .title("The oodi command is installed")
                     .buttons(MessageDialogButtons::OkCancelCustom(
                         "OK".into(),
                         REMOVE.into(),
@@ -107,7 +106,7 @@ pub fn install(app: AppHandle) {
                         Err(Failure::Error(error)) => alert(
                             &app,
                             MessageDialogKind::Error,
-                            "Could not remove the btmux command",
+                            "Could not remove the oodi command",
                             &error,
                         ),
                     }
@@ -117,12 +116,12 @@ pub fn install(app: AppHandle) {
             Existing::Other(dest) => {
                 let what = match dest {
                     Some(dest) => format!("{} links to {}.", link.display(), dest.display()),
-                    None => format!("{} is another btmux.", link.display()),
+                    None => format!("{} is another oodi.", link.display()),
                 };
                 let replace = app
                     .dialog()
-                    .message(format!("{what} Replace it with this app's btmux?"))
-                    .title("Replace the btmux command?")
+                    .message(format!("{what} Replace it with this app's oodi?"))
+                    .title("Replace the oodi command?")
                     .kind(MessageDialogKind::Warning)
                     .buttons(MessageDialogButtons::OkCancelCustom(
                         "Replace".into(),
@@ -137,7 +136,7 @@ pub fn install(app: AppHandle) {
                 return alert(
                     &app,
                     MessageDialogKind::Error,
-                    "Could not install the btmux command",
+                    "Could not install the oodi command",
                     &format!(
                         "{} is a folder. Remove it, then install the command again.",
                         link.display()
@@ -149,7 +148,7 @@ pub fn install(app: AppHandle) {
         match create(&target, &link) {
             Ok(()) => {
                 let mut message = format!(
-                    "{} runs this app's btmux and updates with the app. Open a new terminal to use it.",
+                    "{} runs this app's oodi and updates with the app. Open a new terminal to use it.",
                     link.display()
                 );
                 let path = crate::login_shell().and_then(|shell| crate::login_path(&shell));
@@ -159,7 +158,7 @@ pub fn install(app: AppHandle) {
                 alert(
                     &app,
                     MessageDialogKind::Info,
-                    "Installed the btmux command",
+                    "Installed the oodi command",
                     &message,
                 );
             }
@@ -167,7 +166,7 @@ pub fn install(app: AppHandle) {
             Err(Failure::Error(error)) => alert(
                 &app,
                 MessageDialogKind::Error,
-                "Could not install the btmux command",
+                "Could not install the oodi command",
                 &error,
             ),
         }
@@ -182,12 +181,12 @@ fn alert(app: &AppHandle, kind: MessageDialogKind, title: &str, message: &str) {
         .blocking_show();
 }
 
-/// Why `btmux` in `path` (a `PATH` value) isn't the bundled one, if it isn't.
+/// Why `oodi` in `path` (a `PATH` value) isn't the bundled one, if it isn't.
 fn shadowed(path: &str, target: &Path) -> Option<String> {
     let found = path
         .split(':')
         .filter(|dir| !dir.is_empty())
-        .map(|dir| Path::new(dir).join("btmux"))
+        .map(|dir| Path::new(dir).join("oodi"))
         .find(|candidate| is_executable(candidate));
     match found {
         None => Some(format!(
@@ -217,7 +216,7 @@ fn create(target: &Path, link: &Path) -> Result<(), Failure> {
     // Whatever appeared at the path meanwhile, `ln` reports success.
     if std::fs::read_link(link).ok().as_deref() != Some(target) {
         return Err(Failure::Error(format!(
-            "{} isn't a link to this app's btmux.",
+            "{} isn't a link to this app's oodi.",
             link.display()
         )));
     }
@@ -226,7 +225,7 @@ fn create(target: &Path, link: &Path) -> Result<(), Failure> {
 
 fn link_to(target: &Path, link: &Path) -> Result<(), Failure> {
     // Renamed into place, so the command is never missing.
-    let temp = link.with_file_name(format!(".btmux-{}", std::process::id()));
+    let temp = link.with_file_name(format!(".oodi-{}", std::process::id()));
     let _ = std::fs::remove_file(&temp);
     let linked = std::os::unix::fs::symlink(target, &temp)
         .and_then(|()| std::fs::rename(&temp, link))
@@ -245,7 +244,7 @@ fn link_to(target: &Path, link: &Path) -> Result<(), Failure> {
                     quote(target),
                     quote(&link.to_string_lossy())
                 ),
-                &format!("btmux wants to install the btmux command in {LINK_DIR}."),
+                &format!("oodi wants to install the oodi command in {LINK_DIR}."),
             )
         }
         Err(error) => Err(Failure::Error(error.to_string())),
@@ -257,7 +256,7 @@ fn remove(link: &Path) -> Result<(), Failure> {
         Ok(()) => Ok(()),
         Err(error) if needs_admin(&error) => as_admin(
             &format!("/bin/rm -f {}", quote(&link.to_string_lossy())),
-            &format!("btmux wants to remove the btmux command from {LINK_DIR}."),
+            &format!("oodi wants to remove the oodi command from {LINK_DIR}."),
         ),
         Err(error) => Err(Failure::Error(error.to_string())),
     }
@@ -306,17 +305,17 @@ mod tests {
 
     #[test]
     fn classifies_existing_commands() {
-        let dir = std::env::temp_dir().join(format!("btmux-cli-{}", uuid::Uuid::new_v4()));
-        let other = dir.join("Other.app/Contents/MacOS/btmux");
+        let dir = std::env::temp_dir().join(format!("oodi-cli-{}", uuid::Uuid::new_v4()));
+        let other = dir.join("Other.app/Contents/MacOS/oodi");
         std::fs::create_dir_all(other.parent().unwrap()).unwrap();
         std::fs::write(&other, "").unwrap();
-        let link = dir.join("btmux");
-        let target = Path::new("/Applications/btmux.app/Contents/MacOS/btmux");
+        let link = dir.join("oodi");
+        let target = Path::new("/Applications/oodi.app/Contents/MacOS/oodi");
         assert_eq!(existing(&link, target), Existing::Nothing);
         std::os::unix::fs::symlink(target, &link).unwrap();
         assert_eq!(existing(&link, target), Existing::Ours);
         // Another copy's link: only a missing target is replaced unasked.
-        let moved = dir.join("Moved.app/Contents/MacOS/btmux");
+        let moved = dir.join("Moved.app/Contents/MacOS/oodi");
         assert_eq!(existing(&link, &moved), Existing::Broken);
         std::fs::remove_file(&link).unwrap();
         std::os::unix::fs::symlink(&other, &link).unwrap();
@@ -332,9 +331,9 @@ mod tests {
 
     #[test]
     fn links_and_verifies() {
-        let dir = std::env::temp_dir().join(format!("btmux-cli-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-cli-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&dir).unwrap();
-        let (target, link) = (dir.join("target"), dir.join("btmux"));
+        let (target, link) = (dir.join("target"), dir.join("oodi"));
         std::fs::write(&link, "old").unwrap();
         assert!(create(&target, &link).is_ok());
         assert_eq!(std::fs::read_link(&link).unwrap(), target);
@@ -346,11 +345,11 @@ mod tests {
 
     #[test]
     fn refuses_moving_paths() {
-        assert!(stable(Path::new("/Applications/btmux.app/Contents/MacOS/btmux")).is_ok());
+        assert!(stable(Path::new("/Applications/oodi.app/Contents/MacOS/oodi")).is_ok());
         for path in [
-            "/private/var/folders/x/AppTranslocation/y/d/btmux.app/Contents/MacOS/btmux",
-            "/Volumes/btmux/btmux.app/Contents/MacOS/btmux",
-            "/nix/store/abc-btmux-desktop/Applications/btmux.app/Contents/MacOS/btmux",
+            "/private/var/folders/x/AppTranslocation/y/d/oodi.app/Contents/MacOS/oodi",
+            "/Volumes/oodi/oodi.app/Contents/MacOS/oodi",
+            "/nix/store/abc-oodi-desktop/Applications/oodi.app/Contents/MacOS/oodi",
         ] {
             assert!(stable(Path::new(path)).is_err(), "{path}");
         }
@@ -359,20 +358,20 @@ mod tests {
     #[test]
     fn notes_shadowing_commands() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("btmux-cli-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-cli-{}", uuid::Uuid::new_v4()));
         let (first, second) = (dir.join("first"), dir.join("second"));
         std::fs::create_dir_all(&first).unwrap();
         std::fs::create_dir_all(&second).unwrap();
-        let target = dir.join("btmux");
+        let target = dir.join("oodi");
         std::fs::write(&target, "").unwrap();
         std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
         let target = std::fs::canonicalize(&target).unwrap();
         let path = format!("{}:{}", first.display(), second.display());
         assert!(shadowed(&path, &target).unwrap().contains("isn't on"));
-        std::os::unix::fs::symlink(&target, second.join("btmux")).unwrap();
+        std::os::unix::fs::symlink(&target, second.join("oodi")).unwrap();
         assert_eq!(shadowed(&path, &target), None);
-        std::fs::write(first.join("btmux"), "").unwrap();
-        std::fs::set_permissions(first.join("btmux"), std::fs::Permissions::from_mode(0o755))
+        std::fs::write(first.join("oodi"), "").unwrap();
+        std::fs::set_permissions(first.join("oodi"), std::fs::Permissions::from_mode(0o755))
             .unwrap();
         assert!(shadowed(&path, &target).unwrap().contains("runs"));
         std::fs::remove_dir_all(&dir).unwrap();

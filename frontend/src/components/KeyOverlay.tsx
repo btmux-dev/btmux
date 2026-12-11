@@ -19,7 +19,7 @@ const POSITIONS: Record<KeyOverlayPosition, string> = {
   'top-right': 'top-4 right-4 items-end',
 };
 
-/** The `inputKey` of the terminal input goes to; '' for one btmux doesn't know. */
+/** The `inputKey` of the terminal input goes to; '' for one oodi doesn't know. */
 function terminalOf(target: EventTarget | null): string | null {
   const element = target instanceof Element ? target.closest('[data-pane-terminal]') : null;
   if (!element) return null;
@@ -40,7 +40,7 @@ function keyInfo(e: KeyboardEvent): KeyInfo {
   };
 }
 
-/** Pressed keys, and what btmux did with them, over everything (for recordings). */
+/** Pressed keys, and what oodi did with them, over everything (for recordings). */
 export function KeyOverlay() {
   const enabled = useStore((s) => s.keyOverlay);
   // Phones have nowhere to turn it off, and little room for it.

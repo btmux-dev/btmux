@@ -110,7 +110,7 @@ export function NvimSurface({
   const [status, setStatus] = useState<{ kind: 'connecting' } | { kind: 'disconnected'; error: string | null } | null>({
     kind: 'connecting',
   });
-  // 'guifont' and 'linespace' from Neovim override the btmux terminal font.
+  // 'guifont' and 'linespace' from Neovim override the oodi terminal font.
   const [guifont, setGuifont] = useState<GuiFont>(() => parseGuifont(''));
   const [linespace, setLinespace] = useState(0);
   const [pumblend, setPumblend] = useState(0);
@@ -175,7 +175,7 @@ export function NvimSurface({
     // 'mousemoveevent': hover moves; 'mousehide': hide the pointer while typing.
     let mouseMoves = false;
     let mouseHide = true;
-    // Neovim's default 'guifont' (e.g. "SF Mono,Menlo,…" on macOS) keeps the btmux font.
+    // Neovim's default 'guifont' (e.g. "SF Mono,Menlo,…" on macOS) keeps the oodi font.
     let guifontValue = '';
     let guifontDefault: string | null = null;
     const applyGuifont = () => setGuifont(parseGuifont(guifontValue === guifontDefault ? '' : guifontValue));
@@ -246,7 +246,7 @@ export function NvimSurface({
     const applyTheme = () => {
       if (paletteRef.current) {
         request('nvim_exec_lua', [
-          "require('btmux.theme').apply(...)",
+          "require('oodi.theme').apply(...)",
           [paletteRef.current, !!fontRef.current.transparent],
         ]);
       }
@@ -313,10 +313,10 @@ export function NvimSurface({
         notify('nvim_ui_try_resize', [cols, rows]);
         attached = true;
       });
-      // Kind icons from the btmux plugin (empty without mini.icons or the plugin).
+      // Kind icons from the oodi plugin (empty without mini.icons or the plugin).
       request(
         'nvim_exec_lua',
-        ["local ok, kinds = pcall(require, 'btmux.kinds'); return ok and kinds.icons() or vim.empty_dict()", []],
+        ["local ok, kinds = pcall(require, 'oodi.kinds'); return ok and kinds.icons() or vim.empty_dict()", []],
         (icons) => {
           model.setKindIcons(icons as KindIcons);
           setWidgets(model.snapshot());
@@ -340,24 +340,24 @@ export function NvimSurface({
         if (type === 2 && a === 'redraw') {
           if (!resyncing) grid.redraw(b as unknown[]);
         } else if (type === 2 && a === 'nvim_error_event') console.warn('[nvim]', b);
-        else if (type === 2 && a === 'btmux_complete_info') {
+        else if (type === 2 && a === 'oodi_complete_info') {
           const [index, info] = b as [number, string];
           model.setInfo(index, info);
           if (model.changed) setWidgets(model.snapshot());
-        } else if (type === 2 && a === 'btmux_signature') {
+        } else if (type === 2 && a === 'oodi_signature') {
           model.setSignature((b as [SignatureHelp | null])[0]);
           setWidgets(model.snapshot());
-        } else if (type === 2 && a === 'btmux_kind_icons') {
+        } else if (type === 2 && a === 'oodi_kind_icons') {
           model.setKindIcons((b as [KindIcons])[0]);
           setWidgets(model.snapshot());
-        } else if (type === 2 && a === 'btmux_progress') {
+        } else if (type === 2 && a === 'oodi_progress') {
           model.setProgress((b as [Omit<Progress, 'expires'>])[0]);
           setWidgets(model.snapshot());
         } else if (type === 1) {
           if (b) console.warn('[nvim] request failed', b);
           else pending.get(a as number)?.(c);
           pending.delete(a as number);
-        } else if (type === 0) ws.send(encode([1, a, 'btmux: UI requests are not supported', null]));
+        } else if (type === 0) ws.send(encode([1, a, 'oodi: UI requests are not supported', null]));
       }
     };
     ws.onclose = (e) => {

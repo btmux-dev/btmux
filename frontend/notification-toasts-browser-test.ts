@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
 import { command, launchBrowser, settled, step, waitForAsync } from './browser-test-utils';
 
-const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
-const token = process.env.BTMUX_AUTH_TOKEN;
-assert(token, 'BTMUX_AUTH_TOKEN is required');
+const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
+const token = process.env.OODI_AUTH_TOKEN;
+assert(token, 'OODI_AUTH_TOKEN is required');
 const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 
 const browser = await launchBrowser();

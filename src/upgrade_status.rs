@@ -1,5 +1,5 @@
 //! Release comparison and in-place upgrade progress, shared with the desktop
-//! launcher, which waits on upgrades it starts as `btmux upgrade` does.
+//! launcher, which waits on upgrades it starts as `oodi upgrade` does.
 
 /// `x.y.z` from a version or release tag, ignoring a `v` prefix and any suffix.
 pub fn parse_version(tag: &str) -> Option<Vec<u64>> {

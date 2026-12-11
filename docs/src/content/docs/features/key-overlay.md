@@ -4,7 +4,7 @@ sidebar:
   order: 14
 ---
 
-Show key presses and btmux actions when recording a tutorial or demo.
+Show key presses and oodi actions when recording a tutorial or demo.
 The overlay is off by default. Enable it per client with the status bar's
 "Show pressed keys" button or `toggle-key-overlay` in the command palette. For scripted
 recordings, add `?keys` to the URL. The browser remembers the setting.
@@ -31,7 +31,7 @@ dialogs show as plain keys.
 ## Passwords
 
 While a pane's program reads a password, the overlay shows "Password input
-hidden" instead of the keys. btmux tells from the terminal's modes: `sudo`,
+hidden" instead of the keys. oodi tells from the terminal's modes: `sudo`,
 `ssh`, `passwd`, `read -s`, and similar prompts turn echo off and keep line
 editing on. Key bindings still show.
 
@@ -55,7 +55,7 @@ mode = "all"          # or "chords": key bindings and Ctrl, Alt, or Cmd chords o
 position = "bottom"   # "bottom-left", "bottom-right", "top", "top-left", "top-right"
 ```
 
-`chords` hides plain typing, which suits demos of btmux itself. Bind a key to
+`chords` hides plain typing, which suits demos of oodi itself. Bind a key to
 `toggle-key-overlay` under `[keys]` to toggle the overlay with the prefix.
 
 ## Internals

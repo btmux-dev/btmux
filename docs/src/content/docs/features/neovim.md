@@ -6,7 +6,7 @@ sidebar:
 
 Set `editor = "neovim"` to open the Neovim GUI
 [over the active pane](editors.md#over-a-pane) with `<prefix> + e`. The file
-browser and Git mode open files there. btmux draws the command line,
+browser and Git mode open files there. oodi draws the command line,
 completion menu, messages, progress, and LSP signature help in the GUI.
 Floating windows appear as cards.
 
@@ -29,21 +29,21 @@ translucent, as in the screenshots, blurring what's behind them by
 
 ## Your Neovim config
 
-btmux loads your Neovim config and sets `g:btmux` for GUI-specific settings.
+oodi loads your Neovim config and sets `g:oodi` for GUI-specific settings.
 
 ```lua
-if vim.g.btmux then
-  -- btmux animates each scroll; single-line steps feel smoothest
+if vim.g.oodi then
+  -- oodi animates each scroll; single-line steps feel smoothest
   vim.o.mousescroll = "ver:1,hor:6"
 end
 ```
 
 Plugins that draw their own completion menus or animate scrolling (such as
-blink.cmp or snacks.nvim's `scroll`) keep working but bypass or fight btmux's UI.
-Native completion goes through btmux's menu, including item docs:
+blink.cmp or snacks.nvim's `scroll`) keep working but bypass or fight oodi's UI.
+Native completion goes through oodi's menu, including item docs:
 
 ```lua
-if vim.g.btmux then
+if vim.g.oodi then
   vim.o.autocomplete = true
   vim.o.completeopt = "menuone,noselect,fuzzy,popup"
   vim.api.nvim_create_autocmd("LspAttach", {
@@ -54,13 +54,13 @@ if vim.g.btmux then
 end
 ```
 
-## The btmux plugin
+## The oodi plugin
 
-btmux bundles a Neovim plugin and loads it automatically. Call `setup` in your
+oodi bundles a Neovim plugin and loads it automatically. Call `setup` in your
 config to change its defaults:
 
 ```lua
-require("btmux").setup({
+require("oodi").setup({
   completion_docs = true, -- item docs beside the completion menu
   signature = { keymap = "<C-s>" }, -- LSP signature help; false to disable
   progress = true, -- LSP, :write, and other progress as cards
@@ -70,7 +70,7 @@ require("btmux").setup({
 })
 ```
 
-`:checkhealth btmux` lists plugins and settings that conflict with btmux's UI:
+`:checkhealth oodi` lists plugins and settings that conflict with oodi's UI:
 noice.nvim, ui2, a replaced `vim.notify`, fidget.nvim, lsp_signature.nvim or
 blink.cmp signature help, animated scrolling, an empty `'mouse'`, and a missing
 clipboard provider. When it finds any, a toast points to it after the first view
@@ -78,9 +78,9 @@ attaches.
 
 ## Fonts, scrolling, and keys
 
-The Neovim GUI uses btmux's selected Base16/24 palette through the bundled
-`btmux` colorscheme. It applies when the GUI opens and follows live theme changes,
-including session-only color overrides. btmux applies its colorscheme after your config loads. Customize highlights
+The Neovim GUI uses oodi's selected Base16/24 palette through the bundled
+`oodi` colorscheme. It applies when the GUI opens and follows live theme changes,
+including session-only color overrides. oodi applies its colorscheme after your config loads. Customize highlights
 with `ColorScheme` autocmds.
 
 The default background follows `[terminal] allow-transparency`, which defaults
@@ -111,4 +111,4 @@ pointer while you type. Ctrl+Z (`:suspend`) hides the view, and a bell (when
 
 - Neovim sizes its grid to the smallest view attached to it.
 - Plugins that draw a border as a separate window get a card around each window.
-- `"+` registers use the clipboard of the machine btmux runs on.
+- `"+` registers use the clipboard of the machine oodi runs on.

@@ -22,7 +22,7 @@ import { findPane, findPaneSession, urlFolder, vscodeUrl, workspaceFolder } from
 
 /**
  * This page's `@font-face` rules with absolute URLs, so the same-origin iframe
- * can use btmux's bundled terminal fonts (the extension sets VS Code's font).
+ * can use oodi's bundled terminal fonts (the extension sets VS Code's font).
  */
 function fontFaceCss(): string {
   const rules: string[] = [];
@@ -159,7 +159,7 @@ export function VscodeSurface({
 
   // Key events inside the iframe never reach this document. It is same-origin,
   // so replay each keydown to the global keybinding hook first, and swallow it
-  // if a btmux binding handled it. As in Neovim, a quick second Esc hides the
+  // if an oodi binding handled it. As in Neovim, a quick second Esc hides the
   // surface; the first one still reaches VS Code.
   const attach = () => {
     const win = iframeRef.current?.contentWindow;
@@ -169,7 +169,7 @@ export function VscodeSurface({
     const fonts = win.document.createElement('style');
     fonts.textContent = fontFaceCss();
     win.document.head.append(fonts);
-    // Keys btmux sends VS Code itself, which mustn't be replayed back.
+    // Keys oodi sends VS Code itself, which mustn't be replayed back.
     const forwarded = new WeakSet<Event>();
     activePrefix = (prefix) => {
       const [down] = prefixKeyMessages(prefix);
@@ -301,7 +301,7 @@ export function VscodeSurface({
                 <VStack gap={1}>
                   <Text weight="semibold">Visual Studio Code Server license</Text>
                   <Text color="secondary">
-                    btmux runs VS Code with <Code>code serve-web</Code>. By using it, you agree to the{' '}
+                    oodi runs VS Code with <Code>code serve-web</Code>. By using it, you agree to the{' '}
                     <Link href="https://aka.ms/vscode-server-license" isExternalLink>
                       Visual Studio Code Server License Terms
                     </Link>{' '}

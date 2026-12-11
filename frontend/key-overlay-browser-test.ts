@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { launchBrowser, poll, settled, waitForAsync } from './browser-test-utils';
 
-const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
-const token = process.env.BTMUX_AUTH_TOKEN;
-assert(token, 'BTMUX_AUTH_TOKEN is required');
+const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
+const token = process.env.OODI_AUTH_TOKEN;
+assert(token, 'OODI_AUTH_TOKEN is required');
 
 const browser = await launchBrowser();
 try {
@@ -109,7 +109,7 @@ try {
   await page.keyboard.press('Control+u');
   // A prompt that turns echo off after writing itself, with no output after.
   // The marker file says echo is off, without output after the prompt.
-  const marks = mkdtempSync(path.join(tmpdir(), 'btmux-key-overlay-'));
+  const marks = mkdtempSync(path.join(tmpdir(), 'oodi-key-overlay-'));
   const echoOff = path.join(marks, 'echo-off');
   await run(`printf 'Late: '; stty -echo; : > '${echoOff}'; read secret; stty echo; echo; echo late-$secret`);
   await waitForScreen('Late:');

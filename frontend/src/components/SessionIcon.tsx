@@ -4,7 +4,7 @@ import type { SessionState } from '../state/types';
 import { sessionGradient, sessionInitials } from '../lib/sessionIdentity';
 import { useStore } from '../state/store';
 import { getAnimations } from '../state/configDefaults';
-import { useTerminalPalette } from './BtmuxTheme';
+import { useTerminalPalette } from './OodiTheme';
 
 const DIRECTIONS = [
   [0, 0, 1, 1],

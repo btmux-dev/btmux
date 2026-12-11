@@ -16,8 +16,8 @@ terminal interface and you can switch to that at any time.
 | Key or command        | Does                                                         |
 | --------------------- | ------------------------------------------------------------ |
 | `<prefix> + A`        | Picks an agent for a new chat in a pane beside this one      |
-| `btmux chat`          | Runs a chat in this pane                                     |
-| `btmux chat codex --split -- 'Fix the build'` | In a new pane beside this one, with a first message |
+| `oodi chat`          | Runs a chat in this pane                                     |
+| `oodi chat codex --split -- 'Fix the build'` | In a new pane beside this one, with a first message |
 
 `<prefix> + A` and the command palette's **New chat** list the installed
 agents with your default first when available. Pick one with the arrow
@@ -27,11 +27,11 @@ the palette does. On narrow windows, use the Tools menu. On a phone, use
 the chat button in the dock. In a [sandboxed session](../features/sandbox.md),
 the menus list the agents installed in the VM for the session's shell.
 
-`btmux chat` takes the agent (`claude`, `codex`, `agy`, or `grok`; the
+`oodi chat` takes the agent (`claude`, `codex`, `agy`, or `grok`; the
 default agent without one), `--model`, `--effort`, `--resume` with a session
 ID to continue, and `--window` for a new window. Chats require Claude Code
 2.1.336, Codex 0.173.0, Antigravity CLI 1.5.24, or Grok Build 2.0.9 or newer, installed where
-the pane runs. btmux finds an agent on its own `PATH` or the one your shell
+the pane runs. oodi finds an agent on its own `PATH` or the one your shell
 sets up, as panes get it.
 
 ## Using a chat
@@ -127,11 +127,11 @@ as a summary. A cleared Claude Code chat continues in a new session, which
 
 A chat restored after an agent crash or server restart is read-only until
 you choose **Resume**, which continues its session. Chats are saved
-under btmux's state directory, so they outlast restarts and upgrades. In the
+under oodi's state directory, so they outlast restarts and upgrades. In the
 [Agents view](index.md#agents-view), **Open chat** shows a chat agent's conversation.
 
 Replies are shown as Markdown but never as raw HTML, links open in a new tab
-without access to btmux, and remote images aren't loaded.
+without access to oodi, and remote images aren't loaded.
 
 To render `$…$` and `$$…$$` math in replies, press `<prefix> + m`, the `∑`
 button in the chat's header. Formulas too wide for the pane scroll sideways. It's off by default, since dollar signs in prose
@@ -161,7 +161,7 @@ Antigravity CLI without an `auto` mode uses `accept-edits`.
 
 Grok Build sets its approval mode when the chat opens, so its mode menu
 switches only between Agent, Plan, and Ask (questions only). Its chats have
-no mode that edits without asking, so with `accept-edits` btmux approves its
+no mode that edits without asking, so with `accept-edits` oodi approves its
 edits itself, and it asks before anything else. Only
 some Grok models have an effort setting, each with its own levels; a chat
 whose model doesn't take the effort asked for says so and uses the model's
@@ -195,7 +195,7 @@ The Settings dialog's General tab sets it and the default agent too.
 
 ## Scripts and agents
 
-[`send_prompt`](orchestrating.md) and `btmux prompt` send a message to a chat
+[`send_prompt`](orchestrating.md) and `oodi prompt` send a message to a chat
 and wait for the reply as for any agent. `GET /api/panes/<id>/chat` and the
 `read_chat` MCP tool return a chat's conversation, and `POST /api/chats` and
 `create_chat` start one. [Tasks](tasks.md#agents-as-chats) can run their
@@ -218,7 +218,7 @@ The values shown are the defaults.
 
 ## Internals
 
-The pane runs the hidden `btmux agent-host`, which starts the agent headless:
+The pane runs the hidden `oodi agent-host`, which starts the agent headless:
 Claude Code with `-p --input-format stream-json`, Codex with `codex
 app-server`, Antigravity CLI with `agy acp`, and Grok Build with `grok agent
 stdio` (both the Agent Client Protocol). It turns the agent's output

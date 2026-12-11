@@ -343,7 +343,7 @@ mod tests {
     use serde_json::json;
 
     fn dir() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("btmux-file-ops-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-file-ops-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         resolve_new(&dir).unwrap()
     }
@@ -391,7 +391,7 @@ mod tests {
         check(&[create(false, true)], None).unwrap();
         check(&[create(true, false)], None).unwrap();
         // Sandboxed servers stay in their mounts.
-        assert!(check(&steps, Some("btmux-sandbox")).is_err());
+        assert!(check(&steps, Some("oodi-sandbox")).is_err());
 
         // Not the delete, which would fill the trash.
         for step in &steps[..4] {

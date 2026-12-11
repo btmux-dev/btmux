@@ -12,7 +12,7 @@ fish) and a directory to mount. The active pane's worktree is the default.
 
 ## How it works
 
-Sandboxed sessions share one VM per profile, `btmux-sandbox` by default.
+Sandboxed sessions share one VM per profile, `oodi-sandbox` by default.
 The first pane shows progress while Multipass downloads Ubuntu and installs
 build tools, shells, Claude Code, and Codex. Later panes reuse the VM and
 start it if needed.
@@ -27,8 +27,8 @@ the directory. On macOS, give `multipassd` Full Disk Access for folders like
 `~/Documents`, and avoid directories inside ones only you can open, such as a
 per-user temp dir.
 
-btmux puts its own binary in the instance and installs its agent hooks there,
-so agent status, notifications, usage, and `btmux pick` work. The instance
+oodi puts its own binary in the instance and installs its agent hooks there,
+so agent status, notifications, usage, and `oodi pick` work. The instance
 reaches the server on the Multipass network with a token that can only report
 for sandboxed panes: it can't type into panes, read their output, or create
 sessions.
@@ -76,7 +76,7 @@ Copy only what the sandbox may see: agents in it can read everything copied,
 so leave out config that holds credentials (API keys exported in a shell
 config, fish's `fish_variables`, `~/.ssh`). Config that calls tools the
 instance lacks (like `starship init`) fails there; install them with your own
-`cloud-init`, or guard that part with `if test "$BTMUX_BIN" = /usr/local/bin/btmux`.
+`cloud-init`, or guard that part with `if test "$OODI_BIN" = /usr/local/bin/oodi`.
 
 ## What the sandbox doesn't cover
 
@@ -85,7 +85,7 @@ instance lacks (like `starship init`) fails there; install them with your own
   hooks and config (`core.fsmonitor`, `core.hooksPath`, filters) in the
   repository's `.git`, which is mounted too. Review changes before building
   them or running Git on the host, or run Git in a sandboxed pane. The status
-  and diffs btmux shows run none of this; Git mode's actions, such as pull
+  and diffs oodi shows run none of this; Git mode's actions, such as pull
   and push, run `git`.
 - The process viewer doesn't count programs in the instance.
 - Shells run over Multipass's SSH connection: if the host sleeps or Multipass
@@ -97,19 +97,19 @@ instance lacks (like `starship init`) fails there; install them with your own
 
 ```toml
 [multipass]
-instance = "btmux-sandbox"   # default; other profiles append "-<profile>"
+instance = "oodi-sandbox"   # default; other profiles append "-<profile>"
 image = "26.04"
 cpus = 4
 memory = "8G"
 disk = "40G"
 shell = "fish"     # the shell new sandboxed sessions offer first (default: yours)
-cloud-init = "~/btmux-cloud-init.yaml"   # instead of btmux's; a file or URL
+cloud-init = "~/oodi-cloud-init.yaml"   # instead of oodi's; a file or URL
 copy = ["~/.config/fish"]   # into the instance's home when a pane starts
 ```
 
-All but `shell` and `copy` apply when btmux creates the instance. To change
+All but `shell` and `copy` apply when oodi creates the instance. To change
 them later, delete it from the status bar (or run `multipass delete --purge
-btmux-sandbox`); the next sandboxed pane creates it again.
+oodi-sandbox`); the next sandboxed pane creates it again.
 
 REST (`POST /api/sessions` with `"runtime": {"type": "multipass", "mounts":
 ["/path"], "shell": "bash"}`) and MCP (`create_session` with `sandbox_mounts`)

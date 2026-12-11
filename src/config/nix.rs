@@ -1,4 +1,4 @@
-//! config.toml as Home Manager's `programs.btmux.settings`, which the module
+//! config.toml as Home Manager's `programs.oodi.settings`, which the module
 //! turns back into the same TOML with `pkgs.formats.toml`.
 
 use std::fmt::Write;
@@ -13,7 +13,7 @@ const KEYWORDS: &[&str] = &[
 pub fn settings(text: &str) -> Result<String, String> {
     let doc: DocumentMut = text.parse().map_err(|e| format!("Invalid TOML: {e}"))?;
     let mut out = String::from(
-        "# All of config.toml: replace your programs.btmux.settings with it.\nprograms.btmux.settings = ",
+        "# All of config.toml: replace your programs.oodi.settings with it.\nprograms.oodi.settings = ",
     );
     table(&mut out, doc.as_table(), "")?;
     out.push_str(";\n");
@@ -64,7 +64,7 @@ fn value(out: &mut String, value: &Value, indent: &str) -> Result<(), String> {
         Value::Integer(i) => out.push_str(&integer(*i.value())),
         Value::Float(f) => out.push_str(&float(*f.value())?),
         Value::Boolean(b) => out.push_str(if *b.value() { "true" } else { "false" }),
-        // `pkgs.formats.toml` has no datetimes, and btmux takes none.
+        // `pkgs.formats.toml` has no datetimes, and oodi takes none.
         Value::Datetime(d) => out.push_str(&string(&d.value().to_string())),
         Value::InlineTable(t) => table(out, t, indent)?,
         Value::Array(values) => {
@@ -180,8 +180,8 @@ if = "x"
         .unwrap();
         assert_eq!(
             nix,
-            r#"# All of config.toml: replace your programs.btmux.settings with it.
-programs.btmux.settings = {
+            r#"# All of config.toml: replace your programs.oodi.settings with it.
+programs.oodi.settings = {
   prefix = "C-b";
   repeat-time = 500;
   terminal = {
@@ -212,7 +212,7 @@ programs.btmux.settings = {
         );
         assert!(settings("# only comments\n")
             .unwrap()
-            .ends_with("\nprograms.btmux.settings = { };\n"));
+            .ends_with("\nprograms.oodi.settings = { };\n"));
     }
 
     #[test]
@@ -251,7 +251,7 @@ params = { stops = [[1, -0.5, 1e-7], { "a b" = true, if = 2 }], "1st" = -2 }
 "#;
         let nix = settings(text).unwrap();
         let expr = nix
-            .split_once("programs.btmux.settings = ")
+            .split_once("programs.oodi.settings = ")
             .map(|(_, s)| s)
             .and_then(|s| s.strip_suffix(";\n"))
             .unwrap();

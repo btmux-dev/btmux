@@ -7,9 +7,9 @@ import path from 'node:path';
 import { devices, webkit, type Page, type WebSocketRoute } from 'playwright';
 import { launchBrowser, poll, settled, waitForAsync } from './browser-test-utils';
 
-const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
-const token = process.env.BTMUX_AUTH_TOKEN;
-assert(token, 'BTMUX_AUTH_TOKEN is required');
+const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
+const token = process.env.OODI_AUTH_TOKEN;
+assert(token, 'OODI_AUTH_TOKEN is required');
 const api = (path: string, init: RequestInit = {}) =>
   fetch(url + path, { ...init, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } });
 
@@ -147,7 +147,7 @@ try {
 
   // A link from another site (a web QR scanner) signs in too: the sign-in
   // post comes from this site, so SameSite=Strict sends the cookie after it.
-  const backend = process.env.BTMUX_TEST_BACKEND_URL ?? 'http://127.0.0.1:8044';
+  const backend = process.env.OODI_TEST_BACKEND_URL ?? 'http://127.0.0.1:8044';
   const scanning = await browser.newContext({ ...devices['iPhone 15'] });
   const scanner = await scanning.newPage();
   await scanner.route('https://scanner.test/', (route) =>
@@ -522,7 +522,7 @@ try {
   assert.equal(await takeInput(page), '\x1b[B'.repeat(lines));
   await write(page, '\x1b[?1049l');
 
-  // The prefix button arms btmux's prefix for the next typed key.
+  // The prefix button arms oodi's prefix for the next typed key.
   const windows = async () => (await sessionWindows()).length;
   const before = await windows();
   await page.getByRole('button', { name: /^Prefix/ }).tap();
@@ -672,7 +672,7 @@ try {
   await page.setViewportSize(portrait);
 
   // File browser hints type their keys when tapped.
-  const dir = mkdtempSync(path.join(tmpdir(), 'btmux-mobile-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'oodi-mobile-'));
   mkdirSync(path.join(dir, 'a-dir'));
   writeFileSync(path.join(dir, 'b.txt'), 'b\n');
   writeFileSync(path.join(dir, '.hidden'), '');
@@ -1372,7 +1372,7 @@ try {
   await page.waitForURL((u) => u.pathname === panesUrl);
   await page.locator('dialog.btm-side-nav').waitFor({ state: 'hidden' });
 
-  // `btmux pick` fits the screen and takes taps and the key bar's keys.
+  // `oodi pick` fits the screen and takes taps and the key bar's keys.
   const pickPane = await page.evaluate(async () => {
     const { useStore } = await import('/src/state/store.tsx' as string);
     const state = useStore.getState();
@@ -1383,7 +1383,7 @@ try {
     const list = `for i in 1 2 3 4; do printf 'choice-%s\\tA description much too long to fit on the screen of a phone\\n' "$i"; done`;
     await api(`/api/panes/${pickPane}/input`, {
       method: 'POST',
-      body: JSON.stringify({ text: `clear; ${list} | "$BTMUX_BIN" pick; echo "rc=$?"`, keys: ['Enter'] }),
+      body: JSON.stringify({ text: `clear; ${list} | "$OODI_BIN" pick; echo "rc=$?"`, keys: ['Enter'] }),
     });
     await page.waitForSelector('[data-pane-widget]:not(.opacity-0)');
   };
@@ -1461,11 +1461,11 @@ try {
   await picker.waitFor({ state: 'detached' });
   await pickOutput(/rc=130/);
 
-  // `btmux confirm` and `input` fit too, and take taps and the key bar's keys.
+  // `oodi confirm` and `input` fit too, and take taps and the key bar's keys.
   const ask = async (command: string) => {
     await api(`/api/panes/${pickPane}/input`, {
       method: 'POST',
-      body: JSON.stringify({ text: `clear; "$BTMUX_BIN" ${command}; echo "rc=$?"`, keys: ['Enter'] }),
+      body: JSON.stringify({ text: `clear; "$OODI_BIN" ${command}; echo "rc=$?"`, keys: ['Enter'] }),
     });
     await page.waitForSelector('[data-pane-widget]:not(.opacity-0)');
   };
@@ -1495,7 +1495,7 @@ try {
   await api(`/api/panes/${pickPane}/input`, {
     method: 'POST',
     body: JSON.stringify({
-      text: `clear; "$BTMUX_BIN" popup sh -c 'echo popup-ready; od -An -c; read x'; echo "rc=$?"`,
+      text: `clear; "$OODI_BIN" popup sh -c 'echo popup-ready; od -An -c; read x'; echo "rc=$?"`,
       keys: ['Enter'],
     }),
   });
@@ -1528,7 +1528,7 @@ try {
   await pickOutput(/rc=0/);
 
   // Touch screens show inactive tabs' close icons, but not over a hidden editor.
-  const editorDir = mkdtempSync(path.join(tmpdir(), 'btmux-mobile-editor-'));
+  const editorDir = mkdtempSync(path.join(tmpdir(), 'oodi-mobile-editor-'));
   const editorFiles = ['one.txt', 'two.txt'].map((name) => path.join(editorDir, name));
   for (const file of editorFiles) {
     writeFileSync(file, 'x\ny\n');

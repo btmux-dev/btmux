@@ -16,14 +16,14 @@ import path from 'node:path';
 import type { Page } from 'playwright';
 import { launchBrowser, poll, settled, waitForAsync, writeConfig } from './browser-test-utils';
 
-const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
-const token = process.env.BTMUX_AUTH_TOKEN;
-const agents = process.env.BTMUX_TEST_AGENTS;
-assert(token, 'BTMUX_AUTH_TOKEN is required');
-assert(agents, 'BTMUX_TEST_AGENTS is required (run through browser-test-stack.ts)');
+const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
+const token = process.env.OODI_AUTH_TOKEN;
+const agents = process.env.OODI_TEST_AGENTS;
+assert(token, 'OODI_AUTH_TOKEN is required');
+assert(agents, 'OODI_TEST_AGENTS is required (run through browser-test-stack.ts)');
 
 // A repository with no remote, so the task opens no pull request.
-const parent = realpathSync(mkdtempSync(path.join(tmpdir(), 'btmux-task-test-')));
+const parent = realpathSync(mkdtempSync(path.join(tmpdir(), 'oodi-task-test-')));
 const repo = path.join(parent, 'hello-repo');
 mkdirSync(repo);
 mkdirSync(agents, { recursive: true });
@@ -40,7 +40,7 @@ git('add', '.');
 git('commit', '-qm', 'Initial');
 // The first reviewer waits, as if for the user's answer.
 writeFileSync(path.join(agents, 'ask'), '');
-// The second stops without reporting, so btmux reminds it to decide.
+// The second stops without reporting, so oodi reminds it to decide.
 writeFileSync(path.join(agents, 'stall'), '');
 
 type Task = {
@@ -150,9 +150,9 @@ const paneOutput = async (pane: string) => {
 };
 
 // Agents run in terminals here; chats are the default.
-const configHome = process.env.BTMUX_TEST_CONFIG_HOME;
-assert(configHome, 'BTMUX_TEST_CONFIG_HOME is required');
-mkdirSync(path.join(configHome, 'btmux'), { recursive: true });
+const configHome = process.env.OODI_TEST_CONFIG_HOME;
+assert(configHome, 'OODI_TEST_CONFIG_HOME is required');
+mkdirSync(path.join(configHome, 'oodi'), { recursive: true });
 writeConfig('[tasks]\ninterface = "tui"\n');
 
 const browser = await launchBrowser();
@@ -400,8 +400,8 @@ try {
       { kind: 'task', id: 999 },
       { kind: 'task', id: 1 },
     ];
-    localStorage.setItem('btmux-recent-agents', JSON.stringify(recent));
-    window.dispatchEvent(new Event('btmux-recent-agents'));
+    localStorage.setItem('oodi-recent-agents', JSON.stringify(recent));
+    window.dispatchEvent(new Event('oodi-recent-agents'));
   });
   const recentTask = nav.locator('[data-recent-item="task-1"]');
   await recentTask.getByText('#1', { exact: true }).waitFor();
@@ -565,9 +565,9 @@ try {
   pty.ws.close();
 
   const cli = (args: string[], input?: string) =>
-    spawnSync(path.join(import.meta.dir, '..', 'target', 'debug', 'btmux'), ['task', ...args], {
+    spawnSync(path.join(import.meta.dir, '..', 'target', 'debug', 'oodi'), ['task', ...args], {
       cwd: parent,
-      env: { ...process.env, BTMUX_API_URL: process.env.BTMUX_TEST_BACKEND_URL },
+      env: { ...process.env, OODI_API_URL: process.env.OODI_TEST_BACKEND_URL },
       encoding: 'utf8',
       input,
       timeout: 15_000,
@@ -763,7 +763,7 @@ try {
   }
   assert.equal((await tasks(page)).length, 1);
 
-  // Each step's work is on the branch: the agents' commits, and btmux's for what was left.
+  // Each step's work is on the branch: the agents' commits, and oodi's for what was left.
   const [task] = await tasks(page);
   assert(task.worktree);
   assert.deepEqual(git('log', '--format=%s', 'main..1-hello').split('\n'), [
@@ -795,7 +795,7 @@ try {
   assert.match(claude[0].join('\n'), /decide it yourself/);
   assert(codex.some((args) => /put them in your findings/.test(args.join('\n'))));
   for (const args of codex) assert.match(args.join('\n'), /<summary>\nAdds hello\.txt\.\n<\/summary>/);
-  // As with `btmux codex`, telemetry's exporter comes first.
+  // As with `oodi codex`, telemetry's exporter comes first.
   assert.equal(codex[0][1], '-c');
   assert.match(codex[0][2], /^otel\.exporter=.*\/telemetry\/v1\/logs/);
   // The second stage copied the first's agent.

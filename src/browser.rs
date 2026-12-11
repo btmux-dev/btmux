@@ -39,11 +39,11 @@ const POPUP_TIMEOUT: Duration = Duration::from_secs(5);
 /// A page crashing this often stops being reloaded.
 const CRASH_LIMIT: usize = 3;
 const CRASH_WINDOW: Duration = Duration::from_secs(60);
-const CRASHED_PAGE: &str = "data:text/html;charset=utf-8,<title>Page crashed</title><p>This page kept crashing, so btmux stopped reloading it.</p>";
+const CRASHED_PAGE: &str = "data:text/html;charset=utf-8,<title>Page crashed</title><p>This page kept crashing, so oodi stopped reloading it.</p>";
 /// How often the cursor under the pointer is looked up while it moves.
 const CURSOR_INTERVAL: Duration = Duration::from_millis(50);
 /// The page to reopen, in the profile.
-const LAST_URL_FILE: &str = "btmux-last-url";
+const LAST_URL_FILE: &str = "oodi-last-url";
 
 /// CDP doesn't report the cursor, so ask the page what is under the pointer.
 const CURSOR_SCRIPT: &str = r#"(x, y) => {
@@ -113,8 +113,8 @@ const COPY_SCRIPT: &str = r#"(() => {
 /// Out of reach: closed declarative shadow roots, which nothing exposes, and a
 /// frame loaded by a click calling `play()` before its join is answered.
 const AUTOPLAY_SCRIPT: &str = r#"(() => {
-  const JOIN = 'btmux-autoplay-join';
-  const GRANT = 'btmux-autoplay-grant';
+  const JOIN = 'oodi-autoplay-join';
+  const GRANT = 'oodi-autoplay-grant';
   const up = window.parent;
   const children = new Set();
   let grantedUntil = 0;

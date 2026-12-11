@@ -196,7 +196,7 @@ export function NativeEditor({
   opRef.current = op;
 
   const navigate = useNavigate();
-  // A mapping to a btmux action: run it for this pane's session.
+  // A mapping to an oodi action: run it for this pane's session.
   const action = (name: string) => {
     const session = useStore
       .getState()

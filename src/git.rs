@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// A git repo discovered under a base directory, resolved into the windows a
-/// btmux session should get. Produced by `discover_repo_layouts`, which shells
+/// A git repo discovered under a base directory, resolved into the windows an
+/// oodi session should get. Produced by `discover_repo_layouts`, which shells
 /// out to `git` — run it on a blocking thread so the subprocess calls don't
 /// stall the async runtime.
 pub struct RepoLayout {
@@ -96,7 +96,7 @@ fn discover_child_repo_layouts(base_dir: &Path) -> Vec<RepoLayout> {
     repos.into_iter().map(repo_layout_for).collect()
 }
 
-/// Sanitize a string for use as a btmux session or window name (replace `.`, `:`, whitespace with `-`).
+/// Sanitize a string for use as an oodi session or window name (replace `.`, `:`, whitespace with `-`).
 pub fn sanitize_name(s: &str) -> String {
     s.chars()
         .map(|c| {

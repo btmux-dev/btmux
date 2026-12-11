@@ -8,18 +8,18 @@ import type { Page } from 'playwright';
 import { launchBrowser, poll, settled, step, waitForAsync } from './browser-test-utils';
 import type { TaskView, Workspace } from './src/generated/protocol';
 
-const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
-const token = process.env.BTMUX_AUTH_TOKEN;
-const agents = process.env.BTMUX_TEST_AGENTS;
-const gh = process.env.BTMUX_TEST_GH;
-assert(token, 'BTMUX_AUTH_TOKEN is required');
-assert(agents && gh, 'BTMUX_TEST_AGENTS and BTMUX_TEST_GH are required (run through browser-test-stack.ts)');
+const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
+const token = process.env.OODI_AUTH_TOKEN;
+const agents = process.env.OODI_TEST_AGENTS;
+const gh = process.env.OODI_TEST_GH;
+assert(token, 'OODI_AUTH_TOKEN is required');
+assert(agents && gh, 'OODI_TEST_AGENTS and OODI_TEST_GH are required (run through browser-test-stack.ts)');
 const headers = { Authorization: `Bearer ${token}` };
 
 // A repository whose origin is on GitHub, rewritten to a local bare
 // repository, so the task opens its pull request with the fake `gh`, whose
 // checks pass.
-const parent = realpathSync(mkdtempSync(path.join(tmpdir(), 'btmux-promote-test-')));
+const parent = realpathSync(mkdtempSync(path.join(tmpdir(), 'oodi-promote-test-')));
 const origin = path.join(parent, 'proj.git');
 const originUrl = 'https://github.com/test/proj.git';
 const repo = path.join(parent, 'proj');
@@ -160,10 +160,10 @@ try {
     assert.equal((await chat(ws.agent!.pane_id!)).state.info.mode, 'default');
     const log = await until(async () => {
       const log = chatLog();
-      return log.some((e) => e.prompt?.includes('is now btmux task 1')) && log;
+      return log.some((e) => e.prompt?.includes('is now oodi task 1')) && log;
     }, 'the task’s prompt never reached the agent');
     const switched = log.findIndex((e) => e.control?.subtype === 'set_permission_mode' && e.control.mode === 'default');
-    const prompted = log.findIndex((e) => e.prompt?.includes('is now btmux task 1'));
+    const prompted = log.findIndex((e) => e.prompt?.includes('is now oodi task 1'));
     assert(switched >= 0 && switched < prompted, 'the step went to the agent before its mode changed');
     await page.locator('[data-task-detail="1"] [data-task-workspace-link]').getByText('W1').waitFor();
   });
@@ -231,7 +231,7 @@ try {
     const again = await until(async () => await task(page, id), 'the task never showed');
     assert(again.steps[0].adopted);
     // Mid-turn, held before it changes anything.
-    await until(async () => (await chat(pane)).state.running && prompts().some((p) => p.includes(`is now btmux task ${id}`)), 'the turn never started');
+    await until(async () => (await chat(pane)).state.running && prompts().some((p) => p.includes(`is now oodi task ${id}`)), 'the turn never started');
     const canceled = await rest('POST', `/api/tasks/${id}/action`, { type: 'cancel', keep_workspace: true });
     assert(canceled.status < 300, JSON.stringify(canceled.body));
     // Stopped by the time cancel returns, with its chat.

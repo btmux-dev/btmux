@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "btmux REST API",
+    "title": "oodi REST API",
     "description": "Manage sessions, windows, and panes, drive pane input and output, and coordinate coding agents. Every request sends the access token as `Authorization: Bearer <token>`.",
     "license": {
       "name": "MIT"
@@ -47,7 +47,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           }
         }
       },
@@ -99,7 +99,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "413": {
             "description": "A body over the size limit",
@@ -138,7 +138,7 @@
           "Sessions"
         ],
         "summary": "Clear sessions",
-        "description": "Kills every session and starts one fresh default session, as `btmux clear-sessions` does.",
+        "description": "Kills every session and starts one fresh default session, as `oodi clear-sessions` does.",
         "operationId": "clear-sessions",
         "responses": {
           "200": {
@@ -165,7 +165,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           }
         }
       }
@@ -221,7 +221,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such session"
@@ -271,7 +271,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such session"
@@ -350,7 +350,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such session"
@@ -459,7 +459,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such session"
@@ -552,7 +552,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such session"
@@ -652,7 +652,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such session"
@@ -735,7 +735,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such session"
@@ -797,7 +797,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such window"
@@ -859,7 +859,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such window"
@@ -928,7 +928,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such window"
@@ -998,7 +998,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           }
         }
       }
@@ -1064,7 +1064,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such pane"
@@ -1147,7 +1147,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such pane"
@@ -1210,7 +1210,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such pane"
@@ -1224,7 +1224,7 @@
           "Panes"
         ],
         "summary": "List a pane's listening ports",
-        "description": "The TCP ports that the pane's programs listen on, including its popups', as `btmux forward` can forward them.",
+        "description": "The TCP ports that the pane's programs listen on, including its popups', as `oodi forward` can forward them.",
         "operationId": "list-pane-ports",
         "parameters": [
           {
@@ -1273,7 +1273,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such pane"
@@ -1354,7 +1354,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such pane, or it closed too long ago",
@@ -1434,7 +1434,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such pane"
@@ -1497,7 +1497,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such pane"
@@ -1567,7 +1567,7 @@
         },
         "responses": {
           "200": {
-            "description": "Whether it opened; with the `pane` editor it doesn't, and the caller runs `$EDITOR` itself, as `btmux open-editor` does",
+            "description": "Whether it opened; with the `pane` editor it doesn't, and the caller runs `$EDITOR` itself, as `oodi open-editor` does",
             "content": {
               "application/json": {
                 "schema": {
@@ -1597,7 +1597,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such pane, or the native editor can't open the file",
@@ -1716,7 +1716,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such session"
@@ -1811,7 +1811,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such session"
@@ -1876,7 +1876,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such session"
@@ -1941,7 +1941,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such session"
@@ -2007,7 +2007,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such session"
@@ -2100,7 +2100,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such session"
@@ -2193,7 +2193,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such session"
@@ -2286,7 +2286,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such session"
@@ -2368,7 +2368,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such session"
@@ -2438,7 +2438,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such pane",
@@ -2568,7 +2568,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such pane"
@@ -2657,7 +2657,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such pane",
@@ -2714,7 +2714,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           }
         }
       }
@@ -2781,7 +2781,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such pane",
@@ -2917,7 +2917,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such pane",
@@ -2993,7 +2993,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such pane"
@@ -3054,7 +3054,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such pane"
@@ -3134,7 +3134,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such pane"
@@ -3175,7 +3175,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           }
         }
       }
@@ -3213,7 +3213,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           }
         }
       }
@@ -3268,7 +3268,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such pane"
@@ -3382,7 +3382,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such pane"
@@ -3453,7 +3453,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           }
         }
       },
@@ -3506,7 +3506,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "409": {
             "description": "The caller is in a task's pane",
@@ -3604,7 +3604,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such task",
@@ -3692,7 +3692,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such task, or it was deleted meanwhile",
@@ -3773,7 +3773,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such task",
@@ -3861,7 +3861,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           }
         }
       },
@@ -3914,7 +3914,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "413": {
             "description": "A body over the size limit",
@@ -4009,7 +4009,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such profile",
@@ -4066,7 +4066,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such profile",
@@ -4124,7 +4124,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           }
         }
       },
@@ -4177,7 +4177,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "409": {
             "description": "The caller is in a task's pane",
@@ -4274,7 +4274,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such workspace",
@@ -4355,7 +4355,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such workspace",
@@ -4462,7 +4462,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "The pane is in no workspace",
@@ -4510,7 +4510,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           }
         }
       },
@@ -4519,7 +4519,7 @@
           "Epics"
         ],
         "summary": "Create an epic",
-        "description": "Creates an epic and its docs folder, a Git repository in btmux's state with `index.md` from the body and an empty `log.md`. Tasks join it with `epic` when created, or the `set_epic` task action. With `planner`, starts its planner in a workspace in `repo`; with `from_workspace`, a standalone workspace becomes its planner's. A planner is refused from the panes of an unfinished task or of a planner; one that didn't start is an error naming the epic, which stays, and its `X-Btmux-Epic` header gives its number.",
+        "description": "Creates an epic and its docs folder, a Git repository in oodi's state with `index.md` from the body and an empty `log.md`. Tasks join it with `epic` when created, or the `set_epic` task action. With `planner`, starts its planner in a workspace in `repo`; with `from_workspace`, a standalone workspace becomes its planner's. A planner is refused from the panes of an unfinished task or of a planner; one that didn't start is an error naming the epic, which stays, and its `X-Oodi-Epic` header gives its number.",
         "operationId": "create-an-epic",
         "requestBody": {
           "content": {
@@ -4545,7 +4545,7 @@
           "400": {
             "description": "An invalid epic, or no state directory to keep its docs in; or the epic was created but its planner didn't start; or a malformed JSON body",
             "headers": {
-              "X-Btmux-Epic": {
+              "X-Oodi-Epic": {
                 "schema": {
                   "type": "integer",
                   "format": "int64",
@@ -4573,7 +4573,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "413": {
             "description": "A body over the size limit",
@@ -4660,7 +4660,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such epic",
@@ -4728,7 +4728,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such epic",
@@ -4819,7 +4819,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such epic",
@@ -4880,7 +4880,7 @@
           "Epics"
         ],
         "summary": "Get an epic's history",
-        "description": "The commits of its docs folder's current branch (HEAD), newest first, at most 500: btmux's own (log entries) and the edits of people and agents, committed once the folder is quiet.",
+        "description": "The commits of its docs folder's current branch (HEAD), newest first, at most 500: oodi's own (log entries) and the edits of people and agents, committed once the folder is quiet.",
         "operationId": "get-an-epics-history",
         "parameters": [
           {
@@ -4927,7 +4927,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such epic",
@@ -5014,7 +5014,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such epic or commit",
@@ -5082,7 +5082,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such epic, or it has no compaction",
@@ -5169,7 +5169,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such pane",
@@ -5284,7 +5284,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such pane",
@@ -5381,7 +5381,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such pane",
@@ -5517,7 +5517,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such popup"
@@ -5599,7 +5599,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such session",
@@ -5657,7 +5657,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "413": {
             "description": "A body over the size limit",
@@ -5747,7 +5747,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such pane"
@@ -5827,7 +5827,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "404": {
             "description": "No such pane"
@@ -5864,7 +5864,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           }
         }
       }
@@ -5898,7 +5898,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           }
         }
       }
@@ -5932,7 +5932,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           }
         }
       }
@@ -5943,7 +5943,7 @@
           "Server"
         ],
         "summary": "Upgrade in place",
-        "description": "Re-executes the server as another btmux binary, as `btmux upgrade` does, keeping sessions, shells, and scrollback. `GET /api/info` then reports the new version, or `upgrade_error` if the exec failed.",
+        "description": "Re-executes the server as another oodi binary, as `oodi upgrade` does, keeping sessions, shells, and scrollback. `GET /api/info` then reports the new version, or `upgrade_error` if the exec failed.",
         "operationId": "upgrade",
         "requestBody": {
           "content": {
@@ -5980,7 +5980,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           },
           "409": {
             "description": "This server can't hand off to that binary; only a restart can",
@@ -6057,7 +6057,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           }
         }
       }
@@ -6091,7 +6091,7 @@
             }
           },
           "403": {
-            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or btmux connect)"
+            "description": "The request's `Host` or `Origin` isn't allowed, or the caller can't use this route (a guest token, or oodi connect)"
           }
         }
       }
@@ -7250,7 +7250,7 @@
       },
       "ChecksState": {
         "type": "string",
-        "description": "Where a round of checks stands, as btmux judges it.",
+        "description": "Where a round of checks stands, as oodi judges it.",
         "enum": [
           "waiting",
           "running",
@@ -7516,7 +7516,7 @@
               "string",
               "null"
             ],
-            "description": "The commit Accept is applying to the folder, for finding it there\nif btmux stopped meanwhile."
+            "description": "The commit Accept is applying to the folder, for finding it there\nif oodi stopped meanwhile."
           },
           "accepted": {
             "type": "boolean",
@@ -8012,7 +8012,7 @@
       },
       "Editor": {
         "type": "string",
-        "description": "The editor `prefix + e`, `prefix + [`, the file browser, Git mode, and\n`btmux open-editor` open. Unset, it is the native editor.",
+        "description": "The editor `prefix + e`, `prefix + [`, the file browser, Git mode, and\n`oodi open-editor` open. Unset, it is the native editor.",
         "enum": [
           "native",
           "pane",
@@ -9085,7 +9085,7 @@
               },
               {
                 "type": "object",
-                "description": "An agent hook or `btmux` alert for a pane, or a task needing the user there.",
+                "description": "An agent hook or `oodi` alert for a pane, or a task needing the user there.",
                 "required": [
                   "type"
                 ],
@@ -9099,11 +9099,11 @@
                 }
               }
             ],
-            "description": "An agent hook or `btmux` alert for a pane, or a task needing the user there."
+            "description": "An agent hook or `oodi` alert for a pane, or a task needing the user there."
           },
           {
             "type": "object",
-            "description": "`btmux send-notification`, `POST /api/notify`, or a task needing the user.",
+            "description": "`oodi send-notification`, `POST /api/notify`, or a task needing the user.",
             "required": [
               "level",
               "title",
@@ -9160,7 +9160,7 @@
               },
               {
                 "type": "object",
-                "description": "A `btmux pick`, `confirm`, or `input` opened over the pane, or over\nits popup `popup_id`.",
+                "description": "An `oodi pick`, `confirm`, or `input` opened over the pane, or over\nits popup `popup_id`.",
                 "required": [
                   "type"
                 ],
@@ -9174,7 +9174,7 @@
                 }
               }
             ],
-            "description": "A `btmux pick`, `confirm`, or `input` opened over the pane, or over\nits popup `popup_id`."
+            "description": "An `oodi pick`, `confirm`, or `input` opened over the pane, or over\nits popup `popup_id`."
           },
           {
             "allOf": [
@@ -9693,7 +9693,7 @@
                   "string",
                   "null"
                 ],
-                "description": "Why the last `btmux upgrade` failed, if it did."
+                "description": "Why the last `oodi upgrade` failed, if it did."
               },
               "tailscale": {
                 "oneOf": [
@@ -10086,7 +10086,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/u64",
-                "description": "Make this standalone workspace its planner's, and its repository the\nepic's: its agent becomes the planner, keeping its conversation, and\ngets the planner's job once idle; without an agent btmux can prompt,\na new planner starts there."
+                "description": "Make this standalone workspace its planner's, and its repository the\nepic's: its agent becomes the planner, keeping its conversation, and\ngets the planner's job once idle; without an agent oodi can prompt,\na new planner starts there."
               },
               {
                 "type": "null"
@@ -11177,7 +11177,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/SystemTag",
-                "description": "Set on a pane btmux made for a system session's owner."
+                "description": "Set on a pane oodi made for a system session's owner."
               },
               {
                 "type": "null"
@@ -12116,7 +12116,7 @@
             }
           }
         ],
-        "description": "What a system session exists for. btmux creates it when needed, finds it\nby owner (never by name), and kills it with its owner."
+        "description": "What a system session exists for. oodi creates it when needed, finds it\nby owner (never by name), and kills it with its owner."
       },
       "SessionRef": {
         "type": "object",
@@ -12418,7 +12418,7 @@
           },
           "reminded": {
             "type": "boolean",
-            "description": "btmux reminded the agent to decide and report."
+            "description": "oodi reminded the agent to decide and report."
           },
           "dismissed": {
             "type": "boolean",
@@ -12652,7 +12652,7 @@
       },
       "SystemTag": {
         "type": "string",
-        "description": "What btmux made a window or pane in a system session for. btmux finds\nthem by their tag (never by name) and makes them again once closed.",
+        "description": "What oodi made a window or pane in a system session for. oodi finds\nthem by their tag (never by name) and makes them again once closed.",
         "enum": [
           "docs"
         ]
@@ -12693,7 +12693,7 @@
           },
           {
             "type": "object",
-            "description": "The last attempt failed; btmux keeps retrying.",
+            "description": "The last attempt failed; oodi keeps retrying.",
             "required": [
               "message",
               "state"
@@ -12876,19 +12876,19 @@
               "null"
             ],
             "format": "int64",
-            "description": "Seconds from the accepted request until btmux saw the merge.",
+            "description": "Seconds from the accepted request until oodi saw the merge.",
             "minimum": 0
           },
           "merge_armed": {
             "type": "boolean",
-            "description": "A merge btmux asked for may have turned on the forge's auto-merge,\nwhich outlasts failed checks and pushes."
+            "description": "A merge oodi asked for may have turned on the forge's auto-merge,\nwhich outlasts failed checks and pushes."
           },
           "marked_ready": {
             "type": [
               "boolean",
               "null"
             ],
-            "description": "btmux marked the pull request ready, or is about to. Older tasks\ndidn't record this."
+            "description": "oodi marked the pull request ready, or is about to. Older tasks\ndidn't record this."
           },
           "attention": {
             "oneOf": [
@@ -12948,7 +12948,7 @@
               "string",
               "null"
             ],
-            "description": "Why btmux canceled it, as when a task it depends on was."
+            "description": "Why oodi canceled it, as when a task it depends on was."
           },
           "released_workspace": {
             "oneOf": [
@@ -13137,7 +13137,7 @@
           },
           {
             "type": "object",
-            "description": "Switch between merging by hand and once checks pass. Switching to\nmanual takes back a merge btmux asked for.",
+            "description": "Switch between merging by hand and once checks pass. Switching to\nmanual takes back a merge oodi asked for.",
             "required": [
               "merge",
               "type"
@@ -13851,7 +13851,7 @@
               "string",
               "null"
             ],
-            "description": "Why btmux canceled it, as when a task it depends on was."
+            "description": "Why oodi canceled it, as when a task it depends on was."
           },
           "created_at": {
             "type": "integer",
@@ -13980,7 +13980,7 @@
         "properties": {
           "executable": {
             "type": "string",
-            "description": "The btmux binary to run, an absolute path on the server."
+            "description": "The oodi binary to run, an absolute path on the server."
           }
         }
       },
@@ -14107,7 +14107,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/SystemTag",
-                "description": "Set on a window btmux made for a system session's owner."
+                "description": "Set on a window oodi made for a system session's owner."
               },
               {
                 "type": "null"
@@ -14478,7 +14478,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "When btmux last started it in `pane_id` (Unix seconds), so a program\nthere soon after is taken for it until it reports.",
+            "description": "When oodi last started it in `pane_id` (Unix seconds), so a program\nthere soon after is taken for it until it reports.",
             "minimum": 0
           }
         }
@@ -14656,7 +14656,7 @@
     },
     {
       "name": "Workspaces",
-      "description": "Isolated worktrees with a window and usually an agent, that btmux tracks and cleans up."
+      "description": "Isolated worktrees with a window and usually an agent, that oodi tracks and cleans up."
     },
     {
       "name": "Epics",

@@ -10,13 +10,13 @@ Choose it with `editor` in [`config.toml`](../configuration/index.md).
 
 | `editor`   | Opens                                                             |
 | ---------- | ----------------------------------------------------------------- |
-| `"native"` | btmux's own [editor](native-editor.md), with language servers, Git signs, and an optional Vim mode. The default |
-| `"neovim"` | A [Neovim GUI](neovim.md) drawn by btmux, with your config. Needs Neovim 0.12 or newer on the server's `PATH` |
-| `"vscode"` | [VS Code](vscode.md) in btmux, with its color scheme and font     |
+| `"native"` | oodi's own [editor](native-editor.md), with language servers, Git signs, and an optional Vim mode. The default |
+| `"neovim"` | A [Neovim GUI](neovim.md) drawn by oodi, with your config. Needs Neovim 0.12 or newer on the server's `PATH` |
+| `"vscode"` | [VS Code](vscode.md) in oodi, with its color scheme and font     |
 | `"pane"`   | The terminal: the pane's running Neovim, else `$EDITOR` in its shell |
 
 With `"pane"`, opening a file requires Neovim or the shell in the foreground.
-Otherwise, btmux shows an error.
+Otherwise, oodi shows an error.
 
 ## Over a pane
 
@@ -42,12 +42,12 @@ popup closes, or when the server stops.
 ## Opening files from a shell
 
 ```sh
-btmux open-editor src/main.rs 42
-btmux open-editor --kind vscode README.md
+oodi open-editor src/main.rs 42
+oodi open-editor --kind vscode README.md
 ```
 
-`btmux open-editor [FILE] [LINE]` follows the `editor` setting from a pane,
-and `--kind native|neovim|vscode|pane` overrides it. Outside btmux it runs `$EDITOR`.
+`oodi open-editor [FILE] [LINE]` follows the `editor` setting from a pane,
+and `--kind native|neovim|vscode|pane` overrides it. Outside oodi it runs `$EDITOR`.
 
 ## Using both
 

@@ -678,7 +678,7 @@ export function SessionSwitcher({ send }: Props) {
                 </>
               ) : (
                 (filterMode ? FILTER_HINTS : HINTS)
-                  // A system session's name is btmux's.
+                  // A system session's name is oodi's.
                   .filter(([, label]) => !(label === 'rename' && selectedSystem && selected?.kind === 'session'))
                   .map(([keys, label]) => <KeyHint key={label} keys={keys} label={label} onPress={pressHint} />)
               )}

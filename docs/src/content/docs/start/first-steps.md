@@ -4,9 +4,9 @@ sidebar:
   order: 2
 ---
 
-btmux opens with one session, one window, and one pane running your shell.
+oodi opens with one session, one window, and one pane running your shell.
 
-<btmux-demo name="panes" label="Demo: splitting panes, resizing, zooming, layouts, windows, recent windows, and the session picker"></btmux-demo>
+<oodi-demo name="panes" label="Demo: splitting panes, resizing, zooming, layouts, windows, recent windows, and the session picker"></oodi-demo>
 
 ## Split your first pane
 
@@ -18,8 +18,8 @@ btmux opens with one session, one window, and one pane running your shell.
 `Ctrl+A` is the default **prefix**. In the shortcuts below, `<prefix> + %`
 means the sequence you used in step 1.
 
-![A btmux window split into three panes, with the sidebar on the left and the status bar below](../../../assets/screenshots/panes-dark.png)
-![A btmux window split into three panes, with the sidebar on the left and the status bar below](../../../assets/screenshots/panes-light.png)
+![An oodi window split into three panes, with the sidebar on the left and the status bar below](../../../assets/screenshots/panes-dark.png)
+![An oodi window split into three panes, with the sidebar on the left and the status bar below](../../../assets/screenshots/panes-light.png)
 
 The side nav on the left switches between the two views, **Panes** and
 [**Agents**](../agents/index.md#agents-view), and in Panes lists your
@@ -79,7 +79,7 @@ Terminals keep running while recent windows are shown.
 
 Group a project's windows in one session. Shells stay running when you close
 a browser tab. To keep shells running after the desktop app quits, choose
-[**Keep it running after btmux quits**](desktop.md#keeping-shells-running)
+[**Keep it running after oodi quits**](desktop.md#keeping-shells-running)
 when starting its server.
 
 | Key                  | Action                                         |
@@ -94,7 +94,7 @@ In the switcher, press `/` to filter by session, window, repository, or branch.
 Enter switches to the selected row. Use `c` to create, `m` to rename, or `x`
 to close.
 
-Sessions with a **system** token are btmux's own, such as
+Sessions with a **system** token are oodi's own, such as
 [an epic's](../agents/epics.md#the-epics-session). The switcher and the side
 nav list them after yours, and `<prefix> + (` / `)` skip them. Use them like
 any session, but they can't be renamed.
@@ -141,4 +141,4 @@ also in a [config file](../configuration/index.md).
 - [Connect from another device](../features/remote-access.mdx)
 - [Track coding agents](../agents/index.md)
 - [Hand a change to agents](../agents/tasks.md)
-- [Compare btmux and tmux](tmux.md)
+- [Compare oodi and tmux](tmux.md)

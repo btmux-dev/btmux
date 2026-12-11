@@ -145,7 +145,7 @@ pub fn tui_resume_args(agent: AgentCli, session: &str) -> Vec<String> {
     }
 }
 
-/// The oldest version whose protocol btmux was checked against.
+/// The oldest version whose protocol oodi was checked against.
 pub fn min_version(agent: AgentCli) -> [u64; 3] {
     match agent {
         AgentCli::Claude => [2, 1, 336],

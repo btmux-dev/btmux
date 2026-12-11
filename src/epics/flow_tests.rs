@@ -249,7 +249,7 @@ async fn new_docs_stay_in_the_folder_and_in_git() {
     }
 
     // Nothing runs while a Git operation is in progress, not even the
-    // commit of pending edits, and btmux aborts no revert it didn't start.
+    // commit of pending edits, and oodi aborts no revert it didn't start.
     let head = state.read().await.epics.head(id).unwrap();
     let edit = crate::file_git::git_head_log(&dir, 10)
         .await

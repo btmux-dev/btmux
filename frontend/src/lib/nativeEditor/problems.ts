@@ -120,17 +120,17 @@ export class ProblemsList {
   }
 
   private panel(view: EditorView): Panel {
-    const id = `cm-btmux-problems-${nextId++}`;
+    const id = `cm-oodi-problems-${nextId++}`;
     const dom = document.createElement('div');
-    dom.className = 'cm-btmux-problems';
+    dom.className = 'cm-oodi-problems';
     const header = document.createElement('div');
-    header.className = 'cm-btmux-problems-header';
+    header.className = 'cm-oodi-problems-header';
     const title = document.createElement('span');
-    title.className = 'cm-btmux-problems-title';
+    title.className = 'cm-oodi-problems-title';
     title.textContent = 'Problems';
     // Which problems: a segmented toggle, also `f` in the list.
     const scopes = document.createElement('span');
-    scopes.className = 'cm-btmux-problems-scopes';
+    scopes.className = 'cm-oodi-problems-scopes';
     scopes.setAttribute('role', 'group');
     scopes.setAttribute('aria-label', 'Show problems of');
     const scopeButton = (scope: ProblemsScope, label: string) => {
@@ -152,7 +152,7 @@ export class ProblemsList {
     };
     pressed();
     const counts = document.createElement('span');
-    counts.className = 'cm-btmux-problems-counts';
+    counts.className = 'cm-oodi-problems-counts';
     const close = document.createElement('button');
     close.name = 'close';
     close.type = 'button';
@@ -187,25 +187,25 @@ export class ProblemsList {
       li.setAttribute('aria-setsize', String(shown.length));
       li.setAttribute('aria-posinset', String(i + 1));
       const [letter, severity] = LETTERS[d.severity];
-      li.className = `cm-btmux-problem cm-btmux-problem-${severity}`;
+      li.className = `cm-oodi-problem cm-oodi-problem-${severity}`;
       const mark = document.createElement('span');
-      mark.className = 'cm-btmux-problem-severity';
+      mark.className = 'cm-oodi-problem-severity';
       mark.textContent = letter;
       mark.title = severity;
       const full = slashes(d.path);
       const path = prefix && full.startsWith(prefix) ? full.slice(prefix.length) : d.path;
       const location = document.createElement('span');
-      location.className = 'cm-btmux-problem-location';
+      location.className = 'cm-oodi-problem-location';
       location.textContent = `${path}:${d.start.line + 1}:${d.start.character + 1}`;
       const message = document.createElement('span');
-      message.className = 'cm-btmux-problem-message';
+      message.className = 'cm-oodi-problem-message';
       message.textContent = d.message.split('\n', 1)[0].trim();
       li.title = d.message;
       li.append(mark, location, message);
       const code = d.code !== undefined && d.code !== '' ? `(${d.code})` : '';
       if (d.source || code) {
         const source = document.createElement('span');
-        source.className = 'cm-btmux-problem-source';
+        source.className = 'cm-oodi-problem-source';
         source.textContent = `${d.source ?? ''}${code}`;
         li.append(source);
       }
@@ -220,7 +220,7 @@ export class ProblemsList {
     const spacer = (px: number) => {
       const li = document.createElement('li');
       li.setAttribute('role', 'presentation');
-      li.className = 'cm-btmux-problems-spacer';
+      li.className = 'cm-oodi-problems-spacer';
       li.style.height = `${px}px`;
       return li;
     };
@@ -231,7 +231,7 @@ export class ProblemsList {
       const n = shown.length;
       if (!n) {
         const empty = document.createElement('li');
-        empty.className = 'cm-btmux-problems-empty';
+        empty.className = 'cm-oodi-problems-empty';
         empty.textContent = this.scope === 'file' ? 'No problems in this file' : 'No problems';
         list.replaceChildren(empty);
         list.setAttribute('aria-activedescendant', '');
@@ -390,13 +390,13 @@ export class ProblemsList {
 }
 
 const theme = EditorView.theme({
-  '.cm-panels-bottom:has(.cm-btmux-problems)': { maxHeight: 'max(45%, min(100%, 8em))' },
-  '.cm-btmux-problems': { display: 'flex', flexDirection: 'column', minHeight: 0 },
-  '.cm-btmux-problems-header': { display: 'flex', alignItems: 'center', gap: '1em', padding: '2px 4px 2px 12px' },
-  '.cm-btmux-problems-title': { fontWeight: 'bold' },
-  '.cm-btmux-problems-counts': { opacity: 0.6, flex: 1 },
-  '.cm-btmux-problems-scopes': { display: 'flex', gap: '2px' },
-  '.cm-btmux-problems-header .cm-btmux-problems-scopes button': {
+  '.cm-panels-bottom:has(.cm-oodi-problems)': { maxHeight: 'max(45%, min(100%, 8em))' },
+  '.cm-oodi-problems': { display: 'flex', flexDirection: 'column', minHeight: 0 },
+  '.cm-oodi-problems-header': { display: 'flex', alignItems: 'center', gap: '1em', padding: '2px 4px 2px 12px' },
+  '.cm-oodi-problems-title': { fontWeight: 'bold' },
+  '.cm-oodi-problems-counts': { opacity: 0.6, flex: 1 },
+  '.cm-oodi-problems-scopes': { display: 'flex', gap: '2px' },
+  '.cm-oodi-problems-header .cm-oodi-problems-scopes button': {
     fontSize: 'inherit',
     lineHeight: 'inherit',
     padding: '0 6px',
@@ -404,11 +404,11 @@ const theme = EditorView.theme({
     background: 'transparent',
     opacity: 0.6,
   },
-  '.cm-btmux-problems-header .cm-btmux-problems-scopes button[aria-pressed=true]': {
+  '.cm-oodi-problems-header .cm-oodi-problems-scopes button[aria-pressed=true]': {
     opacity: 1,
     background: 'var(--btm-editor-selection)',
   },
-  '.cm-btmux-problems-header button': {
+  '.cm-oodi-problems-header button': {
     border: 'none',
     color: 'inherit',
     cursor: 'pointer',
@@ -416,7 +416,7 @@ const theme = EditorView.theme({
     lineHeight: 1,
     padding: '0 6px',
   },
-  '.cm-btmux-problems ul': {
+  '.cm-oodi-problems ul': {
     listStyle: 'none',
     margin: 0,
     padding: 0,
@@ -424,7 +424,7 @@ const theme = EditorView.theme({
     outline: 'none',
   },
   // One line each, so rows are one height (`draw`).
-  '.cm-btmux-problems li': {
+  '.cm-oodi-problems li': {
     display: 'flex',
     gap: '1ch',
     padding: '1px 12px',
@@ -432,23 +432,23 @@ const theme = EditorView.theme({
     whiteSpace: 'pre',
     overflow: 'hidden',
   },
-  '.cm-btmux-problems ul:focus li[aria-selected=true]': { background: 'var(--btm-editor-selection)' },
-  '.cm-btmux-problems ul:not(:focus) li[aria-selected=true]': {
+  '.cm-oodi-problems ul:focus li[aria-selected=true]': { background: 'var(--btm-editor-selection)' },
+  '.cm-oodi-problems ul:not(:focus) li[aria-selected=true]': {
     background: 'color-mix(in srgb, var(--btm-editor-selection) 50%, transparent)',
   },
-  '.cm-btmux-problem-severity': { fontWeight: 'bold', flex: 'none' },
-  '.cm-btmux-problem-error .cm-btmux-problem-severity': { color: 'var(--btm-editor-red)' },
-  '.cm-btmux-problem-warning .cm-btmux-problem-severity': { color: 'var(--btm-editor-yellow)' },
-  '.cm-btmux-problem-info .cm-btmux-problem-severity': { color: 'var(--btm-editor-blue)' },
-  '.cm-btmux-problem-location': {
+  '.cm-oodi-problem-severity': { fontWeight: 'bold', flex: 'none' },
+  '.cm-oodi-problem-error .cm-oodi-problem-severity': { color: 'var(--btm-editor-red)' },
+  '.cm-oodi-problem-warning .cm-oodi-problem-severity': { color: 'var(--btm-editor-yellow)' },
+  '.cm-oodi-problem-info .cm-oodi-problem-severity': { color: 'var(--btm-editor-blue)' },
+  '.cm-oodi-problem-location': {
     opacity: 0.6,
     flex: '0 1 auto',
     maxWidth: '45%',
     overflow: 'hidden',
     textOverflow: 'ellipsis',
   },
-  '.cm-btmux-problem-message': { flex: '1 1 0', minWidth: '10ch', overflow: 'hidden', textOverflow: 'ellipsis' },
-  '.cm-btmux-problem-source': { opacity: 0.6, flex: 'none' },
-  '.cm-btmux-problems li.cm-btmux-problems-spacer': { padding: 0, cursor: 'default' },
-  '.cm-btmux-problems-empty': { opacity: 0.6, cursor: 'default', padding: '1px 12px' },
+  '.cm-oodi-problem-message': { flex: '1 1 0', minWidth: '10ch', overflow: 'hidden', textOverflow: 'ellipsis' },
+  '.cm-oodi-problem-source': { opacity: 0.6, flex: 'none' },
+  '.cm-oodi-problems li.cm-oodi-problems-spacer': { padding: 0, cursor: 'default' },
+  '.cm-oodi-problems-empty': { opacity: 0.6, cursor: 'default', padding: '1px 12px' },
 });

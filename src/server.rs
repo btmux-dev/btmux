@@ -52,7 +52,7 @@ pub struct ServerInfo {
 pub(crate) struct InfoReply {
     #[serde(flatten)]
     info: ServerInfo,
-    /// Why the last `btmux upgrade` failed, if it did.
+    /// Why the last `oodi upgrade` failed, if it did.
     upgrade_error: Option<String>,
     /// With `--tailscale`, whether the tailnet URL is served yet.
     tailscale: Option<crate::tailscale::TailscaleStatus>,
@@ -280,7 +280,7 @@ async fn guest_scope(
 #[derive(Deserialize)]
 #[cfg_attr(test, derive(utoipa::ToSchema))]
 pub(crate) struct UpgradeRequest {
-    /// The btmux binary to run, an absolute path on the server.
+    /// The oodi binary to run, an absolute path on the server.
     #[cfg_attr(test, schema(value_type = String))]
     executable: std::path::PathBuf,
 }
@@ -291,7 +291,7 @@ pub(crate) struct UpgradeRequest {
     tag = "Server",
     operation_id = "upgrade",
     summary = "Upgrade in place",
-    description = "Re-executes the server as another btmux binary, as `btmux upgrade` does, keeping sessions, shells, and scrollback. `GET /api/info` then reports the new version, or `upgrade_error` if the exec failed.",
+    description = "Re-executes the server as another oodi binary, as `oodi upgrade` does, keeping sessions, shells, and scrollback. `GET /api/info` then reports the new version, or `upgrade_error` if the exec failed.",
     responses(
         (status = 202, description = "Upgrading; clients reconnect to the new binary"),
         (status = 409, description = "This server can't hand off to that binary; only a restart can", body = String, content_type = "text/plain"),
@@ -409,7 +409,7 @@ pub(crate) async fn api_create_session(
     tag = "Sessions",
     operation_id = "clear-sessions",
     summary = "Clear sessions",
-    description = "Kills every session and starts one fresh default session, as `btmux clear-sessions` does.",
+    description = "Kills every session and starts one fresh default session, as `oodi clear-sessions` does.",
     responses(
         (status = 200, description = "The single fresh session left", body = Vec<crate::session::SessionSummary>),
     ),
@@ -1010,7 +1010,7 @@ pub(crate) async fn api_notify(
 /// The process that ran a hook, then its ancestors.
 fn hook_lineage(headers: &HeaderMap) -> Vec<AgentProcess> {
     let pid = headers
-        .get("x-btmux-agent-pid")
+        .get("x-oodi-agent-pid")
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<u32>().ok())
         .filter(|pid| *pid > 1);
@@ -1172,7 +1172,7 @@ pub(crate) struct OpenEditorReply {
     opened: bool,
 }
 
-/// `btmux open-editor`: open `path` (if any) in `editor` (the request's, else
+/// `oodi open-editor`: open `path` (if any) in `editor` (the request's, else
 /// the setting) and show it over the pane in every tab.
 /// Replies `{"opened": false}` when the caller should run `$EDITOR` instead.
 #[cfg_attr(test, utoipa::path(
@@ -1186,7 +1186,7 @@ pub(crate) struct OpenEditorReply {
         ("pane_id", description = "Pane ID"),
     ),
     responses(
-        (status = 200, description = "Whether it opened; with the `pane` editor it doesn't, and the caller runs `$EDITOR` itself, as `btmux open-editor` does", body = OpenEditorReply),
+        (status = 200, description = "Whether it opened; with the `pane` editor it doesn't, and the caller runs `$EDITOR` itself, as `oodi open-editor` does", body = OpenEditorReply),
         (status = 404, description = "No such pane, or the native editor can't open the file", body = String, content_type = "text/plain"),
         (status = 502, description = "The built-in Neovim couldn't open the file", body = String, content_type = "text/plain"),
     ),
@@ -1482,9 +1482,9 @@ mod pane_notification_tests {
         let app = info_routes(ServerInfo {
             version: crate::config::VERSION.into(),
             profile: Some("dev".into()),
-            config_file: Some("/config/btmux/config.toml".into()),
-            state_file: Some("/state/btmux/dev/state.json".into()),
-            token_file: Some("/state/btmux/dev/state.token".into()),
+            config_file: Some("/config/oodi/config.toml".into()),
+            state_file: Some("/state/oodi/dev/state.json".into()),
+            token_file: Some("/state/oodi/dev/state.token".into()),
             token_source: "token file".into(),
             listen_address: "127.0.0.1:8004".into(),
             executable: None,
@@ -1519,7 +1519,7 @@ mod pane_notification_tests {
                 .unwrap();
             let info: serde_json::Value = serde_json::from_slice(&body).unwrap();
             assert_eq!(info["profile"], "dev");
-            assert_eq!(info["token_file"], "/state/btmux/dev/state.token");
+            assert_eq!(info["token_file"], "/state/oodi/dev/state.token");
             assert_eq!(info["version"], crate::config::VERSION);
             assert!(!String::from_utf8_lossy(&body).contains(&token));
         }
@@ -1527,7 +1527,7 @@ mod pane_notification_tests {
 
     #[tokio::test]
     async fn is_utf8_reads_only_the_head() {
-        let dir = std::env::temp_dir().join(format!("btmux-charset-{}", Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-charset-{}", Uuid::new_v4()));
         std::fs::create_dir(&dir).unwrap();
         let limit = CHARSET_SNIFF_BYTES as usize;
         let split_char = [vec![b'a'; limit - 1], "ü".as_bytes().to_vec()].concat();
@@ -1555,7 +1555,7 @@ mod pane_notification_tests {
     async fn preview_route_decodes_a_unc_root_and_keeps_ranges_and_policy() {
         use axum::http::Request;
         use tower::ServiceExt;
-        let dir = std::env::temp_dir().join(format!("btmux-preview-{}", Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-preview-{}", Uuid::new_v4()));
         std::fs::create_dir(&dir).unwrap();
         std::fs::write(dir.join("a.html"), "<p>Grüße</p>").unwrap();
         let app = Router::new().route("/api/preview/{*path}", get(serve_preview_file));
@@ -1678,14 +1678,14 @@ mod pane_notification_tests {
             .unwrap(),
         );
         // As Tailscale does, once it reports its origin.
-        auth.allow("https://btmux.tailnet.ts.net").unwrap();
+        auth.allow("https://oodi.tailnet.ts.net").unwrap();
         let app = create_app(Arc::new(tokio::sync::RwLock::new(manager))).layer(
             axum::middleware::from_fn_with_state(auth, crate::auth::protect),
         );
         for (host, status) in [
             ("localhost:8004", StatusCode::OK),
             ("192.168.252.2:8004", StatusCode::OK),
-            ("btmux.tailnet.ts.net", StatusCode::OK),
+            ("oodi.tailnet.ts.net", StatusCode::OK),
             ("evil.example", StatusCode::FORBIDDEN),
         ] {
             let request = Request::post("/mcp")
@@ -2078,7 +2078,7 @@ mod pane_notification_tests {
     #[test]
     fn hook_lineage_walks_up_from_the_reporter() {
         // The child is this test binary, so no platform's `sleep` is needed.
-        const CHILD: &str = "BTMUX_TEST_LINEAGE_CHILD";
+        const CHILD: &str = "OODI_TEST_LINEAGE_CHILD";
         if std::env::var_os(CHILD).is_some() {
             std::thread::sleep(std::time::Duration::from_secs(30));
             return;
@@ -2090,7 +2090,7 @@ mod pane_notification_tests {
             .spawn()
             .unwrap();
         let mut headers = HeaderMap::new();
-        headers.insert("x-btmux-agent-pid", child.id().to_string().parse().unwrap());
+        headers.insert("x-oodi-agent-pid", child.id().to_string().parse().unwrap());
         let lineage = hook_lineage(&headers);
         assert!(child.try_wait().unwrap().is_none(), "child exited early");
         child.kill().unwrap();
@@ -2306,7 +2306,7 @@ mod pane_notification_tests {
         };
         let first = launch().await;
         assert!(first.resume.is_none());
-        assert!(first.prompt.unwrap().contains("btmux task report"));
+        assert!(first.prompt.unwrap().contains("oodi task report"));
 
         // Its chat, as the host reported it, resumes after an interruption.
         let chat = crate::chat::store::PaneChat {

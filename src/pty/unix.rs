@@ -21,7 +21,7 @@ pub struct Probe {
 pub fn foreground(probe: &Probe) -> Option<Pid> {
     if let Some(prompt) = &probe.prompt {
         return match prompt.load(Ordering::Relaxed) {
-            // `btmux guest-shell` still sets up: not the shell yet.
+            // `oodi guest-shell` still sets up: not the shell yet.
             0 => Some(-1),
             // A pseudo group per command.
             state if state % 2 == 0 => Some(-(state as Pid)),
@@ -65,7 +65,7 @@ pub struct Handoff {
     pub pending: Vec<u8>,
     /// Accepted input not yet written to the PTY.
     pub input: Vec<u8>,
-    /// The `BTMUX_BIN` the shell was started with.
+    /// The `OODI_BIN` the shell was started with.
     pub bin: Option<std::path::PathBuf>,
     /// The shell's program name, which `exec` may since have replaced.
     pub shell_name: Option<String>,
@@ -743,7 +743,7 @@ impl PtyHandle {
                     }
                     // Its foreground check can't carry over.
                     PtyInput::ShellCommand { reply, .. } => {
-                        let _ = reply.send(Err("The btmux server is upgrading".into()));
+                        let _ = reply.send(Err("The oodi server is upgrading".into()));
                     }
                     PtyInput::Stop => {}
                 }

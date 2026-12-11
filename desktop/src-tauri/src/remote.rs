@@ -99,7 +99,7 @@ fn client() -> Result<Client, String> {
 }
 
 pub fn probe(server: &RemoteServer) -> Result<Info, String> {
-    let not_btmux = || format!("{} is not a btmux server.", server.url);
+    let not_oodi = || format!("{} is not an oodi server.", server.url);
     let response = client()?
         .get(format!("{}/api/info", server.url))
         .bearer_auth(&server.token)
@@ -122,15 +122,15 @@ pub fn probe(server: &RemoteServer) -> Result<Info, String> {
         .iter()
         .filter_map(|value| value.to_str().ok())
         .find_map(cookie_name)
-        .ok_or_else(not_btmux)?;
+        .ok_or_else(not_oodi)?;
     #[derive(Deserialize)]
     struct Body {
         version: String,
         profile: Option<String>,
     }
-    let body: Body = response.json().map_err(|_| not_btmux())?;
+    let body: Body = response.json().map_err(|_| not_oodi())?;
     if body.version.is_empty() {
-        return Err(not_btmux());
+        return Err(not_oodi());
     }
     Ok(Info {
         version: body.version,
@@ -141,7 +141,7 @@ pub fn probe(server: &RemoteServer) -> Result<Info, String> {
 
 fn cookie_name(set_cookie: &str) -> Option<String> {
     let (name, _) = set_cookie.split_once('=')?;
-    name.starts_with("btmux_auth_").then(|| name.to_string())
+    name.starts_with("oodi_auth_").then(|| name.to_string())
 }
 
 /// A Tauri remote URL pattern for every page of `origin`.
@@ -245,7 +245,7 @@ mod tests {
 
     #[test]
     fn keeps_servers_in_an_owner_only_file() {
-        let dir = std::env::temp_dir().join(format!("btmux-remotes-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-remotes-{}", uuid::Uuid::new_v4()));
         assert!(load(&dir).unwrap().is_empty());
         let servers = vec![RemoteServer {
             url: "https://box.tail1.ts.net:8004".into(),
@@ -270,7 +270,7 @@ mod tests {
 
     #[test]
     fn refuses_to_save_more_than_it_can_load() {
-        let dir = std::env::temp_dir().join(format!("btmux-remotes-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-remotes-{}", uuid::Uuid::new_v4()));
         let server = |i: usize| RemoteServer {
             url: format!("https://machine-{i}.tail1.ts.net:8004"),
             token: "t".repeat(64),
@@ -314,11 +314,11 @@ mod tests {
     fn probes_with_the_token_and_reads_the_cookie_name() {
         let info = respond(
             "200 OK",
-            "Set-Cookie: btmux_auth_8004=x; Path=/; HttpOnly\r\nContent-Type: application/json\r\n",
+            "Set-Cookie: oodi_auth_8004=x; Path=/; HttpOnly\r\nContent-Type: application/json\r\n",
             r#"{"version":"0.0.175","profile":"work"}"#,
         )
         .unwrap();
-        assert_eq!(info.cookie, "btmux_auth_8004");
+        assert_eq!(info.cookie, "oodi_auth_8004");
         assert_eq!(info.version, "0.0.175");
         assert_eq!(info.profile.as_deref(), Some("work"));
         assert!(
@@ -334,7 +334,7 @@ mod tests {
         assert!(
             respond("200 OK", "", r#"{"version":"x"}"#)
                 .unwrap_err()
-                .contains("not a btmux server")
+                .contains("not an oodi server")
         );
         assert!(respond("302 Found", "Location: http://127.0.0.1:1/\r\n", "").is_err());
     }

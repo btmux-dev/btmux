@@ -11,7 +11,7 @@ A shader wallpaper is a stack of up to 8 layers drawn behind your panes.
 pointer or the terminal cursor.
 
 The shaders are the MIT-licensed [Shaders](https://shaders.com/docs/guide)
-components, bundled with btmux; nothing is downloaded at runtime.
+components, bundled with oodi; nothing is downloaded at runtime.
 
 ## Building a stack
 

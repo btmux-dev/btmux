@@ -7,7 +7,7 @@ use std::process::Command;
 pub enum Agent {
     Claude,
     Codex,
-    /// Antigravity CLI, which reports no telemetry to btmux.
+    /// Antigravity CLI, which reports no telemetry to oodi.
     Agy,
     Grok,
 }
@@ -40,19 +40,19 @@ impl Telemetry {
                 })
                 .transpose()
         };
-        let Some(pane) = get("BTMUX_PANE_ID")? else {
+        let Some(pane) = get("OODI_PANE_ID")? else {
             return Ok(None);
         };
-        let pane = uuid::Uuid::parse_str(&pane).map_err(|_| "BTMUX_PANE_ID is not a pane ID")?;
-        let endpoint = match get("BTMUX_OTEL_ENDPOINT")? {
+        let pane = uuid::Uuid::parse_str(&pane).map_err(|_| "OODI_PANE_ID is not a pane ID")?;
+        let endpoint = match get("OODI_OTEL_ENDPOINT")? {
             Some(endpoint) => endpoint,
             None => {
-                let api = get("BTMUX_API_URL")?
-                    .ok_or("this pane has no BTMUX_OTEL_ENDPOINT or BTMUX_API_URL")?;
+                let api = get("OODI_API_URL")?
+                    .ok_or("this pane has no OODI_OTEL_ENDPOINT or OODI_API_URL")?;
                 format!("{}/api/panes/{pane}/telemetry", api.trim_end_matches('/'))
             }
         };
-        let url = reqwest::Url::parse(&endpoint).map_err(|_| "invalid btmux telemetry endpoint")?;
+        let url = reqwest::Url::parse(&endpoint).map_err(|_| "invalid oodi telemetry endpoint")?;
         if !matches!(url.scheme(), "http" | "https")
             || url.host_str().is_none()
             || !url.username().is_empty()
@@ -60,11 +60,11 @@ impl Telemetry {
             || url.query().is_some()
             || url.fragment().is_some()
         {
-            return Err("btmux telemetry endpoint must be an HTTP(S) URL without credentials, a query, or a fragment".into());
+            return Err("oodi telemetry endpoint must be an HTTP(S) URL without credentials, a query, or a fragment".into());
         }
-        let token = get("BTMUX_AUTH_TOKEN")?.ok_or("this pane has no BTMUX_AUTH_TOKEN")?;
+        let token = get("OODI_AUTH_TOKEN")?.ok_or("this pane has no OODI_AUTH_TOKEN")?;
         if !crate::discovery::valid_token(&token) {
-            return Err("invalid BTMUX_AUTH_TOKEN".into());
+            return Err("invalid OODI_AUTH_TOKEN".into());
         }
         Ok(Some(Self {
             endpoint: url.as_str().trim_end_matches('/').into(),
@@ -219,7 +219,7 @@ pub fn exec(agent: Agent, args: &[OsString]) -> i32 {
     let mut command = match command(agent, args, |name| std::env::var_os(name)) {
         Ok(command) => command,
         Err(error) => {
-            eprintln!("btmux: {error}");
+            eprintln!("oodi: {error}");
             return 1;
         }
     };
@@ -230,7 +230,7 @@ pub fn exec(agent: Agent, args: &[OsString]) -> i32 {
         Ok(status) => return status.code().unwrap_or(1),
         Err(error) => error,
     };
-    eprintln!("btmux: cannot run {}: {error}", agent.program());
+    eprintln!("oodi: cannot run {}: {error}", agent.program());
     if error.kind() == std::io::ErrorKind::NotFound {
         127
     } else {
@@ -267,13 +267,13 @@ mod tests {
                 vec![""],
                 vec![],
             ] {
-                let argv: Vec<OsString> = ["btmux", "--profile", "btmux-profile", agent]
+                let argv: Vec<OsString> = ["oodi", "--profile", "oodi-profile", agent]
                     .into_iter()
                     .chain(args.iter().copied())
                     .map(Into::into)
                     .collect();
                 let parsed = crate::config::CliArgs::try_parse_from(&argv).unwrap();
-                assert_eq!(parsed.profile.as_deref(), Some("btmux-profile"));
+                assert_eq!(parsed.profile.as_deref(), Some("oodi-profile"));
                 let forwarded = match parsed.command.unwrap() {
                     crate::config::SubCommand::Claude { args }
                     | crate::config::SubCommand::Codex { args }
@@ -287,9 +287,9 @@ mod tests {
 
     fn env(name: &str) -> Option<OsString> {
         match name {
-            "BTMUX_PANE_ID" => Some("00000000-0000-0000-0000-000000000001".into()),
-            "BTMUX_OTEL_ENDPOINT" => Some("http://127.0.0.1:8044/api/panes/test/telemetry/".into()),
-            "BTMUX_AUTH_TOKEN" => Some("test-token".into()),
+            "OODI_PANE_ID" => Some("00000000-0000-0000-0000-000000000001".into()),
+            "OODI_OTEL_ENDPOINT" => Some("http://127.0.0.1:8044/api/panes/test/telemetry/".into()),
+            "OODI_AUTH_TOKEN" => Some("test-token".into()),
             _ => None,
         }
     }
@@ -303,7 +303,7 @@ mod tests {
 
     #[test]
     fn windows_lookup_follows_path_order_and_prefers_executables() {
-        let root = std::env::temp_dir().join(format!("btmux-agent-path-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("oodi-agent-path-{}", uuid::Uuid::new_v4()));
         let (first, second) = (root.join("first"), root.join("second"));
         std::fs::create_dir_all(&first).unwrap();
         std::fs::create_dir_all(&second).unwrap();
@@ -425,8 +425,8 @@ mod tests {
     #[test]
     fn derives_endpoints_for_older_panes() {
         let telemetry = Telemetry::from_env(&|name| match name {
-            "BTMUX_OTEL_ENDPOINT" => None,
-            "BTMUX_API_URL" => Some("http://127.0.0.1:8044/".into()),
+            "OODI_OTEL_ENDPOINT" => None,
+            "OODI_API_URL" => Some("http://127.0.0.1:8044/".into()),
             _ => env(name),
         })
         .unwrap()
@@ -440,19 +440,19 @@ mod tests {
     #[test]
     fn incomplete_or_invalid_pane_configuration_is_an_error_without_secrets() {
         for (key, value) in [
-            ("BTMUX_AUTH_TOKEN", None),
-            ("BTMUX_AUTH_TOKEN", Some("secret\nvalue")),
-            ("BTMUX_OTEL_ENDPOINT", None),
+            ("OODI_AUTH_TOKEN", None),
+            ("OODI_AUTH_TOKEN", Some("secret\nvalue")),
+            ("OODI_OTEL_ENDPOINT", None),
             (
-                "BTMUX_OTEL_ENDPOINT",
+                "OODI_OTEL_ENDPOINT",
                 Some("https://secret@example.test/telemetry"),
             ),
             (
-                "BTMUX_OTEL_ENDPOINT",
+                "OODI_OTEL_ENDPOINT",
                 Some("https://example.test/telemetry?token=secret"),
             ),
-            ("BTMUX_OTEL_ENDPOINT", Some("file:///tmp/secret")),
-            ("BTMUX_PANE_ID", Some("secret")),
+            ("OODI_OTEL_ENDPOINT", Some("file:///tmp/secret")),
+            ("OODI_PANE_ID", Some("secret")),
         ] {
             let error = Telemetry::from_env(&|name| {
                 if name == key {

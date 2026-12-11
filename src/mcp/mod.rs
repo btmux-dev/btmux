@@ -15,12 +15,12 @@ use crate::AppState;
 /// `/ws/control` operate on, so MCP-driven mutations broadcast to browser
 /// tabs exactly like REST-driven ones do.
 #[derive(Clone)]
-pub struct BtmuxMcpServer {
+pub struct OodiMcpServer {
     state: AppState,
     tool_router: ToolRouter<Self>,
 }
 
-impl BtmuxMcpServer {
+impl OodiMcpServer {
     fn new(state: AppState) -> Self {
         Self {
             state,
@@ -30,9 +30,9 @@ impl BtmuxMcpServer {
 }
 
 /// Builds the tower `Service` mounted at `/mcp` in `server.rs::create_app`.
-pub fn mcp_service(state: AppState) -> StreamableHttpService<BtmuxMcpServer, LocalSessionManager> {
+pub fn mcp_service(state: AppState) -> StreamableHttpService<OodiMcpServer, LocalSessionManager> {
     StreamableHttpService::new(
-        move || Ok(BtmuxMcpServer::new(state.clone())),
+        move || Ok(OodiMcpServer::new(state.clone())),
         Arc::new(LocalSessionManager::default()),
         // `auth::protect` checks Host and Origin, including origins allowed at
         // runtime; rmcp's default would admit only loopback.

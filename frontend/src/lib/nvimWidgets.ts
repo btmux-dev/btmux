@@ -1,5 +1,5 @@
 // State for Neovim's externalized cmdline (`ext_cmdline`), popupmenu (`ext_popupmenu`)
-// and message area (`ext_messages`), plus btmux plugin notifications.
+// and message area (`ext_messages`), plus oodi plugin notifications.
 
 import { PROGRESS_DONE_MS, type Progress } from './progress';
 
@@ -22,7 +22,7 @@ export interface PopupItem {
   word: string;
   kind: string;
   menu: string;
-  /** Documentation, often filled in later via `btmux_complete_info`. */
+  /** Documentation, often filled in later via `oodi_complete_info`. */
   info: string;
 }
 
@@ -35,7 +35,7 @@ export interface Popupmenu {
   grid: number;
 }
 
-/** LSP signature help, as sent by the btmux Neovim plugin (`extras/nvim`). */
+/** LSP signature help, as sent by the oodi Neovim plugin (`extras/nvim`). */
 export interface SignatureHelp {
   label: string;
   /** Active parameter: a substring of `label`, or [start, end) UTF-16 offsets into it. */
@@ -61,7 +61,7 @@ export interface Message {
   expires: number;
 }
 
-/** A progress-message, as forwarded by the btmux plugin (`btmux_progress`). */
+/** A progress-message, as forwarded by the oodi plugin (`oodi_progress`). */
 export type { Progress };
 
 /** Multi-line output (`:ls`, `:!cmd`, `:messages`, prompts), shown until dismissed. */
@@ -70,7 +70,7 @@ export interface OutputPanel {
   lines: { level: MessageLevel; content: Chunk[] }[];
 }
 
-/** Completion kind icons from the btmux plugin (mini.icons), keyed by kind name. */
+/** Completion kind icons from the oodi plugin (mini.icons), keyed by kind name. */
 export type KindIcons = Record<string, { icon: string; color: string | null }>;
 
 export interface WidgetState {
@@ -100,7 +100,7 @@ const PANEL_KINDS = new Set([
   'wildlist',
   'confirm',
 ]);
-/** Kinds btmux shows elsewhere (progress cards, cmdline, popupmenu). */
+/** Kinds oodi shows elsewhere (progress cards, cmdline, popupmenu). */
 const SKIPPED_KINDS = new Set(['progress', 'search_cmd', 'completion']);
 const PANEL_TITLES: Record<string, string> = { confirm: 'Confirm', history: 'Messages' };
 const MESSAGE_MS = { info: 4000, warning: 6000, error: 8000 };
@@ -313,7 +313,7 @@ export class NvimWidgets {
     else this.messages = [...this.messages, message].slice(-MAX_MESSAGES);
   }
 
-  /** A progress-message update from the btmux plugin. */
+  /** A progress-message update from the oodi plugin. */
   setProgress(update: Omit<Progress, 'expires'>) {
     this.changed = true;
     // Neovim's own file I/O reports finish instantly, so show only the result ("… written")

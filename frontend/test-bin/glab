@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# A fake `glab` for browser tests: every call is logged to $BTMUX_FAKE_GLAB/log
-# and `api graphql` prints $BTMUX_FAKE_GLAB/reply.json, so no test reaches GitLab.
+# A fake `glab` for browser tests: every call is logged to $OODI_FAKE_GLAB/log
+# and `api graphql` prints $OODI_FAKE_GLAB/reply.json, so no test reaches GitLab.
 set -euo pipefail
-state="${BTMUX_FAKE_GLAB:-}"
+state="${OODI_FAKE_GLAB:-}"
 if [ "${1:-}" = --version ]; then
   echo "glab 0.0.0-fake"
   exit 0

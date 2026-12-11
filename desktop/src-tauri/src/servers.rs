@@ -81,7 +81,7 @@ pub fn shutdown(server: &RunningServer) -> Result<(), String> {
     }
 }
 
-/// Moves `server` to `exe`, release `target`, in place, as `btmux upgrade`
+/// Moves `server` to `exe`, release `target`, in place, as `oodi upgrade`
 /// does; does nothing if it already runs `target` or later.
 pub fn upgrade(server: &RunningServer, exe: &Path, target: &str) -> Result<(), String> {
     // The server first runs `exe` to check it, for up to 10 s.
@@ -215,7 +215,7 @@ pub fn discover() -> Result<Vec<Discovered>, String> {
     let Some(dir) = discovery::state_dir() else {
         return Ok(Vec::new());
     };
-    let client = client().map_err(|_| "Could not check local btmux servers.".to_string())?;
+    let client = client().map_err(|_| "Could not check local oodi servers.".to_string())?;
     Ok(discover_in(&dir, &client))
 }
 
@@ -244,7 +244,7 @@ mod tests {
             drop(stream);
             listener
         });
-        upgrade(&server, Path::new("/nonexistent/btmux"), "0.0.209").unwrap();
+        upgrade(&server, Path::new("/nonexistent/oodi"), "0.0.209").unwrap();
         let listener = responder.join().unwrap();
         listener.set_nonblocking(true).unwrap();
         // No upgrade request followed.
@@ -252,7 +252,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_auth_failures_redirects_and_non_btmux_responses() {
+    fn rejects_auth_failures_redirects_and_non_oodi_responses() {
         for (status, body) in [
             ("401 Unauthorized", r#"{"version":"test","profile":null}"#),
             ("302 Found", r#"{"version":"test","profile":null}"#),
@@ -281,7 +281,7 @@ mod tests {
 
     #[test]
     fn discovers_live_authenticated_servers_and_ignores_stale_records() {
-        let dir = std::env::temp_dir().join(format!("btmux-launcher-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-launcher-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(dir.join("stale")).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();

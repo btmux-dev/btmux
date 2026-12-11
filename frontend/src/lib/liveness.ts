@@ -13,7 +13,7 @@ const SLEEP_GAP_MS = 5000;
 /** How long after the page is shown (or the machine wakes) a socket closing counts as the suspension's. */
 const RESUME_MS = 5000;
 
-/** The probe every btmux socket that only answers requests understands. */
+/** The probe every oodi socket that only answers requests understands. */
 export const PING = JSON.stringify({ type: 'ping' });
 
 const wakeListeners = new Set<() => void>();

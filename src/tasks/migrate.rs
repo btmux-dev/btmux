@@ -134,7 +134,7 @@ mod tests {
 
     /// A `tasks.json` as saved before workspaces, with a task of each kind.
     fn old_file() -> Old {
-        let dir = std::env::temp_dir().join(format!("btmux-migrate-{}", Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-migrate-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let mgr = manager();
         let drafts = create_draft(&mgr, TaskRequest::Explicit(spec())).unwrap();

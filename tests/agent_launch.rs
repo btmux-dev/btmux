@@ -16,7 +16,7 @@ struct Fixture(PathBuf);
 
 impl Fixture {
     fn new() -> Self {
-        let dir = std::env::temp_dir().join(format!("btmux-agent-launch-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-agent-launch-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&dir).unwrap();
         for agent in ["claude", "codex"] {
             let path = dir.join(agent);
@@ -24,7 +24,7 @@ impl Fixture {
 IFS= read -r input
 printf '%s\0' "$$" "$input" "$CLAUDE_CODE_ENABLE_TELEMETRY" "$OTEL_EXPORTER_OTLP_METRICS_ENDPOINT" "$OTEL_EXPORTER_OTLP_LOGS_ENDPOINT" "$OTEL_EXPORTER_OTLP_LOGS_HEADERS" "$OTEL_EXPORTER_OTLP_LOGS_PROTOCOL" "$@"
 printf 'agent stderr\n' >&2
-if [ "$BTMUX_TEST_SIGNAL" = yes ]; then kill -TERM "$$"; fi
+if [ "$OODI_TEST_SIGNAL" = yes ]; then kill -TERM "$$"; fi
 exit 23
 "#).unwrap();
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -33,7 +33,7 @@ exit 23
     }
 
     fn command(&self, agent: &str) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_btmux"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_oodi"));
         command
             .env_clear()
             .env("PATH", &self.0)
@@ -47,9 +47,9 @@ exit 23
     fn pane(&self, agent: &str) -> Command {
         let mut command = self.command(agent);
         command
-            .env("BTMUX_PANE_ID", PANE)
-            .env("BTMUX_AUTH_TOKEN", "test-token")
-            .env("BTMUX_OTEL_ENDPOINT", ENDPOINT);
+            .env("OODI_PANE_ID", PANE)
+            .env("OODI_AUTH_TOKEN", "test-token")
+            .env("OODI_OTEL_ENDPOINT", ENDPOINT);
         command
     }
 }
@@ -169,7 +169,7 @@ fn codex_passes_runtime_configuration_and_user_overrides_without_token_arguments
 fn terminal_signals_reach_the_replacement_process() {
     let fixture = Fixture::new();
     let mut command = fixture.command("claude");
-    command.env("BTMUX_TEST_SIGNAL", "yes");
+    command.env("OODI_TEST_SIGNAL", "yes");
     let (pid, output) = run(command);
     assert_eq!(fields(&output)[0], pid.to_string().as_str());
     assert_eq!(output.status.signal(), Some(libc::SIGTERM));
@@ -179,13 +179,13 @@ fn terminal_signals_reach_the_replacement_process() {
 fn incomplete_panes_and_missing_executables_fail_clearly() {
     let fixture = Fixture::new();
     let mut command = fixture.pane("codex");
-    command.env_remove("BTMUX_AUTH_TOKEN");
+    command.env_remove("OODI_AUTH_TOKEN");
     let (_, output) = run(command);
     assert_eq!(output.status.code(), Some(1));
     assert!(output.stdout.is_empty());
     assert!(String::from_utf8(output.stderr)
         .unwrap()
-        .contains("BTMUX_AUTH_TOKEN"));
+        .contains("OODI_AUTH_TOKEN"));
     std::fs::remove_file(fixture.0.join("codex")).unwrap();
     let (_, output) = run(fixture.command("codex"));
     assert_eq!(output.status.code(), Some(127));

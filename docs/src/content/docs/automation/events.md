@@ -4,20 +4,20 @@ sidebar:
   order: 7
 ---
 
-`btmux events` reports changes on the server as they happen, so scripts can
+`oodi events` reports changes on the server as they happen, so scripts can
 react to them instead of polling: a pane closing, an agent finishing, a
 session being renamed.
 
 ```sh
-btmux events                      # one line per event, until interrupted
-btmux events -s work              # only session "work"; exits once it closes
-btmux events --json | jq -c 'select(.type == "agent_status_changed" and .status.state == "done")'
+oodi events                      # one line per event, until interrupted
+oodi events -s work              # only session "work"; exits once it closes
+oodi events --json | jq -c 'select(.type == "agent_status_changed" and .status.state == "done")'
 ```
 
 Without `--json`, each event is one line for reading:
 
 ```text
-14:03:20  ready  btmux 0.0.215, 2 sessions
+14:03:20  ready  oodi 0.0.215, 2 sessions
 14:03:22  pane_created  work:1 (server) pane 3f2a…
 14:05:40  agent_status_changed  work:0 (edit) pane 9c1d…  claude working -> done
 ```
@@ -57,7 +57,7 @@ then `window_id`, `window`, and `window_index`, then `pane_id`.
 | `pane_closed`          | A pane was closed                                 |                             |
 | `agent_status_changed` | An agent changed [state](../agents/index.md#states), or another agent took over | `previous`, `status` |
 | `pane_notification`    | An agent hook or alert notified about a pane, or a [task](../agents/tasks.md) needs you there (`event` `TaskAttention`) | `event`, `level`, `title`, `body` |
-| `notification`         | [`btmux send-notification`](notifications.md), or a task needs you elsewhere, as for failed checks | `level`, `title`, `body`    |
+| `notification`         | [`oodi send-notification`](notifications.md), or a task needs you elsewhere, as for failed checks | `level`, `title`, `body`    |
 | `widget_opened`, `widget_closed` | A [widget](widgets.md) opened or closed over a pane, or over its popup | `widget_id`, `kind`, `popup_id` |
 | `popup_opened`, `popup_closed`   | A [popup](popups.md) opened or closed over a pane   | `popup_id`, `title` |
 | `config_changed`       | The config was reloaded or changed for the session | `error`                    |
@@ -89,7 +89,7 @@ about a pane, config changes, and toasts are left out.
 
 ## Reconnecting
 
-If the connection drops, for example on `btmux upgrade` or a restart, the
+If the connection drops, for example on `oodi upgrade` or a restart, the
 command says so on stderr and reconnects every second until the server is
 back. The new connection starts with `ready` again, whose `sessions` replaces
 what you tracked: changes while it was disconnected aren't reported. It exits
@@ -102,7 +102,7 @@ nothing reads its output, such as after `| head -n 1`.
 parameter. Empty lines every 30 seconds keep the connection open.
 
 ```sh
-curl -sN -H "Authorization: Bearer $BTMUX_AUTH_TOKEN" "$BTMUX_API_URL/api/events"
+curl -sN -H "Authorization: Bearer $OODI_AUTH_TOKEN" "$OODI_API_URL/api/events"
 ```
 
 ## Internals

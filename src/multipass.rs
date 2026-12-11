@@ -1,6 +1,6 @@
 //! Sandboxed sessions: shells in one shared Multipass instance, with host
 //! directories mounted at the same paths so cwds mean the same on both sides.
-//! A pane runs `btmux guest-shell`, which creates, starts, and sets up the
+//! A pane runs `oodi guest-shell`, which creates, starts, and sets up the
 //! instance, printing progress in the pane, then execs `multipass exec`.
 //! Guests reach the server through a listener on the bridge address, with a
 //! token scoped to guest panes (`auth::guest_route`).
@@ -23,8 +23,8 @@ use serde::{Deserialize, Serialize};
 use crate::config::MultipassConfig;
 use crate::tasks::AgentCli;
 
-/// Where the guest's btmux lives, for hooks and `btmux` commands.
-pub const GUEST_BIN: &str = "/usr/local/bin/btmux";
+/// Where the guest's oodi lives, for hooks and `oodi` commands.
+pub const GUEST_BIN: &str = "/usr/local/bin/oodi";
 
 #[derive(
     Serialize,
@@ -97,14 +97,14 @@ pub fn set_profile(profile: Option<String>) {
     let _ = PROFILE.set(profile);
 }
 
-/// The shared instance: `instance`, else `btmux-sandbox` with the profile.
+/// The shared instance: `instance`, else `oodi-sandbox` with the profile.
 pub fn instance_name(config: &MultipassConfig) -> String {
     if let Some(name) = &config.instance {
         return name.clone();
     }
     match PROFILE.get().cloned().flatten() {
-        Some(profile) => format!("btmux-sandbox-{profile}"),
-        None => "btmux-sandbox".into(),
+        Some(profile) => format!("oodi-sandbox-{profile}"),
+        None => "oodi-sandbox".into(),
     }
 }
 
@@ -225,7 +225,7 @@ impl Guest {
         }
     }
 
-    /// `btmux guest-shell` arguments for a shell in `cwd`. Unless `exact`, as
+    /// `oodi guest-shell` arguments for a shell in `cwd`. Unless `exact`, as
     /// for a guest caller's directory, one outside the mounts is the first mount.
     pub fn wrapper_args(&self, cwd: Option<&str>, exact: bool) -> Vec<String> {
         let mut args = vec![
@@ -316,7 +316,7 @@ packages:
   - zsh
 write_files:
   # DNS can fail early in the first boot, so retry.
-  - path: /usr/local/lib/btmux/install-agents.sh
+  - path: /usr/local/lib/oodi/install-agents.sh
     content: |
       #!/bin/bash
       set -o pipefail
@@ -327,47 +327,47 @@ write_files:
       retry timeout 600 npm install -g @openai/codex || status=1
       exit $status
 runcmd:
-  - bash /usr/local/lib/btmux/install-agents.sh
+  - bash /usr/local/lib/oodi/install-agents.sh
 "#;
 
 /// Shell integration: OSC 7 with the guest's hostname, which the server maps
 /// back to host paths under mounts, and OSC 133 marks, from which it tells
 /// the shell's prompt from a running program (`Probe`).
-const BASH_INTEGRATION: &str = r#"# btmux: cwd and prompt marks in btmux panes.
+const BASH_INTEGRATION: &str = r#"# oodi: cwd and prompt marks in oodi panes.
 case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) PATH="$HOME/.local/bin:$PATH" ;; esac
-if [ -n "$BASH_VERSION" ] && [ "$TERM_PROGRAM" = btmux ]; then
-  __btmux_prompt() {
+if [ -n "$BASH_VERSION" ] && [ "$TERM_PROGRAM" = oodi ]; then
+  __oodi_prompt() {
     local s=$? p=${PWD//%/%25}
     printf '\e]7;file://%s%s\a\e]133;A\a' "$HOSTNAME" "${p// /%20}"
     return $s
   }
-  PROMPT_COMMAND="__btmux_prompt${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
+  PROMPT_COMMAND="__oodi_prompt${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
   PS0='\e]133;C\a'"${PS0:-}"
 fi
 "#;
 
-const ZSH_INTEGRATION: &str = r#"# btmux: cwd and prompt marks in btmux panes.
-if [[ $TERM_PROGRAM == btmux ]]; then
+const ZSH_INTEGRATION: &str = r#"# oodi: cwd and prompt marks in oodi panes.
+if [[ $TERM_PROGRAM == oodi ]]; then
   path=(~/.local/bin $path)
-  __btmux_precmd() {
+  __oodi_precmd() {
     local p=${PWD//\%/%25}
     printf '\e]7;file://%s%s\a\e]133;A\a' "$HOST" "${p// /%20}"
   }
-  __btmux_preexec() { printf '\e]133;C\a' }
+  __oodi_preexec() { printf '\e]133;C\a' }
   autoload -Uz add-zsh-hook
-  add-zsh-hook precmd __btmux_precmd
-  add-zsh-hook preexec __btmux_preexec
+  add-zsh-hook precmd __oodi_precmd
+  add-zsh-hook preexec __oodi_preexec
 fi
 "#;
 
-const FISH_INTEGRATION: &str = r#"# btmux: cwd and prompt marks in btmux panes.
-if test "$TERM_PROGRAM" = btmux
+const FISH_INTEGRATION: &str = r#"# oodi: cwd and prompt marks in oodi panes.
+if test "$TERM_PROGRAM" = oodi
     fish_add_path -g ~/.local/bin
-    function __btmux_prompt --on-event fish_prompt
+    function __oodi_prompt --on-event fish_prompt
         set -l p (string replace -a % %25 -- $PWD | string replace -a ' ' %20)
         printf '\e]7;file://%s%s\a\e]133;A\a' $hostname "$p"
     end
-    function __btmux_preexec --on-event fish_preexec
+    function __oodi_preexec --on-event fish_preexec
         printf '\e]133;C\a'
     end
 end
@@ -377,21 +377,21 @@ end
 fn integration_script(shell: GuestShell) -> String {
     format!(
         r#"set -e
-mkdir -p /etc/btmux /etc/fish/conf.d
-cat > /etc/profile.d/btmux.sh <<'BTMUX_EOF'
-{BASH_INTEGRATION}BTMUX_EOF
-cat > /etc/btmux/btmux.zsh <<'BTMUX_EOF'
-{ZSH_INTEGRATION}BTMUX_EOF
-cat > /etc/fish/conf.d/btmux-guest.fish <<'BTMUX_EOF'
-{FISH_INTEGRATION}BTMUX_EOF
-if [ -f /etc/zsh/zshrc ] && ! grep -q btmux.zsh /etc/zsh/zshrc; then
-  echo '[ -r /etc/btmux/btmux.zsh ] && . /etc/btmux/btmux.zsh' >> /etc/zsh/zshrc
+mkdir -p /etc/oodi /etc/fish/conf.d
+cat > /etc/profile.d/oodi.sh <<'OODI_EOF'
+{BASH_INTEGRATION}OODI_EOF
+cat > /etc/oodi/oodi.zsh <<'OODI_EOF'
+{ZSH_INTEGRATION}OODI_EOF
+cat > /etc/fish/conf.d/oodi-guest.fish <<'OODI_EOF'
+{FISH_INTEGRATION}OODI_EOF
+if [ -f /etc/zsh/zshrc ] && ! grep -q oodi.zsh /etc/zsh/zshrc; then
+  echo '[ -r /etc/oodi/oodi.zsh ] && . /etc/oodi/oodi.zsh' >> /etc/zsh/zshrc
 fi
 if ! command -v {shell} >/dev/null; then
-  echo "btmux: installing {shell}"
+  echo "oodi: installing {shell}"
   apt-get install -y -qq {shell} >/dev/null
-  if [ -f /etc/zsh/zshrc ] && ! grep -q btmux.zsh /etc/zsh/zshrc; then
-    echo '[ -r /etc/btmux/btmux.zsh ] && . /etc/btmux/btmux.zsh' >> /etc/zsh/zshrc
+  if [ -f /etc/zsh/zshrc ] && ! grep -q oodi.zsh /etc/zsh/zshrc; then
+    echo '[ -r /etc/oodi/oodi.zsh ] && . /etc/oodi/oodi.zsh' >> /etc/zsh/zshrc
   fi
 fi
 # Skip zsh's new-user wizard.
@@ -830,7 +830,7 @@ fn gateway(instance: &str) -> Result<IpAddr, String> {
 fn lock_file(instance: &str) -> Result<std::fs::File, String> {
     let dir = dirs::cache_dir()
         .ok_or("cannot resolve the cache directory")?
-        .join("btmux");
+        .join("oodi");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     std::fs::File::create(dir.join(format!("multipass-{instance}.lock"))).map_err(|e| e.to_string())
 }
@@ -856,10 +856,10 @@ fn try_lock(instance: &str) -> Result<Option<std::fs::File>, String> {
 }
 
 fn say(message: &str) {
-    eprintln!("\x1b[2mbtmux: {message}\x1b[0m");
+    eprintln!("\x1b[2moodi: {message}\x1b[0m");
 }
 
-/// Create or start the instance, mount, and install btmux and the shell
+/// Create or start the instance, mount, and install oodi and the shell
 /// integration.
 fn prepare(args: &GuestShellArgs) -> Result<(), String> {
     let instance = args.instance.as_str();
@@ -969,7 +969,7 @@ fn prepare(args: &GuestShellArgs) -> Result<(), String> {
             run(&["mount", mount, &format!("{instance}:{mount}")])?;
         }
     }
-    install_btmux(instance)?;
+    install_oodi(instance)?;
     let script = integration_script(args.shell);
     let status = multipass()?
         .args(["exec", instance, "-n", "--", "sudo", "bash", "-c", &script])
@@ -1058,7 +1058,7 @@ fn home_archive(home: &Path, paths: &[String]) -> Result<Vec<u8>, String> {
 }
 
 /// Where the guest records the last copy's hash.
-const COPIED: &str = ".cache/btmux/copied";
+const COPIED: &str = ".cache/oodi/copied";
 
 /// Copy `entries` from `home` to the guest's home, unless unchanged since
 /// the last copy.
@@ -1111,10 +1111,10 @@ fn copy_home_files(instance: &str, home: &Path, entries: &[String]) -> Result<()
 
 /// Records the host version a guest binary was installed for, which differs
 /// from its own when no release matched.
-const INSTALLED_FOR: &str = "/usr/local/lib/btmux/installed-for";
+const INSTALLED_FOR: &str = "/usr/local/lib/oodi/installed-for";
 
-/// Put this btmux version at `GUEST_BIN`, then install its agent hooks.
-fn install_btmux(instance: &str) -> Result<(), String> {
+/// Put this oodi version at `GUEST_BIN`, then install its agent hooks.
+fn install_oodi(instance: &str) -> Result<(), String> {
     let version = run(&["exec", instance, "-n", "--", GUEST_BIN, "version"]).unwrap_or_default();
     let installed_for = || run(&["exec", instance, "-n", "--", "cat", INSTALLED_FOR]);
     if version.split_whitespace().last() == Some(crate::config::VERSION)
@@ -1125,10 +1125,10 @@ fn install_btmux(instance: &str) -> Result<(), String> {
     let arch = match std::env::consts::ARCH {
         "aarch64" => "aarch64",
         "x86_64" => "x86_64",
-        arch => return Err(format!("no btmux release for {arch} guests")),
+        arch => return Err(format!("no oodi release for {arch} guests")),
     };
     // In the guest's home, where `write_in` puts it.
-    let staged = ".cache/btmux-install";
+    let staged = ".cache/oodi-install";
     let runs = || {
         let script = format!("cd && chmod +x {staged} && ./{staged} version");
         run(&["exec", instance, "-n", "--", "sh", "-c", &script])
@@ -1142,7 +1142,7 @@ fn install_btmux(instance: &str) -> Result<(), String> {
         .map(|exe| exe.to_string_lossy().into_owned());
     let copied = local.is_some_and(|exe| {
         say(&format!(
-            "copying btmux {} into {instance}",
+            "copying oodi {} into {instance}",
             crate::config::VERSION
         ));
         let ok = copy_in(instance, Path::new(&exe), staged).is_ok() && runs();
@@ -1153,14 +1153,14 @@ fn install_btmux(instance: &str) -> Result<(), String> {
     });
     if !copied {
         say(&format!(
-            "downloading btmux {} into {instance}",
+            "downloading oodi {} into {instance}",
             crate::config::VERSION
         ));
-        let asset = format!("btmux-{arch}-unknown-linux-gnu");
-        let base = "https://github.com/btmux-dev/btmux/releases";
+        let asset = format!("oodi-{arch}-unknown-linux-gnu");
+        let base = "https://github.com/oodi-dev/oodi/releases";
         let script = format!(
             "cd && mkdir -p .cache && {{ curl -fsSL -o {staged} {base}/download/v{version}/{asset} \\
-             || {{ echo 'btmux: no release for this version; using the latest' >&2; \\
+             || {{ echo 'oodi: no release for this version; using the latest' >&2; \\
              curl -fsSL -o {staged} {base}/latest/download/{asset}; }}; }}",
             version = crate::config::VERSION
         );
@@ -1188,7 +1188,7 @@ fn install_btmux(instance: &str) -> Result<(), String> {
     if !failed.trim().is_empty() {
         say(&format!(
             "couldn't set up agent hooks: {}",
-            failed.trim().trim_start_matches("btmux: ")
+            failed.trim().trim_start_matches("oodi: ")
         ));
     }
     Ok(())
@@ -1223,13 +1223,13 @@ async fn bridge(instance: &str) -> Result<BridgeResponse, String> {
 }
 
 /// The guest token's file, in the guest's home.
-const GUEST_TOKEN: &str = ".config/btmux/guest-token";
+const GUEST_TOKEN: &str = ".config/oodi/guest-token";
 
-/// `btmux guest-shell`: prepare the instance, then run the guest's shell,
+/// `oodi guest-shell`: prepare the instance, then run the guest's shell,
 /// again after the instance stops or is deleted, so sessions survive that.
 pub async fn guest_shell(args: GuestShellArgs) -> i32 {
-    let Ok(pane) = std::env::var("BTMUX_PANE_ID") else {
-        return fail("BTMUX_PANE_ID is unset");
+    let Ok(pane) = std::env::var("OODI_PANE_ID") else {
+        return fail("OODI_PANE_ID is unset");
     };
     loop {
         // Until the shell runs, nothing reads typed keys.
@@ -1262,7 +1262,7 @@ pub async fn guest_shell(args: GuestShellArgs) -> i32 {
         eprint!(
             "\x1b[0m\x1b[?1049l\x1b[?25h\x1b[?2004l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l"
         );
-        eprint!("\r\n\x1b[33mbtmux: {why}.\x1b[0m Press Enter to {verb} it again.\r\n");
+        eprint!("\r\n\x1b[33moodi: {why}.\x1b[0m Press Enter to {verb} it again.\r\n");
         discard_input();
         let mut line = String::new();
         if !matches!(std::io::stdin().read_line(&mut line), Ok(1..)) {
@@ -1305,22 +1305,22 @@ async fn enter(args: &GuestShellArgs, pane: &str) -> Result<Command, String> {
         }
     }
     command.args([
-        format!("BTMUX_PANE_ID={pane}"),
-        format!("BTMUX_API_URL={}", bridge.url),
+        format!("OODI_PANE_ID={pane}"),
+        format!("OODI_API_URL={}", bridge.url),
         format!(
-            "BTMUX_OTEL_ENDPOINT={}/api/panes/{pane}/telemetry",
+            "OODI_OTEL_ENDPOINT={}/api/panes/{pane}/telemetry",
             bridge.url
         ),
-        format!("BTMUX_BIN={GUEST_BIN}"),
+        format!("OODI_BIN={GUEST_BIN}"),
     ]);
-    if let Ok(popup) = std::env::var("BTMUX_POPUP_ID") {
-        command.arg(format!("BTMUX_POPUP_ID={popup}"));
+    if let Ok(popup) = std::env::var("OODI_POPUP_ID") {
+        command.arg(format!("OODI_POPUP_ID={popup}"));
     }
     command.args([
         "sh",
         "-c",
         &format!(
-            r#"BTMUX_AUTH_TOKEN=$(cat ~/{GUEST_TOKEN}) && export BTMUX_AUTH_TOKEN && exec "$@""#
+            r#"OODI_AUTH_TOKEN=$(cat ~/{GUEST_TOKEN}) && export OODI_AUTH_TOKEN && exec "$@""#
         ),
         "sh",
     ]);
@@ -1439,7 +1439,7 @@ impl Drop for NoEcho {
 
 /// Show the error until a key is pressed, then exit, closing the pane.
 fn fail(error: &str) -> i32 {
-    eprintln!("\x1b[31mbtmux: {error}\x1b[0m\r\nPress Enter to close this pane.");
+    eprintln!("\x1b[31moodi: {error}\x1b[0m\r\nPress Enter to close this pane.");
     discard_input();
     let mut line = String::new();
     let _ = std::io::stdin().read_line(&mut line);
@@ -1691,8 +1691,8 @@ impl GuestAgents {
 
 /// Read the interactive login shell's PATH without running any agent.
 async fn installed_chat_agents(instance: &str, shell: GuestShell) -> Option<Vec<AgentCli>> {
-    const READY: &str = "btmux-chat-agents";
-    const MARKER: &str = "btmux-chat-agent:";
+    const READY: &str = "oodi-chat-agents";
+    const MARKER: &str = "oodi-chat-agent:";
     let programs = crate::chat::agents::ALL.map(AgentCli::program).join(" ");
     let script = format!(
         r#"exec /bin/sh -c 'echo {READY}; for agent in {programs}; do
@@ -1707,7 +1707,7 @@ async fn installed_chat_agents(instance: &str, shell: GuestShell) -> Option<Vec<
             "--",
             "env",
             "TERM=xterm-256color",
-            "TERM_PROGRAM=btmux",
+            "TERM_PROGRAM=oodi",
             shell.name(),
             "-l",
             "-i",
@@ -1913,7 +1913,7 @@ async fn listen(address: IpAddr) -> Result<String, String> {
     Ok(url)
 }
 
-/// `POST /api/multipass/bridge`, from `btmux guest-shell` with the host token.
+/// `POST /api/multipass/bridge`, from `oodi guest-shell` with the host token.
 pub async fn api_bridge(Json(request): Json<BridgeRequest>) -> axum::response::Response {
     let Some(token) = crate::auth::guest_token() else {
         return (StatusCode::SERVICE_UNAVAILABLE, "no guest token").into_response();
@@ -1956,7 +1956,7 @@ mod tests {
 
     fn guest(mounts: &[&str]) -> Guest {
         Guest {
-            instance: "btmux-sandbox".into(),
+            instance: "oodi-sandbox".into(),
             mounts: std::sync::RwLock::new(mounts.iter().map(|m| m.to_string()).collect()),
             shell: GuestShell::Fish,
             config: MultipassConfig::default(),
@@ -2009,8 +2009,8 @@ mod tests {
     #[test]
     fn maps_guest_cwds_under_mounts() {
         let guest = guest(&["/src/app"]);
-        assert!(guest.is_host("btmux-sandbox"));
-        assert!(guest.is_host("BTMUX-SANDBOX.localdomain"));
+        assert!(guest.is_host("oodi-sandbox"));
+        assert!(guest.is_host("OODI-SANDBOX.localdomain"));
         assert!(!guest.is_host("elsewhere"));
         assert!(guest.mounted("/src/app/lib"));
         assert!(!guest.mounted("/src/application"));
@@ -2061,16 +2061,16 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn mounts_the_repository_a_linked_worktree_needs() {
-        let parent = std::env::temp_dir().join(format!("btmux-mounts-{}", uuid::Uuid::new_v4()));
+        let parent = std::env::temp_dir().join(format!("oodi-mounts-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&parent).unwrap();
         let parent = parent.canonicalize().unwrap();
         let git = |dir: &Path, args: &[&str]| {
             let status = Command::new("git")
                 .args([
                     "-c",
-                    "user.name=btmux",
+                    "user.name=oodi",
                     "-c",
-                    "user.email=btmux@example.invalid",
+                    "user.email=oodi@example.invalid",
                 ])
                 .args(args)
                 .current_dir(dir)
@@ -2143,7 +2143,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn copies_home_files_following_links() {
-        let root = std::env::temp_dir().join(format!("btmux-copy-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("oodi-copy-{}", uuid::Uuid::new_v4()));
         let home = root.join("home");
         let store = root.join("store");
         std::fs::create_dir_all(home.join(".config/fish")).unwrap();
@@ -2199,7 +2199,7 @@ mod tests {
         assert!(check_mount("~").is_err());
         assert!(check_mount("/").is_err());
         assert!(check_mount("relative").is_err());
-        let dir = std::env::temp_dir().join(format!("btmux-mount-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-mount-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&dir).unwrap();
         assert!(check_mount(&dir.to_string_lossy()).is_ok());
         std::fs::remove_dir(dir).unwrap();

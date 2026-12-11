@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::BtmuxMcpServer;
+use super::OodiMcpServer;
 use crate::api;
 use crate::automation;
 use crate::pty::screen::MAX_CAPTURE_HISTORY;
@@ -185,7 +185,7 @@ enum TaskActionName {
     ResolveConflicts,
     /// Ask GitHub to merge the pull request.
     Merge,
-    /// Set `merge`: auto merges once checks pass; manual leaves it to the user, taking back a merge btmux asked for.
+    /// Set `merge`: auto merges once checks pass; manual leaves it to the user, taking back a merge oodi asked for.
     SetMerge,
     /// Add `stages` after the task's review stages; a task ready to merge goes back to review.
     AddStages,
@@ -347,9 +347,9 @@ struct OpenInEditorParams {
 }
 
 #[tool_router(vis = "pub(crate)")]
-impl BtmuxMcpServer {
+impl OodiMcpServer {
     #[tool(
-        description = "List the files open in btmux's native editor (in any pane or browser tab), with whether each has unsaved changes or changed on disk, its language, and its language servers' state."
+        description = "List the files open in oodi's native editor (in any pane or browser tab), with whether each has unsaved changes or changed on disk, its language, and its language servers' state."
     )]
     async fn editor_buffers(&self) -> Result<CallToolResult, ErrorData> {
         ok_json(crate::native_editor::buffers())
@@ -392,7 +392,7 @@ impl BtmuxMcpServer {
     }
 
     #[tool(
-        description = "List all sessions: id, name, runtime, and owner (set on system sessions btmux keeps for an epic, which can't be renamed)."
+        description = "List all sessions: id, name, runtime, and owner (set on system sessions oodi keeps for an epic, which can't be renamed)."
     )]
     async fn list_sessions(&self) -> Result<CallToolResult, ErrorData> {
         let mgr = self.state.read().await;
@@ -1009,7 +1009,7 @@ impl BtmuxMcpServer {
     }
 
     #[tool(
-        description = "Create an epic: a group of tasks toward one outcome, sharing a folder of Markdown docs in btmux's state (a Git repository) that every prompt of its tasks' agents quotes. The body becomes the folder's index.md. Tasks join it with create_task's `epic`. With `planner`, an agent in a workspace in `repo` splits the goal into draft tasks (started by it only with `planner_starts`); `from_workspace` makes a standalone workspace's agent the planner instead. Returns the epic, with its folder (`dir`). Create one only when the user asked for it."
+        description = "Create an epic: a group of tasks toward one outcome, sharing a folder of Markdown docs in oodi's state (a Git repository) that every prompt of its tasks' agents quotes. The body becomes the folder's index.md. Tasks join it with create_task's `epic`. With `planner`, an agent in a workspace in `repo` splits the goal into draft tasks (started by it only with `planner_starts`); `from_workspace` makes a standalone workspace's agent the planner instead. Returns the epic, with its folder (`dir`). Create one only when the user asked for it."
     )]
     async fn create_epic(
         &self,
@@ -1138,7 +1138,7 @@ impl BtmuxMcpServer {
     }
 
     #[tool(
-        description = "Clean up a standalone workspace: stop its agents, close its panes, and remove its worktree, window, and branch (only one btmux created). Refused, listing what would be lost, while it has uncommitted changes, commits no other branch, tag, or remote branch has on the branch it deletes (none with keep_branch) or on a detached HEAD, programs running in its panes, or Git can't tell; force cleans up anyway. Clean up only when the user asked for it, and force only when they accepted the loss."
+        description = "Clean up a standalone workspace: stop its agents, close its panes, and remove its worktree, window, and branch (only one oodi created). Refused, listing what would be lost, while it has uncommitted changes, commits no other branch, tag, or remote branch has on the branch it deletes (none with keep_branch) or on a detached HEAD, programs running in its panes, or Git can't tell; force cleans up anyway. Clean up only when the user asked for it, and force only when they accepted the loss."
     )]
     async fn clean_up_workspace(
         &self,
@@ -1192,7 +1192,7 @@ impl BtmuxMcpServer {
     }
 
     #[tool(
-        description = "Describe the machine btmux and its shells run on, fastfetch-style: user, host name, OS, hardware model, kernel, uptime, default shell, CPU, memory, swap, disks, local IPv4 addresses, load average, process count, and locale. Sizes are in bytes, uptime in seconds."
+        description = "Describe the machine oodi and its shells run on, fastfetch-style: user, host name, OS, hardware model, kernel, uptime, default shell, CPU, memory, swap, disks, local IPv4 addresses, load average, process count, and locale. Sizes are in bytes, uptime in seconds."
     )]
     async fn system_info(&self) -> Result<CallToolResult, ErrorData> {
         ok_json(crate::system_info::report(&self.state).await)
@@ -1224,9 +1224,9 @@ impl BtmuxMcpServer {
 }
 
 #[tool_handler(router = self.tool_router)]
-impl ServerHandler for BtmuxMcpServer {
+impl ServerHandler for OodiMcpServer {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_instructions("Control btmux (browser-based tmux) sessions, windows, and panes.")
+            .with_instructions("Control oodi (browser-based tmux) sessions, windows, and panes.")
     }
 }

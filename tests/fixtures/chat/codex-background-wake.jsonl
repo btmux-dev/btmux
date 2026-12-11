@@ -1,5 +1,5 @@
 # Recorded from the real CLI (codex 0.174.0 --enable wake_on_agent_messages, a sub-agent whose end starts a turn), scrubbed: ids renumbered, paths shortened, noise, deltas, and polling dropped.
->> {"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "btmux", "version": "0"}, "capabilities": {"experimentalApi": true}}}
+>> {"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "oodi", "version": "0"}, "capabilities": {"experimentalApi": true}}}
 >> {"method": "initialized"}
 >> {"id": 2, "method": "thread/start", "params": {"cwd": "/work", "approvalPolicy": "untrusted", "sandbox": "workspace-write"}}
 << {"id": 1, "result": {"platformFamily": "unix", "platformOs": "macos"}}

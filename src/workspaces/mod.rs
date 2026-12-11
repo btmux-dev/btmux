@@ -131,7 +131,7 @@ pub struct WorkspaceAgent {
     pub chat_id: Option<Uuid>,
     /// Why it couldn't start.
     pub error: Option<String>,
-    /// When btmux last started it in `pane_id` (Unix seconds), so a program
+    /// When oodi last started it in `pane_id` (Unix seconds), so a program
     /// there soon after is taken for it until it reports.
     #[serde(default)]
     #[cfg_attr(test, ts(type = "number | null"))]
@@ -537,7 +537,7 @@ mod tests {
 
     #[test]
     fn numbers_from_one_and_saves_changes() {
-        let dir = std::env::temp_dir().join(format!("btmux-ws-{}", Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-ws-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(FILE_NAME);
         let (events, mut rx) = broadcast::channel(16);

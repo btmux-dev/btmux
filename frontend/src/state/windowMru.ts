@@ -7,7 +7,7 @@
 
 import { WindowState, WindowSort } from './types';
 
-const WINDOW_MRU_KEY = 'btmux-window-mru';
+const WINDOW_MRU_KEY = 'oodi-window-mru';
 
 export function getWindowMruOrder(): string[] {
   try {
@@ -30,7 +30,7 @@ export function recordWindowMruVisit(windowId: string): void {
 }
 
 /** Event name dispatched on the window MRU changing; StatusBar subscribes. */
-export const WINDOW_MRU_EVENT = 'btmux-window-mru-change';
+export const WINDOW_MRU_EVENT = 'oodi-window-mru-change';
 
 /** A window paired with its stable backend index (its position in the server's
  *  `session.windows`). Sorting is display-only, so `switch_window` still needs

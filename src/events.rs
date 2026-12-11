@@ -1,4 +1,4 @@
-//! `GET /api/events` and `btmux events`: server changes as newline-delimited
+//! `GET /api/events` and `oodi events`: server changes as newline-delimited
 //! JSON. One [`Feed`] per server translates the control socket's broadcast
 //! into typed events once: `State` snapshots are diffed against the last
 //! (sessions, windows, panes, agent states), widget and popup lists too, and
@@ -167,7 +167,7 @@ pub enum EventKind {
         previous: AgentState,
         status: AgentStatus,
     },
-    /// An agent hook or `btmux` alert for a pane, or a task needing the user there.
+    /// An agent hook or `oodi` alert for a pane, or a task needing the user there.
     PaneNotification {
         #[serde(flatten)]
         at: PaneRef,
@@ -176,13 +176,13 @@ pub enum EventKind {
         title: Option<String>,
         body: Option<String>,
     },
-    /// `btmux send-notification`, `POST /api/notify`, or a task needing the user.
+    /// `oodi send-notification`, `POST /api/notify`, or a task needing the user.
     Notification {
         level: NotificationLevel,
         title: String,
         body: Option<String>,
     },
-    /// A `btmux pick`, `confirm`, or `input` opened over the pane, or over
+    /// An `oodi pick`, `confirm`, or `input` opened over the pane, or over
     /// its popup `popup_id`.
     WidgetOpened {
         #[serde(flatten)]
@@ -963,7 +963,7 @@ enum Stop {
     Lost { error: String, connected: bool },
 }
 
-/// `btmux events`: prints events until interrupted, reconnecting after drops
+/// `oodi events`: prints events until interrupted, reconnecting after drops
 /// (an upgrade or restart). Returns the exit code.
 pub async fn run(profile: Option<&str>, session: Option<String>, json: bool) -> i32 {
     let mut session = session;
@@ -973,17 +973,17 @@ pub async fn run(profile: Option<&str>, session: Option<String>, json: bool) -> 
         match stream_once(profile, &mut session, &mut format, reconnecting).await {
             Stop::Done => return 0,
             Stop::Fatal(error) => {
-                eprintln!("btmux: {error}");
+                eprintln!("oodi: {error}");
                 return 1;
             }
             Stop::Lost { error, connected } => {
                 // A server that never answered isn't one to wait for.
                 if !connected && !reconnecting {
-                    eprintln!("btmux: {error}");
+                    eprintln!("oodi: {error}");
                     return 1;
                 }
                 if connected {
-                    eprintln!("btmux: lost the server ({error}); reconnecting");
+                    eprintln!("oodi: lost the server ({error}); reconnecting");
                 }
                 reconnecting = true;
                 tokio::select! {
@@ -1038,7 +1038,7 @@ async fn stream_once(
     }
     // The filtered session closed while the connection was down.
     if status == reqwest::StatusCode::NOT_FOUND && reconnecting && session.is_some() {
-        eprintln!("btmux: the session closed");
+        eprintln!("oodi: the session closed");
         return Stop::Done;
     }
     if !status.is_success() {
@@ -1220,7 +1220,7 @@ fn human(event: &Value, offset: time::UtcOffset) -> String {
         "ready" => {
             let sessions = event["sessions"].as_array().map_or(0, Vec::len);
             let plural = if sessions == 1 { "" } else { "s" };
-            format!("btmux {}, {sessions} session{plural}", text("version"))
+            format!("oodi {}, {sessions} session{plural}", text("version"))
         }
         "resync" => "fell behind; events were lost".into(),
         "session_renamed" | "window_renamed" => format!("was {}", text("old_name")),

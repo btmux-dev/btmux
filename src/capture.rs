@@ -16,7 +16,7 @@ use crate::popup::{PopupCommand, Spawn};
 use crate::session::EditorViewOp;
 use crate::AppState;
 
-const DIR_PREFIX: &str = "btmux-capture-";
+const DIR_PREFIX: &str = "oodi-capture-";
 
 /// The captures this server made, so that only they are ever deleted.
 /// Handed off on upgrade.

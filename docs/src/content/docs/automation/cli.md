@@ -4,16 +4,16 @@ sidebar:
   order: 2
 ---
 
-`btmux` supports a subset of tmux commands, including familiar aliases and
-flags. Commands target the current pane's server or, outside btmux, the
+`oodi` supports a subset of tmux commands, including familiar aliases and
+flags. Commands target the current pane's server or, outside oodi, the
 running server for `--profile`. See [All commands](../configuration/commands.md).
 
 ```sh
-btmux list-panes -F '#{pane_index} #{pane_id} #{pane_current_path}'
-pane=$(btmux split-window -h -d -c "$PWD")
-btmux send-keys -t "$pane" 'npm test' Enter
-btmux capture-pane -p -t "$pane" -S -200
-btmux kill-pane -t "$pane"
+oodi list-panes -F '#{pane_index} #{pane_id} #{pane_current_path}'
+pane=$(oodi split-window -h -d -c "$PWD")
+oodi send-keys -t "$pane" 'npm test' Enter
+oodi capture-pane -p -t "$pane" -S -200
+oodi kill-pane -t "$pane"
 ```
 
 | Command                      | Flags                            |
@@ -38,14 +38,14 @@ btmux kill-pane -t "$pane"
 | `wait-exit`                  | `-t --timeout`                   |
 | `display-popup` (`popup`)    | `-t -d -e -T -E`; see [Popups](popups.md) |
 
-Coding agents learn these commands from the btmux skill; see
+Coding agents learn these commands from the oodi skill; see
 [agent setup](../agents/index.md#setup).
 
 ## Differences from tmux
 
 - `-t` takes a pane, window, or session ID, or `SESSION[:WINDOW[.PANE]]` by
   name or index. An empty part is the current one (`:1`, `:.2`, `work:`).
-  Without `-t`, the target is the pane the command runs in (`BTMUX_PANE_ID`).
+  Without `-t`, the target is the pane the command runs in (`OODI_PANE_ID`).
   Pane indexes follow the layout, as `<prefix> + q` shows them.
 - `new-session`, `new-window`, and `split-window` print the new pane's ID, as
   tmux does with `-P -F '#{pane_id}'`. Sessions are always detached.
@@ -66,11 +66,11 @@ Scripts and agents can run a command in its own pane and get its exit
 status, unlike typing it with `send-keys`, which can't tell when it finished.
 
 ```sh
-btmux new-window -d -n tests --wait -- cargo test   # exits with the tests' status
-pane=$(btmux split-window -h -d --keep-open 'npm run build')
-btmux wait-exit -t "$pane" --timeout 600            # its status; 124 on timeout
-btmux capture-pane -p -t "$pane" -S -               # its output, after it exits
-btmux kill-pane -t "$pane"
+oodi new-window -d -n tests --wait -- cargo test   # exits with the tests' status
+pane=$(oodi split-window -h -d --keep-open 'npm run build')
+oodi wait-exit -t "$pane" --timeout 600            # its status; 124 on timeout
+oodi capture-pane -p -t "$pane" -S -               # its output, after it exits
+oodi kill-pane -t "$pane"
 ```
 
 - `new-window` and `split-window` run COMMAND, the arguments after the flags,
@@ -103,11 +103,11 @@ btmux kill-pane -t "$pane"
 - A pane that closed in the last 5 minutes still reports its status, so `-t`
   takes a closed pane's ID; the server keeps the last 256 of them. A wait
   already running when its pane closes always gets the status. Waits
-  continue across `btmux upgrade`, and a kept pane keeps its output and
+  continue across `oodi upgrade`, and a kept pane keeps its output and
   status through one. A restart ends the command: its pane comes back as a
   shell under a new ID, so a wait across it exits 1.
 
-`btmux wait` is a different command: it waits for an
+`oodi wait` is a different command: it waits for an
 [agent's state](../agents/orchestrating.md).
 
 ## Worktrees
@@ -123,25 +123,25 @@ btmux kill-pane -t "$pane"
 
 ## Shell completions
 
-`btmux completions <shell>` prints a completion script for bash, fish, zsh,
+`oodi completions <shell>` prints a completion script for bash, fish, zsh,
 PowerShell, or Elvish. Save it in your shell's completion directory:
 
 ```sh
 # fish
-btmux completions fish > ~/.config/fish/completions/btmux.fish
+oodi completions fish > ~/.config/fish/completions/oodi.fish
 
 # zsh: add ~/.zfunc to fpath before compinit runs in ~/.zshrc
-mkdir -p ~/.zfunc && btmux completions zsh > ~/.zfunc/_btmux
+mkdir -p ~/.zfunc && oodi completions zsh > ~/.zfunc/_oodi
 
 # bash
 mkdir -p ~/.local/share/bash-completion/completions
-btmux completions bash > ~/.local/share/bash-completion/completions/btmux
+oodi completions bash > ~/.local/share/bash-completion/completions/oodi
 ```
 
 ```powershell
 # PowerShell: load completions from your profile
-Add-Content $PROFILE 'btmux completions powershell | Out-String | Invoke-Expression'
+Add-Content $PROFILE 'oodi completions powershell | Out-String | Invoke-Expression'
 ```
 
-Regenerate the script after updating btmux. The
+Regenerate the script after updating oodi. The
 [Home Manager module](../start/installation.mdx#nix) installs completions itself.

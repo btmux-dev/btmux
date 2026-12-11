@@ -26,9 +26,9 @@
    weight; the remaps reach Astryx components that set body font or weight. */
 .btm-mono {
   --font-family-body: var(--font-family-code);
-  --font-weight-normal: var(--btmux-font-weight);
+  --font-weight-normal: var(--oodi-font-weight);
   font-family: var(--font-family-code);
-  font-weight: var(--btmux-font-weight);
+  font-weight: var(--oodi-font-weight);
   font-variant-numeric: tabular-nums;
 }
 
@@ -88,7 +88,7 @@
   border-radius: var(--radius-inner);
 }
 
-/* btmux wordmark: Geist Pixel only shows its grid at large sizes. The
+/* oodi wordmark: Geist Pixel only shows its grid at large sizes. The
    variables size SideNavHeading's inner heading. */
 .btm-brand {
   --text-large-size: 40px;
@@ -106,8 +106,8 @@
    preflight gives pre/code the default mono family, which can also change the
    apparent weight when the configured family or weight is lighter. */
 .file-preview-content {
-  font-family: var(--btmux-font);
-  font-weight: var(--btmux-font-weight);
+  font-family: var(--oodi-font);
+  font-weight: var(--oodi-font-weight);
 }
 
 .file-preview-content :where(pre, code) {
@@ -115,7 +115,7 @@
   font-weight: inherit;
 }
 
-/* btmux chrome animations (command sheet, keybinding/switcher modals). */
+/* oodi chrome animations (command sheet, keybinding/switcher modals). */
 @keyframes btm-blink {
   0%,
   49% {
@@ -733,7 +733,7 @@ dialog.btm-side-nav > .astryx-mobile-nav-drawer {
   border-inline-width: 0;
 }
 
-/* wterm host: fills the pane; btmux draws the chrome. */
+/* wterm host: fills the pane; oodi draws the chrome. */
 .wterm.btm-wterm {
   position: absolute;
   inset: 0;

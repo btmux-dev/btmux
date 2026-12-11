@@ -1,5 +1,5 @@
-//! Forges btmux shows pull requests from and opens them on: GitHub, GitLab,
-//! and Gitea, each through its CLI (`gh`, `glab`, `gt`), so btmux never reads
+//! Forges oodi shows pull requests from and opens them on: GitHub, GitLab,
+//! and Gitea, each through its CLI (`gh`, `glab`, `gt`), so oodi never reads
 //! a credential. Only each forge's own site and configured hosts are asked.
 use std::ffi::OsString;
 use std::path::Path;
@@ -70,7 +70,7 @@ impl Forge {
     }
 }
 
-/// The hosts btmux asks, per forge, besides each forge's own site.
+/// The hosts oodi asks, per forge, besides each forge's own site.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Hosts {
     pub github: Vec<String>,

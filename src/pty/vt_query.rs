@@ -494,7 +494,7 @@ impl VtQueryInterceptor {
 
             // ── XTVERSION: CSI > 0 q ──
             (Some(b'>'), b'q', []) if param_body.is_empty() || param_body == b"0" => {
-                Action::Answer(b"\x1bP>|btmux(0)\x1b\\".to_vec())
+                Action::Answer(b"\x1bP>|oodi(0)\x1b\\".to_vec())
             }
 
             // ── DECRPM: CSI ? <Ps> $ p (request mode) ──
@@ -1068,7 +1068,7 @@ mod tests {
         let result = interceptor.feed(b"\x1b[>0q");
         assert_eq!(result.scrollback, b"");
         assert_eq!(result.broadcast, b"");
-        assert_eq!(result.responses, vec![b"\x1bP>|btmux(0)\x1b\\" as &[u8]]);
+        assert_eq!(result.responses, vec![b"\x1bP>|oodi(0)\x1b\\" as &[u8]]);
     }
 
     #[test]

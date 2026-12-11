@@ -4,7 +4,7 @@ This file provides guidance to AI agents when working with code in this reposito
 
 ## What this is
 
-btmux is a browser-based tmux. A Rust/axum backend owns real PTYs and the
+oodi is a browser-based tmux. A Rust/axum backend owns real PTYs and the
 session/window/pane tree; a React + TypeScript frontend renders panes with
 wterm (`@wterm/dom`, a DOM renderer) on libghostty compiled to WASM
 (`@wterm/ghostty`). The same authenticated server also
@@ -23,9 +23,9 @@ The `justfile` is the source of truth (`just` lists all recipes). Common ones:
 - `just build` — production build: frontend → `frontend/dist`, then `cargo build --release`.
 - `just run` — release binary serving the built frontend.
 - `just install` — production build + `cargo install --path .`
-- `just vm <cmd>` — Ubuntu VM via Multipass (`scripts/vm.sh`, `scripts/vm-cloud-init.yaml`) for Linux testing and clean demos. `up` creates it; `deploy` builds this working tree in the VM, `release [TAG]` installs a release binary, and both (re)start btmux as a systemd user service on `0.0.0.0:8004` (in-place `btmux upgrade` when running); `info` prints the host-reachable URL and token; `shell`, `stop`, `delete`.
+- `just vm <cmd>` — Ubuntu VM via Multipass (`scripts/vm.sh`, `scripts/vm-cloud-init.yaml`) for Linux testing and clean demos. `up` creates it; `deploy` builds this working tree in the VM, `release [TAG]` installs a release binary, and both (re)start oodi as a systemd user service on `0.0.0.0:8004` (in-place `oodi upgrade` when running); `info` prints the host-reachable URL and token; `shell`, `stop`, `delete`.
 - `just fmt` (alias `just format`) — format the whole codebase (`cargo fmt` + prettier). **Always run this before committing.**
-- `just nix-frontend-deps` — regenerate `nix/frontend-deps.nix` (bun2nix) after `frontend/bun.lock` changes; CI fails when it is stale. The flake's `source` package (`nix/source-package.nix`) builds btmux from the checkout with it: the frontend in its own derivation, then Cargo with `BTMUX_PREBUILT_FRONTEND` set, which makes `build.rs` use that `frontend/dist` instead of running Bun.
+- `just nix-frontend-deps` — regenerate `nix/frontend-deps.nix` (bun2nix) after `frontend/bun.lock` changes; CI fails when it is stale. The flake's `source` package (`nix/source-package.nix`) builds oodi from the checkout with it: the frontend in its own derivation, then Cargo with `OODI_PREBUILT_FRONTEND` set, which makes `build.rs` use that `frontend/dist` instead of running Bun.
 
 `just test` runs the Rust regression suite. `just protocol` regenerates the frontend
 wire types and the REST API's OpenAPI document (`docs/public/openapi.json`); the
@@ -47,7 +47,7 @@ printed per file as it ends. Stacks put a fake
 to the stack's `multipass` dir (`sandbox-browser-test.ts`), so no test starts a VM,
 a fake `agy`, whose `--version` waits while the stack's `agy/hold` exists,
 and a fake `grok`;
-its `test-editor` is the server's `$EDITOR`. They set `BTMUX_NO_UPDATE_CHECK`,
+its `test-editor` is the server's `$EDITOR`. They set `OODI_NO_UPDATE_CHECK`,
 so no stack asks GitHub for releases (tests set update status themselves). Stack shells read `shrc` in the
 stack's config dir (`ENV`) if a file writes one. Async page predicates must
 use `waitForAsync` (`browser-test-utils.ts`): `page.waitForFunction` treats a
@@ -74,7 +74,7 @@ commit, and for no finite animation to run. `command(page, msg)` sends a
 control command on the page's socket and returns once its result (and state)
 arrived. Use `waitForAsync` or locator waits for page conditions and `poll`
 for ones in the test process (files, logs, REST replies). These use a test
-hook Vite installs only for the stack (`VITE_BTMUX_TEST`). Stacks write
+hook Vite installs only for the stack (`VITE_OODI_TEST`). Stacks write
 `animations = false` into config.toml; a file testing motion opts back in
 with a `// browser-test-stack: animations` line, and tests rewrite the config
 with `writeConfig`, which keeps the setting; the server reloads it later,
@@ -116,7 +116,7 @@ A recording holds the whole DOM, not just what shows, so it rewrites text
 naming the home directory and fails if the home, the user's name, or the token
 remain; it keeps the fonts and images the page loaded beside it, under content
 hashes, and points other stack URLs nowhere. Pages embed one as
-`<btmux-demo name="…" label="…">` (`docs/src/scripts/demo-player.ts`), which
+`<oodi-demo name="…" label="…">` (`docs/src/scripts/demo-player.ts`), which
 hides itself without a recording. Recordings live in the `media` prerelease, not
 Git: `just docs-demos-upload` publishes `docs/public/demos`, and the docs
 workflow downloads it.
@@ -160,7 +160,7 @@ derived from each browser tab's URL, so session navigation is per-tab.
 
    **Broadcast fan-out:** `SessionManager` owns a `tokio::sync::broadcast::Sender<String>` (`events()`) carrying pre-serialized `ServerMessage` JSON. Every control socket subscribes to that stream, so a mutation in one browser tab, a REST/MCP call, a config reload, or an agent notification reaches _all_ tabs. On connect a socket is also sent its current `Config` + `State` directly so it doesn't wait for the next event. `ServerMessage` includes `State { sessions, all_sessions }` (`Vec<SessionSummary>` for the StatusBar/picker + `Vec<SessionSnapshot>` with full window/layout data), `Config`, `Toast`, pane notification/clear messages, and per-request `CommandResult` replies. `request_id` command results go only to the originating socket.
 
-2. **`/ws/pane/{pane_id}?cols=&rows=`** (`src/ws/pane_io.rs`) — one socket **per visible pane**, carrying raw terminal bytes. Binary frames = PTY I/O; a JSON text frame `{type:"resize",cols,rows}` reports the viewer's size, `{type:"claim"}` makes it the size owner, and `{type:"watch_input",on}` asks for `input_mode` reports (see *Key overlay*); other text frames are ignored. The server sends `{type:"owner",owner}` before the replay and whenever ownership changes. On connect, a checkpoint and journal are replayed, followed by `ready`. The browser accepts input only after this initial replay completes. Runs of output go out merged, up to 1 MiB per frame (`coalesce`). On relayed sockets (btmux connect), output is compressed: a `{type:"compression",format:"deflate-raw"}` frame comes first, then each binary frame is a u32 uncompressed length plus the next sync-flushed piece of one deflate stream (`connect::PaneDeflater`), which `lib/paneSocket.ts` inflates in order with the text frames.
+2. **`/ws/pane/{pane_id}?cols=&rows=`** (`src/ws/pane_io.rs`) — one socket **per visible pane**, carrying raw terminal bytes. Binary frames = PTY I/O; a JSON text frame `{type:"resize",cols,rows}` reports the viewer's size, `{type:"claim"}` makes it the size owner, and `{type:"watch_input",on}` asks for `input_mode` reports (see *Key overlay*); other text frames are ignored. The server sends `{type:"owner",owner}` before the replay and whenever ownership changes. On connect, a checkpoint and journal are replayed, followed by `ready`. The browser accepts input only after this initial replay completes. Runs of output go out merged, up to 1 MiB per frame (`coalesce`). On relayed sockets (oodi connect), output is compressed: a `{type:"compression",format:"deflate-raw"}` frame comes first, then each binary frame is a u32 uncompressed length plus the next sync-flushed piece of one deflate stream (`connect::PaneDeflater`), which `lib/paneSocket.ts` inflates in order with the text frames.
 
    `?mirror=1` creates a read-only attachment for Recent windows and Agents view thumbnails. Mirrors receive output and ordered size frames but never resize or write to the PTY. A `{type:"current_size",cols,rows}` frame precedes the replay, whose `size` frames walk the pane's resize history; the Agents view lays out tiles from that frame and `size` frames after `ready`.
 
@@ -176,22 +176,22 @@ derived from each browser tab's URL, so session navigation is per-tab.
 
 8. **`/ws/panes/{pane_id}/agent-host`** and **`/ws/chat/{pane_id}`** (`src/chat/sockets.rs`) — a chat's host and the browsers following it. See *Chat* below.
 
-REST handlers and MCP tools share the same `SessionManager`; structural mutations must call `broadcast_state` so browser tabs stay synchronized. REST lives under `/api` and includes session/window/pane/layout operations, pane input/output, notifications, and raw local-file serving. Automation routes carry a test-only `utoipa::path` attribute giving their statuses and response bodies, collected in `api/openapi.rs`, which also lists the routes left out (`UNDOCUMENTED`); its tests check the document against the router, the sources, and real replies. `GET /api/openapi.json` serves it, and the docs render it as the API reference and list its operations in the REST API page (`docs/src/remark-api-endpoints.mjs`). `GET /api/system` (`system_info.rs`) reports the server host fastfetch-style (`sysinfo`, plus `ioreg` for the Mac model name and the shell's `--version`) for the About dialog's System tab and the `system_info` MCP tool, which adds what the browser reports about its own machine (`lib/clientInfo.ts`). `GET /api/health` (`health.rs`) finds the optional programs btmux uses and runs each one's version command in its own process group (a job on Windows), killed whole on timeout or cancellation since wrappers wait on children. The About dialog's Health tab reads `GET /api/health/stream` instead: newline-delimited JSON naming every check first (`HealthEvent::Plan`), then each result as it finishes, so rows fill in; it adds what the browser supports. MCP is mounted at `/mcp`, with rmcp's own Host check off in favor of `auth.rs`; tools cover session/window/pane lifecycle, `send_keys` (text plus tmux-style key names), `read_pane_output` (the rendered screen or scrollback), `run_command`, `system_info`, and agents (`list_agents`, `wait_for_agent`, `send_prompt`). `automation.rs` implements the pane and agent operations that REST, MCP, and the `btmux agents`/`wait` commands share; waits recheck agent status on each state broadcast. `run_command` appends Enter, captures ANSI-stripped output until 400 ms of quiet by default, and has a 15 s default timeout; quiet output does not prove process exit.
+REST handlers and MCP tools share the same `SessionManager`; structural mutations must call `broadcast_state` so browser tabs stay synchronized. REST lives under `/api` and includes session/window/pane/layout operations, pane input/output, notifications, and raw local-file serving. Automation routes carry a test-only `utoipa::path` attribute giving their statuses and response bodies, collected in `api/openapi.rs`, which also lists the routes left out (`UNDOCUMENTED`); its tests check the document against the router, the sources, and real replies. `GET /api/openapi.json` serves it, and the docs render it as the API reference and list its operations in the REST API page (`docs/src/remark-api-endpoints.mjs`). `GET /api/system` (`system_info.rs`) reports the server host fastfetch-style (`sysinfo`, plus `ioreg` for the Mac model name and the shell's `--version`) for the About dialog's System tab and the `system_info` MCP tool, which adds what the browser reports about its own machine (`lib/clientInfo.ts`). `GET /api/health` (`health.rs`) finds the optional programs oodi uses and runs each one's version command in its own process group (a job on Windows), killed whole on timeout or cancellation since wrappers wait on children. The About dialog's Health tab reads `GET /api/health/stream` instead: newline-delimited JSON naming every check first (`HealthEvent::Plan`), then each result as it finishes, so rows fill in; it adds what the browser supports. MCP is mounted at `/mcp`, with rmcp's own Host check off in favor of `auth.rs`; tools cover session/window/pane lifecycle, `send_keys` (text plus tmux-style key names), `read_pane_output` (the rendered screen or scrollback), `run_command`, `system_info`, and agents (`list_agents`, `wait_for_agent`, `send_prompt`). `automation.rs` implements the pane and agent operations that REST, MCP, and the `oodi agents`/`wait` commands share; waits recheck agent status on each state broadcast. `run_command` appends Enter, captures ANSI-stripped output until 400 ms of quiet by default, and has a 15 s default timeout; quiet output does not prove process exit.
 
 ### Agent telemetry
 
-`telemetry.rs` receives OTLP/HTTP at `/api/panes/{id}/telemetry/v1/{logs,metrics}` (JSON or protobuf, optional gzip), behind `auth.rs`, and keeps per-minute numeric usage per agent and model (agents run helpers on other models; `model` is `None` for usage reported without one, like Claude's tool calls) for 24 hours in `SessionManager`. Raw log content is discarded. Closed panes keep their usage, so totals don't shrink, and the last 1024 closed can still take an agent's last export, even its first. The store is in the handoff file, so upgrades keep it; restarts clear it. Tabs get all of it as `ServerMessage::AgentTelemetry` with `replace` on connect or lag, then only changed minutes, whole values they merge by timestamp (`mergeTelemetry`), since resending a day of history on every export is too much traffic. `GET /api/telemetry` returns it too; `AgentUsageView.tsx` graphs running totals per model in the Agents view's Usage tab, in 5-minute points at the 8- and 24-hour ranges. Models keep a color by first use (`modelSlots`), so filtering never repaints one; past the five slots they fold into "Other" in charts, never in the By model table. `chartColor` in `lib/astryx-theme.ts` sets those colors' lightness and chroma from the terminal palette's hues, in an order and at shades checked for colorblind separation. Claude tokens and cost come from metrics, and its requests and tool calls from logs, so nothing counts twice; Codex and Grok Build use only logs. Metrics must be delta, which `btmux claude` requests; cumulative points are ignored with a warning, since they would need per-series state. Delta points and log records are deduplicated individually through `seen`, so late retries count once. `agent_launch.rs` implements `btmux claude`/`codex`/`grok`, which set exporter settings for one invocation from the pane's `BTMUX_OTEL_ENDPOINT` and exec the agent, with Codex's credential in `OTEL_EXPORTER_OTLP_LOGS_HEADERS` because it doesn't expand `${VAR}` in a `-c` header, and Grok's (`GROK_EXTERNAL_OTEL=1`, logs only) in `OTEL_EXPORTER_OTLP_HEADERS`, the only header variable it reads (on Windows, they spawn it, looking for `.exe`, `.cmd`, and `.bat` on `PATH`).
+`telemetry.rs` receives OTLP/HTTP at `/api/panes/{id}/telemetry/v1/{logs,metrics}` (JSON or protobuf, optional gzip), behind `auth.rs`, and keeps per-minute numeric usage per agent and model (agents run helpers on other models; `model` is `None` for usage reported without one, like Claude's tool calls) for 24 hours in `SessionManager`. Raw log content is discarded. Closed panes keep their usage, so totals don't shrink, and the last 1024 closed can still take an agent's last export, even its first. The store is in the handoff file, so upgrades keep it; restarts clear it. Tabs get all of it as `ServerMessage::AgentTelemetry` with `replace` on connect or lag, then only changed minutes, whole values they merge by timestamp (`mergeTelemetry`), since resending a day of history on every export is too much traffic. `GET /api/telemetry` returns it too; `AgentUsageView.tsx` graphs running totals per model in the Agents view's Usage tab, in 5-minute points at the 8- and 24-hour ranges. Models keep a color by first use (`modelSlots`), so filtering never repaints one; past the five slots they fold into "Other" in charts, never in the By model table. `chartColor` in `lib/astryx-theme.ts` sets those colors' lightness and chroma from the terminal palette's hues, in an order and at shades checked for colorblind separation. Claude tokens and cost come from metrics, and its requests and tool calls from logs, so nothing counts twice; Codex and Grok Build use only logs. Metrics must be delta, which `oodi claude` requests; cumulative points are ignored with a warning, since they would need per-series state. Delta points and log records are deduplicated individually through `seen`, so late retries count once. `agent_launch.rs` implements `oodi claude`/`codex`/`grok`, which set exporter settings for one invocation from the pane's `OODI_OTEL_ENDPOINT` and exec the agent, with Codex's credential in `OTEL_EXPORTER_OTLP_LOGS_HEADERS` because it doesn't expand `${VAR}` in a `-c` header, and Grok's (`GROK_EXTERNAL_OTEL=1`, logs only) in `OTEL_EXPORTER_OTLP_HEADERS`, the only header variable it reads (on Windows, they spawn it, looking for `.exe`, `.cmd`, and `.bat` on `PATH`).
 
 ### Widgets from the shell
 
-`widget.rs` implements `btmux pick` (stdin's lines become a menu; the choice goes to
+`widget.rs` implements `oodi pick` (stdin's lines become a menu; the choice goes to
 stdout, with flags named after fzf's), `confirm`, and `input`, whose text goes to
 stdout. `matches_query`, for `--select-1` and `--exit-0`, mirrors `filterPick`.
-`fzf.rs` implements `btmux fzf`, also run when linked as `fzf`: arguments it knows map
+`fzf.rs` implements `oodi fzf`, also run when linked as `fzf`: arguments it knows map
 to the same menu or are dropped; any other runs the real fzf, the first on `PATH`
 that isn't this binary, as does a failed menu, which passes on the stdin it read, and
 a query with `--select-1` or `--exit-0`, which only fzf's matching can decide.
-Marked items print in the order marked, as in fzf; `btmux pick` prints input order.
+Marked items print in the order marked, as in fzf; `oodi pick` prints input order.
 Only add to its lists what doesn't change the result a caller gets. `POST
 /api/panes/{id}/widget` stays open until the user answers; dropping it (the CLI
 died) closes the widget. `ServerMessage::Widgets` lists open widgets by id and kind
@@ -204,8 +204,8 @@ switches, with no timeout. The first `widget_answer` of the right kind wins.
 size, so filtering never moves the input. While it is open,
 `PaneTerminal.setFocusTarget` sends the pane's focus and keys to the widget, so the
 focus rules in `TerminalPane` still apply. Shells have no UI protocol like Neovim's
-`ext_popupmenu`, so menus replace the shell's own: when `btmux_pick_menus` is 1,
-`extras/fish/btmux.fish` binds Tab and Ctrl-R and wraps `cdh`, each falling back to
+`ext_popupmenu`, so menus replace the shell's own: when `oodi_pick_menus` is 1,
+`extras/fish/oodi.fish` binds Tab and Ctrl-R and wraps `cdh`, each falling back to
 fish's own when the pick fails. Tab also leaves fish to complete when its menu is
 open or with at most one candidate, and redo keeps Ctrl-R in vi and hybrid normal
 mode, also named `default`, found from fish's preset. It checks at the first prompt,
@@ -213,7 +213,7 @@ as conf.d runs before config.fish, so it changes nothing when off.
 
 ### Events and the agent skill
 
-`events.rs` serves `GET /api/events` (`btmux events`): newline-delimited
+`events.rs` serves `GET /api/events` (`oodi events`): newline-delimited
 JSON. One `Feed` per server (`SessionManager::events_feed`, started on first
 use) translates the control broadcast once: `State` snapshots are diffed
 against the last (`diff`: creations, then changes, then closings), widget and
@@ -230,31 +230,31 @@ drop (by the session ID `ready` named), fails at once if the first connection
 does, and exits once stdout's reader goes away (`poll` for `POLLOUT`, which
 macOS needs to report it).
 
-`skill.rs` implements `btmux skill setup|status|remove|show`: per agent, the
+`skill.rs` implements `oodi skill setup|status|remove|show`: per agent, the
 status hooks (`extras/*/hooks.json`), and for Claude Code, Codex,
 Antigravity CLI, and Grok Build a skill and, but for Grok Build (whose
-SessionStart hooks can't add context), a context hook. The guide is `skills/btmux/SKILL.md` (also what `npx
+SessionStart hooks can't add context), a context hook. The guide is `skills/oodi/SKILL.md` (also what `npx
 skills add` copies), which `show` prints without its frontmatter; the skill
-is a marked stub telling the agent to run `btmux skill show`, in
-`$CLAUDE_CONFIG_DIR/skills/btmux` (`~/.claude`), `~/.agents/skills/btmux`
-(Codex, Grok Build), and `~/.gemini/config/skills/btmux` (Antigravity). Removing one agent keeps the shared skill while another agent reading it has btmux's status hooks (`other_readers`). A foreign skill is a conflict without `--force` (which trashes it),
+is a marked stub telling the agent to run `oodi skill show`, in
+`$CLAUDE_CONFIG_DIR/skills/oodi` (`~/.claude`), `~/.agents/skills/oodi`
+(Codex, Grok Build), and `~/.gemini/config/skills/oodi` (Antigravity). Removing one agent keeps the shared skill while another agent reading it has oodi's status hooks (`other_readers`). A foreign skill is a conflict without `--force` (which trashes it),
 and its agent's context hook is skipped. The context hook runs the hidden
-`btmux skill context --agent NAME`, which prints
+`oodi skill context --agent NAME`, which prints
 `hookSpecificOutput.additionalContext` naming the pane. Hooks merge and remove
 through `agent_hooks.rs` (`merged`, `without`, scoped to the generated
-events), owned by a trailing marker comment (`# btmux-notify`,
-`# btmux-context`); status hooks from before the marker match exactly.
+events), owned by a trailing marker comment (`# oodi-notify`,
+`# oodi-context`); status hooks from before the marker match exactly.
 Antigravity's `~/.gemini/config/hooks.json` names whole hooks at its top
-level, so btmux owns `btmux` and `btmux-context` there (`Hooks::Named`,
-`with_named`/`without_named`) while every handler in one is marked as btmux's;
+level, so oodi owns `oodi` and `oodi-context` there (`Hooks::Named`,
+`with_named`/`without_named`) while every handler in one is marked as oodi's;
 otherwise it is the user's (a conflict on setup, kept on remove). Refreshing
 one keeps its `enabled`. Its context hook prints `injectSteps`. Its
 camelCase payloads (`hookEventName`, `conversationId`, `toolCall`) reach
 `/notify` through serde aliases; `PreInvocation` starts a turn, `Stop`'s
 `terminationReason` (any case) tells a cancel, an error, or a `MAX_*` limit
 from a finished turn, and a `Stop` with `fullyIdle: false` is ignored, as
-background tasks resume the turn. Grok Build's hooks are a file btmux owns,
-`~/.grok/hooks/btmux.json` (Grok reads hooks there even with `GROK_HOME`), with Claude Code's exact commands: Grok also
+background tasks resume the turn. Grok Build's hooks are a file oodi owns,
+`~/.grok/hooks/oodi.json` (Grok reads hooks there even with `GROK_HOME`), with Claude Code's exact commands: Grok also
 runs Claude Code's hooks, and runs a command named twice once. It sends
 `hookEventName` in snake case beside `hook_event_name`, so the two are
 separate fields; `StopCancelled` is an interrupt. It runs hooks from its node
@@ -264,7 +264,7 @@ OSC 7501, so it has no screen manifest.
 
 ### Popups
 
-`popup.rs` implements `btmux popup` (alias `display-popup`): a program in a PTY
+`popup.rs` implements `oodi popup` (alias `display-popup`): a program in a PTY
 outside the layout tree, owned by the pane it opened over (`Popups` in
 `SessionManager`), shown by tabs showing that pane's window in `PopupDialog`
 (the file browser's size class, XL in `lib/dialogSize.ts`), which attaches through
@@ -273,18 +273,18 @@ size ownership, and query interception are a pane's. Several arguments exec;
 one is a shell command line (`PopupCommand`). The CLI sends its cwd and whole
 environment, which replaces the server's (`Spawn::env`); `[[popup]]` key
 bindings (`popup-<index>` binds, `open_popup`) have none and run the shell
-interactively for the `PATH` panes get. `BTMUX_PANE_ID` in a popup names its
-pane and `BTMUX_POPUP_ID` the popup, where widgets its programs open show
+interactively for the `PATH` panes get. `OODI_PANE_ID` in a popup names its
+pane and `OODI_POPUP_ID` the popup, where widgets its programs open show
 (`/api/panes/{popup id}/widget`); widgets of panes under a shown popup aren't
 reported shown, so callers fall back. Pane search, scrolling, and clipboard and
 image pastes go to a shown popup. `POST /api/panes/{id}/popup` replies once a tab spawned it, 409 after 3 s
-otherwise, and the CLI then runs the program in place, as it does outside btmux.
+otherwise, and the CLI then runs the program in place, as it does outside oodi.
 The CLI picks the popup's id and retries the request across an upgrade, which
 finds the popup rather than opening another; one that never ran (`NotShown`)
 opens again. A tab with another modal surface open shows a popup once it
 closes. `GET .../popup/{popup id}` waits for the exit status (`PtyHandle::exit_status`,
 from the waiter; a reader's EOF while the child runs is ignored) and the CLI
-retries it across `btmux upgrade`, which hands popups off with the panes (with
+retries it across `oodi upgrade`, which hands popups off with the panes (with
 their command and environment until started), and ended statuses, which are kept 5 minutes (`PopupsHandoff`). Closing a pane closes its popups; `close_popup`
 hangs one up and drops it after 3 s. A guest pane's popup runs in the guest
 (`guest-shell --run`/`-- argv`, without the caller's environment), in the
@@ -296,7 +296,7 @@ and touch screens get a `MobileKeyBar` inside it, since the dialog is modal.
 
 ### Plan limits
 
-`agent_limits.rs` serves `GET /api/agent-limits`: the session, weekly, and per-model subscription limits above the Agents view's Usage tab (`AgentLimitsPanel.tsx`). It starts each CLI and asks without a prompt, so the CLI does its own auth and btmux never reads a credential: Claude's undocumented `get_usage` control request (`claude -p --safe-mode`; `--safe-mode` skips hooks, MCP, and plugins, while `--bare` skips OAuth too), Codex's experimental `account/rateLimits/read` (`codex app-server`), and Antigravity's `/usage` (`agy -p /usage --output-format json`, answered without a model turn or hooks from 1.1.11, so the same executable's `--version` is checked first; exit status 2 means no account quota; its process group is killed on timeout), and Grok's `grok usage --json` (one limit for the plan; no JSON and a failed exit means no login). Only an open Usage tab in a visible browser tab polls (`useAgentLimits`), each agent's read is shared for 50 s and refreshed on its own (`Reader`): only a first read is waited for, later ones, and finding the CLIs for them, get 3 s (`REFRESH_WAIT`) and then run in the background behind the last limits; replies mark agents whose read is due or under way `refreshing`, and the tab polls again after 4 s and 12 s (`nextLimitsPoll`), then each minute, so reopening it shows fresh limits within seconds, and drops replies from before it was last hidden; a missing `agy` or `grok` alone asks the shell for its `PATH` only once (`AskShell::Once`), and a failed one keeps the last limits for 10 minutes, with their age shown. A service's `PATH` lacks what shell startup adds, like `~/.local/bin`, so a CLI missing from it runs with the `PATH` of the pane shell, asked for without a terminal (again every 10 minutes while a CLI stays missing). The Health tab finds and runs them the same way. API keys and no login mean no limits, so that agent isn't shown; so does a CLI too old or changed to answer, with a warning logged once per distinct error. Claude's `limits[]` rows are shown in the server's order and severity, so a new meter needs no change; Codex's windows are named by duration, since the weekly one can be `primary` or `secondary`. Antigravity's buckets are named by window and model group, since groups of models share them.
+`agent_limits.rs` serves `GET /api/agent-limits`: the session, weekly, and per-model subscription limits above the Agents view's Usage tab (`AgentLimitsPanel.tsx`). It starts each CLI and asks without a prompt, so the CLI does its own auth and oodi never reads a credential: Claude's undocumented `get_usage` control request (`claude -p --safe-mode`; `--safe-mode` skips hooks, MCP, and plugins, while `--bare` skips OAuth too), Codex's experimental `account/rateLimits/read` (`codex app-server`), and Antigravity's `/usage` (`agy -p /usage --output-format json`, answered without a model turn or hooks from 1.1.11, so the same executable's `--version` is checked first; exit status 2 means no account quota; its process group is killed on timeout), and Grok's `grok usage --json` (one limit for the plan; no JSON and a failed exit means no login). Only an open Usage tab in a visible browser tab polls (`useAgentLimits`), each agent's read is shared for 50 s and refreshed on its own (`Reader`): only a first read is waited for, later ones, and finding the CLIs for them, get 3 s (`REFRESH_WAIT`) and then run in the background behind the last limits; replies mark agents whose read is due or under way `refreshing`, and the tab polls again after 4 s and 12 s (`nextLimitsPoll`), then each minute, so reopening it shows fresh limits within seconds, and drops replies from before it was last hidden; a missing `agy` or `grok` alone asks the shell for its `PATH` only once (`AskShell::Once`), and a failed one keeps the last limits for 10 minutes, with their age shown. A service's `PATH` lacks what shell startup adds, like `~/.local/bin`, so a CLI missing from it runs with the `PATH` of the pane shell, asked for without a terminal (again every 10 minutes while a CLI stays missing). The Health tab finds and runs them the same way. API keys and no login mean no limits, so that agent isn't shown; so does a CLI too old or changed to answer, with a warning logged once per distinct error. Claude's `limits[]` rows are shown in the server's order and severity, so a new meter needs no change; Codex's windows are named by duration, since the weekly one can be `primary` or `secondary`. Antigravity's buckets are named by window and model group, since groups of models share them.
 
 ### Tasks
 
@@ -331,7 +331,7 @@ and broadcasts `ServerMessage::Tasks` on every change; `create_task` and
 `task_action` are control commands. The WebSocket, REST (`tasks/api.rs`), and
 MCP use `tasks/control.rs` to create tasks. Its `TaskState` sums a task up for
 waiting. Its `refuse_agents` keeps tasks' agents from creating tasks: it
-takes the caller's pane from the CLI's `X-Btmux-Pane` header, else from the
+takes the caller's pane from the CLI's `X-Oodi-Pane` header, else from the
 process at the other end of a local connection (`ConnectInfo`,
 `Snapshot::client_pane`), and refuses the panes of an unfinished task's agents,
 its window, and its worktree. If sockets can't be sampled, only the header
@@ -354,13 +354,13 @@ stage a review and, when the implementer fixes, a fix pasted to it with
 `send_prompt`, else a new implementer, never one beside an implementer still
 running; a stage without a `reviewer` is one `SelfReview` step, where the
 implementer reviews and fixes, sent as a fix is). Sessions are local ones, as
-btmux runs Git on the host in the worktree. A step's pane runs the hidden `btmux
+oodi runs Git on the host in the worktree. A step's pane runs the hidden `oodi
 task run-agent`, typed into its shell so the agent gets the user's
 environment; it fetches its argv (`[tasks] *-args`, model, effort, the prompt
 from `prompts.rs`) from `GET /api/panes/{id}/task-agent` and execs through
 `agent_launch`; agy gets session-only trust in a worktree of a repository it
 trusts (`trust.rs`), as Claude Code and Codex carry trust to worktrees
-themselves. Agents end a step with `btmux task report` (`POST
+themselves. Agents end a step with `oodi task report` (`POST
 .../task-report`, a guest route); `planner_questions`, `implementer_questions`, and
 `reviewer_questions` pick what prompts say about questions (`prompts::questions`),
 and with `Decide` an agent that stops without a report is reminded once
@@ -368,7 +368,7 @@ and with `Decide` an agent that stops without a report is reminded once
 (`InputSender::typed`). Follow-ups wait while the pane may hold a draft
 (`InputSender::draft`). A step takes one report, and `--step` keeps a late one
 from ending a later step in the same pane. Agent states without a report become
-attention (question, blocked, exited), which notifies. After each step btmux
+attention (question, blocked, exited), which notifies. After each step oodi
 commits leftovers and pushes; after the implementation it opens a draft PR
 through the forge of `origin` (`git.rs` dispatches to `forge/{github,gitlab,
 gitea}.rs`: `gh`, `glab` merge requests, `gt`; `TaskPr::forge` says which),
@@ -378,7 +378,7 @@ origin's configured URL through `forge::parse_remote_url`) or the PR's URL
 (GitLab's IID with its project URL), never a bare number. Failed checks
 become a `fix_checks` step for the implementer (`judge_checks`), up to
 `fix-checks` times or until one changes nothing; checks count only for the
-head btmux pushed (`headRefOid`, for 2 minutes), and none yet means pending
+head oodi pushed (`headRefOid`, for 2 minutes), and none yet means pending
 for 5 minutes after a push or after the runner first saw that head, as others
 push too; a pass counts a minute after (`SETTLE`). A failure counts once no
 check is pending; `STALE` is a failure, as the check never finished, unless a
@@ -425,7 +425,7 @@ runs `agent-host` in place of the CLI, with `[tasks] chat-permissions`
 step (`Tasks::record_chat`, also for follow-ups), so a step interrupted by a
 restart resumes the agent's session while `restart-step` starts afresh.
 Follow-ups and reminders are prompt commands; a chat message counts as typing
-(`Chats::typed_at`) unless automated (btmux's prompts, the launch prompt). A
+(`Chats::typed_at`) unless automated (oodi's prompts, the launch prompt). A
 host that ended is an exited agent, and cancel and cleanup send `stop` before
 closing panes (`close_agent_pane`).
 
@@ -433,7 +433,7 @@ closing panes (`close_agent_pane`).
 
 `src/epics/` groups tasks (`Task::epic`) that share a docs folder,
 `<state dir>/epics/<id>/`: `index.md` from the epic's body, `log.md`, and
-any other Markdown, in a Git repository `folder.rs` commits as `btmux`
+any other Markdown, in a Git repository `folder.rs` commits as `oodi`
 (no user or system config, no hooks; `.prompts/` ignored). `Epics` (on
 `SessionManager`) keeps them in `epics.json` beside `tasks.json` and
 broadcasts `ServerMessage::Epics` on connect and every change, with each
@@ -464,7 +464,7 @@ dependencies in the same epic aren't logged, judged from the list steps
 launch from. A resumed chat keeps its epic's folder (`agent_dirs`), and a
 quote commits edits the watcher hasn't yet (`commit_pending`).
 `control.rs` serves the control commands (`create_epic`, `epic_action`),
-REST (`/api/epics`), MCP, and `btmux epic`; group actions (start, cancel,
+REST (`/api/epics`), MCP, and `oodi epic`; group actions (start, cancel,
 close with `cancel_tasks`, delete) are refused from task panes, as creating
 tasks is, and delete trashes the folder and detaches the tasks. Deleting
 claims the epic under the tasks lock (`Epics::claim`, which `check_joinable`
@@ -543,13 +543,13 @@ An epic's planner (`planner.rs`) is an agent in a workspace whose `owner` is
 as a task); the epic keeps no workspace id, only `Planner { briefed,
 unheard }`, the latter the log entries as committed (`Heard`). `[epics]
 interface` and `agent` start it (`start`), or a standalone workspace becomes
-its (`adopt`): an agent there btmux can prompt keeps its conversation and
+its (`adopt`): an agent there oodi can prompt keeps its conversation and
 gets the job once idle (`tend`, each runner pass, which also sends `unheard`
 entries, queued by `log.rs` through `heard_of`, rechecking the agent, its
 idleness, and typing before the paste and the Enter), else a new agent
 starts in the idle shell, with nothing typed (`run_in_shell`, refused after
 a draft in the PTY writer), or a pane split beside it. The planner is the
-agent btmux started or found, reporting as that CLI, or any program just
+agent oodi started or found, reporting as that CLI, or any program just
 after launch (`agent_pane`, `WorkspaceAgent::launched_at`). A refused start
 changes nothing. `tasks::control::role_of` tells a task's agent from a
 planner (`Role`; a planner's until its workspace is cleaned up);
@@ -564,7 +564,7 @@ epic whose cleanup failed retries it.
 ### Chat
 
 `src/chat/` runs Claude Code, Codex, agy, or Grok Build headless in a pane and shows it
-over the pane as a chat (`ChatSurface.tsx`). The pane runs the hidden `btmux
+over the pane as a chat (`ChatSurface.tsx`). The pane runs the hidden `oodi
 agent-host`, which spawns the agent (`claude -p --input-format stream-json`,
 `codex app-server`, `agy acp`, `grok agent stdio`; the last two speak ACP,
 `drivers/acp.rs` with a `Flavor` each: Grok's approval mode is `_meta`
@@ -587,7 +587,7 @@ the same way (`Transcript`, 32 MiB). The server (`Chats` on
 `SessionManager`, `store.rs`) keeps a copy per pane for browsers
 (`/ws/chat/{pane}`), automation, and `<state dir>/chats/<id>.jsonl`,
 appended by a saver, compacted past twice the budget, and pruned after 30
-days unchanged. A chat without a host (it ended, crashed, or btmux
+days unchanged. A chat without a host (it ended, crashed, or oodi
 restarted) is read-only until `resume` starts a host with `--resume` on the
 agent's session id (`PaneChat`, saved with the pane). The host's state is
 the pane's agent status, as `Authority::Host`, above hooks and screens.
@@ -669,12 +669,12 @@ the host's agent is outside the pane's foreground group. The fake agents
   A reconnect or rebuild claims again only if it owned the size when its socket
   closed, so an idle phone doesn't take it back. Popup sizing still follows
   manual interaction.
-  `portable-pty` only opens the PTY and spawns the shell: btmux keeps its own
+  `portable-pty` only opens the PTY and spawns the shell: oodi keeps its own
   close-on-exec master fd, sizes it with `TIOCSWINSZ`, and reaps the shell with
   `waitpid`. Readers poll the master and a per-pane stop pipe.
   PTY writes use a dedicated blocking thread and a bounded queue. Pane disposal
   signals the foreground group and kills the shell; a waiter reaps the child.
-- **DA1/DA2 query interception** (`VtQueryInterceptor` in `pty/vt_query.rs`): the reader thread intercepts `ESC[c` / `ESC[>c`, injects canned responses back into the PTY input, **and strips the query bytes from the output stream**. The emulator _also_ answers DA (and DSR), but btmux is one PTY fanned out to many emulators — letting the emulator answer would hang detached panes (no emulator attached), duplicate the reply once per attached tab (the extra leaks to the shell and gets echoed, e.g. `^[[?62;22c`), and re-answer stale queries on scrollback replay. Stripping makes the backend the single responder, so its canned replies are what programs see, whatever the emulator would answer. Don't remove this without a replacement.
+- **DA1/DA2 query interception** (`VtQueryInterceptor` in `pty/vt_query.rs`): the reader thread intercepts `ESC[c` / `ESC[>c`, injects canned responses back into the PTY input, **and strips the query bytes from the output stream**. The emulator _also_ answers DA (and DSR), but oodi is one PTY fanned out to many emulators — letting the emulator answer would hang detached panes (no emulator attached), duplicate the reply once per attached tab (the extra leaks to the shell and gets echoed, e.g. `^[[?62;22c`), and re-answer stale queries on scrollback replay. Stripping makes the backend the single responder, so its canned replies are what programs see, whatever the emulator would answer. Don't remove this without a replacement.
   Emulators answer cursor position queries (DSR 6 and DECXCPR). The writer
   drops a cursor reply without a pending query, or when the foreground group
   changed or is in line mode (a shell that ran a typed-ahead command); backend
@@ -697,7 +697,7 @@ the host's agent is outside the pane's foreground group. The fake agents
   arriving before the DA1 reply. Flag changes still pass through to the
   emulators, which encode keys with them; replays end with the current
   stack (`Replay::viewer_snapshot`), since eviction can drop the pushes.
-  Shells get `TERM=xterm-256color` and `TERM_PROGRAM=btmux`, without the
+  Shells get `TERM=xterm-256color` and `TERM_PROGRAM=oodi`, without the
   server's own terminal or multiplexer variables (`OUTER_TERMINAL_ENV`).
   Color queries (OSC 4/10/11/12, `CSI ? 996 n`) are answered the same way from the
   shared `pty/colors.rs` palette, overlaid with colors the program set in that
@@ -744,12 +744,12 @@ the host's agent is outside the pane's foreground group. The fake agents
   token out of date until a reply.
   `worktree.rs` creates a worktree (`worktree-path`, default
   `../<repo>-<branch>`) with a window and removes one, closing its panes, for
-  the control socket (`prefix + W`/`X`), REST, MCP, and `btmux
+  the control socket (`prefix + W`/`X`), REST, MCP, and `oodi
   new-worktree`/`remove-worktree`; it runs the `git` CLI off the lock.
 - **Forge status** (`forge/`): the pull request and CI checks of each pane
   branch on GitHub, GitLab, or Gitea (`Forge`), from the forge's CLI (`gh api
   graphql`, `glab api graphql`, `gt api`; `[github]`, `[gitlab]`, `[gitea]`
-  `enabled`, default on), so btmux never reads a credential; CLIs are found as
+  `enabled`, default on), so oodi never reads a credential; CLIs are found as
   plan limits find agent CLIs (`forge::cli`), but polling starts the shell for
   its `PATH` only once. Only github.com, gitlab.com, gitea.com, and each
   table's `hosts` are asked (`forge::Hosts`), always naming the host
@@ -791,14 +791,14 @@ the host's agent is outside the pane's foreground group. The fake agents
 ### Persistence and profiles
 
 `persistence.rs` saves the session/window/pane tree, layouts, names, active
-indices, and last-known pane cwd to `$XDG_STATE_HOME/btmux/state.json` (falling
-back to `$HOME/.local/state/btmux/state.json`). `--profile NAME` uses a separate
+indices, and last-known pane cwd to `$XDG_STATE_HOME/oodi/state.json` (falling
+back to `$HOME/.local/state/oodi/state.json`). `--profile NAME` uses a separate
 `<profile>/state.json` and token file. Running processes and scrollback are not
 restored; restored panes spawn fresh shells lazily in their saved cwd. A
-per-profile OS file lock prevents two btmux processes from owning the same
+per-profile OS file lock prevents two oodi processes from owning the same
 profile.
 
-`btmux upgrade` (`handoff.rs`) keeps them instead: it asks the profile's server
+`oodi upgrade` (`handoff.rs`) keeps them instead: it asks the profile's server
 (`POST /api/server/upgrade`) to re-exec into the CLI's binary in the same
 process, after running that binary's hidden `handoff-version` with the
 server's arguments, which the exec passes on. It refuses
@@ -809,14 +809,14 @@ journals, title/cwd, program-set colors, kitty keyboard flags, OSC 133 prompt st
 accepted input not yet written to the PTY (the writer stops too)
 to an unlinked file. PTY masters, the listener, the profile lock, and that
 file survive `execve`; shells stay its children. The new process takes them
-over through `BTMUX_HANDOFF` before anything spawns; browsers reconnect and
+over through `OODI_HANDOFF` before anything spawns; browsers reconnect and
 replay. Tabs get a toast when an upgrade starts or is refused; after
 reconnecting, the frontend toasts a changed server version. If the exec fails,
-the readers and writers restart, tabs get an error toast, and `btmux upgrade`
+the readers and writers restart, tabs get an error toast, and `oodi upgrade`
 reports the error (`upgrade_error` in `/api/info`). If a pane's reader or
 writer doesn't stop within 2 s, the upgrade fails before the exec; one that
 stops later restarts without its state. `handoff-version` prints
-the handoff version and the btmux version.
+the handoff version and the oodi version.
 It exits with status 3 whenever the server keeps running unchanged, and checks
 the pid to tell an exec from a service manager's restart. Bump
 `handoff::VERSION` whenever the handoff file changes; `just protocol` then
@@ -834,7 +834,7 @@ credential; normal shutdown removes it. The desktop
 startup picker probes these records through the authenticated API and installs
 an HTTP-only cookie before connecting. Reused servers remain independently
 owned; only a bundled private server is stopped when the desktop app exits.
-With "Keep it running after btmux quits", the launcher starts the bundled server
+With "Keep it running after oodi quits", the launcher starts the bundled server
 detached (own session, no parent watch, null stdio) so it registers and
 outlives the app; the picker stops desktop-profile servers through
 `POST /api/server/shutdown`. Connected pages return to the picker through
@@ -854,7 +854,7 @@ loopback pages.
 
 Astryx provides the app shell, navigation, forms, dialogs, tabs, and notifications.
 Follow `frontend/AGENTS.md` and inspect component docs with `cd frontend && npx
-astryx component <Name>`. `BtmuxTheme.tsx` derives the Astryx theme from the
+astryx component <Name>`. `OodiTheme.tsx` derives the Astryx theme from the
 resolved terminal palette and font family, including settings previews; semantic
 colors and contrast belong in `lib/astryx-theme.ts`.
 Dialogs take a size class from `lib/dialogSize.ts` (S 420px, M 640px, L 960px,
@@ -870,7 +870,7 @@ uses the configured terminal font. Identifiers and code-like chrome go in
 font and weight. It covers the status bar, pane titles, file
 browser, process viewer, Neovim surface, command palette labels, and
 session/window names; prose, labels, and descriptions stay sans. Geist Pixel is
-only for the "btmux" wordmark in the sidebar header and About dialog
+only for the "oodi" wordmark in the sidebar header and About dialog
 (`.btm-brand`: 40px, `ELSH` 40 = the "Grid" instance); smaller, it loses its
 pixel grid.
 
@@ -1017,13 +1017,13 @@ transparency are CSS variables and classes on the element.
 
 ### Native editor
 
-`editor = "native"` (the default) is btmux's own editor: CodeMirror 6 views
+`editor = "native"` (the default) is oodi's own editor: CodeMirror 6 views
 (`components/NativeEditor.tsx`, the CodeMirror code in `lib/nativeEditor/`,
 lazy-loaded) over any number of panes, editing buffers the server owns
 (`src/native_editor/`). Each pane's editor is shared state on the pane
 (`PaneEditor { shown, files, active }` in `PaneSnapshot`, persisted and handed
 off), changed by the `editor_view` control command (`native_editor::view`,
-also `btmux open-editor` and file browser opens); `open` with a line also
+also `oodi open-editor` and file browser opens); `open` with a line also
 broadcasts `editor_reveal`. Cursor and scroll stay per tab. `SessionPane`
 renders one per pane with files or shown; this tab's Neovim, VS Code, or
 browser over the pane hides it locally (`nativeEditorOver`).
@@ -1041,7 +1041,7 @@ rename would drop its mode, owner, and hard links), and refuses if the file
 changed on disk since it was loaded or saved, unless forced. A watcher on open files' directories reloads a clean buffer as one
 minimal update and marks a dirty one changed or deleted. Buffers nobody follows
 are dropped unless dirty (one loaded by MCP gets 60 s for a tab to follow it);
-dirty ones stay, listed by the `buffers` message. `btmux upgrade` hands
+dirty ones stay, listed by the `buffers` message. `oodi upgrade` hands
 them off with their id, text, versions, update log, line ending, BOM, and disk
 state, so tabs resume rather than reopen: a reopen can't tell an applied but
 unconfirmed update from an unsent one, and would apply it twice. Language server
@@ -1055,7 +1055,7 @@ the disk hash is SHA-256, stable across builds. The new process restores them
 serves, starts their language servers, and then checks them against the disk,
 as the watcher missed the upgrade.
 
-Language servers (`native_editor/lsp/`) have btmux as their only client.
+Language servers (`native_editor/lsp/`) have oodi as their only client.
 `[[language]]` and `[language-server.NAME]` (Helix-style) override built-in
 ones by name (`lsp/config.rs`); a buffer's servers start when it loads, one
 process per server and root (the outermost root marker, as in Helix, no higher
@@ -1130,7 +1130,7 @@ tab for focus and an editor in the active pane showing a file of its server
 one shown goes back to waiting once no such editor is active, and tabs
 attaching to the server later get those still waiting), the first answer (a dismissal answers too) wins, and
 `lsp_prompt_done` withdraws it from the others; and
-forwards `*/refresh` requests to tabs as `$/btmux/refresh`. Files under a
+forwards `*/refresh` requests to tabs as `$/oodi/refresh`. Files under a
 sandboxed session's mount (`set_sandboxes`, from `broadcast_state`) get servers
 run by `multipass exec` and a login shell in the guest. The browser's other
 features (`lib/nativeEditor/features.ts`: semantic tokens, inlay hints, code
@@ -1218,7 +1218,7 @@ zooming the pane makes it fill the window, and it is hidden while the pane's
 window isn't shown. It owns the keyboard only while its pane is active; clicking
 it selects the pane. The backend lazily spawns one shared
 `nvim --embed --headless --listen <private socket>` per server; `--embed` ties
-its lifetime to btmux's stdin pipe. It starts with `g:btmux = 1`, which user
+its lifetime to oodi's stdin pipe. It starts with `g:oodi = 1`, which user
 config can check, and the bundled plugin on 'runtimepath'. Each browser tab
 attaches its own UI (`ext_multigrid`, `ext_cmdline`, `ext_popupmenu`,
 `ext_messages`, which sets 'cmdheight' to 0 and drops hit-enter prompts).
@@ -1255,10 +1255,10 @@ the whole region or more animate one row); layers with no dirty rows or scrolls
 are skipped. The cursor has its own canvas, last in the layer host with its
 grid's z-index, so it stays above its window and below higher floats, and
 moves between cells and windows with an eased slide (`[terminal]
-cursor-animation-duration`; a cell or two along a row jumps). Unset `Normal` colors fall back to the btmux theme, as in a TUI,
+cursor-animation-duration`; a cell or two along a row jumps). Unset `Normal` colors fall back to the oodi theme, as in a TUI,
 and 'background' is set from the theme's luminance. 'guifont' (Neovide format,
 `lib/nvimFont.ts`, with `:h`, `:b`, `:i`, and `:w`) and 'linespace' override
-the btmux terminal font; 'guifont' at Neovim's default doesn't. Keys go
+the oodi terminal font; 'guifont' at Neovim's default doesn't. Keys go
 through `lib/nvimKeys.ts` to `nvim_input`: F-keys and Cmd (`<D-…>`) reach
 Neovim, except Cmd shortcuts the browser or desktop app keeps; the global
 keybinding hook lets them through for the `data-nvim-input` textarea, which
@@ -1273,24 +1273,24 @@ publishes them once per `flush`; `NvimWidgets.tsx` renders them as Astryx
 components. Short messages (echo, `vim.notify`, errors) are expiring toasts;
 multi-line output (`:ls`, `:!cmd`, `:messages`, prompts) is a panel the next
 normal-mode key dismisses. Neovim never sends `msg_clear` in normal use, so
-btmux owns dismissal. Fenced code in completion and signature docs is
+oodi owns dismissal. Fenced code in completion and signature docs is
 highlighted by its fence language with highlight.js in the terminal theme's
 colors (`lib/syntax.ts`, shared with file previews).
 
-The plugin in `extras/nvim` (`require("btmux")`) sets itself up after user
+The plugin in `extras/nvim` (`require("oodi")`) sets itself up after user
 config unless the config called `setup()` first. It forwards completion docs
-(`btmux_complete_info`, by wrapping the internal `nvim__complete_set`, and
-hides Neovim's own doc float), LSP signature help (`btmux_signature`,
+(`oodi_complete_info`, by wrapping the internal `nvim__complete_set`, and
+hides Neovim's own doc float), LSP signature help (`oodi_signature`,
 triggered on `InsertCharPre` because `TextChangedI` waits for typeahead), and
-progress (`btmux_progress`: `LspProgress` becomes a progress-message, and every
+progress (`oodi_progress`: `LspProgress` becomes a progress-message, and every
 `Progress` event is forwarded with the status and percent `msg_show` lacks;
 Neovim's own file I/O progress shows only its result, since 0.12 never finishes
 the one for reads), and completion kind icons from mini.icons
-(`btmux.kinds.icons()`, requested after attach; `btmux_kind_icons` on
+(`oodi.kinds.icons()`, requested after attach; `oodi_kind_icons` on
 colorscheme changes). Astryx typography falls back to the bundled Nerd Font so
 such glyphs render outside the grid too. These
 `rpcnotify(0, …)` messages are a private protocol between the plugin and
-`NvimSurface.tsx`: change both together. `btmux.health` (`:checkhealth btmux`)
+`NvimSurface.tsx`: change both together. `oodi.health` (`:checkhealth oodi`)
 detects plugins and settings that duplicate or break this UI; the plugin
 toasts once after the first `UIEnter` if it finds any.
 
@@ -1298,9 +1298,9 @@ The `editor` setting (default `native`; see *Native editor*) with `neovim` makes
 `nvim_open`, which opens the file via `--remote-expr` on the shared socket;
 `vscode` sends `vscode_open`; `pane` keeps the older `open_file` path (the
 pane's foreground Neovim, else `$EDITOR` in its shell), which `prefix + e`
-sends without a path. `btmux open-editor [FILE] [LINE] [--kind EDITOR]` asks its pane's
+sends without a path. `oodi open-editor [FILE] [LINE] [--kind EDITOR]` asks its pane's
 server (`POST /api/panes/{id}/open-editor`, `--kind` overriding the setting): with `neovim` it opens the file
-and broadcasts `open_nvim` to show the surface; otherwise, or outside btmux, it
+and broadcasts `open_nvim` to show the surface; otherwise, or outside oodi, it
 execs `$EDITOR`.
 `ClientConfig.editors` lists the editors the server can run (`nvim::available`,
 `vscode::available`); the status bar shows a button for the configured
@@ -1319,7 +1319,7 @@ requests from iframes still open get 503 rather than restarting it.
 With `editor = "vscode"`, `prefix + e` toggles VS Code over the active pane
 (`VscodeSurface.tsx`), pinned and hidden by a double Esc like the Neovim
 surface; only one of the two
-covers a pane. `src/vscode.rs` lazily spawns one VS Code server per btmux
+covers a pane. `src/vscode.rs` lazily spawns one VS Code server per oodi
 server, without a connection token, on a private Unix socket, and proxies
 `/vscode/` (HTTP and WebSocket) to it behind `auth.rs`. `[vscode] server`
 picks it, read when it starts: `code` (default) runs `code serve-web` from an
@@ -1330,23 +1330,23 @@ find agent CLIs (at startup too, so the editor list shows it), and the server
 then runs with that `PATH`: `code` sets `VSCODE_CLI`, so VS Code doesn't
 resolve the shell environment itself. The surface first calls `GET /api/vscode`, which starts the server
 and reports `ready`, `license`, or an error. The desktop `code` CLI doesn't
-enforce the VS Code Server license, so btmux asks once per profile
+enforce the VS Code Server license, so oodi asks once per profile
 (`POST /api/vscode/license` writes `<state dir>/vscode/license-accepted`) and
 then always passes `--accept-server-license-terms`. The server runs in its own
 process group, since `code` is a wrapper that starts several processes, under a
 `/bin/sh` watchdog (`WATCHDOG`) that kills the group when its stdin, a
-close-on-exec pipe from btmux, closes, so a killed or upgraded btmux takes it
-along. It doesn't inherit what btmux sets for panes (`PANE_ENV`) or the outer
+close-on-exec pipe from oodi, closes, so a killed or upgraded oodi takes it
+along. It doesn't inherit what oodi sets for panes (`PANE_ENV`) or the outer
 terminal's variables. `shutdown` (exit, upgrade) keeps reconnecting windows
 from starting it again; a failed upgrade calls `resume`. `SERVER` is held to
 spawn, not while the server starts listening. User
 data and extensions are per profile (`<state dir>/vscode`, the same layout for
 both servers). The iframe is same-origin,
 so the surface replays its keydowns to the keybinding hook and swallows those
-btmux handles; `prefix prefix` dispatches the prefix to VS Code's focused
+oodi handles; `prefix prefix` dispatches the prefix to VS Code's focused
 element (`sendPrefixToVscode`), with the US-layout `code`, Shift, and legacy
 key codes VS Code and xterm.js read (`prefixKeyMessages`). Webviews come from another origin (`vscode-cdn.net` for `code
-serve-web`), so their keys reach btmux only as VS Code re-dispatches them,
+serve-web`), so their keys reach oodi only as VS Code re-dispatches them,
 after the webview saw them; focus moving into them selects the pane through
 the page's `blur`. Moving an iframe in the DOM or changing its `src` reloads VS
 Code: each time it's shown, it reloads only when the pane's folder differs from
@@ -1364,11 +1364,11 @@ The extension in `extras/vscode` is embedded and installed into the profile's
 extensions on each start, registered in VS Code's `extensions.json` (the
 server ignores `--builtin-extensions-dir`) under a folder named with a hash of
 its files, so any change makes VS Code rescan it. It connects back over
-`BTMUX_VSCODE_SOCKET`, which carries newline-delimited JSON: `user` (shared
+`OODI_VSCODE_SOCKET`, which carries newline-delimited JSON: `user` (shared
 settings and keybindings, on connect and when their paths change), `style` (the
 base16/24 `color_palette` and the terminal font, on connect and on every
 change), and `open`
-(`editor = "vscode"`, `vscode_open`, `btmux open-editor`), with the folder the
+(`editor = "vscode"`, `vscode_open`, `oodi open-editor`), with the folder the
 surface shows over that pane: windows showing another folder ignore it, and
 one showing it replies `opened` with the open's `id`. The last open is
 replayed to extension hosts that connect before any replied (for up to 5
@@ -1376,7 +1376,7 @@ minutes: a license prompt, a first start, a reload into that folder) and for
 30 s after, for other windows; shutting VS Code down drops it. The extension writes the palette and font to user
 settings (color customizations and the editor and integrated terminal font,
 the editor at 80% size;
-`btmux.syncTheme` and `btmux.syncFont` turn them off), which VS Code for the
+`oodi.syncTheme` and `oodi.syncFont` turn them off), which VS Code for the
 web keeps in the browser. Bundled fonts are web fonts, so the surface copies
 this page's `@font-face` rules into the iframe on each load. Change both sides
 of this protocol together.
@@ -1390,7 +1390,7 @@ order, merges them into `vscode-userdata:/User/settings.json` and
 `keybindings.json` three ways (`extras/vscode/merge.js`, against the shared
 files as last applied, kept in `globalState`): what the shared file changed
 applies, keybindings in its order (the last match wins) with those added here
-before the shared one they preceded, and changes made in btmux's VS Code (`btmux.syncTheme`, settings
+before the shared one they preceded, and changes made in oodi's VS Code (`oodi.syncTheme`, settings
 extensions write) stay; the theme and font keys it wrote stay, so they don't
 flicker, unless the result turns their sync off, which gives back the shared
 values (it then waits for VS Code to load the file before the `style` that
@@ -1401,7 +1401,7 @@ absolute location, reading a source's own `extensions.json` (or a profile's,
 none if it has none; minus `.obsolete`) when it has one, and replaces those `<state
 dir>/vscode/linked-extensions.json` lists; it runs on each start and, while the
 server runs, whenever a source folder changes (desktop VS Code installing or
-updating one), watching its nearest existing ancestor while it is missing. Entries carry no gallery metadata, so btmux's VS Code never
+updating one), watching its nearest existing ancestor while it is missing. Entries carry no gallery metadata, so oodi's VS Code never
 updates them itself. With `openvscode-server`, Microsoft's and GitHub's
 closed-license extensions (`microsoft_only`) aren't linked, as they run only in
 Microsoft's builds. VS Code's `asExternalUri` returns `localhost` URLs
@@ -1416,14 +1416,14 @@ request without credentials with a `Refresh` to the same URL, as `/pair` does.
 
 A session's `Runtime` (`session/mod.rs`, persisted) is `Local` or `Multipass {
 mounts, shell }`. Sandboxed sessions share one instance (`[multipass]`,
-`multipass::instance_name`: `btmux-sandbox`, `-<profile>` appended). Mounts are
+`multipass::instance_name`: `oodi-sandbox`, `-<profile>` appended). Mounts are
 host directories mounted at the same path (`check_mount` refuses home and its
 ancestors), so cwds mean the same on both sides; `mounts` adds the git dir a
 worktree root's `.git` file names (a linked worktree's repository), without
 which Git in the guest finds no repository. Worktrees made or opened in a
 sandboxed session are added to its mounts (`with_mount`); validation reads
 the filesystem, so it runs off the lock. A guest pane's PTY runs the
-hidden `btmux guest-shell` (`multipass.rs`), which under a file lock creates
+hidden `oodi guest-shell` (`multipass.rs`), which under a file lock creates
 (cloud-init: packages, shells, Claude Code, Codex) or starts the instance,
 mounts, installs this version's Linux binary at `GUEST_BIN` (copied from a Linux
 host if the copy runs there, else the matching release, or the latest, recorded
@@ -1449,7 +1449,7 @@ a second listener there (unless it listens on all addresses), allows that
 authority, and returns it with the guest token (`state.guest-token`, kept so
 shells survive restarts; `restore_bridge` rebinds at startup). `auth::protect`
 lets the guest token reach only `guest_route`s (pane notify, agent status,
-telemetry, widgets, `/api/notify`), drops `X-Btmux-Agent-Pid` (guest pids name
+telemetry, widgets, `/api/notify`), drops `X-Oodi-Agent-Pid` (guest pids name
 no host process), sets no cookie, and `server::guest_scope` checks the pane is a
 guest's. Never widen this without considering that the guest is untrusted.
 Guest panes use the Posix dialect, OSC 7 under a mount from the guest host is
@@ -1468,7 +1468,7 @@ that refuse framing, it is a canvas showing one headless Chromium per server
 (`src/browser.rs`), so `localhost` means the server. `ClientConfig.browser` says
 whether Chrome or Chromium was found (`PATH`, then the macOS app bundles); Unix
 only. The profile (`<state dir>/browser`) keeps logins and the last web page
-(`btmux-last-url`), which is reopened whenever Chromium starts, and a tab
+(`oodi-last-url`), which is reopened whenever Chromium starts, and a tab
 reconnects by itself after a crash or an upgrade, so both only flash a spinner.
 `[browser] search-url` sets where the address bar searches (`addressToUrl`).
 `block-ads` (`--host-resolver-rules` from `extras/browser/ad-hosts.txt`) and
@@ -1480,7 +1480,7 @@ cross-origin children, so the script posts input down to frames with
 `allow="autoplay"`, which count as activated for 5 s, like a click on them.
 
 Chromium is driven over `--remote-debugging-pipe` (fds 3 and 4, NUL-delimited
-JSON), so it opens no port and exits when btmux does. There is one page: a page
+JSON), so it opens no port and exits when oodi does. There is one page: a page
 opening another (`target=_blank`, `window.open`) navigates it instead, and
 JavaScript dialogs are answered automatically. A popup still on `about:blank`
 after 5 s is closed, and a page crashing three times in a minute is replaced with
@@ -1547,8 +1547,8 @@ window/pane selection behavior in sync.
 
 ### Config + keybindings (the data-driven keymap)
 
-Config is a TOML file at `$XDG_CONFIG_HOME/btmux/config.toml` (falling back to
-`$HOME/.config/btmux/config.toml`), parsed in `src/config.rs`. All fields
+Config is a TOML file at `$XDG_CONFIG_HOME/oodi/config.toml` (falling back to
+`$HOME/.config/oodi/config.toml`), parsed in `src/config.rs`. All fields
 optional: `prefix` (tmux-style, e.g. `"C-a"`), `shell` (CLI `--shell` still wins),
 a `[keys]` table mapping **action name → key** to override defaults, appearance
 settings (wallpapers, shaders, sorting, animations, pane titles, and window-grid
@@ -1587,7 +1587,7 @@ path, or an HTTP(S) YAML file; both top-level and `palette`-wrapped documents
 are supported. An inline palette takes precedence. Schemes in `extras/colors/`
 are compiled in (`BUNDLED_COLOR_SCHEMES`) and resolvable by name; a
 colors-directory file of the same name wins. Unset, the server uses
-`btmux-default-dark`/`btmux-default-light`. The frontend's
+`oodi-default-dark`/`oodi-default-light`. The frontend's
 `FALLBACK_DARK_THEME`/`FALLBACK_LIGHT_THEME` (`state/startupTheme.ts`) mirror
 them for first paint and are checked by a Rust test.
 `BaseTheme::to_theme`
@@ -1642,7 +1642,7 @@ parameter changes may restart simulations. It adds runtime FPS, resolution, paus
 and cursor controls. No terminal post-processing. `wallpaperCatalog.ts` resolves IDs and
 kebab-case parameters. `just sync-shaders` regenerates parameter metadata and lazy loaders
 from the pinned package (the `generators`/`effects` lists in `scripts/sync-shaders.mjs`)
-and btmux's own shaders (its `local` set, listed among them), `defineShader` definitions
+and oodi's own shaders (its `local` set, listed among them), `defineShader` definitions
 with a raw `wgsl` body in `frontend/src/shaders` (e.g. the pixel-art `Aquarium`). The script
 runs under Bun and imports them, so they import only `shaders/std`. Their props without `ui`
 aren't config parameters: the renderer sets `cssWidth`, the canvas width in CSS pixels, since
@@ -1731,16 +1731,16 @@ it beside the Neovim socket each time it starts the built-in Neovim.
 
 Every backend route, WebSocket upgrade, and MCP call passes through `auth.rs`.
 A profile's owner-only `state.token` contains its access credential, or
-`BTMUX_AUTH_TOKEN` supplies one. Browsers use the token as their password; Vite's
+`OODI_AUTH_TOKEN` supplies one. Browsers use the token as their password; Vite's
 frontend has an access-token form. Automation sends `Authorization: Bearer …`.
 The token must be at least 4 URL-safe ASCII characters. Host and browser Origin
 are checked against the local authority and explicit `--public-url` values;
 forwarded headers do not grant trust.
-PTY shells receive `BTMUX_AUTH_TOKEN` so generated notification hooks work.
+PTY shells receive `OODI_AUTH_TOKEN` so generated notification hooks work.
 `--public-url` adds explicit origins/authorities for Vite or a reverse proxy.
 `--tailscale` (`tailscale.rs`) runs `tailscale serve` for the listening port and
 allows that tailnet HTTPS origin once Tailscale reports it (`Auth::allow`). The
-Serve config is machine-wide: btmux refuses a port whose route serves anything
+Serve config is machine-wide: oodi refuses a port whose route serves anything
 else, and removes only a route it created, recorded in `state.tailscale` before
 the command runs; setup and shutdown share a lock, so shutdown waits for a
 command in flight. Once serving, it rechecks the route every 30 s and sets it
@@ -1763,24 +1763,24 @@ server with `--tailscale`, on a saved port (`tailnet-port`, chosen below the
 ephemeral port ranges); its card polls the status while shown.
 Never print credentials, put them in URLs, or bypass this middleware for new APIs.
 
-btmux connect reaches servers through a relay that routes by TLS SNI and never
+oodi connect reaches servers through a relay that routes by TLS SNI and never
 decrypts. A registration beside the state file (`state.connect`, owner-only)
-comes from sign-up: `btmux connect [INVITE]` or Settings → Connect post an
+comes from sign-up: `oodi connect [INVITE]` or Settings → Connect post an
 invite code to `POST /api/connect/register`, which redeems it with the relay's
 sign-up API (`connect/signup.rs`, `https://connect.btmux.net/v1/machines`; the
-hidden `BTMUX_CONNECT_SERVICE`, `BTMUX_CONNECT_SERVICE_CA`, and
-`BTMUX_CONNECT_ACME` = `none`/`staging`/URL override it for tests; a lost
+hidden `OODI_CONNECT_SERVICE`, `OODI_CONNECT_SERVICE_CA`, and
+`OODI_CONNECT_ACME` = `none`/`staging`/URL override it for tests; a lost
 answer is retried under the same random request ID, for which the relay gives
 the same machine), saves the registration, once `Registration::check` finds it
 can start, with a self-signed placeholder and Let's Encrypt as its CA (the
 owner agrees to its terms there), and calls `connect::start`, which startup
 calls too: relayed sign-in, the status, and the tunnel come up without a
-restart. The hidden `btmux connect-dev` writes a registration by hand for
+restart. The hidden `oodi connect-dev` writes a registration by hand for
 development. `connect/tunnel.rs` keeps one
 outbound QUIC connection to the relay (ALPN `btmux-tunnel/1`, verified against
 the relay's tunnel CA, `relay_ca`, so renewing its certificate breaks nothing),
 registers its hostname (one JSON line, answered `ok`; the relay is
-`relay/` in btmux-connect), and serves each stream the relay opens: TLS with the machine's
+`relay/` in oodi-connect), and serves each stream the relay opens: TLS with the machine's
 certificate, then HTTP/1.1 with upgrades into the same app, behind `auth.rs`.
 A handshake gets 10 s, and a stream dropped before its handshake finished is
 reset, not finished, since a stream's slot (1,024 per tunnel) frees only once
@@ -1817,12 +1817,12 @@ relayed requests outright, and otherwise requires the registration's exact
 Host and Origin, refuses `Sec-Fetch-Site: same-site` (other machines share the
 parent domain), and requires Origin on changes and upgrades. Signing in takes
 a passkey enrolled on the machine (`connect/passkeys.rs`, webauthn-rs, user
-verification required): the hidden `btmux connect-enroll` asks the server
+verification required): the hidden `oodi connect-enroll` asks the server
 (`POST /api/connect/enrollments`) for a one-time link (5 min, code in the URL
 fragment), and the server's own pages (`/connect/login`, `/connect/enroll`,
 `connect/signin.js`, strict CSP) run the ceremonies. Passkeys live in
 `state.passkeys`, bound to the registration's hostname. A sign-in sets
-`__Host-btmux_session`, HMAC-signed under `state.session-key`
+`__Host-oodi_session`, HMAC-signed under `state.session-key`
 (`connect/session.rs`, 7 days), valid only while its passkey is enrolled;
 sign-in state is sealed (AES-GCM, under a key that also takes a per-process
 salt, so a restart can't revive a finished sign-in) into the response rather
@@ -1833,10 +1833,10 @@ within the 64 KiB request limit. Relayed connections are served by
 connection with `Passkeys::track`, and removing its passkey, signing out
 everywhere, or expiry (checked each minute) cuts it, ending the WebSockets
 (terminals) it carries. Without a session, page loads get the sign-in page
-(401) at their own URL, which points to enrolling while no passkey is, and other requests a 401 marked `X-Btmux-Login:
+(401) at their own URL, which points to enrolling while no passkey is, and other requests a 401 marked `X-Oodi-Login:
 passkey`, on which the app reloads; `/connect/login` itself goes home once
 signed in, and `?reauth` signs in again despite a session. Over the relay,
-enrolling, removing passkeys (`btmux connect-passkeys`), and signing out
+enrolling, removing passkeys (`oodi connect-passkeys`), and signing out
 everywhere take a sign-in under 5 minutes old, and `POST /api/pair` is
 refused. Relayed
 tabs get no browser or VS Code surface: their routes return

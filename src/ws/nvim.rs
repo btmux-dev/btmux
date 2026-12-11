@@ -144,7 +144,7 @@ pub(crate) struct PrivateDir(PathBuf);
 
 impl PrivateDir {
     pub(crate) fn new() -> Result<Self, String> {
-        Self::create(std::env::temp_dir().join(format!("btmux-{}", uuid::Uuid::new_v4().simple())))
+        Self::create(std::env::temp_dir().join(format!("oodi-{}", uuid::Uuid::new_v4().simple())))
     }
 
     fn create(path: PathBuf) -> Result<Self, String> {
@@ -163,7 +163,7 @@ impl Drop for PrivateDir {
     }
 }
 
-/// The btmux Neovim plugin (UI support for completion docs, signature help, …).
+/// The oodi Neovim plugin (UI support for completion docs, signature help, …).
 #[derive(Embed)]
 #[folder = "extras/nvim"]
 struct Plugin;
@@ -247,14 +247,14 @@ fn spawn() -> Result<NvimServer, String> {
     // A JSON string is a valid Lua string literal for any path.
     let plugin = serde_json::to_string(&plugin.to_string_lossy()).unwrap();
     // `--embed` ties Neovim's lifetime to our stdin pipe; `--headless`
-    // keeps it from waiting for a UI on stdio. `g:btmux` lets user config
+    // keeps it from waiting for a UI on stdio. `g:oodi` lets user config
     // adapt (e.g. skip scroll animation plugins); the plugin is on
     // 'runtimepath' and `package.path` before user config so it can
-    // `require("btmux")`. Plugin managers may reset 'runtimepath'
+    // `require("oodi")`. Plugin managers may reset 'runtimepath'
     // (lazy.nvim does by default), so `-c` restores it after user config
     // and loads the plugin if Neovim skipped it.
     let mut child = Command::new("nvim")
-        .args(["--embed", "--headless", "--cmd", "let g:btmux = 1", "--cmd"])
+        .args(["--embed", "--headless", "--cmd", "let g:oodi = 1", "--cmd"])
         .arg(format!(
             "lua local p = {plugin}; vim.opt.rtp:prepend(p); \
              package.path = p .. '/lua/?.lua;' .. p .. '/lua/?/init.lua;' .. package.path"
@@ -262,7 +262,7 @@ fn spawn() -> Result<NvimServer, String> {
         .arg("-c")
         .arg(format!(
             "lua local p = {plugin}; if not vim.tbl_contains(vim.opt.rtp:get(), p) then \
-             vim.opt.rtp:prepend(p); vim.cmd.runtime('plugin/btmux.lua') end"
+             vim.opt.rtp:prepend(p); vim.cmd.runtime('plugin/oodi.lua') end"
         ))
         .arg("--listen")
         .arg(&path)
@@ -506,8 +506,8 @@ mod tests {
     fn plugin_installs_with_entry_points() {
         let dir = PrivateDir::new().unwrap();
         install_plugin(&dir.0).unwrap();
-        assert!(dir.0.join("plugin/btmux.lua").is_file());
-        assert!(dir.0.join("lua/btmux/init.lua").is_file());
+        assert!(dir.0.join("plugin/oodi.lua").is_file());
+        assert!(dir.0.join("lua/oodi/init.lua").is_file());
     }
 
     #[test]
@@ -590,7 +590,7 @@ mod tests {
         assert!(path
             .parent()
             .unwrap()
-            .join("plugin/plugin/btmux.lua")
+            .join("plugin/plugin/oodi.lua")
             .is_file());
         shutdown().await;
         assert!(matches!(*state.borrow(), State::Exited(_)));

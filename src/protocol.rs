@@ -230,7 +230,7 @@ fn generated_protocol_is_current() {
     output.pop(); // exactly one trailing newline, matching prettier
     let path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("frontend/src/generated/protocol.ts");
-    if std::env::var_os("BTMUX_UPDATE_PROTOCOL").is_some() {
+    if std::env::var_os("OODI_UPDATE_PROTOCOL").is_some() {
         std::fs::write(&path, &output).unwrap();
     }
     assert_eq!(

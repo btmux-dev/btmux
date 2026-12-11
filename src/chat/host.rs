@@ -1,4 +1,4 @@
-//! `btmux agent-host`: runs an agent headless in a pane, as a chat. It owns
+//! `oodi agent-host`: runs an agent headless in a pane, as a chat. It owns
 //! the chat's events (numbering them), prints them to the pane, takes answers
 //! from stdin, and keeps the server's copy current over a socket it reopens
 //! after drops and upgrades.
@@ -86,7 +86,7 @@ pub async fn run(profile: Option<&str>, args: Args) -> i32 {
     match Host::start(profile, args).await {
         Ok(code) => code,
         Err(error) => {
-            eprintln!("btmux: {error}");
+            eprintln!("oodi: {error}");
             1
         }
     }
@@ -119,13 +119,13 @@ enum Exit {
 
 impl Host {
     async fn start(profile: Option<&str>, args: Args) -> Result<i32, String> {
-        let pane = std::env::var("BTMUX_PANE_ID")
+        let pane = std::env::var("OODI_PANE_ID")
             .ok()
             .and_then(|pane| uuid::Uuid::parse_str(&pane).ok());
         let args = match (args.agent, pane) {
             (Some(_), _) => args,
             (None, Some(pane)) => launch(profile, pane).await?,
-            (None, None) => return Err("--agent is needed outside btmux".into()),
+            (None, None) => return Err("--agent is needed outside oodi".into()),
         };
         let agent = args.agent.unwrap_or_default();
         let chat_id = args.chat.unwrap_or_else(uuid::Uuid::new_v4);
@@ -145,7 +145,7 @@ impl Host {
             _ => false,
         };
         if !linked {
-            eprintln!("btmux: not in a btmux pane, so the chat shows only here");
+            eprintln!("oodi: not in an oodi pane, so the chat shows only here");
         }
         // The server's settings and where its copy ends, before any event.
         let mut settings = None;
@@ -168,7 +168,7 @@ impl Host {
                 Ok(Some(LinkIn::Gone)) => return Err("this pane is gone".into()),
                 _ => {
                     alone = true;
-                    eprintln!("btmux: the server didn't answer; continuing");
+                    eprintln!("oodi: the server didn't answer; continuing");
                 }
             }
         }
@@ -666,7 +666,7 @@ async fn launch(profile: Option<&str>, pane: uuid::Uuid) -> Result<Args, String>
         .bearer_auth(token)
         .send()
         .await
-        .map_err(|e| format!("cannot reach btmux: {e}"))?;
+        .map_err(|e| format!("cannot reach oodi: {e}"))?;
     if !response.status().is_success() {
         let body = response.text().await.unwrap_or_default();
         return Err(format!("no chat to start: {body}"));
@@ -742,7 +742,7 @@ async fn read_line(
     }
 }
 
-/// Refuses agents older than the protocol btmux was checked against.
+/// Refuses agents older than the protocol oodi was checked against.
 async fn check_version(agent: AgentCli) -> Result<(), String> {
     let program = crate::agent_launch::program(agent.into(), &|name| std::env::var_os(name));
     let output = crate::agent_limits::run_to_end(
@@ -763,7 +763,7 @@ async fn check_version(agent: AgentCli) -> Result<(), String> {
     let min = drivers::min_version(agent);
     match crate::system_info::version(&text) {
         Some(version) if !crate::agent_limits::version_at_least(version, min) => Err(format!(
-            "{} {version} is too old for btmux chats; {} or newer is needed",
+            "{} {version} is too old for oodi chats; {} or newer is needed",
             agent.program(),
             min.map(|n| n.to_string()).join(".")
         )),
@@ -862,7 +862,7 @@ pub(super) async fn link(
         };
         request.headers_mut().insert("authorization", authorization);
         request.headers_mut().insert(
-            "x-btmux-pane",
+            "x-oodi-pane",
             pane.to_string().parse().expect("uuid header"),
         );
         let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()

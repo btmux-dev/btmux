@@ -4,19 +4,19 @@ sidebar:
   order: 1
 ---
 
-`btmux upgrade` replaces the running server binary while keeping shells
+`oodi upgrade` replaces the running server binary while keeping shells
 and scrollback.
 
 ## The key trick: `execve`
 
 On Unix, `execve` replaces the program in the existing process. The PID
-stays the same, and shells remain children of btmux. btmux clears
+stays the same, and shells remain children of oodi. oodi clears
 close-on-exec on the PTY masters, listening socket, and profile lock so the
 new binary inherits them. The handoff file carries the server's in-memory state.
 
 ## Step by step
 
-1. **You run `btmux upgrade`** with the new binary. The CLI finds the running
+1. **You run `oodi upgrade`** with the new binary. The CLI finds the running
    server through its `state.server` record and sends
    `POST /api/server/upgrade` with its own executable path.
 
@@ -27,7 +27,7 @@ new binary inherits them. The handoff file carries the server's in-memory state.
      on), it refuses, and you need a normal restart.
    - It refuses to upgrade while the built-in Neovim has unsaved changes.
 
-3. **It tells the clients.** Each shows a toast: "Upgrading btmux to X…"
+3. **It tells the clients.** Each shows a toast: "Upgrading oodi to X…"
 
 4. **It pauses the server.**
    - It takes the session-manager write lock and holds it until the exec, so
@@ -51,10 +51,10 @@ new binary inherits them. The handoff file carries the server's in-memory state.
      the shell.
 
 6. **It execs.** The handoff file's descriptor number goes into the
-   `BTMUX_HANDOFF` environment variable, and the process runs the new binary
+   `OODI_HANDOFF` environment variable, and the process runs the new binary
    with the same arguments.
 
-7. **The new binary takes over.** Early in startup it sees `BTMUX_HANDOFF`,
+7. **The new binary takes over.** Early in startup it sees `OODI_HANDOFF`,
    removes it from the environment so shells don't inherit it, and reads the
    file. It then rebuilds sessions and panes and attaches each pane to its
    existing PTY and shell. It never spawns new shells.
@@ -71,7 +71,7 @@ new binary inherits them. The handoff file carries the server's in-memory state.
 ## If something goes wrong
 
 - **Refused before anything stopped** (incompatible binary, unsaved Neovim
-  buffers): the server keeps running unchanged, and `btmux upgrade` exits with
+  buffers): the server keeps running unchanged, and `oodi upgrade` exits with
   status 3. The Home Manager module uses that code to tell this case apart from
   a real failure.
 - **A pane doesn't stop within 2 seconds:** the upgrade fails before the exec,

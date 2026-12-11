@@ -62,7 +62,7 @@ type Vim = typeof import('./vim');
 let vimLoader: Promise<Vim> | null = null;
 
 /** The keymap scope of chords run ahead of vim (`keydown`). */
-const EARLY_SCOPE = 'btmux-early';
+const EARLY_SCOPE = 'oodi-early';
 
 /**
  * Ctrl-N/Ctrl-P as in vim and Ctrl-J/Ctrl-K as in fzf (browsers off macOS keep
@@ -130,7 +130,7 @@ export interface PaneEditorEvents {
   close(path: string, force: boolean): void;
   /** Close every file but the active one, keeping those with unsaved changes. */
   closeOthers(): void;
-  /** Run a btmux action (a mapping to one that isn't the editor's). */
+  /** Run an oodi action (a mapping to one that isn't the editor's). */
   action(name: string): void;
   /** The find and replace panel opened (`open`) or closed. */
   search(handle: SearchPanelHandle, open: boolean): void;

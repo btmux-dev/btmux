@@ -1,4 +1,4 @@
-//! Pane programs' exit statuses: `new-window --wait`, `btmux wait-exit`,
+//! Pane programs' exit statuses: `new-window --wait`, `oodi wait-exit`,
 //! `GET /api/panes/{id}/exit`, and the `wait_for_exit` MCP tool.
 //!
 //! A pane in the tree reports its program's status once the program was
@@ -368,13 +368,13 @@ pub fn exit_code(status: Option<i32>) -> i32 {
 }
 
 /// The CLI's wait: the program's exit code, `EXIT_TIMED_OUT`, or 1 if the
-/// pane closed without a status. Waits across `btmux upgrade`.
+/// pane closed without a status. Waits across `oodi upgrade`.
 pub async fn wait_cli(profile: Option<&str>, pane: Uuid, timeout: Option<Duration>) -> i32 {
     let deadline = match timeout {
         Some(timeout) => match tokio::time::Instant::now().checked_add(timeout) {
             Some(deadline) => Some(deadline),
             None => {
-                eprintln!("btmux: the timeout is too long");
+                eprintln!("oodi: the timeout is too long");
                 return 1;
             }
         },
@@ -395,11 +395,11 @@ pub async fn wait_cli(profile: Option<&str>, pane: Uuid, timeout: Option<Duratio
     match result {
         Ok(Some(code)) => code,
         Ok(None) => {
-            eprintln!("btmux: timed out waiting for pane {pane}");
+            eprintln!("oodi: timed out waiting for pane {pane}");
             EXIT_TIMED_OUT
         }
         Err(error) => {
-            eprintln!("btmux: {error}");
+            eprintln!("oodi: {error}");
             1
         }
     }
@@ -435,7 +435,7 @@ async fn wait_remote(
         match status {
             reqwest::StatusCode::OK => {}
             reqwest::StatusCode::NOT_FOUND => {
-                eprintln!("btmux: no pane {pane}, or it closed too long ago");
+                eprintln!("oodi: no pane {pane}, or it closed too long ago");
                 return Ok(Some(1));
             }
             _ => {
@@ -454,7 +454,7 @@ async fn wait_remote(
         let reply: Reply = serde_json::from_str(&reply).map_err(|e| e.to_string())?;
         if !reply.timed_out {
             if reply.status.is_none() {
-                eprintln!("btmux: pane {pane} closed before its program reported a status");
+                eprintln!("oodi: pane {pane} closed before its program reported a status");
             }
             return Ok(Some(exit_code(reply.status)));
         }
@@ -747,7 +747,7 @@ mod runs {
     #[tokio::test]
     async fn failed_launches_change_nothing() {
         let (state, app, pane) = app().await;
-        let missing = json!({"command": {"exec": ["/nonexistent/btmux-run", "x"]}});
+        let missing = json!({"command": {"exec": ["/nonexistent/oodi-run", "x"]}});
         let (session, first) = {
             let mut mgr = state.write().await;
             let session = mgr.sessions[0].id;
@@ -767,7 +767,7 @@ mod runs {
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
         let (status, _) = split(&app, pane, missing).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-        let body = json!({"command": {"shell": "true"}, "cwd": "/nonexistent/btmux"});
+        let body = json!({"command": {"shell": "true"}, "cwd": "/nonexistent/oodi"});
         assert_eq!(split(&app, pane, body).await.0, StatusCode::BAD_REQUEST);
 
         let mgr = state.read().await;

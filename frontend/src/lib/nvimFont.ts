@@ -2,9 +2,9 @@
 // comma-separated families with ':'-separated options, e.g. "JetBrains Mono,Symbols Nerd Font:h14".
 
 export interface GuiFont {
-  /** CSS font-family list, or null to keep the btmux font. */
+  /** CSS font-family list, or null to keep the oodi font. */
   families: string[];
-  /** CSS pixels, or null to keep the btmux size. */
+  /** CSS pixels, or null to keep the oodi size. */
   size: number | null;
   /** `:b` and `:i`: all text bold or italic. */
   bold: boolean;

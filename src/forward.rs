@@ -1,4 +1,4 @@
-//! `btmux forward`: listen on a local port and tunnel each connection to a
+//! `oodi forward`: listen on a local port and tunnel each connection to a
 //! port that a pane's program listens on, over `/ws/forward`.
 
 use std::net::{IpAddr, SocketAddr};
@@ -50,7 +50,7 @@ pub struct ForwardArgs {
     #[arg(long)]
     open: bool,
     /// Server URL, such as https://machine.tailnet.ts.net:8004. The token is
-    /// read from BTMUX_AUTH_TOKEN.
+    /// read from OODI_AUTH_TOKEN.
     #[arg(long, value_name = "URL")]
     server: Option<String>,
 }
@@ -59,7 +59,7 @@ pub async fn run(profile: Option<&str>, args: &ForwardArgs) -> i32 {
     match forward(profile, args).await {
         Ok(code) => code,
         Err(error) => {
-            eprintln!("btmux: {error}");
+            eprintln!("oodi: {error}");
             1
         }
     }
@@ -110,7 +110,7 @@ async fn forward(profile: Option<&str>, args: &ForwardArgs) -> Result<i32, Strin
     let url = local_url(address);
     println!("{url}");
     eprintln!(
-        "btmux: forwarding {address} to {} ({}) in pane {pane}; Ctrl+C stops",
+        "oodi: forwarding {address} to {} ({}) in pane {pane}; Ctrl+C stops",
         SocketAddr::new(
             listener.address.parse().unwrap_or(address.ip()),
             listener.port
@@ -119,7 +119,7 @@ async fn forward(profile: Option<&str>, args: &ForwardArgs) -> Result<i32, Strin
     );
     if args.open {
         if let Err(error) = open::that_detached(&url) {
-            eprintln!("btmux: couldn't open {url}: {error}");
+            eprintln!("oodi: couldn't open {url}: {error}");
         }
     }
 
@@ -139,7 +139,7 @@ async fn forward(profile: Option<&str>, args: &ForwardArgs) -> Result<i32, Strin
                     // Out of file descriptors, say: the connection waits in
                     // the backlog, so retrying at once would spin.
                     Err(error) => {
-                        eprintln!("btmux: can't accept a connection: {error}");
+                        eprintln!("oodi: can't accept a connection: {error}");
                         tokio::time::sleep(Duration::from_millis(100)).await;
                         continue;
                     }
@@ -152,13 +152,13 @@ async fn forward(profile: Option<&str>, args: &ForwardArgs) -> Result<i32, Strin
                         if error == Failure::PaneGone {
                             let _ = gone.try_send(());
                         } else {
-                            eprintln!("btmux: {}", error.message());
+                            eprintln!("oodi: {}", error.message());
                         }
                     }
                 });
             }
             _ = gone_rx.recv() => {
-                eprintln!("btmux: pane {pane} is gone");
+                eprintln!("oodi: pane {pane} is gone");
                 break PANE_GONE;
             }
             _ = &mut interrupted => break 0,

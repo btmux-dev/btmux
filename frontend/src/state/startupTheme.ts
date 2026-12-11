@@ -1,7 +1,7 @@
 import type { Appearance, ColorMode, Theme } from './types';
 
 // First-paint fallbacks before the server's config arrives; mirror the bundled
-// defaults in extras/colors/btmux-default-{dark,light}.yml (checked by a Rust test).
+// defaults in extras/colors/oodi-default-{dark,light}.yml (checked by a Rust test).
 export const FALLBACK_DARK_THEME: Theme = {
   background: '#14110b',
   foreground: '#b5b1a5',
@@ -60,18 +60,18 @@ export function systemColorMode(): ColorMode {
 /** Remember the appearance and both themes, so the next load paints the right one. */
 export function cacheThemes(appearance: Appearance, dark: Theme, light: Theme) {
   try {
-    localStorage.setItem('btmux-appearance', appearance);
-    localStorage.setItem('btmux-theme-dark', JSON.stringify(dark));
-    localStorage.setItem('btmux-theme-light', JSON.stringify(light));
+    localStorage.setItem('oodi-appearance', appearance);
+    localStorage.setItem('oodi-theme-dark', JSON.stringify(dark));
+    localStorage.setItem('oodi-theme-light', JSON.stringify(light));
   } catch {}
 }
 
 function readStartupTheme(): Theme {
   try {
-    const appearance = localStorage.getItem('btmux-appearance');
+    const appearance = localStorage.getItem('oodi-appearance');
     const mode = appearance === 'dark' || appearance === 'light' ? appearance : systemColorMode();
     const fallback = mode === 'light' ? FALLBACK_LIGHT_THEME : FALLBACK_DARK_THEME;
-    const cached = JSON.parse(localStorage.getItem(`btmux-theme-${mode}`) ?? 'null');
+    const cached = JSON.parse(localStorage.getItem(`oodi-theme-${mode}`) ?? 'null');
     if (cached && Object.keys(fallback).every((key) => typeof cached[key] === 'string')) return cached;
     return fallback;
   } catch {

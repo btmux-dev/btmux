@@ -7,18 +7,18 @@ import path from 'node:path';
 import type { Page } from 'playwright';
 import { launchBrowser, poll, waitForAsync, writeConfig } from './browser-test-utils';
 
-const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
-const backend = process.env.BTMUX_TEST_BACKEND_URL ?? url;
-const token = process.env.BTMUX_AUTH_TOKEN;
-const agents = process.env.BTMUX_TEST_AGENTS;
-const gh = process.env.BTMUX_TEST_GH;
-assert(token, 'BTMUX_AUTH_TOKEN is required');
-assert(agents && gh, 'BTMUX_TEST_AGENTS and BTMUX_TEST_GH are required (run through browser-test-stack.ts)');
+const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
+const backend = process.env.OODI_TEST_BACKEND_URL ?? url;
+const token = process.env.OODI_AUTH_TOKEN;
+const agents = process.env.OODI_TEST_AGENTS;
+const gh = process.env.OODI_TEST_GH;
+assert(token, 'OODI_AUTH_TOKEN is required');
+assert(agents && gh, 'OODI_TEST_AGENTS and OODI_TEST_GH are required (run through browser-test-stack.ts)');
 
 // A repository whose origin is on GitHub, rewritten to a local bare repository,
-// so btmux opens pull requests with the fake `gh`, which fails the checks until
+// so oodi opens pull requests with the fake `gh`, which fails the checks until
 // a commit adds ci-fixed.txt.
-const parent = realpathSync(mkdtempSync(path.join(tmpdir(), 'btmux-task-checks-test-')));
+const parent = realpathSync(mkdtempSync(path.join(tmpdir(), 'oodi-task-checks-test-')));
 const origin = path.join(parent, 'hello-ci.git');
 const originUrl = 'https://github.com/test/hello-ci.git';
 const repo = path.join(parent, 'hello-ci');
@@ -65,9 +65,9 @@ const taskOf = (page: Page, id: number) =>
   }, id);
 
 // Agents run in terminals here; chats are the default.
-const configHome = process.env.BTMUX_TEST_CONFIG_HOME;
-assert(configHome, 'BTMUX_TEST_CONFIG_HOME is required');
-mkdirSync(path.join(configHome, 'btmux'), { recursive: true });
+const configHome = process.env.OODI_TEST_CONFIG_HOME;
+assert(configHome, 'OODI_TEST_CONFIG_HOME is required');
+mkdirSync(path.join(configHome, 'oodi'), { recursive: true });
 writeConfig('[tasks]\ninterface = "tui"\n');
 
 const browser = await launchBrowser();
@@ -337,7 +337,7 @@ try {
   assert.equal(git(origin, 'merge-base', '--is-ancestor', implemented.steps[0].head!, resolution), '');
   assert.equal(git(origin, 'show', `${resolution}:hello.txt`), 'Hello.\nHi.');
 
-  // A review added once btmux marked the pull request ready: the auto-merge its
+  // A review added once oodi marked the pull request ready: the auto-merge its
   // merge turned on goes off, and the pull request is a draft until the review is done.
   for (const file of ['conflict', 'unknown']) rmSync(path.join(gh, 'pr', file), { force: true });
   writeFileSync(path.join(gh, 'pr', 'auto'), '');
@@ -349,7 +349,7 @@ try {
   await page.getByRole('alertdialog').getByRole('button', { name: 'Merge', exact: true }).click();
   await waitForTask(4, (task) => task.merge_requested_at != null);
   assert(existsSync(path.join(gh, 'pr', 'automerge')), 'GitHub merges it by itself');
-  // Switched to automatic, then back to merging by hand: btmux turns off the
+  // Switched to automatic, then back to merging by hand: oodi turns off the
   // auto-merge it asked for, and merges again only when asked.
   const merging = fourth.getByRole('combobox', { name: 'Merging' });
   const setMerge = async (label: string) => {

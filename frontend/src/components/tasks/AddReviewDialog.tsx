@@ -85,7 +85,7 @@ export function AddReviewDialog({ task, onClose, add }: Props) {
             <VStack gap={4}>
               <Text type="supporting" color="secondary">
                 {ready
-                  ? 'The task goes back to review. If btmux marked its pull request ready, it becomes a draft again until the review is done.'
+                  ? 'The task goes back to review. If oodi marked its pull request ready, it becomes a draft again until the review is done.'
                   : 'It runs after the task’s other review stages.'}
               </Text>
               {task && (

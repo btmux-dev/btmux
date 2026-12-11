@@ -93,7 +93,7 @@ function useNow(wake: (now: number) => number | null) {
   return now;
 }
 
-/** Workspaces in the Agents view: worktrees and windows btmux tracks, standalone ones and tasks'. */
+/** Workspaces in the Agents view: worktrees and windows oodi tracks, standalone ones and tasks'. */
 export function WorkspacesView({ send, request, onGoToPane, keys, selectedId, onSelect, onNew }: Props) {
   const navigate = useNavigate();
   const workspaces = useStore((s) => s.workspaces);
@@ -233,7 +233,7 @@ export function WorkspacesView({ send, request, onGoToPane, keys, selectedId, on
       <EmptyState
         icon={<Icon icon={FolderGit2} size="lg" color="secondary" />}
         title="No workspaces yet"
-        description="A workspace is an isolated worktree and window that btmux tracks, for work outside a task: try a change, review a branch, or let an agent explore."
+        description="A workspace is an isolated worktree and window that oodi tracks, for work outside a task: try a change, review a branch, or let an agent explore."
         actions={<Button label="New workspace" icon={<Plus />} onClick={() => onNew({ kind: 'workspace' })} />}
       />
     </VStack>
@@ -285,7 +285,7 @@ export function WorkspacesView({ send, request, onGoToPane, keys, selectedId, on
                         ids: members.map((ws) => ws.id),
                         title: `Clean up ${members.length} stale ${members.length === 1 ? 'workspace' : 'workspaces'}?`,
                         description:
-                          'Removes their worktrees and windows, and the branches btmux created for them. Branches they checked out stay.',
+                          'Removes their worktrees and windows, and the branches oodi created for them. Branches they checked out stay.',
                       })
                     }
                   />
@@ -589,7 +589,7 @@ function WorkspaceDetail({
         title={`Clean up W${ws.id}?`}
         description={
           ws.missing
-            ? 'Its worktree is gone; btmux forgets it and closes its window. Its branch stays.'
+            ? 'Its worktree is gone; oodi forgets it and closes its window. Its branch stays.'
             : `Removes ${ws.worktree ?? 'its worktree'} and its window${
                 ws.own_branch && ws.branch && !keepBranch ? `, and deletes the branch ${ws.branch}` : ''
               }. It is refused while there are uncommitted changes, commits no other branch has, or programs running.`
@@ -634,7 +634,7 @@ function WorkspaceDetail({
           <Banner
             status="warning"
             title="The worktree is gone"
-            description="Its directory was removed outside btmux. Clean up to forget it."
+            description="Its directory was removed outside oodi. Clean up to forget it."
           />
         )}
         {stale && (

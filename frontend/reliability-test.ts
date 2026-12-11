@@ -1,12 +1,12 @@
-/** Run with `just test-browser`, or against a running stack with BTMUX_TEST_URL and BTMUX_AUTH_TOKEN. */
+/** Run with `just test-browser`, or against a running stack with OODI_TEST_URL and OODI_AUTH_TOKEN. */
 import assert from 'node:assert/strict';
 import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { command, launchBrowser, poll, waitForAsync, writeConfig } from './browser-test-utils';
 
-const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
-const token = process.env.BTMUX_AUTH_TOKEN;
-assert(token, 'BTMUX_AUTH_TOKEN is required');
+const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
+const token = process.env.OODI_AUTH_TOKEN;
+assert(token, 'OODI_AUTH_TOKEN is required');
 const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 const api = async (path: string, body?: unknown) => {
   const response = await fetch(`${url}${path}`, {
@@ -206,9 +206,9 @@ try {
   console.log('PASS auto appearance follows the system color mode');
 
   // Only an isolated stack's config may be edited.
-  const configHome = process.env.BTMUX_TEST_CONFIG_HOME;
+  const configHome = process.env.OODI_TEST_CONFIG_HOME;
   if (configHome) {
-    const configFile = path.join(configHome, 'btmux', 'config.toml');
+    const configFile = path.join(configHome, 'oodi', 'config.toml');
     const original = readFileSync(configFile, 'utf8');
     const banner = page.getByText('Config error: config.toml was rejected');
     writeConfig('not-a-setting = true\n');

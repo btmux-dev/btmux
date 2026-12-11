@@ -1,6 +1,6 @@
-//! Sign-up: an invite code from the btmux connect service becomes this
+//! Sign-up: an invite code from the oodi connect service becomes this
 //! machine's registration, with a hostname under the relay's domain and a
-//! certificate from Let's Encrypt. `btmux connect` and Settings both reach it
+//! certificate from Let's Encrypt. `oodi connect` and Settings both reach it
 //! through `POST /api/connect/register`, which starts connect at once.
 
 use std::path::Path;
@@ -58,24 +58,24 @@ fn checked_url(variable: &str, value: &str) -> Result<String, Failure> {
     Ok(value.trim_end_matches('/').to_owned())
 }
 
-/// The service to sign up with: `BTMUX_CONNECT_SERVICE` overrides it for
+/// The service to sign up with: `OODI_CONNECT_SERVICE` overrides it for
 /// development.
 pub fn service() -> Result<String, Failure> {
-    match std::env::var("BTMUX_CONNECT_SERVICE") {
-        Ok(service) => checked_url("BTMUX_CONNECT_SERVICE", &service),
+    match std::env::var("OODI_CONNECT_SERVICE") {
+        Ok(service) => checked_url("OODI_CONNECT_SERVICE", &service),
         Err(_) => Ok(SERVICE.into()),
     }
 }
 
 /// The CA that issues certificates: Let's Encrypt, unless
-/// `BTMUX_CONNECT_ACME` says `staging`, a directory URL, or `none` (keep the
+/// `OODI_CONNECT_ACME` says `staging`, a directory URL, or `none` (keep the
 /// self-signed certificate, for tests).
 fn acme() -> Result<Option<String>, Failure> {
-    Ok(match std::env::var("BTMUX_CONNECT_ACME").as_deref() {
+    Ok(match std::env::var("OODI_CONNECT_ACME").as_deref() {
         Err(_) => Some(super::acme::LETS_ENCRYPT.into()),
         Ok("none") => None,
         Ok("staging") => Some(super::acme::LETS_ENCRYPT_STAGING.into()),
-        Ok(url) => Some(checked_url("BTMUX_CONNECT_ACME", url)?),
+        Ok(url) => Some(checked_url("OODI_CONNECT_ACME", url)?),
     })
 }
 
@@ -83,7 +83,7 @@ fn client() -> Result<reqwest::Client, Failure> {
     let internal = |e: String| Failure::new(axum::http::StatusCode::INTERNAL_SERVER_ERROR, e);
     let mut builder = reqwest::Client::builder().timeout(Duration::from_secs(20));
     // A development service's own CA (PEM).
-    if let Ok(path) = std::env::var("BTMUX_CONNECT_SERVICE_CA") {
+    if let Ok(path) = std::env::var("OODI_CONNECT_SERVICE_CA") {
         let pem = std::fs::read(&path).map_err(|e| internal(format!("{path}: {e}")))?;
         let ca =
             reqwest::Certificate::from_pem(&pem).map_err(|e| internal(format!("{path}: {e}")))?;
@@ -111,19 +111,19 @@ async fn post(
         .send()
         .await
         .map_err(|e| {
-            let message = format!("Couldn't reach the btmux connect service: {e}");
+            let message = format!("Couldn't reach the oodi connect service: {e}");
             (true, bad_gateway(message))
         })?;
     let status = response.status();
     let body = response.bytes().await.map_err(|e| {
-        let message = format!("The btmux connect service's answer: {e}");
+        let message = format!("The oodi connect service's answer: {e}");
         (true, bad_gateway(message))
     })?;
     if !status.is_success() {
         let message = serde_json::from_slice::<serde_json::Value>(&body)
             .ok()
             .and_then(|body| body["error"].as_str().map(str::to_owned))
-            .unwrap_or_else(|| format!("The btmux connect service answered {status}."));
+            .unwrap_or_else(|| format!("The oodi connect service answered {status}."));
         // Its refusals are the client's to fix; anything else, the service's.
         return Err(match status.as_u16() {
             400 | 403 | 429 => (
@@ -134,7 +134,7 @@ async fn post(
         });
     }
     serde_json::from_slice(&body).map_err(|e| {
-        let message = format!("The btmux connect service's answer: {e}");
+        let message = format!("The oodi connect service's answer: {e}");
         (false, bad_gateway(message))
     })
 }
@@ -165,7 +165,7 @@ pub async fn register(
             Ok(provisioned) => break provisioned,
             Err((true, failure)) => match retries.next() {
                 Some(wait) => {
-                    tracing::warn!("btmux connect: sign-up: {}; retrying", failure.message);
+                    tracing::warn!("oodi connect: sign-up: {}; retrying", failure.message);
                     tokio::time::sleep(*wait).await;
                 }
                 None => return Err(failure),
@@ -176,7 +176,7 @@ pub async fn register(
     let bad = |e: String| {
         Failure::new(
             StatusCode::BAD_GATEWAY,
-            format!("The btmux connect service's answer: {e}"),
+            format!("The oodi connect service's answer: {e}"),
         )
     };
     let cert = rcgen::generate_simple_self_signed(vec![provisioned.hostname.clone()])
@@ -209,12 +209,12 @@ pub async fn register(
 #[cfg(test)]
 pub(crate) fn test_answer(hostname: &str) -> serde_json::Value {
     use base64::Engine;
-    let ca = rcgen::generate_simple_self_signed(vec!["relay.btmux.test".into()]).unwrap();
+    let ca = rcgen::generate_simple_self_signed(vec!["relay.oodi.test".into()]).unwrap();
     serde_json::json!({
         "hostname": hostname,
         "token": "btmr_token",
         "relay": "127.0.0.1:9",
-        "relay_name": "relay.btmux.test",
+        "relay_name": "relay.oodi.test",
         "relay_ca": base64::engine::general_purpose::STANDARD.encode(ca.cert.der()),
         "public_url": format!("https://{hostname}"),
     })
@@ -247,12 +247,11 @@ mod tests {
                             StatusCode::SERVICE_UNAVAILABLE,
                             Json(serde_json::json!({ "error": "Lost." })),
                         ),
-                        Some("good") => (
-                            StatusCode::CREATED,
-                            Json(test_answer("abcd1234.btmux.test")),
-                        ),
+                        Some("good") => {
+                            (StatusCode::CREATED, Json(test_answer("abcd1234.oodi.test")))
+                        }
                         Some("bad answer") => {
-                            let mut answer = test_answer("abcd1234.btmux.test");
+                            let mut answer = test_answer("abcd1234.oodi.test");
                             answer["relay_ca"] = "Y2E=".into();
                             (StatusCode::CREATED, Json(answer))
                         }
@@ -281,7 +280,7 @@ mod tests {
     #[tokio::test]
     async fn an_invite_becomes_a_registration() {
         let (service, requests) = service().await;
-        let dir = std::env::temp_dir().join(format!("btmux-signup-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-signup-{}", uuid::Uuid::new_v4()));
         let state = dir.join("state.json");
 
         let refused = register(&service, "bad", &state).await.err().unwrap();
@@ -306,7 +305,7 @@ mod tests {
         assert_eq!(tries[0], tries[1]);
         assert!(tries[0].len() >= 16);
         let saved = Registration::load(&state).unwrap().unwrap();
-        assert_eq!(saved.hostname, "abcd1234.btmux.test");
+        assert_eq!(saved.hostname, "abcd1234.oodi.test");
         assert_eq!(saved.token, "btmr_token");
         assert_eq!(saved.relay, "127.0.0.1:9");
         assert_eq!(saved.public_url, registration.public_url);

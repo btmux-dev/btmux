@@ -1,6 +1,6 @@
-//! The native editor's language servers. btmux is their only client: it syncs
+//! The native editor's language servers. oodi is their only client: it syncs
 //! buffers to them itself and routes each tab's requests (from
-//! `@codemirror/lsp-client`, which takes btmux for the server) with ids of
+//! `@codemirror/lsp-client`, which takes oodi for the server) with ids of
 //! its own, answering what the server asks of its client.
 
 pub mod annotations;
@@ -88,10 +88,10 @@ struct Request {
 enum Pending {
     /// A tab's request, by its own id.
     Tab(SocketId, Value),
-    /// btmux's pull of a document's diagnostics: its buffer, at a version.
+    /// oodi's pull of a document's diagnostics: its buffer, at a version.
     Pull(String, Uuid, Option<u64>),
-    /// btmux's own request, answered with the response.
-    Btmux(tokio::sync::oneshot::Sender<Value>),
+    /// oodi's own request, answered with the response.
+    Oodi(tokio::sync::oneshot::Sender<Value>),
 }
 
 /// What a tab's answer to a prompt goes to.
@@ -248,7 +248,7 @@ pub(super) struct Lsp {
     sealed: bool,
 }
 
-/// Server ids as `btmux upgrade` hands them over: a server started again
+/// Server ids as `oodi upgrade` hands them over: a server started again
 /// keeps its id, which resumed tabs' clients use, and no id is reused.
 #[cfg(unix)]
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -303,7 +303,7 @@ impl Lsp {
     }
 }
 
-/// Semantic token types and modifiers btmux colors.
+/// Semantic token types and modifiers oodi colors.
 pub const TOKEN_TYPES: &[&str] = &[
     "namespace",
     "type",
@@ -360,8 +360,8 @@ fn error(id: Value, code: i64, message: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 }
 
-/// What btmux supports as a client: `@codemirror/lsp-client`'s features and
-/// btmux's own (`features.ts`, `completion.ts`), plus what btmux answers itself.
+/// What oodi supports as a client: `@codemirror/lsp-client`'s features and
+/// oodi's own (`features.ts`, `completion.ts`), plus what oodi answers itself.
 fn client_capabilities() -> Value {
     json!({
         "general": { "positionEncodings": ["utf-16"], "markdown": { "parser": "marked" } },
@@ -762,7 +762,7 @@ impl Inner {
             "method": "initialize",
             "params": {
                 "processId": std::process::id(),
-                "clientInfo": { "name": "btmux", "version": env!("CARGO_PKG_VERSION") },
+                "clientInfo": { "name": "oodi", "version": env!("CARGO_PKG_VERSION") },
                 "rootUri": root,
                 "rootPath": path,
                 "workspaceFolders": workspace_folders(&server.root),
@@ -1019,7 +1019,7 @@ impl Inner {
                 continue;
             };
             let (tx, rx) = tokio::sync::oneshot::channel();
-            server.request(Pending::Btmux(tx), &kind.method(true), params);
+            server.request(Pending::Oodi(tx), &kind.method(true), params);
             answers.push((server.id, rx));
         }
         answers
@@ -1115,7 +1115,7 @@ impl Inner {
                 }
             }
             (Some("shutdown"), Some(rid)) => self.send_lsp(socket, id, response(rid, Value::Null)),
-            // btmux syncs documents itself.
+            // oodi syncs documents itself.
             (
                 Some(
                     "initialized"
@@ -1162,7 +1162,7 @@ impl Inner {
                 server.request(Pending::Tab(socket, rid), method, params);
             }
             (Some(_), None) => server.send(message),
-            // Answers to requests btmux handles itself never reach tabs.
+            // Answers to requests oodi handles itself never reach tabs.
             (None, _) => {}
         }
     }
@@ -1334,7 +1334,7 @@ impl super::Hub {
                             inner.publish(id, &uri, true, items, version);
                         }
                     }
-                    Some(Pending::Btmux(tx)) => {
+                    Some(Pending::Oodi(tx)) => {
                         let _ = tx.send(message);
                     }
                     None => {}
@@ -1674,7 +1674,7 @@ impl Inner {
             | "workspace/codeLens/refresh"
             | "workspace/foldingRange/refresh" => {
                 // Tabs ask again.
-                let refresh = notification("$/btmux/refresh", json!({ "method": method }));
+                let refresh = notification("$/oodi/refresh", json!({ "method": method }));
                 let sockets: Vec<_> = server.sockets.iter().copied().collect();
                 for socket in sockets {
                     self.send_lsp(socket, id, refresh.clone());
@@ -1682,7 +1682,7 @@ impl Inner {
                 response(rid, Value::Null)
             }
             "window/workDoneProgress/create" => response(rid, Value::Null),
-            _ => error(rid, METHOD_NOT_FOUND, "Not supported by btmux"),
+            _ => error(rid, METHOD_NOT_FOUND, "Not supported by oodi"),
         })
     }
 

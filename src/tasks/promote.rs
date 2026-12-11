@@ -110,7 +110,7 @@ async fn agrees(state: &AppState, adopted: &Adopted, permissions: Permissions) -
 struct Start {
     branch: String,
     own_branch: bool,
-    /// The user named the branch, not btmux: it keeps its name.
+    /// The user named the branch, not oodi: it keeps its name.
     named: bool,
     base: String,
     base_commit: String,
@@ -176,7 +176,7 @@ branch of its own, then promote it"
         ));
     }
     let own_branch = workspaces::owns_branch(root, ws, &branch, true).await;
-    // btmux's name, as setup made it, unless the user switched or renamed.
+    // oodi's name, as setup made it, unless the user switched or renamed.
     let named = ws.detached
         || ws.requested_branch.is_some()
         || ws.branch.as_deref() != Some(branch.as_str());
@@ -334,7 +334,7 @@ fn first(id: TaskId, task: Task, adopted: Option<Adopted>) -> Task {
     if let Some(adopted) = adopted {
         step.adopted = true;
         step.agent = adopted.agent.clone();
-        // btmux talks to it as it runs.
+        // oodi talks to it as it runs.
         task.interface = adopted.interface;
         match step.kind {
             StepKind::Plan => {

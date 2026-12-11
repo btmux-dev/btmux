@@ -6,13 +6,13 @@ sidebar:
 
 A task hands a change to agents from start to finish. A planner can plan it
 first, an implementer agent writes it in a worktree of its own, review stages
-check it one after another, and it ends in a pull request that btmux merges,
+check it one after another, and it ends in a pull request that oodi merges,
 or you do. The **Tasks** page
 in the [Agents view](index.md#agents-view) (`<prefix> + a`) shows where each task stands,
 and puts the ones waiting for you at the top. **Needs you**, above it in the
 side nav, lists only those.
 
-<btmux-demo name="tasks" label="Demo: creating a task with a planner, an implementer, and a review stage, answering the implementer's question in its pane, and the pull request merging once its checks pass"></btmux-demo>
+<oodi-demo name="tasks" label="Demo: creating a task with a planner, an implementer, and a review stage, answering the implementer's question in its pane, and the pull request merging once its checks pass"></oodi-demo>
 
 The list groups tasks by what they wait for:
 
@@ -38,8 +38,8 @@ list; each task has its own address, `/agents/tasks/<id>`, which
 notifications about it open. `Tab` switches to the next page, and
 `<prefix> + a` goes back to your panes.
 
-btmux runs tasks itself, so they keep going while no browser is open, and
-after `btmux upgrade`, which keeps agents running. A restart stops them: each
+oodi runs tasks itself, so they keep going while no browser is open, and
+after `oodi upgrade`, which keeps agents running. A restart stops them: each
 step that was underway starts again with a new agent, told to check the
 worktree for the earlier agent's work.
 
@@ -137,7 +137,7 @@ The list shows what each task waits for ("Blocked by #3, #5", noting ones
 that haven't started) and the tasks it blocks. A blocked task's details let
 you change its dependencies; removing the last one that isn't merged starts
 it. **Back to draft** makes it a draft again, and **Cancel task** cancels it.
-btmux refuses a dependency on the task itself, one that would form a cycle
+oodi refuses a dependency on the task itself, one that would form a cycle
 ("#3 → #5 → #3"), and a new **Cancel too** dependency on a task that was
 already canceled.
 
@@ -161,10 +161,10 @@ settings when it changes or is deleted.
 Scripts and agents use profiles by name:
 
 ```sh
-btmux task profile save thorough --plan claude --review codex,fixer=implementer --review self
-btmux task create 'Fix the login timeout' --profile thorough
-btmux task profile list
-btmux task profile delete thorough
+oodi task profile save thorough --plan claude --review codex,fixer=implementer --review self
+oodi task create 'Fix the login timeout' --profile thorough
+oodi task profile list
+oodi task profile delete thorough
 ```
 
 `profile save` takes the same settings flags as `create`. Give `--repo`
@@ -183,9 +183,9 @@ review** in its details to add a stage after the others, with the same fields
 as in the new task form. A pending stage shows a remove button in the task's
 steps.
 
-A task ready to merge goes back to review. btmux turns off auto-merge it
+A task ready to merge goes back to review. oodi turns off auto-merge it
 enabled or takes the pull request out of the merge queue it added it to. If
-btmux marked the pull request ready, it converts it to a draft until the
+oodi marked the pull request ready, it converts it to a draft until the
 added reviews finish. A stage added while the implementer fixes checks or
 resolves conflicts runs once that's done.
 
@@ -193,9 +193,9 @@ resolves conflicts runs once that's done.
 
 A started task can switch between merging by you and merging automatically
 until it is merged, finished, or canceled: choose in the **Merging** row of
-its details, or run `btmux task set-merge ID auto|manual`. Switched to
+its details, or run `oodi task set-merge ID auto|manual`. Switched to
 automatic, a task whose checks passed merges at the next poll. Switched to
-manual after btmux asked the forge to merge, btmux turns off the auto-merge
+manual after oodi asked the forge to merge, oodi turns off the auto-merge
 it enabled or takes the pull request out of the merge queue, and other merge
 actions wait until it has. If the forge can't be reached, or the pull request
 has already merged, the task keeps its mode and you get the error. To change
@@ -203,7 +203,7 @@ a draft's mode, edit the draft.
 
 ## How a task runs
 
-1. **Setup.** btmux finds or creates a session named after the repository
+1. **Setup.** oodi finds or creates a session named after the repository
    (never a sandboxed one), then a worktree on branch `task-<number>` from the base branch, with a
    window of its own: the task's [workspace](workspaces.md). A task
    [made from a workspace](workspaces.md#making-it-a-task) skips this and
@@ -213,7 +213,7 @@ a draft's mode, edit the draft.
    reports its plan, which the task's steps show. With **Review the plan**, a
    plan reviewer starts under it and checks the plan:
    - **Reviewer revises**: the reviewer reports the whole plan, revised.
-   - **Planner revises**: the reviewer reports findings, and btmux sends them
+   - **Planner revises**: the reviewer reports findings, and oodi sends them
      to the planner, which revises its plan. A review that finds nothing goes
      straight on.
 
@@ -223,7 +223,7 @@ a draft's mode, edit the draft.
 3. **Implement.** The implementer starts in a pane beside the window's shell.
    It's told the task number and renames the branch to a descriptive name
    starting with it, such as `12-fix-login-timeout`; the window takes that
-   name. It commits its work, and btmux pushes the branch and opens a draft
+   name. It commits its work, and oodi pushes the branch and opens a draft
    pull request, so CI runs during the reviews. The implementer's summary
    becomes the pull request's description. After planning, the implementer
    gets the plan to follow. Choose **Planner** as the implementer to have the
@@ -233,22 +233,22 @@ a draft's mode, edit the draft.
    implementer and reviews everything since the base. Per stage, choose who
    fixes what it finds:
    - **Reviewer fixes**: the reviewer fixes and commits its findings itself.
-   - **Implementer fixes**: the reviewer only reports its findings, and btmux
+   - **Implementer fixes**: the reviewer only reports its findings, and oodi
      sends them to the implementer, which fixes the ones it agrees with. If
      the implementer has stopped, a new one takes over; if it can't take a
      prompt, such as while it shows a dialog or may hold a draft you haven't
-     sent, btmux waits and asks you.
+     sent, oodi waits and asks you.
 
    Choose **Implementer** as the reviewer to have the implementer review its
-   own work: btmux asks for it in the implementer's session, with the model
+   own work: oodi asks for it in the implementer's session, with the model
    and effort it already runs, and it fixes what it finds.
 
-   A reviewer's pane closes when its stage ends. btmux commits anything an
+   A reviewer's pane closes when its stage ends. oodi commits anything an
    agent left uncommitted and pushes after every step. The implementer names
    the branch; if an agent switches to another, or renames it once the pull
-   request is open, btmux commits and pushes nothing and asks you.
+   request is open, oodi commits and pushes nothing and asks you.
 5. **Checks.** After the last stage, the pull request is marked ready for
-   review, and btmux waits for its checks to pass on the commit it pushed,
+   review, and oodi waits for its checks to pass on the commit it pushed,
    and a minute more in case others start (with no checks at all, 5 minutes
    after the push). The task's steps show how many have finished and which
    failed.
@@ -260,17 +260,17 @@ a draft's mode, edit the draft.
    counts too.
 7. **Fix checks**, if any fail once all have finished. The implementer is
    told which checks failed, reads their logs with the forge's CLI, fixes and commits,
-   and btmux pushes, so the checks run again. This repeats up to `fix-checks` times (3 by
+   and oodi pushes, so the checks run again. This repeats up to `fix-checks` times (3 by
    default). A failure the change didn't cause, such as a flaky test, gets
    no fix: the implementer says so, and the task waits for you.
 8. **Resolve conflicts**, if the pull request conflicts with its base, such
    as after the base moved on. This comes before checks, which may not run
    on a conflicting pull request, and also when the forge refuses a merge for
    it. The implementer merges the base into its branch, resolves the
-   conflicts, and commits; btmux pushes. Rebasing would need a force push,
+   conflicts, and commits; oodi pushes. Rebasing would need a force push,
    so it doesn't. After 3 rounds in a row, or one that changed nothing, the
    task waits for you.
-9. **Clean up.** After the merge, btmux removes the worktree, its window, and
+9. **Clean up.** After the merge, oodi removes the worktree, its window, and
    the branch, local and remote. It also closes the session if the task
    created it and nothing else runs there. If you changed files in the
    worktree, it waits for you: **Retry** once they're committed or gone, or
@@ -281,7 +281,7 @@ Pull requests need an `origin` on GitHub, GitLab, or Gitea and the forge's
 CLI, logged in (see [Pull request status](../features/files-and-git.md#pull-request-status)):
 `gh`, `glab` (which opens merge requests), or `gt`. Without one, a task stops
 after its last step with its work on the branch, and **Clean up** removes the
-worktree and window but keeps the branch. btmux names the repository from
+worktree and window but keeps the branch. oodi names the repository from
 `origin`'s URL in every command, so a CLI's default repository and variables
 like `GH_REPO` don't change which pull request a task acts on.
 
@@ -309,7 +309,7 @@ stops on an error, such as a rate limit, isn't reminded, as it would likely
 fail again. Claude Code, Antigravity CLI, and Grok Build report such errors; Codex's hooks
 don't, so a Codex error looks like any other stop. The task also waits,
 without a reminder, if anyone typed in the agent's pane during the step, since
-the reminder would submit an unsent draft, or if btmux restarted or was
+the reminder would submit an unsent draft, or if oodi restarted or was
 upgraded during it. Permission prompts and other dialogs always come to you.
 
 ## Approval mode
@@ -371,11 +371,11 @@ Chat agents take the task's [approval mode](#approval-mode), as chat
 permissions (see [chat permissions](chat.md#permissions)), and `[chat]`'s
 `*-args` rather than the agent arguments in `[tasks]`. A step interrupted by a restart continues
 its chat's session; **Restart step** starts a new chat. **Continue in the TUI**
-is off for a task's agents until the task ends, as btmux prompts them as chats.
+is off for a task's agents until the task ends, as oodi prompts them as chats.
 
 ## Reporting
 
-Each agent ends its step by running `btmux task report`, which is how btmux
+Each agent ends its step by running `oodi task report`, which is how oodi
 knows the step is done; agents are told how in their prompt. Only a step's
 first report counts, and none once you mark the step done.
 
@@ -387,8 +387,8 @@ named by its requests in [telemetry](usage.md), the most used first. Without tha
 it shows the requested model or says **model unknown**.
 
 Steps and rounds of checks show their elapsed time and count up while they
-run. When btmux requests a merge, the timer runs from when the forge accepts
-the request until btmux sees that it merged. A step's report shows its
+run. When oodi requests a merge, the timer runs from when the forge accepts
+the request until oodi sees that it merged. A step's report shows its
 summary's first line until you select **Show more** to see the whole summary
 and any findings.
 
@@ -404,7 +404,7 @@ Once the task has a pull request, the **Pull request** stage ends with
 it checks, so a task whose checks failed shows that round, with links to the
 failed checks, then **Fix checks**, then the next round. A round that ended
 because the pull request conflicts with its base shows as stopped, before
-**Resolve conflicts**. **Merge** says whether you merge or btmux does, and
+**Resolve conflicts**. **Merge** says whether you merge or oodi does, and
 when the forge is merging it.
 
 While agents work, checks run, or a merge is underway, the current step's
@@ -515,7 +515,7 @@ Other actions:
 | Add review         | Adds a review stage after the others; see [Changing review stages](#changing-review-stages) |
 | Fix checks         | Has the implementer fix the failed checks once more, or before the rest end |
 | Resolve conflicts  | Has the implementer merge the base and resolve conflicts once more        |
-| Cancel task        | Stops its agents and any auto-merge btmux turned on, keeping the rest; **Keep the workspace** hands its worktree, window, and branch back as a standalone [workspace](workspaces.md) |
+| Cancel task        | Stops its agents and any auto-merge oodi turned on, keeping the rest; **Keep the workspace** hands its worktree, window, and branch back as a standalone [workspace](workspaces.md) |
 | Back to draft      | Makes a blocked task a draft again                                        |
 | Clean up           | Removes the worktree, discarding changes in it, and its window            |
 | Duplicate          | Saves a new draft like a finished task; see [Dependencies](#dependencies) |
@@ -527,9 +527,9 @@ Agents ask before working in a folder they don't trust, since a repository's
 settings can run commands. Claude Code and Codex ask once per repository and
 then trust its worktrees, so only a repository's first task stops to ask.
 Antigravity CLI trusts single folders, and would ask in every task's new
-worktree; btmux trusts the worktree for that session when Antigravity trusts
+worktree; oodi trusts the worktree for that session when Antigravity trusts
 the repository or another of its worktrees, without saving it. Grok Build
-trusts a repository's worktrees itself. btmux never
+trusts a repository's worktrees itself. oodi never
 answers for you: a repository no agent has been told to trust, such as a new
 clone, still asks once.
 
@@ -538,15 +538,15 @@ clone, still asks once.
 Scripts and agents can create tasks and follow them:
 
 ```sh
-id=$(btmux task create 'Fix the login timeout' --review codex <<'EOF'
+id=$(oodi task create 'Fix the login timeout' --review codex <<'EOF'
 Sessions expire after 5 minutes instead of 30. Find out why and fix it.
 EOF
 )
-btmux task wait "$id" --timeout 3600   # until it needs you, is ready, or is finished
-btmux task show "$id"
+oodi task wait "$id" --timeout 3600   # until it needs you, is ready, or is finished
+oodi task show "$id"
 ```
 
-`btmux task create` prints the task's number. The description comes from
+`oodi task create` prints the task's number. The description comes from
 stdin or a second argument. `--repo` is the current directory by default, and
 `--base`, `--auto-merge`, `--planner-questions`, `--implementer-questions`,
 `--reviewer-questions`, `--interface`, and `--permissions` are the form's
@@ -561,56 +561,56 @@ profile's mode.
 | `--review AGENT[,model=M][,effort=E][,fixer=F]` | A review stage; repeat it for more. `fixer` is `reviewer` (the default) or `implementer`. No stages by default |
 | `--review self`                                 | A stage where the implementer reviews its own work                                                             |
 
-`--draft` saves a [draft](#drafts) instead, which `btmux task start` starts:
+`--draft` saves a [draft](#drafts) instead, which `oodi task start` starts:
 
 ```sh
-id=$(btmux task create 'Fix the login timeout' --profile thorough --draft <<'EOF'
+id=$(oodi task create 'Fix the login timeout' --profile thorough --draft <<'EOF'
 Sessions expire after 5 minutes instead of 30.
 EOF
 )
-btmux task edit "$id" 'Fix the session timeout' 'Sessions expire too soon.' --profile thorough
-btmux task start "$id"
+oodi task edit "$id" 'Fix the session timeout' 'Sessions expire too soon.' --profile thorough
+oodi task start "$id"
 ```
 
-`btmux task edit` replaces a draft's title, description, and settings with
+`oodi task edit` replaces a draft's title, description, and settings with
 the same arguments `create` takes; without `--repo`, the draft keeps its
 repository.
 
 `--after TASK` makes a task wait for another until it is merged, and is
 repeatable; `--after TASK:unblock` lets it start anyway if that task is
-canceled. `btmux task deps ID TASK…` replaces a draft's or blocked task's
-[dependencies](#dependencies) (none clears them), `btmux task back-to-draft`
-turns a blocked task back into a draft, and `btmux task duplicate ID` saves a
+canceled. `oodi task deps ID TASK…` replaces a draft's or blocked task's
+[dependencies](#dependencies) (none clears them), `oodi task back-to-draft`
+turns a blocked task back into a draft, and `oodi task duplicate ID` saves a
 new draft like a finished task and prints its number:
 
 ```sh
-first=$(btmux task create 'Add the settings API' --draft)
-btmux task create 'Use the settings API in the UI' --after "$first" --after 12:unblock
-btmux task deps 14 "$first"
+first=$(oodi task create 'Add the settings API' --draft)
+oodi task create 'Use the settings API in the UI' --after "$first" --after 12:unblock
+oodi task deps 14 "$first"
 ```
 
 `--epic E3` makes the task part of an [epic](epics.md), whose docs its
-agents' prompts quote; `btmux task set-epic ID E3` moves a task into an epic
-at any time, and `none` takes it out. `btmux task list --epic E3` lists one
+agents' prompts quote; `oodi task set-epic ID E3` moves a task into an epic
+at any time, and `none` takes it out. `oodi task list --epic E3` lists one
 epic's tasks.
 
 | Shell                                    | MCP tool        | REST                          | Does                                          |
 | ---------------------------------------- | --------------- | ----------------------------- | --------------------------------------------- |
-| `btmux task create`                      | `create_task`   | `POST /api/tasks`             | Creates a task, or a draft with `draft`       |
-| `btmux task edit`                        | `task_action`   | `POST /api/tasks/<id>/action` | Replaces a draft's request (`update_draft`)   |
-| `btmux task start`                       | `task_action`   | `POST /api/tasks/<id>/action` | Starts a draft (`start`)                      |
-| `btmux task deps`                        | `task_action`   | `POST /api/tasks/<id>/action` | Replaces dependencies (`set_dependencies`)    |
-| `btmux task set-epic`                    | `task_action`   | `POST /api/tasks/<id>/action` | Joins or leaves an epic (`set_epic`)          |
-| `btmux task duplicate`                   | `task_action`   | `POST /api/tasks/<id>/action` | Saves a draft like a finished task (`duplicate`) |
-| `btmux task list`                        | `list_tasks`    | `GET /api/tasks`              | Lists tasks, without descriptions and reports |
-| `btmux task show`                        | `get_task`      | `GET /api/tasks/<id>`         | Returns one with everything                   |
-| `btmux task wait`                        | `wait_for_task` | `GET /api/tasks/<id>/wait`    | Waits until the task is in one of some states |
-| `btmux task cancel`, `retry`, `merge`, … | `task_action`   | `POST /api/tasks/<id>/action` | Does what the task's buttons do               |
-| `btmux task add-review`, `remove-review` | `task_action`   | `POST /api/tasks/<id>/action` | Changes review stages that haven't started    |
-| `btmux task profile list`                | `list_task_profiles`  | `GET /api/task-profiles`        | Lists [profiles](#profiles)         |
-| `btmux task profile show`                |                      | `GET /api/task-profiles/<name>` | Returns one                         |
-| `btmux task profile save`                | `save_task_profile`   | `POST /api/task-profiles`       | Saves one, replacing its namesake   |
-| `btmux task profile delete`              | `delete_task_profile` | `DELETE /api/task-profiles/<name>` | Deletes one                      |
+| `oodi task create`                      | `create_task`   | `POST /api/tasks`             | Creates a task, or a draft with `draft`       |
+| `oodi task edit`                        | `task_action`   | `POST /api/tasks/<id>/action` | Replaces a draft's request (`update_draft`)   |
+| `oodi task start`                       | `task_action`   | `POST /api/tasks/<id>/action` | Starts a draft (`start`)                      |
+| `oodi task deps`                        | `task_action`   | `POST /api/tasks/<id>/action` | Replaces dependencies (`set_dependencies`)    |
+| `oodi task set-epic`                    | `task_action`   | `POST /api/tasks/<id>/action` | Joins or leaves an epic (`set_epic`)          |
+| `oodi task duplicate`                   | `task_action`   | `POST /api/tasks/<id>/action` | Saves a draft like a finished task (`duplicate`) |
+| `oodi task list`                        | `list_tasks`    | `GET /api/tasks`              | Lists tasks, without descriptions and reports |
+| `oodi task show`                        | `get_task`      | `GET /api/tasks/<id>`         | Returns one with everything                   |
+| `oodi task wait`                        | `wait_for_task` | `GET /api/tasks/<id>/wait`    | Waits until the task is in one of some states |
+| `oodi task cancel`, `retry`, `merge`, … | `task_action`   | `POST /api/tasks/<id>/action` | Does what the task's buttons do               |
+| `oodi task add-review`, `remove-review` | `task_action`   | `POST /api/tasks/<id>/action` | Changes review stages that haven't started    |
+| `oodi task profile list`                | `list_task_profiles`  | `GET /api/task-profiles`        | Lists [profiles](#profiles)         |
+| `oodi task profile show`                |                      | `GET /api/task-profiles/<name>` | Returns one                         |
+| `oodi task profile save`                | `save_task_profile`   | `POST /api/task-profiles`       | Saves one, replacing its namesake   |
+| `oodi task profile delete`              | `delete_task_profile` | `DELETE /api/task-profiles/<name>` | Deletes one                      |
 
 A listed task has a `state`:
 
@@ -641,7 +641,7 @@ blocked task), and, for drafts, `start` and `update_draft`. Over REST the body i
 fields `POST /api/tasks` takes, without `draft` and `dependencies`, and an
 optional `epic` to move the draft into (`null` takes it out; without it, the
 draft stays in its epic), and `set_epic` an `epic` (MCP: `epic_id`).
-`cancel` takes `keep_workspace` (`btmux task cancel --keep-workspace`),
+`cancel` takes `keep_workspace` (`oodi task cancel --keep-workspace`),
 which leaves its workspace as a standalone one, its shell and first agent
 open. `duplicate` replies with the new draft. REST and MCP also accept an optional
 `request` with `start` to apply edits and start the draft together. For
@@ -649,8 +649,8 @@ open. `duplicate` replies with the new draft. REST and MCP also accept an option
 the branch by default. `--delete-branch` or `delete_branch` deletes the
 local branch and also deletes the remote branch after a merge.
 
-`btmux task add-review ID AGENT…` adds a stage per argument, in `--review`'s
-syntax, and `btmux task remove-review ID STAGE` removes a stage by its number,
+`oodi task add-review ID AGENT…` adds a stage per argument, in `--review`'s
+syntax, and `oodi task remove-review ID STAGE` removes a stage by its number,
 from 1. Over REST and MCP, `add_stages` takes `stages` as in a new task, and
 `remove_stage` takes the stage's index from 0 (`index`, or the tool's
 `stage_index`), as steps' `stage` gives it. Pass the stage list as
@@ -658,14 +658,14 @@ from 1. Over REST and MCP, `add_stages` takes `stages` as in a new task, and
 
 ### Tasks can't create tasks
 
-A task's agents can't create more tasks, so one can't multiply. btmux refuses
+A task's agents can't create more tasks, so one can't multiply. oodi refuses
 to create or start a task, or change a blocked task's dependencies, from a
 pane of an unfinished task: those its agents
 run in, any other in its window, and any in its worktree. They can create
 drafts, which run nothing until you start them, and which join their task's
 epic if it has one, but can't edit, delete, cancel, or move tasks, nor
 promote a workspace. The CLI names its pane, and
-for other local connections, such as from an MCP client or `curl`, btmux
+for other local connections, such as from an MCP client or `curl`, oodi
 looks up the connecting process when the operating system can identify it.
 Agents in panes share your access token, so a request forwarded through
 another process may have no pane to identify. To create a task yourself
@@ -691,7 +691,7 @@ The values shown are the defaults. `permissions` is the [approval
 mode](#approval-mode) of tasks that don't choose one. The agent arguments
 come before the approval mode's flags, the model, effort, and prompt, and
 can't set the approval mode themselves. Claude Code
-and Codex start as `btmux claude` and `btmux codex` would start them, so their
+and Codex start as `oodi claude` and `oodi codex` would start them, so their
 [usage](usage.md) is counted.
 
 For GitLab, `merge-method = "rebase"` requires a project that allows

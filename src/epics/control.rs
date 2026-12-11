@@ -1,4 +1,4 @@
-//! What control commands, REST, MCP, and the `btmux epic` commands share
+//! What control commands, REST, MCP, and the `oodi epic` commands share
 //! to create epics and act on them.
 
 use std::collections::BTreeMap;
@@ -163,7 +163,7 @@ pub struct NewEpic {
     pub planner_starts: bool,
     /// Make this standalone workspace its planner's, and its repository the
     /// epic's: its agent becomes the planner, keeping its conversation, and
-    /// gets the planner's job once idle; without an agent btmux can prompt,
+    /// gets the planner's job once idle; without an agent oodi can prompt,
     /// a new planner starts there.
     #[serde(default)]
     #[cfg_attr(test, ts(optional, type = "number"))]
@@ -423,7 +423,7 @@ async fn create_inner(state: &AppState, new: NewEpic) -> Result<EpicSummary, Cre
     }
     let epics = state.read().await.epics.clone();
     if epics.root().is_none() {
-        return Err("btmux keeps no state here, so it has nowhere to keep an epic's docs".into());
+        return Err("oodi keeps no state here, so it has nowhere to keep an epic's docs".into());
     }
     let title = title.to_string();
     // Listed only once its folder has its first commit, so no task joins an

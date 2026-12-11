@@ -1,6 +1,6 @@
 //! `/ws/forward/{pane_id}?port=N[&address=IP]`: one TCP connection to a port
 //! that a pane's program listens on, as binary frames, with an `eof` text
-//! frame for each direction's end. `btmux forward` opens one per connection
+//! frame for each direction's end. `oodi forward` opens one per connection
 //! it accepts.
 
 use std::net::{IpAddr, SocketAddr};
@@ -104,7 +104,7 @@ pub struct ForwardQuery {
     port: u16,
     /// The listener's address, when the pane holds the port on several.
     address: Option<IpAddr>,
-    /// The `btmux forward` process and where it listens: a forward on the
+    /// The `oodi forward` process and where it listens: a forward on the
     /// server's machine can stand in front of the pane's program, and the
     /// server must not connect to it.
     forwarder_pid: Option<u32>,

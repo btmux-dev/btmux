@@ -1,5 +1,5 @@
 # Recorded from the real CLI (codex 0.174.0, a turn, then thread/compact/start, which runs a compaction as auto-compaction does), scrubbed: ids renumbered, paths shortened, noise dropped.
->> {"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "btmux", "version": "0"}}}
+>> {"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "oodi", "version": "0"}}}
 << {"id": 1, "result": {"platformFamily": "unix", "platformOs": "macos"}}
 >> {"method": "initialized"}
 >> {"id": 2, "method": "thread/start", "params": {"cwd": "/work", "approvalPolicy": "untrusted", "sandbox": "workspace-write"}}

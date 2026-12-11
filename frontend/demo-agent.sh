@@ -3,12 +3,12 @@
 #
 #   exec -a <claude|codex|agy> /bin/bash demo-agent.sh <name>
 #
-# argv[0] makes btmux detect it as that agent; it reports its state through
-# the pane's hook endpoint, like the real agents' hooks. BTMUX_DEMO picks the
+# argv[0] makes oodi detect it as that agent; it reports its state through
+# the pane's hook endpoint, like the real agents' hooks. OODI_DEMO picks the
 # script (agents, latex, or tasks), and it marks its progress as files in
-# BTMUX_DEMO_SYNC for the recorder to wait on. In the tasks demo, btmux starts
+# OODI_DEMO_SYNC for the recorder to wait on. In the tasks demo, oodi starts
 # it for a task step with the step's prompt as its last argument: it does what
-# the step asks, committing for real, and ends with `btmux task report`.
+# the step asks, committing for real, and ends with `oodi task report`.
 set -u
 name="$1"
 shift
@@ -25,13 +25,13 @@ pause() { sleep "$1"; }
 
 hook() {
     curl --silent --output /dev/null --max-time 2 \
-        --header "Authorization: Bearer $BTMUX_AUTH_TOKEN" \
+        --header "Authorization: Bearer $OODI_AUTH_TOKEN" \
         --header "Content-Type: application/json" \
-        --header "X-Btmux-Agent-Pid: $$" \
-        --data "$1" "$BTMUX_API_URL/api/panes/$BTMUX_PANE_ID/notify"
+        --header "X-Oodi-Agent-Pid: $$" \
+        --data "$1" "$OODI_API_URL/api/panes/$OODI_PANE_ID/notify"
 }
 
-mark() { [[ -n "${BTMUX_DEMO_SYNC:-}" ]] && touch "$BTMUX_DEMO_SYNC/$name-$1"; }
+mark() { [[ -n "${OODI_DEMO_SYNC:-}" ]] && touch "$OODI_DEMO_SYNC/$name-$1"; }
 
 # Lines, then a pause.
 say() {
@@ -66,25 +66,25 @@ codex) color="$green" ;;
 *) color="$blue" ;;
 esac
 # A task step's screen is the agent's, as a real agent's would be.
-[[ "${BTMUX_DEMO:-}" == tasks && $# -gt 0 ]] && printf '\e[H\e[2J\e[3J'
-printf '%s%s%s %s(btmux demo agent)%s\n' "$bold$color" "$name" "$reset" "$dim" "$reset"
+[[ "${OODI_DEMO:-}" == tasks && $# -gt 0 ]] && printf '\e[H\e[2J\e[3J'
+printf '%s%s%s %s(oodi demo agent)%s\n' "$bold$color" "$name" "$reset" "$dim" "$reset"
 printf '%s~%s%s\n' "$dim" "${PWD#"$HOME"}" "$reset"
 hook '{"hook_event_name":"SessionStart"}'
 
 # A task step: the prompt names the role, the step, and the task.
-if [[ "${BTMUX_DEMO:-}" == tasks && $# -gt 0 ]]; then
+if [[ "${OODI_DEMO:-}" == tasks && $# -gt 0 ]]; then
     task_prompt="${*: -1}"
-    task_step=$(sed -n 's/.*btmux task report [a-z]* --step \([0-9][0-9]*\).*/\1/p' <<<"$task_prompt" | head -n 1)
-    task_id=$(sed -n 's/.*btmux task \([0-9][0-9]*\).*/\1/p' <<<"$task_prompt" | head -n 1)
+    task_step=$(sed -n 's/.*oodi task report [a-z]* --step \([0-9][0-9]*\).*/\1/p' <<<"$task_prompt" | head -n 1)
+    task_id=$(sed -n 's/.*oodi task \([0-9][0-9]*\).*/\1/p' <<<"$task_prompt" | head -n 1)
     printf '\n%s>%s %s\n\n' "$bold" "$reset" "$(head -n 1 <<<"$task_prompt")"
     hook '{"hook_event_name":"UserPromptSubmit"}'
     pause 1
 
-    # Marked first: btmux may close the pane once it has the report.
+    # Marked first: oodi may close the pane once it has the report.
     report() {
-        step "Bash btmux task report $1 --step $task_step" 0.5
+        step "Bash oodi task report $1 --step $task_step" 0.5
         mark "step-$task_step"
-        "${BTMUX_BIN:-btmux}" task report "$1" --step "$task_step" "$2" >/dev/null
+        "${OODI_BIN:-oodi}" task report "$1" --step "$task_step" "$2" >/dev/null
         hook "{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"$3\"}"
     }
 
@@ -236,7 +236,7 @@ read -r _
 hook '{"hook_event_name":"UserPromptSubmit"}'
 echo
 
-case "${BTMUX_DEMO:-agents}:$name" in
+case "${OODI_DEMO:-agents}:$name" in
 agents:claude)
     step "Read src/routes/orders.ts" 1.2
     step "Read src/server.ts" 1

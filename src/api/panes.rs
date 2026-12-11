@@ -72,7 +72,7 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-/// The TCP ports that the pane's programs listen on, as `btmux forward` can
+/// The TCP ports that the pane's programs listen on, as `oodi forward` can
 /// forward them.
 #[cfg_attr(test, utoipa::path(
     get,
@@ -80,7 +80,7 @@ pub fn router() -> Router<AppState> {
     tag = "Panes",
     operation_id = "list-pane-ports",
     summary = "List a pane's listening ports",
-    description = "The TCP ports that the pane's programs listen on, including its popups', as `btmux forward` can forward them.",
+    description = "The TCP ports that the pane's programs listen on, including its popups', as `oodi forward` can forward them.",
     params(
         ("pane_id", description = "Pane ID"),
     ),

@@ -5,9 +5,9 @@
 //! restored — restored panes get a fresh shell, spawned lazily in their saved
 //! cwd (see `SessionManager::restore_from_snapshots`).
 //!
-//! The default state file lives under `$XDG_STATE_HOME/btmux/state.json`
-//! (falling back to `$HOME/.local/state/btmux/state.json`). Named profiles use
-//! `$XDG_STATE_HOME/btmux/<profile>/state.json`. State is deliberately *not* in
+//! The default state file lives under `$XDG_STATE_HOME/oodi/state.json`
+//! (falling back to `$HOME/.local/state/oodi/state.json`). Named profiles use
+//! `$XDG_STATE_HOME/oodi/<profile>/state.json`. State is deliberately *not* in
 //! the config dir, which `main.rs` watches for live config reloads; writing there
 //! on every mutation would spuriously trigger a reload.
 
@@ -16,15 +16,15 @@ use std::path::{Path, PathBuf};
 use crate::session::manager::SessionSnapshot;
 use crate::session::{EditorViewOp, PaneEditor};
 
-/// Resolve the XDG state base dir: `$XDG_STATE_HOME/btmux/`, falling back to
-/// `$HOME/.local/state/btmux/`. Returns `None` when neither env var is set.
+/// Resolve the XDG state base dir: `$XDG_STATE_HOME/oodi/`, falling back to
+/// `$HOME/.local/state/oodi/`. Returns `None` when neither env var is set.
 fn state_dir() -> Option<PathBuf> {
     crate::discovery::state_dir()
 }
 
 /// Resolve the state file path. Without a profile this is
-/// `$XDG_STATE_HOME/btmux/state.json`, falling back to
-/// `$HOME/.local/state/btmux/state.json`. With a profile it is stored under a
+/// `$XDG_STATE_HOME/oodi/state.json`, falling back to
+/// `$HOME/.local/state/oodi/state.json`. With a profile it is stored under a
 /// profile-specific subdirectory. Returns `None` when neither env var is set
 /// (persistence is then disabled).
 pub fn state_path(profile: Option<&str>) -> Result<Option<PathBuf>, String> {
@@ -53,7 +53,7 @@ pub fn state_path(profile: Option<&str>) -> Result<Option<PathBuf>, String> {
     Ok(Some(path))
 }
 
-/// Resolve the log directory: `$XDG_STATE_HOME/btmux/log/`.
+/// Resolve the log directory: `$XDG_STATE_HOME/oodi/log/`.
 pub fn log_dir() -> Option<PathBuf> {
     state_dir().map(|d| {
         let dir = d.join("log");
@@ -335,7 +335,7 @@ mod tests {
     use super::*;
     #[test]
     fn excludes_concurrent_profile_owners_and_releases_on_drop() {
-        let dir = std::env::temp_dir().join(format!("btmux-lock-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-lock-{}", uuid::Uuid::new_v4()));
         let path = dir.join("state.json");
         let lock = ProfileLock::acquire(&path).unwrap();
         assert!(ProfileLock::acquire(&path).is_err());

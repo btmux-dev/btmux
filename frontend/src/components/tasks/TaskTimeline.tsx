@@ -50,7 +50,7 @@ import {
   type TimeScale,
 } from '../../lib/taskTimeline';
 
-const MODE_KEY = 'btmux.tasks.timeline-mode';
+const MODE_KEY = 'oodi.tasks.timeline-mode';
 
 /** The time mode, remembered per browser tab and per place (`all` or `task`). */
 export function useTimeMode(place: 'all' | 'task', fallback: TimeMode) {

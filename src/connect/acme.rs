@@ -1,4 +1,4 @@
-//! Certificates for a btmux connect machine from an ACME CA (Let's Encrypt),
+//! Certificates for an oodi connect machine from an ACME CA (Let's Encrypt),
 //! validated with TLS-ALPN-01 (RFC 8737) through the relay: the CA connects
 //! to the machine's hostname, the relay routes it here by that name, and the
 //! tunnel answers with a challenge certificate. No DNS credentials are
@@ -52,7 +52,7 @@ impl Certificates {
             Err(error) if registration.acme.is_some() => {
                 tracing::warn!(
                     hostname = registration.hostname,
-                    "btmux connect certificate: {error}; self-signed until one is issued"
+                    "oodi connect certificate: {error}; self-signed until one is issued"
                 );
                 let cert = rcgen::generate_simple_self_signed(vec![registration.hostname.clone()])
                     .map_err(|e| e.to_string())?;
@@ -258,7 +258,7 @@ impl From<instant_acme::Error> for Failure {
     }
 }
 
-/// Keeps the machine's certificate issued and renewed for as long as btmux
+/// Keeps the machine's certificate issued and renewed for as long as oodi
 /// runs. Orders wait for the tunnel (`up`), since validation reaches the
 /// machine through it.
 pub struct Maintainer {
@@ -447,7 +447,7 @@ impl Maintainer {
                     self.status.update_acme(|acme| acme.stopped = true);
                     tracing::info!(
                         hostname = self.hostname,
-                        "btmux connect certificate: the registration changed; restart btmux"
+                        "oodi connect certificate: the registration changed; restart oodi"
                     );
                     return;
                 }
@@ -463,7 +463,7 @@ impl Maintainer {
                     };
                     tracing::warn!(
                         hostname = self.hostname,
-                        "btmux connect certificate: {}; retrying in {}s",
+                        "oodi connect certificate: {}; retrying in {}s",
                         failure.message,
                         wait.as_secs()
                     );
@@ -497,7 +497,7 @@ impl Maintainer {
         })
     }
 
-    /// The registration, unless it changed name or CA since btmux started
+    /// The registration, unless it changed name or CA since oodi started
     /// (`connect-dev`), which takes a restart.
     fn registration(&self) -> Result<Option<Registration>, Failure> {
         Ok(
@@ -542,7 +542,7 @@ impl Maintainer {
         };
         tracing::info!(
             hostname = self.hostname,
-            "btmux connect certificate: ordering ({reason})"
+            "oodi connect certificate: ordering ({reason})"
         );
         let (chain, key) = self.issue(&account, plan.replaces).await?;
         self.install(&account, chain, key)
@@ -583,10 +583,7 @@ impl Maintainer {
         registration.save(&self.state_file)?;
         self.save_pending(None)?;
         self.scheduled = None;
-        tracing::info!(
-            hostname = self.hostname,
-            "btmux connect certificate: issued"
-        );
+        tracing::info!(hostname = self.hostname, "oodi connect certificate: issued");
         Ok(Some(MIN_RETRY))
     }
 
@@ -630,7 +627,7 @@ impl Maintainer {
                 stored.save(&path)?;
                 tracing::info!(
                     directory = self.directory,
-                    "btmux connect: created an ACME account"
+                    "oodi connect: created an ACME account"
                 );
                 (account, stored)
             }
@@ -677,7 +674,7 @@ impl Maintainer {
             Err(error @ (instant_acme::Error::Api(_) | instant_acme::Error::Str(_))) => {
                 tracing::warn!(
                     hostname = self.hostname,
-                    "btmux connect certificate: dropping an unfinished order: {error}"
+                    "oodi connect certificate: dropping an unfinished order: {error}"
                 );
                 self.save_pending(None)?;
                 Ok(None)
@@ -1174,7 +1171,7 @@ pub(super) mod tests {
     }
 
     fn temp_state() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("btmux-acme-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-acme-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         dir.join("state.json")
     }

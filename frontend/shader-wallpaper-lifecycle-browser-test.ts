@@ -5,7 +5,7 @@ import { launchBrowser } from './browser-test-utils';
 const browser = await launchBrowser(chromium, { args: ['--enable-unsafe-webgpu'] });
 try {
   const page = await browser.newPage();
-  await page.goto(process.env.BTMUX_TEST_URL ?? 'http://localhost:5173');
+  await page.goto(process.env.OODI_TEST_URL ?? 'http://localhost:5173');
   const available = await page.evaluate(async () => !!(await (navigator as any).gpu?.requestAdapter()));
   if (available) {
     const results = await page.evaluate(async () => {
@@ -110,7 +110,7 @@ try {
       const context = await browser.newContext({ deviceScaleFactor });
       try {
         const page = await context.newPage();
-        await page.goto(process.env.BTMUX_TEST_URL ?? 'http://localhost:5173');
+        await page.goto(process.env.OODI_TEST_URL ?? 'http://localhost:5173');
         const cell = await page.evaluate(async (resolution) => {
           const { createWallpaperRenderer } = await import('/src/lib/wallpaperRenderer.ts' as string);
           const { createShaderLayer } = await import('/src/lib/wallpaperCatalog.ts' as string);

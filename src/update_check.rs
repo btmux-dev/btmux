@@ -13,8 +13,8 @@ use crate::upgrade_status::is_newer;
 use crate::ws::control::{NotificationLevel, ServerMessage};
 use crate::AppState;
 
-const LATEST_RELEASE_API: &str = "https://api.github.com/repos/btmux-dev/btmux/releases/latest";
-const RELEASES_URL: &str = "https://github.com/btmux-dev/btmux/releases/latest";
+const LATEST_RELEASE_API: &str = "https://api.github.com/repos/oodi-dev/oodi/releases/latest";
+const RELEASES_URL: &str = "https://github.com/oodi-dev/oodi/releases/latest";
 const STARTUP_DELAY: Duration = Duration::from_secs(60);
 const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 const RETRY_INTERVAL: Duration = Duration::from_secs(60 * 60);
@@ -45,7 +45,7 @@ fn cached(max_age: Duration) -> Option<String> {
 async fn fetch_latest() -> Result<String, String> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
-        .user_agent(format!("btmux/{VERSION}"))
+        .user_agent(format!("oodi/{VERSION}"))
         .build()
         .map_err(|e| e.to_string())?;
     let body = client
@@ -165,7 +165,7 @@ pub fn spawn(state: AppState) {
             }
             let message = ServerMessage::Toast {
                 message: format!(
-                    "btmux {} is available (running {VERSION}): {RELEASES_URL}",
+                    "oodi {} is available (running {VERSION}): {RELEASES_URL}",
                     tag.trim_start_matches('v')
                 ),
                 level: NotificationLevel::Info,

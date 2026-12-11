@@ -5,15 +5,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { launchBrowser, poll, waitForAsync } from './browser-test-utils';
 
-const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
-const token = process.env.BTMUX_AUTH_TOKEN;
+const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
+const token = process.env.OODI_AUTH_TOKEN;
 // The stack's temporary config, never the caller's XDG_CONFIG_HOME: this writes config.fish.
-const configHome = process.env.BTMUX_TEST_CONFIG_HOME;
-assert(token, 'BTMUX_AUTH_TOKEN is required');
-assert(configHome, 'BTMUX_TEST_CONFIG_HOME is required; run this with `just test-fish-browser`');
+const configHome = process.env.OODI_TEST_CONFIG_HOME;
+assert(token, 'OODI_AUTH_TOKEN is required');
+assert(configHome, 'OODI_TEST_CONFIG_HOME is required; run this with `just test-fish-browser`');
 
 const PICKER = '[data-pane-widget]';
-const dir = mkdtempSync(join(tmpdir(), 'btmux-fish-'));
+const dir = mkdtempSync(join(tmpdir(), 'oodi-fish-'));
 writeFileSync(join(dir, 'my file.txt'), '');
 writeFileSync(join(dir, 'my other.txt'), '');
 const config = (enabled: boolean) =>
@@ -21,7 +21,7 @@ const config = (enabled: boolean) =>
     join(configHome, 'fish', 'config.fish'),
     `function fish_prompt; printf '> '; end
 set -g fish_autosuggestion_enabled 0
-${enabled ? 'set -g btmux_pick_menus 1' : ''}
+${enabled ? 'set -g oodi_pick_menus 1' : ''}
 `,
   );
 
@@ -76,16 +76,16 @@ try {
   await until((text) => text.trim().length > 0, 'the shell should start');
   await page.waitForFunction(() => document.activeElement?.closest('[data-pane-terminal]') != null);
   await enter(`cd '${dir}'`);
-  await enter('clear; "$BTMUX_BIN" install-fish-integration; echo "installed=$?"');
+  await enter('clear; "$OODI_BIN" install-fish-integration; echo "installed=$?"');
   await until((text) => text.includes('installed=0'), 'the installer should succeed');
-  assert(existsSync(join(configHome, 'fish', 'conf.d', 'btmux.fish')), 'it installs into the test config');
-  assert(existsSync(join(configHome, 'fish', 'themes', 'btmux.theme')));
+  assert(existsSync(join(configHome, 'fish', 'conf.d', 'oodi.fish')), 'it installs into the test config');
+  assert(existsSync(join(configHome, 'fish', 'themes', 'oodi.theme')));
 
   // Off by default: no binding, and fish's own menu.
   await startFish(false);
   await enter('bind --user tab; echo "user-rc=$status"');
   await until((text) => text.includes('user-rc='), 'bind should report');
-  assert(!(await screen()).includes('__btmux_complete'), 'nothing is bound when off');
+  assert(!(await screen()).includes('__oodi_complete'), 'nothing is bound when off');
   await page.keyboard.type('git che');
   await page.keyboard.press('Tab');
   await until((text) => text.includes('Reapply a commit'), "fish's menu should open");

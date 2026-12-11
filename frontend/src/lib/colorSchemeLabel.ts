@@ -13,6 +13,6 @@ export function colorSchemeLabel(value: string): string {
 
 /** Bundled schemes used when `colors-dark`/`colors-light` is unset (mirror config.rs). */
 export const DEFAULT_COLOR_SCHEMES: Record<ColorMode, string> = {
-  dark: 'btmux-default-dark',
-  light: 'btmux-default-light',
+  dark: 'oodi-default-dark',
+  light: 'oodi-default-light',
 };

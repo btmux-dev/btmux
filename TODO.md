@@ -75,7 +75,7 @@ the prompt instead of 400 ms of quiet output.
 The built-in Neovim uses the server host's clipboard provider, so `"+` (and the
 plugin's `<D-c>`/`<D-x>`) never reach a browser on another machine. Neovide
 bridges this for `--server` sessions with a `g:clipboard` that calls back to
-the GUI. A btmux version:
+the GUI. An oodi version:
 
 - The plugin sets `g:clipboard` to `rpcrequest` the browser tab that last had
   focus (tabs report their channel on focus), falling back to the server

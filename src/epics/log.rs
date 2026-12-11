@@ -147,7 +147,7 @@ pub async fn log_finished(state: &crate::AppState) -> std::collections::HashSet<
         let (Some(epic), Some(outcome)) = (task.epic, outcome(&task)) else {
             continue;
         };
-        // An epic btmux no longer has: there's no log to write.
+        // An epic oodi no longer has: there's no log to write.
         let dir = epics.dir(epic).filter(|_| epics.get(epic).is_some());
         let mut logged_text = None;
         if let Some(dir) = dir {

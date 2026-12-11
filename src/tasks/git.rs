@@ -281,7 +281,7 @@ mod tests {
 
     #[tokio::test]
     async fn leftovers_with_conflicts_are_not_committed() {
-        let dir = std::env::temp_dir().join(format!("btmux-task-git-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-task-git-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let commit = |name: &'static str, text: &'static str| {
             let dir = dir.clone();

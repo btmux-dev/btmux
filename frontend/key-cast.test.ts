@@ -214,7 +214,7 @@ test('input is hidden when the server cannot tell, the socket closed, or it neve
   caster.drain();
   expect(shown(caster)).toEqual(['hidden:unknown']);
   expect(caster.snapshot().length).toBe(1);
-  // A terminal btmux doesn't know.
+  // A terminal oodi doesn't know.
   press('d', {}, undefined, { id: 'gone', socket: inputs.open('other') });
   expect(shown(caster)).toEqual(['hidden:unknown']);
 });

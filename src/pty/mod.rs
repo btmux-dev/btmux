@@ -70,16 +70,16 @@ pub(crate) const OUTER_TERMINAL_ENV: [&str; 29] = [
     "ZELLIJ",
 ];
 
-/// What btmux sets for a pane's shell, which processes outside panes mustn't inherit.
+/// What oodi sets for a pane's shell, which processes outside panes mustn't inherit.
 #[cfg(unix)]
 pub(crate) const PANE_ENV: [&str; 7] = [
     "TERM_PROGRAM",
     "TERM_PROGRAM_VERSION",
-    "BTMUX_PANE_ID",
-    "BTMUX_BIN",
-    "BTMUX_AUTH_TOKEN",
-    "BTMUX_API_URL",
-    "BTMUX_OTEL_ENDPOINT",
+    "OODI_PANE_ID",
+    "OODI_BIN",
+    "OODI_AUTH_TOKEN",
+    "OODI_API_URL",
+    "OODI_OTEL_ENDPOINT",
 ];
 
 /// This server's binary, read at startup: once it is replaced on disk, Linux
@@ -96,7 +96,7 @@ pub struct PtyEnv {
     pub exit_tx: mpsc::UnboundedSender<Uuid>,
     /// Notifies the session manager that OSC title/cwd changed.
     pub meta_tx: mpsc::UnboundedSender<()>,
-    /// Server port, injected as BTMUX_API_URL into the shell environment.
+    /// Server port, injected as OODI_API_URL into the shell environment.
     pub port: u16,
     /// Theme colors reported to programs in the PTY.
     pub palette: colors::SharedPalette,
@@ -137,7 +137,7 @@ impl ReapGate {
 #[derive(Clone)]
 pub struct InputSender(mpsc::Sender<PtyInput>, bool, Arc<Typed>);
 
-/// What was typed, rather than sent by btmux to prompt an agent.
+/// What was typed, rather than sent by oodi to prompt an agent.
 #[derive(Default)]
 pub(crate) struct Typed {
     count: AtomicU64,
@@ -246,7 +246,7 @@ impl InputSender {
         self.2.draft.store(false, Ordering::Relaxed);
     }
 
-    /// Changes whenever someone types, rather than btmux prompting an agent.
+    /// Changes whenever someone types, rather than oodi prompting an agent.
     pub fn typed(&self) -> u64 {
         self.2.count.load(Ordering::Relaxed)
     }
@@ -313,7 +313,7 @@ pub struct PtyHandle {
     stop_reader: Option<std::os::fd::OwnedFd>,
     #[cfg(unix)]
     stopping: Mutex<Option<Stopping>>,
-    /// The `BTMUX_BIN` the shell was started with.
+    /// The `OODI_BIN` the shell was started with.
     bin: Option<std::path::PathBuf>,
     viewers: Vec<(Uuid, u16, u16)>,
     /// The interactive viewer whose size the PTY follows.
@@ -356,7 +356,7 @@ pub struct PtyHandle {
     pub cwd_remote: Arc<AtomicBool>,
     /// Whether the terminal hides what's typed, as at a password prompt.
     hidden_input: HiddenInput,
-    /// Server port, injected as BTMUX_API_URL into the shell environment.
+    /// Server port, injected as OODI_API_URL into the shell environment.
     port: u16,
     /// Maximum backend replay buffer size in bytes, derived from the config's
     /// scrollback line count. Controls how much PTY output is kept for replay
@@ -365,11 +365,11 @@ pub struct PtyHandle {
     palette: colors::SharedPalette,
     /// Mode 2031, set by the program in the PTY.
     color_reports: Arc<AtomicBool>,
-    /// The Multipass guest the shell runs in, through `btmux guest-shell`.
+    /// The Multipass guest the shell runs in, through `oodi guest-shell`.
     guest: Option<Arc<crate::multipass::Guest>>,
     /// A popup's or a pane's program, run instead of the shell.
     command: Option<crate::popup::Spawn>,
-    /// `BTMUX_PANE_ID`: a popup's names the pane it opened over.
+    /// `OODI_PANE_ID`: a popup's names the pane it opened over.
     env_pane: Uuid,
     /// The shell's exit status once reaped; 128 + the signal if killed.
     exit_status: Arc<Mutex<Option<i32>>>,
@@ -819,7 +819,7 @@ impl PtyHandle {
         // kernel buffer retains initial shell output until the reader starts.
         let argv: Vec<String> = match (&self.guest, &popup) {
             (Some(guest), popup) => {
-                let exe = server_exe().ok_or("cannot find the btmux executable")?;
+                let exe = server_exe().ok_or("cannot find the oodi executable")?;
                 let cwd = self.spawn_cwd.as_deref().and_then(Path::to_str);
                 std::iter::once(exe.to_string_lossy().into_owned())
                     // A popup's or command's directory is the caller's.
@@ -846,28 +846,28 @@ impl PtyHandle {
         for var in OUTER_TERMINAL_ENV {
             cmd.env_remove(var);
         }
-        cmd.env("TERM_PROGRAM", "btmux");
+        cmd.env("TERM_PROGRAM", "oodi");
         cmd.env("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"));
-        cmd.env("BTMUX_PANE_ID", self.env_pane.to_string());
+        cmd.env("OODI_PANE_ID", self.env_pane.to_string());
         // Widgets its programs open show in the popup.
         if is_popup {
-            cmd.env("BTMUX_POPUP_ID", self.pane_id.to_string());
+            cmd.env("OODI_POPUP_ID", self.pane_id.to_string());
         } else {
-            cmd.env_remove("BTMUX_POPUP_ID");
+            cmd.env_remove("OODI_POPUP_ID");
         }
         self.bin = server_exe().map(Path::to_path_buf);
         if let Some(exe) = &self.bin {
-            cmd.env("BTMUX_BIN", exe);
+            cmd.env("OODI_BIN", exe);
         }
         if let Some(token) = crate::auth::shell_token() {
-            cmd.env("BTMUX_AUTH_TOKEN", token);
+            cmd.env("OODI_AUTH_TOKEN", token);
         }
         cmd.env(
-            "BTMUX_API_URL",
+            "OODI_API_URL",
             format!("http://{}:{}", crate::config::DEFAULT_HOST, self.port),
         );
         cmd.env(
-            "BTMUX_OTEL_ENDPOINT",
+            "OODI_OTEL_ENDPOINT",
             format!(
                 "http://{}:{}/api/panes/{}/telemetry",
                 crate::config::DEFAULT_HOST,
@@ -889,17 +889,17 @@ impl PtyHandle {
         self.spawn(cmd, cols, rows)
     }
 
-    /// The program that runs `btmux` subcommands in this pane's shell: its
-    /// `$BTMUX_BIN`, unless an upgrade replaced that binary.
+    /// The program that runs `oodi` subcommands in this pane's shell: its
+    /// `$OODI_BIN`, unless an upgrade replaced that binary.
     pub fn shell_bin(&self) -> String {
-        // A shell yet to start gets this binary as its `BTMUX_BIN`.
+        // A shell yet to start gets this binary as its `OODI_BIN`.
         let bin = self
             .bin
             .as_deref()
             .or(server_exe().filter(|_| !self.is_spawned()));
         let exe = server_exe().filter(|exe| self.guest.is_none() && bin != Some(*exe));
         self.dialect
-            .btmux(exe.map(|exe| exe.to_string_lossy()).as_deref())
+            .oodi(exe.map(|exe| exe.to_string_lossy()).as_deref())
     }
 
     pub fn dialect(&self) -> crate::shell::Dialect {
@@ -1118,7 +1118,7 @@ impl PtyHandle {
 
 /// Whether the program in a PTY reads a line without echoing it, as `sudo`,
 /// `ssh`, and `read -s` do for passwords; raw-mode programs (editors, `ssh`
-/// sessions) don't count. `None` where btmux can't tell (Windows).
+/// sessions) don't count. `None` where oodi can't tell (Windows).
 #[derive(Clone)]
 pub struct HiddenInput {
     #[cfg(unix)]
@@ -1583,7 +1583,7 @@ mod lifecycle_tests {
     }
     #[tokio::test]
     async fn spawn_failures_are_recoverable() {
-        let mut pane = pane("/nonexistent/btmux-test-shell");
+        let mut pane = pane("/nonexistent/oodi-test-shell");
         assert!(pane.ensure_spawned(80, 24).is_err());
         assert!(!pane.is_spawned());
         assert!(pane.ensure_spawned(0, 24).is_err());
@@ -1760,11 +1760,11 @@ mod lifecycle_tests {
         let (mut rx, _) = pane.subscribe_replay();
         pane.input_tx
             .send(
-                b"sh -c \"echo BTMUX_''READY; read x; exec perl -e 'chdir q(/bin); exec q(cat)'\"\n"
+                b"sh -c \"echo OODI_''READY; read x; exec perl -e 'chdir q(/bin); exec q(cat)'\"\n"
                     .to_vec(),
             )
             .unwrap();
-        read_until(&mut rx, "BTMUX_READY").await;
+        read_until(&mut rx, "OODI_READY").await;
         assert_ne!(pane.foreground_pgrp(), nested);
         pane.input_tx.send(b"\nx\n".to_vec()).unwrap();
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
@@ -1788,13 +1788,13 @@ mod lifecycle_tests {
         pane.input_tx
             .send(
                 b"s=; i=0; while [ $i -lt 256 ]; do s=\"$s\\033]4;$i;?\\007\"; \
-                  i=$((i+1)); done; printf \"$s\"; printf 'BTMUX_''ALIVE\\n'\r"
+                  i=$((i+1)); done; printf \"$s\"; printf 'OODI_''ALIVE\\n'\r"
                     .to_vec(),
             )
             .unwrap();
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
             let mut text = String::new();
-            while !text.contains("BTMUX_ALIVE") {
+            while !text.contains("OODI_ALIVE") {
                 if let Output::Data(bytes) = rx.recv().await.unwrap() {
                     text.push_str(&String::from_utf8_lossy(&bytes));
                 }
@@ -2169,10 +2169,10 @@ mod lifecycle_tests {
     #[tokio::test]
     async fn adopted_shells_run_the_current_binary() {
         let mut pane = pane("/bin/sh");
-        assert_eq!(pane.shell_bin(), "\"$BTMUX_BIN\"", "a shell yet to start");
+        assert_eq!(pane.shell_bin(), "\"$OODI_BIN\"", "a shell yet to start");
         pane.bin = server_exe().map(Path::to_path_buf);
-        assert_eq!(pane.shell_bin(), "\"$BTMUX_BIN\"");
-        pane.bin = Some("/old/btmux".into());
+        assert_eq!(pane.shell_bin(), "\"$OODI_BIN\"");
+        pane.bin = Some("/old/oodi".into());
         let exe = server_exe().unwrap();
         assert_eq!(
             pane.shell_bin(),
@@ -2216,7 +2216,7 @@ mod lifecycle_tests {
         pane.ensure_spawned(80, 24).unwrap();
         let (mut rx, _) = pane.subscribe_replay();
         pane.input_tx
-            .send(b"printf '\\nBTMUX_PID:%s\\n' $$\r".to_vec())
+            .send(b"printf '\\nOODI_PID:%s\\n' $$\r".to_vec())
             .unwrap();
         let pid: Pid = tokio::time::timeout(std::time::Duration::from_secs(5), async {
             let mut text = String::new();
@@ -2226,7 +2226,7 @@ mod lifecycle_tests {
                 }
                 if let Some(pid) = text.lines().find_map(|line| {
                     line.trim()
-                        .strip_prefix("BTMUX_PID:")
+                        .strip_prefix("OODI_PID:")
                         .and_then(|value| value.parse().ok())
                 }) {
                     break pid;
@@ -2290,7 +2290,7 @@ mod osc_tests {
             assert!(!osc7(seq.as_bytes()).1, "{host}");
         }
         assert!(!osc7(b"\x1b]7;/x\x07").1);
-        assert!(osc7(b"\x1b]7;file://btmux-remote-host/x\x07").1);
+        assert!(osc7(b"\x1b]7;file://oodi-remote-host/x\x07").1);
     }
 
     #[test]

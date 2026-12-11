@@ -1,4 +1,4 @@
-//! In-place upgrade (`btmux upgrade`): the server re-executes a new binary in
+//! In-place upgrade (`oodi upgrade`): the server re-executes a new binary in
 //! its own process. PTY masters, the listener, and the profile lock stay open
 //! across `execve`, and shells remain its children, so they keep running.
 //! Sessions and replay journals pass through an unlinked file. If the exec
@@ -34,7 +34,7 @@ use crate::AppState;
 
 /// Bump on any change to the handoff file.
 pub const VERSION: u32 = 28;
-const ENV: &str = "BTMUX_HANDOFF";
+const ENV: &str = "OODI_HANDOFF";
 
 struct Context {
     listener: RawFd,
@@ -320,7 +320,7 @@ pub async fn upgrade(state: AppState, exe: PathBuf) -> Result<(), Refusal> {
             let message = match &refusal {
                 Refusal::Incompatible(error) => format!("Upgrade refused: {error}"),
                 Refusal::Busy(error) => {
-                    format!("Upgrade postponed: {error}. Run btmux upgrade to retry.")
+                    format!("Upgrade postponed: {error}. Run oodi upgrade to retry.")
                 }
             };
             toast(&state, message, NotificationLevel::Attention, true).await;
@@ -331,7 +331,7 @@ pub async fn upgrade(state: AppState, exe: PathBuf) -> Result<(), Refusal> {
         return Err(Refusal::Busy("an upgrade is already in progress".into()));
     }
     *LAST_ERROR.lock().unwrap() = None;
-    let message = format!("Upgrading btmux to {target}…");
+    let message = format!("Upgrading oodi to {target}…");
     toast(&state, message, NotificationLevel::Info, false).await;
     tokio::spawn(async move {
         // Let the reply and toast reach their clients.
@@ -392,7 +392,7 @@ async fn check(exe: &Path) -> Result<(&'static Context, String), Refusal> {
             exe.display()
         )));
     }
-    // `<handoff version> <btmux version>`
+    // `<handoff version> <oodi version>`
     let version = String::from_utf8_lossy(&output.stdout);
     let mut version = version.split_whitespace();
     if version.next() != Some(&VERSION.to_string()) {
@@ -408,7 +408,7 @@ async fn check(exe: &Path) -> Result<(&'static Context, String), Refusal> {
     Ok((context, target))
 }
 
-/// Why the last upgrade failed, for `btmux upgrade`.
+/// Why the last upgrade failed, for `oodi upgrade`.
 pub fn last_error() -> Option<String> {
     LAST_ERROR.lock().unwrap().clone()
 }
@@ -621,18 +621,18 @@ fn write(
     Ok(file)
 }
 
-/// `btmux upgrade` exit status when the server keeps running unchanged.
+/// `oodi upgrade` exit status when the server keeps running unchanged.
 const KEPT: i32 = 3;
 
-/// `btmux upgrade`: move the profile's server to this binary.
+/// `oodi upgrade`: move the profile's server to this binary.
 pub async fn run_cli(profile: Option<&str>) -> i32 {
     match upgrade_server(profile).await {
         Ok(version) => {
-            println!("btmux server upgraded to {version}");
+            println!("oodi server upgraded to {version}");
             0
         }
         Err((code, error)) => {
-            eprintln!("btmux: {error}");
+            eprintln!("oodi: {error}");
             code
         }
     }
@@ -642,9 +642,9 @@ async fn upgrade_server(profile: Option<&str>) -> Result<String, (i32, String)> 
     let failed = |error: String| (1, error);
     let state = crate::persistence::state_path(profile)
         .map_err(failed)?
-        .ok_or_else(|| failed("cannot resolve the btmux state directory".into()))?;
+        .ok_or_else(|| failed("cannot resolve the oodi state directory".into()))?;
     let server = crate::discovery::read_registration(&state.with_extension("server"))
-        .ok_or_else(|| failed("no running btmux server found".into()))?;
+        .ok_or_else(|| failed("no running oodi server found".into()))?;
     let url = format!("http://{}", server.address);
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
@@ -664,7 +664,7 @@ async fn upgrade_server(profile: Option<&str>) -> Result<String, (i32, String)> 
     };
     let before = info()
         .await
-        .ok_or_else(|| failed("cannot reach the btmux server".into()))?;
+        .ok_or_else(|| failed("cannot reach the oodi server".into()))?;
     let exe = std::env::current_exe().map_err(|e| failed(e.to_string()))?;
     let response = client
         .post(format!("{url}/api/server/upgrade"))
@@ -800,7 +800,7 @@ mod tests {
             "The handoff format changed: bump handoff::VERSION, then run just protocol"
         );
         assert!(
-            std::env::var_os("BTMUX_UPDATE_PROTOCOL").is_some(),
+            std::env::var_os("OODI_UPDATE_PROTOCOL").is_some(),
             "Run just protocol to record handoff version {VERSION}"
         );
         std::fs::write(&path, output).unwrap();

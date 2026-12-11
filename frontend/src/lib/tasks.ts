@@ -305,7 +305,7 @@ export function followsUp(task: Pick<Task, 'planner_implements'>, kind: StepKind
   );
 }
 
-/** Whether agents, checks, or btmux are at work on the task, rather than it waiting for someone. */
+/** Whether agents, checks, or oodi are at work on the task, rather than it waiting for someone. */
 export function taskIsActive(task: Task): boolean {
   if (task.attention) return false;
   switch (task.phase) {

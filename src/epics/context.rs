@@ -113,7 +113,7 @@ impl View {
             "This task is part of epic E{}: {}. The epic's shared context is the folder {dir}: \
 Markdown docs, linked to each other with relative links, that people, the epic's other agents, \
 and you read and may edit. Record design decisions and what later tasks need to know there, \
-not only in your report; btmux commits edits there by itself.\n\n",
+not only in your report; oodi commits edits there by itself.\n\n",
             self.epic.id, self.epic.title
         );
         text.push_str(&self.contents(others));
@@ -455,7 +455,7 @@ async fn changes(seen: &View, now: &View) -> Result<Option<String>, String> {
 
 /// Writes a prompt too long for an argument to the epic's `.prompts/` as
 /// `name`, returning the short prompt that tells the agent (`who`, such as
-/// "an agent of btmux task 4") to read it.
+/// "an agent of oodi task 4") to read it.
 pub async fn prompt_file(
     dir: &Path,
     name: &str,
@@ -471,13 +471,13 @@ pub async fn prompt_file(
         .await
         .map_err(|e| format!("Can't write {}: {e}", path.display()))?;
     Ok(format!(
-        "You are {who}. Your prompt is too long to pass here, so btmux wrote it to {}: read \
+        "You are {who}. Your prompt is too long to pass here, so oodi wrote it to {}: read \
 that file in full first, then follow it.",
         path.display()
     ))
 }
 
-/// The context `btmux epic context` prints: as a new agent of a task gets
+/// The context `oodi epic context` prints: as a new agent of a task gets
 /// it now, with the estimated tokens of the included docs and the commit.
 pub async fn current(state: &AppState, id: EpicId) -> Result<(String, u64, String), String> {
     let quoted = quote_now(state, id).await?;

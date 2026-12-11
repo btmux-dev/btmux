@@ -1,8 +1,8 @@
 {
-  "name": "btmux",
-  "publisher": "btmux",
-  "displayName": "btmux",
-  "description": "btmux integration: shared settings and keybindings, color scheme and font sync, and file opening.",
+  "name": "oodi",
+  "publisher": "oodi",
+  "displayName": "oodi",
+  "description": "oodi integration: shared settings and keybindings, color scheme and font sync, and file opening.",
   "version": "0.0.1",
   "license": "MIT",
   "engines": {
@@ -23,17 +23,17 @@
   ],
   "contributes": {
     "configuration": {
-      "title": "btmux",
+      "title": "oodi",
       "properties": {
-        "btmux.syncTheme": {
+        "oodi.syncTheme": {
           "type": "boolean",
           "default": true,
-          "description": "Match the btmux color scheme. Turn off to keep your own theme and color customizations."
+          "description": "Match the oodi color scheme. Turn off to keep your own theme and color customizations."
         },
-        "btmux.syncFont": {
+        "oodi.syncFont": {
           "type": "boolean",
           "default": true,
-          "description": "Use the btmux terminal font in the editor and terminal. Turn off to keep your own font settings."
+          "description": "Use the oodi terminal font in the editor and terminal. Turn off to keep your own font settings."
         }
       }
     }

@@ -9,13 +9,13 @@ import type { Page } from 'playwright';
 import { command, launchBrowser, poll, settled, step, waitForAsync, writeConfig } from './browser-test-utils';
 import type { Workspace } from './src/generated/protocol';
 
-const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
-const token = process.env.BTMUX_AUTH_TOKEN;
-assert(token, 'BTMUX_AUTH_TOKEN is required');
+const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
+const token = process.env.OODI_AUTH_TOKEN;
+assert(token, 'OODI_AUTH_TOKEN is required');
 const headers = { Authorization: `Bearer ${token}` };
 
 // A repository with no remote: a workspace whose branch has no commits of its own counts as merged.
-const parent = realpathSync(mkdtempSync(path.join(tmpdir(), 'btmux-workspace-test-')));
+const parent = realpathSync(mkdtempSync(path.join(tmpdir(), 'oodi-workspace-test-')));
 const repo = path.join(parent, 'proj');
 mkdirSync(repo);
 const git = (...args: string[]) =>
@@ -200,7 +200,7 @@ try {
     assert.equal(cleaned.status, 200, JSON.stringify(cleaned.body));
   });
 
-  await step('`btmux workspace rm` cleans up the workspace it runs in', async () => {
+  await step('`oodi workspace rm` cleans up the workspace it runs in', async () => {
     const created = await rest('POST', '/api/workspaces', { repo, interface: 'none', title: 'From inside' });
     const id = created.body.id as number;
     await untilWorkspace(page, id, (ws) => ws.phase === 'active' && ws.shell_pane != null, 'never set up');
@@ -209,7 +209,7 @@ try {
     await page.waitForURL(/\/s\//);
     const pane = (await workspace(page, id))!.shell_pane!;
     const ran = await rest('POST', `/api/panes/${pane}/input`, {
-      text: '"$BTMUX_BIN" workspace rm || echo refused',
+      text: '"$OODI_BIN" workspace rm || echo refused',
       keys: ['Enter'],
     });
     assert(ran.status < 300, JSON.stringify(ran.body));

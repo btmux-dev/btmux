@@ -197,9 +197,9 @@ export function editorTheme(a: EditorAppearance): Extension {
           color: theme.foreground,
         },
         // Highlighted as code (`codeDetail`), not set apart by italics.
-        '.cm-completionDetail.cm-btmux-completionCode': { fontStyle: 'normal' },
+        '.cm-completionDetail.cm-oodi-completionCode': { fontStyle: 'normal' },
         // Token colors aren't checked against the selected row's background.
-        '.cm-tooltip-autocomplete > ul > li[aria-selected] .cm-btmux-completionCode *': { color: 'inherit' },
+        '.cm-tooltip-autocomplete > ul > li[aria-selected] .cm-oodi-completionCode *': { color: 'inherit' },
         '.cm-completionMatchedText': { textDecoration: 'none', color: theme.blue, fontWeight: 'bold' },
         ...completionIcons(theme),
         // Semantic tokens, in the roles `highlightSpecs` uses.

@@ -1,7 +1,7 @@
 //! `--tailscale`: serve over HTTPS on the tailnet through `tailscale serve`,
 //! which terminates TLS and preserves the Host header.
 //!
-//! The Serve config is machine-wide, so btmux never replaces another route on
+//! The Serve config is machine-wide, so oodi never replaces another route on
 //! its port, and removes only a route it created. A marker file beside the
 //! profile's state records that route, so an upgrade or a restart after a
 //! crash takes it over.
@@ -49,7 +49,7 @@ pub enum TailscaleStatus {
     Serving {
         url: String,
     },
-    /// The last attempt failed; btmux keeps retrying.
+    /// The last attempt failed; oodi keeps retrying.
     Error {
         message: String,
     },
@@ -70,7 +70,7 @@ struct Node {
     dns_name: String,
 }
 
-/// `tailscale serve status --json`, as far as btmux reads it.
+/// `tailscale serve status --json`, as far as oodi reads it.
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct ServeConfig {
@@ -109,7 +109,7 @@ struct Handler {
 #[derive(Debug, PartialEq)]
 enum Route {
     Free,
-    /// Already proxies to btmux.
+    /// Already proxies to oodi.
     Same,
     /// Serves something else, described.
     Taken(String),
@@ -195,7 +195,7 @@ struct Tailscale {
     programs: Vec<PathBuf>,
     port: u16,
     proxy: String,
-    /// Records the route btmux created: `<port> <proxy>`.
+    /// Records the route oodi created: `<port> <proxy>`.
     marker: Option<PathBuf>,
     // Held across each setup attempt, so shutdown waits for one in flight.
     state: Mutex<State>,
@@ -290,7 +290,7 @@ impl Tailscale {
         }
     }
 
-    /// Serve btmux unless the route is taken. Returns its URL, or None once stopped.
+    /// Serve oodi unless the route is taken. Returns its URL, or None once stopped.
     async fn attempt(&self, auth: &Auth) -> Result<Option<String>, String> {
         let mut state = self.state.lock().await;
         if state.stopped {
@@ -303,17 +303,17 @@ impl Tailscale {
         let marked = self.marked();
         match route(&config, &host, self.port, &self.proxy) {
             Route::Taken(what) => Err(format!(
-                "{host}:{} already serves {what}; remove that route or serve btmux on another port",
+                "{host}:{} already serves {what}; remove that route or serve oodi on another port",
                 self.port
             )),
             Route::Same => {
-                // Created by this process, an earlier btmux on this profile,
+                // Created by this process, an earlier oodi on this profile,
                 // or the user.
                 state.owned |= marked == Some((self.port, self.proxy.clone()));
                 Ok(Some(url))
             }
             Route::Free => {
-                // A route left on another port by an earlier btmux.
+                // A route left on another port by an earlier oodi.
                 if let Some((port, proxy)) = marked {
                     if route(&config, &host, port, &proxy) == Route::Same {
                         self.off(port).await?;
@@ -335,7 +335,7 @@ impl Tailscale {
         }
     }
 
-    /// Stop setting up, and remove the route if btmux created it.
+    /// Stop setting up, and remove the route if oodi created it.
     async fn stop(&self) {
         let mut state = self.state.lock().await;
         state.stopped = true;
@@ -357,7 +357,7 @@ impl Tailscale {
             Ok(config) if route(&config, &host, self.port, &self.proxy) == Route::Same => {
                 self.off(self.port).await
             }
-            // Gone or changed since: not btmux's to remove.
+            // Gone or changed since: not oodi's to remove.
             Ok(_) => Ok(()),
             Err(error) => Err(error),
         };
@@ -368,7 +368,7 @@ impl Tailscale {
     }
 
     /// Set up the route, then keep checking it: Tailscale may stop, or the
-    /// route be removed or replaced, while btmux runs.
+    /// route be removed or replaced, while oodi runs.
     async fn run(
         &self,
         auth: &Auth,
@@ -382,7 +382,7 @@ impl Tailscale {
                 Ok(Some(url)) => {
                     last_error.clear();
                     if self.report(TailscaleStatus::Serving { url: url.clone() }, events) {
-                        eprintln!("btmux tailnet URL: {url}");
+                        eprintln!("oodi tailnet URL: {url}");
                         tracing::info!("tailnet URL: {url}");
                     }
                     check
@@ -426,7 +426,7 @@ pub fn status() -> Option<TailscaleStatus> {
         .map(|tailscale| tailscale.status.lock().unwrap().clone())
 }
 
-/// Remove btmux's route on shutdown (not on upgrade, which keeps it).
+/// Remove oodi's route on shutdown (not on upgrade, which keeps it).
 pub async fn shutdown() {
     if let Some(tailscale) = INSTANCE.get() {
         tailscale.stop().await;
@@ -562,7 +562,7 @@ mod tests {
         impl Cli {
             pub fn new(config: &str) -> Self {
                 let dir =
-                    std::env::temp_dir().join(format!("btmux-tailscale-{}", uuid::Uuid::new_v4()));
+                    std::env::temp_dir().join(format!("oodi-tailscale-{}", uuid::Uuid::new_v4()));
                 std::fs::create_dir_all(&dir).unwrap();
                 std::fs::write(dir.join("status.json"), STATUS).unwrap();
                 std::fs::write(dir.join("serve.json"), config).unwrap();

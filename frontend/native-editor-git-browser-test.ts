@@ -7,9 +7,9 @@ import path from 'node:path';
 import type { Page } from 'playwright';
 import { launchBrowser, poll, waitForAsync, writeConfig } from './browser-test-utils';
 
-const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
-const token = process.env.BTMUX_AUTH_TOKEN;
-assert(token, 'BTMUX_AUTH_TOKEN is required');
+const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
+const token = process.env.OODI_AUTH_TOKEN;
+assert(token, 'OODI_AUTH_TOKEN is required');
 const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 const api = async (route: string, method = 'GET', body?: unknown) => {
   const response = await fetch(`${url}${route}`, { headers, method, body: body ? JSON.stringify(body) : undefined });
@@ -18,7 +18,7 @@ const api = async (route: string, method = 'GET', body?: unknown) => {
   return text ? JSON.parse(text) : null;
 };
 
-const repo = realpathSync(mkdtempSync(path.join(tmpdir(), 'btmux-gitsigns-')));
+const repo = realpathSync(mkdtempSync(path.join(tmpdir(), 'oodi-gitsigns-')));
 const git = (...args: string[]) =>
   execFileSync('git', ['-c', 'user.name=Ada', '-c', 'user.email=ada@example.invalid', ...args], {
     cwd: repo,
@@ -164,7 +164,7 @@ try {
   await waitFor(cursorLine, 'five');
   console.log('PASS resetting a hunk restores the removed line');
 
-  // Staging from outside btmux updates the signs.
+  // Staging from outside oodi updates the signs.
   await page.keyboard.press('ControlOrMeta+s');
   await waitFor(async () => (await page.locator('[aria-label="Unsaved"]').count()) === 0, true);
   git('add', 'f.txt');
@@ -179,7 +179,7 @@ try {
   await page.locator('.cm-git-blame', { hasText: 'Ada, just now · Add f' }).waitFor();
   await page.keyboard.press('ArrowDown');
   await page.locator('.cm-git-blame', { hasText: 'Uncommitted changes' }).waitFor();
-  // A commit from outside btmux changes it in place.
+  // A commit from outside oodi changes it in place.
   git('commit', '-q', '-m', 'Shout');
   await page.locator('.cm-git-blame', { hasText: 'Ada, just now · Shout' }).waitFor();
   // And the full commit in a tooltip.
@@ -257,9 +257,9 @@ try {
   console.log('PASS a wide preview keeps lines wrapped');
 
   // Vim gets gitsigns' suggested mappings, on the Space leader.
-  const configHome = process.env.BTMUX_TEST_CONFIG_HOME;
+  const configHome = process.env.OODI_TEST_CONFIG_HOME;
   if (configHome) {
-    mkdirSync(path.join(configHome, 'btmux'), { recursive: true });
+    mkdirSync(path.join(configHome, 'oodi'), { recursive: true });
     writeConfig('[native-editor]\nvim = true\n');
     await waitForAsync(page, async () => {
       const { useStore } = await import('/src/state/store.tsx' as string);

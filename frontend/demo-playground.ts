@@ -11,7 +11,7 @@ import path from 'node:path';
 
 export function createPlayground() {
   const temp = process.platform === 'win32' ? tmpdir() : '/tmp';
-  const home = mkdtempSync(path.join(temp, 'btmux-demo-'));
+  const home = mkdtempSync(path.join(temp, 'oodi-demo-'));
   process.once('exit', () => rmSync(home, { recursive: true, force: true }));
 
   const repo = path.join(home, 'acme-api');
@@ -192,16 +192,16 @@ where $\epsilon \sim U(0, 0.25)$. The expected total wait is
   return { home, repo, router, site };
 }
 
-/** The btmux CLI against the stack's server, found through its state directory. */
+/** The oodi CLI against the stack's server, found through its state directory. */
 export function stackCli(root: string, configHome: string, token: string) {
   return (...args: string[]) =>
-    execFileSync(path.join(root, 'target', 'debug', 'btmux'), args, {
+    execFileSync(path.join(root, 'target', 'debug', 'oodi'), args, {
       encoding: 'utf8',
       env: {
-        // Not this terminal's own server, if it runs in a btmux pane.
-        ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('BTMUX_'))),
+        // Not this terminal's own server, if it runs in an oodi pane.
+        ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('OODI_'))),
         XDG_STATE_HOME: path.join(path.dirname(configHome), 'state'),
-        BTMUX_AUTH_TOKEN: token,
+        OODI_AUTH_TOKEN: token,
       },
     }).trim();
 }

@@ -64,7 +64,7 @@ pub enum HealthStatus {
     Missing,
     /// A feature won't work as it should.
     Warning,
-    /// Something btmux is configured to use can't run.
+    /// Something oodi is configured to use can't run.
     Error,
 }
 
@@ -359,7 +359,7 @@ fn neovim(probe: Probe, configured: bool, started_usable: bool) -> HealthCheck {
         // `nvim::available` is checked once.
         Some(true) if !started_usable => {
             result.status = HealthStatus::Warning;
-            result.note = Some("Installed after btmux started. Restart btmux to use it.".into());
+            result.note = Some("Installed after oodi started. Restart oodi to use it.".into());
         }
         _ => {}
     }
@@ -682,7 +682,7 @@ async fn plan(state: &AppState) -> Plan {
                 .find_map(|name| locate(name));
             program(
                 &name,
-                "The --tailscale option, for reaching btmux from your tailnet.",
+                "The --tailscale option, for reaching oodi from your tailnet.",
                 probe(path, &["version"], PROBE_TIMEOUT).await,
                 (HealthStatus::Missing, None),
             )
@@ -730,18 +730,18 @@ async fn plan(state: &AppState) -> Plan {
         agent(
             "Claude Code",
             "claude",
-            "Plan limits in the Agents view, and usage through btmux claude.",
+            "Plan limits in the Agents view, and usage through oodi claude.",
         ),
         agent(
             "Codex",
             "codex",
-            "Plan limits in the Agents view, and usage through btmux codex.",
+            "Plan limits in the Agents view, and usage through oodi codex.",
         ),
         agent("Antigravity CLI", "agy", "Plan limits in the Agents view."),
         agent(
             "Grok Build",
             "grok",
-            "Plan limits in the Agents view, and usage through btmux grok.",
+            "Plan limits in the Agents view, and usage through oodi grok.",
         ),
     ];
 
@@ -807,11 +807,11 @@ async fn plan(state: &AppState) -> Plan {
                 planned("fzf", |name| async move {
                     program(
                         &name,
-                        "What btmux fzf runs when a menu won't do; also for your shell and Neovim plugins.",
+                        "What oodi fzf runs when a menu won't do; also for your shell and Neovim plugins.",
                         version_of(crate::fzf::real_fzf()).await,
                         (
                             HealthStatus::Missing,
-                            Some("btmux fzf can only show its menu.".into()),
+                            Some("oodi fzf can only show its menu.".into()),
                         ),
                     )
                 }),
@@ -910,7 +910,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn probes_run_programs_and_give_up_on_hung_ones() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("btmux-health-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-health-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let script = |name: &str, body: &str| {
             let path = dir.join(name);
@@ -939,7 +939,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn timeouts_kill_descendants() {
         // `cmd` waits on `ping`, which holds its redirected output open until it exits.
-        let name = format!("btmux-health-{}.txt", uuid::Uuid::new_v4());
+        let name = format!("oodi-health-{}.txt", uuid::Uuid::new_v4());
         let command = format!("ping -n 60 127.0.0.1 > {name}");
         let hung = probe(
             Some("cmd".into()),
@@ -962,7 +962,7 @@ pub(crate) mod tests {
     #[cfg(unix)]
     pub(crate) fn test_script(body: &str, mode: u32) -> (PathBuf, PathBuf) {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("btmux-health-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-health-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("tool");
         // Written by a child: a write fd here could leak into a concurrent
@@ -1042,7 +1042,7 @@ pub(crate) mod tests {
         let found = agent_version("tool", Some(dir.clone().into())).await;
         assert_eq!(found.path, Some(dir.join("tool")));
         assert_eq!(found.output, Some(format!("tool {}\n", dir.display())));
-        let missing = agent_version("btmux-no-such-agent", Some(dir.clone().into())).await;
+        let missing = agent_version("oodi-no-such-agent", Some(dir.clone().into())).await;
         assert!(missing.path.is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }

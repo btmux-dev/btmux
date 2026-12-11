@@ -1,4 +1,4 @@
-//! Install/uninstall btmux as a per-user background service.
+//! Install/uninstall oodi as a per-user background service.
 //!
 //! The `install`/`uninstall` entry points detect the OS at runtime and delegate
 //! to a platform backend. macOS and Linux are supported; other platforms print
@@ -7,13 +7,13 @@
 //! ## macOS
 //!
 //! We register a **LaunchAgent** (per-user, `gui/<uid>` domain), not a system
-//! LaunchDaemon: btmux spawns PTYs/shells as the logged-in user and is tied to
+//! LaunchDaemon: oodi spawns PTYs/shells as the logged-in user and is tied to
 //! a login session, so a root-owned daemon would spawn root shells — wrong.
 //!
 //! Two environment gotchas drive the generated plist:
 //!   1. launchd hands the process a near-empty environment — notably no `PATH`
 //!      and no `$SHELL`. Panes spawn the shell *non-login* (see `pty::ensure_spawned`),
-//!      so they inherit btmux's environment verbatim and never source `~/.zprofile`.
+//!      so they inherit oodi's environment verbatim and never source `~/.zprofile`.
 //!      We therefore bake the installing shell's `PATH` (and a `--shell`) into the
 //!      plist so panes come up with a usable environment.
 //!   2. The binary must live at a stable path: running out of `target/release`
@@ -25,9 +25,9 @@ use std::path::{Path, PathBuf};
 use crate::config::CliArgs;
 
 /// launchd Label / reverse-DNS identifier for the agent. Also the plist filename.
-const LABEL: &str = "com.btmux.server";
+const LABEL: &str = "com.oodi-dev.server";
 
-/// Entry point for `btmux install`. Dispatches on the host OS; `print` emits
+/// Entry point for `oodi install`. Dispatches on the host OS; `print` emits
 /// the generated service unit to stdout instead of installing it.
 pub fn install(args: &CliArgs, print: bool) {
     match std::env::consts::OS {
@@ -37,7 +37,7 @@ pub fn install(args: &CliArgs, print: bool) {
     }
 }
 
-/// Entry point for `btmux uninstall`. Dispatches on the host OS.
+/// Entry point for `oodi uninstall`. Dispatches on the host OS.
 pub fn uninstall() {
     match std::env::consts::OS {
         "macos" => uninstall_macos(),
@@ -46,7 +46,7 @@ pub fn uninstall() {
     }
 }
 
-/// Entry point for `btmux restart`. Dispatches on the host OS.
+/// Entry point for `oodi restart`. Dispatches on the host OS.
 pub fn restart() {
     match std::env::consts::OS {
         "macos" => restart_macos(),
@@ -61,7 +61,7 @@ pub fn restart() {
 fn install_linux(args: &CliArgs, print: bool) {
     let exe = match current_exe() {
         Ok(p) => p,
-        Err(e) => fail(&format!("cannot resolve the btmux binary path: {e}")),
+        Err(e) => fail(&format!("cannot resolve the oodi binary path: {e}")),
     };
 
     let env_shell = resolve_shell(args);
@@ -77,7 +77,7 @@ fn install_linux(args: &CliArgs, print: bool) {
         eprintln!(
             "warning: installing from a build-artifact path:\n  {}\n\
              A `cargo clean` or rebuild will break the service. Consider copying\n\
-             the binary somewhere stable (e.g. ~/.local/bin/btmux) and running\n\
+             the binary somewhere stable (e.g. ~/.local/bin/oodi) and running\n\
              `install` from there.\n",
             exe.display()
         );
@@ -102,11 +102,11 @@ fn install_linux(args: &CliArgs, print: bool) {
     run_systemctl(&["--user", "enable", "--now", SYSTEMD_UNIT], false);
 
     println!(
-        "btmux service installed and started.\n\n\
+        "oodi service installed and started.\n\n\
          It is now running at http://{}:{} and will start at login.\n\n\
            Status:  systemctl --user status {SYSTEMD_UNIT}\n\
            Logs:    journalctl --user -u {SYSTEMD_UNIT} -f\n\
-           Stop:    btmux uninstall\n",
+           Stop:    oodi uninstall\n",
         args.host, args.port,
     );
 }
@@ -114,9 +114,9 @@ fn install_linux(args: &CliArgs, print: bool) {
 /// Linux `restart`.
 fn restart_linux() {
     if !run_systemctl(&["--user", "restart", SYSTEMD_UNIT], false) {
-        fail("failed to restart the btmux service — is it installed?");
+        fail("failed to restart the oodi service — is it installed?");
     }
-    println!("btmux service restarted.");
+    println!("oodi service restarted.");
 }
 
 /// Linux `uninstall`.
@@ -135,11 +135,11 @@ fn uninstall_linux() {
         Err(e) => fail(&format!("cannot remove {}: {e}", unit_path.display())),
     }
     run_systemctl(&["--user", "daemon-reload"], true);
-    println!("btmux service uninstalled.");
+    println!("oodi service uninstalled.");
 }
 
-/// `~/.config/systemd/user/btmux.service`.
-const SYSTEMD_UNIT: &str = "btmux.service";
+/// `~/.config/systemd/user/oodi.service`.
+const SYSTEMD_UNIT: &str = "oodi.service";
 
 fn systemd_unit_path() -> Option<PathBuf> {
     // Respect $XDG_CONFIG_HOME if set.
@@ -184,7 +184,7 @@ fn render_systemd_unit(
     let tailscale_arg = if args.tailscale { " --tailscale" } else { "" };
     format!(
         "[Unit]\n\
-         Description=btmux — browser-based tmux\n\
+         Description=oodi — browser-based tmux\n\
          After=network.target\n\
          \n\
          [Service]\n\
@@ -236,8 +236,8 @@ fn run_systemctl(args: &[&str], ignore_failure: bool) -> bool {
 /// platform is just another arm in the `install`/`uninstall` match above.
 fn unsupported(os: &str) -> ! {
     fail(&format!(
-        "installing btmux as a service is not supported on {os} yet (macOS and Linux are supported). \
-         Run btmux directly, or under your platform's service manager."
+        "installing oodi as a service is not supported on {os} yet (macOS and Linux are supported). \
+         Run oodi directly, or under your platform's service manager."
     ));
 }
 
@@ -246,7 +246,7 @@ fn unsupported(os: &str) -> ! {
 fn install_macos(args: &CliArgs, print: bool) {
     let exe = match current_exe() {
         Ok(p) => p,
-        Err(e) => fail(&format!("cannot resolve the btmux binary path: {e}")),
+        Err(e) => fail(&format!("cannot resolve the oodi binary path: {e}")),
     };
 
     let env_shell = resolve_shell(args);
@@ -263,7 +263,7 @@ fn install_macos(args: &CliArgs, print: bool) {
         eprintln!(
             "warning: installing from a build-artifact path:\n  {}\n\
              A `cargo clean` or rebuild will break the service. Consider copying\n\
-             the binary somewhere stable (e.g. ~/.local/bin/btmux) and running\n\
+             the binary somewhere stable (e.g. ~/.local/bin/oodi) and running\n\
              `install` from there.\n",
             exe.display()
         );
@@ -304,11 +304,11 @@ fn install_macos(args: &CliArgs, print: bool) {
     }
 
     println!(
-        "btmux service installed and started.\n\n\
+        "oodi service installed and started.\n\n\
          It is now running at http://{}:{} and will start at login.\n\n\
            Status:  launchctl print {service_target}\n\
            Logs:    tail -f {}\n\
-           Stop:    btmux uninstall\n",
+           Stop:    oodi uninstall\n",
         args.host,
         args.port,
         log_path()
@@ -321,9 +321,9 @@ fn install_macos(args: &CliArgs, print: bool) {
 fn restart_macos() {
     let service_target = format!("{}/{LABEL}", gui_domain());
     if !run_launchctl(&["kickstart", "-k", &service_target], false) {
-        fail("failed to restart the btmux service — is it installed?");
+        fail("failed to restart the oodi service — is it installed?");
     }
-    println!("btmux service restarted.");
+    println!("oodi service restarted.");
 }
 
 /// macOS `uninstall`: unload the agent and remove its plist.
@@ -344,7 +344,7 @@ fn uninstall_macos() {
         }
         Err(e) => fail(&format!("cannot remove {}: {e}", plist_path.display())),
     }
-    println!("btmux service uninstalled.");
+    println!("oodi service uninstalled.");
 }
 
 /// The shell to bake into the plist, using the same fallback chain as the
@@ -374,7 +374,7 @@ fn render_plist(
 ) -> String {
     let log = log_path()
         .map(|p| p.display().to_string())
-        .unwrap_or_else(|| "/tmp/btmux.log".to_string());
+        .unwrap_or_else(|| "/tmp/oodi.log".to_string());
 
     let shell_args = explicit_shell
         .map(|s| {
@@ -493,26 +493,23 @@ mod tests {
 
     #[test]
     fn stable_homebrew_path_maps_cellar_to_opt() {
-        let dir = std::env::temp_dir().join(format!("btmux-brew-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("oodi-brew-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let bin = dir.join("Cellar/btmux/1.2.3/bin");
+        let bin = dir.join("Cellar/oodi/1.2.3/bin");
         std::fs::create_dir_all(&bin).unwrap();
-        std::fs::write(bin.join("btmux"), "").unwrap();
+        std::fs::write(bin.join("oodi"), "").unwrap();
         std::fs::create_dir_all(dir.join("opt")).unwrap();
-        std::os::unix::fs::symlink(dir.join("Cellar/btmux/1.2.3"), dir.join("opt/btmux")).unwrap();
+        std::os::unix::fs::symlink(dir.join("Cellar/oodi/1.2.3"), dir.join("opt/oodi")).unwrap();
 
-        let exe = std::fs::canonicalize(bin.join("btmux")).unwrap();
+        let exe = std::fs::canonicalize(bin.join("oodi")).unwrap();
         let canon_dir = std::fs::canonicalize(&dir).unwrap();
         assert_eq!(
             stable_homebrew_path(&exe),
-            Some(canon_dir.join("opt/btmux/bin/btmux"))
+            Some(canon_dir.join("opt/oodi/bin/oodi"))
         );
         // Not a Cellar path, or no opt link: unchanged.
-        assert_eq!(
-            stable_homebrew_path(Path::new("/usr/local/bin/btmux")),
-            None
-        );
-        std::fs::remove_file(dir.join("opt/btmux")).unwrap();
+        assert_eq!(stable_homebrew_path(Path::new("/usr/local/bin/oodi")), None);
+        std::fs::remove_file(dir.join("opt/oodi")).unwrap();
         assert_eq!(stable_homebrew_path(&exe), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -520,13 +517,13 @@ mod tests {
     #[test]
     fn bakes_tailscale_into_service_units() {
         use clap::Parser;
-        let exe = Path::new("/usr/local/bin/btmux");
-        let args = CliArgs::parse_from(["btmux", "--tailscale"]);
+        let exe = Path::new("/usr/local/bin/oodi");
+        let args = CliArgs::parse_from(["oodi", "--tailscale"]);
         assert!(render_systemd_unit(exe, &args, None, "/bin/sh", "/usr/bin")
             .contains("--port 8004 --tailscale\n"));
         assert!(render_plist(exe, &args, None, "/bin/sh", "/usr/bin")
             .contains("<string>--tailscale</string>"));
-        let args = CliArgs::parse_from(["btmux"]);
+        let args = CliArgs::parse_from(["oodi"]);
         assert!(
             !render_systemd_unit(exe, &args, None, "/bin/sh", "/usr/bin").contains("tailscale")
         );
@@ -534,7 +531,7 @@ mod tests {
     }
 }
 
-/// `~/Library/LaunchAgents/com.btmux.server.plist`.
+/// `~/Library/LaunchAgents/com.oodi-dev.server.plist`.
 fn plist_path() -> Option<PathBuf> {
     home().map(|h| {
         h.join("Library")
@@ -543,9 +540,9 @@ fn plist_path() -> Option<PathBuf> {
     })
 }
 
-/// `~/Library/Logs/btmux.log` — where launchd redirects stdout/stderr.
+/// `~/Library/Logs/oodi.log` — where launchd redirects stdout/stderr.
 fn log_path() -> Option<PathBuf> {
-    home().map(|h| h.join("Library").join("Logs").join("btmux.log"))
+    home().map(|h| h.join("Library").join("Logs").join("oodi.log"))
 }
 
 fn home() -> Option<PathBuf> {
@@ -602,6 +599,6 @@ fn xml_escape(s: &str) -> String {
 
 /// Print an error to stderr and exit non-zero — matches the other subcommands.
 fn fail(msg: &str) -> ! {
-    eprintln!("btmux: {msg}");
+    eprintln!("oodi: {msg}");
     std::process::exit(1);
 }

@@ -3,7 +3,7 @@
 //! `[workspaces] stale-after-days`. Checked hourly, when the forge's
 //! statuses change, when Git changes a worktree's git dir or its
 //! repository's (a commit, `git add`, a checkout, a fetch; as `GitTracker`
-//! sees them while a pane is in it), and when asked; btmux doesn't fetch for
+//! sees them while a pane is in it), and when asked; oodi doesn't fetch for
 //! it, and Git runs off the lock.
 
 use std::collections::HashSet;
@@ -219,7 +219,7 @@ mod tests {
 
     #[tokio::test]
     async fn detached_checkouts_are_merged_until_they_have_commits() {
-        let dir = std::env::temp_dir().join(format!("btmux-stale-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-stale-{}", uuid::Uuid::new_v4()));
         let repo = dir.join("proj");
         std::fs::create_dir_all(&repo).unwrap();
         let run = async |dir: &Path, args: &[&str]| {

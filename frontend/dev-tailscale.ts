@@ -66,9 +66,9 @@ async function main() {
   const token = randomBytes(24).toString('base64url');
   const env = {
     ...process.env,
-    BTMUX_AUTH_TOKEN: token,
-    BTMUX_CONSOLE_LOG: process.env.BTMUX_CONSOLE_LOG || 'debug',
-    BTMUX_FILE_LOG: process.env.BTMUX_FILE_LOG || 'debug',
+    OODI_AUTH_TOKEN: token,
+    OODI_CONSOLE_LOG: process.env.OODI_CONSOLE_LOG || 'debug',
+    OODI_FILE_LOG: process.env.OODI_FILE_LOG || 'debug',
     __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS: host,
   };
   const origins = [`http://localhost:${frontendPort}`, `http://127.0.0.1:${frontendPort}`, `https://${hostPort}`]

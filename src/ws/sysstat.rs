@@ -204,6 +204,6 @@ mod tests {
 
     #[test]
     fn missing_path_has_no_space() {
-        assert!(disk_space(Path::new("/nonexistent/btmux-disk-test")).is_none());
+        assert!(disk_space(Path::new("/nonexistent/oodi-disk-test")).is_none());
     }
 }

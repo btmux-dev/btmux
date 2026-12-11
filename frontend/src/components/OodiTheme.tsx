@@ -5,7 +5,7 @@ import { ToastLayer } from './ToastLayer';
 import { useStore } from '../state/store';
 import { STARTUP_THEME } from '../state/startupTheme';
 import { getAnimations, getTerminalFontFamily } from '../state/configDefaults';
-import { createBtmuxTheme, terminalColorMode } from '../lib/astryx-theme';
+import { createOodiTheme, terminalColorMode } from '../lib/astryx-theme';
 
 // Config including the open settings preview.
 function useEffectiveConfig() {
@@ -20,14 +20,14 @@ export function useTerminalPalette(): TerminalTheme {
   return effective ? effective.theme : STARTUP_THEME;
 }
 
-export function BtmuxTheme({ children }: { children: ReactNode }) {
+export function OodiTheme({ children }: { children: ReactNode }) {
   const effective = useEffectiveConfig();
   const palette = useTerminalPalette();
   const family = getTerminalFontFamily(effective);
   const animations = getAnimations(effective);
   const scheme = effective?.color_palette;
   const theme = useMemo(
-    () => createBtmuxTheme(palette, family, animations, scheme),
+    () => createOodiTheme(palette, family, animations, scheme),
     [palette, family, animations, scheme],
   );
   return (

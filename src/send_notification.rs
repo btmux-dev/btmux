@@ -1,4 +1,4 @@
-//! `btmux send-notification`: show a notification in every connected browser.
+//! `oodi send-notification`: show a notification in every connected browser.
 
 use std::time::Duration;
 
@@ -14,14 +14,14 @@ pub async fn run(
     match send(profile, level, title, body).await {
         Ok(()) => 0,
         Err(error) => {
-            eprintln!("btmux: {error}");
+            eprintln!("oodi: {error}");
             1
         }
     }
 }
 
-/// A server named on the command line (`btmux forward --server`), whose
-/// token comes from `BTMUX_AUTH_TOKEN`.
+/// A server named on the command line (`oodi forward --server`), whose
+/// token comes from `OODI_AUTH_TOKEN`.
 pub static SERVER_URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 /// The server's URL and token: `SERVER_URL`, else this pane's server, unless
@@ -29,19 +29,18 @@ pub static SERVER_URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 pub fn server(profile: Option<&str>) -> Result<(String, String), String> {
     let env = |name| std::env::var(name).ok().filter(|v| !v.is_empty());
     if let Some(url) = SERVER_URL.get() {
-        let token =
-            env("BTMUX_AUTH_TOKEN").ok_or("--server needs the token in BTMUX_AUTH_TOKEN")?;
+        let token = env("OODI_AUTH_TOKEN").ok_or("--server needs the token in OODI_AUTH_TOKEN")?;
         return Ok((url.trim_end_matches('/').to_string(), token));
     }
     if profile.is_none() {
-        if let (Some(url), Some(token)) = (env("BTMUX_API_URL"), env("BTMUX_AUTH_TOKEN")) {
+        if let (Some(url), Some(token)) = (env("OODI_API_URL"), env("OODI_AUTH_TOKEN")) {
             return Ok((url, token));
         }
     }
     let state = crate::persistence::state_path(profile)?
-        .ok_or("cannot resolve the btmux state directory")?;
+        .ok_or("cannot resolve the oodi state directory")?;
     let server = crate::discovery::read_registration(&state.with_extension("server"))
-        .ok_or("no running btmux server found")?;
+        .ok_or("no running oodi server found")?;
     Ok((format!("http://{}", server.address), server.token))
 }
 

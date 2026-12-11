@@ -1,4 +1,4 @@
-// Passkey enrollment and sign-in for btmux connect (served by connect/passkeys.rs).
+// Passkey enrollment and sign-in for oodi connect (served by connect/passkeys.rs).
 'use strict';
 
 const showStatus = (text) => {
@@ -86,7 +86,7 @@ async function enroll(button) {
       started ??= await post('/connect/passkeys/register/start', { code });
       const credential = await navigator.credentials.create({ publicKey: creationOptions(started.options.publicKey) });
       await post('/connect/passkeys/register/finish', { id: started.id, credential: credentialJSON(credential) });
-      showStatus('Passkey added. Opening btmux…');
+      showStatus('Passkey added. Opening oodi…');
       location.replace('/');
     } catch (error) {
       failed(error);

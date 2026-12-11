@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
 import { launchBrowser, poll, waitForAsync, writeConfig } from './browser-test-utils';
 
-const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
-const token = process.env.BTMUX_AUTH_TOKEN;
-assert(token, 'BTMUX_AUTH_TOKEN is required');
+const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
+const token = process.env.OODI_AUTH_TOKEN;
+assert(token, 'OODI_AUTH_TOKEN is required');
 
 // A page that refuses framing, reporting what it sees over HTTP.
 const log: string[] = [];
@@ -385,7 +385,7 @@ try {
   // The outer page's emulated 2x halves Playwright's delta; the rest passes through as is.
   await logged('wheel:60');
 
-  // Prefix keys stay btmux's: the page sees neither key, only the bare Control.
+  // Prefix keys stay oodi's: the page sees neither key, only the bare Control.
   const beforePrefix = log.length;
   await prefix(page, 'q');
   // absence: the page gets neither key.
@@ -532,7 +532,7 @@ try {
     assert(!(await page.evaluate(() => document.body.textContent?.includes("The browser isn't running"))));
   };
   const processes = Bun.spawnSync(['ps', '-axo', 'pid=,command=']).stdout.toString().split('\n');
-  const root = process.env.BTMUX_TEST_CONFIG_HOME!;
+  const root = process.env.OODI_TEST_CONFIG_HOME!;
   const main = processes.find(
     (line) =>
       line.includes('--remote-debugging-pipe') &&

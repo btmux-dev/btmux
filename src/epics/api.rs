@@ -1,4 +1,4 @@
-//! The routes that manage epics, for automation and `btmux epic`.
+//! The routes that manage epics, for automation and `oodi epic`.
 
 use axum::{
     extract::{ConnectInfo, Path, State},
@@ -27,7 +27,7 @@ pub fn routes() -> Router<AppState> {
 }
 
 /// Names the epic a create made before its planner was refused.
-const CREATED_EPIC: &str = "x-btmux-epic";
+const CREATED_EPIC: &str = "x-oodi-epic";
 
 /// The most commits a history lists.
 const HISTORY: usize = 500;
@@ -59,12 +59,12 @@ pub(crate) async fn list_epics(State(state): State<AppState>) -> Response {
     tag = "Epics",
     operation_id = "create-an-epic",
     summary = "Create an epic",
-    description = "Creates an epic and its docs folder, a Git repository in btmux's state with `index.md` from the body and an empty `log.md`. Tasks join it with `epic` when created, or the `set_epic` task action. With `planner`, starts its planner in a workspace in `repo`; with `from_workspace`, a standalone workspace becomes its planner's. A planner is refused from the panes of an unfinished task or of a planner; one that didn't start is an error naming the epic, which stays, and its `X-Btmux-Epic` header gives its number.",
+    description = "Creates an epic and its docs folder, a Git repository in oodi's state with `index.md` from the body and an empty `log.md`. Tasks join it with `epic` when created, or the `set_epic` task action. With `planner`, starts its planner in a workspace in `repo`; with `from_workspace`, a standalone workspace becomes its planner's. A planner is refused from the panes of an unfinished task or of a planner; one that didn't start is an error naming the epic, which stays, and its `X-Oodi-Epic` header gives its number.",
     request_body = NewEpic,
     responses(
         (status = 200, description = "The new epic", body = EpicSummary),
         (status = 400, description = "An invalid epic, or no state directory to keep its docs in; or the epic was created but its planner didn't start", body = String, content_type = "text/plain",
-            headers(("X-Btmux-Epic" = u64, description = "The epic created before its planner was refused"))),
+            headers(("X-Oodi-Epic" = u64, description = "The epic created before its planner was refused"))),
     ),
 ))]
 pub(crate) async fn create_epic(
@@ -187,7 +187,7 @@ pub(crate) async fn epic_action(
     tag = "Epics",
     operation_id = "get-an-epics-history",
     summary = "Get an epic's history",
-    description = "The commits of its docs folder's current branch (HEAD), newest first, at most 500: btmux's own (log entries) and the edits of people and agents, committed once the folder is quiet.",
+    description = "The commits of its docs folder's current branch (HEAD), newest first, at most 500: oodi's own (log entries) and the edits of people and agents, committed once the folder is quiet.",
     params(
         ("epic_id" = u64, Path, description = "Epic number"),
     ),

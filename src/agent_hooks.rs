@@ -60,8 +60,8 @@ impl Target {
             Self::Codex => codex_dir(&home).join("hooks.json"),
             Self::GeminiCli => home.join(".gemini").join("settings.json"),
             Self::Antigravity => antigravity_dir(&home).join("hooks.json"),
-            // Grok reads every file there; this one is btmux's.
-            Self::Grok => grok_dir(&home).join("hooks").join("btmux.json"),
+            // Grok reads every file there; this one is oodi's.
+            Self::Grok => grok_dir(&home).join("hooks").join("oodi.json"),
         })
     }
 }
@@ -93,8 +93,8 @@ pub fn antigravity_dir(home: &Path) -> PathBuf {
     home.join(".gemini").join("config")
 }
 
-/// Ends every status hook's command, marking it as btmux's.
-const NOTIFY_MARKER: &str = " # btmux-notify";
+/// Ends every status hook's command, marking it as oodi's.
+const NOTIFY_MARKER: &str = " # oodi-notify";
 
 /// Status hook commands from before they were marked: today's without the
 /// marker, and every earlier release's.
@@ -110,10 +110,10 @@ static UNMARKED: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| 
 /// Status hook commands earlier releases installed, before the agent pid
 /// and timeouts. Exact, so a hook someone wrote to `/notify` stays theirs.
 const EARLIER: &[&str] = &[
-    r#"curl -s -X POST -H 'Content-Type: application/json' --data-binary @- "${BTMUX_API_URL}/api/panes/${BTMUX_PANE_ID}/notify" >/dev/null"#,
-    r#"curl -sS --fail -X POST -H 'Content-Type: application/json' --data-binary @- "${BTMUX_API_URL}/api/panes/${BTMUX_PANE_ID}/notify" >/dev/null 2>&1 || true; printf '{}'"#,
-    r#"curl -H "Authorization: Bearer ${BTMUX_AUTH_TOKEN}" -sS --fail -X POST -H 'Content-Type: application/json' --data-binary @- "${BTMUX_API_URL}/api/panes/${BTMUX_PANE_ID}/notify" >/dev/null 2>&1 || true"#,
-    r#"curl -H "Authorization: Bearer ${BTMUX_AUTH_TOKEN}" -sS --fail -X POST -H 'Content-Type: application/json' --data-binary @- "${BTMUX_API_URL}/api/panes/${BTMUX_PANE_ID}/notify" >/dev/null 2>&1 || true; printf '{}'"#,
+    r#"curl -s -X POST -H 'Content-Type: application/json' --data-binary @- "${OODI_API_URL}/api/panes/${OODI_PANE_ID}/notify" >/dev/null"#,
+    r#"curl -sS --fail -X POST -H 'Content-Type: application/json' --data-binary @- "${OODI_API_URL}/api/panes/${OODI_PANE_ID}/notify" >/dev/null 2>&1 || true; printf '{}'"#,
+    r#"curl -H "Authorization: Bearer ${OODI_AUTH_TOKEN}" -sS --fail -X POST -H 'Content-Type: application/json' --data-binary @- "${OODI_API_URL}/api/panes/${OODI_PANE_ID}/notify" >/dev/null 2>&1 || true"#,
+    r#"curl -H "Authorization: Bearer ${OODI_AUTH_TOKEN}" -sS --fail -X POST -H 'Content-Type: application/json' --data-binary @- "${OODI_API_URL}/api/panes/${OODI_PANE_ID}/notify" >/dev/null 2>&1 || true; printf '{}'"#,
 ];
 
 fn commands(config: &Value) -> Vec<String> {
@@ -131,8 +131,8 @@ fn commands(config: &Value) -> Vec<String> {
         .collect()
 }
 
-/// A status hook btmux installed: marked, or exactly one it used to install.
-pub fn is_btmux_hook(handler: &Value) -> bool {
+/// A status hook oodi installed: marked, or exactly one it used to install.
+pub fn is_oodi_hook(handler: &Value) -> bool {
     handler
         .get("command")
         .and_then(Value::as_str)
@@ -242,7 +242,7 @@ pub enum Owner {
     Absent,
     /// Every handler in it is one `is_ours` picks out.
     Ours,
-    /// The user's, or one btmux didn't write.
+    /// The user's, or one oodi didn't write.
     Foreign,
 }
 
@@ -290,7 +290,7 @@ pub fn named_owners(config: &Value, generated: &Value, is_ours: fn(&Value) -> bo
 }
 
 /// `config` (read from `path`) with `generated`'s named hooks in place of
-/// btmux's of the same names, as Antigravity's `hooks.json` names them. A
+/// oodi's of the same names, as Antigravity's `hooks.json` names them. A
 /// refreshed hook keeps the user's `enabled`; foreign hooks stay as they are.
 pub fn with_named(
     path: &Path,
@@ -322,7 +322,7 @@ pub fn with_named(
     Ok(config)
 }
 
-/// `config` without btmux's hooks of `generated`'s names; `None` if it had none.
+/// `config` without oodi's hooks of `generated`'s names; `None` if it had none.
 pub fn without_named(
     config: &Value,
     generated: &Value,
@@ -366,7 +366,7 @@ fn merge_event_hooks(
         .collect();
     let replacement = generated_handlers
         .first()
-        .ok_or_else(|| "generated event has no btmux command hook".to_string())?;
+        .ok_or_else(|| "generated event has no oodi command hook".to_string())?;
 
     let existing = destination
         .remove(event)
@@ -375,7 +375,7 @@ fn merge_event_hooks(
         .as_array()
         .cloned()
         .ok_or_else(|| "configured event hooks must be an array".to_string())?;
-    let mut found_btmux = false;
+    let mut found_oodi = false;
     let mut merged_groups = Vec::with_capacity(groups.len() + generated_groups.len());
 
     for mut group in groups.drain(..) {
@@ -389,9 +389,9 @@ fn merge_event_hooks(
                 let mut kept_handlers = Vec::with_capacity(old_handlers.len());
                 for handler in old_handlers {
                     if is_ours(&handler) {
-                        if !found_btmux {
+                        if !found_oodi {
                             kept_handlers.push(replacement.clone());
-                            found_btmux = true;
+                            found_oodi = true;
                         }
                     } else {
                         kept_handlers.push(handler);
@@ -406,7 +406,7 @@ fn merge_event_hooks(
         }
     }
 
-    if !found_btmux {
+    if !found_oodi {
         merged_groups.extend(generated_groups.iter().cloned());
     }
     destination.insert(event.to_string(), Value::Array(merged_groups));
@@ -436,7 +436,7 @@ fn write_config(path: &Path, contents: &str) -> Result<(), String> {
         .file_name()
         .ok_or_else(|| format!("invalid config path {}", destination.display()))?;
     let mut temporary_name = file_name.to_os_string();
-    temporary_name.push(format!(".btmux-{}.tmp", std::process::id()));
+    temporary_name.push(format!(".oodi-{}.tmp", std::process::id()));
     let temporary = parent.join(temporary_name);
     let permissions = fs::metadata(&destination)
         .ok()
@@ -476,11 +476,11 @@ mod tests {
                 for group in groups.as_array().unwrap() {
                     for handler in group["hooks"].as_array().unwrap() {
                         let command = handler["command"].as_str().unwrap();
-                        assert!(command.contains("X-Btmux-Agent-Pid"));
+                        assert!(command.contains("X-Oodi-Agent-Pid"));
                         assert!(command.contains("--max-time 2"));
-                        assert!(is_btmux_hook(handler));
+                        assert!(is_oodi_hook(handler));
                         let unmarked = command.strip_suffix(NOTIFY_MARKER).unwrap();
-                        assert!(is_btmux_hook(&serde_json::json!({ "command": unmarked })));
+                        assert!(is_oodi_hook(&serde_json::json!({ "command": unmarked })));
                     }
                 }
             }
@@ -508,14 +508,14 @@ mod tests {
             }
         }
         assert!(grok["hooks"].get("StopCancelled").is_some());
-        let own = serde_json::json!({ "command": "curl \"${BTMUX_API_URL}/api/panes/${BTMUX_PANE_ID}/notify\"" });
-        assert!(!is_btmux_hook(&own));
+        let own = serde_json::json!({ "command": "curl \"${OODI_API_URL}/api/panes/${OODI_PANE_ID}/notify\"" });
+        assert!(!is_oodi_hook(&own));
     }
 
     #[test]
     fn antigravity_hooks_are_named_and_report_to_the_pane() {
         let parsed: Value = serde_json::from_str(antigravity()).unwrap();
-        let hook = parsed["btmux"].as_object().unwrap();
+        let hook = parsed["oodi"].as_object().unwrap();
         let events: Vec<&str> = hook.keys().map(String::as_str).collect();
         for event in ["SessionStart", "PreInvocation", "PostToolUse", "Stop"] {
             assert!(events.contains(&event), "{events:?}");
@@ -527,53 +527,50 @@ mod tests {
                     "PostToolUse" => &handler["hooks"][0],
                     _ => handler,
                 };
-                assert!(is_btmux_hook(handler), "{event}");
+                assert!(is_oodi_hook(handler), "{event}");
                 assert!(handler["command"]
                     .as_str()
                     .unwrap()
-                    .contains("X-Btmux-Agent-Pid"));
+                    .contains("X-Oodi-Agent-Pid"));
             }
         }
         let path = Path::new("hooks.json");
         let own = serde_json::json!({ "mine": { "Stop": [] } });
-        let merged = with_named(path, Some(own.clone()), &parsed, is_btmux_hook).unwrap();
-        assert_eq!(named_owners(&merged, &parsed, is_btmux_hook), Owner::Ours);
+        let merged = with_named(path, Some(own.clone()), &parsed, is_oodi_hook).unwrap();
+        assert_eq!(named_owners(&merged, &parsed, is_oodi_hook), Owner::Ours);
         assert_eq!(
-            with_named(path, Some(merged.clone()), &parsed, is_btmux_hook).unwrap(),
+            with_named(path, Some(merged.clone()), &parsed, is_oodi_hook).unwrap(),
             merged
         );
         assert_eq!(
-            without_named(&merged, &parsed, is_btmux_hook),
+            without_named(&merged, &parsed, is_oodi_hook),
             Some(own.clone())
         );
-        assert_eq!(without_named(&own, &parsed, is_btmux_hook), None);
+        assert_eq!(without_named(&own, &parsed, is_oodi_hook), None);
 
         // A hook of the same name the user wrote is theirs.
-        let theirs = serde_json::json!({ "btmux": { "Stop": [{ "command": "echo mine" }] } });
+        let theirs = serde_json::json!({ "oodi": { "Stop": [{ "command": "echo mine" }] } });
+        assert_eq!(named_owners(&theirs, &parsed, is_oodi_hook), Owner::Foreign);
         assert_eq!(
-            named_owners(&theirs, &parsed, is_btmux_hook),
-            Owner::Foreign
-        );
-        assert_eq!(
-            with_named(path, Some(theirs.clone()), &parsed, is_btmux_hook).unwrap(),
+            with_named(path, Some(theirs.clone()), &parsed, is_oodi_hook).unwrap(),
             theirs
         );
-        assert_eq!(without_named(&theirs, &parsed, is_btmux_hook), None);
+        assert_eq!(without_named(&theirs, &parsed, is_oodi_hook), None);
         // So is ours with a handler of theirs added.
         let mut mixed = merged.clone();
-        mixed["btmux"]["Stop"]
+        mixed["oodi"]["Stop"]
             .as_array_mut()
             .unwrap()
             .push(serde_json::json!({ "command": "echo mine" }));
-        assert_eq!(named_owners(&mixed, &parsed, is_btmux_hook), Owner::Foreign);
+        assert_eq!(named_owners(&mixed, &parsed, is_oodi_hook), Owner::Foreign);
 
         // Turning ours off sticks.
         let mut off = merged.clone();
-        off["btmux"]["enabled"] = false.into();
-        off["btmux"]["Stop"] = serde_json::json!([]);
-        let refreshed = with_named(path, Some(off), &parsed, is_btmux_hook).unwrap();
-        assert_eq!(refreshed["btmux"]["enabled"], false);
-        assert_eq!(refreshed["btmux"]["Stop"], parsed["btmux"]["Stop"]);
+        off["oodi"]["enabled"] = false.into();
+        off["oodi"]["Stop"] = serde_json::json!([]);
+        let refreshed = with_named(path, Some(off), &parsed, is_oodi_hook).unwrap();
+        assert_eq!(refreshed["oodi"]["enabled"], false);
+        assert_eq!(refreshed["oodi"]["Stop"], parsed["oodi"]["Stop"]);
     }
 
     /// An earlier release's hook is replaced, not joined by a second one.
@@ -581,7 +578,7 @@ mod tests {
     fn earlier_releases_hooks_are_replaced() {
         let generated: Value = serde_json::from_str(claude_code()).unwrap();
         for command in EARLIER {
-            assert!(is_btmux_hook(&serde_json::json!({ "command": command })));
+            assert!(is_oodi_hook(&serde_json::json!({ "command": command })));
             let installed = serde_json::json!({ "hooks": { "Stop": [
                 { "hooks": [{ "type": "command", "command": command }] }
             ]}});
@@ -589,7 +586,7 @@ mod tests {
                 Path::new("settings.json"),
                 Some(installed),
                 &generated,
-                is_btmux_hook,
+                is_oodi_hook,
             )
             .unwrap();
             let stop: Vec<&str> = merged["hooks"]["Stop"]

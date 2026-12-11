@@ -8,8 +8,8 @@ Install [Rust](https://rustup.rs), [Bun](https://bun.sh), and
 [`just`](https://github.com/casey/just).
 
 ```sh
-git clone https://github.com/btmux-dev/btmux.git
-cd btmux
+git clone https://github.com/oodi-dev/oodi.git
+cd oodi
 just setup  # install dependencies
 just dev    # backend on :8044, frontend on http://localhost:5173
 just check  # type-check Rust and TypeScript

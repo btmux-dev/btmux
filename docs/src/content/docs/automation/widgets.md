@@ -4,7 +4,7 @@ sidebar:
   order: 5
 ---
 
-`btmux pick`, `confirm`, and `input` show a widget at the cursor of the pane
+`oodi pick`, `confirm`, and `input` show a widget at the cursor of the pane
 they run in, for scripts and shell key bindings.
 
 Widgets stay open across window switches and reloads until a client answers
@@ -15,15 +15,15 @@ widget, the first answer counts.
 | ----------- | ------------------------------------------------------------ |
 | 0           | Answered                                                     |
 | 1           | No, or nothing to choose from                                |
-| 2           | Failed: run outside btmux, or no client showed the pane within 3 s |
+| 2           | Failed: run outside oodi, or no client showed the pane within 3 s |
 | 130         | Canceled with Esc or `Ctrl+C`                                |
 
 ## Menus
 
-`btmux pick` shows a menu and prints the choice:
+`oodi pick` shows a menu and prints the choice:
 
 ```sh
-git switch "$(git branch --format='%(refname:short)' | btmux pick --prompt Branch)"
+git switch "$(git branch --format='%(refname:short)' | oodi pick --prompt Branch)"
 ```
 
 Each line of stdin supplies an item. Text after a tab is a searchable
@@ -48,11 +48,11 @@ Status 2 lets a key binding fall back to the terminal, as the
 
 ## fzf
 
-`btmux fzf` shows a btmux menu for supported invocations and falls back to
+`oodi fzf` shows an oodi menu for supported invocations and falls back to
 fzf for the rest.
 
 ```sh
-git switch "$(git branch --format='%(refname:short)' | btmux fzf --height=40% --query main)"
+git switch "$(git branch --format='%(refname:short)' | oodi fzf --height=40% --query main)"
 ```
 
 - **Understood:** `--query`, `--prompt`, `--multi`, `--no-sort`, `--read0`,
@@ -65,17 +65,17 @@ git switch "$(git branch --format='%(refname:short)' | btmux fzf --height=40% --
   `--print-query`, `--with-nth`, `--header`, or a `--bind` with `reload`,
   `execute`, or an event. So are a query with `--select-1` or `--exit-0`
   (fzf's matching decides those), no piped stdin, more than 16 MiB of input,
-  a run outside btmux, and a pane no client can show the menu on.
+  a run outside oodi, and a pane no client can show the menu on.
 
 `FZF_DEFAULT_OPTS` and `FZF_DEFAULT_OPTS_FILE` apply as in fzf. Unlike fzf,
 the menu waits for stdin to end before it opens, so a producer that never
 finishes needs the real one.
 
-To use btmux for programs that call `fzf` by name, link it as `fzf` before
+To use oodi for programs that call `fzf` by name, link it as `fzf` before
 the original on `PATH`. The wrapper finds the original later on `PATH`.
 
 ```sh
-ln -s "$(command -v btmux)" ~/.local/bin/fzf
+ln -s "$(command -v oodi)" ~/.local/bin/fzf
 ```
 
 This doesn't reach programs built with an absolute path to fzf, such as zoxide from
@@ -83,10 +83,10 @@ Nixpkgs.
 
 ## Questions
 
-`btmux confirm` asks a yes/no question, exiting 0 for yes and 1 for no:
+`oodi confirm` asks a yes/no question, exiting 0 for yes and 1 for no:
 
 ```sh
-btmux confirm "Delete $file?" && rm -- "$file"
+oodi confirm "Delete $file?" && rm -- "$file"
 ```
 
 `y` and `n` answer at once. Left, Right, and Tab move between the buttons, and
@@ -95,10 +95,10 @@ Enter answers with the selected one, which starts as No unless you pass
 
 ## Text
 
-`btmux input` asks for a line of text and prints it, exiting 0 even if it is empty:
+`oodi input` asks for a line of text and prints it, exiting 0 even if it is empty:
 
 ```sh
-name="$(btmux input --prompt "Branch name" --default "feat/")" && git switch -c "$name"
+name="$(oodi input --prompt "Branch name" --default "feat/")" && git switch -c "$name"
 ```
 
 It is shown as typed, so use `read -s` for passwords.

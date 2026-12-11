@@ -1,4 +1,4 @@
-# btmux built from this checkout rather than a release, to run unreleased
+# oodi built from this checkout rather than a release, to run unreleased
 # commits. `package.nix` stays the default.
 {
   lib,
@@ -22,7 +22,7 @@ let
   # `bun run build` (tsc && vite build) with dependencies from
   # frontend-deps.nix, which `just nix-frontend-deps` regenerates.
   frontend = stdenv.mkDerivation {
-    pname = "btmux-frontend";
+    pname = "oodi-frontend";
     # Without the revision, so commits that don't change it reuse it.
     version = cargoVersion;
 
@@ -69,7 +69,7 @@ let
   };
 in
 rustPlatform.buildRustPackage {
-  pname = "btmux";
+  pname = "oodi";
   inherit version;
 
   src = fs.toSource {
@@ -99,7 +99,7 @@ rustPlatform.buildRustPackage {
   # cmake is for build scripts only.
   dontUseCmakeConfigure = true;
 
-  env.BTMUX_PREBUILT_FRONTEND = "1";
+  env.OODI_PREBUILT_FRONTEND = "1";
   preBuild = ''
     mkdir -p frontend
     cp -r ${frontend} frontend/dist
@@ -112,9 +112,9 @@ rustPlatform.buildRustPackage {
 
   meta = {
     description = "Browser-based terminal manager, built from source";
-    homepage = "https://github.com/btmux-dev/btmux";
+    homepage = "https://github.com/oodi-dev/oodi";
     license = lib.licenses.mit;
-    mainProgram = "btmux";
+    mainProgram = "oodi";
     platforms = [
       "aarch64-darwin"
       "aarch64-linux"

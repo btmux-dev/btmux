@@ -1,5 +1,5 @@
 ---
-title: "How btmux works"
+title: "How oodi works"
 sidebar:
   order: 3
 ---
@@ -30,7 +30,7 @@ one or more **panes**, each with its own shell.
 | You do this                              | Layout | Running programs | Scrollback |
 | ---------------------------------------- | ------ | ---------------- | ---------- |
 | Close a browser tab                      | Kept   | Kept             | Kept       |
-| `btmux upgrade` to a new version         | Kept   | Kept             | Kept       |
+| `oodi upgrade` to a new version         | Kept   | Kept             | Kept       |
 | Restart the server, or reboot            | Kept   | Lost             | Lost       |
 | Close the last desktop window (its own server) | Kept   | Lost, unless you [keep it running](desktop.md#keeping-shells-running) | Lost, likewise |
 

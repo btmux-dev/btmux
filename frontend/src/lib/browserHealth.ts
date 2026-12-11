@@ -43,7 +43,7 @@ export async function clipboard(nav: Pick<Navigator, 'clipboard' | 'permissions'
 
 function notifications(enabled: boolean): HealthCheck {
   const name = 'OS notifications';
-  const purpose = 'Agent alerts while btmux is hidden or unfocused.';
+  const purpose = 'Agent alerts while oodi is hidden or unfocused.';
   if (!enabled) return check(name, purpose, 'missing', 'Off', 'Turned off in Settings.');
   // Some webviews (e.g. WKWebView) lack the Notification API.
   if (typeof Notification === 'undefined') return check(name, purpose, 'missing', 'Unsupported');
@@ -53,7 +53,7 @@ function notifications(enabled: boolean): HealthCheck {
     case 'denied':
       return check(name, purpose, 'warning', 'Blocked', "Allow them in the browser's site settings.");
     default:
-      return check(name, purpose, 'missing', 'Not enabled', 'btmux offers to enable them with the first alert.');
+      return check(name, purpose, 'missing', 'Not enabled', 'oodi offers to enable them with the first alert.');
   }
 }
 

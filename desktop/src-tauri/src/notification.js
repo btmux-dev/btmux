@@ -1,7 +1,7 @@
 // Web Notification shim backed by the desktop `notify` command.
 (() => {
   const shown = new Map();
-  window.__btmuxNotificationDone = (id, clicked) => {
+  window.__oodiNotificationDone = (id, clicked) => {
     const notification = shown.get(id);
     shown.delete(id);
     if (clicked) notification?.onclick?.();

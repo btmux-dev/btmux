@@ -1,4 +1,4 @@
-//! `btmux agents`, `btmux wait`, and `btmux prompt`: agents for shell scripts.
+//! `oodi agents`, `oodi wait`, and `oodi prompt`: agents for shell scripts.
 
 use std::time::Duration;
 
@@ -90,7 +90,7 @@ pub async fn prompt(
 }
 
 fn fail(error: &str) -> i32 {
-    eprintln!("btmux: {error}");
+    eprintln!("oodi: {error}");
     1
 }
 

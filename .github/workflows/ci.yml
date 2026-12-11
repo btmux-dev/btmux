@@ -104,8 +104,8 @@ jobs:
 
       - name: Smoke test
         run: |
-          ./result/bin/btmux --version
-          ./result/bin/btmux completions fish > /dev/null
+          ./result/bin/oodi --version
+          ./result/bin/oodi completions fish > /dev/null
 
   browser:
     name: Browser (${{ matrix.shard }}/4)
@@ -129,5 +129,5 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: browser-stack-logs-${{ matrix.shard }}
-          path: ${{ runner.temp }}/browser-tests/btmux-browser-test-*
+          path: ${{ runner.temp }}/browser-tests/oodi-browser-test-*
           retention-days: 7

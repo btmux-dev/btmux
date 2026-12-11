@@ -7,15 +7,15 @@ import path from 'node:path';
 import { launchBrowser, poll, step, waitForAsync, writeConfig } from './browser-test-utils';
 import type { TaskView, Workspace } from './src/generated/protocol';
 
-const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
-const token = process.env.BTMUX_AUTH_TOKEN;
-const agents = process.env.BTMUX_TEST_AGENTS;
-assert(token, 'BTMUX_AUTH_TOKEN is required');
-assert(agents, 'BTMUX_TEST_AGENTS is required (run through browser-test-stack.ts)');
+const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
+const token = process.env.OODI_AUTH_TOKEN;
+const agents = process.env.OODI_TEST_AGENTS;
+assert(token, 'OODI_AUTH_TOKEN is required');
+assert(agents, 'OODI_TEST_AGENTS is required (run through browser-test-stack.ts)');
 mkdirSync(agents, { recursive: true });
 const headers = { Authorization: `Bearer ${token}` };
 
-const parent = realpathSync(mkdtempSync(path.join(tmpdir(), 'btmux-planner-test-')));
+const parent = realpathSync(mkdtempSync(path.join(tmpdir(), 'oodi-planner-test-')));
 const repo = path.join(parent, 'proj');
 mkdirSync(repo);
 const git = (...args: string[]) =>

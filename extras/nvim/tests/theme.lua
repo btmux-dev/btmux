@@ -1,4 +1,4 @@
-local theme = require("btmux.theme")
+local theme = require("oodi.theme")
 local palette = {}
 for i = 0, 23 do
   palette[string.format("base%02X", i)] = string.format("#%06x", i * 0x070707)
@@ -17,7 +17,7 @@ vim.api.nvim_create_autocmd("ColorScheme", {
   end,
 })
 theme.apply(palette, false)
-assert(vim.g.colors_name == "btmux")
+assert(vim.g.colors_name == "oodi")
 assert(vim.o.background == "dark")
 assert(hl("Normal").fg == color("base05") and hl("Normal").bg == color("base00"))
 assert(hl("Comment").fg == color("base03"))
@@ -36,7 +36,7 @@ theme.apply(palette, true)
 assert(hl("Normal").bg == nil and hl("NormalNC").bg == nil)
 assert(hl("Visual").bg == color("base02"))
 assert(hl("NormalFloat").bg == color("base10"))
-vim.cmd.colorscheme("btmux")
+vim.cmd.colorscheme("oodi")
 assert(hl("Normal").bg == nil, "manual reload preserves transparency")
 
 -- A partial Base24 extension must use Base16 fallbacks throughout.

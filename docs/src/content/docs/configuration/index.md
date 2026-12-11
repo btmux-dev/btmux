@@ -5,14 +5,14 @@ sidebar:
   label: "Overview"
 ---
 
-btmux reads one TOML file, created on first launch:
+oodi reads one TOML file, created on first launch:
 
 ```text
-~/.config/btmux/config.toml
+~/.config/oodi/config.toml
 ```
 
-It follows `$XDG_CONFIG_HOME`; on Windows it is `%APPDATA%\btmux\config.toml`.
-Every field is optional. `btmux generate-config` prints them all with their
+It follows `$XDG_CONFIG_HOME`; on Windows it is `%APPDATA%\oodi\config.toml`.
+Every field is optional. `oodi generate-config` prints them all with their
 defaults, as does [All options](reference.md).
 
 ```toml
@@ -27,10 +27,10 @@ font-size = 16
 ## Changes apply live
 
 Saving updates every connected client. Log levels apply at server startup,
-`[vscode] server` when VS Code starts, and most of `[multipass]` when btmux
+`[vscode] server` when VS Code starts, and most of `[multipass]` when oodi
 creates the VM.
 
-If the file can't be parsed, btmux keeps the last valid configuration and
+If the file can't be parsed, oodi keeps the last valid configuration and
 shows a banner until it is fixed. The banner's **Show error** button opens the
 full message.
 
@@ -42,7 +42,7 @@ Press `<prefix> + :` and choose `config: open settings` for live previews.
 settings. The **Config file** tab shows the file Save would write, to copy
 when the file is read-only; a failed Save opens it. Switch it to **Home
 Manager** for the same settings as Nix, to replace your
-[`programs.btmux.settings`](../start/installation.mdx#nix).
+[`programs.oodi.settings`](../start/installation.mdx#nix).
 To find a setting, type its name: the search field above the tabs lists
 matches from every tab.
 
@@ -53,8 +53,8 @@ The command palette's color and font pickers work like Apply.
 
 ## Updates
 
-btmux checks GitHub about once a day, and again when About btmux opens. When
-an update is available, it shows a toast and a dot on the About btmux button,
+oodi checks GitHub about once a day, and again when About oodi opens. When
+an update is available, it shows a toast and a dot on the About oodi button,
 and About marks the version with an arrow (a check when it is up to date). See [Upgrading](../start/installation.mdx#upgrading). Set
 `check-for-updates = false` to disable checks.
 

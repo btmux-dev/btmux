@@ -1,4 +1,4 @@
-// <btmux-demo name="panes" label="…">: plays the rrweb recording
+// <oodi-demo name="panes" label="…">: plays the rrweb recording
 // public/demos/<name>-<theme>.json.gz (made with `just docs-demos`) in the
 // site's theme, falling back to the other theme's, and hides itself if
 // neither exists. It loads once near the viewport, loops, pauses out of view,
@@ -38,7 +38,7 @@ const format = (ms: number) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
 
-class BtmuxDemo extends HTMLElement {
+class OodiDemo extends HTMLElement {
   private replayer: Replayer | null = null;
   private scheme = "";
   private visible = false;
@@ -233,4 +233,4 @@ class BtmuxDemo extends HTMLElement {
   }
 }
 
-customElements.define("btmux-demo", BtmuxDemo);
+customElements.define("oodi-demo", OodiDemo);

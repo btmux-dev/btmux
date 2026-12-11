@@ -1,4 +1,4 @@
-/** Run with `just test-browser`, or against a running stack with BTMUX_TEST_URL and BTMUX_AUTH_TOKEN. */
+/** Run with `just test-browser`, or against a running stack with OODI_TEST_URL and OODI_AUTH_TOKEN. */
 // browser-test-stack: animations
 import assert from 'node:assert/strict';
 import { rmSync, writeFileSync } from 'node:fs';
@@ -7,9 +7,9 @@ import path from 'node:path';
 import { chromium, type Locator } from 'playwright';
 import { launchBrowser, poll, settled } from './browser-test-utils';
 
-const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
-const token = process.env.BTMUX_AUTH_TOKEN;
-assert(token, 'BTMUX_AUTH_TOKEN is required');
+const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
+const token = process.env.OODI_AUTH_TOKEN;
+assert(token, 'OODI_AUTH_TOKEN is required');
 const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 const created = await fetch(`${url}/api/sessions`, {
   method: 'POST',
@@ -321,7 +321,7 @@ try {
     console.log('PASS image change during a pending load');
 
     // Unapplied drafts preview through the proxy, so hosts need no CORS headers.
-    const localPng = path.join(tmpdir(), `btmux-wallpaper-${Date.now()}.png`);
+    const localPng = path.join(tmpdir(), `oodi-wallpaper-${Date.now()}.png`);
     writeFileSync(localPng, redPng);
     try {
       const dialog = page.locator('dialog[open]');
@@ -405,7 +405,7 @@ try {
         if (keyboard)
           await page.evaluate(
             ({ x, y }) =>
-              window.dispatchEvent(new CustomEvent('btmux:wallpaper-keyboard-cursor', { detail: { x, y } })),
+              window.dispatchEvent(new CustomEvent('oodi:wallpaper-keyboard-cursor', { detail: { x, y } })),
             { x, y },
           );
         else await page.mouse.move(x, y);

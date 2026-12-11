@@ -106,7 +106,7 @@ mod tests {
 
     impl TempDir {
         fn new() -> Self {
-            let p = std::env::temp_dir().join(format!("btmux-trust-{}", uuid::Uuid::new_v4()));
+            let p = std::env::temp_dir().join(format!("oodi-trust-{}", uuid::Uuid::new_v4()));
             std::fs::create_dir_all(&p).unwrap();
             Self(p)
         }

@@ -499,7 +499,7 @@ mod tests {
 
     #[tokio::test]
     async fn branches_from_the_base() {
-        let dir = std::env::temp_dir().join(format!("btmux-task-git-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-task-git-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         for args in [
             &["init", "-q", "-b", "main"][..],
@@ -543,7 +543,7 @@ mod tests {
         );
         assert_eq!(branch(&dir).await.unwrap(), "main");
         // A fetch that fails is an error only for tasks that waited for others.
-        git(&dir, &["remote", "add", "origin", "/nonexistent/btmux"])
+        git(&dir, &["remote", "add", "origin", "/nonexistent/oodi"])
             .await
             .unwrap();
         assert_eq!(
@@ -556,7 +556,7 @@ mod tests {
 
     #[tokio::test]
     async fn reuses_a_clone_by_its_configured_url() {
-        let parent = std::env::temp_dir().join(format!("btmux-task-git-{}", uuid::Uuid::new_v4()));
+        let parent = std::env::temp_dir().join(format!("oodi-task-git-{}", uuid::Uuid::new_v4()));
         let dir = parent.join("b");
         std::fs::create_dir_all(&dir).unwrap();
         git(&dir, &["init", "-q"]).await.unwrap();

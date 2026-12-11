@@ -3,7 +3,7 @@
 set -euo pipefail
 
 package_files=(nix/package.nix nix/desktop-package.nix)
-release_api="https://api.github.com/repos/btmux-dev/btmux/releases/latest"
+release_api="https://api.github.com/repos/oodi-dev/oodi/releases/latest"
 
 version="${1:-}"
 version="${version#v}"
@@ -30,14 +30,14 @@ trap 'rm -rf "$tmp_dir"' EXIT
 for package_file in "${package_files[@]}"; do
   for i in "${!targets[@]}"; do
     target="${targets[$i]}"
-    name="btmux-$target"
+    name="oodi-$target"
     if [[ "$package_file" == "nix/desktop-package.nix" ]]; then
       extension="deb"
       [[ "$target" != *darwin ]] || extension="zip"
-      name="btmux-desktop-$target.$extension"
+      name="oodi-desktop-$target.$extension"
     fi
     artifact="$tmp_dir/$name"
-    url="https://github.com/btmux-dev/btmux/releases/download/v$version/$name"
+    url="https://github.com/oodi-dev/oodi/releases/download/v$version/$name"
 
     echo "fetching $url"
     curl --fail --location --silent --show-error --retry 5 --retry-delay 20 --output "$artifact" "$url"

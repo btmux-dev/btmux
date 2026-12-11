@@ -1,4 +1,4 @@
-//! The routes that manage workspaces, for automation and `btmux workspace`,
+//! The routes that manage workspaces, for automation and `oodi workspace`,
 //! and the one a workspace's terminal agent starts from.
 
 use axum::{
@@ -220,7 +220,7 @@ async fn agent(State(state): State<AppState>, Path(pane_id): Path<Uuid>) -> Resp
             dir.filter(|_| !crate::epics::context::fits_argument(&prompt, cfg!(windows)))
         {
             let name = format!("planner-{}", crate::tasks::now());
-            let who = format!("the planner of btmux epic E{epic}");
+            let who = format!("the planner of oodi epic E{epic}");
             match crate::epics::context::prompt_file(&dir, &name, &who, &prompt).await {
                 Ok(short) => prompt = short,
                 Err(error) => return (StatusCode::CONFLICT, error).into_response(),

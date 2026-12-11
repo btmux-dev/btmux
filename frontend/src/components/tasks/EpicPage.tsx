@@ -407,7 +407,7 @@ export function EpicPage({ epic, tasks, now, request, send, taskRow, onNewTask, 
                 description={
                   closed
                     ? 'Reopen the epic to add tasks to it.'
-                    : 'Tasks in this epic get its docs in every prompt. Create one here, or with btmux task create --epic.'
+                    : 'Tasks in this epic get its docs in every prompt. Create one here, or with oodi task create --epic.'
                 }
               />
             )}
@@ -764,7 +764,7 @@ function EpicDocs({
       />
       <HStack gap={2} vAlign="center" hAlign="between" wrap="wrap">
         <Text type="supporting" color="secondary" className="min-w-0 flex-1">
-          Click a doc to edit it here, in the native editor of the epic's docs window. btmux commits edits once the
+          Click a doc to edit it here, in the native editor of the epic's docs window. oodi commits edits once the
           folder is quiet for 10 seconds.
         </Text>
         <Button label="New doc" icon={<Plus />} size="sm" variant="secondary" onClick={() => setCreating(true)} />

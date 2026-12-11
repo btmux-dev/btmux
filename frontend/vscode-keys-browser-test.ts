@@ -6,11 +6,11 @@ import { join } from 'node:path';
 import type { Page } from 'playwright';
 import { launchBrowser, poll, settled, waitForAsync, writeConfig } from './browser-test-utils';
 
-const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
-const token = process.env.BTMUX_AUTH_TOKEN;
-assert(token, 'BTMUX_AUTH_TOKEN is required');
+const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
+const token = process.env.OODI_AUTH_TOKEN;
+assert(token, 'OODI_AUTH_TOKEN is required');
 // Quick open searches the pane's directory.
-const dir = realpathSync(mkdtempSync(join(tmpdir(), 'btmux-vscode-keys-')));
+const dir = realpathSync(mkdtempSync(join(tmpdir(), 'oodi-vscode-keys-')));
 writeFileSync(join(dir, 'vk-target.txt'), 'vk');
 
 const browser = await launchBrowser();

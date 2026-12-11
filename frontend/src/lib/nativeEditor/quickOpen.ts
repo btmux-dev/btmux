@@ -9,7 +9,7 @@ import { openPicker, type PickItem } from './picker';
 const OPEN_BOOST = 16;
 const RECENT_BOOST = 8;
 const MAX_RECENT = 50;
-const RECENT_KEY = 'btmux-editor-recent';
+const RECENT_KEY = 'oodi-editor-recent';
 const IDLE_CLOSE_MS = 60_000;
 /** A search answered later, with nothing else heard meanwhile, means a dead socket. */
 const SEARCH_TIMEOUT_MS = 15_000;

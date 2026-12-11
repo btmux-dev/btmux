@@ -1,4 +1,4 @@
-//! `btmux workspace`: creating, listing, and cleaning up workspaces, and
+//! `oodi workspace`: creating, listing, and cleaning up workspaces, and
 //! starting a workspace's terminal agent in its pane.
 
 use std::ffi::OsString;
@@ -36,7 +36,7 @@ pub enum WorkspaceCommand {
         id: Option<WorkspaceId>,
     },
     /// Clean a workspace up: stop its agents, close its panes, and remove
-    /// its worktree, window, and branch (only one btmux created). Refused,
+    /// its worktree, window, and branch (only one oodi created). Refused,
     /// with what would be lost, while it has uncommitted changes, commits
     /// that no other branch, tag, or remote branch has, on the branch it
     /// deletes or a detached HEAD, or programs running (but this command).
@@ -55,7 +55,7 @@ pub enum WorkspaceCommand {
     /// works on the workspace's branch from its base, skipping setup, and
     /// its first step goes to the workspace's agent if that is an idle
     /// Claude Code or Codex chat and the task runs chats, switched to the task's approval mode, else
-    /// to a new agent. Takes `btmux task create`'s settings. Refused for a
+    /// to a new agent. Takes `oodi task create`'s settings. Refused for a
     /// detached checkout until its worktree is on a branch.
     Promote(Box<PromoteArgs>),
     /// Remove a cleaned-up workspace from the list.
@@ -85,7 +85,7 @@ pub struct NewArgs {
     #[arg(long = "ref", value_name = "REF", conflicts_with_all = ["base", "branch"])]
     git_ref: Option<String>,
     /// The branch: a local one to work on (never deleted on cleanup), else
-    /// the remote's, through a local branch tracking it that btmux makes
+    /// the remote's, through a local branch tracking it that oodi makes
     /// (and cleanup deletes, keeping the remote's), else a new one; by
     /// default a new `ws-N`.
     #[arg(long)]
@@ -121,7 +121,7 @@ pub struct PromoteArgs {
     #[arg(long)]
     base: Option<String>,
     /// Take the agents, stages, questions, and merging from a saved task
-    /// profile (see `btmux task profile`).
+    /// profile (see `oodi task profile`).
     #[arg(long, conflicts_with_all = crate::tasks::cli::SETTINGS)]
     profile: Option<String>,
     #[command(flatten)]
@@ -244,7 +244,7 @@ async fn this_or(profile: Option<&str>, id: Option<WorkspaceId>) -> Result<Works
     if let Some(id) = id {
         return Ok(id);
     }
-    let pane = pane().map_err(|_| "name a workspace; this isn't a btmux pane".to_string())?;
+    let pane = pane().map_err(|_| "name a workspace; this isn't an oodi pane".to_string())?;
     let path = format!("/api/panes/{pane}/workspace");
     let body = match request_with_status(profile, Method::GET, &path, None, TIMEOUT).await? {
         (status, body) if status.is_success() => body,

@@ -22,15 +22,15 @@ let
   };
 
   system = stdenv.hostPlatform.system;
-  target = lib.attrByPath [ system ] (throw "btmux is not available on ${system}") targets;
-  hash = lib.attrByPath [ system ] (throw "no btmux hash for ${system}") hashes;
+  target = lib.attrByPath [ system ] (throw "oodi is not available on ${system}") targets;
+  hash = lib.attrByPath [ system ] (throw "no oodi hash for ${system}") hashes;
 in
 stdenv.mkDerivation {
-  pname = "btmux";
+  pname = "oodi";
   inherit version;
 
   src = fetchurl {
-    url = "https://github.com/btmux-dev/btmux/releases/download/v${version}/btmux-${target}";
+    url = "https://github.com/oodi-dev/oodi/releases/download/v${version}/oodi-${target}";
     inherit hash;
   };
 
@@ -46,14 +46,14 @@ stdenv.mkDerivation {
   ];
 
   installPhase = ''
-    install -Dm755 "$src" "$out/bin/btmux"
+    install -Dm755 "$src" "$out/bin/oodi"
   '';
 
   meta = {
     description = "Browser-based terminal manager";
-    homepage = "https://github.com/btmux-dev/btmux";
+    homepage = "https://github.com/oodi-dev/oodi";
     license = lib.licenses.mit;
-    mainProgram = "btmux";
+    mainProgram = "oodi";
     platforms = lib.attrNames targets;
   };
 }

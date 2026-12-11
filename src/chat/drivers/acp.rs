@@ -1125,7 +1125,7 @@ impl Driver for Acp {
                     "fs": { "readTextFile": false, "writeTextFile": false },
                     "terminal": false,
                 },
-                "clientInfo": { "name": "btmux", "version": env!("CARGO_PKG_VERSION") },
+                "clientInfo": { "name": "oodi", "version": env!("CARGO_PKG_VERSION") },
             }),
             out,
         );

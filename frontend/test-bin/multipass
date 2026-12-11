@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # A fake `multipass` for browser tests: instances are directories under
-# $BTMUX_FAKE_MULTIPASS, every call is logged (tab-separated) to its `log`, and
+# $OODI_FAKE_MULTIPASS, every call is logged (tab-separated) to its `log`, and
 # `exec` runs on this machine, minus anything privileged, with the guest's home
-# and files under $BTMUX_FAKE_MULTIPASS. So no test can start a real VM.
+# and files under $OODI_FAKE_MULTIPASS. So no test can start a real VM.
 set -euo pipefail
-state="${BTMUX_FAKE_MULTIPASS:?BTMUX_FAKE_MULTIPASS is unset}"
+state="${OODI_FAKE_MULTIPASS:?OODI_FAKE_MULTIPASS is unset}"
 mkdir -p "$state"
 (IFS=$'\t'; printf '%s\n' "$*") >> "$state/log"
 
@@ -90,7 +90,7 @@ case "$command" in
     shift
     case "$1" in
       ip) echo "default via 127.0.0.1 dev lo" ;;
-      /usr/local/bin/btmux) shift; exec "$BTMUX_BIN" "$@" ;;
+      /usr/local/bin/oodi) shift; exec "$OODI_BIN" "$@" ;;
       sh)
         case "$3" in
           # The cloud-init log while launch waits.
@@ -117,7 +117,7 @@ case "$command" in
       true | sudo) ;;
       env)
         # Probe the fake guest's PATH, isolated from host tools.
-        if [[ "${@: -1}" == *btmux-chat-agents* ]]; then
+        if [[ "${@: -1}" == *oodi-chat-agents* ]]; then
           export PATH="$state/home/.local/bin:/usr/bin:/bin"
           exec /bin/bash --noprofile --norc -i -c "${@: -1}"
         fi

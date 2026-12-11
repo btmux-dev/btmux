@@ -434,7 +434,7 @@ mod tests {
 
     #[tokio::test]
     async fn drafts_take_their_profile_when_started() {
-        let dir = std::env::temp_dir().join(format!("btmux-draft-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-draft-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&dir).unwrap();
         let path = dir.join("tasks.json");
         let mgr = manager();
@@ -551,7 +551,7 @@ mod tests {
 
     #[test]
     fn saves_and_loads_profiles() {
-        let dir = std::env::temp_dir().join(format!("btmux-profiles-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-profiles-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let mgr = manager();
         mgr.tasks.load(dir.join("tasks.json"));
@@ -565,7 +565,7 @@ mod tests {
 
     #[test]
     fn failed_writes_keep_the_saved_profiles_and_send_no_update() {
-        let dir = std::env::temp_dir().join(format!("btmux-profiles-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-profiles-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let mgr = manager();
         mgr.tasks.load(dir.join("tasks.json"));

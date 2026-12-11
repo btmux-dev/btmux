@@ -133,7 +133,7 @@ impl Claude {
 
     fn control(&mut self, request: Value, out: &mut Out) -> String {
         self.next_request += 1;
-        let id = format!("btmux-{}", self.next_request);
+        let id = format!("oodi-{}", self.next_request);
         out.write(json!({
             "type": "control_request",
             "request_id": id,
@@ -505,7 +505,7 @@ impl Claude {
         if request["subtype"] != "can_use_tool" {
             out.write(json!({
                 "type": "control_response",
-                "response": { "subtype": "error", "request_id": id, "error": "not supported by btmux" },
+                "response": { "subtype": "error", "request_id": id, "error": "not supported by oodi" },
             }));
             return;
         }
@@ -865,7 +865,7 @@ impl Driver for Claude {
     fn start(&mut self, out: &mut Out) {
         out.write(json!({
             "type": "control_request",
-            "request_id": "btmux-init",
+            "request_id": "oodi-init",
             "request": { "subtype": "initialize" },
         }));
         out.event(ChatEvent::SessionInfo {
@@ -915,7 +915,7 @@ impl Driver for Claude {
                         .map(str::to_owned)
                         .unwrap_or(requested);
                     self.show_mode(&mode, out);
-                } else if response["request_id"] == "btmux-init" {
+                } else if response["request_id"] == "oodi-init" {
                     let reply = &response["response"];
                     self.info.commands = reply["commands"]
                         .as_array()
@@ -1179,7 +1179,7 @@ mod tests {
         // Without auto mode for the account or model, Claude falls back and says so.
         let mut out = Out::default();
         claude.receive(
-            json!({"type": "control_response", "response": {"subtype": "success", "request_id": "btmux-init", "response": {"current_permission_mode": "auto"}}}),
+            json!({"type": "control_response", "response": {"subtype": "success", "request_id": "oodi-init", "response": {"current_permission_mode": "auto"}}}),
             &mut out,
         );
         claude.receive(

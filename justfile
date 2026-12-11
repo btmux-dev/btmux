@@ -13,10 +13,10 @@ dev_port := "8044"
 dev_token := "1234"
 
 # Run both backend and frontend in dev mode. Default backend logging to debug;
-# an explicitly exported BTMUX_*_LOG value still wins. Pass a frontend port
+# an explicitly exported OODI_*_LOG value still wins. Pass a frontend port
 # (`just dev 5174`) to run next to another instance.
 dev frontend_port="5173":
-    BTMUX_AUTH_TOKEN={{dev_token}} BTMUX_CONSOLE_LOG="${BTMUX_CONSOLE_LOG:-debug}" BTMUX_FILE_LOG="${BTMUX_FILE_LOG:-debug}" \
+    OODI_AUTH_TOKEN={{dev_token}} OODI_CONSOLE_LOG="${OODI_CONSOLE_LOG:-debug}" OODI_FILE_LOG="${OODI_FILE_LOG:-debug}" \
       bunx concurrently --kill-others --success first --names backend,frontend --prefix-colors blue,green \
         "cargo run -- --no-browser --profile dev --public-url http://localhost:{{frontend_port}} --public-url http://127.0.0.1:{{frontend_port}} --port {{dev_port}}" \
         "cd frontend && bunx vite --open --port {{frontend_port}}"
@@ -28,7 +28,7 @@ dev-tailscale frontend_port="5173":
 
 # Run only the backend
 dev-backend:
-    BTMUX_AUTH_TOKEN={{dev_token}} cargo run -- --profile dev --public-url http://localhost:5173 --public-url http://127.0.0.1:5173 --port {{dev_port}}
+    OODI_AUTH_TOKEN={{dev_token}} cargo run -- --profile dev --public-url http://localhost:5173 --public-url http://127.0.0.1:5173 --port {{dev_port}}
 
 # Run only the frontend
 dev-frontend:
@@ -44,7 +44,7 @@ _desktop-sidecar-debug:
     cd frontend && bun install && bun run build
     cargo build
     mkdir -p desktop/src-tauri/binaries
-    cp target/debug/btmux desktop/src-tauri/binaries/btmux-$(rustc --print host-tuple)
+    cp target/debug/oodi desktop/src-tauri/binaries/oodi-$(rustc --print host-tuple)
 
 [windows]
 [script]
@@ -58,7 +58,7 @@ _desktop-sidecar-debug:
     cargo build; if ($LASTEXITCODE) { exit $LASTEXITCODE }
     $target = rustc --print host-tuple; if ($LASTEXITCODE) { exit $LASTEXITCODE }
     New-Item -ItemType Directory -Force desktop\src-tauri\binaries | Out-Null
-    Copy-Item target\debug\btmux.exe "desktop\src-tauri\binaries\btmux-$target.exe"
+    Copy-Item target\debug\oodi.exe "desktop\src-tauri\binaries\oodi-$target.exe"
 
 # Build and run the standalone desktop app with a bundled debug server.
 [unix]
@@ -80,7 +80,7 @@ desktop-build:
     cd frontend && bun install && bun run build
     cargo build --release
     mkdir -p desktop/src-tauri/binaries
-    cp target/release/btmux desktop/src-tauri/binaries/btmux-$(rustc --print host-tuple)
+    cp target/release/oodi desktop/src-tauri/binaries/oodi-$(rustc --print host-tuple)
     cd desktop && bun install
     if [ "$(uname -s)" = "Darwin" ]; then cd desktop && bun run build -- --bundles app; else cd desktop && bun run build; fi
 
@@ -96,7 +96,7 @@ desktop-build:
     cargo build --release; if ($LASTEXITCODE) { exit $LASTEXITCODE }
     $target = rustc --print host-tuple; if ($LASTEXITCODE) { exit $LASTEXITCODE }
     New-Item -ItemType Directory -Force desktop\src-tauri\binaries | Out-Null
-    Copy-Item target\release\btmux.exe "desktop\src-tauri\binaries\btmux-$target.exe"
+    Copy-Item target\release\oodi.exe "desktop\src-tauri\binaries\oodi-$target.exe"
     Set-Location desktop
     bun install; if ($LASTEXITCODE) { exit $LASTEXITCODE }
     bun run build -- --bundles nsis; if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -231,13 +231,13 @@ vm *args:
 
 # Kill all dev processes (vite, dev backend, concurrently)
 kill-dev:
-    -pkill -f "target/debug/btmux"
+    -pkill -f "target/debug/oodi"
     -pkill -f "vite.*frontend"
     -pkill -f "concurrently.*backend,frontend"
 
 # Build and run the production binary (frontend embedded at compile time)
 run: build
-    ./target/release/btmux
+    ./target/release/oodi
 
 # Docs site (Starlight)
 docs-dev:
@@ -250,12 +250,12 @@ docs-build:
 docs-screenshots:
     cd frontend && bunx playwright install chromium && bun browser-test-stack.ts docs-screenshots.ts
 
-# Regenerate the docs' command reference from `btmux --help`
+# Regenerate the docs' command reference from `oodi --help`
 docs-cli:
     cargo build
-    node docs/scripts/cli-reference.mjs target/debug/btmux
+    node docs/scripts/cli-reference.mjs target/debug/oodi
 
-# Regenerate the docs' option reference from `btmux generate-config`
+# Regenerate the docs' option reference from `oodi generate-config`
 docs-config:
     #!/usr/bin/env bash
     set -eu
@@ -263,7 +263,7 @@ docs-config:
     temp_dir=$(mktemp -d "${reference%/*}/.docs-config.XXXXXX")
     trap 'rm -rf "$temp_dir"' EXIT
     {
-        printf '%s\n' '---' 'title: "All options"' 'sidebar:' '  order: 3' '---' '' 'Every option with its default, as `btmux generate-config` prints it. Uncomment a line to change it.' '' '```toml'
+        printf '%s\n' '---' 'title: "All options"' 'sidebar:' '  order: 3' '---' '' 'Every option with its default, as `oodi generate-config` prints it. Uncomment a line to change it.' '' '```toml'
         cargo run -q -- generate-config
         echo '```'
     } > "$temp_dir/page"
@@ -298,7 +298,7 @@ docs-demos-upload:
     # A prerelease, so releases/latest (update check, install script) never resolves to it.
     if ! gh release view media >/dev/null 2>&1; then
         gh release create media --prerelease --latest=false --title "Website media" \
-            --notes "Demo recordings for the docs site, made with just docs-demos. Not a btmux release."
+            --notes "Demo recordings for the docs site, made with just docs-demos. Not an oodi release."
     fi
     [[ "$(gh release view media --json isPrerelease -q .isPrerelease)" == true ]] || {
         echo "The media release must be a prerelease" >&2
@@ -330,7 +330,7 @@ test-frontend:
 
 # Generate the TypeScript wire contract from Rust
 protocol:
-    BTMUX_UPDATE_PROTOCOL=1 cargo test -- protocol::generated_protocol_is_current api::openapi::openapi_is_current handoff::tests::format_changes_bump_the_version
+    OODI_UPDATE_PROTOCOL=1 cargo test -- protocol::generated_protocol_is_current api::openapi::openapi_is_current handoff::tests::format_changes_bump_the_version
 
 # Browser test files `test-browser` runs.
 # Longest first, ordered so that CI's four round-robin shards take about as long.

@@ -24,7 +24,7 @@ use crate::{
 #[derive(OpenApi)]
 #[openapi(
     info(
-        title = "btmux REST API",
+        title = "oodi REST API",
         version = "unstable",
         description = "Manage sessions, windows, and panes, drive pane input and output, and \
                        coordinate coding agents. Every request sends the access token as \
@@ -42,7 +42,7 @@ use crate::{
         (name = "Pane I/O", description = "Type into panes and read their screens."),
         (name = "Agents", description = "Coding agents running in panes."),
         (name = "Tasks", description = "Changes agents carry out from a description to a pull request."),
-        (name = "Workspaces", description = "Isolated worktrees with a window and usually an agent, that btmux tracks and cleans up."),
+        (name = "Workspaces", description = "Isolated worktrees with a window and usually an agent, that oodi tracks and cleans up."),
         (name = "Epics", description = "Groups of tasks toward one outcome, sharing a folder of context docs their agents' prompts quote."),
         (name = "Worktrees", description = "Git worktrees, each with its own window."),
         (name = "Popups", description = "Programs in a popup over a pane."),
@@ -196,7 +196,7 @@ impl Modify for Errors {
                 }
                 add_cause(responses, "401", "missing or wrong access token", true);
                 let forbidden = "the request's `Host` or `Origin` isn't allowed, or the caller \
-                                 can't use this route (a guest token, or btmux connect)";
+                                 can't use this route (a guest token, or oodi connect)";
                 add_cause(responses, "403", forbidden, false);
             }
         }
@@ -287,20 +287,20 @@ const UNDOCUMENTED: &[&str] = &[
     "/api/vscode/license",
     "/api/wallpaper/check",
     "/api/widgets/{id}",
-    // `btmux agent-host`, in a chat's pane.
+    // `oodi agent-host`, in a chat's pane.
     "/api/panes/{pane_id}/chat-launch",
-    // `btmux workspace run-agent`, in a workspace's shell.
+    // `oodi workspace run-agent`, in a workspace's shell.
     "/api/panes/{pane_id}/workspace-agent",
-    // `btmux task report` and `run-agent`, in a task's panes.
+    // `oodi task report` and `run-agent`, in a task's panes.
     "/api/panes/{pane_id}/task-agent",
     "/api/panes/{pane_id}/task-report",
-    // `btmux pick`, `confirm`, and `input`, and sandboxed shells.
+    // `oodi pick`, `confirm`, and `input`, and sandboxed shells.
     "/api/panes/{pane_id}/widget",
     "/api/multipass/bridge",
     // OTLP receivers.
     "/api/panes/{pane_id}/telemetry/v1/logs",
     "/api/panes/{pane_id}/telemetry/v1/metrics",
-    // Signing in: pairing and btmux connect.
+    // Signing in: pairing and oodi connect.
     "/api/pair",
     "/api/connect/enrollments",
     "/api/connect/passkeys",
@@ -313,7 +313,7 @@ const UNDOCUMENTED: &[&str] = &[
 fn openapi_is_current() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/public/openapi.json");
     let generated = document();
-    if std::env::var_os("BTMUX_UPDATE_PROTOCOL").is_some() {
+    if std::env::var_os("OODI_UPDATE_PROTOCOL").is_some() {
         std::fs::write(&path, generated).unwrap();
         return;
     }

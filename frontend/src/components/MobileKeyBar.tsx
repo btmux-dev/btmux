@@ -18,7 +18,7 @@ const ARROWS = [
   { key: 'ArrowRight', label: 'Right', icon: ArrowRight },
 ];
 
-// Inputs the key bar types into: pane terminals, the built-in Neovim, the browser, and `btmux` widgets.
+// Inputs the key bar types into: pane terminals, the built-in Neovim, the browser, and `oodi` widgets.
 const takesKeys = (target: EventTarget | null) =>
   target instanceof Element &&
   target.closest(

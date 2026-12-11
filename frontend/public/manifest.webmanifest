@@ -1,6 +1,6 @@
 {
-  "name": "btmux",
-  "short_name": "btmux",
+  "name": "oodi",
+  "short_name": "oodi",
   "description": "Browser-based tmux",
   "start_url": "/",
   "scope": "/",

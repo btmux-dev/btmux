@@ -150,7 +150,7 @@ const paneLabel = (entry: AgentPaneEntry) =>
 const paneDetail = (entry: AgentPaneEntry) => entry.agentStatus.message || entry.agentStatus.background;
 
 // Agents whose live pane is shown, per browser. Pane ids are UUIDs, so stale ids never match.
-const SHOWN_KEY = 'btmux-shown-agents';
+const SHOWN_KEY = 'oodi-shown-agents';
 
 function loadShown(): ReadonlySet<string> {
   try {
@@ -170,7 +170,7 @@ function saveShown(ids: ReadonlySet<string>) {
 }
 
 // The session whose agents are listed, per browser, by ID so renames keep it; none is all.
-const SESSION_KEY = 'btmux-agent-session';
+const SESSION_KEY = 'oodi-agent-session';
 const ALL_SESSIONS = 'all';
 
 function loadSessionFilter(): string | null {
@@ -499,7 +499,7 @@ export function AgentsView({ route, send, request }: Props) {
     if (open && !wasOpen.current) {
       // The keyboard moves here from the pane that had it.
       if (!dialogRef.current?.contains(document.activeElement)) dialogRef.current?.focus();
-      const sessionName = sessionStorage.getItem('btmux-last-session');
+      const sessionName = sessionStorage.getItem('oodi-last-session');
       const session = sessionName ? allSessions.find((s) => s.name === sessionName) : null;
       const activeWindow = session?.windows[session.active_window];
       const activePaneId = activeWindow?.panes[activeWindow.active_pane]?.id;

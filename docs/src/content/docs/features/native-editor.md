@@ -7,10 +7,10 @@ sidebar:
 `<prefix> + e` opens the native editor by default. Each pane can have its
 own [editor tabs](editors.md#over-a-pane). Clients share files and edits live.
 Unsaved changes survive a client reload and
-[`btmux upgrade`](../internals/upgrade.md). The editor reloads files changed
+[`oodi upgrade`](../internals/upgrade.md). The editor reloads files changed
 on disk or warns you if there are unsaved edits.
 
-<btmux-demo name="editor" label="Demo: opening a file from the shell, quick open, a completion from rust-analyzer, and saving"></btmux-demo>
+<oodi-demo name="editor" label="Demo: opening a file from the shell, quick open, a completion from rust-analyzer, and saving"></oodi-demo>
 
 ![The native editor with a completion menu from rust-analyzer and the selected method's docs](../../../assets/screenshots/editor-completion-dark.png)
 ![The native editor with a completion menu from rust-analyzer and the selected method's docs](../../../assets/screenshots/editor-completion-light.png)
@@ -91,7 +91,7 @@ open editors at once.
   again cycle through the names that match.
 - A double Esc hides the editor only from normal mode with no command pending,
   so leaving insert mode never hides it.
-- Ctrl chords such as `Ctrl-d` and `Ctrl-v` go to Vim, except the btmux
+- Ctrl chords such as `Ctrl-d` and `Ctrl-v` go to Vim, except the oodi
   prefix and shortcuts the browser keeps (such as Ctrl-W outside macOS, so
   `<C-w>d` works only there and in the desktop app).
 - Mode and registers are per client; edits are shared as always.
@@ -140,7 +140,7 @@ far. `[native-editor] which-key = false` turns the popup off.
 
 ### Your own mappings
 
-Map keys to any btmux action (the `editor-*` ones below, or any in
+Map keys to any oodi action (the `editor-*` ones below, or any in
 [`[keys]`](../configuration/keybindings.md)), or to other keys:
 
 ```toml
@@ -200,31 +200,31 @@ dot. With `animations = false`, dots don't pulse.
 
 A server that isn't responding goes back to green once it sends anything.
 
-btmux searches its own `PATH` and then your shell's `PATH`. Preconfigured
+oodi searches its own `PATH` and then your shell's `PATH`. Preconfigured
 servers include rust-analyzer, typescript-language-server, ty and ruff
 (Python), gopls, clangd, Roslyn (C#), lua-language-server, nil (Nix),
 bash-language-server, taplo (TOML), just-lsp (justfiles),
 yaml-language-server, and vscode-langservers-extracted (JSON, CSS, HTML), and
 rumdl and harper-ls (Markdown: rumdl lints, formats, and follows links;
 harper-ls checks spelling and grammar). The About dialog's Health tab
-lists each configured server and whether btmux found it.
+lists each configured server and whether oodi found it.
 
-btmux looks for `Microsoft.CodeAnalysis.LanguageServer` (with `.exe` on
+oodi looks for `Microsoft.CodeAnalysis.LanguageServer` (with `.exe` on
 Windows), then `roslyn-language-server`. nixpkgs packages Roslyn as
 `roslyn-ls`. You can also run
 `dotnet tool install --global roslyn-language-server --prerelease`.
 
 Roslyn loads projects under the workspace root and runs with telemetry off.
-btmux picks the outermost ancestor with `global.json`, `Directory.Build.props`,
+oodi picks the outermost ancestor with `global.json`, `Directory.Build.props`,
 or `Directory.Packages.props`, stopping at the Git worktree boundary. Without
 a marker, it uses the worktree root or the file's directory. The first
-restore and build can take minutes. btmux waits 120 seconds of silence during
+restore and build can take minutes. oodi waits 120 seconds of silence during
 startup before marking Roslyn as failed. After startup, a request with no
 activity for 120 seconds marks it as unresponsive.
 
 TypeScript 7 has its own language server, and typescript-language-server
 can't use it. So when a TypeScript or JavaScript file's project has
-TypeScript 7 or newer in `node_modules`, btmux runs that TypeScript's server
+TypeScript 7 or newer in `node_modules`, oodi runs that TypeScript's server
 (`tsc --lsp --stdio`, the `tsc` server) instead, rooted at the outermost
 directory whose `node_modules` holds that TypeScript. Other projects keep
 typescript-language-server, rooted the same way, so a package with its own

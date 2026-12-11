@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    btmux_desktop::run();
+    oodi_desktop::run();
 }

@@ -4,8 +4,8 @@ sidebar:
   order: 4
 ---
 
-Every `btmux` command and flag, as `--help` prints them. Run without a
-command, `btmux` starts the server.
+Every `oodi` command and flag, as `--help` prints them. Run without a
+command, `oodi` starts the server.
 
 Inside a pane, commands talk to that pane's server. Elsewhere they find the
 running server of `--profile`, or the default profile.
@@ -13,7 +13,7 @@ running server of `--profile`, or the default profile.
 ## Server
 
 ```text
-Usage: btmux [OPTIONS] [COMMAND]
+Usage: oodi [OPTIONS] [COMMAND]
 
 Options:
       --host <HOST>              [default: 127.0.0.1]
@@ -33,60 +33,60 @@ Set in every pane's shell:
 
 | Variable              | Value                                             |
 | --------------------- | ------------------------------------------------- |
-| `BTMUX_PANE_ID`       | The pane's ID, the default target of commands     |
-| `BTMUX_API_URL`       | The server's address, for the [REST API](../automation/rest-api.md) |
-| `BTMUX_AUTH_TOKEN`    | The [access token](access.md)                     |
-| `BTMUX_OTEL_ENDPOINT` | Where agents send [usage](../agents/usage.md)     |
-| `BTMUX_BIN`           | The server's own binary                           |
-| `TERM_PROGRAM`        | `btmux`                                           |
+| `OODI_PANE_ID`       | The pane's ID, the default target of commands     |
+| `OODI_API_URL`       | The server's address, for the [REST API](../automation/rest-api.md) |
+| `OODI_AUTH_TOKEN`    | The [access token](access.md)                     |
+| `OODI_OTEL_ENDPOINT` | Where agents send [usage](../agents/usage.md)     |
+| `OODI_BIN`           | The server's own binary                           |
+| `TERM_PROGRAM`        | `oodi`                                           |
 
-Read by the server: `BTMUX_AUTH_TOKEN` sets the access token instead of the
-token file, and `BTMUX_CONSOLE_LOG` and `BTMUX_FILE_LOG` override the
+Read by the server: `OODI_AUTH_TOKEN` sets the access token instead of the
+token file, and `OODI_CONSOLE_LOG` and `OODI_FILE_LOG` override the
 `[log]` levels.
 
 ## Service and upgrades
 
-### `btmux install`
+### `oodi install`
 
-Install btmux as a per-user background service so it starts at login and restarts on crash. The current `--host`/`--port`/`--profile`/`--shell`/ `--public-url` and the installing shell's PATH are baked into the generated unit. Uses launchd on macOS and systemd on Linux
+Install oodi as a per-user background service so it starts at login and restarts on crash. The current `--host`/`--port`/`--profile`/`--shell`/ `--public-url` and the installing shell's PATH are baked into the generated unit. Uses launchd on macOS and systemd on Linux
 
 ```text
-Usage: btmux install [OPTIONS]
+Usage: oodi install [OPTIONS]
 
 Options:
       --print  Print the generated service unit to stdout instead of installing it
 ```
 
-### `btmux uninstall`
+### `oodi uninstall`
 
 Uninstall the background service created by `install` (stop it and remove its service unit)
 
 ```text
-Usage: btmux uninstall
+Usage: oodi uninstall
 ```
 
-### `btmux restart`
+### `oodi restart`
 
-Restart the background service (e.g. after updating the btmux binary)
+Restart the background service (e.g. after updating the oodi binary)
 
 ```text
-Usage: btmux restart
+Usage: oodi restart
 ```
 
-### `btmux upgrade`
+### `oodi upgrade`
 
 Move the running `--profile` server to this binary in place, keeping its shells and scrollback
 
 ```text
-Usage: btmux upgrade
+Usage: oodi upgrade
 ```
 
-### `btmux connect`
+### `oodi connect`
 
-Connect this server to btmux connect with an invite code, to reach it from anywhere at its own `*.btmux.net` address
+Connect this server to oodi connect with an invite code, to reach it from anywhere at its own `*.btmux.net` address
 
 ```text
-Usage: btmux connect [OPTIONS] [INVITE]
+Usage: oodi connect [OPTIONS] [INVITE]
 
 Arguments:
   [INVITE]  An invite code (`btmi_…`); asked for if not given
@@ -95,17 +95,17 @@ Options:
       --accept-acme-terms  Agree to Let's Encrypt's Subscriber Agreement (https://letsencrypt.org/repository/), which issues this machine's certificate, without being asked
 ```
 
-### `btmux version`
+### `oodi version`
 
-Print the btmux version and exit
+Print the oodi version and exit
 
 ```text
-Usage: btmux version
+Usage: oodi version
 ```
 
 ## Agents
 
-### `btmux claude`
+### `oodi claude`
 
 
 
@@ -431,7 +431,7 @@ Commands:
                                         update through the package manager
 ```
 
-### `btmux codex`
+### `oodi codex`
 
 Codex CLI If no subcommand is specified, options will be forwarded to the interactive CLI.
 
@@ -575,7 +575,7 @@ Options:
           Print version
 ```
 
-### `btmux grok`
+### `oodi grok`
 
 Grok Build TUI
 
@@ -717,12 +717,12 @@ Commands:
   wrap           Run any command with local clipboard support
 ```
 
-### `btmux chat`
+### `oodi chat`
 
 Run Claude Code, Codex, Antigravity CLI, or Grok Build headless as a chat, shown in the browser over this pane (or, with --split or --window, a new one). Its transcript shows in the pane too, where a number answers a request
 
 ```text
-Usage: btmux chat [OPTIONS] [AGENT] [-- <PROMPT>...]
+Usage: oodi chat [OPTIONS] [AGENT] [-- <PROMPT>...]
 
 Arguments:
   [AGENT]      claude, codex, agy, or grok; default `[chat] default-agent` [possible values: claude, codex, agy, grok]
@@ -736,52 +736,52 @@ Options:
       --window           Open the chat in a new window
 ```
 
-### `btmux skill`
+### `oodi skill`
 
-Set up coding agents (Claude Code, Codex, Antigravity CLI, Grok Build) to use btmux: a skill that teaches them its CLI, and a hook that tells them which pane they run in. Both take their text from the installed btmux when they run
+Set up coding agents (Claude Code, Codex, Antigravity CLI, Grok Build) to use oodi: a skill that teaches them its CLI, and a hook that tells them which pane they run in. Both take their text from the installed oodi when they run
 
 ```text
-Usage: btmux skill <COMMAND>
+Usage: oodi skill <COMMAND>
 
 Commands:
-  setup   Set up the agents found here (Claude Code, Codex, Gemini CLI, Antigravity CLI, Grok Build), or those given with --agent: hooks that report their state to btmux, for all but Gemini CLI the btmux skill, and for all but Gemini CLI and Grok Build a hook telling them their pane. With no agent found, the skill alone goes into ~/.agents/skills, which most agents read. Safe to run again; it updates what an older btmux installed
+  setup   Set up the agents found here (Claude Code, Codex, Gemini CLI, Antigravity CLI, Grok Build), or those given with --agent: hooks that report their state to oodi, for all but Gemini CLI the oodi skill, and for all but Gemini CLI and Grok Build a hook telling them their pane. With no agent found, the skill alone goes into ~/.agents/skills, which most agents read. Safe to run again; it updates what an older oodi installed
   status  Report what is installed for each agent
-  remove  Remove what setup installed, leaving a skill btmux didn't install and every other hook alone
+  remove  Remove what setup installed, leaving a skill oodi didn't install and every other hook alone
   show    Print the guide the skill gives agents
   help    Print this message or the help of the given subcommand(s)
 ```
 
-#### `btmux skill setup`
+#### `oodi skill setup`
 
-Set up the agents found here (Claude Code, Codex, Gemini CLI, Antigravity CLI, Grok Build), or those given with --agent: hooks that report their state to btmux, for all but Gemini CLI the btmux skill, and for all but Gemini CLI and Grok Build a hook telling them their pane. With no agent found, the skill alone goes into ~/.agents/skills, which most agents read. Safe to run again; it updates what an older btmux installed
+Set up the agents found here (Claude Code, Codex, Gemini CLI, Antigravity CLI, Grok Build), or those given with --agent: hooks that report their state to oodi, for all but Gemini CLI the oodi skill, and for all but Gemini CLI and Grok Build a hook telling them their pane. With no agent found, the skill alone goes into ~/.agents/skills, which most agents read. Safe to run again; it updates what an older oodi installed
 
 ```text
-Usage: btmux skill setup [OPTIONS]
+Usage: oodi skill setup [OPTIONS]
 
 Options:
       --agent <AGENT>  Only this agent. Repeatable [possible values: claude, codex, gemini, agy, grok]
       --dry-run        Report what would change without changing anything
-      --force          Replace a skill named btmux that btmux didn't install (moved to the trash)
+      --force          Replace a skill named oodi that oodi didn't install (moved to the trash)
       --json           Print the result as JSON
 ```
 
-#### `btmux skill status`
+#### `oodi skill status`
 
 Report what is installed for each agent
 
 ```text
-Usage: btmux skill status [OPTIONS]
+Usage: oodi skill status [OPTIONS]
 
 Options:
       --json  Print the result as JSON
 ```
 
-#### `btmux skill remove`
+#### `oodi skill remove`
 
-Remove what setup installed, leaving a skill btmux didn't install and every other hook alone
+Remove what setup installed, leaving a skill oodi didn't install and every other hook alone
 
 ```text
-Usage: btmux skill remove [OPTIONS]
+Usage: oodi skill remove [OPTIONS]
 
 Options:
       --agent <AGENT>  Only this agent. Repeatable [possible values: claude, codex, gemini, agy, grok]
@@ -789,46 +789,46 @@ Options:
       --json           Print the result as JSON
 ```
 
-#### `btmux skill show`
+#### `oodi skill show`
 
 Print the guide the skill gives agents
 
 ```text
-Usage: btmux skill show
+Usage: oodi skill show
 ```
 
-### `btmux agents`
+### `oodi agents`
 
-Print the panes running a coding agent, with their states, as JSON. Inside a btmux pane this targets that pane's server; otherwise the `--profile` server
+Print the panes running a coding agent, with their states, as JSON. Inside an oodi pane this targets that pane's server; otherwise the `--profile` server
 
 ```text
-Usage: btmux agents
+Usage: oodi agents
 ```
 
-### `btmux wait`
+### `oodi wait`
 
 Wait until the agent in PANE is idle, done, or blocked (or a `--state`), then print its status as JSON. Exits 2 on timeout
 
 ```text
-Usage: btmux wait [OPTIONS] <PANE>
+Usage: oodi wait [OPTIONS] <PANE>
 
 Arguments:
-  <PANE>  Pane ID, as `btmux agents` lists it
+  <PANE>  Pane ID, as `oodi agents` lists it
 
 Options:
       --state <STATES>     Agent state to wait for: idle, working, waiting, blocked, done, or unknown. Repeatable
       --timeout <TIMEOUT>  Seconds to wait, at most 3600 [default: 600]
 ```
 
-### `btmux prompt`
+### `oodi prompt`
 
 Submit PROMPT (or stdin) to the agent in PANE, wait for its turn to finish, and print its status and screen as JSON. Exits 2 on timeout
 
 ```text
-Usage: btmux prompt [OPTIONS] <PANE> [PROMPT]
+Usage: oodi prompt [OPTIONS] <PANE> [PROMPT]
 
 Arguments:
-  <PANE>    Pane ID, as `btmux agents` lists it
+  <PANE>    Pane ID, as `oodi agents` lists it
   [PROMPT]  Prompt text; read from stdin if omitted or `-`
 
 Options:
@@ -836,12 +836,12 @@ Options:
       --timeout <TIMEOUT>  Seconds to wait, at most 3600 [default: 600]
 ```
 
-### `btmux task`
+### `oodi task`
 
 Create and manage tasks, which agents carry out from a description to a pull request; agents in a task's panes also report with it
 
 ```text
-Usage: btmux task <COMMAND>
+Usage: oodi task <COMMAND>
 
 Commands:
   create             Create a task and print its number. Refused in the panes of an unfinished task, except with `--draft`
@@ -864,7 +864,7 @@ Commands:
   fix-checks         Have the implementer fix the pull request's failed checks
   resolve-conflicts  Have the implementer resolve the pull request's conflicts with its base
   merge              Ask the forge to merge the pull request
-  set-merge          Switch between merging once checks pass (auto) and by you (manual). Manual takes back a merge btmux asked for
+  set-merge          Switch between merging once checks pass (auto) and by you (manual). Manual takes back a merge oodi asked for
   add-review         Add review stages after the others. A task ready to merge goes back to review
   remove-review      Remove a review stage that hasn't started
   clean-up           Remove the worktree, discarding changes in it, and its window
@@ -873,12 +873,12 @@ Commands:
   help               Print this message or the help of the given subcommand(s)
 ```
 
-#### `btmux task create`
+#### `oodi task create`
 
 Create a task and print its number. Refused in the panes of an unfinished task, except with `--draft`
 
 ```text
-Usage: btmux task create [OPTIONS] <TITLE> [BODY]
+Usage: oodi task create [OPTIONS] <TITLE> [BODY]
 
 Arguments:
   <TITLE>
@@ -895,7 +895,7 @@ Options:
           The branch to start from and merge into; by default the profile's, else the remote's default branch
 
       --profile <PROFILE>
-          Take the agents, stages, questions, and merging from a saved task profile (see `btmux task profile`)
+          Take the agents, stages, questions, and merging from a saved task profile (see `oodi task profile`)
 
       --plan <AGENT>
           Plan first: AGENT[,model=MODEL][,effort=EFFORT], where AGENT is claude, codex, agy, or grok
@@ -958,7 +958,7 @@ Options:
           - bypass:       Never ask
 
       --draft
-          Save it without starting it, for the user to review and start (`btmux task start`) or amend (`btmux task edit`). A draft with `--profile` takes the profile's settings when it starts
+          Save it without starting it, for the user to review and start (`oodi task start`) or amend (`oodi task edit`). A draft with `--profile` takes the profile's settings when it starts
 
       --after <TASK>
           TASK[:unblock]: start only once that task is merged. If it's canceled instead, this one is canceled too, or with `:unblock` starts anyway. Repeatable
@@ -970,12 +970,12 @@ Options:
           Print help (see a summary with '-h')
 ```
 
-#### `btmux task edit`
+#### `oodi task edit`
 
 Replace a draft's title, description, and settings with these, as `create` takes them. Without `--repo`, the draft keeps its repository
 
 ```text
-Usage: btmux task edit [OPTIONS] <ID> <TITLE> [BODY]
+Usage: oodi task edit [OPTIONS] <ID> <TITLE> [BODY]
 
 Arguments:
   <ID>
@@ -995,7 +995,7 @@ Options:
           The branch to start from and merge into; by default the profile's, else the remote's default branch
 
       --profile <PROFILE>
-          Take the agents, stages, questions, and merging from a saved task profile (see `btmux task profile`)
+          Take the agents, stages, questions, and merging from a saved task profile (see `oodi task profile`)
 
       --plan <AGENT>
           Plan first: AGENT[,model=MODEL][,effort=EFFORT], where AGENT is claude, codex, agy, or grok
@@ -1064,80 +1064,80 @@ Options:
           Print help (see a summary with '-h')
 ```
 
-#### `btmux task start`
+#### `oodi task start`
 
 Start a draft. Refused in the panes of an unfinished task. With dependencies not yet merged, it waits, blocked, until they are
 
 ```text
-Usage: btmux task start <ID>
+Usage: oodi task start <ID>
 
 Arguments:
   <ID>
 ```
 
-#### `btmux task deps`
+#### `oodi task deps`
 
 Replace the tasks a draft or blocked task waits for; none clears them. Refused for a blocked task in the panes of an unfinished task
 
 ```text
-Usage: btmux task deps <ID> [TASK]...
+Usage: oodi task deps <ID> [TASK]...
 
 Arguments:
   <ID>
   [TASK]...  TASK[:unblock]: a task to wait for until it's merged. If it's canceled instead, this one is canceled too, or with `:unblock` starts anyway
 ```
 
-#### `btmux task back-to-draft`
+#### `oodi task back-to-draft`
 
 Turn a blocked task back into a draft
 
 ```text
-Usage: btmux task back-to-draft <ID>
+Usage: oodi task back-to-draft <ID>
 
 Arguments:
   <ID>
 ```
 
-#### `btmux task duplicate`
+#### `oodi task duplicate`
 
 Save a new draft with a finished task's title, description, and settings as it ran, and print its number
 
 ```text
-Usage: btmux task duplicate <ID>
+Usage: oodi task duplicate <ID>
 
 Arguments:
   <ID>
 ```
 
-#### `btmux task list`
+#### `oodi task list`
 
 Print every task as JSON, without descriptions and reports
 
 ```text
-Usage: btmux task list [OPTIONS]
+Usage: oodi task list [OPTIONS]
 
 Options:
       --epic <EPIC>  Only the tasks in this epic (E3 or 3)
 ```
 
-#### `btmux task set-epic`
+#### `oodi task set-epic`
 
 Move a task into an epic, or out of its epic with `none`, at any time: its next step's prompt follows
 
 ```text
-Usage: btmux task set-epic <ID> <EPIC>
+Usage: oodi task set-epic <ID> <EPIC>
 
 Arguments:
   <ID>
   <EPIC>  E3 or 3, or `none`
 ```
 
-#### `btmux task profile`
+#### `oodi task profile`
 
 Manage task profiles: saved settings that `create --profile` takes
 
 ```text
-Usage: btmux task profile <COMMAND>
+Usage: oodi task profile <COMMAND>
 
 Commands:
   list    Print every task profile as JSON
@@ -1147,31 +1147,31 @@ Commands:
   help    Print this message or the help of the given subcommand(s)
 ```
 
-##### `btmux task profile list`
+##### `oodi task profile list`
 
 Print every task profile as JSON
 
 ```text
-Usage: btmux task profile list
+Usage: oodi task profile list
 ```
 
-##### `btmux task profile show`
+##### `oodi task profile show`
 
 Print a task profile as JSON
 
 ```text
-Usage: btmux task profile show <NAME>
+Usage: oodi task profile show <NAME>
 
 Arguments:
   <NAME>
 ```
 
-##### `btmux task profile save`
+##### `oodi task profile save`
 
 Save a task's settings under a name, replacing a profile of that name
 
 ```text
-Usage: btmux task profile save [OPTIONS] <NAME>
+Usage: oodi task profile save [OPTIONS] <NAME>
 
 Arguments:
   <NAME>
@@ -1248,34 +1248,34 @@ Options:
           Print help (see a summary with '-h')
 ```
 
-##### `btmux task profile delete`
+##### `oodi task profile delete`
 
 Delete a task profile
 
 ```text
-Usage: btmux task profile delete <NAME>
+Usage: oodi task profile delete <NAME>
 
 Arguments:
   <NAME>
 ```
 
-#### `btmux task show`
+#### `oodi task show`
 
 Print a task as JSON, with its description, steps, and reports
 
 ```text
-Usage: btmux task show <ID>
+Usage: oodi task show <ID>
 
 Arguments:
   <ID>
 ```
 
-#### `btmux task wait`
+#### `oodi task wait`
 
 Wait until a task needs the user, is ready, or is finished (or a `--state`), then print it as JSON. Exits 2 on timeout. A draft returns at once, in state `draft`
 
 ```text
-Usage: btmux task wait [OPTIONS] <ID>
+Usage: oodi task wait [OPTIONS] <ID>
 
 Arguments:
   <ID>
@@ -1302,48 +1302,48 @@ Options:
           Print help (see a summary with '-h')
 ```
 
-#### `btmux task cancel`
+#### `oodi task cancel`
 
 Stop a task's agents, keeping its worktree, branch, and pull request
 
 ```text
-Usage: btmux task cancel [OPTIONS] <ID>
+Usage: oodi task cancel [OPTIONS] <ID>
 
 Arguments:
   <ID>
 
 Options:
-      --keep-workspace  Hand its workspace back as a standalone one, which you clean up (`btmux workspace rm`), rather than the task
+      --keep-workspace  Hand its workspace back as a standalone one, which you clean up (`oodi workspace rm`), rather than the task
 ```
 
-#### `btmux task retry`
+#### `oodi task retry`
 
 Try again after an error
 
 ```text
-Usage: btmux task retry <ID>
+Usage: oodi task retry <ID>
 
 Arguments:
   <ID>
 ```
 
-#### `btmux task restart-step`
+#### `oodi task restart-step`
 
 Start the current step again with a new agent
 
 ```text
-Usage: btmux task restart-step <ID>
+Usage: oodi task restart-step <ID>
 
 Arguments:
   <ID>
 ```
 
-#### `btmux task mark-done`
+#### `oodi task mark-done`
 
 End the current step without its agent's report
 
 ```text
-Usage: btmux task mark-done [OPTIONS] <ID>
+Usage: oodi task mark-done [OPTIONS] <ID>
 
 Arguments:
   <ID>
@@ -1352,67 +1352,67 @@ Options:
       --summary <SUMMARY>  Stands in for the agent's summary
 ```
 
-#### `btmux task nudge`
+#### `oodi task nudge`
 
 Remind the current step's agent to report
 
 ```text
-Usage: btmux task nudge <ID>
+Usage: oodi task nudge <ID>
 
 Arguments:
   <ID>
 ```
 
-#### `btmux task dismiss`
+#### `oodi task dismiss`
 
 Dismiss the notice that the agent stopped without reporting or on an error, until it works again
 
 ```text
-Usage: btmux task dismiss <ID>
+Usage: oodi task dismiss <ID>
 
 Arguments:
   <ID>
 ```
 
-#### `btmux task fix-checks`
+#### `oodi task fix-checks`
 
 Have the implementer fix the pull request's failed checks
 
 ```text
-Usage: btmux task fix-checks <ID>
+Usage: oodi task fix-checks <ID>
 
 Arguments:
   <ID>
 ```
 
-#### `btmux task resolve-conflicts`
+#### `oodi task resolve-conflicts`
 
 Have the implementer resolve the pull request's conflicts with its base
 
 ```text
-Usage: btmux task resolve-conflicts <ID>
+Usage: oodi task resolve-conflicts <ID>
 
 Arguments:
   <ID>
 ```
 
-#### `btmux task merge`
+#### `oodi task merge`
 
 Ask the forge to merge the pull request
 
 ```text
-Usage: btmux task merge <ID>
+Usage: oodi task merge <ID>
 
 Arguments:
   <ID>
 ```
 
-#### `btmux task set-merge`
+#### `oodi task set-merge`
 
-Switch between merging once checks pass (auto) and by you (manual). Manual takes back a merge btmux asked for
+Switch between merging once checks pass (auto) and by you (manual). Manual takes back a merge oodi asked for
 
 ```text
-Usage: btmux task set-merge <ID> <MERGE>
+Usage: oodi task set-merge <ID> <MERGE>
 
 Arguments:
   <ID>
@@ -1428,36 +1428,36 @@ Options:
           Print help (see a summary with '-h')
 ```
 
-#### `btmux task add-review`
+#### `oodi task add-review`
 
 Add review stages after the others. A task ready to merge goes back to review
 
 ```text
-Usage: btmux task add-review <ID> <AGENT>...
+Usage: oodi task add-review <ID> <AGENT>...
 
 Arguments:
   <ID>
   <AGENT>...  AGENT[,model=MODEL][,effort=EFFORT][,fixer=FIXER], where FIXER is reviewer (default) or implementer; or `self`, for the implementer to review its own work. One stage each
 ```
 
-#### `btmux task remove-review`
+#### `oodi task remove-review`
 
 Remove a review stage that hasn't started
 
 ```text
-Usage: btmux task remove-review <ID> <STAGE>
+Usage: oodi task remove-review <ID> <STAGE>
 
 Arguments:
   <ID>
   <STAGE>  The stage's number, from 1
 ```
 
-#### `btmux task clean-up`
+#### `oodi task clean-up`
 
 Remove the worktree, discarding changes in it, and its window
 
 ```text
-Usage: btmux task clean-up [OPTIONS] <ID>
+Usage: oodi task clean-up [OPTIONS] <ID>
 
 Arguments:
   <ID>
@@ -1466,23 +1466,23 @@ Options:
       --delete-branch  Also delete the local branch, and the remote branch if merged
 ```
 
-#### `btmux task delete`
+#### `oodi task delete`
 
 Remove a finished task or a draft from the list
 
 ```text
-Usage: btmux task delete <ID>
+Usage: oodi task delete <ID>
 
 Arguments:
   <ID>
 ```
 
-#### `btmux task report`
+#### `oodi task report`
 
 End this pane's task step: `done` with a summary, or (for a reviewer whose findings the implementer fixes) `findings`. Text is read from stdin when not given
 
 ```text
-Usage: btmux task report <COMMAND>
+Usage: oodi task report <COMMAND>
 
 Commands:
   done      The step is done. SUMMARY says what was done and why; after the implementation, it becomes the pull request's description
@@ -1490,12 +1490,12 @@ Commands:
   help      Print this message or the help of the given subcommand(s)
 ```
 
-##### `btmux task report done`
+##### `oodi task report done`
 
 The step is done. SUMMARY says what was done and why; after the implementation, it becomes the pull request's description
 
 ```text
-Usage: btmux task report done [OPTIONS] [SUMMARY]
+Usage: oodi task report done [OPTIONS] [SUMMARY]
 
 Arguments:
   [SUMMARY]  Read from stdin if omitted or `-`
@@ -1504,12 +1504,12 @@ Options:
       --step <STEP>  The step's number, as in its prompt; refused once another is underway
 ```
 
-##### `btmux task report findings`
+##### `oodi task report findings`
 
 The review found problems for the implementer to fix
 
 ```text
-Usage: btmux task report findings [OPTIONS] [FINDINGS]
+Usage: oodi task report findings [OPTIONS] [FINDINGS]
 
 Arguments:
   [FINDINGS]  Numbered findings; read from stdin if omitted or `-`
@@ -1519,30 +1519,30 @@ Options:
       --step <STEP>        The step's number, as in its prompt; refused once another is underway
 ```
 
-### `btmux workspace`
+### `oodi workspace`
 
-Create and manage workspaces: isolated worktrees, each on its own branch with a window and usually an agent, that btmux tracks and cleans up
+Create and manage workspaces: isolated worktrees, each on its own branch with a window and usually an agent, that oodi tracks and cleans up
 
 ```text
-Usage: btmux workspace <COMMAND>
+Usage: oodi workspace <COMMAND>
 
 Commands:
   new      Create a workspace and print its number: a worktree on a new branch (`ws-N`), a named branch, or a detached checkout of `--ref`, with a window in the repository's session and an agent given PROMPT. Refused in the panes of an unfinished task
   list     Print every workspace as JSON
   show     Print a workspace as JSON
   open     Open a window on the workspace's worktree again if its own was closed, and print the workspace as JSON
-  rm       Clean a workspace up: stop its agents, close its panes, and remove its worktree, window, and branch (only one btmux created). Refused, with what would be lost, while it has uncommitted changes, commits that no other branch, tag, or remote branch has, on the branch it deletes or a detached HEAD, or programs running (but this command)
-  promote  Make a workspace a task's and print the task's number. The task works on the workspace's branch from its base, skipping setup, and its first step goes to the workspace's agent if that is an idle Claude Code or Codex chat and the task runs chats, switched to the task's approval mode, else to a new agent. Takes `btmux task create`'s settings. Refused for a detached checkout until its worktree is on a branch
+  rm       Clean a workspace up: stop its agents, close its panes, and remove its worktree, window, and branch (only one oodi created). Refused, with what would be lost, while it has uncommitted changes, commits that no other branch, tag, or remote branch has, on the branch it deletes or a detached HEAD, or programs running (but this command)
+  promote  Make a workspace a task's and print the task's number. The task works on the workspace's branch from its base, skipping setup, and its first step goes to the workspace's agent if that is an idle Claude Code or Codex chat and the task runs chats, switched to the task's approval mode, else to a new agent. Takes `oodi task create`'s settings. Refused for a detached checkout until its worktree is on a branch
   delete   Remove a cleaned-up workspace from the list
   help     Print this message or the help of the given subcommand(s)
 ```
 
-#### `btmux workspace new`
+#### `oodi workspace new`
 
 Create a workspace and print its number: a worktree on a new branch (`ws-N`), a named branch, or a detached checkout of `--ref`, with a window in the repository's session and an agent given PROMPT. Refused in the panes of an unfinished task
 
 ```text
-Usage: btmux workspace new [OPTIONS] [PROMPT]
+Usage: oodi workspace new [OPTIONS] [PROMPT]
 
 Arguments:
   [PROMPT]
@@ -1559,7 +1559,7 @@ Options:
           Check out this tag, branch, or commit detached, with no branch
 
       --branch <BRANCH>
-          The branch: a local one to work on (never deleted on cleanup), else the remote's, through a local branch tracking it that btmux makes (and cleanup deletes, keeping the remote's), else a new one; by default a new `ws-N`
+          The branch: a local one to work on (never deleted on cleanup), else the remote's, through a local branch tracking it that oodi makes (and cleanup deletes, keeping the remote's), else a new one; by default a new `ws-N`
 
       --agent <AGENT>
           AGENT[,model=MODEL][,effort=EFFORT], where AGENT is claude, codex, agy, or grok; by default `[chat] default-agent`
@@ -1579,42 +1579,42 @@ Options:
           Print help (see a summary with '-h')
 ```
 
-#### `btmux workspace list`
+#### `oodi workspace list`
 
 Print every workspace as JSON
 
 ```text
-Usage: btmux workspace list
+Usage: oodi workspace list
 ```
 
-#### `btmux workspace show`
+#### `oodi workspace show`
 
 Print a workspace as JSON
 
 ```text
-Usage: btmux workspace show [ID]
+Usage: oodi workspace show [ID]
 
 Arguments:
   [ID]  The workspace's number (`12` or `W12`); by default this pane's
 ```
 
-#### `btmux workspace open`
+#### `oodi workspace open`
 
 Open a window on the workspace's worktree again if its own was closed, and print the workspace as JSON
 
 ```text
-Usage: btmux workspace open [ID]
+Usage: oodi workspace open [ID]
 
 Arguments:
   [ID]  The workspace's number; by default this pane's
 ```
 
-#### `btmux workspace rm`
+#### `oodi workspace rm`
 
-Clean a workspace up: stop its agents, close its panes, and remove its worktree, window, and branch (only one btmux created). Refused, with what would be lost, while it has uncommitted changes, commits that no other branch, tag, or remote branch has, on the branch it deletes or a detached HEAD, or programs running (but this command)
+Clean a workspace up: stop its agents, close its panes, and remove its worktree, window, and branch (only one oodi created). Refused, with what would be lost, while it has uncommitted changes, commits that no other branch, tag, or remote branch has, on the branch it deletes or a detached HEAD, or programs running (but this command)
 
 ```text
-Usage: btmux workspace rm [OPTIONS] [ID]
+Usage: oodi workspace rm [OPTIONS] [ID]
 
 Arguments:
   [ID]  The workspace's number; by default this pane's
@@ -1624,12 +1624,12 @@ Options:
       --keep-branch  Keep the branch, so its commits don't refuse it
 ```
 
-#### `btmux workspace promote`
+#### `oodi workspace promote`
 
-Make a workspace a task's and print the task's number. The task works on the workspace's branch from its base, skipping setup, and its first step goes to the workspace's agent if that is an idle Claude Code or Codex chat and the task runs chats, switched to the task's approval mode, else to a new agent. Takes `btmux task create`'s settings. Refused for a detached checkout until its worktree is on a branch
+Make a workspace a task's and print the task's number. The task works on the workspace's branch from its base, skipping setup, and its first step goes to the workspace's agent if that is an idle Claude Code or Codex chat and the task runs chats, switched to the task's approval mode, else to a new agent. Takes `oodi task create`'s settings. Refused for a detached checkout until its worktree is on a branch
 
 ```text
-Usage: btmux workspace promote [OPTIONS] [ID]
+Usage: oodi workspace promote [OPTIONS] [ID]
 
 Arguments:
   [ID]
@@ -1646,7 +1646,7 @@ Options:
           For a workspace that started as a detached checkout: the branch its pull request goes to; by default the remote's default branch. Others keep the base they started from
 
       --profile <PROFILE>
-          Take the agents, stages, questions, and merging from a saved task profile (see `btmux task profile`)
+          Take the agents, stages, questions, and merging from a saved task profile (see `oodi task profile`)
 
       --plan <AGENT>
           Plan first: AGENT[,model=MODEL][,effort=EFFORT], where AGENT is claude, codex, agy, or grok
@@ -1712,23 +1712,23 @@ Options:
           Print help (see a summary with '-h')
 ```
 
-#### `btmux workspace delete`
+#### `oodi workspace delete`
 
 Remove a cleaned-up workspace from the list
 
 ```text
-Usage: btmux workspace delete [ID]
+Usage: oodi workspace delete [ID]
 
 Arguments:
   [ID]  The workspace's number; by default this pane's
 ```
 
-### `btmux epic`
+### `oodi epic`
 
 Create and manage epics: groups of tasks toward one outcome, sharing a folder of Markdown docs that their agents' prompts quote
 
 ```text
-Usage: btmux epic <COMMAND>
+Usage: oodi epic <COMMAND>
 
 Commands:
   create      Create an epic and print its number. Its description becomes `index.md` in its docs folder
@@ -1739,7 +1739,7 @@ Commands:
   include     Quote a doc in full in prompts (the default)
   reference   List a doc in prompts by path and first line only, for agents to read when they need it
   compact     Have an agent rewrite a doc, or every included doc, shorter, in a worktree of the folder, as a chat in a window of the epic's session. Nothing changes until you accept it
-  accept      Merge the epic's compaction into its folder as one commit, keeping edits made meanwhile. Review it first on the epic's page, or with `git -C "$(btmux epic docs E3)" show compact-N`
+  accept      Merge the epic's compaction into its folder as one commit, keeping edits made meanwhile. Review it first on the epic's page, or with `git -C "$(oodi epic docs E3)" show compact-N`
   discard     Delete the epic's compaction: its agent, window, worktree, and branch
   start-all   Start every draft in the epic; dependencies still hold
   cancel-all  Cancel every unfinished task in the epic, drafts too
@@ -1750,12 +1750,12 @@ Commands:
   help        Print this message or the help of the given subcommand(s)
 ```
 
-#### `btmux epic create`
+#### `oodi epic create`
 
 Create an epic and print its number. Its description becomes `index.md` in its docs folder
 
 ```text
-Usage: btmux epic create [OPTIONS] <TITLE> [BODY]
+Usage: oodi epic create [OPTIONS] <TITLE> [BODY]
 
 Arguments:
   <TITLE>  A short name
@@ -1769,89 +1769,89 @@ Options:
       --from-workspace <WORKSPACE>  Make this standalone workspace (`W12` or `12`) its planner's: its agent becomes the planner, keeping its conversation, and its repository the epic's
 ```
 
-#### `btmux epic list`
+#### `oodi epic list`
 
 Print every epic as JSON, with where it stands, its progress, and its docs' token counts
 
 ```text
-Usage: btmux epic list
+Usage: oodi epic list
 ```
 
-#### `btmux epic show`
+#### `oodi epic show`
 
 Print an epic as JSON, with its tasks and docs
 
 ```text
-Usage: btmux epic show <ID>
+Usage: oodi epic show <ID>
 
 Arguments:
   <ID>
 ```
 
-#### `btmux epic docs`
+#### `oodi epic docs`
 
 Print the path of an epic's docs folder
 
 ```text
-Usage: btmux epic docs <ID>
+Usage: oodi epic docs <ID>
 
 Arguments:
   <ID>
 ```
 
-#### `btmux epic context`
+#### `oodi epic context`
 
 Print the context prompts quote, as a new agent of its tasks gets it, then its estimated token count on stderr
 
 ```text
-Usage: btmux epic context <ID>
+Usage: oodi epic context <ID>
 
 Arguments:
   <ID>
 ```
 
-#### `btmux epic include`
+#### `oodi epic include`
 
 Quote a doc in full in prompts (the default)
 
 ```text
-Usage: btmux epic include <ID> <DOC>
+Usage: oodi epic include <ID> <DOC>
 
 Arguments:
   <ID>
   <DOC>  Its path in the folder, such as `design.md`
 ```
 
-#### `btmux epic reference`
+#### `oodi epic reference`
 
 List a doc in prompts by path and first line only, for agents to read when they need it
 
 ```text
-Usage: btmux epic reference <ID> <DOC>
+Usage: oodi epic reference <ID> <DOC>
 
 Arguments:
   <ID>
   <DOC>  Its path in the folder, such as `specs/api.md`
 ```
 
-#### `btmux epic compact`
+#### `oodi epic compact`
 
 Have an agent rewrite a doc, or every included doc, shorter, in a worktree of the folder, as a chat in a window of the epic's session. Nothing changes until you accept it
 
 ```text
-Usage: btmux epic compact <ID> [DOC]
+Usage: oodi epic compact <ID> [DOC]
 
 Arguments:
   <ID>
   [DOC]  The doc, such as `log.md`; omitted, every included doc
 ```
 
-#### `btmux epic accept`
+#### `oodi epic accept`
 
-Merge the epic's compaction into its folder as one commit, keeping edits made meanwhile. Review it first on the epic's page, or with `git -C "$(btmux epic docs E3)" show compact-N`
+Merge the epic's compaction into its folder as one commit, keeping edits made meanwhile. Review it first on the epic's page, or with `git -C "$(oodi epic docs E3)" show compact-N`
 
 ```text
-Usage: btmux epic accept [OPTIONS] <ID>
+Usage: oodi epic accept [OPTIONS] <ID>
 
 Arguments:
   <ID>
@@ -1862,45 +1862,45 @@ Options:
       --compacted <DOC>  For a doc edited meanwhile in lines the compaction changed: take the compaction's, dropping those edits
 ```
 
-#### `btmux epic discard`
+#### `oodi epic discard`
 
 Delete the epic's compaction: its agent, window, worktree, and branch
 
 ```text
-Usage: btmux epic discard <ID>
+Usage: oodi epic discard <ID>
 
 Arguments:
   <ID>
 ```
 
-#### `btmux epic start-all`
+#### `oodi epic start-all`
 
 Start every draft in the epic; dependencies still hold
 
 ```text
-Usage: btmux epic start-all <ID>
+Usage: oodi epic start-all <ID>
 
 Arguments:
   <ID>
 ```
 
-#### `btmux epic cancel-all`
+#### `oodi epic cancel-all`
 
 Cancel every unfinished task in the epic, drafts too
 
 ```text
-Usage: btmux epic cancel-all <ID>
+Usage: oodi epic cancel-all <ID>
 
 Arguments:
   <ID>
 ```
 
-#### `btmux epic close`
+#### `oodi epic close`
 
 Close an epic, keeping its docs, and clean up its planner's workspace. Refused while a task is unfinished, or the workspace has uncommitted changes, unpushed commits, or programs running but the planner
 
 ```text
-Usage: btmux epic close [OPTIONS] <ID>
+Usage: oodi epic close [OPTIONS] <ID>
 
 Arguments:
   <ID>
@@ -1910,12 +1910,12 @@ Options:
       --force         Clean up the planner's workspace whatever it would lose
 ```
 
-#### `btmux epic planner`
+#### `oodi epic planner`
 
 Manage an epic's planner
 
 ```text
-Usage: btmux epic planner <ID> <COMMAND>
+Usage: oodi epic planner <ID> <COMMAND>
 
 Commands:
   start  Start the epic's planner in a new workspace in its primary repository, or a new planner agent in its workspace if the last one is gone
@@ -1925,34 +1925,34 @@ Arguments:
   <ID>
 ```
 
-#### `btmux epic reopen`
+#### `oodi epic reopen`
 
 Open a closed epic again
 
 ```text
-Usage: btmux epic reopen <ID>
+Usage: oodi epic reopen <ID>
 
 Arguments:
   <ID>
 ```
 
-#### `btmux epic delete`
+#### `oodi epic delete`
 
 Move an epic's docs folder to the trash and forget it, killing its session with every window in it; its tasks stay and leave it. Refused while a task is unfinished
 
 ```text
-Usage: btmux epic delete <ID>
+Usage: oodi epic delete <ID>
 
 Arguments:
   <ID>
 ```
 
-### `btmux events`
+### `oodi events`
 
-Print server events as they happen, one line each, until interrupted: sessions, windows, and panes created, renamed, selected, or closed; agent state changes; notifications; widgets and popups. Inside a btmux pane this targets that pane's server; otherwise the `--profile` server. Reconnects after the server restarts or upgrades. Sandboxed panes can't use it
+Print server events as they happen, one line each, until interrupted: sessions, windows, and panes created, renamed, selected, or closed; agent state changes; notifications; widgets and popups. Inside an oodi pane this targets that pane's server; otherwise the `--profile` server. Reconnects after the server restarts or upgrades. Sandboxed panes can't use it
 
 ```text
-Usage: btmux events [OPTIONS]
+Usage: oodi events [OPTIONS]
 
 Options:
   -s, --session <SESSION>  Only this session's events (ID or name), exiting once it closes
@@ -1961,12 +1961,12 @@ Options:
 
 ## From a pane
 
-### `btmux open-editor`
+### `oodi open-editor`
 
-Open FILE (or just the editor), jumping to LINE. In a btmux pane, this opens the `editor` setting's editor over the pane; with `editor = "pane"`, or outside btmux, `$EDITOR` (falling back to `vi`)
+Open FILE (or just the editor), jumping to LINE. In an oodi pane, this opens the `editor` setting's editor over the pane; with `editor = "pane"`, or outside oodi, `$EDITOR` (falling back to `vi`)
 
 ```text
-Usage: btmux open-editor [OPTIONS] [FILE] [LINE]
+Usage: oodi open-editor [OPTIONS] [FILE] [LINE]
 
 Arguments:
   [FILE]
@@ -1980,7 +1980,7 @@ Options:
           The editor to use instead of the `editor` setting
 
           Possible values:
-          - native: btmux's own editor
+          - native: oodi's own editor
           - pane:   The pane's foreground Neovim, or `$EDITOR` in its shell (for `prefix + [`, in a popup)
           - neovim: The built-in Neovim
           - vscode: VS Code
@@ -1989,12 +1989,12 @@ Options:
           Print help (see a summary with '-h')
 ```
 
-### `btmux popup`
+### `oodi popup`
 
-Run a program in a popup over this pane, closed when it exits, and exit with its status. Outside btmux, or if no tab shows the pane, it runs here instead
+Run a program in a popup over this pane, closed when it exits, and exit with its status. Outside oodi, or if no tab shows the pane, it runs here instead
 
 ```text
-Usage: btmux popup [OPTIONS] <COMMAND>...
+Usage: oodi popup [OPTIONS] <COMMAND>...
 
 Arguments:
   <COMMAND>...  The program and its arguments. A single argument is a command line for the shell
@@ -2003,15 +2003,15 @@ Options:
   -d, --cwd <CWD>         Working directory; the current one by default
   -T, --title <TITLE>     Title above the popup; the command by default
   -e, --env <NAME=VALUE>  Set an environment variable, as NAME=VALUE. Repeatable
-  -t <TARGET>             The pane to open over, as `btmux list-panes` names it; this one by default
+  -t <TARGET>             The pane to open over, as `oodi list-panes` names it; this one by default
 ```
 
-### `btmux pick`
+### `oodi pick`
 
 Show a menu over this pane and print the chosen item. Items are stdin's lines; a tab starts a description, which is shown but not printed. Exits 1 with no items, 2 if no tab shows the pane, and 130 if canceled
 
 ```text
-Usage: btmux pick [OPTIONS]
+Usage: oodi pick [OPTIONS]
 
 Options:
       --prompt <PROMPT>  Placeholder for the menu's filter
@@ -2024,7 +2024,7 @@ Options:
   -0, --exit-0           Exit 1 without a menu if nothing matches the query
 ```
 
-### `btmux fzf`
+### `oodi fzf`
 
 fzf is an interactive filter program for any kind of list. It implements a "fuzzy" matching algorithm, so you can quickly type in patterns with omitted characters and still get the results you want. Project URL: https://github.com/junegunn/fzf Author: Junegunn Choi <junegunn.c@gmail.com> * See man page for more information: fzf --man
 
@@ -2246,12 +2246,12 @@ Usage: fzf [options]
     FZF_API_KEY              X-API-Key header for HTTP server (--listen)
 ```
 
-### `btmux confirm`
+### `oodi confirm`
 
 Ask a yes/no question over this pane. Exits 0 for yes, 1 for no, 2 if no tab shows the pane, and 130 if canceled
 
 ```text
-Usage: btmux confirm [OPTIONS] <MESSAGE>
+Usage: oodi confirm [OPTIONS] <MESSAGE>
 
 Arguments:
   <MESSAGE>  The question
@@ -2260,24 +2260,24 @@ Options:
       --default-yes  Make Enter answer yes rather than no
 ```
 
-### `btmux input`
+### `oodi input`
 
 Ask for a line of text over this pane and print it. Exits 2 if no tab shows the pane and 130 if canceled
 
 ```text
-Usage: btmux input [OPTIONS]
+Usage: oodi input [OPTIONS]
 
 Options:
       --prompt <PROMPT>    Label above the text field
       --default <DEFAULT>  Text the field starts with
 ```
 
-### `btmux send-notification`
+### `oodi send-notification`
 
-Show a notification in every connected browser. Inside a btmux pane this targets that pane's server; otherwise the `--profile` server
+Show a notification in every connected browser. Inside an oodi pane this targets that pane's server; otherwise the `--profile` server
 
 ```text
-Usage: btmux send-notification [OPTIONS] <TITLE>
+Usage: oodi send-notification [OPTIONS] <TITLE>
 
 Arguments:
   <TITLE>  Notification title
@@ -2289,23 +2289,23 @@ Options:
 
 ## Sessions, windows, and panes
 
-### `btmux list-sessions`
+### `oodi list-sessions`
 
 List sessions as JSON, or one line each with a -F format
 
 ```text
-Usage: btmux list-sessions [OPTIONS]
+Usage: oodi list-sessions [OPTIONS]
 
 Options:
   -F <FORMAT>  Line format, e.g. '#{session_name}'
 ```
 
-### `btmux list-windows`
+### `oodi list-windows`
 
 List the target session's windows (-a: all) as JSON, or with -F
 
 ```text
-Usage: btmux list-windows [OPTIONS]
+Usage: oodi list-windows [OPTIONS]
 
 Options:
   -a
@@ -2313,12 +2313,12 @@ Options:
   -F <FORMAT>
 ```
 
-### `btmux list-panes`
+### `oodi list-panes`
 
 List the target window's panes (-s: session, -a: all) as JSON, or with -F
 
 ```text
-Usage: btmux list-panes [OPTIONS]
+Usage: oodi list-panes [OPTIONS]
 
 Options:
   -a
@@ -2327,12 +2327,12 @@ Options:
   -F <FORMAT>
 ```
 
-### `btmux new-session`
+### `oodi new-session`
 
 Create a session and print its pane's ID
 
 ```text
-Usage: btmux new-session [OPTIONS]
+Usage: oodi new-session [OPTIONS]
 
 Options:
   -s <NAME>
@@ -2341,12 +2341,12 @@ Options:
   -F <FORMAT>       Print with this format instead of the pane ID
 ```
 
-### `btmux new-window`
+### `oodi new-window`
 
 Create a window in the target session and print its pane's ID. With COMMAND, its pane runs that instead of the shell and closes when it exits (unless --keep-open)
 
 ```text
-Usage: btmux new-window [OPTIONS] [COMMAND]...
+Usage: oodi new-window [OPTIONS] [COMMAND]...
 
 Arguments:
   [COMMAND]...  The program and its arguments, run now; a single argument is a command line for the shell. Default: the shell
@@ -2362,12 +2362,12 @@ Options:
       --wait       After printing, wait for the program to exit and exit with its status, as `wait-exit` does. Needs COMMAND: a shell starts only once a client shows its pane
 ```
 
-### `btmux split-window`
+### `oodi split-window`
 
 Split the target pane and print the new pane's ID. With COMMAND, the new pane runs that instead of the shell and closes when it exits (unless --keep-open)
 
 ```text
-Usage: btmux split-window [OPTIONS] [COMMAND]...
+Usage: oodi split-window [OPTIONS] [COMMAND]...
 
 Arguments:
   [COMMAND]...  The program and its arguments, run now; a single argument is a command line for the shell. Default: the shell
@@ -2386,67 +2386,67 @@ Options:
       --wait       After printing, wait for the program to exit and exit with its status, as `wait-exit` does. Needs COMMAND: a shell starts only once a client shows its pane
 ```
 
-### `btmux kill-pane`
+### `oodi kill-pane`
 
 Kill the target pane. Its window closes with its last pane, and the session with its last window
 
 ```text
-Usage: btmux kill-pane [OPTIONS]
+Usage: oodi kill-pane [OPTIONS]
 
 Options:
   -t <TARGET>  A pane, window, or session ID, or SESSION[:WINDOW[.PANE]] by name or index; an empty part is the current one (:1, :.2). Default: this pane
 ```
 
-### `btmux kill-window`
+### `oodi kill-window`
 
 Kill the target window, and the session with its last window
 
 ```text
-Usage: btmux kill-window [OPTIONS]
+Usage: oodi kill-window [OPTIONS]
 
 Options:
   -t <TARGET>  A pane, window, or session ID, or SESSION[:WINDOW[.PANE]] by name or index; an empty part is the current one (:1, :.2). Default: this pane
 ```
 
-### `btmux kill-session`
+### `oodi kill-session`
 
 Kill the target session
 
 ```text
-Usage: btmux kill-session [OPTIONS]
+Usage: oodi kill-session [OPTIONS]
 
 Options:
   -t <TARGET>  A pane, window, or session ID, or SESSION[:WINDOW[.PANE]] by name or index; an empty part is the current one (:1, :.2). Default: this pane
 ```
 
-### `btmux select-pane`
+### `oodi select-pane`
 
 Make the target pane active, and its window
 
 ```text
-Usage: btmux select-pane [OPTIONS]
+Usage: oodi select-pane [OPTIONS]
 
 Options:
   -t <TARGET>  A pane, window, or session ID, or SESSION[:WINDOW[.PANE]] by name or index; an empty part is the current one (:1, :.2). Default: this pane
 ```
 
-### `btmux select-window`
+### `oodi select-window`
 
 Make the target window active
 
 ```text
-Usage: btmux select-window [OPTIONS]
+Usage: oodi select-window [OPTIONS]
 
 Options:
   -t <TARGET>  A pane, window, or session ID, or SESSION[:WINDOW[.PANE]] by name or index; an empty part is the current one (:1, :.2). Default: this pane
 ```
 
-### `btmux rename-window`
+### `oodi rename-window`
 
 Rename the target window
 
 ```text
-Usage: btmux rename-window [OPTIONS] <NAME>
+Usage: oodi rename-window [OPTIONS] <NAME>
 
 Arguments:
   <NAME>
@@ -2455,12 +2455,12 @@ Options:
   -t <TARGET>  A pane, window, or session ID, or SESSION[:WINDOW[.PANE]] by name or index; an empty part is the current one (:1, :.2). Default: this pane
 ```
 
-### `btmux rename-session`
+### `oodi rename-session`
 
 Rename the target session
 
 ```text
-Usage: btmux rename-session [OPTIONS] <NAME>
+Usage: oodi rename-session [OPTIONS] <NAME>
 
 Arguments:
   <NAME>
@@ -2469,12 +2469,12 @@ Options:
   -t <TARGET>  A pane, window, or session ID, or SESSION[:WINDOW[.PANE]] by name or index; an empty part is the current one (:1, :.2). Default: this pane
 ```
 
-### `btmux send-keys`
+### `oodi send-keys`
 
 Type into the target pane. Each argument is a key name (Enter, C-c, M-x, Up, F5, ...) or else literal text; no spaces are added between arguments
 
 ```text
-Usage: btmux send-keys [OPTIONS] [KEYS]...
+Usage: oodi send-keys [OPTIONS] [KEYS]...
 
 Arguments:
   [KEYS]...
@@ -2484,36 +2484,36 @@ Options:
   -l           Send every argument as literal text
 ```
 
-### `btmux capture-pane`
+### `oodi capture-pane`
 
 Print the target pane as rendered text, with wrapped lines joined
 
 ```text
-Usage: btmux capture-pane [OPTIONS]
+Usage: oodi capture-pane [OPTIONS]
 
 Options:
   -t <TARGET>  A pane, window, or session ID, or SESSION[:WINDOW[.PANE]] by name or index; an empty part is the current one (:1, :.2). Default: this pane
   -S <START>   History to include: '-' for all, -N for N lines above the screen
 ```
 
-### `btmux wait-exit`
+### `oodi wait-exit`
 
 Wait for the target pane's program (its command, or its shell) to exit, and exit with its status: 128+N if signal N ended it, 1 if the pane closed before it reported one, 124 on timeout. A pane that is kept open, or closed in the last 5 minutes, reports the status it exited with
 
 ```text
-Usage: btmux wait-exit [OPTIONS]
+Usage: oodi wait-exit [OPTIONS]
 
 Options:
   -t <TARGET>              A pane ID (also of a closed pane) or tmux target. Default: this pane
       --timeout <SECONDS>  Seconds to wait, at most a year; without it, wait until the program exits
 ```
 
-### `btmux new-worktree`
+### `oodi new-worktree`
 
 Create a git worktree for BRANCH beside the target pane's repo (the `worktree-path` setting), open a window there in its session, and print its pane's ID. An existing local or remote branch is checked out; a new one starts at the target pane's HEAD
 
 ```text
-Usage: btmux new-worktree [OPTIONS] <BRANCH>
+Usage: oodi new-worktree [OPTIONS] <BRANCH>
 
 Arguments:
   <BRANCH>
@@ -2524,23 +2524,23 @@ Options:
   -F <FORMAT>  Print with this format instead of the pane ID
 ```
 
-### `btmux remove-worktree`
+### `oodi remove-worktree`
 
 Remove the linked git worktree the target pane is in, close every pane in it, and print its path. Refuses uncommitted changes and panes running a program; the branch is kept
 
 ```text
-Usage: btmux remove-worktree [OPTIONS]
+Usage: oodi remove-worktree [OPTIONS]
 
 Options:
   -t <TARGET>  A pane, window, or session ID, or SESSION[:WINDOW[.PANE]] by name or index; an empty part is the current one (:1, :.2). Default: this pane
 ```
 
-### `btmux forward`
+### `oodi forward`
 
 Listen on a local port and forward each connection to a TCP port that a program in the pane listens on, such as a dev server, until Ctrl+C. Prints the local URL. Exits 3 when the pane closes
 
 ```text
-Usage: btmux forward [OPTIONS] [[ADDRESS:]PORT]
+Usage: oodi forward [OPTIONS] [[ADDRESS:]PORT]
 
 Arguments:
   [[ADDRESS:]PORT]  The pane's port, as PORT or ADDRESS:PORT ([::1]:PORT for IPv6) when different programs hold it on different addresses. Default: its only listening port
@@ -2550,82 +2550,82 @@ Options:
       --bind <BIND>              Local address to listen on [default: 127.0.0.1]
       --local-port <LOCAL_PORT>  Local port. Default: the pane's port when it's free here and doesn't stand in the pane's way, else any
       --open                     Open the forwarded URL in the default browser
-      --server <URL>             Server URL, such as https://machine.tailnet.ts.net:8004. The token is read from BTMUX_AUTH_TOKEN
+      --server <URL>             Server URL, such as https://machine.tailnet.ts.net:8004. The token is read from OODI_AUTH_TOKEN
 ```
 
 ## Setup
 
-### `btmux completions`
+### `oodi completions`
 
 Print shell completions to stdout
 
 ```text
-Usage: btmux completions <SHELL>
+Usage: oodi completions <SHELL>
 
 Arguments:
   <SHELL>  Shell to generate completions for [possible values: bash, elvish, fish, powershell, zsh]
 ```
 
-### `btmux generate-config`
+### `oodi generate-config`
 
 Print a default config.toml with all settings documented and commented out
 
 ```text
-Usage: btmux generate-config
+Usage: oodi generate-config
 ```
 
-### `btmux generate-claude-code-hooks`
+### `oodi generate-claude-code-hooks`
 
-Print a Claude Code hooks.json snippet for btmux pane notifications
+Print a Claude Code hooks.json snippet for oodi pane notifications
 
 ```text
-Usage: btmux generate-claude-code-hooks
+Usage: oodi generate-claude-code-hooks
 ```
 
-### `btmux generate-codex-hooks`
+### `oodi generate-codex-hooks`
 
-Print a Codex hooks.json snippet for btmux pane notifications
+Print a Codex hooks.json snippet for oodi pane notifications
 
 ```text
-Usage: btmux generate-codex-hooks
+Usage: oodi generate-codex-hooks
 ```
 
-### `btmux generate-gemini-cli-hooks`
+### `oodi generate-gemini-cli-hooks`
 
-Print a Gemini CLI settings.json hooks snippet for btmux pane notifications
+Print a Gemini CLI settings.json hooks snippet for oodi pane notifications
 
 ```text
-Usage: btmux generate-gemini-cli-hooks
+Usage: oodi generate-gemini-cli-hooks
 ```
 
-### `btmux generate-antigravity-hooks`
+### `oodi generate-antigravity-hooks`
 
-Print an Antigravity CLI hooks.json for btmux pane notifications
+Print an Antigravity CLI hooks.json for oodi pane notifications
 
 ```text
-Usage: btmux generate-antigravity-hooks
+Usage: oodi generate-antigravity-hooks
 ```
 
-### `btmux generate-grok-hooks`
+### `oodi generate-grok-hooks`
 
-Print a Grok Build hooks file (~/.grok/hooks/btmux.json) for btmux pane notifications
+Print a Grok Build hooks file (~/.grok/hooks/oodi.json) for oodi pane notifications
 
 ```text
-Usage: btmux generate-grok-hooks
+Usage: oodi generate-grok-hooks
 ```
 
-### `btmux install-fish-integration`
+### `oodi install-fish-integration`
 
-Install the btmux fish theme and a conf.d snippet for btmux panes, which selects it and can make Tab complete through `btmux pick`
+Install the oodi fish theme and a conf.d snippet for oodi panes, which selects it and can make Tab complete through `oodi pick`
 
 ```text
-Usage: btmux install-fish-integration
+Usage: oodi install-fish-integration
 ```
 
-### `btmux generate-fish-theme`
+### `oodi generate-fish-theme`
 
-Print a fish theme that follows the btmux color scheme
+Print a fish theme that follows the oodi color scheme
 
 ```text
-Usage: btmux generate-fish-theme
+Usage: oodi generate-fish-theme
 ```

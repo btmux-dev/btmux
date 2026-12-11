@@ -6,22 +6,22 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { launchBrowser, waitForAsync, writeConfig } from './browser-test-utils';
 
-const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
-const token = process.env.BTMUX_AUTH_TOKEN;
-const ghDir = process.env.BTMUX_TEST_GH;
-const configHome = process.env.BTMUX_TEST_CONFIG_HOME;
+const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
+const token = process.env.OODI_AUTH_TOKEN;
+const ghDir = process.env.OODI_TEST_GH;
+const configHome = process.env.OODI_TEST_CONFIG_HOME;
 assert(token && ghDir && configHome, 'run through browser-test-stack.ts');
 mkdirSync(ghDir, { recursive: true });
 
-const repo = path.join(realpathSync(mkdtempSync(path.join(tmpdir(), 'btmux-github-'))), 'proj');
+const repo = path.join(realpathSync(mkdtempSync(path.join(tmpdir(), 'oodi-github-'))), 'proj');
 const git = (...args: string[]) =>
-  execFileSync('git', ['-c', 'user.name=btmux', '-c', 'user.email=btmux@example.invalid', ...args], {
+  execFileSync('git', ['-c', 'user.name=oodi', '-c', 'user.email=oodi@example.invalid', ...args], {
     cwd: repo,
     env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
   });
 execFileSync('git', ['init', '--initial-branch=feat', repo]);
 git('commit', '--allow-empty', '-m', 'Initial');
-git('remote', 'add', 'origin', 'https://github.com/btmux-test/proj.git');
+git('remote', 'add', 'origin', 'https://github.com/oodi-test/proj.git');
 git('config', 'branch.feat.remote', 'origin');
 git('config', 'branch.feat.merge', 'refs/heads/feat');
 // As a push leaves it.
@@ -42,17 +42,17 @@ const reply = (rollup: string, runs: Run[], review: string | null = null) =>
     JSON.stringify({
       data: {
         repository: {
-          url: 'https://github.com/btmux-test/proj',
+          url: 'https://github.com/oodi-test/proj',
           b0: {
             nodes: [
               {
                 number: 7,
                 title: 'Add the thing',
-                url: 'https://github.com/btmux-test/proj/pull/7',
+                url: 'https://github.com/oodi-test/proj/pull/7',
                 state: 'OPEN',
                 isDraft: false,
                 reviewDecision: review,
-                headRepositoryOwner: { login: 'btmux-test' },
+                headRepositoryOwner: { login: 'oodi-test' },
                 commits: {
                   nodes: [
                     {
@@ -111,7 +111,7 @@ try {
   assert.equal(await badge.getAttribute('aria-description'), 'Open, 1 of 2 checks pending');
   const log = readFileSync(path.join(ghDir, 'log'), 'utf8');
   assert.match(log, /^api graphql --hostname github\.com /m);
-  assert.match(log, / -f owner=btmux-test /);
+  assert.match(log, / -f owner=oodi-test /);
   assert.match(log, / -f h0=feat /);
   console.log('PASS the pane corner shows the branch PR and pending checks');
 
@@ -143,10 +143,10 @@ try {
   await failed.waitFor({ timeout: 15_000 });
   await failed.hover();
   await page.getByText('Failed: lint', { exact: true }).waitFor();
-  await page.screenshot({ path: path.join(tmpdir(), 'btmux-github-status.png') });
+  await page.screenshot({ path: path.join(tmpdir(), 'oodi-github-status.png') });
   console.log('PASS a push refreshes it, and the tooltip lists failed checks');
 
-  assert.equal(await failed.getAttribute('href'), 'https://github.com/btmux-test/proj/pull/7');
+  assert.equal(await failed.getAttribute('href'), 'https://github.com/oodi-test/proj/pull/7');
   assert.equal(await failed.getAttribute('target'), '_blank');
   console.log('PASS it links to the pull request in a new tab');
 
@@ -170,11 +170,11 @@ try {
   // A branch with neither still links to GitHub.
   writeFileSync(
     path.join(ghDir, 'reply.json'),
-    JSON.stringify({ data: { repository: { url: 'https://github.com/btmux-test/proj', b0: { nodes: [] }, c0: null } } }),
+    JSON.stringify({ data: { repository: { url: 'https://github.com/oodi-test/proj', b0: { nodes: [] }, c0: null } } }),
   );
   git('commit', '--allow-empty', '-m', 'Third');
   git('update-ref', 'refs/remotes/origin/feat', 'HEAD');
-  const branch = page.locator('.astryx-token[href="https://github.com/btmux-test/proj/tree/feat"]');
+  const branch = page.locator('.astryx-token[href="https://github.com/oodi-test/proj/tree/feat"]');
   await branch.waitFor({ timeout: 15_000 });
   assert.equal(await branch.getAttribute('data-color'), 'gray');
   assert.equal(await branch.getByText('Branch feat').count(), 1);

@@ -81,7 +81,7 @@ export async function settled(page: Page, timeout = 30_000) {
   await waitForAsync(
     page,
     async () => {
-      const hook = (window as unknown as { __btmuxTest?: TestHook }).__btmuxTest;
+      const hook = (window as unknown as { __oodiTest?: TestHook }).__oodiTest;
       // Requests on a closed socket fail with a toast.
       if (!hook?.connected()) return false;
       const answered = await Promise.race([
@@ -110,9 +110,9 @@ export async function settled(page: Page, timeout = 30_000) {
  * broadcasts the page has applied by then. Throws the command's error.
  */
 export async function command(page: Page, msg: { type: string; [key: string]: unknown }) {
-  await waitForAsync(page, () => !!(window as unknown as { __btmuxTest?: TestHook }).__btmuxTest?.connected());
+  await waitForAsync(page, () => !!(window as unknown as { __oodiTest?: TestHook }).__oodiTest?.connected());
   const error = await page.evaluate(
-    (msg) => (window as unknown as { __btmuxTest: TestHook }).__btmuxTest.request(msg),
+    (msg) => (window as unknown as { __oodiTest: TestHook }).__oodiTest.request(msg),
     msg,
   );
   if (error) throw new Error(`${msg.type} failed: ${error}`);
@@ -123,22 +123,22 @@ export async function command(page: Page, msg: { type: string; [key: string]: un
  * (`animations = false` unless the file opts in), which `toml` may override.
  */
 export function writeConfig(toml: string) {
-  const home = process.env.BTMUX_TEST_CONFIG_HOME;
-  if (!home) throw new Error('BTMUX_TEST_CONFIG_HOME is not set');
-  const base = (process.env.BTMUX_TEST_BASE_CONFIG ?? '').split('\n').filter((line) => {
+  const home = process.env.OODI_TEST_CONFIG_HOME;
+  if (!home) throw new Error('OODI_TEST_CONFIG_HOME is not set');
+  const base = (process.env.OODI_TEST_BASE_CONFIG ?? '').split('\n').filter((line) => {
     const key = /^([\w-]+)\s*=/.exec(line)?.[1];
     return line && !(key && new RegExp(`^${key}\\s*=`, 'm').test(toml.split(/^\[/m)[0]));
   });
-  writeFileSync(path.join(home, 'btmux', 'config.toml'), [...base, toml].join('\n'));
+  writeFileSync(path.join(home, 'oodi', 'config.toml'), [...base, toml].join('\n'));
 }
 
 // The stack's trace dir; the stack deletes it with its logs when the file passes.
-const traceDir = process.env.BTMUX_TEST_TRACES;
+const traceDir = process.env.OODI_TEST_TRACES;
 const traceName = path.basename(process.argv[1] ?? 'test', '.ts');
 let traces = 0;
 
 /**
- * Launch a browser (headless; Chromium honors `BTMUX_TEST_BROWSER`) whose
+ * Launch a browser (headless; Chromium honors `OODI_TEST_BROWSER`) whose
  * contexts record a Playwright trace, including those `newPage` makes. Each
  * trace is saved to the stack's `traces` dir when its context or the browser
  * closes, so tests must close the browser in a `finally`. Open one with
@@ -148,7 +148,7 @@ let traces = 0;
 export async function launchBrowser(type: BrowserType = chromium, options: LaunchOptions = {}): Promise<Browser> {
   const browser = await type.launch({
     headless: true,
-    channel: type === chromium ? process.env.BTMUX_TEST_BROWSER : undefined,
+    channel: type === chromium ? process.env.OODI_TEST_BROWSER : undefined,
     ...options,
   });
   if (!traceDir) return browser;

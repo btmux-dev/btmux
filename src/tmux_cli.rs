@@ -1,4 +1,4 @@
-//! tmux-style subcommands (`btmux send-keys`, `split-window`, ...) for shell
+//! tmux-style subcommands (`oodi send-keys`, `split-window`, ...) for shell
 //! scripts and agents. They resolve tmux targets against `GET /api/panes`.
 
 use std::time::Duration;
@@ -260,7 +260,7 @@ pub struct Launch {
 
 impl Launch {
     /// Request fields for the pane's program, run with this process's
-    /// environment, as `btmux popup` runs one.
+    /// environment, as `oodi popup` runs one.
     fn fields(&self, cwd: Option<String>) -> Result<Value, String> {
         if self.command.is_empty() {
             return Ok(json!({ "cwd": absolute(cwd)?, "keep_open": self.keep_open }));
@@ -299,7 +299,7 @@ pub async fn run(profile: Option<&str>, command: TmuxCommand) -> i32 {
     // Outside its own server, this pane's ID means nothing.
     let current = profile
         .is_none()
-        .then(|| std::env::var("BTMUX_PANE_ID").ok())
+        .then(|| std::env::var("OODI_PANE_ID").ok())
         .flatten()
         .and_then(|id| Uuid::parse_str(&id).ok());
     let client = Client { profile, current };
@@ -313,7 +313,7 @@ pub async fn run(profile: Option<&str>, command: TmuxCommand) -> i32 {
             crate::pane_exit::wait_cli(profile, pane, timeout).await
         }
         Err(error) => {
-            eprintln!("btmux: {error}");
+            eprintln!("oodi: {error}");
             1
         }
     }
@@ -323,13 +323,13 @@ pub async fn run(profile: Option<&str>, command: TmuxCommand) -> i32 {
 pub async fn resolve_pane(profile: Option<&str>, target: Option<&str>) -> Result<Uuid, String> {
     // This pane's ID means nothing to a server named with `--server`.
     let current = (profile.is_none() && crate::send_notification::SERVER_URL.get().is_none())
-        .then(|| std::env::var("BTMUX_PANE_ID").ok())
+        .then(|| std::env::var("OODI_PANE_ID").ok())
         .flatten()
         .and_then(|id| Uuid::parse_str(&id).ok());
     match (target, current) {
         // Guest panes can't list panes.
         (None, Some(current)) => Ok(current),
-        (None, None) => Err("this must run in a btmux pane, or name one with -t".into()),
+        (None, None) => Err("this must run in an oodi pane, or name one with -t".into()),
         (Some(target), _) => {
             let client = Client { profile, current };
             Ok(client.target(Some(target)).await?.pane_id)
@@ -655,7 +655,7 @@ fn resolve<'p>(
     target: Option<&str>,
 ) -> Result<&'p PaneInfo, String> {
     let current_pane = || {
-        let id = current.ok_or("not in a btmux pane; pass -t")?;
+        let id = current.ok_or("not in an oodi pane; pass -t")?;
         panes
             .iter()
             .find(|p| p.pane_id == id)
@@ -969,7 +969,7 @@ mod tests {
             command: TmuxCommand,
         }
         let parse = |timeout: &str| {
-            Cli::try_parse_from(["btmux", "wait-exit", "-t", "p", "--timeout", timeout])
+            Cli::try_parse_from(["oodi", "wait-exit", "-t", "p", "--timeout", timeout])
         };
         assert!(parse("600").is_ok());
         assert!(parse(&crate::pane_exit::MAX_TIMEOUT_SECS.to_string()).is_ok());

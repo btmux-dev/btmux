@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 
 const root = resolve(import.meta.dirname, "..");
 const require = createRequire(resolve(root, "frontend/package.json"));
-// btmux's own shaders, in frontend/src/shaders, listed below in picker order.
+// oodi's own shaders, in frontend/src/shaders, listed below in picker order.
 const local = new Set(["Aquarium"]);
 const generators = [
   "Aquarium",

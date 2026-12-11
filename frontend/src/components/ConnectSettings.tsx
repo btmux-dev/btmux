@@ -116,7 +116,7 @@ function Certificate({ status }: { status: ConnectStatus }) {
           text={acme.directory}
           detail={
             acme.stopped ? (
-              <Text color="secondary">The registration changed; restart btmux.</Text>
+              <Text color="secondary">The registration changed; restart oodi.</Text>
             ) : acme.error ? (
               <Text color="secondary">{acme.error}</Text>
             ) : acme.renews_at !== null ? (
@@ -152,7 +152,7 @@ function Address({ url }: { url: string }) {
   );
 }
 
-/** A one-time enrollment link, as `btmux connect-enroll` prints it. */
+/** A one-time enrollment link, as `oodi connect-enroll` prints it. */
 function EnrollmentLink({ url, expires, onExpired }: { url: string; expires: number; onExpired: () => void }) {
   const { copy, isCopied } = useClipboard({ announce: 'Copied' });
   useEffect(() => {
@@ -181,7 +181,7 @@ function EnrollmentLink({ url, expires, onExpired }: { url: string; expires: num
   );
 }
 
-/** btmux connect: this machine's address, tunnel, certificate, and passkeys. */
+/** oodi connect: this machine's address, tunnel, certificate, and passkeys. */
 export function ConnectSettings({ status }: { status: ConnectStatus }) {
   const alertWidth = useAlertWidth();
   const relayed = useStore((s) => s.config?.relayed ?? false);
@@ -341,7 +341,7 @@ export function ConnectSettings({ status }: { status: ConnectStatus }) {
 
 const LETS_ENCRYPT_TERMS = 'https://letsencrypt.org/repository/';
 
-/** Sign-up with an invite code, for a server not yet on btmux connect. */
+/** Sign-up with an invite code, for a server not yet on oodi connect. */
 export function ConnectSetup() {
   const [invite, setInvite] = useState('');
   const [agreed, setAgreed] = useState(false);
@@ -382,7 +382,7 @@ export function ConnectSetup() {
   return (
     <VStack gap={4}>
       <VStack gap={1}>
-        <Heading level={3}>btmux connect</Heading>
+        <Heading level={3}>oodi connect</Heading>
         <Text color="secondary">
           Reach this server from anywhere at its own address, signed in with a passkey. The relay passes connections
           through without decrypting them.
@@ -392,7 +392,7 @@ export function ConnectSetup() {
         <Banner
           status="info"
           title="Sign-up needs a state directory"
-          description="btmux found none (XDG_STATE_HOME or HOME) to keep this server's registration in."
+          description="oodi found none (XDG_STATE_HOME or HOME) to keep this server's registration in."
         />
       )}
       {error && <Banner status="error" title={error} />}

@@ -1,11 +1,11 @@
-//! The tunnel client: one outbound QUIC connection to a btmux connect relay,
+//! The tunnel client: one outbound QUIC connection to an oodi connect relay,
 //! which opens a stream per browser connection. Each stream carries the
 //! browser's own TLS session, terminated here with this machine's certificate,
 //! so the relay never sees plaintext. Streams serve the main listener's app,
 //! marked `Tunneled`.
 //!
 //! Wire protocol (`btmux-tunnel/1`, the ALPN), shared with the relay in
-//! btmux-connect: the client verifies the relay against its pinned tunnel CA,
+//! oodi-connect: the client verifies the relay against its pinned tunnel CA,
 //! opens a bidirectional stream, and writes one JSON line,
 //! `{"hostname":…,"token":…}`; the relay answers `ok`. From then on the relay
 //! opens one stream per browser connection, starting with its ClientHello. A
@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 /// A machine's registration with a relay, kept owner-only beside the state
-/// file. Sign-up (`signup.rs`) writes one; `btmux connect-dev` by hand.
+/// file. Sign-up (`signup.rs`) writes one; `oodi connect-dev` by hand.
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Registration {
     /// The relay's tunnel endpoint, `host:port` (UDP).
@@ -266,14 +266,14 @@ async fn run(
             // Two copies of one registration would take turns forever.
             tracing::warn!(
                 hostname = registration.hostname,
-                "btmux connect tunnel: replaced by another connection for this \
+                "oodi connect tunnel: replaced by another connection for this \
                  hostname; is this registration in use elsewhere?"
             );
             backoff = MAX_BACKOFF;
         } else {
             tracing::warn!(
                 relay = registration.relay,
-                "btmux connect tunnel: {}",
+                "oodi connect tunnel: {}",
                 ended.error
             );
         }
@@ -375,7 +375,7 @@ async fn connect(
         tracing::info!(
             hostname = registration.hostname,
             relay = registration.relay,
-            "btmux connect tunnel up"
+            "oodi connect tunnel up"
         );
         reports.up();
         loop {
@@ -626,7 +626,7 @@ fn quic_client(registration: &Registration, streams: u32) -> Result<quinn::Clien
     Ok(config)
 }
 
-/// `btmux connect-dev`: register with a relay using a self-signed certificate.
+/// `oodi connect-dev`: register with a relay using a self-signed certificate.
 #[derive(clap::Args, Clone, Debug)]
 pub struct DevArgs {
     /// The relay's tunnel endpoint, `host:port`.
@@ -645,7 +645,7 @@ pub struct DevArgs {
     #[arg(long)]
     public_url: Option<String>,
     /// The relay's credential for this machine.
-    #[arg(long, env = "BTMUX_CONNECT_TOKEN", hide_env_values = true)]
+    #[arg(long, env = "OODI_CONNECT_TOKEN", hide_env_values = true)]
     token: String,
     /// Get the machine's certificate from an ACME CA through the relay:
     /// `production` or `staging` (Let's Encrypt), or a directory URL.
@@ -708,13 +708,13 @@ pub fn dev_register(args: &DevArgs, profile: Option<&str>) -> i32 {
     match result {
         Ok(path) => {
             eprintln!(
-                "btmux: registered in {}; restart or `btmux upgrade` the server to connect",
+                "oodi: registered in {}; restart or `oodi upgrade` the server to connect",
                 path.display()
             );
             0
         }
         Err(error) => {
-            eprintln!("btmux: {error}");
+            eprintln!("oodi: {error}");
             1
         }
     }
@@ -740,7 +740,7 @@ mod tests {
         machine: CertificateDer<'static>,
     }
 
-    /// A tunnel CA and a relay certificate it signed, as `btmux-relay init`
+    /// A tunnel CA and a relay certificate it signed, as `oodi-relay init`
     /// makes them: the CA's DER, then the leaf's PEM and key.
     fn relay_identity() -> (CertificateDer<'static>, String, String) {
         let ca_key = rcgen::KeyPair::generate().unwrap();
@@ -1173,7 +1173,7 @@ mod tests {
 
     #[test]
     fn registration_is_private_and_round_trips() {
-        let dir = std::env::temp_dir().join(format!("btmux-connect-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-connect-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let state = dir.join("state.json");
         assert!(Registration::load(&state).unwrap().is_none());

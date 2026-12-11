@@ -1,10 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { createBtmuxTheme, readableColor, contrastRatio, terminalColorMode } from './src/lib/astryx-theme';
+import { createOodiTheme, readableColor, contrastRatio, terminalColorMode } from './src/lib/astryx-theme';
 import { FALLBACK_DARK_THEME, FALLBACK_LIGHT_THEME } from './src/state/startupTheme';
 
 describe('terminal-derived Astryx theme', () => {
   test('uses the palette, sans for UI and headings, and the terminal font for code', () => {
-    const theme = createBtmuxTheme(FALLBACK_DARK_THEME, 'JetBrains Mono', true);
+    const theme = createOodiTheme(FALLBACK_DARK_THEME, 'JetBrains Mono', true);
     expect(theme.tokens['--color-background-body']).toBe(FALLBACK_DARK_THEME.background);
     expect(theme.tokens['--color-accent']).toBe(FALLBACK_DARK_THEME.blue);
     expect(theme.tokens['--font-family-body']).toContain('Geist Variable');
@@ -18,7 +18,7 @@ describe('terminal-derived Astryx theme', () => {
     expect(terminalColorMode(FALLBACK_DARK_THEME)).toBe('dark');
     expect(terminalColorMode(FALLBACK_LIGHT_THEME)).toBe('light');
     expect(terminalColorMode(palette)).toBe('light');
-    const theme = createBtmuxTheme(palette, 'Fira Code', true);
+    const theme = createOodiTheme(palette, 'Fira Code', true);
     const background = theme.tokens['--color-background-popover'] as string;
     for (const token of [
       '--color-text-primary',
