@@ -76,6 +76,17 @@ const page = await context.newPage();
 try {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
+  // Notifications' titles, as the server sent them.
+  const notified: string[] = [];
+  page.on('websocket', (socket) => {
+    if (!socket.url().includes('/ws/control')) return;
+    socket.on('framereceived', ({ payload }) => {
+      if (typeof payload !== 'string' || !payload.includes('"notification"')) return;
+      const msg = JSON.parse(payload);
+      if (msg.type === 'notification') notified.push(msg.title);
+    });
+  });
+  const notifiedOf = (prefix: string) => notified.filter((title) => title.startsWith(prefix)).length;
   await page.goto(`${url}/s/0`);
   await page.getByLabel('Access token').fill(token);
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
@@ -296,6 +307,16 @@ try {
   git(repo, 'commit', '-qm', 'Say hi');
   git(repo, 'push', '-q', 'origin', 'main');
   await readyToMerge.click({ timeout: 120_000 });
+  // Ready to merge, it waits on the user: Needs you lists it in its own group, and counts it.
+  await page.locator('a[data-agents-page="needs-you"][aria-label="Needs you, 1"]').waitFor();
+  await poll(() => notifiedOf('Task #3 is ready to merge: Say hello once more') === 1, {
+    message: 'no ready to merge notification',
+  });
+  await page.evaluate(async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    useStore.getState().navigateFn('/agents/needs-you/3');
+  });
+  await page.locator('[data-task-group="ready"] [data-task-row="3"]').waitFor();
   const merge = async () => {
     await third.getByRole('button', { name: 'Merge', exact: true }).click();
     await page
@@ -305,6 +326,8 @@ try {
   };
   await merge();
   await waitForTask(3, (task) => task.steps.length === 2);
+  // Working again, it leaves Needs you, keeping its detail.
+  await page.waitForURL(/\/agents\/tasks\/3$/);
   await readyToMerge.waitFor({ timeout: 120_000 });
   const thirdSteps = third.locator('[data-task-stage="merge"] [data-task-step]');
   assert.deepEqual(await thirdSteps.evaluateAll((els) => els.map((el) => el.getAttribute('data-task-step'))), [
@@ -316,6 +339,12 @@ try {
   await merge();
   const merged = await waitForTask(3, (task) => task.phase === 'done' || !!task.attention, 240_000);
   assert.equal(merged.attention, null, JSON.stringify(merged.attention));
+  // Once per head: the conflict's resolution was ready again. Each merge is told once;
+  // a task oodi merges by itself is never ready to merge.
+  assert.equal(notifiedOf('Task #3 is ready to merge: '), 2, JSON.stringify(notified));
+  assert.equal(notifiedOf('Task #3 merged: Say hello once more'), 1, JSON.stringify(notified));
+  assert.equal(notifiedOf('Task #1 is ready to merge: '), 0, JSON.stringify(notified));
+  assert.equal(notifiedOf('Task #1 merged: Say hello'), 1, JSON.stringify(notified));
   assert.deepEqual(
     merged.check_rounds.map((round) => [round.after, round.state]),
     [

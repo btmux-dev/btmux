@@ -12920,6 +12920,17 @@
             ],
             "description": "oodi marked the pull request ready, or is about to. Older tasks\ndidn't record this."
           },
+          "ready_notified": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The pull request heads oodi told the user were ready to merge."
+          },
+          "merged_notified": {
+            "type": "boolean",
+            "description": "oodi told the user the pull request merged."
+          },
           "attention": {
             "oneOf": [
               {

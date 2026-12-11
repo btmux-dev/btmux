@@ -1,6 +1,7 @@
 import { useEffect, useRef, useCallback } from 'react';
 import { useStore } from '../state/store';
 import { taskPath } from '../lib/views';
+import { taskGroup } from '../lib/tasks';
 import { ClientMessage, NotificationLevel, ServerMessage } from '../protocol/messages';
 import type { PaneAlert, PaneSnapshot, SessionSnapshot, TaskView as Task } from '../generated/protocol';
 import { windowAttended } from '../lib/windowAttention';
@@ -28,7 +29,9 @@ let osNotificationsOffered = false;
 // don't, whichever client dealt with them. By pane: whether its agent was
 // working when last seen, its task, and the unread alert the toast is for.
 const paneToasts = new Map<string, { working: boolean; taskId?: number; alert: PaneAlert | null }>();
-const taskToasts = new Set<number>();
+// Task toasts that go once the task stops waiting: by task, whether for its
+// attention or for its pull request being ready to merge.
+const taskToasts = new Map<number, 'attention' | 'ready'>();
 const paneToastId = (paneId: string) => `pane-${paneId}`;
 const taskToastId = (taskId: number) => `task-${taskId}`;
 
@@ -69,8 +72,9 @@ function clearPaneToasts(sessions: SessionSnapshot[], resync: boolean) {
 /** Dismisses task toasts once the task no longer needs the user. */
 function clearTaskToasts(tasks: Task[]) {
   const attention = new Set(tasks.filter((task) => task.attention != null).map((task) => task.id));
-  for (const taskId of taskToasts)
-    if (!attention.has(taskId)) {
+  const ready = new Set(tasks.filter((task) => taskGroup(task) === 'ready').map((task) => task.id));
+  for (const [taskId, kind] of taskToasts)
+    if (!(kind === 'ready' ? ready : attention).has(taskId)) {
       taskToasts.delete(taskId);
       dismissNotification(taskToastId(taskId));
     }
@@ -287,7 +291,11 @@ export function useControlSocket() {
               taskId,
               ...(taskId != null && { id: taskToastId(taskId) }),
             });
-            if (taskId != null) taskToasts.add(taskId);
+            // The task's state came first. Others, like a merge, just expire.
+            const task = useStore.getState().tasks.find((t) => t.id === taskId);
+            if (task?.attention) taskToasts.set(task.id, 'attention');
+            else if (task && taskGroup(task) === 'ready') taskToasts.set(task.id, 'ready');
+            else if (taskId != null) taskToasts.delete(taskId);
           }
         } else if (msg.type === 'focus_pane') {
           useStore.getState().navigateToPane(msg.pane_id);

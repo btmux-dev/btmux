@@ -1,11 +1,11 @@
 import { useStore } from '../state/store';
 import { agentGroup } from '../lib/agentGroups';
-import { taskGroup } from '../lib/tasks';
+import { waitsOnUser } from '../lib/tasks';
 
-/** Agents waiting on the user and tasks needing them; a task's own blocked agent counts once, as the task. */
+/** Agents waiting on the user and tasks waiting on them (Needs you); a task's own blocked agent counts once, as the task. */
 export function useNeedsYou(): number {
   return useStore((state) => {
-    const attention = state.tasks.filter((task) => taskGroup(task) === 'attention');
+    const attention = state.tasks.filter(waitsOnUser);
     const taskPanes = new Set(
       attention.flatMap((task) => [
         ...task.steps.map((step) => step.pane_id),

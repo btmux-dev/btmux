@@ -374,7 +374,11 @@ and with `Decide` an agent that stops without a report is reminded once
 (`InputSender::typed`). Follow-ups wait while the pane may hold a draft
 (`InputSender::draft`). A step takes one report, and `--step` keeps a late one
 from ending a later step in the same pane. Agent states without a report become
-attention (question, blocked, exited), which notifies. After each step oodi
+attention (question, blocked, exited), which notifies. `announce` also
+notifies when a poll finds a manual-merge task `mergeable`, once per PR
+head (`Task::ready_notified` keeps every head announced), and once a task
+is merged (`merged_notified`), before its cleanup; tabs keep a ready toast
+while the task is in the `ready` group. After each step oodi
 commits leftovers and pushes; after the implementation it opens a draft PR
 through the forge of `origin` (`git.rs` dispatches to `forge/{github,gitlab,
 gitea}.rs`: `gh`, `glab` merge requests, `gt`; `TaskPr::forge` says which),
@@ -1000,8 +1004,8 @@ in it. The Agents view has its own footer of the page's key hints
 (`data-agents-hints`), which wrap, or scroll in one row wherever the nav is
 a drawer (`navDrawer`, landscape phones too); pressing one focuses the view
 first, so its handler gets the key. Needs you is the Tasks page filtered
-to `attention` (`isTasksTab`), counting only tasks, and a task that leaves
-it moves its route to Tasks. On short windows the shared status
+to `attention` and `ready` (`waitsOnUser`, `isTasksTab`), counting only
+tasks, and a task that leaves it moves its route to Tasks. On short windows the shared status
 scrolls with the nav body instead of staying above the footer icons. `useKeybindings` runs in `App.tsx` for this tab's last session, and
 actions outside `EITHER_VIEW` first leave Agents with `showPanes`, which
 navigates in `flushSync` (the router runs without transitions) so they find

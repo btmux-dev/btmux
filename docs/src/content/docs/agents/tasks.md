@@ -10,7 +10,7 @@ check it one after another, and it ends in a pull request that oodi merges,
 or you do. The **Tasks** page
 in the [Agents view](index.md#agents-view) (`<prefix> + a`) shows where each task stands,
 and puts the ones waiting for you at the top. **Needs you**, above it in the
-side nav, lists only those.
+side nav, lists only those, and the ones ready for you to merge.
 
 <oodi-demo name="tasks" label="Demo: creating a task with a planner, an implementer, and a review stage, answering the implementer's question in its pane, and the pull request merging once its checks pass"></oodi-demo>
 
@@ -255,11 +255,13 @@ a draft's mode, edit the draft.
    after the push). The task's steps show how many have finished and which
    failed.
 6. **Merge.** Automatic merging starts once checks pass; otherwise the task
-   is ready for you to choose **Merge**. Either asks the forge to merge that
+   is ready for you to choose **Merge**, and notifies you (again after a
+   new commit, such as a fix, is ready). Either asks the forge to merge that
    commit, and the task shows **Merging** until it has: a branch with a merge
    queue only queues it, and GitLab merges once a running pipeline passes. If
    the queue drops it, the task asks you. A pull request merged on the forge
-   counts too.
+   counts too. Once merged, the task sends a notification, however it was
+   merged.
 7. **Fix checks**, if any fail once all have finished. The implementer is
    told which checks failed, reads their logs with the forge's CLI, fixes and commits,
    and oodi pushes, so the checks run again. This repeats up to `fix-checks` times (3 by
@@ -457,7 +459,9 @@ task's name sits above its bar.
 ## When a task needs you
 
 A task that waits for you moves to **Needs you** and sends a notification,
-and **Needs you** in the side nav counts the tasks waiting. The task sends its
+and **Needs you** in the side nav counts the tasks waiting. Tasks whose pull
+request is [ready for you to merge](#how-a-task-runs) are listed there too,
+under **Ready to merge**, and counted. The task sends its
 agents' notifications: the agent working on the current step doesn't notify on
 its own, such as for a finished turn or a permission prompt, so you hear once,
 and only when the task needs you. A notification about an agent marks its pane
