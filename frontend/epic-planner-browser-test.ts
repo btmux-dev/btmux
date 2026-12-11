@@ -270,7 +270,9 @@ try {
     rmSync(agentFile('epic-planner-pane'));
     // Typed in the planner's terminal on the epic page.
     const panel = await plannerPanel(page, 4, pane);
-    await panel.locator(`[data-task-agent="${pane}"]`).click();
+    // The terminal shows once its replay has; a click before then leaves focus elsewhere.
+    await panel.locator(`[data-task-terminal="${pane}"]`).click();
+    await page.waitForFunction((pane) => !!document.activeElement?.closest(`[data-task-terminal="${pane}"]`), pane);
     await page.keyboard.press('Control+c');
     const section = page.locator('[data-epic-page="4"] [data-epic-planner="stopped"]');
     await section.waitFor({ timeout: 30_000 });
@@ -350,6 +352,34 @@ try {
     await page.keyboard.type('hello from the epic page');
     await page.keyboard.press('Enter');
     await panel.getByText('You said: hello from the epic page').waitFor({ timeout: 30_000 });
+    // <prefix> <prefix> presses the prefix in the composer, and leaves no prefix armed.
+    await panel.locator('[data-chat-pane]').evaluate((chat) => {
+      const keys: string[] = [];
+      (window as unknown as { composerKeys: string[] }).composerKeys = keys;
+      chat.addEventListener('keydown', (e) => {
+        if (e.key !== 'Control' && (e.target as Element).closest('[contenteditable="true"], textarea'))
+          keys.push(`${e.ctrlKey ? 'C-' : ''}${e.key}`);
+      });
+    });
+    await input.click();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Control+a');
+    assert.deepEqual(await page.evaluate(() => (window as unknown as { composerKeys: string[] }).composerKeys), [
+      'C-a',
+    ]);
+    assert.equal(
+      await page.evaluate(async () => {
+        const { useStore } = await import('/src/state/store.tsx' as string);
+        return useStore.getState().prefixActive;
+      }),
+      false,
+    );
+    // So `c` is typed, not new-window.
+    await page.keyboard.type('c');
+    await waitForAsync(page, async () => {
+      const input = document.querySelector('[data-chat-pane] [data-chat-input]');
+      return input?.textContent?.trim() === 'c';
+    });
   });
 
   assert.deepEqual(errors, []);
