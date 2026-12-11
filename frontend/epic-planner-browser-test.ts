@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { launchBrowser, poll, step, waitForAsync, writeConfig } from './browser-test-utils';
+import type { Locator, Page } from 'playwright';
 import type { TaskView, Workspace } from './src/generated/protocol';
 
 const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
@@ -57,6 +58,18 @@ const planner = async (epic: number) =>
 const planner4 = () => planner(4);
 const agentFile = (name: string) => path.join(agents, name);
 const read = (name: string) => readFileSync(agentFile(name), 'utf8');
+
+const box = async (locator: Locator) => {
+  const found = await locator.boundingBox();
+  assert(found, 'not shown');
+  return found;
+};
+/** The epic page's planner panel for `pane`, once it shows the agent. */
+const plannerPanel = async (page: Page, epic: number, pane: string) => {
+  const panel = page.locator(`[data-epic-page="${epic}"] [data-task-agent-panel="${pane}"]`);
+  await panel.locator(`[data-task-agent="${pane}"]`).waitFor({ timeout: 30_000 });
+  return panel;
+};
 
 const browser = await launchBrowser();
 const context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
@@ -190,6 +203,45 @@ try {
     assert.equal(epic.planner_starts, false);
   });
 
+  await step('the planner shows beside the details, or below its section on a narrow page', async () => {
+    const pane = (await planner4())!.agent!.pane_id!;
+    const epicPage = page.locator('[data-epic-page="4"]');
+    const panel = await plannerPanel(page, 4, pane);
+    assert.equal(await panel.locator('[data-task-agent-role]').textContent(), 'Planner');
+    const terminal = panel.locator(`[data-task-agent="${pane}"]`);
+    await terminal.evaluate((el) => el.setAttribute('data-kept', ''));
+    // Beside: to the details' right, at the page's full height.
+    const whole = await box(epicPage);
+    const section = await box(epicPage.locator('[data-epic-planner]'));
+    const tabs = await box(epicPage.getByRole('tablist', { name: 'Epic sections' }));
+    const agent = await box(panel);
+    assert(agent.x >= section.x + section.width && agent.x >= tabs.x + tabs.width, JSON.stringify({ agent, section }));
+    assert(Math.abs(agent.y - whole.y) < 1, JSON.stringify({ agent, whole }));
+    assert(Math.abs(agent.y + agent.height - (whole.y + whole.height)) < 1, JSON.stringify({ agent, whole }));
+    // Narrow: one column, between the planner's section and the tabs.
+    await page.setViewportSize({ width: 760, height: 900 });
+    await page.waitForFunction(() => {
+      const page = document.querySelector('[data-epic-page="4"]');
+      const panel = page?.querySelector('[data-task-agent-panel]')?.getBoundingClientRect();
+      const section = page?.querySelector('[data-epic-planner]')?.getBoundingClientRect();
+      const tabs = page?.querySelector('[role="tablist"]')?.getBoundingClientRect();
+      return !!panel && !!section && !!tabs && panel.top >= section.bottom && tabs.top >= panel.bottom;
+    });
+    const stacked = await box(panel);
+    const details = await box(epicPage.locator('[data-epic-planner]'));
+    assert(Math.abs(stacked.x - details.x) < 1, JSON.stringify({ stacked, details }));
+    // One tree for both: the same terminal.
+    assert.equal(await panel.locator('[data-kept]').count(), 1);
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await page.waitForFunction(() => {
+      const page = document.querySelector('[data-epic-page="4"]');
+      const panel = page?.querySelector('[data-task-agent-panel]')?.getBoundingClientRect();
+      const section = page?.querySelector('[data-epic-planner]')?.getBoundingClientRect();
+      return !!panel && !!section && panel.left >= section.right;
+    });
+    assert.equal(await panel.locator('[data-kept]').count(), 1);
+  });
+
   await step('the page starts a new agent in the planner’s workspace once its agent is gone', async () => {
     const ws = (await planner4())!;
     const old = ws.agent!.pane_id!;
@@ -197,6 +249,8 @@ try {
     assert.equal(closed.status < 300, true, String(closed.body));
     const section = page.locator('[data-epic-page="4"] [data-epic-planner="stopped"]');
     await section.waitFor();
+    // No agent, no split.
+    await page.locator('[data-epic-page="4"] [data-task-agent-panel]').waitFor({ state: 'detached' });
     await section.getByRole('button', { name: 'Start new agent' }).click();
     await poll(
       async () => {
@@ -207,16 +261,20 @@ try {
     );
     assert.equal((await planner4())!.id, ws.id);
     await page.locator('[data-epic-page="4"] [data-epic-planner="running"]').waitFor({ timeout: 30_000 });
+    await plannerPanel(page, 4, (await planner4())!.agent!.pane_id!);
   });
 
   await step('an agent that exits while its pane stays counts as gone', async () => {
     const ws = (await planner4())!;
     const pane = ws.agent!.pane_id!;
     rmSync(agentFile('epic-planner-pane'));
-    const interrupted = await rest('POST', `/api/panes/${pane}/input`, { keys: ['C-c'] });
-    assert.equal(interrupted.status, 200, String(interrupted.body));
+    // Typed in the planner's terminal on the epic page.
+    const panel = await plannerPanel(page, 4, pane);
+    await panel.locator(`[data-task-agent="${pane}"]`).click();
+    await page.keyboard.press('Control+c');
     const section = page.locator('[data-epic-page="4"] [data-epic-planner="stopped"]');
     await section.waitFor({ timeout: 30_000 });
+    await panel.waitFor({ state: 'detached' });
     await page.locator('[data-epic-row="4"] [data-epic-row-planner="stopped"]').waitFor();
     // Its pane is still there to go to.
     await section.locator(`[data-epic-planner-pane="${pane}"]`).waitFor();
@@ -269,6 +327,29 @@ try {
     const section = page.locator('[data-epic-page="1"] [data-epic-planner="none"]');
     await section.getByText('Reopen the epic to start a planner.').waitFor();
     assert.equal(await section.getByRole('button', { name: 'Start planner' }).count(), 0);
+  });
+
+  await step('a chat planner shows its chat beside the details, which takes messages', async () => {
+    writeConfig('[epics]\ninterface = "chat"\nagent = "claude"\n\n[workspaces]\nstale-after-days = 31.5\n');
+    await waitForAsync(page, async () => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      return useStore.getState().config?.workspace_stale_after_days === 31.5;
+    });
+    const created = await rest('POST', '/api/epics', { title: 'Chatty', repo, planner: true });
+    assert.equal(created.status, 200, String(created.body));
+    const id = (created.body as { id: number }).id;
+    await page.goto(`${url}/agents/epics/${id}`);
+    await page.locator(`[data-epic-page="${id}"] [data-epic-planner="running"]`).waitFor({ timeout: 30_000 });
+    const pane = (await planner(id))!.agent!.pane_id!;
+    const panel = await plannerPanel(page, id, pane);
+    const input = panel.getByRole('combobox', { name: 'Message', exact: true });
+    await input.waitFor({ timeout: 30_000 });
+    const section = await box(page.locator(`[data-epic-page="${id}"] [data-epic-planner]`));
+    assert((await box(panel)).x >= section.x + section.width, 'the chat is beside the details');
+    await input.click();
+    await page.keyboard.type('hello from the epic page');
+    await page.keyboard.press('Enter');
+    await panel.getByText('You said: hello from the epic page').waitFor({ timeout: 30_000 });
   });
 
   assert.deepEqual(errors, []);

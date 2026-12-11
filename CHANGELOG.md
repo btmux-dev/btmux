@@ -8,6 +8,12 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Added
+
+- An epic's page shows its planner's chat or terminal, to answer or steer it
+  there: beside the details on a wide page, below the planner's section on a
+  narrow one, as a task's page shows its agent.
+
 ## [0.0.246] - 2026-12-11
 
 ### Moving from btmux
