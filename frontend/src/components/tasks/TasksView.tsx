@@ -1005,6 +1005,7 @@ function TaskDetail({
   return (
     <AgentSplit
       data-task-detail={task.id}
+      scrollsToAgent
       details={{ 'data-task-details': true }}
       agent={
         // Keyed, so another step's pane gets its own.

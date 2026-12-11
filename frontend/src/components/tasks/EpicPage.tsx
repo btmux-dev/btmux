@@ -335,6 +335,7 @@ export function EpicPage({ epic, tasks, now, request, send, taskRow, onNewTask, 
   return (
     <AgentSplit
       data-epic-page={epic.id}
+      scrollsToAgent
       agent={
         // Not once its agent is gone, though its pane may stay.
         planner.state === 'running' &&
