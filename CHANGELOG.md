@@ -10,6 +10,10 @@ actions, saved state, and API types can change in any release.
 
 ### Added
 
+- `just image amd64|arm64` builds a Linux VM image with oodi, its tools,
+  and the coding agents: boot it in QEMU, UTM, Multipass, or Proxmox, and
+  open oodi from your browser with the address and token the console shows
+  ([#368](https://github.com/oodi-dev/oodi/pull/368)).
 - Tasks notify you when their pull request is ready for you to merge
   (again after each new commit that becomes ready) and once it merged.
   Needs you lists tasks ready to merge too, in their own group, and counts

@@ -1,0 +1,194 @@
+#!/bin/bash
+# oodi-firstboot.service on the agent image: on every boot, starts oodi's user
+# service (reinstalled when the VM's address changed) and prints where it
+# serves, then installs the agents until that succeeds once. Does nothing with
+# /etc/oodi/firstboot.disabled (sandboxes, `just vm`). /etc/oodi/firstboot.env
+# may set TAILSCALE_AUTHKEY (serve on the tailnet only) and
+# OODI_CONNECT_INVITE (register with oodi connect).
+set -uo pipefail
+
+user=ubuntu
+port=8004
+lib=/usr/local/lib/oodi
+state=/var/lib/oodi
+say() { printf 'oodi-firstboot: %s\n' "$*"; }
+
+if [[ -e /etc/oodi/firstboot.disabled ]]; then
+    say "disabled by /etc/oodi/firstboot.disabled"
+    exit 0
+fi
+TAILSCALE_AUTHKEY=''
+OODI_CONNECT_INVITE=''
+if [[ -r /etc/oodi/firstboot.env ]]; then
+    set -a
+    # shellcheck disable=SC1091
+    . /etc/oodi/firstboot.env
+    set +a
+fi
+
+uid="$(id -u "$user")" || { say "no user $user"; exit 1; }
+home="$(getent passwd "$user" | cut -d: -f6)"
+oodi_state="$home/.local/state/oodi"
+mkdir -p "$state"
+chmod 0700 "$state"
+
+# A login shell as the user, which puts ~/.local/bin (the agents) on PATH,
+# with the user manager that linger keeps running.
+as_user() {
+    runuser -l "$user" -c "export XDG_RUNTIME_DIR=/run/user/$uid \
+        DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus; $1"
+}
+
+# Grow the root file system to a larger disk, as cloud-init does when it runs.
+root="$(findmnt -no SOURCE /)"
+disk="/dev/$(lsblk -no PKNAME "$root")"
+partition="$(cat "/sys/class/block/${root#/dev/}/partition" 2>/dev/null)"
+if [[ -n "$partition" ]] && growpart "$disk" "$partition" >/dev/null; then
+    resize2fs "$root" >/dev/null 2>&1 && say "grew the root file system to fill $disk"
+fi
+
+# The image has no host keys; cloud-init makes them when it runs.
+ssh-keygen -A >/dev/null && systemctl try-restart ssh.service
+
+# oodi's service runs without a login session. Its PATH comes from the
+# login shell that installs it, which has ~/.local/bin (the agents) only if
+# it exists.
+loginctl enable-linger "$user"
+systemctl start "user@$uid.service"
+install -d -o "$user" -g "$user" "$home/.local" "$home/.local/bin"
+
+if [[ -n "$TAILSCALE_AUTHKEY" && ! -e "$state/tailscale.done" ]]; then
+    say "joining the tailnet"
+    joined=''
+    for _ in 1 2 3 4 5 6; do
+        if timeout 60 tailscale up --auth-key="$TAILSCALE_AUTHKEY" --operator="$user"; then
+            joined=1
+            break
+        fi
+        sleep 10
+    done
+    if [[ -n "$joined" ]]; then
+        touch "$state/tailscale.done"
+    else
+        say "couldn't join the tailnet; oodi serves on loopback only. Fix" \
+            "TAILSCALE_AUTHKEY in /etc/oodi/firstboot.env and reboot"
+    fi
+fi
+
+# Where oodi listens and which origins it allows: loopback, served on the
+# tailnet with --tailscale, else every IPv4 address of the machine.
+lan=()
+if [[ -n "$TAILSCALE_AUTHKEY" ]]; then
+    args=(--host 127.0.0.1 --port "$port" --tailscale)
+else
+    args=(--host 0.0.0.0 --port "$port")
+    for _ in $(seq 30); do
+        mapfile -t addresses < <(ip -4 -o addr show scope global | awk '{split($4, a, "/"); print a[1]}')
+        ((${#addresses[@]})) && break
+        sleep 1
+    done
+    for address in "${addresses[@]}"; do
+        lan+=("http://$address:$port")
+        args+=(--public-url "http://$address:$port")
+    done
+fi
+
+# (Re)install and restart the service when its arguments changed (a new
+# address), unless someone replaced the unit this script wrote: `oodi
+# install` doesn't restart a running service. The arguments are recorded
+# once the new server answers.
+unit="$home/.config/systemd/user/oodi.service"
+exec_start() { grep -m1 '^ExecStart=' "$unit" 2>/dev/null; }
+changed=''
+if [[ ! -e "$state/service" || "$(exec_start)" == "$(cat "$state/service")" ]]; then
+    if [[ "$(cat "$state/args" 2>/dev/null)" != "${args[*]}" || ! -e "$unit" ]]; then
+        say "starting oodi's service: oodi ${args[*]}"
+        if as_user "oodi ${args[*]@Q} install >/dev/null && systemctl --user restart oodi.service"; then
+            # This script's unit now, even if the server fails to come up.
+            exec_start >"$state/service"
+            changed=1
+        else
+            say "oodi install failed"
+        fi
+    fi
+fi
+
+# Ready once an authenticated request gets an answer, and the record the
+# CLI finds the server by is written.
+info=''
+for _ in $(seq 120); do
+    token="$(cat "$oodi_state/state.token" 2>/dev/null)"
+    if [[ -n "$token" && -e "$oodi_state/state.server" ]] &&
+        info="$(curl -fsS -m 2 -H "Authorization: Bearer $token" "http://127.0.0.1:$port/api/info" 2>/dev/null)"; then
+        break
+    fi
+    info=''
+    sleep 1
+done
+if [[ -z "$info" ]]; then
+    say "oodi didn't start; see journalctl --user -u oodi as $user"
+    exit 1
+fi
+[[ -z "$changed" ]] || printf '%s' "${args[*]}" >"$state/args"
+
+urls=("${lan[@]}")
+if [[ -n "$TAILSCALE_AUTHKEY" ]]; then
+    # Serving once Tailscale has a certificate for the machine.
+    serving=''
+    for _ in $(seq 60); do
+        tailscale="$(curl -fsS -m 2 -H "Authorization: Bearer $token" \
+            "http://127.0.0.1:$port/api/info" 2>/dev/null | jq -c '.tailscale // empty')"
+        serving="$(jq -r 'select(.state == "serving") | .url' <<<"$tailscale" 2>/dev/null)"
+        [[ -n "$serving" ]] && break
+        sleep 2
+    done
+    if [[ -n "$serving" ]]; then
+        urls+=("$serving")
+    else
+        say "oodi isn't served on the tailnet yet: $(jq -r '.message // .state // "no status"' <<<"$tailscale" 2>/dev/null)"
+        urls+=("http://127.0.0.1:$port (in the VM; not on the tailnet yet)")
+    fi
+fi
+
+if [[ -n "$OODI_CONNECT_INVITE" && ! -e "$oodi_state/state.connect" ]]; then
+    say "registering with oodi connect"
+    # Setting the invite agrees to Let's Encrypt's terms for the certificate.
+    as_user "oodi connect --accept-acme-terms ${OODI_CONNECT_INVITE@Q}" ||
+        say "oodi connect failed; it's tried again at the next boot"
+fi
+
+# No address yet (no network); a forwarded port still reaches it.
+((${#urls[@]})) || urls=("http://localhost:$port (with port $port forwarded)")
+
+# For the console's login prompt, the MOTD (motd.sh), and now.
+printf '%s\n' "${urls[@]}" >"$state/urls"
+banner="$(
+    echo
+    echo "oodi is serving at:"
+    printf '  %s\n' "${urls[@]}"
+    echo "  access token: $token"
+    echo
+)"
+install -d /etc/issue.d
+install -m 0600 /dev/null /etc/issue.d/oodi.issue
+# agetty expands backslash escapes.
+printf '%s\n\n' "${banner//\\/\\\\}" >/etc/issue.d/oodi.issue
+agetty --reload 2>/dev/null || true
+echo "$banner"
+
+# The agents and their oodi hooks, after oodi is up since their downloads
+# can take long; retried at each boot until all succeed.
+if [[ ! -e "$state/agents.done" ]]; then
+    say "installing the agents (Claude Code, Antigravity, Grok Build)"
+    ok=1
+    bash "$lib/install-agents.sh" || { ok=''; say "some agents failed to install"; }
+    as_user 'oodi skill setup >/dev/null' || { ok=''; say "oodi skill setup failed"; }
+    as_user 'oodi install-fish-integration >/dev/null' || { ok=''; say "fish integration failed"; }
+    if [[ -n "$ok" ]]; then
+        touch "$state/agents.done"
+        say "agents installed; log in to each from an oodi pane"
+    else
+        say "rerun at the next boot, or now: sudo systemctl restart oodi-firstboot"
+        exit 1
+    fi
+fi

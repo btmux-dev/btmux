@@ -304,12 +304,20 @@ const PROVISION: &str = include_str!("../extras/image/provision.sh");
 /// Installs the agents (`extras/image`).
 const INSTALL_AGENTS: &str = include_str!("../extras/image/install-agents.sh");
 
+const FIRSTBOOT_DISABLED: &str = "An oodi sandbox: its server runs on the host.\n";
+
 /// The default cloud-init: the shared provisioning scripts, run from `runcmd`
 /// so their output reaches the log `LogTail` shows. Base64 keeps them out of
 /// YAML's indentation rules.
 fn cloud_init() -> String {
     use base64::Engine;
     let mut out = String::from("#cloud-config\nwrite_files:\n");
+    // On the agent image, this keeps oodi-firstboot.service from running a
+    // server in the guest: the sandbox's oodi runs on the host.
+    let disabled = base64::engine::general_purpose::STANDARD.encode(FIRSTBOOT_DISABLED);
+    out.push_str(&format!(
+        "  - path: /etc/oodi/firstboot.disabled\n    permissions: \"0644\"\n    encoding: b64\n    content: {disabled}\n"
+    ));
     let scripts = [
         ("provision.sh", PROVISION),
         ("install-agents.sh", INSTALL_AGENTS),
@@ -1117,13 +1125,78 @@ const INSTALLED_FOR: &str = "/usr/local/lib/oodi/installed-for";
 
 /// Put this oodi version at `GUEST_BIN`, then install its agent hooks.
 fn install_oodi(instance: &str) -> Result<(), String> {
-    let version = run(&["exec", instance, "-n", "--", GUEST_BIN, "version"]).unwrap_or_default();
-    let installed_for = || run(&["exec", instance, "-n", "--", "cat", INSTALLED_FOR]);
-    if version.split_whitespace().last() == Some(crate::config::VERSION)
-        || installed_for().is_ok_and(|v| v.trim() == crate::config::VERSION)
-    {
+    // One exec in the usual case: the binary's version, the host version it
+    // was installed for, and the one its hooks were set up for.
+    let probe = format!(
+        "v=$({GUEST_BIN} version 2>/dev/null | tail -n 1); i=$(cat {INSTALLED_FOR} 2>/dev/null); \
+         h=$(cd && cat {HOOKS_FOR} 2>/dev/null); printf '%s\\n%s\\n%s\\n' \"$v\" \"$i\" \"$h\""
+    );
+    let probed = run(&["exec", instance, "-n", "--", "sh", "-c", &probe]).unwrap_or_default();
+    let (version, installed_for, hooks_for) = parse_probe(&probed);
+    let current = crate::config::VERSION;
+    // The agent image bakes this binary but not the hooks.
+    if version != current && installed_for != current {
+        install_binary(instance)?;
+    } else if hooks_for == current {
         return Ok(());
     }
+    let failed = run(&[
+        "exec",
+        instance,
+        "-n",
+        "--",
+        "sh",
+        "-c",
+        &hooks_script(GUEST_BIN, crate::config::VERSION),
+    ])?;
+    if !failed.trim().is_empty() {
+        say(&format!(
+            "couldn't set up agent hooks: {}",
+            failed.trim().trim_start_matches("oodi: ")
+        ));
+    }
+    Ok(())
+}
+
+/// The guest binary's version, the host version it was installed for, and
+/// the one its hooks were set up for, from `install_oodi`'s probe.
+fn parse_probe(probed: &str) -> (&str, &str, &str) {
+    let mut lines = probed.lines().map(str::trim);
+    let version = lines
+        .next()
+        .and_then(|line| line.split_whitespace().last())
+        .unwrap_or_default();
+    (
+        version,
+        lines.next().unwrap_or_default(),
+        lines.next().unwrap_or_default(),
+    )
+}
+
+/// Where the guest records the oodi version whose hooks it set up.
+const HOOKS_FOR: &str = ".cache/oodi/hooks-for";
+
+/// Sets up agent hooks and fish's integration with `bin`, unless done for
+/// `version`. An older release, installed when this version has none, has
+/// only the install-*-hooks commands. A failed setup says why on stdout and
+/// is retried next time.
+fn hooks_script(bin: &str, version: &str) -> String {
+    format!(
+        r#"cd && [ "$(cat {HOOKS_FOR} 2>/dev/null)" = "{version}" ] && exit 0
+failed=
+if {bin} skill --help >/dev/null 2>&1; then
+  out=$({bin} skill setup --agent claude --agent codex 2>&1 >/dev/null) || {{ printf '%s\n' "$out"; failed=1; }}
+else
+  {{ {bin} install-claude-code-hooks; {bin} install-codex-hooks; }} >/dev/null 2>&1
+fi
+command -v fish >/dev/null && {bin} install-fish-integration >/dev/null
+[ -n "$failed" ] || {{ mkdir -p "$(dirname {HOOKS_FOR})" && echo {version} > {HOOKS_FOR}; }}
+true"#
+    )
+}
+
+/// Downloads (or, from a Linux host, copies) this oodi version to `GUEST_BIN`.
+fn install_binary(instance: &str) -> Result<(), String> {
     let arch = match std::env::consts::ARCH {
         "aarch64" => "aarch64",
         "x86_64" => "x86_64",
@@ -1175,24 +1248,6 @@ fn install_oodi(instance: &str) -> Result<(), String> {
         version = crate::config::VERSION
     );
     run(&["exec", instance, "-n", "--", "sh", "-c", &script])?;
-    // An older release, installed when this version has none, has only the
-    // install-*-hooks commands. A failed setup says why on stdout.
-    let hooks = format!(
-        "if {GUEST_BIN} skill --help >/dev/null 2>&1; then \
-           out=$({GUEST_BIN} skill setup --agent claude --agent codex 2>&1 >/dev/null) \
-             || printf '%s\\n' \"$out\"; \
-         else \
-           {{ {GUEST_BIN} install-claude-code-hooks; {GUEST_BIN} install-codex-hooks; }} >/dev/null 2>&1; \
-         fi; \
-         command -v fish >/dev/null && {GUEST_BIN} install-fish-integration >/dev/null; true"
-    );
-    let failed = run(&["exec", instance, "-n", "--", "sh", "-c", &hooks])?;
-    if !failed.trim().is_empty() {
-        say(&format!(
-            "couldn't set up agent hooks: {}",
-            failed.trim().trim_start_matches("oodi: ")
-        ));
-    }
     Ok(())
 }
 
@@ -1999,7 +2054,9 @@ mod tests {
     #[test]
     fn cloud_init_carries_the_shared_scripts() {
         let scripts = written_scripts(&cloud_init());
-        assert_eq!(scripts.len(), 2);
+        assert_eq!(scripts.len(), 3);
+        // The agent image's first-boot server stays off in sandboxes.
+        assert_eq!(scripts["/etc/oodi/firstboot.disabled"], FIRSTBOOT_DISABLED);
         assert_eq!(scripts["/usr/local/lib/oodi/provision.sh"], PROVISION);
         assert_eq!(
             scripts["/usr/local/lib/oodi/install-agents.sh"],
@@ -2024,6 +2081,75 @@ mod tests {
             INSTALL_AGENTS
         );
         assert!(scripts.contains_key("/etc/profile.d/oodi-vm.sh"));
+        assert!(scripts.contains_key("/etc/oodi/firstboot.disabled"));
+    }
+
+    /// Hooks are set up once per version, also when the binary was already
+    /// there (the agent image), and again after a failure.
+    #[cfg(unix)]
+    #[test]
+    fn sets_up_hooks_once_per_version() {
+        let dir = std::env::temp_dir().join(format!("oodi-hooks-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let bin = dir.join("oodi");
+        let calls = dir.join("calls");
+        let fail = dir.join("fail");
+        std::fs::write(
+            &bin,
+            format!(
+                "#!/bin/sh\necho \"$*\" >> {calls}\n[ \"$2\" = setup ] && [ -e {fail} ] && {{ echo broken >&2; exit 1; }}\nexit 0\n",
+                calls = calls.display(),
+                fail = fail.display()
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let home = dir.join("home");
+        std::fs::create_dir(&home).unwrap();
+        let run = |version: &str| {
+            let output = Command::new("sh")
+                .arg("-c")
+                .arg(hooks_script(bin.to_str().unwrap(), version))
+                .env("HOME", &home)
+                .env("PATH", "/usr/bin:/bin")
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            String::from_utf8(output.stdout).unwrap()
+        };
+        let setups = || {
+            std::fs::read_to_string(&calls)
+                .unwrap_or_default()
+                .lines()
+                .filter(|line| line.starts_with("skill setup"))
+                .count()
+        };
+        std::fs::write(&fail, "").unwrap();
+        assert_eq!(run("1.0").trim(), "broken");
+        std::fs::remove_file(&fail).unwrap();
+        assert_eq!(run("1.0"), "");
+        assert_eq!(run("1.0"), "");
+        assert_eq!(setups(), 2);
+        run("1.1");
+        assert_eq!(setups(), 3);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn parses_the_guest_probe() {
+        assert_eq!(
+            parse_probe("oodi 0.0.248\n0.0.248\n0.0.248\n"),
+            ("0.0.248", "0.0.248", "0.0.248")
+        );
+        // No binary, nothing recorded.
+        assert_eq!(parse_probe("\n\n\n"), ("", "", ""));
+        assert_eq!(parse_probe(""), ("", "", ""));
+        // A release installed for a version without one.
+        assert_eq!(
+            parse_probe("oodi 0.0.247\n0.0.248\n\n"),
+            ("0.0.247", "0.0.248", "")
+        );
     }
 
     #[test]

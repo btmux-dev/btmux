@@ -235,6 +235,12 @@ install: build
 vm *args:
     scripts/vm.sh {{args}}
 
+# Agent VM image (extras/image/build.sh): a qcow2 for amd64 or arm64 with oodi
+# from a binary or a release tag (default: latest), in target/image
+[unix]
+image arch oodi="latest":
+    extras/image/build.sh {{quote(arch)}} {{quote(oodi)}}
+
 # Kill all dev processes (vite, dev backend, concurrently)
 kill-dev:
     -pkill -f "target/debug/oodi"
