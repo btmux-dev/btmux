@@ -243,6 +243,7 @@ export function AppFrame({ children, send }: { children: ReactNode; send: (messa
                 icon={animations ? <Zap /> : <ZapOff />}
                 onClick={() => send({ type: 'update_config', update: { animations: !animations } })}
               />
+              <TailscaleButton />
               <IconButton
                 label="Settings"
                 tooltip="Settings"
@@ -409,16 +410,13 @@ function AgentsNavItem({
   );
 }
 
-/** Global status above the footer icons: the tailnet, a reconnect in progress, and the server's stats. */
+/** Global status above the footer icons: a reconnect in progress and the server's stats. */
 function FrameStatus({ className }: { className?: string }) {
   const { isCollapsed: rail } = useSideNavCollapse();
   const config = useStore((state) => state.config);
   return (
     <VStack gap={2} hAlign={rail ? 'center' : 'stretch'} paddingBlock={1} className={className} data-frame-status>
-      <HStack gap={1} vAlign="center" hAlign={rail ? 'center' : 'start'} wrap="wrap" className="empty:hidden">
-        <TailscaleButton size={rail ? 'sm' : 'row'} />
-        <ReconnectingIndicator compact={rail} />
-      </HStack>
+      <ReconnectingIndicator compact={rail} />
       <SysStatBar c={chromePalette(config?.theme ?? null)} collapsed={rail} animations={getAnimations(config)} />
     </VStack>
   );
