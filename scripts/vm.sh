@@ -38,8 +38,10 @@ vm_ip() { multipass info "$VM" | awk '/^IPv4:/ {print $2; exit}'; }
 
 # A write_files entry for stdin, base64 so YAML indentation can't break it.
 write_file() {
+    local data
+    data="$(base64)" || return 1
     printf '  - path: %s\n    permissions: "%s"\n    encoding: b64\n    content: %s\n' \
-        "$1" "$2" "$(base64 | tr -d '\n')"
+        "$1" "$2" "${data//$'\n'/}"
 }
 
 # The shared provisioning (extras/image), plus what only this VM wants.
@@ -47,13 +49,15 @@ cloud_init() {
     local lib=/usr/local/lib/oodi
     echo '#cloud-config'
     echo 'write_files:'
-    write_file "$lib/provision.sh" 0755 <"$ROOT/extras/image/provision.sh"
-    write_file "$lib/install-agents.sh" 0755 <"$ROOT/extras/image/install-agents.sh"
-    write_file /etc/profile.d/oodi-vm.sh 0644 <<'EOF'
+    write_file "$lib/provision.sh" 0755 <"$ROOT/extras/image/provision.sh" || return 1
+    write_file "$lib/install-agents.sh" 0755 <"$ROOT/extras/image/install-agents.sh" || return 1
+    write_file /etc/profile.d/oodi-vm.sh 0644 <<'EOF' || return 1
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$HOME/.bun/bin:$PATH"
 EOF
+    # runcmd is one sh script, which otherwise goes on after a failure.
     cat <<EOF
 runcmd:
+  - set -e
   - bash $lib/provision.sh
   # Run the oodi user service without an SSH session.
   - loginctl enable-linger ubuntu
@@ -64,10 +68,12 @@ EOF
 }
 
 up() {
+    local config
     case "$(vm_state)" in
         "")
+            config="$(cloud_init)" || { echo "can't generate the cloud-init" >&2; exit 1; }
             multipass launch "$IMAGE" --name "$VM" --cpus "$CPUS" --memory "$MEMORY" \
-                --disk "$DISK" --cloud-init - --timeout 1800 < <(cloud_init)
+                --disk "$DISK" --cloud-init - --timeout 1800 <<<"$config"
             ;;
         Running) ;;
         *) multipass start "$VM" ;;
@@ -76,7 +82,7 @@ up() {
     for _ in $(seq 30); do multipass exec "$VM" -- true 2>/dev/null && break; sleep 2; done
     # Status 2 is done with recoverable errors, such as Multipass's
     # interface rename on 26.04.
-    vsh 'cloud-init status --wait >/dev/null; [ $? -ne 1 ]' || {
+    vsh 'cloud-init status --wait >/dev/null; s=$?; [ $s -eq 0 ] || [ $s -eq 2 ]' || {
         echo "cloud-init failed; see /var/log/cloud-init-output.log in the VM" >&2
         exit 1
     }
@@ -153,7 +159,7 @@ case "${1:-}" in
     deploy) deploy ;;
     release) release "${2:-}" ;;
     info) info ;;
-    cloud-init) cloud_init ;;
+    cloud-init) cloud_init || exit 1 ;;
     shell) multipass shell "$VM" ;;
     stop) multipass stop "$VM" ;;
     delete) multipass delete --purge "$VM" ;;

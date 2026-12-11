@@ -320,7 +320,8 @@ fn cloud_init() -> String {
             "  - path: /usr/local/lib/oodi/{name}\n    permissions: \"0755\"\n    encoding: b64\n    content: {encoded}\n"
         ));
     }
-    out.push_str("runcmd:\n");
+    // runcmd is one sh script, which otherwise goes on after a failure.
+    out.push_str("runcmd:\n  - set -e\n");
     for (name, _) in scripts {
         out.push_str(&format!("  - bash /usr/local/lib/oodi/{name}\n"));
     }
@@ -1976,6 +1977,9 @@ mod tests {
             .iter()
             .map(|cmd| cmd.as_str().unwrap())
             .collect();
+        // cloud-init runs `runcmd` as one sh script, which would go on past
+        // a failed command and end with the last one's status.
+        assert_eq!(runcmd.first(), Some(&"set -e"));
         let mut scripts = BTreeMap::new();
         for file in doc["write_files"].as_sequence().unwrap() {
             let path = file["path"].as_str().unwrap();
