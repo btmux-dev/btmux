@@ -909,6 +909,7 @@ fn ended(reason: crate::chat::event::TurnEnd, message: Option<String>) -> Option
     let what = match reason {
         TurnEnd::Done => return None,
         TurnEnd::Interrupted => "was interrupted",
+        TurnEnd::Superseded => "was stopped for a message",
         TurnEnd::Error => "failed",
         TurnEnd::Limit => "hit a limit",
     };

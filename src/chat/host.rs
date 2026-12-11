@@ -231,13 +231,7 @@ impl Host {
         if !args.prompt.is_empty() {
             let text = args.prompt.join(" ");
             host.apply(out);
-            host.command(
-                HostCommand::Prompt {
-                    text,
-                    images: vec![],
-                },
-                true,
-            );
+            host.command(HostCommand::prompt(text), true);
         } else {
             host.apply(out);
         }
@@ -405,13 +399,7 @@ impl Host {
         let pending = self.transcript.state().pending.first().cloned();
         let Some(pending) = pending else {
             self.typed.clear();
-            self.command(
-                HostCommand::Prompt {
-                    text: text.into(),
-                    images: vec![],
-                },
-                false,
-            );
+            self.command(HostCommand::prompt(text), false);
             return;
         };
         let number = text.parse::<usize>().ok().filter(|n| *n > 0);
@@ -1054,13 +1042,7 @@ mod tests {
                 host.apply(out);
             } else if line["method"] == "turn/start" && !prompted {
                 prompted = true;
-                host.command(
-                    HostCommand::Prompt {
-                        text: "go".into(),
-                        images: vec![],
-                    },
-                    false,
-                );
+                host.command(HostCommand::prompt("go"), false);
             }
             let shown = Shown::of(host.transcript.state());
             let entry = (shown.state, shown.background);
@@ -1104,13 +1086,7 @@ mod tests {
         use crate::chat::store::Shown;
         use crate::session::AgentState::{Done, Waiting, Working};
         let mut host = host();
-        host.command(
-            HostCommand::Prompt {
-                text: "go".into(),
-                images: vec![],
-            },
-            false,
-        );
+        host.command(HostCommand::prompt("go"), false);
         let mut seen = Vec::new();
         let mut show = |host: &Host| {
             let shown = Shown::of(host.transcript.state());
@@ -1190,13 +1166,7 @@ mod tests {
                 host.driver.receive(line, &mut out);
                 host.apply(out);
             } else if line["method"] == "session/prompt" {
-                host.command(
-                    HostCommand::Prompt {
-                        text: "go".into(),
-                        images: vec![],
-                    },
-                    false,
-                );
+                host.command(HostCommand::prompt("go"), false);
             }
             let shown = Shown::of(host.transcript.state());
             let entry = (shown.state, shown.background);

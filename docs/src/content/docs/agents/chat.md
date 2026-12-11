@@ -37,14 +37,27 @@ sets up, as panes get it.
 ## Using a chat
 
 Type in the message box and press Enter; Shift+Enter starts a new line. Paste
-or drop images to send them with the message. While the agent works:
+or drop images to send them with the message. While the agent works, a
+message can go to it two ways:
 
-- A message sent to Claude Code or Codex steers the turn: the agent reads it
-  after the tool call it's running, or, if it was too late for the turn,
-  answers it in a turn of its own right after. A message sent to Antigravity
-  CLI or Grok Build waits for the turn to end. The message box says which
-  (**Steer the turn…** or **Queue a message…**). A Codex model or effort
-  change takes effect on the next turn.
+| Key          | Does                                                                   |
+| ------------ | ---------------------------------------------------------------------- |
+| `Enter`      | Steers the turn (Claude Code, Codex), or queues the message (others)   |
+| `Ctrl+Enter` | Sends now: stops the turn, and the agent answers the message at once   |
+| `Cmd+Enter`  | The same, on macOS                                                     |
+
+- A steering message reaches Claude Code or Codex after the tool call it's
+  running, or, if it was too late for the turn, the agent answers it in a
+  turn of its own right after. A message sent to Antigravity CLI or Grok
+  Build waits for the turn to end. The message box says which (**Steer the
+  turn** or **Queue a message**). A Codex model or effort change takes
+  effect on the next turn.
+- A message sent now ends the turn, which shows **Stopped for the next
+  message**, and the agent starts a new turn for it, ahead of queued
+  messages. Claude Code lets a running tool call finish first; the
+  others are asked to cancel it, as **Stop** does. On touch screens, **Send now** beside the send
+  button does the same. With no turn running, `Ctrl+Enter` sends as Enter
+  does.
 - Esc in the message box, or **Stop**, interrupts the turn.
 - A permission request shows the options the agent offers, and a question
   its choices and a box for another answer. The first answer from any client
@@ -238,6 +251,19 @@ arrives; if so, the chat stays running into the turn Claude Code starts for
 it. A task that borrowed the agent ends its turn with an interrupt that also
 cancels such messages (`cancel_queued`). Codex gets the message as
 `turn/steer`; ACP agents get it once the turn ends.
+
+A message sent now is the prompt command's `delivery: "now"` (`steer` is
+the default). Claude Code gets it with `"priority": "now"`: it ends the turn
+(a result whose `terminal_reason` is `aborted_streaming` or, after the
+running tool call, `aborted_tools`) and starts one for the message by
+itself, which the driver counts as for a steering message. Codex gets
+`turn/interrupt`, then `turn/start` with the message once the turn
+completes; nothing steers the stopped turn meanwhile. Codex drops steering
+input it accepted but hadn't taken into the turn when it is interrupted, so
+steers carry a client message id, and those not yet echoed by a user
+message item are sent again after the message. ACP agents get
+`session/cancel`, then `session/prompt` once the cancelled prompt returns,
+before other queued messages.
 
 The context comes from each agent's own report: for Claude Code, the input,
 cache creation, and cache read tokens of the last main-agent message (as its

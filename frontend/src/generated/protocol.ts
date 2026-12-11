@@ -208,7 +208,7 @@ export type Question = {
 id: string, header: string | null, question: string, options: Array<QuestionOption>, multi_select: boolean, };
 
 // prettier-ignore
-export type TurnEnd = "done" | "interrupted" | "error" | "limit";
+export type TurnEnd = "done" | "interrupted" | "error" | "limit" | "superseded";
 
 // prettier-ignore
 export type TurnUsage = { input_tokens: number | null, output_tokens: number | null, cached_tokens: number | null, cost_usd: number | null, };
@@ -257,9 +257,13 @@ export type ChatEvent = { "type": "user_message", text: string,
  */
 images: number,
 /**
- * Sent while a turn ran: queued, or steering it (Codex).
+ * Sent while a turn ran: queued, or steering it (Claude, Codex).
  */
 queued: boolean,
+/**
+ * Sent while a turn ran, stopping it to be answered at once.
+ */
+now: boolean,
 /**
  * Not typed: the prompt the chat was started with.
  */
@@ -280,9 +284,13 @@ at: number, } & ({ "type": "user_message", text: string,
  */
 images: number,
 /**
- * Sent while a turn ran: queued, or steering it (Codex).
+ * Sent while a turn ran: queued, or steering it (Claude, Codex).
  */
 queued: boolean,
+/**
+ * Sent while a turn ran, stopping it to be answered at once.
+ */
+now: boolean,
 /**
  * Not typed: the prompt the chat was started with.
  */
@@ -315,7 +323,14 @@ text: string | null,
 answers: { [key in string]: string }, };
 
 // prettier-ignore
-export type HostCommand = { "type": "prompt", text: string, images: Array<ChatImage>, } | { "type": "interrupt" } | { "type": "halt" } | { "type": "answer", request_id: string,
+export type Delivery = "steer" | "now";
+
+// prettier-ignore
+export type HostCommand = { "type": "prompt", text: string, images: Array<ChatImage>,
+/**
+ * What a prompt sent during a turn does to it.
+ */
+delivery: Delivery, } | { "type": "interrupt" } | { "type": "halt" } | { "type": "answer", request_id: string,
 /**
  * The chosen permission option.
  */

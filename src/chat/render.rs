@@ -59,8 +59,14 @@ impl Printer {
             _ => self.close(&mut out),
         }
         match event {
-            ChatEvent::UserMessage { text, queued, .. } => {
-                let queued = if *queued { " (sent during a turn)" } else { "" };
+            ChatEvent::UserMessage {
+                text, queued, now, ..
+            } => {
+                let queued = match (*queued, *now) {
+                    (_, true) => " (sent now)",
+                    (true, _) => " (sent during a turn)",
+                    _ => "",
+                };
                 let _ = write!(
                     out,
                     "\r\n{BOLD}{CYAN}›{RESET} {BOLD}{}{RESET}{DIM}{queued}{RESET}\r\n",
@@ -162,6 +168,7 @@ impl Printer {
                 let (color, label) = match reason {
                     TurnEnd::Done => (DIM, "done"),
                     TurnEnd::Interrupted => (YELLOW, "interrupted"),
+                    TurnEnd::Superseded => (DIM, "stopped for the next message"),
                     TurnEnd::Error => (RED, "error"),
                     TurnEnd::Limit => (RED, "limit reached"),
                 };

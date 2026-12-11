@@ -600,7 +600,7 @@ pub async fn close(state: &AppState, pane_id: Uuid) -> Result<(), String> {
 /// Refuses commands too big to pass on.
 pub fn check_command(command: &HostCommand) -> Result<(), String> {
     match command {
-        HostCommand::Prompt { text, images } => {
+        HostCommand::Prompt { text, images, .. } => {
             if text.len() > MAX_PROMPT {
                 return Err("the message exceeds 256 KiB".into());
             }
@@ -782,7 +782,11 @@ mod tests {
 
     #[test]
     fn commands_are_bounded() {
-        let prompt = |text: String, images| HostCommand::Prompt { text, images };
+        let prompt = |text: String, images| HostCommand::Prompt {
+            text,
+            images,
+            delivery: Default::default(),
+        };
         assert!(check_command(&prompt("hi".into(), vec![])).is_ok());
         assert!(check_command(&prompt(" ".into(), vec![])).is_err());
         assert!(check_command(&prompt("x".repeat(MAX_PROMPT + 1), vec![])).is_err());

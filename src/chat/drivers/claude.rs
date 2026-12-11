@@ -8,8 +8,8 @@ use serde_json::{json, Value};
 
 use super::{headline, report_context, text_of, Driver, Options, Out, Permissions};
 use crate::chat::event::{
-    Answer, BackgroundKind, BackgroundTask, ChatEvent, ContextUsage, FileEdit, HostCommand,
-    Location, ModeInfo, OptionKind, PermissionOption, PlanEntry, PlanStatus, Question,
+    Answer, BackgroundKind, BackgroundTask, ChatEvent, ContextUsage, Delivery, FileEdit,
+    HostCommand, Location, ModeInfo, OptionKind, PermissionOption, PlanEntry, PlanStatus, Question,
     QuestionOption, ResetKind, SessionInfo, SlashCommand, ToolKind, ToolStatus, TurnEnd, TurnUsage,
 };
 
@@ -35,11 +35,17 @@ pub struct Claude {
     /// The text of prompts written during a turn that Claude hasn't
     /// replayed yet, i.e. taken into a turn: each runs after this one's result.
     unread: VecDeque<String>,
+    /// The prompt that opened this turn, until Claude replays it, so its
+    /// replay doesn't take a later identical prompt's place in `unread`.
+    opening: Option<String>,
     /// This turn was started for unread prompts, and how many it replayed.
     owed: bool,
     replayed: u32,
     /// Until when that turn may take to start, until Claude shows it.
     owed_until: Option<std::time::Instant>,
+    /// A prompt sent now (`priority: "now"`) stops this turn: Claude ends it
+    /// at once, or after the running tool call, and starts one for it.
+    superseding: bool,
     pending: HashMap<String, Pending>,
     /// Text and thinking blocks seen per API message, streamed and final.
     streamed: HashMap<String, (u32, u32)>,
@@ -98,9 +104,11 @@ impl Claude {
             running: false,
             interrupting: false,
             unread: VecDeque::new(),
+            opening: None,
             owed: false,
             replayed: 0,
             owed_until: None,
+            superseding: false,
             pending: HashMap::new(),
             streamed: HashMap::new(),
             finals: HashMap::new(),
@@ -287,7 +295,13 @@ impl Claude {
         out.event(ChatEvent::Background { tasks });
     }
 
-    fn prompt(&mut self, text: String, images: Vec<crate::chat::event::ChatImage>, out: &mut Out) {
+    fn prompt(
+        &mut self,
+        text: String,
+        images: Vec<crate::chat::event::ChatImage>,
+        now: bool,
+        out: &mut Out,
+    ) {
         let mut content = vec![json!({ "type": "text", "text": text })];
         for image in images {
             content.push(json!({
@@ -295,12 +309,16 @@ impl Claude {
                 "source": { "type": "base64", "media_type": image.mime, "data": image.data },
             }));
         }
-        out.write(json!({
+        let mut line = json!({
             "type": "user",
             "message": { "role": "user", "content": content },
             "parent_tool_use_id": null,
             "session_id": self.session,
-        }));
+        });
+        if now {
+            line["priority"] = json!("now");
+        }
+        out.write(line);
         self.start_turn(out);
     }
 
@@ -445,6 +463,10 @@ impl Claude {
         // Matched by text, as the prompt that opened the turn is replayed too.
         if line["isReplay"] == true {
             let text = text_of(&line["message"]["content"]);
+            if self.opening.as_ref() == Some(&text) {
+                self.opening = None;
+                return;
+            }
             if let Some(at) = self.unread.iter().position(|unread| *unread == text) {
                 self.unread.remove(at);
                 self.replayed += 1;
@@ -488,8 +510,14 @@ impl Claude {
                     .as_array()
                     .map(|errors| text_of(&Value::Array(errors.clone())))
             });
+        let superseded = std::mem::take(&mut self.superseding)
+            && result["terminal_reason"]
+                .as_str()
+                .is_some_and(|reason| reason.starts_with("aborted"));
         let reason = if self.interrupting {
             TurnEnd::Interrupted
+        } else if superseded {
+            TurnEnd::Superseded
         } else if subtype.starts_with("error_max") {
             TurnEnd::Limit
         } else if subtype != "success" || result["is_error"] == true {
@@ -519,19 +547,24 @@ impl Claude {
         }
         self.running = false;
         self.interrupting = false;
+        self.opening = None;
         self.streaming = None;
         self.streamed.clear();
         self.finals.clear();
         out.event(ChatEvent::TurnEnded {
             reason,
             usage: Some(usage),
-            message: (reason != TurnEnd::Done).then_some(message).flatten(),
+            message: (!matches!(reason, TurnEnd::Done | TurnEnd::Superseded))
+                .then_some(message)
+                .flatten(),
         });
         // Prompts that came too late for this turn run in turns of their own,
         // which Claude starts by itself: shown running from now, never done.
-        if !self.unread.is_empty() {
+        // So does one sent now, even if Claude replayed it before this result.
+        if !self.unread.is_empty() || superseded {
             self.start_turn(out);
-            self.owed = true;
+            // Owed to unread prompts, whose replays it counts.
+            self.owed = !self.unread.is_empty();
             self.owed_until = Some(std::time::Instant::now() + OWED_WAIT);
         }
     }
@@ -1090,24 +1123,37 @@ impl Driver for Claude {
 
     fn command(&mut self, command: HostCommand, out: &mut Out) -> Result<(), String> {
         match command {
-            HostCommand::Prompt { text, images } => {
+            HostCommand::Prompt {
+                text,
+                images,
+                delivery,
+            } => {
                 // Written at once: Claude takes a prompt sent during a turn
-                // into it at the next tool boundary, else runs it after.
-                let queued = self.running;
+                // into it at the next tool boundary, else runs it after. One
+                // sent now ends the turn instead, and runs in the next.
+                let during = self.running;
+                let now = during && delivery == Delivery::Now;
                 out.event(ChatEvent::UserMessage {
                     text: text.clone(),
                     images: images.len() as u32,
-                    queued,
+                    queued: during && !now,
+                    now,
                     automated: false,
                 });
-                if queued {
+                if during {
                     self.unread.push_back(text.clone());
+                } else if !text.starts_with('/') {
+                    // Slash commands aren't replayed.
+                    self.opening = Some(text.clone());
                 }
-                self.prompt(text, images, out);
+                self.superseding |= now;
+                self.prompt(text, images, now, out);
             }
             // `cancel_queued` also drops prompts Claude hasn't taken in.
             HostCommand::Halt => {
                 self.unread.clear();
+                self.opening = None;
+                self.superseding = false;
                 if self.running {
                     self.interrupting = true;
                     self.control(
@@ -1180,6 +1226,8 @@ impl Driver for Claude {
         {
             self.owed_until = None;
             self.unread.clear();
+            self.opening = None;
+            self.superseding = false;
             self.running = false;
             out.event(ChatEvent::TurnEnded {
                 reason: if std::mem::take(&mut self.interrupting) {
@@ -1323,15 +1371,7 @@ mod tests {
     fn streams_text_tools_edits_and_turn_ends() {
         let mut claude = driver();
         let mut out = Out::default();
-        claude
-            .command(
-                HostCommand::Prompt {
-                    text: "go".into(),
-                    images: vec![],
-                },
-                &mut out,
-            )
-            .unwrap();
+        claude.command(HostCommand::prompt("go"), &mut out).unwrap();
         assert!(matches!(out.events[1], ChatEvent::TurnStarted));
         let events = fixtures::replay(&mut claude, "claude-edit.jsonl");
         let deltas: String = events
@@ -1485,15 +1525,7 @@ mod tests {
     fn interrupts_end_the_turn_as_interrupted() {
         let mut claude = driver();
         let mut out = Out::default();
-        claude
-            .command(
-                HostCommand::Prompt {
-                    text: "go".into(),
-                    images: vec![],
-                },
-                &mut out,
-            )
-            .unwrap();
+        claude.command(HostCommand::prompt("go"), &mut out).unwrap();
         claude.command(HostCommand::Interrupt, &mut out).unwrap();
         assert_eq!(out.writes[1]["request"]["subtype"], "interrupt");
         let events = fixtures::replay(&mut claude, "claude-interrupt.jsonl");
@@ -1513,10 +1545,7 @@ mod tests {
         claude.command(HostCommand::Halt, &mut out).unwrap();
         assert!(out.writes.is_empty() && out.events.is_empty());
         for text in ["go", "then this"] {
-            let prompt = HostCommand::Prompt {
-                text: text.into(),
-                images: vec![],
-            };
+            let prompt = HostCommand::prompt(text);
             claude.command(prompt, &mut out).unwrap();
         }
         // Written at once, not held back, with its images.
@@ -1528,6 +1557,7 @@ mod tests {
         let with_image = HostCommand::Prompt {
             text: "look".into(),
             images: vec![image],
+            delivery: Default::default(),
         };
         claude.command(with_image, &mut out).unwrap();
         let content = &out.writes[2]["message"]["content"];
@@ -1545,13 +1575,7 @@ mod tests {
     fn prompted() -> Claude {
         let mut claude = driver();
         claude
-            .command(
-                HostCommand::Prompt {
-                    text: "go".into(),
-                    images: vec![],
-                },
-                &mut Out::default(),
-            )
+            .command(HostCommand::prompt("go"), &mut Out::default())
             .unwrap();
         claude
     }
@@ -1585,6 +1609,19 @@ mod tests {
             .collect()
     }
 
+    /// A recorded prompt as the command that wrote it.
+    fn prompt_of(line: &Value) -> HostCommand {
+        HostCommand::Prompt {
+            text: text_of(&line["message"]["content"]),
+            images: vec![],
+            delivery: if line["priority"] == "now" {
+                Delivery::Now
+            } else {
+                Delivery::Steer
+            },
+        }
+    }
+
     /// Replays a recorded session, sending its prompts through `command`
     /// (an interrupt as `Halt`): returns the events and the driver's writes.
     fn drive(claude: &mut Claude, name: &str) -> (Vec<ChatEvent>, Vec<Value>) {
@@ -1593,10 +1630,7 @@ mod tests {
             if incoming {
                 claude.receive(line, &mut out);
             } else if line["type"] == "user" {
-                let prompt = HostCommand::Prompt {
-                    text: text_of(&line["message"]["content"]),
-                    images: vec![],
-                };
+                let prompt = prompt_of(&line);
                 claude.command(prompt, &mut out).unwrap();
             } else if line["request"]["subtype"] == "interrupt" {
                 claude.command(HostCommand::Halt, &mut out).unwrap();
@@ -1649,10 +1683,7 @@ mod tests {
                     gaps.push(claude.running());
                 }
             } else if line["type"] == "user" {
-                let prompt = HostCommand::Prompt {
-                    text: text_of(&line["message"]["content"]),
-                    images: vec![],
-                };
+                let prompt = HostCommand::prompt(text_of(&line["message"]["content"]));
                 claude.command(prompt, &mut out).unwrap();
             }
             events.append(&mut out.events);
@@ -1661,6 +1692,153 @@ mod tests {
         assert_eq!(gaps, [true, false]);
         assert_eq!(outline(&events), ["start", "end Done", "start", "end Done"]);
         assert!(claude.unread.is_empty() && claude.deadline().is_none());
+    }
+
+    #[test]
+    fn prompts_sent_now_end_the_turn_and_run_in_the_next() {
+        for name in ["claude-now-tools.jsonl", "claude-now-streaming.jsonl"] {
+            let mut claude = driver();
+            let mut out = Out::default();
+            let mut gaps = Vec::new();
+            let mut events = Vec::new();
+            for (incoming, line) in fixtures::load(name) {
+                if incoming {
+                    let result = line["type"] == "result";
+                    claude.receive(line, &mut out);
+                    if result {
+                        gaps.push(claude.running());
+                    }
+                } else if line["type"] == "user" {
+                    let prompt = prompt_of(&line);
+                    claude.command(prompt, &mut out).unwrap();
+                }
+                events.append(&mut out.events);
+            }
+            // Written once, with its priority.
+            let prompts: Vec<_> = out.writes.iter().filter(|w| w["type"] == "user").collect();
+            assert_eq!(prompts.len(), 2, "{name}");
+            assert!(prompts[0].get("priority").is_none());
+            assert_eq!(prompts[1]["priority"], "now");
+            let flags: Vec<_> = events
+                .iter()
+                .filter_map(|e| match e {
+                    ChatEvent::UserMessage { queued, now, .. } => Some((*queued, *now)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(flags, [(false, false), (false, true)], "{name}");
+            // Superseded, never done or interrupted, and running throughout.
+            assert_eq!(
+                outline(&events),
+                ["start", "end Superseded", "start", "end Done"],
+                "{name}"
+            );
+            assert!(events.iter().all(|e| !matches!(
+                e,
+                ChatEvent::TurnEnded {
+                    message: Some(_),
+                    ..
+                }
+            )));
+            assert_eq!(gaps, [true, false], "{name}");
+            assert!(claude.unread.is_empty() && claude.deadline().is_none());
+            assert!(!claude.superseding);
+        }
+    }
+
+    #[test]
+    fn the_opening_replay_leaves_an_identical_prompt_sent_now_unread() {
+        let mut claude = driver();
+        let mut out = Out::default();
+        let session = claude.session.clone();
+        claude
+            .command(HostCommand::prompt("same"), &mut out)
+            .unwrap();
+        let now = HostCommand::Prompt {
+            text: "same".into(),
+            images: vec![],
+            delivery: Delivery::Now,
+        };
+        claude.command(now, &mut out).unwrap();
+        let replay = json!({
+            "type": "user",
+            "message": { "role": "user", "content": [{ "type": "text", "text": "same" }] },
+            "session_id": session,
+            "isReplay": true,
+        });
+        claude.receive(replay.clone(), &mut out);
+        assert_eq!(claude.unread.len(), 1);
+        let mut out = Out::default();
+        claude.receive(
+            json!({ "type": "result", "subtype": "success", "terminal_reason": "aborted_streaming" }),
+            &mut out,
+        );
+        assert_eq!(outline(&out.events), ["end Superseded", "start"]);
+        claude.receive(replay, &mut out);
+        assert!(claude.unread.is_empty());
+    }
+
+    #[test]
+    fn a_prompt_sent_now_replayed_before_the_result_still_keeps_the_chat_running() {
+        let mut claude = prompted();
+        let mut out = Out::default();
+        let now = HostCommand::Prompt {
+            text: "stop".into(),
+            images: vec![],
+            delivery: Delivery::Now,
+        };
+        claude.command(now, &mut out).unwrap();
+        let replay = json!({
+            "type": "user",
+            "message": { "role": "user", "content": [{ "type": "text", "text": "stop" }] },
+            "isReplay": true,
+        });
+        claude.receive(replay, &mut out);
+        assert!(claude.unread.is_empty());
+        let mut out = Out::default();
+        claude.receive(
+            json!({ "type": "result", "subtype": "success", "terminal_reason": "aborted_tools" }),
+            &mut out,
+        );
+        assert_eq!(outline(&out.events), ["end Superseded", "start"]);
+        assert!(claude.deadline().is_some() && !claude.owed);
+    }
+
+    #[test]
+    fn prompts_sent_now_between_turns_are_ordinary() {
+        let mut claude = driver();
+        let mut out = Out::default();
+        let now = HostCommand::Prompt {
+            text: "go".into(),
+            images: vec![],
+            delivery: Delivery::Now,
+        };
+        claude.command(now, &mut out).unwrap();
+        assert!(out.writes[0].get("priority").is_none());
+        assert!(matches!(
+            out.events[0],
+            ChatEvent::UserMessage {
+                queued: false,
+                now: false,
+                ..
+            }
+        ));
+        assert!(!claude.superseding && claude.unread.is_empty());
+        // A turn that finished before Claude read it ends done.
+        claude.command(HostCommand::prompt("x"), &mut out).unwrap();
+        let now = HostCommand::Prompt {
+            text: "y".into(),
+            images: vec![],
+            delivery: Delivery::Now,
+        };
+        claude.command(now, &mut out).unwrap();
+        let mut out = Out::default();
+        claude.receive(
+            json!({ "type": "result", "subtype": "success", "terminal_reason": "completed" }),
+            &mut out,
+        );
+        assert_eq!(outline(&out.events), ["end Done", "start"]);
+        assert!(!claude.superseding);
     }
 
     #[test]
@@ -1681,10 +1859,7 @@ mod tests {
         let session = |claude: &Claude| claude.session.clone();
         let mut claude = prompted();
         let mut out = Out::default();
-        let prompt = |text: &str| HostCommand::Prompt {
-            text: text.into(),
-            images: vec![],
-        };
+        let prompt = |text: &str| HostCommand::prompt(text);
         // A slash command isn't replayed: its own turn still ends.
         claude.command(prompt("/context"), &mut out).unwrap();
         let result =
@@ -2110,10 +2285,7 @@ mod tests {
     fn late_suggestions_for_older_turns_and_sessions_are_dropped() {
         let mut claude = driver();
         let mut out = Out::default();
-        let prompt = |text: &str| HostCommand::Prompt {
-            text: text.into(),
-            images: vec![],
-        };
+        let prompt = |text: &str| HostCommand::prompt(text);
         claude
             .command(prompt("suggest something"), &mut out)
             .unwrap();

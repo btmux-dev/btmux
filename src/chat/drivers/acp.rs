@@ -10,9 +10,9 @@ use serde_json::{json, Value};
 
 use super::{headline, kind_from, text_of, Driver, Options, Out, Permissions};
 use crate::chat::event::{
-    Answer, BackgroundKind, BackgroundTask, ChatEvent, FileEdit, HostCommand, Location, ModeInfo,
-    OptionKind, PermissionOption, PlanEntry, PlanStatus, SessionInfo, SlashCommand, ToolStatus,
-    TurnEnd, TurnUsage,
+    Answer, BackgroundKind, BackgroundTask, ChatEvent, Delivery, FileEdit, HostCommand, Location,
+    ModeInfo, OptionKind, PermissionOption, PlanEntry, PlanStatus, SessionInfo, SlashCommand,
+    ToolStatus, TurnEnd, TurnUsage,
 };
 
 const MAX_OUTPUT: usize = crate::chat::transcript::MAX_OUTPUT;
@@ -149,6 +149,10 @@ pub struct Acp {
     cancelling: bool,
     /// Prompts sent while one runs, sent when it ends.
     queue: VecDeque<(String, Vec<crate::chat::event::ChatImage>)>,
+    /// Prompts sent now at the queue's front, ahead of the rest.
+    now_queued: usize,
+    /// The running turn is cancelled for a prompt sent now.
+    superseding: bool,
     /// Permission requests by our string form of their id.
     pending: HashMap<String, Value>,
     /// The streamed message and thought, and how many came before.
@@ -190,6 +194,7 @@ impl Acp {
     /// Reports why no session opened, dropping prompts waiting for one.
     fn fail(&mut self, message: String, out: &mut Out) {
         let unsent = std::mem::take(&mut self.queue).len();
+        self.now_queued = 0;
         let message = match unsent {
             0 => message,
             1 => format!("{message}. A message wasn't sent."),
@@ -220,6 +225,8 @@ impl Acp {
             prompt: None,
             cancelling: false,
             queue: VecDeque::new(),
+            now_queued: 0,
+            superseding: false,
             pending: HashMap::new(),
             message: None,
             thought: None,
@@ -307,6 +314,7 @@ impl Acp {
         }
         self.turns += 1;
         self.cancelling = false;
+        self.now_queued = self.now_queued.saturating_sub(1);
         self.prompt_queue_id = None;
         let id = self.request(
             "session/prompt",
@@ -570,6 +578,13 @@ impl Acp {
         self.own_turn = false;
         self.quiet_until = None;
         self.cancelling = false;
+        let reason = match reason {
+            TurnEnd::Interrupted if std::mem::take(&mut self.superseding) => TurnEnd::Superseded,
+            reason => {
+                self.superseding = false;
+                reason
+            }
+        };
         out.event(ChatEvent::TurnEnded {
             reason,
             usage,
@@ -1147,7 +1162,11 @@ impl Driver for Acp {
 
     fn command(&mut self, command: HostCommand, out: &mut Out) -> Result<(), String> {
         match command {
-            HostCommand::Prompt { text, images } => {
+            HostCommand::Prompt {
+                text,
+                images,
+                delivery,
+            } => {
                 if let Some(error) = &self.failed {
                     return Err(super::refused(error));
                 }
@@ -1158,13 +1177,25 @@ impl Driver for Acp {
                 }
                 let busy = self.running();
                 let queued = busy || self.phase != Phase::Ready;
+                let now = busy && delivery == Delivery::Now && self.session.is_some();
                 out.event(ChatEvent::UserMessage {
                     text: text.clone(),
                     images: images.len() as u32,
-                    queued: busy,
+                    queued: busy && !now,
+                    now,
                     automated: false,
                 });
-                if queued {
+                if now {
+                    // Cancelled, then sent once the cancelled prompt
+                    // returns, after earlier ones sent now.
+                    let at = self.now_queued.min(self.queue.len());
+                    self.queue.insert(at, (text, images));
+                    self.now_queued += 1;
+                    self.superseding = true;
+                    if !self.cancelling {
+                        return self.command(HostCommand::Interrupt, out);
+                    }
+                } else if queued {
                     self.queue.push_back((text, images));
                 } else {
                     self.send_prompt(text, images, out);
@@ -1172,6 +1203,8 @@ impl Driver for Acp {
             }
             HostCommand::Halt => {
                 self.queue.clear();
+                self.now_queued = 0;
+                self.superseding = false;
                 if self.session.is_some() && self.running() {
                     return self.command(HostCommand::Interrupt, out);
                 }
@@ -1299,14 +1332,7 @@ mod tests {
         let mut acp = Acp::new(Flavor::Agy, Options::default());
         let mut out = Out::default();
         for text in ["first", "second", "third"] {
-            acp.command(
-                HostCommand::Prompt {
-                    text: text.into(),
-                    images: vec![],
-                },
-                &mut out,
-            )
-            .unwrap();
+            acp.command(HostCommand::prompt(text), &mut out).unwrap();
         }
         acp.opened(&json!({ "sessionId": "s" }), &mut out);
         for id in 1..=3 {
@@ -1329,10 +1355,7 @@ mod tests {
         let mut acp = Acp::new(Flavor::Agy, Options::default());
         let mut out = Out::default();
         acp.start(&mut out);
-        let prompt = || HostCommand::Prompt {
-            text: "hi".into(),
-            images: vec![],
-        };
+        let prompt = || HostCommand::prompt("hi");
         acp.command(prompt(), &mut out).unwrap();
         let initialize = out.writes[0]["id"].clone();
         acp.receive(json!({ "id": initialize, "result": {} }), &mut out);
@@ -1374,14 +1397,7 @@ mod tests {
                     .as_str()
                     .unwrap()
                     .to_string();
-                acp.command(
-                    HostCommand::Prompt {
-                        text,
-                        images: vec![],
-                    },
-                    &mut out,
-                )
-                .unwrap();
+                acp.command(HostCommand::prompt(text), &mut out).unwrap();
             } else if line["method"] == "session/cancel" {
                 acp.command(HostCommand::Interrupt, &mut out).unwrap();
             } else if line["method"] == "session/set_model" {
@@ -1777,10 +1793,7 @@ mod tests {
     }
 
     fn prompt() -> HostCommand {
-        HostCommand::Prompt {
-            text: "hi".into(),
-            images: vec![],
-        }
+        HostCommand::prompt("hi")
     }
 
     /// A Grok chat whose session opened on `current`.
@@ -2027,14 +2040,7 @@ mod tests {
             .iter()
             .any(|w| w["method"] == "session/set_mode" && w["params"]["modeId"] == "accept-edits"));
         for text in ["a", "b"] {
-            acp.command(
-                HostCommand::Prompt {
-                    text: text.into(),
-                    images: vec![],
-                },
-                &mut out,
-            )
-            .unwrap();
+            acp.command(HostCommand::prompt(text), &mut out).unwrap();
         }
         let prompts = || {
             out.writes
@@ -2061,6 +2067,103 @@ mod tests {
                 .count(),
             2
         );
+    }
+
+    #[test]
+    fn prompts_sent_now_cancel_the_turn_and_go_first() {
+        let (mut acp, _) = opened_in(Permissions::Auto, "default", &["default"]);
+        let mut out = Out::default();
+        let send = |acp: &mut Acp, text: &str, delivery, out: &mut Out| {
+            let prompt = HostCommand::Prompt {
+                text: text.into(),
+                images: vec![],
+                delivery,
+            };
+            acp.command(prompt, out).unwrap();
+        };
+        // With no turn running, a prompt sent now is an ordinary one.
+        send(&mut acp, "a", Delivery::Now, &mut out);
+        assert!(!out.writes.iter().any(|w| w["method"] == "session/cancel"));
+        send(&mut acp, "queued", Delivery::Steer, &mut out);
+        send(&mut acp, "now", Delivery::Now, &mut out);
+        send(&mut acp, "now too", Delivery::Now, &mut out);
+        let flags: Vec<_> = out
+            .events
+            .iter()
+            .filter_map(|e| match e {
+                ChatEvent::UserMessage { queued, now, .. } => Some((*queued, *now)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            flags,
+            [(false, false), (true, false), (false, true), (false, true)]
+        );
+        let cancels = |out: &Out| {
+            out.writes
+                .iter()
+                .filter(|w| w["method"] == "session/cancel")
+                .count()
+        };
+        assert_eq!(cancels(&out), 1);
+        let prompts = |out: &Out| -> Vec<(Value, String)> {
+            out.writes
+                .iter()
+                .filter(|w| w["method"] == "session/prompt")
+                .map(|w| {
+                    let text = w["params"]["prompt"][0]["text"].as_str().unwrap();
+                    (w["id"].clone(), text.to_owned())
+                })
+                .collect()
+        };
+        assert_eq!(prompts(&out).len(), 1);
+        let id = prompts(&out)[0].0.clone();
+        out.events.clear();
+        acp.receive(
+            json!({"jsonrpc": "2.0", "id": id, "result": {"stopReason": "cancelled"}}),
+            &mut out,
+        );
+        assert!(matches!(
+            out.events.as_slice(),
+            [
+                ChatEvent::TurnEnded {
+                    reason: TurnEnd::Superseded,
+                    message: None,
+                    ..
+                },
+                ChatEvent::TurnStarted,
+            ]
+        ));
+        // Then each in turn: those sent now first, in order.
+        let mut texts = Vec::new();
+        for _ in 0..3 {
+            let (id, text) = prompts(&out).pop().unwrap();
+            texts.push(text);
+            acp.receive(
+                json!({"jsonrpc": "2.0", "id": id, "result": {"stopReason": "end_turn"}}),
+                &mut out,
+            );
+        }
+        assert_eq!(texts, ["now", "now too", "queued"]);
+        assert_eq!(cancels(&out), 1);
+        let ends: Vec<_> = out
+            .events
+            .iter()
+            .filter_map(|e| match e {
+                ChatEvent::TurnEnded { reason, .. } => Some(*reason),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            ends,
+            [
+                TurnEnd::Superseded,
+                TurnEnd::Done,
+                TurnEnd::Done,
+                TurnEnd::Done
+            ]
+        );
+        assert!(!acp.running());
     }
 
     #[test]

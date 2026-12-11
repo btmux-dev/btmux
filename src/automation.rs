@@ -638,10 +638,7 @@ async fn chat_prompt(
         if let Some(reason) = refuse.and_then(|refuse| refuse(&mgr)) {
             return Err(Error::Conflict(reason.into()));
         }
-        let command = crate::chat::event::HostCommand::Prompt {
-            text: text.into(),
-            images: Vec::new(),
-        };
+        let command = crate::chat::event::HostCommand::prompt(text);
         crate::chat::sockets::check_command(&command).map_err(Error::Invalid)?;
         let sent_after = mgr.chats.last_seq(pane_id).unwrap_or(0);
         mgr.chats

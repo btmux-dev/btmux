@@ -197,16 +197,19 @@ async function claude() {
   let initialized = false;
   const queue: string[] = [];
   let running = false;
+  // A prompt sent with `priority: "now"` ends the turn, as Claude Code does.
+  let superseded = false;
   const init = () => {
     if (initialized) return;
     initialized = true;
     send({ type: 'system', subtype: 'init', session_id: session, model, permissionMode: mode, slash_commands: ['review', 'compact'] });
   };
   const stream = (event: unknown) => send({ type: 'stream_event', event, session_id: session });
-  const result = (subtype: string, isError: boolean, text?: string) =>
+  const result = (subtype: string, isError: boolean, text?: string, terminal = 'completed') =>
     send({
       type: 'result',
       subtype,
+      terminal_reason: terminal,
       is_error: isError,
       result: text ?? '',
       session_id: session,
@@ -352,6 +355,11 @@ async function claude() {
   }
   function finish(text?: string) {
     running = false;
+    if (superseded) {
+      superseded = false;
+      result('success', false, '', 'aborted_tools');
+      return next();
+    }
     if (interrupted) result('error_during_execution', true);
     else result('success', false, 'Done.');
     if (!interrupted && suggests && text && /suggest/i.test(text))
@@ -402,8 +410,12 @@ async function claude() {
       const content = message.message.content;
       const text = typeof content === 'string' ? content : content.filter((c: { type: string }) => c.type === 'text').map((c: { text: string }) => c.text).join('');
       const images = typeof content === 'string' ? 0 : content.filter((c: { type: string }) => c.type === 'image').length;
-      log({ prompt: text, images });
-      if (running) queue.push(text);
+      log({ prompt: text, images, ...(message.priority ? { priority: message.priority } : {}) });
+      if (running && message.priority === 'now') {
+        queue.unshift(text);
+        superseded = true;
+        interrupt();
+      } else if (running) queue.push(text);
       else void run(text);
     }
   }

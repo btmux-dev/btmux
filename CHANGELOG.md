@@ -8,6 +8,13 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Added
+
+- Chats send a message now with Ctrl+Enter (also Cmd+Enter on macOS) or
+  **Send now** while the agent works: the turn stops and the agent answers
+  the message at once. Enter still steers or queues it
+  ([#360](https://github.com/oodi-dev/oodi/pull/360)).
+
 ### Changed
 
 - The native editor shows diagnostics' messages at the end of their lines by

@@ -127,6 +127,9 @@ pub enum TurnEnd {
     Error,
     /// A turn, token, or usage limit stopped it.
     Limit,
+    /// Stopped for a message sent with `Delivery::Now`, which the next
+    /// turn answers.
+    Superseded,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -273,9 +276,12 @@ pub enum ChatEvent {
         /// Images sent with it; their data stays with the agent.
         #[serde(default)]
         images: u32,
-        /// Sent while a turn ran: queued, or steering it (Codex).
+        /// Sent while a turn ran: queued, or steering it (Claude, Codex).
         #[serde(default)]
         queued: bool,
+        /// Sent while a turn ran, stopping it to be answered at once.
+        #[serde(default)]
+        now: bool,
         /// Not typed: the prompt the chat was started with.
         #[serde(default)]
         automated: bool,
@@ -457,6 +463,9 @@ pub enum HostCommand {
         text: String,
         #[serde(default)]
         images: Vec<ChatImage>,
+        /// What a prompt sent during a turn does to it.
+        #[serde(default)]
+        delivery: Delivery,
     },
     Interrupt,
     /// Ends the running turn, if any, and drops queued prompts, as when a
@@ -478,6 +487,31 @@ pub enum HostCommand {
     },
     Stop,
     ContinueInTui,
+}
+
+/// What a prompt sent while a turn runs does. With no turn running, both
+/// start one.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub enum Delivery {
+    /// Reaches the agent at its next tool boundary (Claude, Codex), else
+    /// waits for the turn to end (ACP).
+    #[default]
+    Steer,
+    /// Stops the turn; the agent answers it at once.
+    Now,
+}
+
+impl HostCommand {
+    /// A prompt without images, steering a running turn.
+    pub fn prompt(text: impl Into<String>) -> Self {
+        Self::Prompt {
+            text: text.into(),
+            images: Vec::new(),
+            delivery: Delivery::Steer,
+        }
+    }
 }
 
 /// Host to server.

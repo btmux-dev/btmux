@@ -38,7 +38,8 @@ import { Token } from '@astryxdesign/core/Token';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { Check, CheckCircle2, Circle, CircleDot, Ellipsis, ImageIcon, Sigma, SquareTerminal } from 'lucide-react';
-import type { AgentCli, AgentModels, ChatImage, PaneChat } from '../generated/protocol';
+import type { AgentCli, AgentModels, ChatImage, Delivery, PaneChat } from '../generated/protocol';
+import { IS_MAC } from '../lib/nvimKeys';
 import { chatConnection, type ChatConnectionState } from '../lib/chat/connection';
 import { ChatContext } from './ChatContext';
 import { ChatScrollButton } from './ChatScrollButton';
@@ -69,6 +70,8 @@ const MAX_PROMPT_BYTES = 256 * 1024;
 /** Base64 grows by a third; the server takes 10 MiB. */
 const MAX_IMAGE_BYTES = 7 * 1024 * 1024;
 const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+/** Sends a message now, stopping the running turn. */
+const SEND_NOW_KEY = IS_MAC ? 'Cmd+Enter' : 'Ctrl+Enter';
 const draftKey = (chat: string) => `oodi-chat-draft:${chat}`;
 
 const models = new Map<AgentCli, Promise<AgentModels>>();
@@ -346,7 +349,7 @@ export function ChatSurface({
             root={root}
             inputRef={inputRef}
             suggestion={config?.chat_prompt_suggestions === false ? null : (view?.suggestion ?? null)}
-            onSend={(text, images) => connection.send({ type: 'prompt', text, images })}
+            onSend={(text, images, delivery) => connection.send({ type: 'prompt', text, images, delivery })}
             onStop={() => connection.send({ type: 'interrupt' })}
             taskAgent={taskAgent}
             onClose={(onError) => connection.closePane(onError)}
@@ -569,9 +572,13 @@ const RowView = memo(function RowView({
         <ChatMessage sender="user" data-chat-row="user">
           <ChatMessageBubble
             metadata={
-              row.queued || row.images ? (
+              row.queued || row.now || row.images ? (
                 <Text size="sm" color="secondary">
-                  {[row.queued && 'Sent during a turn', row.images && `${row.images} image${row.images > 1 ? 's' : ''}`]
+                  {[
+                    row.queued && 'Sent during a turn',
+                    row.now && 'Sent now',
+                    row.images && `${row.images} image${row.images > 1 ? 's' : ''}`,
+                  ]
                     .filter(Boolean)
                     .join(' · ')}
                 </Text>
@@ -618,9 +625,11 @@ const RowView = memo(function RowView({
         <ChatSystemMessage data-chat-row="turn">
           {row.reason === 'interrupted'
             ? 'Interrupted'
-            : row.reason === 'limit'
-              ? `Stopped at a limit${row.message ? `: ${row.message}` : ''}`
-              : `The turn failed${row.message ? `: ${row.message}` : ''}`}
+            : row.reason === 'superseded'
+              ? 'Stopped for the next message'
+              : row.reason === 'limit'
+                ? `Stopped at a limit${row.message ? `: ${row.message}` : ''}`
+                : `The turn failed${row.message ? `: ${row.message}` : ''}`}
         </ChatSystemMessage>
       );
     case 'error':
@@ -1170,7 +1179,7 @@ function Composer({
   inputRef: React.RefObject<ChatComposerInputHandle | null>;
   /** The agent's guess at the next prompt. */
   suggestion: string | null;
-  onSend: (text: string, images: ChatImage[]) => boolean;
+  onSend: (text: string, images: ChatImage[], delivery: Delivery) => boolean;
   onStop: () => void;
   /** Its task's chat, which Ctrl+C doesn't close. */
   taskAgent: boolean;
@@ -1257,7 +1266,8 @@ function Composer({
     setImages((prev) => [...prev, ...attached].slice(0, MAX_IMAGES));
   };
 
-  const submit = (value: string) => {
+  // `now` stops a running turn to answer the message at once.
+  const submit = (value: string, delivery: Delivery = 'steer') => {
     const text = value.trim();
     if (!live || (!text && !images.length)) return;
     if (new TextEncoder().encode(text).length > MAX_PROMPT_BYTES) {
@@ -1268,6 +1278,7 @@ function Composer({
       !onSend(
         text,
         images.map(({ mime, data }) => ({ mime, data })),
+        running ? delivery : 'steer',
       )
     ) {
       useStore.getState().showToast('The chat is reconnecting; try again', 'error');
@@ -1304,6 +1315,27 @@ function Composer({
     event.preventDefault();
     acceptGhost();
   };
+  // Ctrl+Enter (Cmd+Enter on macOS too) sends now while a turn runs;
+  // otherwise it sends as Enter does. Taken in the capture phase, before an
+  // open `/` or `@` menu would take the Enter as a pick.
+  const onSendNowKey = (event: React.KeyboardEvent) => {
+    const target = event.target as HTMLElement;
+    if (
+      !running ||
+      event.key !== 'Enter' ||
+      event.shiftKey ||
+      event.altKey ||
+      !(event.ctrlKey || (IS_MAC && event.metaKey)) ||
+      // An IME may still be using the key, as the composer inputs check.
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      (target !== mobileInput.current && !target.closest?.('[data-chat-input]'))
+    )
+      return;
+    event.preventDefault();
+    event.stopPropagation();
+    submit(draft, 'now');
+  };
   const closeKeys = useCloseKeys({
     connected,
     // A crashed host can leave a turn running in an ended chat.
@@ -1326,13 +1358,16 @@ function Composer({
       : !live
         ? 'The agent isn’t running'
         : running
-          ? view?.agent === 'codex' || view?.agent === 'claude'
-            ? 'Steer the turn…'
-            : 'Queue a message…'
+          ? `${view?.agent === 'codex' || view?.agent === 'claude' ? 'Steer the turn' : 'Queue a message'}${touch ? '' : `, or ${SEND_NOW_KEY} to send now`}…`
           : `Message ${agentName(view?.agent ?? 'claude')}…`;
   const showStop = live && running && !hasMessage;
   return (
-    <VStack onKeyDownCapture={closeKeys.onKeyDownCapture}>
+    <VStack
+      onKeyDownCapture={(event) => {
+        onSendNowKey(event);
+        if (!event.isPropagationStopped()) closeKeys.onKeyDownCapture(event);
+      }}
+    >
       <ChatComposer
         density="balanced"
         elevation="none"
@@ -1354,6 +1389,11 @@ function Composer({
                   </span>
                 ))}
               {!phone && <ChatDictationButton dictation={dictation} size="sm" />}
+              {running && hasMessage && (
+                <Tooltip content={`Stop the turn and send this message (${SEND_NOW_KEY})`}>
+                  <Button label="Send now" size="sm" variant="secondary" onClick={() => submit(draft, 'now')} />
+                </Tooltip>
+              )}
               {running && hasMessage && <ChatSendButton isStopShown onStop={onStop} />}
             </>
           )

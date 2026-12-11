@@ -2580,6 +2580,7 @@ mod tests {
             text: "a draft of mine".into(),
             images: 0,
             queued: false,
+            now: false,
             automated: false,
         };
         let event = SeqEvent {

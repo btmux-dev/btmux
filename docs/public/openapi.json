@@ -6599,7 +6599,11 @@
               },
               "queued": {
                 "type": "boolean",
-                "description": "Sent while a turn ran: queued, or steering it (Codex)."
+                "description": "Sent while a turn ran: queued, or steering it (Claude, Codex)."
+              },
+              "now": {
+                "type": "boolean",
+                "description": "Sent while a turn ran, stopping it to be answered at once."
               },
               "automated": {
                 "type": "boolean",
@@ -13940,7 +13944,8 @@
           "done",
           "interrupted",
           "error",
-          "limit"
+          "limit",
+          "superseded"
         ]
       },
       "TurnUsage": {

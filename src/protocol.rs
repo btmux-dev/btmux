@@ -61,6 +61,7 @@ fn generated_protocol_is_current() {
         crate::chat::event::SeqEvent::decl(&config),
         crate::chat::event::ChatImage::decl(&config),
         crate::chat::event::Answer::decl(&config),
+        crate::chat::event::Delivery::decl(&config),
         crate::chat::event::HostCommand::decl(&config),
         crate::chat::drivers::Permissions::decl(&config),
         crate::chat::transcript::LastTurn::decl(&config),
