@@ -92,6 +92,7 @@ const ALIASES: Record<string, string> = {
   yml: 'yaml',
   html: 'xml',
   htm: 'xml',
+  svg: 'xml',
   vue: 'xml',
   svelte: 'xml',
   kt: 'kotlin',

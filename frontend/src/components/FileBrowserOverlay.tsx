@@ -10,7 +10,7 @@ import { DIVIDER_TOUCH_TARGET, useSidebarResize } from '@/hooks/useSidebarResize
 import { useFileStore } from '@/state/fileStore';
 import { useStore } from '@/state/store';
 import { FileTree } from './files/FileTree';
-import { FilePreview } from './files/FilePreview';
+import { FilePreview, renderedKind } from './files/FilePreview';
 import { Breadcrumb } from './files/Breadcrumb';
 import { GitModeHeader } from './files/GitModeHeader';
 import { filterGitLog } from '@/lib/gitGraph';
@@ -47,7 +47,6 @@ import type {
 } from '@/protocol/file-messages';
 import type { ClientMessage } from '@/protocol/messages';
 import { openInEditor } from '../lib/openInEditor';
-import { isHtmlFile } from './files/previews/HtmlPreview';
 import { smartCase } from '@/lib/smartCase';
 
 const MEDIA_EXTENSIONS = new Set([
@@ -120,7 +119,7 @@ export function FileBrowserOverlay({ cwd, sessionId, paneId, send, onClose }: Fi
   const showDotFiles = useFileStore((s) => s.showDotFiles);
   const showIgnored = useFileStore((s) => s.showIgnored);
   const wrapLines = useFileStore((s) => s.wrapLines);
-  const htmlSource = useFileStore((s) => s.htmlSource);
+  const previewSource = useFileStore((s) => s.previewSource);
   const selectedFile = useFileStore((s) => s.selectedFile);
   const isGitMode = useFileStore((s) => s.isGitMode);
   const gitView = useFileStore((s) => s.gitView);
@@ -1424,7 +1423,8 @@ export function FileBrowserOverlay({ cwd, sessionId, paneId, send, onClose }: Fi
           break;
         case 'v':
           e.preventDefault();
-          if (isHtmlFile(store.getState().selectedFile)) store.getState().setHtmlSource(!store.getState().htmlSource);
+          if (renderedKind(store.getState().selectedFile))
+            store.getState().setPreviewSource(!store.getState().previewSource);
           break;
         case 'g':
           e.preventDefault();
@@ -1622,8 +1622,8 @@ export function FileBrowserOverlay({ cwd, sessionId, paneId, send, onClose }: Fi
             { keys: ['ctrl+n', 'ctrl+p'], label: focusedEntryIsDir ? `depth (${treeDepth})` : 'navigate' },
             ...BROWSE_HINTS.slice(0, -1),
             { keys: ['w'], label: wrapLines ? 'wrap: on' : 'wrap: off' },
-            ...(isHtmlFile(selectedFile)
-              ? [{ keys: ['v'], label: htmlSource ? 'html: source' : 'html: rendered' }]
+            ...(renderedKind(selectedFile)
+              ? [{ keys: ['v'], label: `${renderedKind(selectedFile)}: ${previewSource ? 'source' : 'rendered'}` }]
               : []),
             ...BROWSE_HINTS.slice(-1),
           ];
