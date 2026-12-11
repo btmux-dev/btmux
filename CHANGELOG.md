@@ -8,6 +8,11 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Changed
+
+- An epic's planner works on a branch named after the epic,
+  `epic-N-planner` (worktree `<repo>-epic-N-planner`), not `ws-N`.
+
 ## [0.0.246] - 2026-12-11
 
 ### Moving from btmux
