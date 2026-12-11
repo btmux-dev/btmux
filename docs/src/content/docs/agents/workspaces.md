@@ -34,8 +34,8 @@ It fills in the repository of the pane you were in.
 | Title       | How the list shows it; empty, the prompt's first line, else the branch                             |
 
 A new branch is named `ws-N` after the workspace's number (`W12` is on
-`ws-12`); an [epic's planner](epics.md#the-planner)'s is named after its
-epic instead (`epic-3-planner` for E3). A branch by name checks out that
+`ws-12`); an epic's [planner](epics.md#the-planner) gets one named after
+its epic instead (`epic-3-planner` for E3). A branch by name checks out that
 branch if it exists, locally or on `origin`, and creates it from the base
 branch if not. A local branch that already existed is yours: cleanup never
 deletes it. For a branch only on `origin`, such as a pull request's to
