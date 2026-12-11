@@ -38,12 +38,12 @@ import {
   docsPane,
   epicProgress,
   epicStatus,
+  epicTasks,
   formatTokens,
   plannerState,
   plannerWorkspace,
   progressText,
   tokenLevel,
-  epicTasks,
   unfinished,
   type EpicStatus,
   type PlannerState,
@@ -431,7 +431,10 @@ export function EpicPage({ epic, tasks, now, request, send, taskRow, onNewTask, 
                 )}
               </HStack>
               {mine.length ? (
-                <TaskGroups groups={groups} row={taskRow} />
+                // Spaced as on the Tasks page.
+                <VStack gap={3}>
+                  <TaskGroups groups={groups} row={taskRow} />
+                </VStack>
               ) : (
                 <EmptyState
                   icon={<Icon icon={ListTodo} size="lg" color="secondary" />}
