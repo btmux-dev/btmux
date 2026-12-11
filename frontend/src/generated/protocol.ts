@@ -2124,7 +2124,15 @@ merge_armed: boolean,
  * oodi marked the pull request ready, or is about to. Older tasks
  * didn't record this.
  */
-marked_ready: boolean | null, attention: Attention | null,
+marked_ready: boolean | null,
+/**
+ * The pull request heads oodi told the user were ready to merge.
+ */
+ready_notified: Array<string>,
+/**
+ * oodi told the user the pull request merged.
+ */
+merged_notified: boolean, attention: Attention | null,
 /**
  * When the task waited for the user outside its steps, as when its
  * pull request's checks failed, oldest first.
@@ -2236,7 +2244,15 @@ merge_armed: boolean,
  * oodi marked the pull request ready, or is about to. Older tasks
  * didn't record this.
  */
-marked_ready: boolean | null, attention: Attention | null,
+marked_ready: boolean | null,
+/**
+ * The pull request heads oodi told the user were ready to merge.
+ */
+ready_notified: Array<string>,
+/**
+ * oodi told the user the pull request merged.
+ */
+merged_notified: boolean, attention: Attention | null,
 /**
  * When the task waited for the user outside its steps, as when its
  * pull request's checks failed, oldest first.

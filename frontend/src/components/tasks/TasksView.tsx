@@ -70,7 +70,6 @@ import {
   formatStepUsage,
   formatTimeSpent,
   groupTasks,
-  taskGroup,
   matchesTaskFilter,
   taskWorkspace,
   mergeSummary,
@@ -91,6 +90,7 @@ import {
   waitingSummary,
   deadDependencies,
   waitingCount,
+  waitsOnUser,
   type RowProgress,
   type RowTiming,
   type TaskRow,
@@ -285,11 +285,9 @@ export function TasksView({
   const now = useNow(15_000);
   const timelineKeys = useRef<TimelineKeys>(null);
   const timeline = layout === 'timeline';
-  // Needs you lists only what waits on the user; the rest still resolve dependencies.
-  const listed = useMemo(
-    () => (needsYou ? tasks.filter((task) => taskGroup(task) === 'attention') : tasks),
-    [tasks, needsYou],
-  );
+  // Needs you lists only what waits on the user (needing them, or ready to merge); the
+  // rest still resolve dependencies.
+  const listed = useMemo(() => (needsYou ? tasks.filter(waitsOnUser) : tasks), [tasks, needsYou]);
   const shown = useMemo(
     () => listed.filter((task) => matchesTaskFilter(task, taskWorkspace(task, workspaces), filter)),
     [listed, workspaces, filter],
@@ -445,7 +443,7 @@ export function TasksView({
         <EmptyState
           icon={<Icon icon={ListTodo} size="lg" color="secondary" />}
           title="Nothing needs you"
-          description="Tasks that wait on you, such as a question from an agent or a pull request to merge, show here."
+          description="Tasks that wait on you, such as a question from an agent or a pull request ready to merge, show here."
         />
       ) : (
         <EmptyState
