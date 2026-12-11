@@ -544,7 +544,6 @@ mod tests {
     #[cfg(unix)]
     mod fake {
         use super::*;
-        use std::os::unix::fs::PermissionsExt;
         use std::path::Path;
 
         pub const STATUS: &str = r#"{"BackendState":"Running","Self":{"DNSName":"box.tail1.ts.net."},"CertDomains":["box.tail1.ts.net"]}"#;
@@ -561,15 +560,9 @@ mod tests {
 
         impl Cli {
             pub fn new(config: &str) -> Self {
-                let dir =
-                    std::env::temp_dir().join(format!("oodi-tailscale-{}", uuid::Uuid::new_v4()));
-                std::fs::create_dir_all(&dir).unwrap();
-                std::fs::write(dir.join("status.json"), STATUS).unwrap();
-                std::fs::write(dir.join("serve.json"), config).unwrap();
                 // `serve --bg` writes the route, then waits while `pause` exists,
                 // as the daemon can keep a route before the command returns.
-                let script = r#"#!/bin/sh
-dir=$(dirname "$0")
+                let script = r#"dir=$(dirname "$0")
 echo "$*" >> "$dir/calls"
 case "$*" in
   "status --json") cat "$dir/status.json" ;;
@@ -582,15 +575,16 @@ case "$*" in
   *) exit 1 ;;
 esac
 "#;
-                let path = dir.join("tailscale");
-                std::fs::write(&path, script).unwrap();
-                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+                // Written by a child, else running it can fail with ETXTBSY.
+                let (dir, _) = crate::health::tests::test_script(script, 0o755);
+                std::fs::write(dir.join("status.json"), STATUS).unwrap();
+                std::fs::write(dir.join("serve.json"), config).unwrap();
                 Self { dir }
             }
 
             pub fn tailscale(&self, port: u16) -> Tailscale {
                 Tailscale::new(
-                    vec![self.dir.join("tailscale")],
+                    vec![self.dir.join("tool")],
                     SocketAddr::from(([127, 0, 0, 1], port)),
                     Some(self.dir.join("state.tailscale")),
                 )
@@ -647,7 +641,7 @@ esac
     async fn keeps_owning_its_route_without_a_marker() {
         let cli = fake::Cli::new("{}");
         let tailscale = Tailscale::new(
-            vec![cli.path("tailscale")],
+            vec![cli.path("tool")],
             SocketAddr::from(([127, 0, 0, 1], 8004)),
             None,
         );
