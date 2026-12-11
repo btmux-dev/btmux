@@ -98,7 +98,8 @@ function CpuBars({ cpu, c }: { cpu: number[]; c: ChromePalette }) {
       data-cpu-plot
       style={{
         display: 'flex',
-        gap: bars.length > 24 ? 0 : '1px',
+        // Even dense columns keep a gap, so equal loads don't merge into one strip.
+        gap: '1px',
         height: `${CPU_H}px`,
         flex: 1,
         minWidth: 0,

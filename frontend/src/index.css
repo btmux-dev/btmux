@@ -523,7 +523,8 @@
 }
 .btm-tailscale-row:focus-visible {
   outline: 2px solid var(--color-text-primary);
-  outline-offset: 1px;
+  /* Inside: the nav clips a ring past the button's start. */
+  outline-offset: -2px;
 }
 .btm-timeline-seg:focus-visible {
   outline: 2px solid var(--color-text-primary);

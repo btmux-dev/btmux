@@ -1345,12 +1345,15 @@ try {
       bars: bars.length,
       right: Math.max(...bars.map((bar) => bar.right)),
       narrowest: Math.min(...bars.map((bar) => bar.width)),
+      tightest: Math.min(...bars.slice(1).map((bar, i) => bar.left - bars[i].right)),
       average: document.querySelector('[data-cpu-average]')!.getBoundingClientRect().left,
       nav: document.querySelector('nav.btm-side-nav')!.getBoundingClientRect().right,
     };
   });
   assert(plot.bars > 0 && plot.bars <= 48, `the CPU plot draws ${plot.bars} bars`);
   assert(plot.narrowest >= 1, `a CPU bar is ${plot.narrowest}px wide`);
+  // Equal loads stay separate bars rather than one strip.
+  assert(plot.tightest >= 0.9, `CPU bars ${plot.tightest}px apart`);
   assert(plot.right <= plot.average && plot.right <= plot.nav, `CPU bars overflow: ${JSON.stringify(plot)}`);
   await cores.close();
 
