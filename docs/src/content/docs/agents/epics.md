@@ -74,8 +74,10 @@ Select an epic to show its page (`/agents/epics/3`):
   at the view's full height, when they are at least 50rem wide. While it
   has focus, keys go to the planner; `<prefix> + <prefix>` sends the prefix
   to it.
-- **Tasks**: the epic's tasks; click one to open it on the Tasks page. **New
-  task** opens the form with the epic chosen.
+- **Tasks**: the epic's tasks, in the Tasks page's [groups](tasks.md)
+  (Needs you, Drafts, Running, …, Finished), oldest first within each, the
+  order a planner creates them in; click one to open it on the Tasks page.
+  **New task** opens the form with the epic chosen.
 - **Docs**: the docs in the order prompts quote them, those included in full
   apart from those by reference, each with its tokens and an **Included**
   switch. **New doc** creates one and commits it, refused for a path Git

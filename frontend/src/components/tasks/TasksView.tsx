@@ -14,7 +14,7 @@ import {
 } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
-import { List, ListItem } from '@astryxdesign/core/List';
+import { ListItem } from '@astryxdesign/core/List';
 import { Button } from '@astryxdesign/core/Button';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Text, useTruncation } from '@astryxdesign/core/Text';
@@ -23,7 +23,6 @@ import { InfoTip } from '@astryxdesign/core/InfoTip';
 import { Link } from '@astryxdesign/core/Link';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Icon } from '@astryxdesign/core/Icon';
-import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Stepper, Step as StepperStep } from '@astryxdesign/core/Stepper';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
@@ -57,7 +56,6 @@ import {
   PERMISSIONS_TIP,
   STAGE_COLORS,
   STAGE_LABELS,
-  TASK_GROUP_LABELS,
   agentLabel,
   canChangeStages,
   capFinished,
@@ -93,7 +91,6 @@ import {
   waitingSummary,
   deadDependencies,
   waitingCount,
-  GROUP_DOT,
   type RowProgress,
   type RowTiming,
   type TaskRow,
@@ -110,6 +107,7 @@ import { FORGES, changeRef } from '../ForgeBadge';
 import { TaskAgent } from './TaskAgent';
 import { AgentSplit } from './AgentSplit';
 import { EpicBadge } from './EpicBadge';
+import { TaskGroups } from './TaskGroups';
 import { RouterLink } from '../RouterLink';
 import { agentsTabPath, epicPath, taskPath, workspacePath } from '../../lib/views';
 import { EpicTokens } from './EpicPage';
@@ -473,24 +471,7 @@ export function TasksView({
   const list = (
     <VStack gap={3}>
       {toolbar}
-      {groups.map(([group, members]) => (
-        <List
-          key={group}
-          density="compact"
-          data-task-group={group}
-          header={
-            <HStack gap={2} vAlign="center">
-              <StatusDot variant={GROUP_DOT[group]} label={TASK_GROUP_LABELS[group]} />
-              <Text type="label">{TASK_GROUP_LABELS[group]}</Text>
-              <Text type="supporting" color="secondary" hasTabularNumbers data-task-group-count={group}>
-                {members.length + (group === 'finished' ? hiddenFinished : 0)}
-              </Text>
-            </HStack>
-          }
-        >
-          {members.map((task) => taskRow(task))}
-        </List>
-      ))}
+      <TaskGroups groups={groups} row={taskRow} hiddenFinished={hiddenFinished} />
       {hiddenFinished > 0 && <ShowMoreFinished hidden={hiddenFinished} onShow={showMoreFinished} />}
     </VStack>
   );

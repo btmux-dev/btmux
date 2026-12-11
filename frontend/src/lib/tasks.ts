@@ -107,10 +107,17 @@ export function taskGroup(task: Task): TaskGroup {
   }
 }
 
-/** Tasks by group in display order, newest first within a group, skipping empty groups. */
-export function groupTasks(tasks: Task[]): [TaskGroup, Task[]][] {
+/**
+ * Tasks by group in display order, skipping empty groups: newest first within a group,
+ * or oldest first (`order: 'oldest'`), as an epic lists its plan.
+ */
+export function groupTasks(
+  tasks: Task[],
+  { order = 'newest' }: { order?: 'newest' | 'oldest' } = {},
+): [TaskGroup, Task[]][] {
   const groups = new Map<TaskGroup, Task[]>();
-  for (const task of [...tasks].sort((a, b) => b.id - a.id)) {
+  const sign = order === 'newest' ? -1 : 1;
+  for (const task of [...tasks].sort((a, b) => sign * (a.id - b.id))) {
     const group = taskGroup(task);
     groups.set(group, [...(groups.get(group) ?? []), task]);
   }

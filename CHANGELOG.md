@@ -27,6 +27,9 @@ actions, saved state, and API types can change in any release.
   cancel rule beside the status. The section's heading counts what the task
   still waits for, and the tasks it blocks are links
   ([#350](https://github.com/oodi-dev/oodi/pull/350)).
+- An epic page's Tasks tab groups its tasks as the Tasks page does (Needs
+  you, Drafts, Running, …, Finished), oldest first within each group
+  ([#351](https://github.com/oodi-dev/oodi/pull/351)).
 
 ### Fixed
 

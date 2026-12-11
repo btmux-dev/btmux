@@ -38,6 +38,7 @@ import {
   docsPane,
   epicProgress,
   epicStatus,
+  epicTasks,
   formatTokens,
   plannerState,
   plannerWorkspace,
@@ -50,6 +51,8 @@ import {
 import { CompactionCard, DiffFiles, fetchJson } from './EpicCompaction';
 import { AgentSplit } from './AgentSplit';
 import { TaskAgent } from './TaskAgent';
+import { TaskGroups } from './TaskGroups';
+import { groupTasks } from '../../lib/tasks';
 
 type Section = 'tasks' | 'docs' | 'history';
 
@@ -147,7 +150,9 @@ export function EpicTokens({ tokens, label }: { tokens: number; label?: string }
 
 /** An epic's page: where it stands, its group actions, its tasks, its docs, and their history. */
 export function EpicPage({ epic, tasks, now, request, send, taskRow, onNewTask, onDeleted, back, onGoToPane }: Props) {
-  const mine = useMemo(() => tasks.filter((t) => t.epic === epic.id).sort((a, b) => a.id - b.id), [tasks, epic.id]);
+  const mine = useMemo(() => epicTasks(epic.id, tasks), [tasks, epic.id]);
+  // In plan order within each group: a planner creates tasks in the order they run.
+  const groups = useMemo(() => groupTasks(mine, { order: 'oldest' }), [mine]);
   const progress = epicProgress(mine);
   const status = epicStatus(epic, mine);
   const [section, setSection] = useState<Section>('tasks');
@@ -426,7 +431,10 @@ export function EpicPage({ epic, tasks, now, request, send, taskRow, onNewTask, 
                 )}
               </HStack>
               {mine.length ? (
-                <List density="compact">{mine.map(taskRow)}</List>
+                // Spaced as on the Tasks page.
+                <VStack gap={3}>
+                  <TaskGroups groups={groups} row={taskRow} />
+                </VStack>
               ) : (
                 <EmptyState
                   icon={<Icon icon={ListTodo} size="lg" color="secondary" />}
