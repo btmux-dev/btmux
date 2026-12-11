@@ -696,6 +696,8 @@ mod tests {
             promoted: false,
             epic: None,
             epic_logged: None,
+            ready_notified: None,
+            merged_notified: false,
         };
         let workspace = crate::workspaces::Workspace {
             repo_root: Some("/r".into()),

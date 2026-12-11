@@ -8,6 +8,13 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Added
+
+- Tasks notify you when their pull request is ready for you to merge
+  (again after each new commit that becomes ready) and once it merged.
+  Needs you lists tasks ready to merge too, in their own group, and counts
+  them.
+
 ### Changed
 
 - The side nav's tailnet button is now an icon among those at its

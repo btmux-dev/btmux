@@ -7,7 +7,7 @@ import type {
   TaskView as Task,
   Workspace,
 } from '../generated/protocol';
-import { mergeable, taskGroup } from './tasks';
+import { mergeable, needsYouCount } from './tasks';
 
 /** Where an epic stands: open while a task is unfinished, idle once all finished (or before it has any). */
 export type EpicStatus = 'open' | 'idle' | 'closed';
@@ -61,7 +61,7 @@ export function epicStatus(epic: Pick<EpicView, 'state'>, tasks: Task[]): EpicSt
 export const EPIC_STATUS_LABELS: Record<EpicStatus, string> = { open: 'Open', idle: 'Idle', closed: 'Closed' };
 
 /** Tasks that wait for the user. */
-export const needsYou = (tasks: Task[]) => tasks.filter((task) => taskGroup(task) === 'attention').length;
+export const needsYou = needsYouCount;
 
 /** "~18k tokens", "~850 tokens": counts are estimates. */
 export function formatTokens(tokens: number): string {

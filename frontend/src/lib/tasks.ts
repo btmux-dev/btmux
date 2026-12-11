@@ -164,7 +164,13 @@ export function capFinished(
   };
 }
 
-export const needsYouCount = (tasks: Task[]) => tasks.filter((task) => taskGroup(task) === 'attention').length;
+/** Whether the task waits on the user, as Needs you lists it: it needs them, or it's ready for them to merge. */
+export function waitsOnUser(task: Task): boolean {
+  const group = taskGroup(task);
+  return group === 'attention' || group === 'ready';
+}
+
+export const needsYouCount = (tasks: Task[]) => tasks.filter(waitsOnUser).length;
 
 export const AGENT_CLIS: { value: AgentCli; label: string }[] = [
   { value: 'claude', label: 'Claude Code' },

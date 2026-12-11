@@ -167,7 +167,7 @@ a count of what it holds that's still open:
 
 | Page                       | Shows                                                    | Count                       |
 | -------------------------- | -------------------------------------------------------- | --------------------------- |
-| **Needs you**              | The tasks waiting on you: the Tasks page, filtered       | Tasks needing you           |
+| **Needs you**              | The tasks waiting on you: the Tasks page, filtered       | Tasks needing you or ready to merge |
 | [Epics](epics.md)          | Groups of tasks with shared docs                         | Open epics                  |
 | [Tasks](tasks.md)          | Every task, with its steps and agents                    | Unfinished tasks            |
 | [Workspaces](workspaces.md) | Worktrees oodi set up for tasks, planners, and you     | Active workspaces           |

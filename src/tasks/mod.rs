@@ -930,6 +930,12 @@ pub struct Task {
     /// didn't record this.
     #[serde(default)]
     pub marked_ready: Option<bool>,
+    /// The pull request head oodi last told the user was ready to merge.
+    #[serde(default)]
+    pub ready_notified: Option<String>,
+    /// oodi told the user the pull request merged.
+    #[serde(default)]
+    pub merged_notified: bool,
     /// oodi is asking the forge to merge, or taking a merge back, so other
     /// merge actions and cancelling wait.
     #[serde(skip)]
@@ -2400,6 +2406,8 @@ fn checked(spec: TaskSpec, config: &crate::config::TasksConfig) -> Result<Task, 
         promoted: false,
         epic: None,
         epic_logged: None,
+        ready_notified: None,
+        merged_notified: false,
     })
 }
 
