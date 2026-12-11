@@ -8006,7 +8006,7 @@
           },
           "first_line": {
             "type": "string",
-            "description": "Its first non-empty line, as by-reference docs are listed."
+            "description": "How prompts list it by reference: its first non-empty line, but a\nfixed description for `log.md` (see `docs::describe`)."
           }
         }
       },
@@ -8065,7 +8065,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Docs quoted by path and first line rather than in full, by path in\nthe folder; all others are included.",
+            "description": "Docs quoted by path and first line rather than in full, by path in\nthe folder; all others are included. New epics start with `log.md`.",
             "uniqueItems": true
           },
           "created_at": {
@@ -11686,7 +11686,7 @@
       },
       "Quoted": {
         "type": "object",
-        "description": "What a prompt quoted from an epic: its docs at `commit`, those in\n`by_reference` by path and first line only. Saved with the step, so a\nstep resumed after a restart quotes the same, whatever changed since.",
+        "description": "What a prompt quoted from an epic: its docs at `commit`, those in\n`by_reference` by path and first line only, and, with `log.md` by\nreference, the log entries of `dependencies`. Saved with the step, so a\nstep resumed after a restart quotes the same, whatever changed since.",
         "required": [
           "epic",
           "commit"
@@ -11705,13 +11705,20 @@
             },
             "uniqueItems": true
           },
+          "dependencies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/u64"
+            },
+            "description": "The task's direct dependencies in the epic, whose log entries it\nquotes while `log.md` is by reference."
+          },
           "tokens": {
             "type": [
               "integer",
               "null"
             ],
             "format": "int64",
-            "description": "Estimated tokens of the docs it quoted in full.",
+            "description": "Estimated tokens of the docs and log entries it quoted in full.",
             "minimum": 0
           }
         }

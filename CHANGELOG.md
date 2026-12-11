@@ -16,6 +16,10 @@ actions, saved state, and API types can change in any release.
   Claude Code reads it after the tool call it's running, rather than after
   the whole turn
   ([#358](https://github.com/oodi-dev/oodi/pull/358)).
+- New epics list `log.md` by reference, described by its number of entries,
+  and a task's prompt quotes the log entries of the tasks it depends on.
+  Include the log in full with its **Included** switch
+  ([#357](https://github.com/oodi-dev/oodi/pull/357)).
 
 ### Fixed
 

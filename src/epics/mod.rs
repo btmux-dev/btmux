@@ -70,7 +70,7 @@ pub struct Epic {
     #[serde(default)]
     pub planner: Option<Planner>,
     /// Docs quoted by path and first line rather than in full, by path in
-    /// the folder; all others are included.
+    /// the folder; all others are included. New epics start with `log.md`.
     #[serde(default)]
     pub by_reference: BTreeSet<String>,
     /// Unix seconds.
@@ -121,7 +121,8 @@ pub struct Doc {
     pub tokens: u64,
     /// Quoted in full in prompts, rather than by reference.
     pub included: bool,
-    /// Its first non-empty line, as by-reference docs are listed.
+    /// How prompts list it by reference: its first non-empty line, but a
+    /// fixed description for `log.md` (see `docs::describe`).
     pub first_line: String,
 }
 
@@ -489,7 +490,8 @@ pub async fn refresh(epics: &Epics, id: EpicId) {
         .into_iter()
         .map(|path| {
             let text = &docs[&path];
-            (path, docs::tokens(text), docs::first_line(text))
+            let line = docs::describe(&path, text);
+            (path, docs::tokens(text), line)
         })
         .collect();
     epics.set_computed(id, head, summary);
@@ -514,7 +516,7 @@ pub(crate) fn new_epic(id: EpicId, title: String, repo: Option<String>) -> Epic 
         repo,
         planner_starts: false,
         planner: None,
-        by_reference: BTreeSet::new(),
+        by_reference: BTreeSet::from([folder::LOG.to_string()]),
         created_at: now(),
         closed_at: None,
         compaction: None,

@@ -341,6 +341,11 @@ async fn the_runner_starts_the_agent_and_shows_what_it_did() {
     // A pending edit is committed first, so the compaction starts from it.
     let dir = state.read().await.epics.dir(id).unwrap();
     std::fs::write(dir.join("index.md"), "# Storage\n\nEdited.\n").unwrap();
+    // Every included doc: the log too, once included in full.
+    let include = EpicAction::Include {
+        doc: folder::LOG.into(),
+    };
+    control::act(&state, caller, id, include).await.unwrap();
     control::act(&state, caller, id, compact(None))
         .await
         .unwrap();

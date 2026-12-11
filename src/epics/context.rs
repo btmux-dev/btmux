@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::{docs, folder, Epic, EpicId};
 use crate::session::manager::SessionManager;
-use crate::tasks::{Phase, Placed, PrStatus, Step, Task};
+use crate::tasks::{Phase, Placed, PrStatus, Step, Task, TaskId};
 use crate::AppState;
 
 /// The epic's part of a prompt.
@@ -23,7 +23,8 @@ pub struct Context {
 }
 
 /// What a prompt quoted from an epic: its docs at `commit`, those in
-/// `by_reference` by path and first line only. Saved with the step, so a
+/// `by_reference` by path and first line only, and, with `log.md` by
+/// reference, the log entries of `dependencies`. Saved with the step, so a
 /// step resumed after a restart quotes the same, whatever changed since.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
@@ -33,7 +34,12 @@ pub struct Quoted {
     pub commit: String,
     #[serde(default)]
     pub by_reference: BTreeSet<String>,
-    /// Estimated tokens of the docs it quoted in full.
+    /// The task's direct dependencies in the epic, whose log entries it
+    /// quotes while `log.md` is by reference.
+    #[serde(default)]
+    #[cfg_attr(test, ts(type = "Array<number>"))]
+    pub dependencies: Vec<TaskId>,
+    /// Estimated tokens of the docs and log entries it quoted in full.
     #[serde(default)]
     #[cfg_attr(test, ts(type = "number | null"))]
     pub tokens: Option<u64>,
@@ -78,18 +84,65 @@ enum Shown<'a> {
     Listed(String),
 }
 
-/// Estimated tokens of `docs` but those in `by_reference`.
-fn included_tokens(docs: &BTreeMap<String, String>, by_reference: &BTreeSet<String>) -> u64 {
-    docs.iter()
+/// Estimated tokens of `docs` but those in `by_reference`, plus the
+/// dependencies' log entries quoted.
+fn included_tokens(
+    docs: &BTreeMap<String, String>,
+    by_reference: &BTreeSet<String>,
+    dependencies: &[TaskId],
+) -> u64 {
+    let docs_tokens: u64 = docs
+        .iter()
         .filter(|(path, _)| !by_reference.contains(*path))
         .map(|(_, text)| docs::tokens(text))
-        .sum()
+        .sum();
+    let entries = dependency_entries(docs, by_reference, dependencies)
+        .map_or(0, |section| docs::tokens(&section));
+    docs_tokens + entries
+}
+
+/// The section quoting the log entries of `dependencies` in `docs`' log,
+/// when it's listed by reference: included in full, it holds them
+/// already. Those without an entry, as a compaction summarized them, are
+/// named, for the agent to look them up in the log.
+fn dependency_entries(
+    docs: &BTreeMap<String, String>,
+    by_reference: &BTreeSet<String>,
+    dependencies: &[TaskId],
+) -> Option<String> {
+    let log = docs
+        .get(folder::LOG)
+        .filter(|_| by_reference.contains(folder::LOG))?;
+    if dependencies.is_empty() {
+        return None;
+    }
+    let mut text = String::from("\nLog entries of the tasks this task depends on:\n");
+    let mut missing = Vec::new();
+    for &id in dependencies {
+        match super::log::entry_of(log, id) {
+            Some(entry) => text.push_str(&format!("\n{entry}\n")),
+            None => missing.push(format!("task {id}")),
+        }
+    }
+    if !missing.is_empty() {
+        text.push_str(&format!(
+            "\n{} {} no entry of its own in {}, which may summarize it: read it there.\n",
+            missing.join(", "),
+            if missing.len() == 1 { "has" } else { "have" },
+            folder::LOG
+        ));
+    }
+    Some(text)
 }
 
 impl View {
-    /// Estimated tokens of the included docs.
+    /// Estimated tokens of the included docs and log entries.
     pub fn tokens(&self) -> u64 {
-        included_tokens(&self.docs, &self.quoted.by_reference)
+        included_tokens(
+            &self.docs,
+            &self.quoted.by_reference,
+            &self.quoted.dependencies,
+        )
     }
 
     fn shown(&self) -> BTreeMap<&str, Shown<'_>> {
@@ -97,7 +150,7 @@ impl View {
             .iter()
             .map(|(path, text)| {
                 let shown = if self.quoted.by_reference.contains(path) {
-                    Shown::Listed(docs::first_line(text))
+                    Shown::Listed(docs::describe(path, text))
                 } else {
                     Shown::Full(text)
                 };
@@ -134,9 +187,16 @@ not only in your report; oodi commits edits there by itself.\n\n",
         if !referenced.is_empty() {
             text.push_str("\nDocs to read when you need them:\n\n");
             for path in referenced {
-                let line = docs::first_line(&self.docs[path]);
+                let line = docs::describe(path, &self.docs[path]);
                 text.push_str(&format!("- {path}: {line}\n"));
             }
+        }
+        if let Some(section) = dependency_entries(
+            &self.docs,
+            &self.quoted.by_reference,
+            &self.quoted.dependencies,
+        ) {
+            text.push_str(&section);
         }
         if others.is_empty() {
             text.push_str(&format!("\n{}\n", self.no_tasks));
@@ -199,6 +259,11 @@ pub(crate) async fn others(state: &AppState, id: EpicId, except: Option<u64>) ->
 /// What epic `id` would have a prompt quote now: its folder's head, with
 /// its docs listed by reference as they are set now.
 pub async fn quote_now(state: &AppState, id: EpicId) -> Result<Quoted, String> {
+    quote(state, id, Vec::new()).await
+}
+
+/// `quote_now`, with the log entries of `dependencies`.
+async fn quote(state: &AppState, id: EpicId, dependencies: Vec<TaskId>) -> Result<Quoted, String> {
     let (epic, dir) = {
         let mgr = state.read().await;
         let epic = mgr.epics.get(id).ok_or_else(|| format!("No epic E{id}"))?;
@@ -216,17 +281,19 @@ pub async fn quote_now(state: &AppState, id: EpicId) -> Result<Quoted, String> {
     let docs = folder::docs_at(&dir, &commit)
         .await
         .map_err(|error| format!("Can't read E{id}'s docs: {error}"))?;
-    let tokens = included_tokens(&docs, &epic.by_reference);
+    let tokens = included_tokens(&docs, &epic.by_reference, &dependencies);
     Ok(Quoted {
         epic: id,
         commit,
         by_reference: epic.by_reference,
+        dependencies,
         tokens: Some(tokens),
     })
 }
 
 /// What `step`'s prompt quotes: what it recorded, else, for a task in an
-/// epic, what its epic would have it quote now.
+/// epic, what its epic would have it quote now, with the log entries of
+/// the task's direct dependencies in that epic.
 pub async fn quote_for(
     state: &AppState,
     task: &Task,
@@ -235,10 +302,18 @@ pub async fn quote_for(
     if let Some(quoted) = &step.quoted {
         return Ok(Some(quoted.clone()));
     }
-    match task.epic {
-        Some(id) => quote_now(state, id).await.map(Some),
-        None => Ok(None),
-    }
+    let Some(id) = task.epic else {
+        return Ok(None);
+    };
+    let dependencies = {
+        let mgr = state.read().await;
+        task.dependencies
+            .iter()
+            .map(|d| d.task)
+            .filter(|dep| mgr.tasks.get(*dep).is_some_and(|t| t.epic == Some(id)))
+            .collect()
+    };
+    quote(state, id, dependencies).await.map(Some)
 }
 
 /// The docs `quoted` names, failing rather than quoting others if its
@@ -372,7 +447,8 @@ pub async fn follow_up(
 
 /// What changed from what `seen` showed an agent to what `now` shows:
 /// diffs of docs it has in full, docs newly included in full, and docs
-/// listed by reference anew or changed, by path and first line only.
+/// listed by reference anew or changed, by path and first line only (the
+/// log by its entry count). Dependencies' log entries aren't sent again.
 async fn changes(seen: &View, now: &View) -> Result<Option<String>, String> {
     let (before, after) = (seen.shown(), now.shown());
     let order = docs::order(&now.docs);

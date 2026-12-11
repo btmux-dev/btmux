@@ -1824,7 +1824,7 @@ planner_starts: boolean,
 planner: Planner | null,
 /**
  * Docs quoted by path and first line rather than in full, by path in
- * the folder; all others are included.
+ * the folder; all others are included. New epics start with `log.md`.
  */
 by_reference: Array<string>,
 /**
@@ -1940,7 +1940,8 @@ tokens: number,
  */
 included: boolean,
 /**
- * Its first non-empty line, as by-reference docs are listed.
+ * How prompts list it by reference: its first non-empty line, but a
+ * fixed description for `log.md` (see `docs::describe`).
  */
 first_line: string, };
 
@@ -1983,7 +1984,7 @@ planner_starts: boolean,
 planner: Planner | null,
 /**
  * Docs quoted by path and first line rather than in full, by path in
- * the folder; all others are included.
+ * the folder; all others are included. New epics start with `log.md`.
  */
 by_reference: Array<string>,
 /**
@@ -2003,7 +2004,12 @@ compactions: number, };
 // prettier-ignore
 export type Quoted = { epic: number, commit: string, by_reference: Array<string>,
 /**
- * Estimated tokens of the docs it quoted in full.
+ * The task's direct dependencies in the epic, whose log entries it
+ * quotes while `log.md` is by reference.
+ */
+dependencies: Array<number>,
+/**
+ * Estimated tokens of the docs and log entries it quoted in full.
  */
 tokens: number | null, };
 
