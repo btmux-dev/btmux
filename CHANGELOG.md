@@ -8,20 +8,34 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Added
+
+- An epic's page shows its planner's chat or terminal, to answer or steer it
+  there: beside the details on a wide page, below the planner's section on a
+  narrow one, as a task's page shows its agent
+  ([#346](https://github.com/oodi-dev/oodi/pull/346)).
+
 ### Changed
 
 - An epic's planner works on a branch named after the epic,
   `epic-N-planner` (worktree `<repo>-epic-N-planner`), not `ws-N`.
+- A new app icon and favicon: two touching circles, owl eyes whose pupils
+  are a shell prompt. Loading indicators are the standard spinner again
+  ([#348](https://github.com/oodi-dev/oodi/pull/348)).
 - A task's dependencies are compact rows, in the task's details and the New
   task form alike: the upstream task's status and linked title, with its
   cancel rule beside the status. The section's heading counts what the task
-  still waits for, and the tasks it blocks are links.
+  still waits for, and the tasks it blocks are links
+  ([#350](https://github.com/oodi-dev/oodi/pull/350)).
 
 ### Fixed
 
 - The expanded side nav's CPU plot spans its row, ending where the memory and
   disk meters do, and the Tailscale button lines up with the stat icons, with
   its state beside it ([#347](https://github.com/oodi-dev/oodi/pull/347)).
+- `<prefix> <prefix>` in a chat or the native editor sends the prefix key
+  there, rather than leaving the prefix armed for the next key
+  ([#346](https://github.com/oodi-dev/oodi/pull/346)).
 
 ## [0.0.246] - 2026-12-11
 

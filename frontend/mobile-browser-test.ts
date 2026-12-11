@@ -1677,7 +1677,7 @@ try {
   };
   const dialogs = () => resumed.evaluate(() => (window as unknown as { dialogs: string[] }).dialogs.splice(0));
   const connectionDialog = resumed.locator('dialog[open]', { hasText: /Connection lost|Reconnecting/ });
-  const indicator = resumed.getByRole('status', { name: 'Reconnecting…', exact: true });
+  const indicator = resumed.getByRole('progressbar', { name: 'Reconnecting…', exact: true });
   // A command sent while no socket is open isn't, and the toast saying so is worded like the dialog.
   const notSent = async (wording: string) => {
     await resumed.evaluate(async () => {

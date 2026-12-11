@@ -108,6 +108,7 @@ import { TaskTimeline, TaskTimelineRow, type TimelineKeys } from './TaskTimeline
 import type { Segment } from '../../lib/taskTimeline';
 import { FORGES, changeRef } from '../ForgeBadge';
 import { TaskAgent } from './TaskAgent';
+import { AgentSplit } from './AgentSplit';
 import { EpicBadge } from './EpicBadge';
 import { RouterLink } from '../RouterLink';
 import { agentsTabPath, epicPath, taskPath, workspacePath } from '../../lib/views';
@@ -989,77 +990,14 @@ function TaskDetail({
     </HStack>
   );
 
-  // From 50rem (a 13" laptop's detail column with the sidebar and list shown), the agent takes half, beside the
-  // details at full height, and only the details scroll; narrower, between the actions and the facts. One tree
-  // for both, so the agent's terminal and socket stay. Stacked, useFocusInView (TaskAgent) places the agent, so no
-  // scroll anchoring: WebKit's would follow a node moving in it, as a terminal refits, and scroll it out of view.
   return (
-    <div
+    <AgentSplit
       data-task-detail={task.id}
-      className={clsx(
-        'grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)] content-start gap-4 overflow-auto',
-        agentPane &&
-          '[overflow-anchor:none] @min-[50rem]/detail:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] @min-[50rem]/detail:grid-rows-[minmax(0,1fr)] @min-[50rem]/detail:content-stretch @min-[50rem]/detail:gap-6 @min-[50rem]/detail:overflow-hidden',
-      )}
-    >
-      {/* Its children are the stack's rows until split, when it is the column that scrolls. */}
-      <div
-        data-task-details
-        className={clsx(
-          'contents',
-          agentPane &&
-            '@min-[50rem]/detail:grid @min-[50rem]/detail:min-h-0 @min-[50rem]/detail:grid-cols-[minmax(0,1fr)] @min-[50rem]/detail:content-start @min-[50rem]/detail:gap-4 @min-[50rem]/detail:overflow-auto',
-        )}
-      >
-        {back}
-        <VStack gap={1}>
-          <HStack gap={2} vAlign="center" wrap="wrap">
-            <Text type="large" hasTabularNumbers className="min-w-0 [overflow-wrap:anywhere]">
-              #{task.id} {task.title}
-            </Text>
-            {isDraft && <Badge label="Draft" variant="purple" />}
-            {task.phase === 'blocked' && <Badge label="Blocked" variant="neutral" />}
-          </HStack>
-          <Text type="supporting" color="secondary">
-            <Text type="inherit" className={clsx(animate && 'btm-task-shimmer')}>
-              {taskStatus(task)}
-            </Text>{' '}
-            · created {formatSince(task.created_at, now)} ago
-          </Text>
-        </VStack>
-        {task.body && (
-          // TaskDetail is keyed by task, so another task starts collapsed.
-          <CollapsibleText text={task.body} data-task-description />
-        )}
-        {attention && (
-          <Banner
-            status={
-              ['error', 'agent_error', 'checks_failed', 'conflicts'].includes(attention.reason) ? 'error' : 'warning'
-            }
-            title={attentionTitle(task)}
-            description={attention.message ?? undefined}
-          />
-        )}
-        {actions}
-        {/* After the agent while stacked. */}
-        <div className="order-2 grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
-          <TaskFacts task={task} now={now} act={act} isBusy={isBusy} />
-          <TaskDependencies task={task} tasks={tasks} act={act} isBusy={isBusy} />
-          <TaskTimelineRow task={task} now={now} onSegment={(segment) => revealRow(task, segment, animations)} />
-          <TaskSteps
-            task={task}
-            animate={animate}
-            onRemoveStage={
-              canChangeStages(task) && !isBusy('remove_stage')
-                ? (index) => void act({ type: 'remove_stage', index, expected_stages: task.stages })
-                : undefined
-            }
-          />
-        </div>
-      </div>
-      {/* Under what it may be asking while stacked, so it has the width to draw; keyed, so another step's pane gets its own. */}
-      {agentPane && (
-        <div className="order-1 flex min-w-0 flex-col">
+      scrollsToAgent
+      details={{ 'data-task-details': true }}
+      agent={
+        // Keyed, so another step's pane gets its own.
+        agentPane && (
           <TaskAgent
             key={agentPane}
             {...paneRole(task, workspace, agentPane)}
@@ -1067,9 +1005,55 @@ function TaskDetail({
             send={send}
             onGoToPane={onGoToPane}
           />
-        </div>
+        )
+      }
+    >
+      {back}
+      <VStack gap={1}>
+        <HStack gap={2} vAlign="center" wrap="wrap">
+          <Text type="large" hasTabularNumbers className="min-w-0 [overflow-wrap:anywhere]">
+            #{task.id} {task.title}
+          </Text>
+          {isDraft && <Badge label="Draft" variant="purple" />}
+          {task.phase === 'blocked' && <Badge label="Blocked" variant="neutral" />}
+        </HStack>
+        <Text type="supporting" color="secondary">
+          <Text type="inherit" className={clsx(animate && 'btm-task-shimmer')}>
+            {taskStatus(task)}
+          </Text>{' '}
+          · created {formatSince(task.created_at, now)} ago
+        </Text>
+      </VStack>
+      {task.body && (
+        // TaskDetail is keyed by task, so another task starts collapsed.
+        <CollapsibleText text={task.body} data-task-description />
       )}
-    </div>
+      {attention && (
+        <Banner
+          status={
+            ['error', 'agent_error', 'checks_failed', 'conflicts'].includes(attention.reason) ? 'error' : 'warning'
+          }
+          title={attentionTitle(task)}
+          description={attention.message ?? undefined}
+        />
+      )}
+      {actions}
+      {/* After the agent while stacked. */}
+      <div className="order-2 grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
+        <TaskFacts task={task} now={now} act={act} isBusy={isBusy} />
+        <TaskDependencies task={task} tasks={tasks} act={act} isBusy={isBusy} />
+        <TaskTimelineRow task={task} now={now} onSegment={(segment) => revealRow(task, segment, animations)} />
+        <TaskSteps
+          task={task}
+          animate={animate}
+          onRemoveStage={
+            canChangeStages(task) && !isBusy('remove_stage')
+              ? (index) => void act({ type: 'remove_stage', index, expected_stages: task.stages })
+              : undefined
+          }
+        />
+      </div>
+    </AgentSplit>
   );
 }
 

@@ -19,8 +19,7 @@ Windows bundles an installer under `nsis/`. On Windows, `just setup` and the
 desktop recipes use Windows PowerShell. The app installs to
 `%LOCALAPPDATA%\oodi Desktop`, separate from the server's state directory.
 
-After changing `app-icon.svg`, run
-`cd desktop && bunx tauri icon app-icon.svg` to regenerate the icons.
+The icons are rendered from `extras/brand/app-icon.svg` by `just icons`.
 
 ## Server discovery
 

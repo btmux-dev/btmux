@@ -800,3 +800,8 @@ dialog.btm-side-nav > .astryx-mobile-nav-drawer {
     opacity: 0;
   }
 }
+
+/* animations = false: spinners stay, without turning. */
+:root[data-no-animations] [role='progressbar'] > span[aria-hidden='true'] {
+  animation: none !important;
+}

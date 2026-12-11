@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+  <style>.eyes { fill: #1b1811 } @media (prefers-color-scheme: dark) { .eyes { fill: #efebe1 } }</style>
+  <mask id="prompt">
+    <rect width="200" height="200" fill="#fff"/>
+    <g fill="none" stroke="#000" stroke-width="10" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M41.2 85.6 L59.2 100 L41.2 114.4"/>
+      <path d="M134.8 114.4 L161.2 114.4"/>
+    </g>
+  </mask>
+  <g class="eyes" mask="url(#prompt)">
+    <circle cx="52" cy="100" r="48"/>
+    <circle cx="148" cy="100" r="48"/>
+  </g>
+</svg>

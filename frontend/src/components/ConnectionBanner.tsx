@@ -5,7 +5,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { useStore } from '../state/store';
 import { CONNECTION_STATE_LABEL } from '../lib/connectionState';
 import { useControlReconnect } from '../hooks/useControlReconnect';
-import { Spinner } from './Spinner';
+import { Spinner } from '@astryxdesign/core/Spinner';
 
 export function ConnectionBanner() {
   const state = useStore((state) => state.controlConnectionState);

@@ -15,7 +15,6 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { Switch } from '@astryxdesign/core/Switch';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
 import { ArrowLeft, FolderGit2, Plus } from 'lucide-react';
-import clsx from 'clsx';
 import { NARROW_QUERY } from '../../lib/touch';
 import { useAlertWidth, dialogSize } from '../../lib/dialogSize';
 import { layerTakesEscape } from '../../lib/layerEscape';
@@ -42,6 +41,7 @@ import type { NewRequest } from '../../lib/newItem';
 import { NewTaskDialog } from './NewTaskDialog';
 import { useNavigate } from 'react-router-dom';
 import { TaskAgent } from './TaskAgent';
+import { AgentSplit } from './AgentSplit';
 import { CollapsibleText } from './TasksView';
 import { RouterLink } from '../RouterLink';
 import { AgentStatusBadge } from '../PaneTitleBar';
@@ -574,13 +574,20 @@ function WorkspaceDetail({
   ];
 
   return (
-    <div
+    <AgentSplit
       data-workspace-detail={ws.id}
-      className={clsx(
-        'grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)] content-start gap-4 overflow-auto',
-        agentPane &&
-          '@min-[50rem]/detail:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] @min-[50rem]/detail:grid-rows-[minmax(0,1fr)] @min-[50rem]/detail:content-stretch @min-[50rem]/detail:gap-6 @min-[50rem]/detail:overflow-hidden',
-      )}
+      agent={
+        agentPane && (
+          <TaskAgent
+            key={agentPane}
+            role="Agent"
+            agent={workspaceAgentLabel(ws)}
+            paneId={agentPane}
+            send={send}
+            onGoToPane={onGoToPane}
+          />
+        )
+      }
     >
       <AlertDialog
         isOpen={cleaning}
@@ -601,114 +608,94 @@ function WorkspaceDetail({
         }}
         onKeyDown={(e) => e.stopPropagation()}
       />
-      <div
-        className={clsx(
-          'contents',
-          agentPane &&
-            '@min-[50rem]/detail:grid @min-[50rem]/detail:min-h-0 @min-[50rem]/detail:grid-cols-[minmax(0,1fr)] @min-[50rem]/detail:content-start @min-[50rem]/detail:gap-4 @min-[50rem]/detail:overflow-auto',
-        )}
-      >
-        {back}
-        <VStack gap={1}>
-          <HStack gap={2} vAlign="center" wrap="wrap">
-            <Text type="large" hasTabularNumbers className="min-w-0 [overflow-wrap:anywhere]">
-              W{ws.id} {ws.title}
-            </Text>
-            {stale && <Badge label="Stale" variant="neutral" />}
-            <OwnerBadge ws={ws} />
-          </HStack>
-          <Text type="supporting" color="secondary" data-workspace-detail-status>
-            {workspaceStatus(ws)} · created {formatSince(ws.created_at, now)} ago
-            {ws.cleaned_up_at != null && ` · cleaned up ${formatSince(ws.cleaned_up_at, now)} ago`}
+      {back}
+      <VStack gap={1}>
+        <HStack gap={2} vAlign="center" wrap="wrap">
+          <Text type="large" hasTabularNumbers className="min-w-0 [overflow-wrap:anywhere]">
+            W{ws.id} {ws.title}
           </Text>
-        </VStack>
-        {ws.agent?.prompt && <CollapsibleText text={ws.agent.prompt} data-workspace-prompt />}
-        {failed && (
-          <Banner
-            status="error"
-            title={ws.phase === 'error' ? 'Setup failed' : 'The agent didn’t start'}
-            description={failed}
+          {stale && <Badge label="Stale" variant="neutral" />}
+          <OwnerBadge ws={ws} />
+        </HStack>
+        <Text type="supporting" color="secondary" data-workspace-detail-status>
+          {workspaceStatus(ws)} · created {formatSince(ws.created_at, now)} ago
+          {ws.cleaned_up_at != null && ` · cleaned up ${formatSince(ws.cleaned_up_at, now)} ago`}
+        </Text>
+      </VStack>
+      {ws.agent?.prompt && <CollapsibleText text={ws.agent.prompt} data-workspace-prompt />}
+      {failed && (
+        <Banner
+          status="error"
+          title={ws.phase === 'error' ? 'Setup failed' : 'The agent didn’t start'}
+          description={failed}
+        />
+      )}
+      {ws.missing && !cleanedUp && (
+        <Banner
+          status="warning"
+          title="The worktree is gone"
+          description="Its directory was removed outside oodi. Clean up to forget it."
+        />
+      )}
+      {stale && (
+        <Text type="supporting" color="secondary">
+          Its branch is merged and nothing changed since, so it can probably go.
+        </Text>
+      )}
+      <HStack gap={2} wrap="wrap" vAlign="center">
+        {ws.phase === 'active' && !ws.missing && (
+          <Button label="Open" size="sm" variant="primary" isDisabled={isBusy('open')} onClick={onOpen} />
+        )}
+        {standalone && ws.phase === 'active' && !ws.missing && (
+          <Button
+            label="Make a task"
+            size="sm"
+            variant="secondary"
+            tooltip={
+              ws.detached
+                ? 'A task needs a branch: switch the worktree to one first.'
+                : 'Hands the workspace to a new task, which carries on from its branch and ends in a pull request. Its agent takes the first step if it can.'
+            }
+            isDisabled={isBusy('promote')}
+            onClick={onPromote}
           />
         )}
-        {ws.missing && !cleanedUp && (
-          <Banner
-            status="warning"
-            title="The worktree is gone"
-            description="Its directory was removed outside oodi. Clean up to forget it."
-          />
-        )}
-        {stale && (
-          <Text type="supporting" color="secondary">
-            Its branch is merged and nothing changed since, so it can probably go.
-          </Text>
-        )}
-        <HStack gap={2} wrap="wrap" vAlign="center">
-          {ws.phase === 'active' && !ws.missing && (
-            <Button label="Open" size="sm" variant="primary" isDisabled={isBusy('open')} onClick={onOpen} />
+        {(standalone || (planner && !released)) &&
+          (ws.phase === 'error' || (ws.phase === 'active' && !!ws.agent?.error)) && (
+            <Button label="Retry" size="sm" variant="secondary" isDisabled={isBusy('retry')} onClick={onRetry} />
           )}
-          {standalone && ws.phase === 'active' && !ws.missing && (
+        {cleanable && !cleanedUp && ws.phase !== 'setup' && (
+          <>
             <Button
-              label="Make a task"
+              label="Clean up"
               size="sm"
               variant="secondary"
-              tooltip={
-                ws.detached
-                  ? 'A task needs a branch: switch the worktree to one first.'
-                  : 'Hands the workspace to a new task, which carries on from its branch and ends in a pull request. Its agent takes the first step if it can.'
-              }
-              isDisabled={isBusy('promote')}
-              onClick={onPromote}
+              isDisabled={isBusy('clean_up')}
+              onClick={() => setCleaning(true)}
             />
-          )}
-          {(standalone || (planner && !released)) &&
-            (ws.phase === 'error' || (ws.phase === 'active' && !!ws.agent?.error)) && (
-              <Button label="Retry" size="sm" variant="secondary" isDisabled={isBusy('retry')} onClick={onRetry} />
+            {ws.own_branch && ws.branch && !ws.missing && (
+              <Switch label="Keep the branch" size="sm" value={keepBranch} onChange={setKeepBranch} />
             )}
-          {cleanable && !cleanedUp && ws.phase !== 'setup' && (
-            <>
-              <Button
-                label="Clean up"
-                size="sm"
-                variant="secondary"
-                isDisabled={isBusy('clean_up')}
-                onClick={() => setCleaning(true)}
-              />
-              {ws.own_branch && ws.branch && !ws.missing && (
-                <Switch label="Keep the branch" size="sm" value={keepBranch} onChange={setKeepBranch} />
-              )}
-            </>
-          )}
-          {(standalone || planner) && cleanedUp && (
-            <Button label="Delete" size="sm" variant="ghost" isDisabled={isBusy('delete')} onClick={onDelete} />
-          )}
-        </HStack>
-        <VStack gap={1} className="order-2">
-          {facts.map(
-            ([label, value]) =>
-              value && (
-                <HStack key={label} gap={2} vAlign="start">
-                  <Text type="supporting" color="secondary" className="w-28 shrink-0">
-                    {label}
-                  </Text>
-                  {typeof value === 'string' ? <Text className="btm-mono min-w-0 break-all">{value}</Text> : value}
-                </HStack>
-              ),
-          )}
-        </VStack>
-      </div>
-      {agentPane && (
-        <div className="order-1 flex min-w-0 flex-col">
-          <TaskAgent
-            key={agentPane}
-            role="Agent"
-            agent={workspaceAgentLabel(ws)}
-            paneId={agentPane}
-            send={send}
-            onGoToPane={onGoToPane}
-          />
-        </div>
-      )}
-    </div>
+          </>
+        )}
+        {(standalone || planner) && cleanedUp && (
+          <Button label="Delete" size="sm" variant="ghost" isDisabled={isBusy('delete')} onClick={onDelete} />
+        )}
+      </HStack>
+      <VStack gap={1} className="order-2">
+        {facts.map(
+          ([label, value]) =>
+            value && (
+              <HStack key={label} gap={2} vAlign="start">
+                <Text type="supporting" color="secondary" className="w-28 shrink-0">
+                  {label}
+                </Text>
+                {typeof value === 'string' ? <Text className="btm-mono min-w-0 break-all">{value}</Text> : value}
+              </HStack>
+            ),
+        )}
+      </VStack>
+    </AgentSplit>
   );
 }
 
