@@ -8,6 +8,13 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Added
+
+- An epic's page shows its planner's chat or terminal, to answer or steer it
+  there: beside the details on a wide page, below the planner's section on a
+  narrow one, as a task's page shows its agent
+  ([#346](https://github.com/oodi-dev/oodi/pull/346)).
+
 ### Changed
 
 - An epic's planner works on a branch named after the epic,
@@ -21,6 +28,9 @@ actions, saved state, and API types can change in any release.
 - The expanded side nav's CPU plot spans its row, ending where the memory and
   disk meters do, and the Tailscale button lines up with the stat icons, with
   its state beside it ([#347](https://github.com/oodi-dev/oodi/pull/347)).
+- `<prefix> <prefix>` in a chat or the native editor sends the prefix key
+  there, rather than leaving the prefix armed for the next key
+  ([#346](https://github.com/oodi-dev/oodi/pull/346)).
 
 ## [0.0.246] - 2026-12-11
 

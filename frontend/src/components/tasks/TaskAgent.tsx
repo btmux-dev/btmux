@@ -40,7 +40,7 @@ interface Props {
 }
 
 /**
- * A task's or workspace's agent, to answer or steer it here: its pane's terminal, an
+ * A task's or workspace's agent, or an epic's planner, to answer or steer it here: its pane's terminal, an
  * ordinary viewer of the pane, or its chat. Keys go to it while it has focus;
  * the Agents view leaves keys from `[data-task-agent]` alone.
  */
@@ -118,10 +118,10 @@ export function TaskAgent({ role, agent, paneId, send, onGoToPane }: Props) {
         ref={boxRef}
         data-task-agent={paneId}
         // Its own stacking context: the chat sets a z-index for the pane area.
-        // Stacked, the detail area's height (`cqh`, a size container in TasksView) less the role row and a
+        // Stacked, the detail area's height (`cqh`, a size container around the detail page) less the role row and a
         // sliver of what follows, so it fills the area once scrolled to and shrinks with the iOS keyboard; at
         // least room for a chat's header, a few messages, and its composer (useFocusInView keeps it in view).
-        // Beside the details (see TaskDetail), the rest of the view's height.
+        // Beside the details (see AgentSplit), the rest of the view's height.
         className="rounded-card-inset-2 relative isolate h-[calc(100cqh-4.5rem)] min-h-64 w-full overflow-hidden @min-[50rem]/detail:h-auto @min-[50rem]/detail:min-h-0 @min-[50rem]/detail:flex-1"
         style={{ background }}
       >
@@ -181,7 +181,7 @@ function useWheelToDetails(ref: RefObject<HTMLElement | null>, focused: () => bo
 function useFocusInView(ref: RefObject<HTMLElement | null>) {
   useEffect(() => {
     const box = ref.current;
-    const detail = box?.closest<HTMLElement>('[data-task-detail]');
+    const detail = box?.closest<HTMLElement>('[data-agent-split]');
     if (!box || !detail) return;
     const observer = new ResizeObserver(() => {
       // Split, the agent is in no scroller.
@@ -202,9 +202,9 @@ function useFocusInView(ref: RefObject<HTMLElement | null>) {
   }, [ref]);
 }
 
-/** The task detail's element that scrolls around `el`, if one does. */
+/** The detail page's element that scrolls around `el`, if one does. */
 function detailsScroller(el: HTMLElement): HTMLElement | null {
-  const detail = el.closest<HTMLElement>('[data-task-detail]');
+  const detail = el.closest<HTMLElement>('[data-agent-split]');
   for (let node = el.parentElement; node && detail?.contains(node); node = node.parentElement) {
     const overflow = getComputedStyle(node).overflowY;
     if (overflow === 'auto' || overflow === 'scroll') return node;

@@ -48,6 +48,8 @@ import {
   type PlannerState,
 } from '../../lib/epics';
 import { CompactionCard, DiffFiles, fetchJson } from './EpicCompaction';
+import { AgentSplit } from './AgentSplit';
+import { TaskAgent } from './TaskAgent';
 
 type Section = 'tasks' | 'docs' | 'history';
 
@@ -97,6 +99,8 @@ function usePlanner(epic: EpicView) {
   const pane = paneId ? panes.get(paneId) : undefined;
   return { ws, pane, state };
 }
+
+type Planner = ReturnType<typeof usePlanner>;
 
 interface Confirm {
   title: string;
@@ -190,6 +194,7 @@ export function EpicPage({ epic, tasks, now, request, send, taskRow, onNewTask, 
   };
 
   const editor = useDocsEditor(epic.id);
+  const planner = usePlanner(epic);
   const openDoc = async (doc: string) => {
     if (await act({ type: 'open_doc', doc }, `Can't open ${doc}`)) editor.open();
   };
@@ -328,7 +333,24 @@ export function EpicPage({ epic, tasks, now, request, send, taskRow, onNewTask, 
   }
 
   return (
-    <VStack gap={4} className="min-h-0 min-w-0 flex-1 overflow-auto" data-epic-page={epic.id}>
+    <AgentSplit
+      data-epic-page={epic.id}
+      scrollsToAgent
+      agent={
+        // Not once its agent is gone, though its pane may stay.
+        planner.state === 'running' &&
+        planner.pane && (
+          <TaskAgent
+            key={planner.pane.id}
+            role="Planner"
+            agent={planner.ws ? workspaceAgentLabel(planner.ws) : null}
+            paneId={planner.pane.id}
+            send={send}
+            onGoToPane={onGoToPane}
+          />
+        )
+      }
+    >
       <EpicConfirm
         confirm={confirm}
         onClose={() => setConfirm(null)}
@@ -378,96 +400,105 @@ export function EpicPage({ epic, tasks, now, request, send, taskRow, onNewTask, 
       {actions}
       <PlannerSection
         epic={epic}
+        planner={planner}
         busy={isBusy('start_planner')}
         onStart={(start) => void act({ type: 'start_planner', ...start }, "Can't start the planner")}
         onGoToPane={onGoToPane}
       />
-      <TabList
-        role="tablist"
-        value={section}
-        onChange={(value) => setSection(value as Section)}
-        aria-label="Epic sections"
-      >
-        <Tab value="tasks" label={`Tasks (${mine.length})`} panelId={panel} />
-        <Tab value="docs" label={`Docs (${epic.docs.length})`} panelId={panel} />
-        <Tab value="history" label="History" panelId={panel} />
-      </TabList>
-      <div id={panel} role="tabpanel" aria-label={section} className="min-w-0">
-        {section === 'tasks' && (
-          <VStack gap={2} data-epic-tasks>
-            <HStack hAlign="end">
-              {!closed && <Button label="New task" icon={<Plus />} size="sm" variant="secondary" onClick={onNewTask} />}
-            </HStack>
-            {mine.length ? (
-              <List density="compact">{mine.map(taskRow)}</List>
-            ) : (
-              <EmptyState
-                icon={<Icon icon={ListTodo} size="lg" color="secondary" />}
-                title="No tasks yet"
-                description={
-                  closed
-                    ? 'Reopen the epic to add tasks to it.'
-                    : 'Tasks in this epic get its docs in every prompt. Create one here, or with oodi task create --epic.'
-                }
-              />
-            )}
-          </VStack>
-        )}
-        {section === 'docs' && (
-          <EpicDocs
-            epic={epic}
-            request={request}
-            onOpen={(doc) => void openDoc(doc)}
-            busy={isBusy('compact')}
-            onCompact={(doc) => void compact(doc)}
-            onCompactAll={compactAll}
-          />
-        )}
-        {section === 'history' && (
-          <VStack gap={4}>
-            {compaction && (
-              <CompactionCard
-                epic={epic}
-                compaction={compaction}
-                busy={isBusy('accept') || isBusy('discard')}
-                onGoToPane={onGoToPane}
-                onAccept={(accept) =>
-                  void act({ type: 'accept', ...accept }, "Can't accept the compaction").then(
-                    (done) => done && useStore.getState().showToast(`Accepted compact-${compaction.number}`, 'success'),
-                  )
-                }
-                onDiscard={() =>
-                  setConfirm({
-                    title: `Discard compact-${compaction.number}?`,
-                    description:
-                      'Stops its agent, closes its window, and deletes its worktree and branch. The docs stay as they are.',
-                    actionLabel: 'Discard',
-                    action: () => ({ type: 'discard', number: compaction.number }),
-                  })
-                }
-              />
-            )}
-            <EpicHistory epic={epic} now={now} request={request} />
-          </VStack>
-        )}
+      {/* After the planner while stacked. */}
+      <div className="order-2 grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
+        <TabList
+          role="tablist"
+          value={section}
+          onChange={(value) => setSection(value as Section)}
+          aria-label="Epic sections"
+        >
+          <Tab value="tasks" label={`Tasks (${mine.length})`} panelId={panel} />
+          <Tab value="docs" label={`Docs (${epic.docs.length})`} panelId={panel} />
+          <Tab value="history" label="History" panelId={panel} />
+        </TabList>
+        <div id={panel} role="tabpanel" aria-label={section} className="min-w-0">
+          {section === 'tasks' && (
+            <VStack gap={2} data-epic-tasks>
+              <HStack hAlign="end">
+                {!closed && (
+                  <Button label="New task" icon={<Plus />} size="sm" variant="secondary" onClick={onNewTask} />
+                )}
+              </HStack>
+              {mine.length ? (
+                <List density="compact">{mine.map(taskRow)}</List>
+              ) : (
+                <EmptyState
+                  icon={<Icon icon={ListTodo} size="lg" color="secondary" />}
+                  title="No tasks yet"
+                  description={
+                    closed
+                      ? 'Reopen the epic to add tasks to it.'
+                      : 'Tasks in this epic get its docs in every prompt. Create one here, or with oodi task create --epic.'
+                  }
+                />
+              )}
+            </VStack>
+          )}
+          {section === 'docs' && (
+            <EpicDocs
+              epic={epic}
+              request={request}
+              onOpen={(doc) => void openDoc(doc)}
+              busy={isBusy('compact')}
+              onCompact={(doc) => void compact(doc)}
+              onCompactAll={compactAll}
+            />
+          )}
+          {section === 'history' && (
+            <VStack gap={4}>
+              {compaction && (
+                <CompactionCard
+                  epic={epic}
+                  compaction={compaction}
+                  busy={isBusy('accept') || isBusy('discard')}
+                  onGoToPane={onGoToPane}
+                  onAccept={(accept) =>
+                    void act({ type: 'accept', ...accept }, "Can't accept the compaction").then(
+                      (done) =>
+                        done && useStore.getState().showToast(`Accepted compact-${compaction.number}`, 'success'),
+                    )
+                  }
+                  onDiscard={() =>
+                    setConfirm({
+                      title: `Discard compact-${compaction.number}?`,
+                      description:
+                        'Stops its agent, closes its window, and deletes its worktree and branch. The docs stay as they are.',
+                      actionLabel: 'Discard',
+                      action: () => ({ type: 'discard', number: compaction.number }),
+                    })
+                  }
+                />
+              )}
+              <EpicHistory epic={epic} now={now} request={request} />
+            </VStack>
+          )}
+        </div>
       </div>
-    </VStack>
+    </AgentSplit>
   );
 }
 
 /** Where the epic's planner works and whether its agent runs, or a form to start one. */
 function PlannerSection({
   epic,
+  planner,
   busy,
   onStart,
   onGoToPane,
 }: {
   epic: EpicView;
+  planner: Planner;
   busy: boolean;
   onStart: (start: { repo?: string; planner_starts: boolean }) => void;
   onGoToPane: (paneId: string) => void;
 }) {
-  const { ws, pane, state } = usePlanner(epic);
+  const { ws, pane, state } = planner;
   const [repo, setRepo] = useState('');
   const [starts, setStarts] = useState(epic.planner_starts);
   // Follows the epic until changed here.
