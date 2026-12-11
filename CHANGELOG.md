@@ -25,7 +25,8 @@ actions, saved state, and API types can change in any release.
   ([#359](https://github.com/oodi-dev/oodi/pull/359)).
 - Sandbox VMs and `just vm` also get fd, fzf, lsof, Bun, the TypeScript and
   Python language servers (typescript-language-server, ty, ruff,
-  basedpyright), Antigravity CLI, and Grok Build.
+  basedpyright), Antigravity CLI, and Grok Build
+  ([#361](https://github.com/oodi-dev/oodi/pull/361)).
 
 ### Fixed
 
