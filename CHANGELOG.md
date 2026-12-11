@@ -8,6 +8,30 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Moving from btmux
+
+btmux is now oodi. Nothing moves over by itself, so do this once, in order:
+
+1. **While btmux is still installed** (before `brew upgrade`), remove its
+   agent hooks and skill and its service: `btmux skill remove`, then
+   `btmux uninstall`. Quit a server you started yourself.
+2. Move your sessions, settings, and access token:
+   `mv ~/.local/state/btmux ~/.local/state/oodi` and
+   `mv ~/.config/btmux ~/.config/oodi` (or the same under `$XDG_STATE_HOME`
+   and `$XDG_CONFIG_HOME`).
+3. Install oodi (`brew upgrade` moves Homebrew installs over), then run
+   `oodi install` and `oodi skill setup`.
+4. Rename what your own config calls btmux: `BTMUX_*` variables
+   (`OODI_*`), `colors-dark`/`colors-light` set to `btmux-default-*`,
+   `require("btmux")` in Neovim, and `programs.btmux` in Home Manager.
+
+Browsers sign in again, and the desktop app starts without its saved
+servers. Sandboxed sessions get a new `oodi-sandbox` instance; set
+`[multipass] instance = "btmux-sandbox"` to keep the old one. If btmux is
+already gone, download its last release
+([0.0.245](https://github.com/oodi-dev/oodi/releases/tag/v0.0.245)) to run
+step 1.
+
 ### Added
 
 - Standalone workspaces: a worktree and window oodi tracks for work outside
@@ -78,14 +102,8 @@ actions, saved state, and API types can change in any release.
   (`com.oodi-dev.server`, `oodi.service`), state and config directories,
   `OODI_*` variables, the Neovim plugin (`require("oodi")`, `g:oodi`), the
   Home Manager module (`programs.oodi`), color schemes (`oodi-default-*`),
-  and the Multipass instance (`oodi-sandbox`). To move over, with btmux
-  still installed: run `btmux skill remove` and `btmux uninstall`, move
-  `~/.local/state/btmux` to `~/.local/state/oodi` and `~/.config/btmux` to
-  `~/.config/oodi` (or their `$XDG_*` equivalents), then install oodi and
-  run `oodi install` and `oodi skill setup`. Browsers sign in again, and the
-  desktop app's saved servers are added again. To keep the old sandbox, set
-  `[multipass] instance = "btmux-sandbox"`
-  ([#343](https://github.com/oodi-dev/oodi/pull/343)).
+  and the Multipass instance (`oodi-sandbox`). See *Moving from btmux*
+  above ([#343](https://github.com/oodi-dev/oodi/pull/343)).
 - Tasks, epics, and workspaces are created in one **New** dialog, with a
   Task / Epic / Workspace switch that keeps what you typed in each form
   until it closes. The Agents nav's **+** opens it on what the page lists
