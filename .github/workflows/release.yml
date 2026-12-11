@@ -312,8 +312,13 @@ jobs:
           if [[ -w /dev/kvm ]]; then usable='yes'; else usable='no (emulated)'; fi
           echo "/dev/kvm on ${{ matrix.os }}: present: $exposed, usable: $usable" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # `packer init` asks GitHub's API for the QEMU plugin; unauthenticated, shared
+      # runner addresses hit its rate limit.
       - name: Build image
+        env:
+          PACKER_GITHUB_API_TOKEN: ${{ github.token }}
         run: |
+          df -h "$GITHUB_WORKSPACE"
           start=$SECONDS
           extras/image/build.sh ${{ matrix.arch }} "bin/oodi-${{ matrix.target }}"
           echo "Built $NAME in $(( (SECONDS - start) / 60 )) min" | tee -a "$GITHUB_STEP_SUMMARY"
