@@ -1,0 +1,23 @@
+[Unit]
+Description=oodi agent image setup: agents and oodi's service
+Documentation=https://oodi-dev.github.io/oodi/start/agent-image/
+ConditionPathExists=!/etc/oodi/firstboot.disabled
+# Not ordered before multi-user.target, which would wait for the agents'
+# installers (and form a cycle with cloud-final.service).
+DefaultDependencies=no
+Requires=sysinit.target
+Wants=network-online.target
+After=sysinit.target basic.target network-online.target cloud-final.service systemd-logind.service
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/lib/oodi/firstboot.sh
+StandardOutput=journal+console
+StandardError=journal+console
+TimeoutStartSec=infinity
+
+[Install]
+WantedBy=multi-user.target
