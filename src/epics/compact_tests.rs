@@ -6,12 +6,14 @@ use std::path::Path;
 use std::sync::Arc;
 
 use tokio::sync::RwLock;
+#[cfg(unix)]
 use uuid::Uuid;
 
 use super::compact::{self, Compaction, CompactionPhase, Runner};
 use super::control::{self, EpicAction, NewEpic};
 use super::folder::{self, Merged, Resolution};
 use super::{EpicId, Scratch};
+#[cfg(unix)]
 use crate::chat::event::{ChatEvent, SeqEvent, TurnEnd};
 use crate::tasks::control::TaskCaller;
 use crate::AppState;
@@ -286,6 +288,7 @@ async fn phase(state: &AppState, id: EpicId) -> Option<compact::Compaction> {
 }
 
 /// Plays a host for `pane`'s chat that ran one turn, ending `reason`.
+#[cfg(unix)]
 async fn turn(state: &AppState, pane: Uuid, session: Option<&str>, reason: TurnEnd) -> u64 {
     let ended = ChatEvent::TurnEnded {
         reason,
@@ -296,6 +299,7 @@ async fn turn(state: &AppState, pane: Uuid, session: Option<&str>, reason: TurnE
 }
 
 /// Plays a host for `pane`'s chat that sent `events`.
+#[cfg(unix)]
 async fn host(state: &AppState, pane: Uuid, session: Option<&str>, events: Vec<ChatEvent>) -> u64 {
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     let mgr = state.read().await;
@@ -718,6 +722,7 @@ async fn a_restart_resumes_the_agent_once_then_shows_what_it_did() {
 }
 
 /// Waits until no program runs in `pane`, as after a restart.
+#[cfg(unix)]
 async fn idle(state: &AppState, pane: Uuid) {
     for _ in 0..200 {
         let running = state
@@ -733,6 +738,7 @@ async fn idle(state: &AppState, pane: Uuid) {
     panic!("a program still runs in the pane");
 }
 
+#[cfg(unix)]
 async fn set_running(state: &AppState, id: EpicId) {
     state.read().await.epics.update(id, |epic| {
         epic.compaction.as_mut().unwrap().phase = CompactionPhase::Running;
