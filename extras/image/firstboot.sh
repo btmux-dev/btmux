@@ -103,9 +103,13 @@ changed=''
 if [[ ! -e "$state/service" || "$(exec_start)" == "$(cat "$state/service")" ]]; then
     if [[ "$(cat "$state/args" 2>/dev/null)" != "${args[*]}" || ! -e "$unit" ]]; then
         say "starting oodi's service: oodi ${args[*]}"
-        as_user "oodi ${args[*]@Q} install >/dev/null && systemctl --user restart oodi.service" ||
+        if as_user "oodi ${args[*]@Q} install >/dev/null && systemctl --user restart oodi.service"; then
+            # This script's unit now, even if the server fails to come up.
+            exec_start >"$state/service"
+            changed=1
+        else
             say "oodi install failed"
-        changed=1
+        fi
     fi
 fi
 
@@ -125,10 +129,7 @@ if [[ -z "$info" ]]; then
     say "oodi didn't start; see journalctl --user -u oodi as $user"
     exit 1
 fi
-if [[ -n "$changed" ]]; then
-    printf '%s' "${args[*]}" >"$state/args"
-    exec_start >"$state/service"
-fi
+[[ -z "$changed" ]] || printf '%s' "${args[*]}" >"$state/args"
 
 urls=("${lan[@]}")
 if [[ -n "$TAILSCALE_AUTHKEY" ]]; then
@@ -155,6 +156,9 @@ if [[ -n "$OODI_CONNECT_INVITE" && ! -e "$oodi_state/state.connect" ]]; then
     as_user "oodi connect --accept-acme-terms ${OODI_CONNECT_INVITE@Q}" ||
         say "oodi connect failed; it's tried again at the next boot"
 fi
+
+# No address yet (no network); a forwarded port still reaches it.
+((${#urls[@]})) || urls=("http://localhost:$port (with port $port forwarded)")
 
 # For the console's login prompt, the MOTD (motd.sh), and now.
 printf '%s\n' "${urls[@]}" >"$state/urls"
