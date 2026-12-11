@@ -14,7 +14,8 @@ export function ProgressCard({ progress }: { progress: Progress }) {
       <VStack gap={1}>
         <HStack gap={2} vAlign="center">
           {progress.status === 'running' ? (
-            <Spinner size="sm" aria-label={title} />
+            // The percentage bar, when shown, carries the name.
+            <Spinner size="sm" aria-label={title} aria-hidden={progress.percent !== null} />
           ) : (
             <StatusDot
               label={progress.status}

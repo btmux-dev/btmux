@@ -1099,7 +1099,13 @@ try {
   const health = page.getByRole('tabpanel', { name: 'Health' });
   await health.getByText('Git mode, worktrees, and the branch names on sessions.').waitFor();
   if (agy) {
-    assert(await health.getByRole('progressbar', { name: 'Checking Antigravity CLI' }).isVisible());
+    const checking = health.getByRole('progressbar', { name: 'Checking Antigravity CLI' });
+    assert(await checking.isVisible());
+    // With animations off, spinners stay but don't turn.
+    assert.equal(
+      await checking.evaluate((el) => el.querySelector(':scope > span[aria-hidden="true"]')!.getAnimations().length),
+      0,
+    );
     rmSync(path.join(agy, 'hold'));
   }
   await health.getByText('Default shell', { exact: true }).waitFor();
