@@ -43,6 +43,7 @@ import {
   plannerWorkspace,
   progressText,
   tokenLevel,
+  epicTasks,
   unfinished,
   type EpicStatus,
   type PlannerState,
@@ -149,7 +150,7 @@ export function EpicTokens({ tokens, label }: { tokens: number; label?: string }
 
 /** An epic's page: where it stands, its group actions, its tasks, its docs, and their history. */
 export function EpicPage({ epic, tasks, now, request, send, taskRow, onNewTask, onDeleted, back, onGoToPane }: Props) {
-  const mine = useMemo(() => tasks.filter((t) => t.epic === epic.id).sort((a, b) => a.id - b.id), [tasks, epic.id]);
+  const mine = useMemo(() => epicTasks(epic.id, tasks), [tasks, epic.id]);
   // In plan order within each group: a planner creates tasks in the order they run.
   const groups = useMemo(() => groupTasks(mine, { order: 'oldest' }), [mine]);
   const progress = epicProgress(mine);

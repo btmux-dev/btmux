@@ -23,7 +23,8 @@ actions, saved state, and API types can change in any release.
   are a shell prompt. Loading indicators are the standard spinner again
   ([#348](https://github.com/oodi-dev/oodi/pull/348)).
 - An epic page's Tasks tab groups its tasks as the Tasks page does (Needs
-  you, Drafts, Running, …, Finished), oldest first within each group.
+  you, Drafts, Running, …, Finished), oldest first within each group
+  ([#351](https://github.com/oodi-dev/oodi/pull/351)).
 
 ### Fixed
 
