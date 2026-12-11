@@ -68,7 +68,12 @@ Select an epic to show its page (`/agents/epics/3`):
   Without one, **Start planner** starts it in the epic's primary
   repository, asking for one if the epic has none. When its agent is gone,
   **Start new agent** starts another in its workspace. A refused start
-  shows why. A closed epic starts none.
+  shows why. A closed epic starts none. While the planner runs, its chat or
+  terminal shows under this section, to answer or steer it there, as a
+  [task's agent](tasks.md#when-a-task-needs-you) does: beside the details,
+  at the view's full height, when they are at least 50rem wide. While it
+  has focus, keys go to the planner; `<prefix> + <prefix>` sends the prefix
+  to it.
 - **Tasks**: the epic's tasks; click one to open it on the Tasks page. **New
   task** opens the form with the epic chosen.
 - **Docs**: the docs in the order prompts quote them, those included in full
