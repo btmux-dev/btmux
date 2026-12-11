@@ -1323,14 +1323,14 @@ export function AgentsView({ route, send, request }: Props) {
           <LayoutFooter
             hasDivider
             padding={2}
-            // Clear the home indicator; none above the keyboard.
-            style={{ paddingBottom: 'calc(0.5rem + var(--btm-safe-bottom, env(safe-area-inset-bottom, 0px)))' }}
+            // Clear the home indicator; none above the keyboard. Its inner element pads too.
+            style={{ paddingBottom: 'var(--btm-safe-bottom, env(safe-area-inset-bottom, 0px))' }}
           >
-            {/* Hints wrap in tight rows; narrow screens scroll one row, leaving the list its height. */}
+            {/* Hints wrap in tight rows; with the nav a drawer (phones, narrow screens), they scroll in one row. */}
             <HStack
               gap={4}
-              wrap={isNarrow ? 'nowrap' : 'wrap'}
-              className={isNarrow ? 'overflow-x-auto overscroll-x-contain' : 'gap-y-1'}
+              wrap={navDrawer ? 'nowrap' : 'wrap'}
+              className={navDrawer ? 'overflow-x-auto overscroll-x-contain' : 'gap-y-1'}
               data-agents-hints
             >
               {hints.map(([keys, label]) => (

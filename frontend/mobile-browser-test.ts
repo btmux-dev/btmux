@@ -1384,6 +1384,29 @@ try {
   await agentsItem.tap();
   await page.waitForURL(/\/agents\/tasks$/);
   await page.locator('dialog.btm-side-nav').waitFor({ state: 'hidden' });
+  // In landscape the nav is still a drawer, so Live panes' many hints stay one row that scrolls to its last.
+  await page.setViewportSize({ width: 844, height: portrait.width });
+  await page.evaluate(async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    useStore.getState().navigateFn('/agents/live');
+  });
+  await page.waitForURL(/\/agents\/live$/);
+  const liveHints = agentsView.locator('[data-agents-hints]');
+  const kill = liveHints.getByRole('button', { name: 'x: kill agent session' });
+  await kill.waitFor();
+  await keys('Menu').waitFor();
+  const liveLayout = await liveHints.evaluate((el) => ({
+    rows: new Set([...el.children].map((child) => Math.round(child.getBoundingClientRect().top))).size,
+    overflows: el.scrollWidth > el.clientWidth,
+  }));
+  assert.deepEqual(liveLayout, { rows: 1, overflows: true }, JSON.stringify(liveLayout));
+  await kill.scrollIntoViewIfNeeded();
+  await kill.tap();
+  const killDialog = page.getByRole('alertdialog', { name: 'Kill agent session?' });
+  await killDialog.waitFor();
+  await killDialog.getByRole('button', { name: 'Cancel' }).tap();
+  await killDialog.waitFor({ state: 'hidden' });
+  await page.setViewportSize(portrait);
   await keys('Menu').tap();
   await drawer.getByRole('link', { name: 'Panes', exact: true }).tap();
   await page.waitForURL((u) => u.pathname === panesUrl);

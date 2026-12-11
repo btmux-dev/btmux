@@ -23,8 +23,9 @@ actions, saved state, and API types can change in any release.
   are a shell prompt. Loading indicators are the standard spinner again
   ([#348](https://github.com/oodi-dev/oodi/pull/348)).
 - The Agents view lists the page's keys in a bar at its bottom again, in
-  place of the keyboard button in its header; on narrow screens the bar is
-  one row that scrolls sideways.
+  place of the keyboard button in its header; on phones and narrow screens
+  the bar is one row that scrolls sideways
+  ([#352](https://github.com/oodi-dev/oodi/pull/352)).
 
 ### Fixed
 
