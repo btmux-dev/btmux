@@ -415,23 +415,20 @@ impl Codex {
         !self.superseding.is_empty() && (self.superseding_request.is_some() || self.halting)
     }
 
-    /// Takes the steers Codex hasn't committed at a turn's end: all of them
-    /// if it was stopped for prompts sent now (it drops accepted input on
-    /// an interrupt, and refuses later ones), else the accepted ones, which
-    /// Codex runs next, or dropped on an interrupt. Refusals of the rest
-    /// requeue them.
+    /// At a turn's end, the steers Codex hasn't committed that are to be
+    /// sent again: all of them if it was interrupted for prompts sent now
+    /// (it drops accepted input on an interrupt, and refuses later ones).
+    /// Otherwise accepted ones are forgotten (a turn ending by itself took
+    /// them in; a plain interrupt drops them, as Stop means), and refusals
+    /// of the rest requeue them.
     fn uncommitted_steers(&mut self, superseded: bool) -> Vec<Vec<Value>> {
-        let mut ids: Vec<u64> = self
-            .steering
-            .iter()
-            .filter(|(_, steer)| superseded || steer.accepted)
-            .map(|(id, _)| *id)
-            .collect();
-        ids.sort_unstable();
-        ids.into_iter()
-            .filter_map(|id| self.steering.remove(&id))
-            .map(|steer| steer.input)
-            .collect()
+        if !superseded {
+            self.steering.retain(|_, steer| !steer.accepted);
+            return Vec::new();
+        }
+        let mut steers: Vec<_> = self.steering.drain().collect();
+        steers.sort_unstable_by_key(|(id, _)| *id);
+        steers.into_iter().map(|(_, steer)| steer.input).collect()
     }
 
     /// Puts prompts sent now first in `waiting`, once their turn ended: one
@@ -1187,12 +1184,15 @@ impl Codex {
                 self.turn = None;
                 self.halting = false;
                 self.superseding_request = None;
-                // Prompts sent now go first, then steers they stopped short.
-                let superseded = !self.superseding.is_empty();
+                // Prompts sent now go first, then steers the interrupt
+                // dropped. A turn that ended by itself (the interrupt lost
+                // the race, or was refused) dropped none.
+                let superseded = !self.superseding.is_empty() && reason == TurnEnd::Interrupted;
                 for input in self.uncommitted_steers(superseded).into_iter().rev() {
                     self.waiting.push_front(input);
                 }
-                let reason = if self.unsupersede() && reason == TurnEnd::Interrupted {
+                self.unsupersede();
+                let reason = if superseded {
                     TurnEnd::Superseded
                 } else {
                     reason
@@ -2529,6 +2529,45 @@ mod tests {
         let start = out.writes.last().unwrap();
         assert_eq!(start["method"], "turn/start");
         assert_eq!(start["params"]["input"][0]["text"], "now");
+    }
+
+    #[test]
+    fn steers_are_not_resent_after_a_turn_that_ended_by_itself() {
+        let mut codex = Codex::new(Options::default());
+        let mut out = Out::default();
+        steered(&mut codex, &mut out);
+        send_now(&mut codex, "now", &mut out);
+        codex.receive(
+            json!({"method": "turn/completed", "params": {"threadId": "t", "turn": {"id": "u", "status": "completed"}}}),
+            &mut out,
+        );
+        assert!(out.events.iter().any(|e| matches!(
+            e,
+            ChatEvent::TurnEnded {
+                reason: TurnEnd::Done,
+                ..
+            }
+        )));
+        let start = out.writes.last().unwrap().clone();
+        codex.receive(
+            json!({"id": start["id"], "result": {"turn": {"id": "v"}}}),
+            &mut out,
+        );
+        assert_eq!(
+            sent(&out)[2..],
+            [("turn/start".to_owned(), "now".to_owned())]
+        );
+    }
+
+    #[test]
+    fn a_plain_interrupt_sends_no_steer_again() {
+        let mut codex = Codex::new(Options::default());
+        let mut out = Out::default();
+        steered(&mut codex, &mut out);
+        codex.command(HostCommand::Interrupt, &mut out).unwrap();
+        interrupted(&mut codex, &mut out);
+        assert_eq!(sent(&out).len(), 2);
+        assert!(codex.steering.is_empty() && !codex.running());
     }
 
     #[test]
