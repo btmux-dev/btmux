@@ -141,7 +141,7 @@ function Details({ status, open }: { status: TailscaleStatus; open: boolean }) {
  * The tailnet address of a server started with `--tailscale`: a footer icon of the side nav, whose
  * row sets its size, or the phone dock's `lg` button.
  */
-export function TailscaleButton({ size }: { size?: 'sm' | 'lg' }) {
+export function TailscaleButton({ size }: { size?: 'lg' }) {
   const status = useStore((state) => state.tailscale);
   const [open, setOpen] = useState(false);
   if (!status) return null;

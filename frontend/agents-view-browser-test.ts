@@ -1329,7 +1329,20 @@ try {
       const box = (el: Element) => el.getBoundingClientRect().toJSON() as DOMRect;
       const neighbors = [...row].slice(at - 1, at + 2).map(box);
       const dot = box(button.closest('nav')!.querySelector('[data-tailscale-dot]')!);
-      return { around: names.slice(at - 1, at + 2), neighbors, dot, nav: box(button.closest('nav')!) };
+      // The footer row: the sidebar toggle's parent.
+      const toggle = [...row].find((b) => / sidebar$/.test(b.getAttribute('aria-label') ?? ''))!;
+      // Less the tailnet popover's close button, kept mounted while closed.
+      const icons = [...toggle.parentElement!.querySelectorAll('button')].filter(
+        (b) => !b.closest('[data-astryx-popover-fallback-close]'),
+      );
+      return {
+        around: names.slice(at - 1, at + 2),
+        neighbors,
+        icons: icons.map(box),
+        names: icons.map((b) => b.getAttribute('aria-label')),
+        dot,
+        nav: box(button.closest('nav')!),
+      };
     });
     assert.deepEqual(
       footer.around,
@@ -1341,7 +1354,12 @@ try {
       assert(Math.abs(other.width - button.width) < 0.5 && Math.abs(other.height - button.height) < 0.5, 'sized alike');
       assert(collapsedNav ? Math.abs(other.x - button.x) < 0.5 : Math.abs(other.y - button.y) < 0.5, 'in line');
     }
-    assert(after.right <= footer.nav.right && footer.nav.left <= before.left, `fits the nav: ${JSON.stringify(footer)}`);
+    assert.equal(footer.icons.length, 7, `the toggle and six icons: ${JSON.stringify(footer.names)}`);
+    for (const icon of footer.icons)
+      assert(
+        icon.left >= footer.nav.left && icon.right <= footer.nav.right && icon.bottom <= footer.nav.bottom,
+        `the footer fits the nav: ${JSON.stringify(footer)}`,
+      );
     const { dot } = footer;
     assert(
       dot.left >= button.left && dot.right <= button.right && dot.top >= button.top && dot.bottom <= button.bottom,
@@ -1385,6 +1403,7 @@ try {
       return !!status && !status.parentElement?.querySelector(':scope > .btm-nav-body');
     });
   }
+  await setTailscale(null);
   await expanded(true);
 
   // Many cores: the CPU plot groups them so its bars stay left of the average.
