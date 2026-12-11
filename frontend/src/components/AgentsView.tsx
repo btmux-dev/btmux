@@ -1326,11 +1326,11 @@ export function AgentsView({ route, send, request }: Props) {
             // Clear the home indicator; none above the keyboard. Its inner element pads too.
             style={{ paddingBottom: 'var(--btm-safe-bottom, env(safe-area-inset-bottom, 0px))' }}
           >
-            {/* Hints wrap in tight rows; with the nav a drawer (phones, narrow screens), they scroll in one row. */}
+            {/* Hints wrap in tight rows; with the nav a drawer (phones, narrow screens), one row scrolls, its scrollbar thin for mice. */}
             <HStack
               gap={4}
               wrap={navDrawer ? 'nowrap' : 'wrap'}
-              className={navDrawer ? 'overflow-x-auto overscroll-x-contain' : 'gap-y-1'}
+              className={navDrawer ? 'overflow-x-auto overscroll-x-contain [scrollbar-width:thin]' : 'gap-y-1'}
               data-agents-hints
             >
               {hints.map(([keys, label]) => (
