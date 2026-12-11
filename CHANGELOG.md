@@ -14,6 +14,10 @@ actions, saved state, and API types can change in any release.
   bottom, between Pause animations and Settings, with no text beside it;
   a dimmed icon, a warning dot, and its tooltip show its state
   ([#364](https://github.com/oodi-dev/oodi/pull/364)).
+- The task lists in an epic's prompts name the current step of each task
+  in progress, such as "in review" or "fixing failed checks", rather than
+  "running", and say when one needs you; a ready task whose merge was
+  requested reads "merging" ([#365](https://github.com/oodi-dev/oodi/pull/365)).
 
 ### Fixed
 

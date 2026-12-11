@@ -140,7 +140,10 @@ Each agent's first prompt quotes the epic after the task's description:
   entry's heading);
 - while `log.md` is listed by reference, the log entries of the tasks this
   task directly depends on in the epic, in full;
-- the epic's other tasks, with their state and pull request.
+- the epic's other tasks, with their state and pull request. A task in
+  progress names its current step ("implementing", "fixing failed
+  checks"), and one that needs you says why ("implementing, needs you:
+  waiting for an answer").
 
 A step quotes the docs as committed when it launched, also after oodi
 restarts, so a step resumed later reads what it started with. A follow-up to
