@@ -12,6 +12,9 @@ actions, saved state, and API types can change in any release.
 
 - The native editor shows diagnostics' messages at the end of their lines by
   default; `[native-editor] virtual-text = false` turns them off.
+- New epics list `log.md` by reference, described by its number of entries,
+  and a task's prompt quotes the log entries of the tasks it depends on.
+  Include the log in full with its **Included** switch.
 
 ## [0.0.247] - 2026-12-11
 

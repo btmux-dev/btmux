@@ -293,8 +293,12 @@ try {
     assert.deepEqual(await included.evaluateAll((rows) => rows.map((r) => r.getAttribute('data-epic-doc'))), [
       'index.md',
       'design.md',
-      'log.md',
     ]);
+    // New epics list the log by reference, described by its entries.
+    await page1
+      .locator('[data-epic-docs-referenced] [data-epic-doc="log.md"]')
+      .getByText(/^what finished tasks did and reported, /)
+      .waitFor();
     const row = page1.locator('[data-epic-doc="design.md"]');
     await row.getByRole('switch', { name: 'Included' }).click();
     await page1.locator('[data-epic-docs-referenced] [data-epic-doc="design.md"]').waitFor();
@@ -520,7 +524,7 @@ try {
     const card = page1.locator('[data-epic-compaction="2"][data-compaction-phase="review"]');
     await card.waitFor({ timeout: 60_000 });
     const compaction = (await epic(page))!.compaction!;
-    assert.deepEqual(compaction.docs, ['index.md', 'design.md', 'log.md', 'notes/plan.md']);
+    assert.deepEqual(compaction.docs, ['index.md', 'design.md', 'notes/plan.md']);
     // One at a time.
     await page1.getByRole('tab', { name: /Docs/ }).click();
     assert(await page1.getByRole('button', { name: 'Compact all' }).isDisabled());

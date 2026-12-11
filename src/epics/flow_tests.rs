@@ -120,12 +120,14 @@ async fn prompts_quote_included_docs_in_link_order() {
             .find(text)
             .unwrap_or_else(|| panic!("{text}: {block}"))
     };
-    // The index, then what it links to, the log, and unlinked docs by name.
+    // The index, then what it links to, and unlinked docs by name.
     assert!(at("<doc path=\"index.md\">") < at("<doc path=\"design.md\">"));
-    assert!(at("<doc path=\"design.md\">") < at("<doc path=\"log.md\">"));
-    assert!(at("<doc path=\"log.md\">") < at("<doc path=\"notes.md\">"));
+    assert!(at("<doc path=\"design.md\">") < at("<doc path=\"notes.md\">"));
     assert!(!block.contains("Long spec."));
     assert!(block.contains("- specs/api.md: # The API"));
+    // A new epic lists its log by reference, with a fixed description.
+    assert!(!block.contains("<doc path=\"log.md\">"));
+    assert!(block.contains("- log.md: what finished tasks did and reported, no entries yet"));
     assert!(block.contains(&format!("- task {other}, Fix it: draft")));
     assert!(!block.contains(&format!("- task {task},")));
     let context = control::context(&state, id).await.unwrap();
@@ -956,4 +958,149 @@ async fn docs_open_over_the_docs_window_made_again_when_closed() {
     let mgr = state.read().await;
     assert_eq!(mgr.owned_session(owner), None);
     assert!(mgr.find_pane(again).is_none());
+}
+
+/// Writes a log with entries for `tasks`, each saying `Did N.`.
+async fn log_entries(state: &AppState, epic: EpicId, tasks: &[TaskId]) -> String {
+    let log: Vec<String> = tasks
+        .iter()
+        .map(|t| format!("## #{t} Task {t}: merged 2026-12-11\n\n### Implementation\n\nDid {t}.\n"))
+        .collect();
+    write(state, epic, folder::LOG, &log.join("\n")).await
+}
+
+async fn depend(state: &AppState, task: TaskId, on: &[TaskId]) {
+    state.read().await.tasks.update(task, |t| {
+        t.dependencies = on
+            .iter()
+            .map(|&task| crate::tasks::Dependency {
+                task,
+                on_cancel: Default::default(),
+            })
+            .collect();
+    });
+}
+
+/// The block a new agent of `task`'s implementation gets now, and what it
+/// quotes.
+async fn new_agent_block(state: &AppState, task: TaskId) -> (String, Quoted) {
+    let placed = state.read().await.tasks.placed(task).unwrap();
+    let mut step = Step::new(StepKind::Implement, None, crate::tasks::tests::agent());
+    step.quoted = super::context::quote_for(state, &placed, &step)
+        .await
+        .unwrap();
+    let block = super::context::start(state, &placed, &step)
+        .await
+        .unwrap()
+        .block
+        .unwrap();
+    (block, step.quoted.unwrap())
+}
+
+#[tokio::test]
+async fn prompts_quote_the_log_entries_of_dependencies() {
+    let (state, _scratch) = app().await;
+    let id = epic(&state, "Goal.").await;
+    let epic_of = state.read().await.epics.get(id).unwrap();
+    assert!(epic_of.by_reference.contains(folder::LOG));
+    let first = task_in(&state, Some(id)).await;
+    let second = task_in(&state, Some(id)).await;
+    let unrelated = task_in(&state, Some(id)).await;
+    let elsewhere = task_in(&state, None).await;
+    let task = task_in(&state, Some(id)).await;
+    depend(&state, task, &[second, first, elsewhere]).await;
+    log_entries(&state, id, &[first, unrelated, second]).await;
+
+    let (block, quoted) = new_agent_block(&state, task).await;
+    // Only its dependencies in the epic, in their order.
+    assert_eq!(quoted.dependencies, [second, first]);
+    assert!(
+        block.contains("- log.md: what finished tasks did and reported, 3 entries"),
+        "{block}"
+    );
+    let section = block
+        .split("Log entries of the tasks this task depends on:\n")
+        .nth(1)
+        .unwrap_or_else(|| panic!("{block}"));
+    let section = section.split("\nThe epic's other tasks:").next().unwrap();
+    assert_eq!(
+        section,
+        format!(
+            "\n## #{second} Task {second}: merged 2026-12-11\n\n### Implementation\n\nDid {second}.\n\
+\n## #{first} Task {first}: merged 2026-12-11\n\n### Implementation\n\nDid {first}.\n"
+        )
+    );
+    assert!(!block.contains(&format!("Did {unrelated}.")));
+    // Counted with the included docs.
+    let docs_only = control::context(&state, id).await.unwrap().tokens;
+    assert!(quoted.tokens.unwrap() > docs_only);
+    let view = super::context::view(&state, &quoted).await.unwrap();
+    assert_eq!(view.tokens(), quoted.tokens.unwrap());
+
+    // With the log included in full, the entries are quoted once, in it.
+    reference(&state, id, folder::LOG, false).await;
+    let (block, quoted) = new_agent_block(&state, task).await;
+    assert!(block.contains("<doc path=\"log.md\">"));
+    assert!(!block.contains("Log entries of the tasks"));
+    assert_eq!(block.matches(&format!("Did {first}.")).count(), 1);
+    assert_eq!(
+        quoted.tokens,
+        Some(control::context(&state, id).await.unwrap().tokens)
+    );
+
+    // A task without dependencies gets no entries.
+    reference(&state, id, folder::LOG, true).await;
+    let (block, _) = new_agent_block(&state, unrelated).await;
+    assert!(!block.contains("Log entries of the tasks"));
+    assert!(!block.contains(&format!("Did {first}.")));
+}
+
+#[tokio::test]
+async fn follow_ups_list_a_longer_log_without_its_entries() {
+    let (state, _scratch) = app().await;
+    let id = epic(&state, "Goal.").await;
+    let first = task_in(&state, Some(id)).await;
+    let later = task_in(&state, Some(id)).await;
+    let task = task_in(&state, Some(id)).await;
+    depend(&state, task, &[first]).await;
+    log_entries(&state, id, &[first]).await;
+    let (_, seen) = new_agent_block(&state, task).await;
+    let pane = Uuid::new_v4();
+    let fix = Step::new(StepKind::Fix, Some(0), crate::tasks::tests::agent());
+    state.read().await.tasks.update(task, |t| {
+        t.phase = Phase::Running;
+        t.implementer_pane = Some(pane);
+        t.steps = vec![
+            launched(StepKind::Implement, pane, Some(&seen)),
+            launched(StepKind::Review, Uuid::new_v4(), Some(&seen)),
+            fix.clone(),
+        ];
+    });
+    let placed = state.read().await.tasks.placed(task).unwrap();
+    // Nothing changed: nothing, dependencies' entries included.
+    let now = super::context::quote_for(&state, &placed, &fix)
+        .await
+        .unwrap();
+    assert_eq!(now.as_ref(), Some(&seen));
+    let context = super::context::follow_up(&state, &placed, &fix, now.as_ref())
+        .await
+        .unwrap();
+    assert_eq!(context, Default::default());
+    // Another task logged: the log listed with its new count, not a diff.
+    log_entries(&state, id, &[first, later]).await;
+    let now = super::context::quote_for(&state, &placed, &fix)
+        .await
+        .unwrap();
+    let context = super::context::follow_up(&state, &placed, &fix, now.as_ref())
+        .await
+        .unwrap();
+    assert!(context.block.is_none());
+    let changes = context.changes.unwrap();
+    assert!(
+        changes.contains("- log.md: what finished tasks did and reported, 2 entries"),
+        "{changes}"
+    );
+    assert!(!changes.contains("```diff"), "{changes}");
+    assert!(!changes.contains(&format!("Did {later}.")), "{changes}");
+    assert!(!changes.contains(&format!("Did {first}.")), "{changes}");
 }

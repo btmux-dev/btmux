@@ -449,12 +449,16 @@ never held with the workspaces lock, and Git runs off every lock, serialized
 by `Epics::git`. `watch.rs` commits edits after 10 s of quiet (and at
 startup) and recounts. Prompts quote the epic after the task's body
 (`context.rs`): included docs in full, in link order from `index.md`, others
-by path and first line, and the other tasks. A step records what it quotes
-(`Step::quoted`: epic, commit, and docs by reference), kept across restarts
+by path and first line (`log.md` by its entry count, `docs::describe`, also
+the Epics page's `first_line`), the log entries of the task's direct
+dependencies in the epic while `log.md` is by reference, as new epics start
+it (`log::entry_of`, from the quoted commit), and the other tasks. A step
+records what it quotes (`Step::quoted`: epic, commit, docs by reference, and
+dependencies, with the entries' tokens), kept across restarts
 and cleared by `restart-step`; a commit that can't be read is an error, never
 the head. A follow-up carries only what changed in what its agent was shown
 (`changes`: diffs of docs it has in full, docs newly included, and others by
-path and first line), toggles included. Agents get the folder through
+path and first line), toggles included; dependencies' entries aren't resent. Agents get the folder through
 `--add-dir` (Codex chats: the sandbox's `writableRoots`; agy chats: ACP
 `additionalDirectories`, only when advertised; Grok 2.0.9 chats advertise
 none, so their approval mode governs the folder). A follow-up to an agent

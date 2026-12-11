@@ -39,6 +39,43 @@ fn heading_prefix(id: u64) -> String {
     format!("## #{id} ")
 }
 
+/// Whether `line` starts an entry: `## #N `.
+fn is_heading(line: &str) -> bool {
+    line.strip_prefix("## #")
+        .and_then(|rest| rest.split_once(' '))
+        .is_some_and(|(id, _)| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// How many entries `log` holds.
+pub fn count(log: &str) -> usize {
+    log.lines().filter(|line| is_heading(line)).count()
+}
+
+/// How prompts and the Epics page describe the log when listing it by
+/// reference: its first line is just the oldest entry's heading.
+pub fn description(log: &str) -> String {
+    match count(log) {
+        0 => "what finished tasks did and reported, no entries yet".into(),
+        1 => "what finished tasks did and reported, 1 entry".into(),
+        n => format!("what finished tasks did and reported, {n} entries"),
+    }
+}
+
+/// Task `id`'s entry in `log`: its heading up to the next entry's.
+pub fn entry_of(log: &str, id: u64) -> Option<String> {
+    let prefix = heading_prefix(id);
+    let mut entry: Option<String> = None;
+    for line in log.split_inclusive('\n') {
+        match &mut entry {
+            None if line.starts_with(&prefix) => entry = Some(line.to_string()),
+            None => {}
+            Some(_) if is_heading(line) => break,
+            Some(entry) => entry.push_str(line),
+        }
+    }
+    entry.map(|entry| entry.trim_end().to_string())
+}
+
 /// Task `task`'s entry, ending as `outcome` on `date` (YYYY-MM-DD): the
 /// repository and pull request, then the implementer's reports from the
 /// implementation on. Reviews are left out: their findings show in the
@@ -248,6 +285,30 @@ Repository: {}, no pull request\n\n\
             )
         );
         assert_eq!(date(0), "1970-01-01");
+    }
+
+    #[test]
+    fn finds_entries_by_heading() {
+        let log = "## #4 A: merged 2026-01-01\n\nOne.\n\n### #5 not a heading\n\
+## #40 B: done 2026-01-02\n\nTwo.\n\n## #5 C: done 2026-01-03\n\nThree.\n";
+        assert_eq!(
+            entry_of(log, 4).as_deref(),
+            Some("## #4 A: merged 2026-01-01\n\nOne.\n\n### #5 not a heading")
+        );
+        assert_eq!(
+            entry_of(log, 5).as_deref(),
+            Some("## #5 C: done 2026-01-03\n\nThree.")
+        );
+        assert_eq!(entry_of(log, 6), None);
+        assert_eq!(count(log), 3);
+        assert_eq!(
+            description(log),
+            "what finished tasks did and reported, 3 entries"
+        );
+        assert_eq!(
+            description(""),
+            "what finished tasks did and reported, no entries yet"
+        );
     }
 
     #[tokio::test]
