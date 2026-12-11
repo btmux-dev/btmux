@@ -271,6 +271,14 @@ async function withStack(
   }
 }
 
+// WebKit on macOS can't click while the display sleeps ("<html> intercepts
+// pointer events"), so wake it and keep it on until this process exits.
+if (process.platform === 'darwin') {
+  spawn('caffeinate', ['-d', '-u', '-w', String(process.pid)], { stdio: 'ignore' })
+    .on('error', () => {})
+    .unref();
+}
+
 const temp = mkdtempSync(path.join(tmpdir(), 'oodi-browser-test-'));
 // Vite's dependency cache is shared, so it's built once before stacks start.
 const optimizeLog = path.join(temp, 'vite-optimize.log');

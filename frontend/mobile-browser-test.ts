@@ -157,7 +157,11 @@ try {
   await scanner.getByRole('link', { name: 'open' }).click();
   const app = scanner.waitForResponse((response) => response.url() === `${backend}/`);
   await scanner.getByRole('button', { name: 'Sign in' }).click();
-  assert.equal((await app).status(), 200);
+  // The redirect carries the cookie and is let in. Not 200: a debug server
+  // reads `frontend/dist` from disk, which a build of the checkout empties.
+  const landed = await app;
+  assert.match((await landed.request().headerValue('cookie')) ?? '', /(^|; )oodi_auth_\d+=/);
+  assert.notEqual(landed.status(), 401);
   await scanning.close();
 
   const context = await browser.newContext({ ...devices['iPhone 15'] });
