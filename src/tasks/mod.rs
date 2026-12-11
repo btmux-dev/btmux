@@ -823,8 +823,9 @@ pub enum Readiness {
     /// does once checks pass; or checks passed and oodi merges it
     /// (`merge = "auto"`).
     Merging,
-    /// Checks passed, but oodi's automatic merge failed, and it waits for
-    /// the user to retry.
+    /// Checks passed, but a held error (oodi's automatic merge failed, or
+    /// a merge queue dropped the merge asked for) stops the runner until
+    /// the user retries.
     MergeFailed,
     /// Checks passed; it waits for the user to merge.
     Mergeable,
@@ -1012,7 +1013,7 @@ impl Task {
         // The forge merges it once checks pass, as GitLab does with a
         // pipeline running.
         let accepted = self.merge_requested_at.is_some() || pr.auto_merge;
-        // A held error stops the runner, so its automatic merge waits.
+        // A held error stops the runner, so no merge comes until Retry.
         let failed = self.attention.as_ref().is_some_and(|a| a.reason.holds());
         Some(match pr.status {
             PrStatus::Merged => Readiness::Merged,
@@ -1025,7 +1026,7 @@ impl Task {
                 Some(ChecksState::Passed) if round.is_some_and(|r| r.head == pr.head) => {
                     match (pr.status, self.merge) {
                         (PrStatus::Draft, _) => Readiness::Draft,
-                        (_, MergeMode::Auto) if failed => Readiness::MergeFailed,
+                        _ if failed => Readiness::MergeFailed,
                         (_, MergeMode::Auto) => Readiness::Merging,
                         _ => Readiness::Mergeable,
                     }
@@ -3616,6 +3617,10 @@ pub(crate) mod tests {
             pane_id: None,
             since: 0,
         });
+        assert_eq!(of(&task), Readiness::MergeFailed);
+        // Also by hand: a merge queue dropped the merge, so the runner
+        // cleared the request and holds an error.
+        task.merge = MergeMode::Manual;
         assert_eq!(of(&task), Readiness::MergeFailed);
         // Unless a merge was accepted before.
         task.merge_requested_at = Some(1);
