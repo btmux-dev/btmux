@@ -1003,14 +1003,15 @@ function TaskDetail({
 
   // From 50rem (a 13" laptop's detail column with the sidebar and list shown), the agent takes half, beside the
   // details at full height, and only the details scroll; narrower, between the actions and the facts. One tree
-  // for both, so the agent's terminal and socket stay.
+  // for both, so the agent's terminal and socket stay. Stacked, useFocusInView (TaskAgent) places the agent, so no
+  // scroll anchoring: WebKit's would follow a node moving in it, as a terminal refits, and scroll it out of view.
   return (
     <div
       data-task-detail={task.id}
       className={clsx(
         'grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)] content-start gap-4 overflow-auto',
         agentPane &&
-          '@min-[50rem]/detail:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] @min-[50rem]/detail:grid-rows-[minmax(0,1fr)] @min-[50rem]/detail:content-stretch @min-[50rem]/detail:gap-6 @min-[50rem]/detail:overflow-hidden',
+          '[overflow-anchor:none] @min-[50rem]/detail:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] @min-[50rem]/detail:grid-rows-[minmax(0,1fr)] @min-[50rem]/detail:content-stretch @min-[50rem]/detail:gap-6 @min-[50rem]/detail:overflow-hidden',
       )}
     >
       {/* Its children are the stack's rows until split, when it is the column that scrolls. */}
