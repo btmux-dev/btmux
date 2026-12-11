@@ -51,6 +51,8 @@ cloud_init() {
     echo 'write_files:'
     write_file "$lib/provision.sh" 0755 <"$ROOT/extras/image/provision.sh" || return 1
     write_file "$lib/install-agents.sh" 0755 <"$ROOT/extras/image/install-agents.sh" || return 1
+    # On the agent image, `deploy` and `release` run oodi, not its first boot.
+    write_file /etc/oodi/firstboot.disabled 0644 <<<'Run by just vm.' || return 1
     write_file /etc/profile.d/oodi-vm.sh 0644 <<'EOF' || return 1
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$HOME/.bun/bin:$PATH"
 EOF

@@ -304,12 +304,20 @@ const PROVISION: &str = include_str!("../extras/image/provision.sh");
 /// Installs the agents (`extras/image`).
 const INSTALL_AGENTS: &str = include_str!("../extras/image/install-agents.sh");
 
+const FIRSTBOOT_DISABLED: &str = "An oodi sandbox: its server runs on the host.\n";
+
 /// The default cloud-init: the shared provisioning scripts, run from `runcmd`
 /// so their output reaches the log `LogTail` shows. Base64 keeps them out of
 /// YAML's indentation rules.
 fn cloud_init() -> String {
     use base64::Engine;
     let mut out = String::from("#cloud-config\nwrite_files:\n");
+    // On the agent image, this keeps oodi-firstboot.service from running a
+    // server in the guest: the sandbox's oodi runs on the host.
+    let disabled = base64::engine::general_purpose::STANDARD.encode(FIRSTBOOT_DISABLED);
+    out.push_str(&format!(
+        "  - path: /etc/oodi/firstboot.disabled\n    permissions: \"0644\"\n    encoding: b64\n    content: {disabled}\n"
+    ));
     let scripts = [
         ("provision.sh", PROVISION),
         ("install-agents.sh", INSTALL_AGENTS),
@@ -1999,7 +2007,9 @@ mod tests {
     #[test]
     fn cloud_init_carries_the_shared_scripts() {
         let scripts = written_scripts(&cloud_init());
-        assert_eq!(scripts.len(), 2);
+        assert_eq!(scripts.len(), 3);
+        // The agent image's first-boot server stays off in sandboxes.
+        assert_eq!(scripts["/etc/oodi/firstboot.disabled"], FIRSTBOOT_DISABLED);
         assert_eq!(scripts["/usr/local/lib/oodi/provision.sh"], PROVISION);
         assert_eq!(
             scripts["/usr/local/lib/oodi/install-agents.sh"],
@@ -2024,6 +2034,7 @@ mod tests {
             INSTALL_AGENTS
         );
         assert!(scripts.contains_key("/etc/profile.d/oodi-vm.sh"));
+        assert!(scripts.contains_key("/etc/oodi/firstboot.disabled"));
     }
 
     #[test]
