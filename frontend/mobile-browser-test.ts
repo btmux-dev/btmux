@@ -971,6 +971,23 @@ try {
   assert(viewBox.width >= (await page.evaluate(() => innerWidth)) - 16, 'the Agents view takes the width');
   assert.equal(await quick.count(), 0, 'no dock in the Agents view');
   assert(viewBox.y + viewBox.height >= (await page.evaluate(() => innerHeight)) - 16, 'the Agents view takes the height');
+  // Its key hints are one row at the bottom that scrolls sideways; a tap presses the key on the page.
+  const hints = agentsView.locator('[data-agents-hints]');
+  const hintsLayout = await hints.evaluate((el) => {
+    const style = getComputedStyle(el);
+    const tops = new Set([...el.children].map((child) => Math.round(child.getBoundingClientRect().top)));
+    return { wrap: style.flexWrap, overflow: style.overflowX, rows: tops.size };
+  });
+  assert.deepEqual(hintsLayout, { wrap: 'nowrap', overflow: 'auto', rows: 1 }, JSON.stringify(hintsLayout));
+  const hintsBox = (await hints.boundingBox())!;
+  assert(hintsBox.y + hintsBox.height > viewBox.y + viewBox.height - 60, 'the hints are at the bottom');
+  await hints.getByRole('button', { name: 'tab: next page' }).tap();
+  await page.waitForURL(/\/agents\/workspaces$/);
+  await page.evaluate(async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    useStore.getState().navigateFn('/agents/tasks');
+  });
+  await page.waitForURL(/\/agents\/tasks$/);
   // The task timeline stacks each title over a full-width track, with no sideways scrolling; a tap on a row opens its task.
   await page.evaluate(async () => {
     const { useStore } = await import('/src/state/store.tsx' as string);
@@ -1367,6 +1384,29 @@ try {
   await agentsItem.tap();
   await page.waitForURL(/\/agents\/tasks$/);
   await page.locator('dialog.btm-side-nav').waitFor({ state: 'hidden' });
+  // In landscape the nav is still a drawer, so Live panes' many hints stay one row that scrolls to its last.
+  await page.setViewportSize({ width: 844, height: portrait.width });
+  await page.evaluate(async () => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    useStore.getState().navigateFn('/agents/live');
+  });
+  await page.waitForURL(/\/agents\/live$/);
+  const liveHints = agentsView.locator('[data-agents-hints]');
+  const kill = liveHints.getByRole('button', { name: 'x: kill agent session' });
+  await kill.waitFor();
+  await keys('Menu').waitFor();
+  const liveLayout = await liveHints.evaluate((el) => ({
+    rows: new Set([...el.children].map((child) => Math.round(child.getBoundingClientRect().top))).size,
+    overflows: el.scrollWidth > el.clientWidth,
+  }));
+  assert.deepEqual(liveLayout, { rows: 1, overflows: true }, JSON.stringify(liveLayout));
+  await kill.scrollIntoViewIfNeeded();
+  await kill.tap();
+  const killDialog = page.getByRole('alertdialog', { name: 'Kill agent session?' });
+  await killDialog.waitFor();
+  await killDialog.getByRole('button', { name: 'Cancel' }).tap();
+  await killDialog.waitFor({ state: 'hidden' });
+  await page.setViewportSize(portrait);
   await keys('Menu').tap();
   await drawer.getByRole('link', { name: 'Panes', exact: true }).tap();
   await page.waitForURL((u) => u.pathname === panesUrl);

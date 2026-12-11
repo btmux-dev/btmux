@@ -1179,15 +1179,22 @@ try {
     await nav.locator(`a[data-agents-page="${name}"]`).click();
     await page.waitForURL((u) => u.pathname === path);
     assert.equal(await page.locator('[data-agents-title]').innerText(), title);
-    // Key hints are in the header's popover: Agents has no footer, as it has no status bar.
-    const footer = await page.evaluate(() => {
+    // The view's own footer holds the page's key hints, at its bottom; the app's footer (status bar) is Panes'.
+    const footers = await page.evaluate(() => {
       const view = document.querySelector('[data-agents-view]')!.getBoundingClientRect();
-      return [...document.querySelectorAll('[data-agents-view] .astryx-layout-footer')].some((el) => {
-        const box = el.getBoundingClientRect();
-        return box.height > 0 && box.width > view.width * 0.8 && view.bottom - box.bottom < 8;
-      });
+      const shown = (el: Element) => el.getBoundingClientRect().height > 0;
+      const own = [...document.querySelectorAll('[data-agents-view] .astryx-layout-footer')].filter(shown);
+      const app = [...document.querySelectorAll('.astryx-layout-footer')].filter(
+        (el) => shown(el) && !el.closest('[data-agents-view]'),
+      );
+      return {
+        own: own.length,
+        hints: own.some((el) => !!el.querySelector('[data-agents-hints]')),
+        atBottom: own.some((el) => view.bottom - el.getBoundingClientRect().bottom < 8),
+        app: app.length,
+      };
     });
-    assert(!footer, `${name} has a footer`);
+    assert.deepEqual(footers, { own: 1, hints: true, atBottom: true, app: 0 }, `${name}: ${JSON.stringify(footers)}`);
     assert.equal(await nav.locator(`a[data-agents-page="${name}"]`).getAttribute('aria-current'), 'page');
   }
   // The section's + opens the New dialog on what the page creates.
@@ -1288,16 +1295,17 @@ try {
   await nav.locator('a[data-agents-page="live"]').click();
   await page.waitForURL(/\/agents\/live$/);
 
-  // The page's keys are behind the header's keyboard button, and tapping one presses it.
-  const shortcuts = page.locator('[data-agents-view]').getByRole('button', { name: 'Keyboard shortcuts' });
-  await shortcuts.click();
-  const hints = page.locator('[data-agents-hints]');
+  // The page's keys are in the view's footer, beside the nav, and clicking one presses it.
+  const hints = page.locator('[data-agents-view] [data-agents-hints]');
   await hints.getByText('select agent').waitFor();
+  const footerBox = (await hints.boundingBox())!;
+  const navRight = (await nav.boundingBox())!;
+  assert(footerBox.x >= navRight.x + navRight.width - 1, 'the hints are beside the nav');
+  assert.equal(await page.getByRole('button', { name: 'Keyboard shortcuts' }).count(), 0, 'no hints button');
   await hints.getByRole('button', { name: 'tab: next page' }).click();
   await page.waitForURL(/\/agents\/usage$/);
   await hints.getByText('select agent').waitFor({ state: 'detached' });
-  await page.keyboard.press('Escape');
-  await hints.waitFor({ state: 'hidden' });
+  assert(await page.evaluate(() => document.activeElement?.matches('[data-agents-view]')), 'the view keeps the keys');
   await nav.locator('a[data-agents-page="live"]').click();
   await page.waitForURL(/\/agents\/live$/);
 
