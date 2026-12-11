@@ -12,6 +12,7 @@ import type { Dependency, OnCancel, TaskView as Task } from '../../generated/pro
 import { useState } from 'react';
 import { dependencyCandidates, dependencyLinks, dependencyStatus, type DependencyLink } from '../../lib/tasks';
 import { taskPath } from '../../lib/views';
+import { isDesktopApp } from '../../lib/desktopApp';
 import { RouterLink } from '../RouterLink';
 
 const ON_CANCEL: { value: OnCancel; label: string }[] = [
@@ -48,7 +49,8 @@ function DependencyRow({
       startContent={<StatusDot variant={status.dot} label={status.label} />}
       label={
         <Text maxLines={1}>
-          {link.task ? (
+          {/* The desktop app opens new tabs in the default browser, which may not be signed in. */}
+          {link.task && !(newTab && isDesktopApp()) ? (
             <Link
               href={taskPath(id)}
               as={RouterLink}
@@ -65,7 +67,7 @@ function DependencyRow({
               <Text type="inherit" color="secondary" hasTabularNumbers>
                 #{id}
               </Text>{' '}
-              Deleted task
+              {link.task?.title ?? 'Deleted task'}
             </>
           )}
         </Text>
