@@ -106,6 +106,8 @@ pub struct TaskDetail {
     pub shell_pane: Option<Uuid>,
     /// The worktree and window were removed.
     pub cleaned_up: bool,
+    /// Where it stands while ready: mergeable, merging, or what it waits on.
+    pub readiness: Option<super::Readiness>,
 }
 
 impl TaskDetail {
@@ -128,6 +130,7 @@ impl TaskDetail {
             window_id: placed.window_id(),
             shell_pane: placed.shell_pane(),
             cleaned_up: placed.cleaned_up(),
+            readiness: placed.readiness(),
             task: placed.task,
         })
     }

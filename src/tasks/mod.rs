@@ -795,6 +795,48 @@ pub enum ChecksState {
     Stopped,
 }
 
+/// Where a ready task's pull request stands: whether it's really ready to
+/// merge, or what it waits on. One judgment for the Tasks page, epic
+/// progress, and epic prompts.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
+pub enum Readiness {
+    /// No pull request: the branch waits for the user.
+    NoPr,
+    /// Merged; cleanup is to come.
+    Merged,
+    /// Closed without a merge.
+    Closed,
+    /// It conflicts with its base.
+    Conflicts,
+    /// The current head's checks failed.
+    ChecksFailed,
+    /// The current round of checks ended without a result.
+    ChecksStopped,
+    ChecksRunning,
+    /// No checks have started on the current head yet.
+    ChecksWaiting,
+    /// Checks passed, but the pull request is a draft.
+    Draft,
+    /// Checks passed, and the forge merges it (asked to, or auto-merge on),
+    /// or oodi does (`merge = "auto"`).
+    Merging,
+    /// Checks passed; it waits for the user to merge.
+    Mergeable,
+}
+
+impl Readiness {
+    /// Whether the task is ready to merge, or merging: what epic progress
+    /// counts as ready.
+    pub fn ready(self) -> bool {
+        matches!(
+            self,
+            Self::NoPr | Self::Merged | Self::Merging | Self::Mergeable
+        )
+    }
+}
+
 /// The pull request's checks after a run of steps, while the task is ready.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
 #[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
@@ -950,6 +992,42 @@ impl Task {
     pub fn current_round(&self) -> Option<&ChecksRound> {
         let after = self.steps.len();
         self.check_rounds.last().filter(|r| r.after == after)
+    }
+
+    /// Where a ready task's pull request stands; `None` unless the task is
+    /// ready. The current head passed its checks only if the current round
+    /// (after the last step) passed for it.
+    pub fn readiness(&self) -> Option<Readiness> {
+        if self.phase != Phase::Ready {
+            return None;
+        }
+        let Some(pr) = &self.pr else {
+            return Some(Readiness::NoPr);
+        };
+        let round = self.current_round();
+        Some(match pr.status {
+            PrStatus::Merged => Readiness::Merged,
+            PrStatus::Closed => Readiness::Closed,
+            _ if pr.conflicts => Readiness::Conflicts,
+            _ => match round.map(|r| r.state) {
+                Some(ChecksState::Failed) => Readiness::ChecksFailed,
+                Some(ChecksState::Stopped) => Readiness::ChecksStopped,
+                Some(ChecksState::Passed) if round.is_some_and(|r| r.head == pr.head) => {
+                    if pr.status == PrStatus::Draft {
+                        Readiness::Draft
+                    } else if self.merge_requested_at.is_some()
+                        || pr.auto_merge
+                        || self.merge == MergeMode::Auto
+                    {
+                        Readiness::Merging
+                    } else {
+                        Readiness::Mergeable
+                    }
+                }
+                Some(ChecksState::Running) => Readiness::ChecksRunning,
+                _ => Readiness::ChecksWaiting,
+            },
+        })
     }
 
     /// Ends the current round of checks, as the task moves on before they did.
@@ -1256,6 +1334,8 @@ pub struct TaskView {
     /// The name of the repository `repo` names, for tasks whose workspace
     /// hasn't resolved it.
     pub repo_name: Option<String>,
+    /// Where it stands while ready, as `Task::readiness` judges it.
+    pub readiness: Option<Readiness>,
 }
 
 /// For a field where `null` (`Some(None)`) differs from absent (`None`).
@@ -1499,6 +1579,7 @@ impl Tasks {
             .into_iter()
             .map(|task| TaskView {
                 repo_name: inner.labels.get(&task.repo).cloned().flatten(),
+                readiness: task.readiness(),
                 task,
             })
             .collect()
@@ -3421,6 +3502,118 @@ pub(crate) mod tests {
         task.id = id;
         task.phase = phase;
         task
+    }
+
+    /// A ready task with one step and an open pull request at `abc`, with
+    /// a round of checks for that head in `state`, if any.
+    pub(crate) fn ready(state: Option<ChecksState>) -> Task {
+        let mut task = task(27, Phase::Ready);
+        task.steps = vec![Step::new(StepKind::Implement, None, agent())];
+        task.pr = Some(TaskPr {
+            forge: Default::default(),
+            number: 1,
+            url: "https://github.com/o/r/pull/1".into(),
+            status: PrStatus::Open,
+            checks: None,
+            failed: Vec::new(),
+            head: Some("abc".into()),
+            auto_merge: false,
+            conflicts: false,
+            base: None,
+            checks_done: 0,
+            checks_total: 0,
+        });
+        task.check_rounds = state
+            .map(|state| ChecksRound {
+                after: 1,
+                head: Some("abc".into()),
+                started_at: 0,
+                ended_at: None,
+                state,
+                done: 0,
+                total: 0,
+                failed: Vec::new(),
+            })
+            .into_iter()
+            .collect();
+        task
+    }
+
+    #[test]
+    fn readiness_needs_passed_checks_on_the_current_head() {
+        use ChecksState as C;
+        let of = |task: &Task| task.readiness().unwrap();
+        assert_eq!(task(1, Phase::Running).readiness(), None);
+        assert_eq!(of(&ready(None)), Readiness::ChecksWaiting);
+        assert_eq!(of(&ready(Some(C::Waiting))), Readiness::ChecksWaiting);
+        assert_eq!(of(&ready(Some(C::Running))), Readiness::ChecksRunning);
+        assert_eq!(of(&ready(Some(C::Failed))), Readiness::ChecksFailed);
+        assert_eq!(of(&ready(Some(C::Stopped))), Readiness::ChecksStopped);
+        assert_eq!(of(&ready(Some(C::Passed))), Readiness::Mergeable);
+        // Passed for an older head.
+        let mut task = ready(Some(C::Passed));
+        task.pr.as_mut().unwrap().head = Some("def".into());
+        assert_eq!(of(&task), Readiness::ChecksWaiting);
+        // A round before the last step isn't the current one.
+        let mut task = ready(Some(C::Passed));
+        task.steps
+            .push(Step::new(StepKind::FixChecks, None, agent()));
+        assert_eq!(of(&task), Readiness::ChecksWaiting);
+        let mut task = ready(Some(C::Passed));
+        task.pr.as_mut().unwrap().conflicts = true;
+        assert_eq!(of(&task), Readiness::Conflicts);
+        let mut task = ready(Some(C::Passed));
+        task.pr.as_mut().unwrap().status = PrStatus::Draft;
+        assert_eq!(of(&task), Readiness::Draft);
+        let mut task = ready(Some(C::Passed));
+        task.pr.as_mut().unwrap().status = PrStatus::Closed;
+        assert_eq!(of(&task), Readiness::Closed);
+        let mut task = ready(Some(C::Running));
+        task.pr.as_mut().unwrap().status = PrStatus::Merged;
+        assert_eq!(of(&task), Readiness::Merged);
+        let mut task = ready(None);
+        task.pr = None;
+        assert_eq!(of(&task), Readiness::NoPr);
+    }
+
+    #[test]
+    fn readiness_merges_once_asked_and_checks_pass() {
+        use ChecksState as C;
+        let of = |task: &Task| task.readiness().unwrap();
+        let mut task = ready(Some(C::Passed));
+        task.merge_requested_at = Some(1);
+        assert_eq!(of(&task), Readiness::Merging);
+        // The forge waits for checks.
+        task.check_rounds[0].state = C::Running;
+        assert_eq!(of(&task), Readiness::ChecksRunning);
+        let mut task = ready(Some(C::Passed));
+        task.pr.as_mut().unwrap().auto_merge = true;
+        assert_eq!(of(&task), Readiness::Merging);
+        let mut task = ready(Some(C::Passed));
+        task.merge = MergeMode::Auto;
+        assert_eq!(of(&task), Readiness::Merging);
+        // Only mergeable or merging tasks count as ready.
+        let ready_ones = [
+            Readiness::NoPr,
+            Readiness::Merged,
+            Readiness::Merging,
+            Readiness::Mergeable,
+        ];
+        for readiness in ready_ones {
+            assert!(readiness.ready(), "{readiness:?}");
+        }
+        let waiting = [
+            Readiness::Closed,
+            Readiness::Conflicts,
+            Readiness::ChecksFailed,
+            Readiness::ChecksStopped,
+            Readiness::ChecksRunning,
+            Readiness::ChecksWaiting,
+            Readiness::Draft,
+        ];
+        for readiness in waiting {
+            assert!(!readiness.ready(), "{readiness:?}");
+        }
     }
 
     #[test]

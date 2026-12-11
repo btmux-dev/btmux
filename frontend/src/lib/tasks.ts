@@ -8,6 +8,7 @@ import type {
   Forge,
   Permissions,
   ProfileTaskSpec,
+  Readiness,
   ReviewStage,
   Step,
   StepKind,
@@ -78,6 +79,27 @@ function mergeRequested(task: Task): boolean {
   return task.merge_requested_at != null || !!task.pr?.auto_merge;
 }
 
+/** Ready tasks' groups by the server's judgment. */
+const READINESS_GROUPS: Record<Readiness, TaskGroup> = {
+  // Without a pull request, the branch waits for the user.
+  no_pr: 'cleanup',
+  merged: 'merging',
+  closed: 'attention',
+  // oodi works on these: a conflict or fix step comes.
+  conflicts: 'running',
+  checks_failed: 'running',
+  checks_stopped: 'running',
+  checks_running: 'checks',
+  checks_waiting: 'checks',
+  draft: 'attention',
+  merging: 'merging',
+  mergeable: 'ready',
+};
+
+/** Whether a ready task is ready to merge or merging, as `Readiness::ready` judges it; else oodi still works on it. */
+export const mergeable = (readiness: Readiness | null) =>
+  readiness === 'no_pr' || readiness === 'merged' || readiness === 'merging' || readiness === 'mergeable';
+
 export function taskGroup(task: Task): TaskGroup {
   if (task.attention && task.phase !== 'done' && task.phase !== 'canceled') return 'attention';
   switch (task.phase) {
@@ -90,17 +112,8 @@ export function taskGroup(task: Task): TaskGroup {
       return 'running';
     case 'merged':
       return 'merging';
-    case 'ready': {
-      // Without a pull request, the branch waits for the user.
-      if (!task.pr) return 'cleanup';
-      if (task.pr.status === 'merged') return 'merging';
-      if (task.pr.status === 'closed') return 'attention';
-      const state = currentRound(task)?.state;
-      if (task.pr.conflicts || state === 'failed' || state === 'stopped') return 'running';
-      if (!checksPassed(task)) return 'checks';
-      if (task.pr.status === 'draft') return 'attention';
-      return mergeRequested(task) || task.merge === 'auto' ? 'merging' : 'ready';
-    }
+    case 'ready':
+      return task.readiness ? READINESS_GROUPS[task.readiness] : 'checks';
     case 'done':
     case 'canceled':
       return 'finished';
@@ -607,19 +620,31 @@ export function taskStatus(task: Task): string {
       return step.report ? `${stepLabel(step)}: wrapping up` : `${stepLabel(step)}: working`;
     }
     case 'ready': {
-      if (!task.pr) return 'Done; no pull request';
-      if (task.pr.status === 'merged') return 'Merged · cleaning up';
-      if (task.pr.status === 'closed') return 'Pull request closed';
-      if (task.pr.conflicts) return 'Resolving pull request conflicts';
-      if (checksPassed(task)) {
-        if (task.pr.status === 'draft') return 'Pull request is a draft';
-        return mergeRequested(task) || task.merge === 'auto' ? 'Merging' : 'Ready to merge';
-      }
       const round = currentRound(task);
-      if (round?.state === 'running') return `Checks running: ${checksSummary(round)}`;
-      if (round?.state === 'failed') return 'Checks failed';
-      if (round?.state === 'stopped') return 'Checks stopped';
-      return 'Waiting for checks to start';
+      switch (task.readiness) {
+        case 'no_pr':
+          return 'Done; no pull request';
+        case 'merged':
+          return 'Merged · cleaning up';
+        case 'closed':
+          return 'Pull request closed';
+        case 'conflicts':
+          return 'Resolving pull request conflicts';
+        case 'draft':
+          return 'Pull request is a draft';
+        case 'merging':
+          return 'Merging';
+        case 'mergeable':
+          return 'Ready to merge';
+        case 'checks_running':
+          return round ? `Checks running: ${checksSummary(round)}` : 'Checks running';
+        case 'checks_failed':
+          return 'Checks failed';
+        case 'checks_stopped':
+          return 'Checks stopped';
+        default:
+          return 'Waiting for checks to start';
+      }
     }
     case 'merged':
       return 'Merged · cleaning up';

@@ -7,7 +7,7 @@ import type {
   TaskView as Task,
   Workspace,
 } from '../generated/protocol';
-import { taskGroup } from './tasks';
+import { mergeable, taskGroup } from './tasks';
 
 /** Where an epic stands: open while a task is unfinished, idle once all finished (or before it has any). */
 export type EpicStatus = 'open' | 'idle' | 'closed';
@@ -27,8 +27,10 @@ export function progressKind(task: Task): ProgressKind {
     case 'canceled':
     case 'draft':
     case 'blocked':
-    case 'ready':
       return task.phase;
+    // Until it's mergeable, oodi still works on it: checks, a conflict, a fix.
+    case 'ready':
+      return mergeable(task.readiness) ? 'ready' : 'running';
     default:
       return 'running';
   }

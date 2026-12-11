@@ -10,7 +10,9 @@ use uuid::Uuid;
 
 use super::{docs, folder, Epic, EpicId};
 use crate::session::manager::SessionManager;
-use crate::tasks::{AttentionReason, Phase, Placed, PrStatus, Step, StepKind, Task, TaskId};
+use crate::tasks::{
+    AttentionReason, Phase, Placed, PrStatus, Readiness, Step, StepKind, Task, TaskId,
+};
 use crate::AppState;
 
 /// The epic's part of a prompt.
@@ -235,15 +237,32 @@ fn standing(task: &Task) -> String {
         Phase::Blocked => "blocked",
         Phase::Setup => "setting up",
         Phase::Running => task.steps.last().map_or("starting", |s| doing(s.kind)),
-        Phase::Ready if task.merge_requested_at.is_some() => "merging",
-        Phase::Ready => "ready to merge",
+        Phase::Ready => task.readiness().map_or("ready to merge", waiting_on),
     };
     // A merged task still needs the user if its cleanup failed.
     match &task.attention {
-        Some(attention) if !task.phase.finished() => {
-            format!("{state}, needs you: {}", needs(attention.reason))
-        }
+        // "checks failed, needs you: checks failed" says it twice.
+        Some(attention) if !task.phase.finished() => match needs(attention.reason) {
+            reason if state.contains(reason) => format!("needs you: {reason}"),
+            reason => format!("{state}, needs you: {reason}"),
+        },
         _ => state.to_string(),
+    }
+}
+
+/// Where a ready task's pull request stands, after the Tasks page's status.
+fn waiting_on(readiness: Readiness) -> &'static str {
+    match readiness {
+        Readiness::NoPr | Readiness::Mergeable => "ready to merge",
+        Readiness::Merging => "merging",
+        Readiness::Merged => "merged, cleaning up",
+        Readiness::Closed => "pull request closed",
+        Readiness::Conflicts => "resolving merge conflicts",
+        Readiness::ChecksFailed => "checks failed",
+        Readiness::ChecksStopped => "checks stopped",
+        Readiness::ChecksRunning => "checks running",
+        Readiness::ChecksWaiting => "waiting for checks",
+        Readiness::Draft => "draft pull request",
     }
 }
 
@@ -606,8 +625,10 @@ pub async fn current(state: &AppState, id: EpicId) -> Result<(String, u64, Strin
 #[cfg(test)]
 mod tests {
     use super::{fits_argument, other_line, standing};
-    use crate::tasks::tests::{agent, task};
-    use crate::tasks::{Attention, AttentionReason, Phase, PrStatus, Step, StepKind, TaskPr};
+    use crate::tasks::tests::{agent, ready, task};
+    use crate::tasks::{
+        Attention, AttentionReason, ChecksState, Phase, PrStatus, Step, StepKind, TaskPr,
+    };
 
     fn at(phase: Phase, steps: &[StepKind]) -> crate::tasks::Task {
         let mut task = task(22, phase);
@@ -665,8 +686,19 @@ mod tests {
             AttentionReason::AgentExited,
         );
         assert_eq!(standing(&task), "in review, needs you: agent stopped");
-        let task = needing(at(Phase::Ready, &[]), AttentionReason::ChecksFailed);
-        assert_eq!(standing(&task), "ready to merge, needs you: checks failed");
+        let task = needing(
+            ready(Some(ChecksState::Failed)),
+            AttentionReason::ChecksFailed,
+        );
+        assert_eq!(standing(&task), "needs you: checks failed");
+        let mut task = needing(ready(None), AttentionReason::Conflicts);
+        task.pr.as_mut().unwrap().conflicts = true;
+        assert_eq!(standing(&task), "needs you: conflicts");
+        let task = needing(ready(None), AttentionReason::ForgeUnreachable);
+        assert_eq!(
+            standing(&task),
+            "waiting for checks, needs you: forge unreachable"
+        );
         let task = needing(at(Phase::Merged, &[]), AttentionReason::Error);
         assert_eq!(standing(&task), "merged, needs you: error");
         // Finished tasks need nothing.
@@ -675,11 +707,32 @@ mod tests {
     }
 
     #[test]
-    fn ready_tasks_merge_once_requested() {
-        let mut task = at(Phase::Ready, &[StepKind::Implement, StepKind::Review]);
-        assert_eq!(standing(&task), "ready to merge");
+    fn ready_tasks_name_what_they_wait_on() {
+        use ChecksState as C;
+        // Without a pull request, the branch is ready.
+        assert_eq!(standing(&at(Phase::Ready, &[])), "ready to merge");
+        assert_eq!(standing(&ready(Some(C::Passed))), "ready to merge");
+        let mut task = ready(Some(C::Passed));
         task.merge_requested_at = Some(1);
         assert_eq!(standing(&task), "merging");
+        // The forge merges once checks pass.
+        task.check_rounds[0].state = C::Running;
+        assert_eq!(standing(&task), "checks running");
+        assert_eq!(standing(&ready(None)), "waiting for checks");
+        assert_eq!(standing(&ready(Some(C::Failed))), "checks failed");
+        assert_eq!(standing(&ready(Some(C::Stopped))), "checks stopped");
+        let mut task = ready(Some(C::Passed));
+        task.pr.as_mut().unwrap().head = Some("def".into());
+        assert_eq!(standing(&task), "waiting for checks");
+        let mut task = ready(Some(C::Passed));
+        task.pr.as_mut().unwrap().conflicts = true;
+        assert_eq!(standing(&task), "resolving merge conflicts");
+        let mut task = ready(Some(C::Passed));
+        task.pr.as_mut().unwrap().status = PrStatus::Draft;
+        assert_eq!(standing(&task), "draft pull request");
+        let mut task = ready(Some(C::Passed));
+        task.pr.as_mut().unwrap().status = PrStatus::Merged;
+        assert_eq!(standing(&task), "merged, cleaning up");
     }
 
     #[test]
