@@ -1,7 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
-import { Layout, LayoutContent, LayoutHeader, LayoutPanel, HStack, VStack } from '@astryxdesign/core/Layout';
+import {
+  Layout,
+  LayoutContent,
+  LayoutFooter,
+  LayoutHeader,
+  LayoutPanel,
+  HStack,
+  VStack,
+} from '@astryxdesign/core/Layout';
 import { Card } from '@astryxdesign/core/Card';
 import { Heading } from '@astryxdesign/core/Heading';
 import { List, ListItem } from '@astryxdesign/core/List';
@@ -16,8 +24,7 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Selector, SelectorOption, type SelectorOptionData } from '@astryxdesign/core/Selector';
-import { Popover } from '@astryxdesign/core/Popover';
-import { Bot, Eye, EyeOff, Keyboard, Menu, MessagesSquare, Plus, RotateCcw, X } from 'lucide-react';
+import { Bot, Eye, EyeOff, Menu, MessagesSquare, Plus, RotateCcw, X } from 'lucide-react';
 import { forgeKey, useStore } from '../state/store';
 import { ClientMessage } from '../protocol/messages';
 import type { AgentStatus, PaneGit } from '../state/types';
@@ -467,6 +474,18 @@ export function AgentsView({ route, send, request }: Props) {
   // A synthetic Tab moves no focus, so hints must reach the view's handler.
   const focusDialog = useCallback(() => dialogRef.current?.focus(), []);
   const pressHint = usePressHint(dialogRef, focusDialog);
+  const hints =
+    view === 'epics'
+      ? EPIC_HINTS
+      : isTasksTab(view)
+        ? TASK_HINTS
+        : view === 'workspaces'
+          ? WORKSPACE_HINTS
+          : view !== 'live' || !allEntries.length
+            ? TAB_HINTS
+            : entries.length
+              ? HINTS
+              : SESSION_HINTS;
   const tasksKeys = useRef<TasksKeys>(null);
   // The header shows these on the Tasks and Needs you pages.
   const [tasksLayout, setTasksLayout] = useTasksLayout();
@@ -1197,22 +1216,6 @@ export function AgentsView({ route, send, request }: Props) {
                     />
                   </>
                 )}
-                <KeyHintsButton
-                  hints={
-                    view === 'epics'
-                      ? EPIC_HINTS
-                      : isTasksTab(view)
-                        ? TASK_HINTS
-                        : view === 'workspaces'
-                          ? WORKSPACE_HINTS
-                          : view !== 'live' || !allEntries.length
-                            ? TAB_HINTS
-                            : entries.length
-                              ? HINTS
-                              : SESSION_HINTS
-                  }
-                  onPress={pressHint}
-                />
                 {isTasksTab(view) && <NewButton kind="task" iconOnly={isNarrow} onClick={create} />}
                 {view === 'epics' && <NewButton kind="epic" iconOnly={isNarrow} onClick={create} />}
                 {view === 'workspaces' && <NewButton kind="workspace" iconOnly={isNarrow} onClick={create} />}
@@ -1316,6 +1319,26 @@ export function AgentsView({ route, send, request }: Props) {
             )}
           </LayoutContent>
         }
+        footer={
+          <LayoutFooter
+            hasDivider
+            padding={2}
+            // Clear the home indicator; none above the keyboard.
+            style={{ paddingBottom: 'calc(0.5rem + var(--btm-safe-bottom, env(safe-area-inset-bottom, 0px)))' }}
+          >
+            {/* Hints wrap in tight rows; narrow screens scroll one row, leaving the list its height. */}
+            <HStack
+              gap={4}
+              wrap={isNarrow ? 'nowrap' : 'wrap'}
+              className={isNarrow ? 'overflow-x-auto overscroll-x-contain' : 'gap-y-1'}
+              data-agents-hints
+            >
+              {hints.map(([keys, label]) => (
+                <KeyHint key={label} keys={keys} label={label} onPress={pressHint} />
+              ))}
+            </HStack>
+          </LayoutFooter>
+        }
       />
       {/* After the page, whose controls come first in the document. */}
       <NewDialog
@@ -1327,38 +1350,6 @@ export function AgentsView({ route, send, request }: Props) {
         onWorkspaceCreated={(id) => navigate(workspacePath(id))}
       />
     </Card>
-  );
-}
-
-/**
- * The page's keys, in a popover rather than a footer. It stays open while its
- * keys are pressed, which focus the view, so `tab` can step through pages.
- */
-function KeyHintsButton({ hints, onPress }: { hints: [string[], string][]; onPress: (keys: string) => void }) {
-  return (
-    <Popover
-      label="Keyboard shortcuts"
-      placement="below"
-      alignment="end"
-      hasAutoFocus={false}
-      // Its keys act on the page behind it.
-      isModal={false}
-      content={
-        <VStack gap={2} data-agents-hints>
-          {hints.map(([keys, label]) => (
-            <KeyHint key={label} keys={keys} label={label} onPress={onPress} />
-          ))}
-        </VStack>
-      }
-    >
-      <IconButton
-        label="Keyboard shortcuts"
-        tooltip="Keyboard shortcuts"
-        icon={<Keyboard />}
-        variant="ghost"
-        size="sm"
-      />
-    </Popover>
   );
 }
 

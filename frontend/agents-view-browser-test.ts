@@ -1288,16 +1288,17 @@ try {
   await nav.locator('a[data-agents-page="live"]').click();
   await page.waitForURL(/\/agents\/live$/);
 
-  // The page's keys are behind the header's keyboard button, and tapping one presses it.
-  const shortcuts = page.locator('[data-agents-view]').getByRole('button', { name: 'Keyboard shortcuts' });
-  await shortcuts.click();
-  const hints = page.locator('[data-agents-hints]');
+  // The page's keys are in the view's footer, beside the nav, and clicking one presses it.
+  const hints = page.locator('[data-agents-view] [data-agents-hints]');
   await hints.getByText('select agent').waitFor();
+  const footerBox = (await hints.boundingBox())!;
+  const navRight = (await nav.boundingBox())!;
+  assert(footerBox.x >= navRight.x + navRight.width - 1, 'the hints are beside the nav');
+  assert.equal(await page.getByRole('button', { name: 'Keyboard shortcuts' }).count(), 0, 'no hints button');
   await hints.getByRole('button', { name: 'tab: next page' }).click();
   await page.waitForURL(/\/agents\/usage$/);
   await hints.getByText('select agent').waitFor({ state: 'detached' });
-  await page.keyboard.press('Escape');
-  await hints.waitFor({ state: 'hidden' });
+  assert(await page.evaluate(() => document.activeElement?.matches('[data-agents-view]')), 'the view keeps the keys');
   await nav.locator('a[data-agents-page="live"]').click();
   await page.waitForURL(/\/agents\/live$/);
 

@@ -971,7 +971,9 @@ mounted behind a `TabList` while it's open, start over on each opening, and
 a submitting form keeps the dialog on it and open. Only Panes has the app footer
 (status bar, key bar, `PhoneDock`); on narrow screens the Agents header has a
 Menu button for the nav drawer, which hands the keyboard to the page picked
-in it, and its key hints in a popover (no footer). Needs you is the Tasks page
+in it. The Agents view has its own footer of the page's key hints
+(`data-agents-hints`), which wrap, or on narrow screens scroll in one row;
+pressing one focuses the view first, so its handler gets the key. Needs you is the Tasks page
 filtered to `attention` (`isTasksTab`), counting only tasks, and a task that
 leaves it moves its route to Tasks. On short windows the shared status
 scrolls with the nav body instead of staying above the footer icons. `useKeybindings` runs in `App.tsx` for this tab's last session, and

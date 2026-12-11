@@ -138,9 +138,10 @@ Both views share the side nav's header, its **Views**, the server's stats,
 and its footer buttons; the rest of the nav and the bottom of the screen
 belong to the shown view. Panes lists your sessions and windows above the
 status bar. Agents lists its pages instead and has no status bar: it takes
-the whole height. On a phone or narrow screen, the **Menu** button at the
-top left of the Agents view opens the nav. The keyboard button at the top
-right lists the page's keys; tapping one presses it.
+the whole height, but for a bar at its bottom listing the page's keys;
+clicking or tapping one presses it. On a phone or narrow screen, the
+**Menu** button at the top left of the Agents view opens the nav, and the
+keys bar is one row you can scroll sideways.
 
 Dots on **Agents**, under its icon on the collapsed nav and before the badge
 when it's expanded, show your running tasks at a glance: one dot per started

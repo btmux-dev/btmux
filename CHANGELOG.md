@@ -22,6 +22,9 @@ actions, saved state, and API types can change in any release.
 - A new app icon and favicon: two touching circles, owl eyes whose pupils
   are a shell prompt. Loading indicators are the standard spinner again
   ([#348](https://github.com/oodi-dev/oodi/pull/348)).
+- The Agents view lists the page's keys in a bar at its bottom again, in
+  place of the keyboard button in its header; on narrow screens the bar is
+  one row that scrolls sideways.
 
 ### Fixed
 
