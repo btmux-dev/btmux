@@ -70,7 +70,9 @@ fi
 # Codex and the Node language servers (npm's global prefix is /usr/local).
 packages=()
 runs codex || packages+=(@openai/codex)
-runs typescript-language-server || packages+=(typescript-language-server typescript)
+runs typescript-language-server || packages+=(typescript-language-server)
+# typescript-language-server runs tsserver.js, which TypeScript 7 dropped.
+[[ -f /usr/local/lib/node_modules/typescript/lib/tsserver.js ]] || packages+=(typescript@6)
 runs basedpyright || packages+=(basedpyright)
 if ((${#packages[@]})); then
     retry timeout 600 npm install -g --no-fund --no-audit "${packages[@]}"
