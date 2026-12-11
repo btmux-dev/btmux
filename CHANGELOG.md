@@ -12,12 +12,19 @@ actions, saved state, and API types can change in any release.
 
 - An epic's page shows its planner's chat or terminal, to answer or steer it
   there: beside the details on a wide page, below the planner's section on a
-  narrow one, as a task's page shows its agent.
+  narrow one, as a task's page shows its agent
+  ([#346](https://github.com/oodi-dev/oodi/pull/346)).
+
+### Changed
+
+- An epic's planner works on a branch named after the epic,
+  `epic-N-planner` (worktree `<repo>-epic-N-planner`), not `ws-N`.
 
 ### Fixed
 
 - `<prefix> <prefix>` in a chat or the native editor sends the prefix key
-  there, rather than leaving the prefix armed for the next key.
+  there, rather than leaving the prefix armed for the next key
+  ([#346](https://github.com/oodi-dev/oodi/pull/346)).
 
 ## [0.0.246] - 2026-12-11
 

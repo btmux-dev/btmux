@@ -254,13 +254,16 @@ E3 start`.
 
 `--planner` sets up a workspace in the epic's repository, owned by the epic,
 and starts the planner there with the epic's context and its job as its
-prompt. It runs as a chat or in a terminal, and as which agent, as `[epics]
-interface` and `agent` say (see [Configuration](#configuration)).
+prompt. Its branch is named after the epic, `epic-3-planner` for E3 (`-2`
+and so on if that exists), so its worktree is `<repo>-epic-3-planner` by
+default; cleaning the workspace up deletes it. It runs as a chat or in a
+terminal, and as which agent, as `[epics] interface` and `agent` say (see
+[Configuration](#configuration)).
 
 `--from-workspace` makes a [standalone workspace](workspaces.md) the
-planner's instead, and its repository the epic's. Its agent keeps its
-conversation, so the research or design you did there carries over, and gets
-the planner's job once it's idle. If no agent oodi can prompt runs there, a
+planner's instead, and its repository the epic's; it keeps its branch. Its
+agent keeps its conversation, so the research or design you did there
+carries over, and gets the planner's job once it's idle. If no agent oodi can prompt runs there, a
 new planner starts: in the workspace's shell if it's idle with nothing typed
 there, else in a new pane beside it, so nothing running or typed gets run.
 
