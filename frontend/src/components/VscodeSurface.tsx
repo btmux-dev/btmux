@@ -6,7 +6,7 @@ import { Code } from '@astryxdesign/core/Code';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Link } from '@astryxdesign/core/Link';
 import { Text } from '@astryxdesign/core/Text';
-import { Spinner } from './Spinner';
+import { Spinner } from '@astryxdesign/core/Spinner';
 import type { VscodeStatus } from '../generated/protocol';
 import { ClientConfig, LayoutRect } from '../state/types';
 import { recentWindowsCover, useStore } from '../state/store';

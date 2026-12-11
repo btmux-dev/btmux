@@ -860,8 +860,13 @@ colors and contrast belong in `lib/astryx-theme.ts`.
 Dialogs take a size class from `lib/dialogSize.ts` (S 420px, M 640px, L 960px,
 XL `min(1440px, 94vw)` × 88dvh; `fixed` keeps tabbed ones one height), and
 fill the screen on narrow ones.
-Loading indicators use `components/Spinner.tsx` (the app mark's wave), not
-Astryx's `Spinner`; Astryx `Button`/`IconButton` `isLoading` still draw its ring.
+Loading indicators use Astryx's `Spinner` (a `progressbar`, named by its
+label or `aria-label`). Astryx's theme motion doesn't stop its rotor, so with
+`animations = false` `OodiTheme` sets `data-no-animations` on the root and
+`index.css` removes the rotor's animation (also in `Button`'s `isLoading`).
+The mark's SVG masters are in `extras/brand` (`favicon.svg`, `app-icon.svg`,
+`mark.svg` in `currentColor`); `just icons` renders the favicons, web app
+icons, and desktop icons from them.
 
 Fonts: body text and headings use Geist Sans; the Astryx code role (and `Kbd`)
 uses the configured terminal font. Identifiers and code-like chrome go in

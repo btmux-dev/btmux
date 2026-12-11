@@ -7,7 +7,7 @@ import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Text } from '@astryxdesign/core/Text';
 import { useStore } from '../state/store';
 import { browserHealth } from '../lib/browserHealth';
-import { Spinner } from './Spinner';
+import { Spinner } from '@astryxdesign/core/Spinner';
 
 const LABEL = { position: 'start', width: 152 } as const;
 

@@ -52,19 +52,14 @@ try {
   await startup.routeWebSocket(/\/ws\/control/, () => {});
   const loadingPage = await startup.newPage();
   await loadingPage.goto(url);
-  await loadingPage.getByText('Connecting to oodi', { exact: true }).waitFor();
+  await loadingPage.getByRole('progressbar', { name: 'Connecting to oodi' }).waitFor();
   assert.equal(
     await loadingPage.locator('.bg-body').evaluate((element) => getComputedStyle(element).backgroundColor),
     'rgb(39, 53, 73)',
   );
   assert.equal(await loadingPage.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(39, 53, 73)');
-  const waveStart = await loadingPage.locator('svg[role="status"] path').first().getAttribute('d');
-  await loadingPage.waitForFunction(
-    (start) => document.querySelector('svg[role="status"] path')?.getAttribute('d') !== start,
-    waveStart,
-  );
   await loadingPage.reload();
-  await loadingPage.getByText('Connecting to oodi', { exact: true }).waitFor();
+  await loadingPage.getByRole('progressbar', { name: 'Connecting to oodi' }).waitFor();
   assert.equal(
     await loadingPage.locator('.bg-body').evaluate((element) => getComputedStyle(element).backgroundColor),
     'rgb(39, 53, 73)',
@@ -1104,7 +1099,13 @@ try {
   const health = page.getByRole('tabpanel', { name: 'Health' });
   await health.getByText('Git mode, worktrees, and the branch names on sessions.').waitFor();
   if (agy) {
-    assert(await health.getByRole('status', { name: 'Checking Antigravity CLI' }).isVisible());
+    const checking = health.getByRole('progressbar', { name: 'Checking Antigravity CLI' });
+    assert(await checking.isVisible());
+    // With animations off, spinners stay but don't turn.
+    assert.equal(
+      await checking.evaluate((el) => el.querySelector(':scope > span[aria-hidden="true"]')!.getAnimations().length),
+      0,
+    );
     rmSync(path.join(agy, 'hold'));
   }
   await health.getByText('Default shell', { exact: true }).waitFor();

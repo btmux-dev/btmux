@@ -9,7 +9,7 @@ import { List, ListItem } from '@astryxdesign/core/List';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
-import { Spinner } from '../Spinner';
+import { Spinner } from '@astryxdesign/core/Spinner';
 import { clsx } from 'clsx';
 import { useStore } from '@/state/store';
 import { KeyCap, KeyHint, type Hint } from '../KeyHint';

@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from 'react';
+import { useEffect, useMemo, type ReactNode } from 'react';
 import { Theme } from '@astryxdesign/core/theme';
 import type { Theme as TerminalTheme } from '../state/types';
 import { ToastLayer } from './ToastLayer';
@@ -30,6 +30,10 @@ export function OodiTheme({ children }: { children: ReactNode }) {
     () => createOodiTheme(palette, family, animations, scheme),
     [palette, family, animations, scheme],
   );
+  // Astryx's spinners turn regardless of the theme's motion; index.css stops them.
+  useEffect(() => {
+    document.documentElement.toggleAttribute('data-no-animations', !animations);
+  }, [animations]);
   return (
     <Theme theme={theme} mode={terminalColorMode(palette)}>
       <ToastLayer>{children}</ToastLayer>

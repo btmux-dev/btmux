@@ -341,7 +341,11 @@ try {
   await page.keyboard.type('busy');
   const toast = pane.locator('[data-lsp-progress]', { hasText: 'Indexing' });
   await toast.getByText('1/2').waitFor();
-  await toast.getByRole('progressbar').waitFor();
+  // The percentage bar is named; the spinner beside it is hidden from assistive technology.
+  const bar = toast.getByRole('progressbar', { name: 'Indexing' });
+  await bar.waitFor();
+  await until('the bar at 50%', async () => (await bar.getAttribute('aria-valuenow')) === '50');
+  assert.equal(await toast.getByRole('progressbar').count(), 1);
   assert.equal(await toast.getByText('fake').count(), 1);
   // In a pane narrower than the card, it shrinks to fit.
   const splits: string[] = [];

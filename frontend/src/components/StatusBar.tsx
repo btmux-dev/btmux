@@ -6,7 +6,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Token } from '@astryxdesign/core/Token';
 import { SYSTEM_SESSION_TIP } from '../state/sessionNavigation';
-import { Spinner } from './Spinner';
+import { Spinner } from '@astryxdesign/core/Spinner';
 import { KeyCap } from './KeyHint';
 import { HStack } from '@astryxdesign/core/Layout';
 import { Activity, Box, Cast, Cog, Ellipsis, FolderOpen, GitBranch, Globe, Menu } from 'lucide-react';
