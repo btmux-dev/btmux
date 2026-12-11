@@ -592,7 +592,8 @@ ACP drivers queue it until the turn ends. One with `delivery: "now"`
 `TurnEnd::Superseded` with the next turn started in the same batch: Claude
 gets `"priority": "now"` and starts that turn itself (counted as unread);
 Codex gets `turn/interrupt`, then `turn/start` once `turn/completed` comes,
-steering nothing meanwhile; ACP gets `session/cancel`, then the prompt
+steering nothing meanwhile and resending steers whose `clientUserMessageId`
+no `userMessage` item echoed (an interrupt drops them); ACP gets `session/cancel`, then the prompt
 ahead of the queue. The host owns the chat's events,
 numbering them (`SeqEvent`), prints them to the pane (`render.rs`), where
 typing a number answers the oldest request, and keeps the server's copy

@@ -1316,20 +1316,24 @@ function Composer({
     acceptGhost();
   };
   // Ctrl+Enter (Cmd+Enter on macOS too) sends now while a turn runs;
-  // otherwise it sends as Enter does.
-  const onComposerKey = (event: React.KeyboardEvent) => {
-    onGhostKey(event);
+  // otherwise it sends as Enter does. Taken in the capture phase, before an
+  // open `/` or `@` menu would take the Enter as a pick.
+  const onSendNowKey = (event: React.KeyboardEvent) => {
+    const target = event.target as HTMLElement;
     if (
-      event.defaultPrevented ||
       !running ||
       event.key !== 'Enter' ||
       event.shiftKey ||
       event.altKey ||
       !(event.ctrlKey || (IS_MAC && event.metaKey)) ||
-      event.nativeEvent.isComposing
+      // An IME may still be using the key, as the composer inputs check.
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      (target !== mobileInput.current && !target.closest?.('[data-chat-input]'))
     )
       return;
     event.preventDefault();
+    event.stopPropagation();
     submit(draft, 'now');
   };
   const closeKeys = useCloseKeys({
@@ -1358,7 +1362,12 @@ function Composer({
           : `Message ${agentName(view?.agent ?? 'claude')}…`;
   const showStop = live && running && !hasMessage;
   return (
-    <VStack onKeyDownCapture={closeKeys.onKeyDownCapture}>
+    <VStack
+      onKeyDownCapture={(event) => {
+        onSendNowKey(event);
+        if (!event.isPropagationStopped()) closeKeys.onKeyDownCapture(event);
+      }}
+    >
       <ChatComposer
         density="balanced"
         elevation="none"
@@ -1418,7 +1427,7 @@ function Composer({
               triggers={triggers}
               disabled={!live}
               placeholder={placeholder}
-              onKeyDown={onComposerKey}
+              onKeyDown={onGhostKey}
             />
           ) : (
             <ChatComposerInput
@@ -1433,7 +1442,7 @@ function Composer({
               pasteAsToken={false}
               isDisabled={!live}
               onFiles={(files) => void addFiles(files)}
-              onKeyDown={onComposerKey}
+              onKeyDown={onGhostKey}
               data-chat-input
               data-chat-ghost={ghost ? '' : undefined}
             />

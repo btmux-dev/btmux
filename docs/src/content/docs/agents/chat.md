@@ -258,7 +258,10 @@ the default). Claude Code gets it with `"priority": "now"`: it ends the turn
 running tool call, `aborted_tools`) and starts one for the message by
 itself, which the driver counts as for a steering message. Codex gets
 `turn/interrupt`, then `turn/start` with the message once the turn
-completes; nothing steers the stopped turn meanwhile. ACP agents get
+completes; nothing steers the stopped turn meanwhile. Codex drops steering
+input it accepted but hadn't taken into the turn when it is interrupted, so
+steers carry a client message id, and those not yet echoed by a user
+message item are sent again after the message. ACP agents get
 `session/cancel`, then `session/prompt` once the cancelled prompt returns,
 before other queued messages.
 

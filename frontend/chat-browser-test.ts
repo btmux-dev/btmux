@@ -470,15 +470,26 @@ try {
   await say(page, claude, 'something slow once more');
   await surface(page, claude).getByRole('button', { name: 'Stop', exact: true }).waitFor();
   await clickInPlace(composer(page, claude));
-  await page.keyboard.type('answer this now');
+  // With a command picked in the `/` menu, which takes a plain Enter.
+  await page.keyboard.type('answer this now /re');
+  await page.getByRole('option', { name: /review/ }).first().waitFor();
   await surface(page, claude).getByRole('button', { name: 'Send now', exact: true }).waitFor();
+  // An IME still using the key (key code 229) gets it: nothing is sent.
+  await composer(page, claude).evaluate((input) =>
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, keyCode: 229, bubbles: true, cancelable: true }),
+    ),
+  );
+  await settled(page);
+  // Sending would have emptied the box at once.
+  assert.equal((await composer(page, claude).innerText()).trim(), 'answer this now /re');
   await page.keyboard.press('Control+Enter');
   await shows(page, claude, 'Sent now');
   await until('the prompt sent now', () =>
-    chatLog('claude').some((e) => e.prompt === 'answer this now' && e.priority === 'now'),
+    chatLog('claude').some((e) => e.prompt === 'answer this now /re' && e.priority === 'now'),
   );
   await shows(page, claude, 'Stopped for the next message');
-  await shows(page, claude, 'You said: answer this now');
+  await shows(page, claude, 'You said: answer this now /re');
   await waitState(page, claude, 'done');
   // With no turn running, it sends as Enter does.
   await clickInPlace(composer(page, claude));
