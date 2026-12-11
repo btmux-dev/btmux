@@ -41,13 +41,17 @@ pub struct Codex {
     halting: bool,
     /// Why no thread opened: prompts are refused with it.
     failed: Option<String>,
-    /// Steers' input until Codex takes it: a turn may end first.
-    steering: HashMap<u64, Vec<Value>>,
+    /// Steers by request id, until Codex commits their input to the turn
+    /// (a `userMessage` item with their client id): a turn may end first.
+    steering: HashMap<u64, Steer>,
     /// Prompts sent now: the running turn is interrupted, and they start
     /// the next one, ahead of `waiting`, which waits for them.
     superseding: Vec<Vec<Value>>,
-    /// The `turn/interrupt` sent for them: the turn may have ended already.
+    /// The `turn/interrupt` sent for them, until its turn ends or Codex
+    /// refuses.
     superseding_request: Option<u64>,
+    /// `turn/interrupt` requests by id: the turn each stops.
+    interrupts: HashMap<u64, String>,
     images: Option<crate::ws::nvim::PrivateDir>,
     usage: Option<TurnUsage>,
     context: Option<ContextUsage>,
@@ -74,6 +78,16 @@ pub struct Codex {
     agent_names: HashMap<String, String>,
     /// The background work last reported.
     background: Vec<BackgroundTask>,
+}
+
+/// A `turn/steer` whose input Codex hasn't committed to the turn yet.
+struct Steer {
+    /// Its `clientUserMessageId`, which the committed item's `clientId` echoes.
+    client: String,
+    input: Vec<Value>,
+    /// Codex accepted it into the turn's input queue, which an interrupt
+    /// drops.
+    accepted: bool,
 }
 
 /// A command with a process (unified exec), which may outlive its turn.
@@ -164,6 +178,7 @@ impl Codex {
             steering: HashMap::new(),
             superseding: Vec::new(),
             superseding_request: None,
+            interrupts: HashMap::new(),
             failed: None,
             images: None,
             usage: None,
@@ -323,9 +338,20 @@ impl Codex {
         let thread = self.thread.clone().expect("thread is ready");
         match (&self.turn, self.running) {
             (Some(turn), true) => {
-                let params = json!({ "threadId": thread, "expectedTurnId": turn, "input": input });
+                let client = format!("oodi-steer-{}", self.next_id + 1);
+                let params = json!({
+                    "threadId": thread,
+                    "expectedTurnId": turn,
+                    "input": input,
+                    "clientUserMessageId": client,
+                });
                 self.request("turn/steer", params, out);
-                self.steering.insert(self.next_id, input);
+                let steer = Steer {
+                    client,
+                    input,
+                    accepted: false,
+                };
+                self.steering.insert(self.next_id, steer);
             }
             _ => {
                 let mut params = json!({ "threadId": thread, "input": input });
@@ -370,7 +396,7 @@ impl Codex {
                 .next_mode
                 .is_some_and(|mode| mode != Permissions::Bypass);
         // Nothing steers a turn being stopped for prompts sent now.
-        if !self.superseding.is_empty() {
+        if self.stopping() {
             return;
         }
         while self.thread.is_some() && (!self.running || self.turn.is_some()) {
@@ -382,6 +408,30 @@ impl Codex {
             };
             self.prompt(input, out);
         }
+    }
+
+    /// A turn is being stopped for prompts sent now.
+    fn stopping(&self) -> bool {
+        !self.superseding.is_empty() && (self.superseding_request.is_some() || self.halting)
+    }
+
+    /// Takes the steers Codex hasn't committed at a turn's end: all of them
+    /// if it was stopped for prompts sent now (it drops accepted input on
+    /// an interrupt, and refuses later ones), else the accepted ones, which
+    /// Codex runs next, or dropped on an interrupt. Refusals of the rest
+    /// requeue them.
+    fn uncommitted_steers(&mut self, superseded: bool) -> Vec<Vec<Value>> {
+        let mut ids: Vec<u64> = self
+            .steering
+            .iter()
+            .filter(|(_, steer)| superseded || steer.accepted)
+            .map(|(id, _)| *id)
+            .collect();
+        ids.sort_unstable();
+        ids.into_iter()
+            .filter_map(|id| self.steering.remove(&id))
+            .map(|steer| steer.input)
+            .collect()
     }
 
     /// Puts prompts sent now first in `waiting`, once their turn ended: one
@@ -399,24 +449,53 @@ impl Codex {
         let Some(method) = self.requests.remove(&id) else {
             return;
         };
-        if self.superseding_request == Some(id) {
-            self.superseding_request = None;
-            // The turn ended before it: `turn/completed` sends the prompts.
-            if message.get("error").is_some() {
+        if method == "turn/interrupt" {
+            let target = self.interrupts.remove(&id);
+            let Some(error) = message.get("error") else {
+                return;
+            };
+            let superseding = self.superseding_request == Some(id);
+            if superseding {
+                self.superseding_request = None;
+            }
+            // Its turn ended first; for prompts sent now, `turn/completed`
+            // sent them.
+            if !self.running || self.turn != target {
+                return;
+            }
+            // Refused while the turn runs: prompts sent now wait for its
+            // end, and steering goes on.
+            if superseding {
+                let text = error["message"].as_str().unwrap_or("request failed");
+                out.event(ChatEvent::Error {
+                    message: format!(
+                        "Codex didn't stop the turn: {text}. The message is sent when it ends."
+                    ),
+                });
+                self.send_waiting(out);
                 return;
             }
         }
-        let steered = self.steering.remove(&id);
-        // A refused turn keeps the mode it would have changed.
-        let mode = self.mode_requests.remove(&id);
-        if let (Some(input), Some(_)) = (steered, message.get("error")) {
+        if method == "turn/steer" {
+            // None: requeued as its turn ended, or dropped by a halt.
+            let Some(steer) = self.steering.get_mut(&id) else {
+                return;
+            };
+            if message.get("error").is_none() {
+                steer.accepted = true;
+                return;
+            }
             // Refused, as its turn ended: it starts the next one.
-            self.waiting.push_front(input);
+            if let Some(steer) = self.steering.remove(&id) {
+                self.waiting.push_front(steer.input);
+            }
             if !self.running {
                 self.send_waiting(out);
             }
             return;
         }
+        // A refused turn keeps the mode it would have changed.
+        let mode = self.mode_requests.remove(&id);
         if let Some(error) = message.get("error") {
             let text = error["message"]
                 .as_str()
@@ -442,6 +521,7 @@ impl Codex {
                 "turn/start" if self.running => {
                     self.running = false;
                     self.halting = false;
+                    self.superseding_request = None;
                     self.unsupersede();
                     out.event(ChatEvent::TurnEnded {
                         reason: TurnEnd::Error,
@@ -825,6 +905,13 @@ impl Codex {
     }
 
     fn on_item(&mut self, item: &Value, completed: bool, out: &mut Out) {
+        // A steer's input committed to the turn: no interrupt drops it now.
+        if let Some(client) = item["clientId"]
+            .as_str()
+            .filter(|_| item["type"] == "userMessage")
+        {
+            self.steering.retain(|_, steer| steer.client != client);
+        }
         let id = item["id"].as_str().unwrap_or_default().to_string();
         let status = match item["status"].as_str() {
             Some("completed") => ToolStatus::Completed,
@@ -1099,6 +1186,12 @@ impl Codex {
                 self.running = false;
                 self.turn = None;
                 self.halting = false;
+                self.superseding_request = None;
+                // Prompts sent now go first, then steers they stopped short.
+                let superseded = !self.superseding.is_empty();
+                for input in self.uncommitted_steers(superseded).into_iter().rev() {
+                    self.waiting.push_front(input);
+                }
                 let reason = if self.unsupersede() && reason == TurnEnd::Interrupted {
                     TurnEnd::Superseded
                 } else {
@@ -1438,10 +1531,10 @@ impl Driver for Codex {
                     return Ok(());
                 }
                 // Interrupted, then sent once `turn/completed` comes; before
-                // the turn's id, once it's known.
-                let first = self.superseding.is_empty();
+                // the turn's id, once it's known. One sent after Codex refused
+                // to stop the turn asks again.
                 self.superseding.push(input);
-                if first {
+                if self.superseding_request.is_none() && !self.halting {
                     match (&self.thread, &self.turn) {
                         (Some(_), Some(_)) => {
                             self.command(HostCommand::Interrupt, out)?;
@@ -1454,6 +1547,7 @@ impl Driver for Codex {
             HostCommand::Halt => {
                 self.waiting.clear();
                 self.superseding.clear();
+                self.steering.clear();
                 if self.thread.is_some() && self.turn.is_some() {
                     return self.command(HostCommand::Interrupt, out);
                 }
@@ -1468,6 +1562,7 @@ impl Driver for Codex {
                     json!({ "threadId": thread, "turnId": turn }),
                     out,
                 );
+                self.interrupts.insert(self.next_id, turn);
             }
             HostCommand::Answer { request_id, answer } => self.answer(&request_id, answer, out)?,
             HostCommand::SetModel { model } => {
@@ -2290,6 +2385,150 @@ mod tests {
             .events
             .iter()
             .any(|event| matches!(event, ChatEvent::Error { .. })));
+    }
+
+    /// A running turn `u` on thread `t`, with a steer Codex accepted: its
+    /// client id.
+    fn steered(codex: &mut Codex, out: &mut Out) -> String {
+        codex.thread = Some("t".into());
+        codex.command(HostCommand::prompt("a"), out).unwrap();
+        codex.receive(
+            json!({"method": "turn/started", "params": {"threadId": "t", "turn": {"id": "u"}}}),
+            out,
+        );
+        let image = crate::chat::event::ChatImage {
+            mime: "image/png".into(),
+            data: "iVBORw0KGgo=".into(),
+        };
+        let steer = HostCommand::Prompt {
+            text: "steer".into(),
+            images: vec![image],
+            delivery: Delivery::Steer,
+        };
+        codex.command(steer, out).unwrap();
+        let steer = out.writes.last().unwrap().clone();
+        assert_eq!(steer["method"], "turn/steer");
+        codex.receive(json!({"id": steer["id"], "result": {"turnId": "u"}}), out);
+        steer["params"]["clientUserMessageId"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    fn send_now(codex: &mut Codex, text: &str, out: &mut Out) {
+        let now = HostCommand::Prompt {
+            text: text.into(),
+            images: vec![],
+            delivery: Delivery::Now,
+        };
+        codex.command(now, out).unwrap();
+    }
+
+    /// Texts sent as `turn/start` or `turn/steer`, in order.
+    fn sent(out: &Out) -> Vec<(String, String)> {
+        out.writes
+            .iter()
+            .filter(|w| w["method"] == "turn/start" || w["method"] == "turn/steer")
+            .map(|w| {
+                let text = w["params"]["input"][0]["text"].as_str().unwrap_or_default();
+                (w["method"].as_str().unwrap().to_owned(), text.to_owned())
+            })
+            .collect()
+    }
+
+    fn interrupted(codex: &mut Codex, out: &mut Out) {
+        codex.receive(
+            json!({"method": "turn/completed", "params": {"threadId": "t", "turn": {"id": "u", "status": "interrupted"}}}),
+            out,
+        );
+    }
+
+    #[test]
+    fn steers_accepted_but_not_taken_in_follow_a_prompt_sent_now() {
+        let mut codex = Codex::new(Options::default());
+        let mut out = Out::default();
+        steered(&mut codex, &mut out);
+        send_now(&mut codex, "now", &mut out);
+        // Codex drops the steer's queued input as it interrupts.
+        interrupted(&mut codex, &mut out);
+        let start = out.writes.last().unwrap().clone();
+        codex.receive(
+            json!({"id": start["id"], "result": {"turn": {"id": "v"}}}),
+            &mut out,
+        );
+        assert_eq!(
+            sent(&out)[2..],
+            [
+                ("turn/start".to_owned(), "now".to_owned()),
+                ("turn/steer".to_owned(), "steer".to_owned())
+            ]
+        );
+        // With its image.
+        let last = out.writes.last().unwrap();
+        assert_eq!(last["params"]["input"][1]["type"], "localImage");
+        assert_eq!(last["params"]["expectedTurnId"], "v");
+    }
+
+    #[test]
+    fn steers_taken_in_are_not_sent_again() {
+        let mut codex = Codex::new(Options::default());
+        let mut out = Out::default();
+        let client = steered(&mut codex, &mut out);
+        codex.receive(
+            json!({"method": "item/started", "params": {"threadId": "t", "item": {"type": "userMessage", "id": "m", "clientId": client, "content": []}}}),
+            &mut out,
+        );
+        send_now(&mut codex, "now", &mut out);
+        interrupted(&mut codex, &mut out);
+        let start = out.writes.last().unwrap().clone();
+        codex.receive(
+            json!({"id": start["id"], "result": {"turn": {"id": "v"}}}),
+            &mut out,
+        );
+        assert_eq!(
+            sent(&out),
+            [
+                ("turn/start".to_owned(), "a".to_owned()),
+                ("turn/steer".to_owned(), "steer".to_owned()),
+                ("turn/start".to_owned(), "now".to_owned())
+            ]
+        );
+    }
+
+    #[test]
+    fn a_refused_interrupt_says_so_and_the_prompt_waits_for_the_turn() {
+        let mut codex = Codex::new(Options::default());
+        let mut out = Out::default();
+        steered(&mut codex, &mut out);
+        send_now(&mut codex, "now", &mut out);
+        let interrupt = out.writes.last().unwrap().clone();
+        assert_eq!(interrupt["method"], "turn/interrupt");
+        codex.receive(
+            json!({"id": interrupt["id"], "error": {"message": "busy"}}),
+            &mut out,
+        );
+        assert!(out.events.iter().any(|e| matches!(
+            e,
+            ChatEvent::Error { message } if message.contains("busy")
+        )));
+        // Steering goes on, and another prompt sent now asks again.
+        codex
+            .command(HostCommand::prompt("more"), &mut out)
+            .unwrap();
+        assert_eq!(out.writes.last().unwrap()["method"], "turn/steer");
+        send_now(&mut codex, "again", &mut out);
+        assert_eq!(out.writes.last().unwrap()["method"], "turn/interrupt");
+        interrupted(&mut codex, &mut out);
+        assert!(out.events.iter().any(|e| matches!(
+            e,
+            ChatEvent::TurnEnded {
+                reason: TurnEnd::Superseded,
+                ..
+            }
+        )));
+        let start = out.writes.last().unwrap();
+        assert_eq!(start["method"], "turn/start");
+        assert_eq!(start["params"]["input"][0]["text"], "now");
     }
 
     #[test]
