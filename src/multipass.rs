@@ -989,7 +989,7 @@ fn prepare(args: &GuestShellArgs) -> Result<(), String> {
         }
     }
     if created {
-        say("log in to Claude Code or Codex once in a sandboxed pane; the login stays in the instance");
+        say("log in to each agent once in a sandboxed pane; the login stays in the instance");
     }
     Ok(())
 }
