@@ -8,6 +8,8 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+## [0.0.248] - 2026-12-11
+
 ### Added
 
 - Chats send a message now with Ctrl+Enter (also Cmd+Enter on macOS) or
@@ -18,7 +20,8 @@ actions, saved state, and API types can change in any release.
 ### Changed
 
 - The native editor shows diagnostics' messages at the end of their lines by
-  default; `[native-editor] virtual-text = false` turns them off.
+  default; `[native-editor] virtual-text = false` turns them off
+  ([#356](https://github.com/oodi-dev/oodi/pull/356)).
 - A message sent to a Claude Code chat while it works steers the turn:
   Claude Code reads it after the tool call it's running, rather than after
   the whole turn
