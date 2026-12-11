@@ -16,7 +16,7 @@ macOS, Linux, and Windows. Powered by
 [First steps](https://oodi-dev.github.io/oodi/start/first-steps/) ·
 [Changelog](https://oodi-dev.github.io/oodi/project/changelog/)
 
-<https://github.com/user-attachments/assets/e0586716-98fd-4586-960a-423ef9bd2485>
+<https://github.com/user-attachments/assets/36f35b0c-d70f-4bf5-b0dd-b8609383c50e>
 
 ## Highlights
 
