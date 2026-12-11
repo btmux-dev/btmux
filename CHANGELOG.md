@@ -12,7 +12,14 @@ actions, saved state, and API types can change in any release.
 
 - The side nav's tailnet button is now an icon among those at its
   bottom, between Pause animations and Settings, with no text beside it;
-  a dimmed icon, a warning dot, and its tooltip show its state.
+  a dimmed icon, a warning dot, and its tooltip show its state
+  ([#364](https://github.com/oodi-dev/oodi/pull/364)).
+
+### Fixed
+
+- Chrome shows oodi's tab icon in light ink on a dark browser theme: it
+  now uses the SVG icon, which follows the browser's color scheme, also when
+  the scheme changes. The docs site's icon follows a change too.
 
 ## [0.0.248] - 2026-12-11
 
