@@ -883,7 +883,8 @@ async fn docs_open_over_the_docs_window_made_again_when_closed() {
         let pane = mgr.owned_pane(owner, SystemTag::Docs).unwrap();
         let editor = &mgr.find_pane(pane).unwrap().editor;
         assert!(editor.shown);
-        let index = crate::fs_ops::client_path(&dir.canonicalize().unwrap().join("index.md"));
+        let index =
+            crate::fs_ops::client_path(&crate::fs_ops::validate_path(&dir, "index.md").unwrap());
         assert_eq!(editor.active.as_deref(), Some(index.as_str()));
         let cwd = mgr.find_pane(pane).unwrap().pty.effective_cwd();
         assert_eq!(cwd, Some(crate::fs_ops::client_path(&dir)));
@@ -902,7 +903,8 @@ async fn docs_open_over_the_docs_window_made_again_when_closed() {
     {
         let mgr = state.read().await;
         let editor = &mgr.find_pane(pane).unwrap().editor;
-        let spaced = crate::fs_ops::client_path(&dir.canonicalize().unwrap().join(" spaced.md"));
+        let spaced =
+            crate::fs_ops::client_path(&crate::fs_ops::validate_path(&dir, " spaced.md").unwrap());
         assert_eq!(editor.active.as_deref(), Some(spaced.as_str()));
     }
     std::fs::write(dir.join("notes.txt"), "text").unwrap();
