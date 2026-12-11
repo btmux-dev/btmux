@@ -8,6 +8,8 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+## [0.0.247] - 2026-12-11
+
 ### Added
 
 - An epic's page shows its planner's chat or terminal, to answer or steer it
