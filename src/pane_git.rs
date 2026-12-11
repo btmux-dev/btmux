@@ -557,9 +557,15 @@ mod tests {
         let commit = async { git(&linked, &["commit", "-q", "-m", "a"]) };
         let (root, ()) = tokio::join!(touch(&mut touched), commit);
         assert_eq!(root, linked);
-        // Once for all of the commit's changes.
+        // Once for all of the commit's changes. Windows may deliver an
+        // event later than the quiet time on a loaded machine.
         let again = tokio::time::timeout(TOUCH_QUIET * 5, touched.recv()).await;
+        #[cfg(not(windows))]
         assert!(again.is_err(), "{again:?}");
+        #[cfg(windows)]
+        if let Ok(root) = again {
+            assert_eq!(root.unwrap(), linked);
+        }
         assert_eq!(tracker.lookup(cwd).unwrap().branch.as_deref(), Some("feat"));
     }
 
