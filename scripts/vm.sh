@@ -19,6 +19,7 @@ usage: $0 <command> [args]
   deploy          build this working tree in the VM and (re)start oodi
   release [TAG]   install a release binary (default: latest) and (re)start oodi
   info            print the URL and access token
+  cloud-init      print the cloud-init \`up\` launches with
   shell           open a shell in the VM
   stop            stop the VM
   delete          delete and purge the VM
@@ -35,11 +36,38 @@ vm_state() { multipass info "$VM" 2>/dev/null | awk '/^State:/ {print $2}'; }
 
 vm_ip() { multipass info "$VM" | awk '/^IPv4:/ {print $2; exit}'; }
 
+# A write_files entry for stdin, base64 so YAML indentation can't break it.
+write_file() {
+    printf '  - path: %s\n    permissions: "%s"\n    encoding: b64\n    content: %s\n' \
+        "$1" "$2" "$(base64 | tr -d '\n')"
+}
+
+# The shared provisioning (extras/image), plus what only this VM wants.
+cloud_init() {
+    local lib=/usr/local/lib/oodi
+    echo '#cloud-config'
+    echo 'write_files:'
+    write_file "$lib/provision.sh" 0755 <"$ROOT/extras/image/provision.sh"
+    write_file "$lib/install-agents.sh" 0755 <"$ROOT/extras/image/install-agents.sh"
+    write_file /etc/profile.d/oodi-vm.sh 0644 <<'EOF'
+export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$HOME/.bun/bin:$PATH"
+EOF
+    cat <<EOF
+runcmd:
+  - bash $lib/provision.sh
+  # Run the oodi user service without an SSH session.
+  - loginctl enable-linger ubuntu
+  # Git repo for demos to work in.
+  - su - ubuntu -c 'git clone --quiet https://github.com/oodi-dev/oodi.git ~/oodi'
+  - bash $lib/install-agents.sh
+EOF
+}
+
 up() {
     case "$(vm_state)" in
         "")
             multipass launch "$IMAGE" --name "$VM" --cpus "$CPUS" --memory "$MEMORY" \
-                --disk "$DISK" --cloud-init "$ROOT/scripts/vm-cloud-init.yaml" --timeout 1800
+                --disk "$DISK" --cloud-init - --timeout 1800 < <(cloud_init)
             ;;
         Running) ;;
         *) multipass start "$VM" ;;
@@ -123,6 +151,7 @@ case "${1:-}" in
     deploy) deploy ;;
     release) release "${2:-}" ;;
     info) info ;;
+    cloud-init) cloud_init ;;
     shell) multipass shell "$VM" ;;
     stop) multipass stop "$VM" ;;
     delete) multipass delete --purge "$VM" ;;

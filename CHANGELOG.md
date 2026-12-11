@@ -12,6 +12,8 @@ actions, saved state, and API types can change in any release.
 
 - The native editor shows diagnostics' messages at the end of their lines by
   default; `[native-editor] virtual-text = false` turns them off.
+- New sandbox VMs also get Neovim and pkg-config, from the provisioning
+  scripts in `extras/image`, which `just vm` now shares.
 
 ### Fixed
 

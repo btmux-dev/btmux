@@ -299,36 +299,33 @@ impl GuestShellArgs {
     }
 }
 
-/// The default cloud-init: tools agents expect, the shells, and the agents.
-const CLOUD_INIT: &str = r#"#cloud-config
-package_update: true
-packages:
-  - build-essential
-  - ca-certificates
-  - curl
-  - fish
-  - git
-  - jq
-  - nodejs
-  - npm
-  - ripgrep
-  - unzip
-  - zsh
-write_files:
-  # DNS can fail early in the first boot, so retry.
-  - path: /usr/local/lib/oodi/install-agents.sh
-    content: |
-      #!/bin/bash
-      set -o pipefail
-      retry() { for _ in 1 2 3 4 5 6; do "$@" && return; sleep 10; done; return 1; }
-      # A hung installer would hold up initialization until launch times out.
-      status=0
-      retry timeout 600 su - ubuntu -c 'set -o pipefail; curl -fsSL https://claude.ai/install.sh | bash' || status=1
-      retry timeout 600 npm install -g @openai/codex || status=1
-      exit $status
-runcmd:
-  - bash /usr/local/lib/oodi/install-agents.sh
-"#;
+/// Installs tools agents expect, the shells, and Neovim (`extras/image`).
+const PROVISION: &str = include_str!("../extras/image/provision.sh");
+/// Installs the agents (`extras/image`).
+const INSTALL_AGENTS: &str = include_str!("../extras/image/install-agents.sh");
+
+/// The default cloud-init: the shared provisioning scripts, run from `runcmd`
+/// so their output reaches the log `LogTail` shows. Base64 keeps them out of
+/// YAML's indentation rules.
+fn cloud_init() -> String {
+    use base64::Engine;
+    let mut out = String::from("#cloud-config\nwrite_files:\n");
+    let scripts = [
+        ("provision.sh", PROVISION),
+        ("install-agents.sh", INSTALL_AGENTS),
+    ];
+    for (name, script) in scripts {
+        let encoded = base64::engine::general_purpose::STANDARD.encode(script);
+        out.push_str(&format!(
+            "  - path: /usr/local/lib/oodi/{name}\n    permissions: \"0755\"\n    encoding: b64\n    content: {encoded}\n"
+        ));
+    }
+    out.push_str("runcmd:\n");
+    for (name, _) in scripts {
+        out.push_str(&format!("  - bash /usr/local/lib/oodi/{name}\n"));
+    }
+    out
+}
 
 /// Shell integration: OSC 7 with the guest's hostname, which the server maps
 /// back to host paths under mounts, and OSC 133 marks, from which it tells
@@ -481,9 +478,13 @@ fn write_in(instance: &str, path: &str, input: Stdio) -> Result<(), String> {
 /// `bytes` as a child's stdin.
 fn stdin_of(bytes: &[u8]) -> Result<Stdio, String> {
     use std::io::Write;
-    // Small enough for the pipe's buffer.
     let (reader, mut writer) = std::io::pipe().map_err(|e| e.to_string())?;
-    writer.write_all(bytes).map_err(|e| e.to_string())?;
+    // From a thread, as the bytes may not fit the pipe's buffer; a reader that
+    // goes away ends the write.
+    let bytes = bytes.to_vec();
+    std::thread::spawn(move || {
+        let _ = writer.write_all(&bytes);
+    });
     Ok(reader.into())
 }
 
@@ -883,7 +884,7 @@ fn prepare(args: &GuestShellArgs) -> Result<(), String> {
                         .map_err(|e| format!("{}: {e}", path.display()))?;
                     ("-", file.into())
                 }
-                None => ("-", stdin_of(CLOUD_INIT.as_bytes())?),
+                None => ("-", stdin_of(cloud_init().as_bytes())?),
             };
             let cpus = args.cpus.to_string();
             launch(
@@ -1961,6 +1962,64 @@ mod tests {
             shell: GuestShell::Fish,
             config: MultipassConfig::default(),
         }
+    }
+
+    /// The scripts a cloud-init writes, by path, decoded; panics unless it is
+    /// valid YAML that runs each from `runcmd`.
+    fn written_scripts(cloud_init: &str) -> BTreeMap<String, String> {
+        use base64::Engine;
+        assert!(cloud_init.starts_with("#cloud-config\n"));
+        let doc: serde_yaml::Value = serde_yaml::from_str(cloud_init).unwrap();
+        let runcmd: Vec<&str> = doc["runcmd"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .map(|cmd| cmd.as_str().unwrap())
+            .collect();
+        let mut scripts = BTreeMap::new();
+        for file in doc["write_files"].as_sequence().unwrap() {
+            let path = file["path"].as_str().unwrap();
+            assert_eq!(file["encoding"].as_str(), Some("b64"));
+            let content = base64::engine::general_purpose::STANDARD
+                .decode(file["content"].as_str().unwrap())
+                .unwrap();
+            if path.ends_with(".sh") && path.starts_with("/usr/local/lib/oodi/") {
+                assert_eq!(file["permissions"].as_str(), Some("0755"));
+                assert!(runcmd.contains(&format!("bash {path}").as_str()), "{path}");
+            }
+            scripts.insert(path.to_string(), String::from_utf8(content).unwrap());
+        }
+        scripts
+    }
+
+    #[test]
+    fn cloud_init_carries_the_shared_scripts() {
+        let scripts = written_scripts(&cloud_init());
+        assert_eq!(scripts.len(), 2);
+        assert_eq!(scripts["/usr/local/lib/oodi/provision.sh"], PROVISION);
+        assert_eq!(
+            scripts["/usr/local/lib/oodi/install-agents.sh"],
+            INSTALL_AGENTS
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn vm_cloud_init_carries_the_shared_scripts() {
+        let vm = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/vm.sh");
+        let output = Command::new("bash")
+            .arg(vm)
+            .arg("cloud-init")
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let scripts = written_scripts(std::str::from_utf8(&output.stdout).unwrap());
+        assert_eq!(scripts["/usr/local/lib/oodi/provision.sh"], PROVISION);
+        assert_eq!(
+            scripts["/usr/local/lib/oodi/install-agents.sh"],
+            INSTALL_AGENTS
+        );
+        assert!(scripts.contains_key("/etc/profile.d/oodi-vm.sh"));
     }
 
     #[test]
