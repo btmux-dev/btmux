@@ -375,10 +375,10 @@ and with `Decide` an agent that stops without a report is reminded once
 (`InputSender::draft`). A step takes one report, and `--step` keeps a late one
 from ending a later step in the same pane. Agent states without a report become
 attention (question, blocked, exited), which notifies. `announce` also
-notifies when a poll finds a manual-merge task `mergeable` with no merge
-asked (`merge_asked`), once per PR head (`Task::ready_notified` keeps every
-head announced), and once a task is merged (`merged_notified`), before its
-cleanup. After each step oodi
+notifies when a poll finds a manual-merge task `mergeable`, once per PR
+head (`Task::ready_notified` keeps every head announced), and once a task
+is merged (`merged_notified`), before its cleanup; tabs keep a ready toast
+while the task is in the `ready` group. After each step oodi
 commits leftovers and pushes; after the implementation it opens a draft PR
 through the forge of `origin` (`git.rs` dispatches to `forge/{github,gitlab,
 gitea}.rs`: `gh`, `glab` merge requests, `gt`; `TaskPr::forge` says which),

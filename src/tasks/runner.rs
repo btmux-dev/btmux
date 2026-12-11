@@ -1188,8 +1188,10 @@ async fn announce(state: &AppState, id: TaskId, what: Announcing) {
     let due = |task: &Task| match (what, task.phase) {
         (Announcing::Ready, Phase::Ready) => {
             let head = task.pr.as_ref().and_then(|pr| pr.head.clone())?;
+            // Mergeable means no merge the forge accepted, as the poll just
+            // saw: `merge_armed` alone outlives a queue that dropped the pull
+            // request for conflicts or failed checks, which waits on the user.
             let waits = task.merge == MergeMode::Manual
-                && !task.merge_asked()
                 && task.readiness() == Some(Readiness::Mergeable)
                 && !task.ready_notified.contains(&head);
             waits.then_some(Some(head))
@@ -2925,8 +2927,7 @@ mod tests {
         assert!(notifications(&mut events).is_empty());
         assert_eq!(get(&state, id).await.ready_notified, ["abc", "def"]);
 
-        // Auto merge, or a merge oodi asked for, doesn't wait on the user,
-        // even once the forge no longer shows the request.
+        // Auto merge, or a merge the forge accepted, doesn't wait on the user.
         let at_ghi = |f: fn(&mut Task)| {
             let state = state.clone();
             async move {
@@ -2944,13 +2945,18 @@ mod tests {
         announce(&state, id, ready).await;
         at_ghi(|task| {
             task.merge_requested_at = None;
-            task.merge_armed = true;
-            task.pr.as_mut().unwrap().auto_merge = false;
+            task.pr.as_mut().unwrap().auto_merge = true;
         })
         .await;
         announce(&state, id, ready).await;
         assert!(notifications(&mut events).is_empty());
-        at_ghi(|task| task.merge_armed = false).await;
+        // A queue that dropped it, such as for conflicts, leaves only
+        // `merge_armed`: the user merges again.
+        at_ghi(|task| {
+            task.merge_armed = true;
+            task.pr.as_mut().unwrap().auto_merge = false;
+        })
+        .await;
         announce(&state, id, ready).await;
         assert_eq!(notifications(&mut events).len(), 1);
         std::fs::remove_dir_all(dir).unwrap();
