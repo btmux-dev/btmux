@@ -6,11 +6,13 @@ import {
   epicStatus,
   formatTokens,
   matchesEpicFilter,
+  progressKind,
   progressText,
+  type ProgressKind,
   sortEpics,
   tokenLevel,
 } from './src/lib/epics';
-import type { TaskView } from './src/generated/protocol';
+import type { Readiness, TaskView } from './src/generated/protocol';
 
 const task = (phase: TaskView['phase'], pr: 'merged' | null = null) =>
   ({ phase, pr: pr && { status: pr } }) as unknown as TaskView;
@@ -39,6 +41,29 @@ describe('epics', () => {
     ];
     expect(progressText(epicProgress(tasks))).toBe('2 merged, 1 done, 2 running, 1 draft, 1 canceled');
     expect(progressText(epicProgress([]))).toBe('No tasks yet');
+  });
+
+  test('progress counts a ready task as ready only once mergeable or merging', () => {
+    const ready = (readiness: Readiness) => ({ phase: 'ready', pr: null, readiness }) as unknown as TaskView;
+    const counted: [Readiness, ProgressKind][] = [
+      ['no_pr', 'ready'],
+      ['merged', 'ready'],
+      ['merging', 'ready'],
+      ['mergeable', 'ready'],
+      ['closed', 'running'],
+      ['conflicts', 'running'],
+      ['checks_failed', 'running'],
+      ['checks_stopped', 'running'],
+      ['checks_running', 'running'],
+      ['checks_waiting', 'running'],
+      ['draft', 'running'],
+      ['merge_failed', 'running'],
+    ];
+    for (const [readiness, kind] of counted)
+      expect([readiness, progressKind(ready(readiness))]).toEqual([readiness, kind]);
+    expect(progressText(epicProgress([ready('mergeable'), ready('checks_running'), ready('checks_waiting')]))).toBe(
+      '1 ready, 2 running',
+    );
   });
 
   test('an epic is open while a task is unfinished, else idle', () => {

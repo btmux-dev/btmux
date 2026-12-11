@@ -165,6 +165,9 @@ async fn new_docs_and_reverts_commit_and_recount() {
         summaries,
         ["Add specs/api.md", "Edit index.md", "Create the epic"]
     );
+    // Committed with its heading, not empty.
+    let committed = folder::docs_at(&dir, &log.commits[0].id).await.unwrap();
+    assert_eq!(committed["specs/api.md"], "# api\n");
     let after = tokens(state.clone()).await;
     assert!(after > before);
     for refused in [

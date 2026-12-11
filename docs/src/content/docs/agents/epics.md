@@ -38,7 +38,10 @@ epic. A closed epic takes no tasks.
 The [Agents view](index.md#agents-view)'s Epics page (`/agents/epics`) lists
 epics, one row each: where it stands, its tasks counted by phase ("2
 merged, 1 running, 1 draft"), its planner, and the estimated tokens of its
-included docs. Closed epics wait behind **Show closed epics**. The filter
+included docs. A task with a pull request counts as ready only once it can
+be merged (checks passed, no conflicts, not a draft) or is merging; until
+then it counts as running. A task done without a pull request counts as
+ready. Closed epics wait behind **Show closed epics**. The filter
 matches titles and numbers (`E3`), and Up and Down (or `j` and `k`) move
 through the list. The page remembers the epic you last selected.
 
@@ -140,7 +143,12 @@ Each agent's first prompt quotes the epic after the task's description:
   entry's heading);
 - while `log.md` is listed by reference, the log entries of the tasks this
   task directly depends on in the epic, in full;
-- the epic's other tasks, with their state and pull request.
+- the epic's other tasks, with their state and pull request. A task in
+  progress names its current step ("implementing", "fixing failed
+  checks"), a task whose pull request is out names what it waits on
+  ("checks running", "resolving merge conflicts", "ready to merge"), and
+  one that needs you says why ("implementing, needs you: waiting for an
+  answer").
 
 A step quotes the docs as committed when it launched, also after oodi
 restarts, so a step resumed later reads what it started with. A follow-up to

@@ -12,13 +12,31 @@ actions, saved state, and API types can change in any release.
 
 - `just image amd64|arm64` builds a Linux VM image with oodi, its tools,
   and the coding agents: boot it in QEMU, UTM, Multipass, or Proxmox, and
-  open oodi from your browser with the address and token the console shows.
+  open oodi from your browser with the address and token the console shows
+  ([#368](https://github.com/oodi-dev/oodi/pull/368)).
+
+### Changed
+
+- The side nav's tailnet button is now an icon among those at its
+  bottom, between Pause animations and Settings, with no text beside it;
+  a dimmed icon, a warning dot, and its tooltip show its state
+  ([#364](https://github.com/oodi-dev/oodi/pull/364)).
+- The task lists in an epic's prompts name the current step of each task
+  in progress, such as "in review" or "fixing failed checks", rather than
+  "running", and say when one needs you; a ready task whose merge was
+  requested reads "merging" ([#365](https://github.com/oodi-dev/oodi/pull/365)).
 
 ### Fixed
 
+- The Agents view's Needs you and Tasks pages center their empty state on
+  wide screens ([#362](https://github.com/oodi-dev/oodi/pull/362)).
 - Chrome shows oodi's tab icon in light ink on a dark browser theme: it
   now uses the SVG icon, which follows the browser's color scheme, also when
   the scheme changes. The docs site's icon follows a change too.
+- An epic's progress ("2 ready, 1 running") counts a task as ready only once
+  its pull request can be merged or is merging, not while its checks run or
+  fail, it conflicts, or it is a draft; such tasks count as running, and
+  epic prompts say what they wait on.
 
 ## [0.0.248] - 2026-12-11
 

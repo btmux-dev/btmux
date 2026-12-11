@@ -338,7 +338,8 @@ export function TasksView({
     const exists = tasks.some((task) => task.id === selectedId);
     navigate(exists ? taskPath(selectedId) : agentsTabPath('needs-you'), { replace: true });
   }, [leaving, tasksLoaded, tasks, selectedId, navigate]);
-  const showList = !timeline && (!narrow || (!selected && !nothing));
+  // With no tasks, the detail's empty state takes the full width.
+  const showList = !timeline && !nothing && (!narrow || !selected);
   // The timeline keeps its toolbar with no tasks: narrow screens switch the layout back there.
   const showTimeline = timeline && !selected;
   const showDetail = timeline ? !!selected : !narrow || !!selected || nothing;

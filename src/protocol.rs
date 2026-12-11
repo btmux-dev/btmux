@@ -180,6 +180,7 @@ fn generated_protocol_is_current() {
         crate::tasks::TaskPr::decl(&config),
         crate::tasks::ChecksState::decl(&config),
         crate::tasks::ChecksRound::decl(&config),
+        crate::tasks::Readiness::decl(&config),
         crate::tasks::OnCancel::decl(&config),
         crate::tasks::Dependency::decl(&config),
         crate::tasks::Blocked::decl(&config),

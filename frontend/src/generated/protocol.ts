@@ -1576,6 +1576,9 @@ head: string | null, started_at: number, ended_at: number | null, state: ChecksS
 done: number, total: number, failed: Array<FailedCheck>, };
 
 // prettier-ignore
+export type Readiness = "no_pr" | "merged" | "closed" | "conflicts" | "checks_failed" | "checks_stopped" | "checks_running" | "checks_waiting" | "draft" | "merging" | "merge_failed" | "mergeable";
+
+// prettier-ignore
 export type OnCancel = "unblock" | "cancel";
 
 // prettier-ignore
@@ -2173,7 +2176,11 @@ export type TaskView = {
  * The name of the repository `repo` names, for tasks whose workspace
  * hasn't resolved it.
  */
-repo_name: string | null, id: number, title: string, body: string,
+repo_name: string | null,
+/**
+ * Where it stands while ready, as `Task::readiness` judges it.
+ */
+readiness: Readiness | null, id: number, title: string, body: string,
 /**
  * As submitted; its workspace has it resolved.
  */
