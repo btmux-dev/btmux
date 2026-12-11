@@ -84,7 +84,8 @@ actions, saved state, and API types can change in any release.
   `~/.config/oodi` (or their `$XDG_*` equivalents), then install oodi and
   run `oodi install` and `oodi skill setup`. Browsers sign in again, and the
   desktop app's saved servers are added again. To keep the old sandbox, set
-  `[multipass] instance = "btmux-sandbox"`.
+  `[multipass] instance = "btmux-sandbox"`
+  ([#343](https://github.com/oodi-dev/oodi/pull/343)).
 - Tasks, epics, and workspaces are created in one **New** dialog, with a
   Task / Epic / Workspace switch that keeps what you typed in each form
   until it closes. The Agents nav's **+** opens it on what the page lists
