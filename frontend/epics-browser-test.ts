@@ -604,6 +604,57 @@ try {
     await poll(async () => (await compactionWindows()).length === 0, { message: 'its window stayed' });
   });
 
+  /** The ids of the epic page's tasks in `group`, in the order shown, and its count. */
+  const epicGroup = async (group: string) => {
+    const list = page1.locator(`[data-epic-tasks] [data-task-group="${group}"]`);
+    const ids = await list
+      .locator('[data-task-row]')
+      .evaluateAll((rows) => rows.map((row) => Number(row.getAttribute('data-task-row'))));
+    const count = await page1.locator(`[data-epic-tasks] [data-task-group-count="${group}"]`).textContent();
+    return { ids, count: Number(count) };
+  };
+  const drafts: number[] = [];
+
+  await step("the epic page groups its tasks by status, in plan order within a group", async () => {
+    for (const title of ['Draft one', 'Draft two']) {
+      const response = await fetch(`${url}/api/tasks`, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title,
+          body: '',
+          repo,
+          implementer: { cli: 'claude', model: null, effort: null },
+          draft: true,
+          epic: 1,
+        }),
+      });
+      const text = await response.text();
+      assert(response.ok, text);
+      drafts.push((JSON.parse(text) as { id: number }).id);
+    }
+    const running = (await store<TaskView[]>(page, 'tasks')).find((t) => t.title === 'Write the schema')!;
+    await page1.getByRole('tab', { name: /Tasks/ }).click();
+    await page1.locator(`[data-epic-tasks] [data-task-group="draft"] [data-task-row="${drafts[1]}"]`).waitFor();
+    // Groups in the Tasks page's order.
+    const groups = await page1
+      .locator('[data-epic-tasks] [data-task-group]')
+      .evaluateAll((lists) => lists.map((list) => list.getAttribute('data-task-group')));
+    assert.deepEqual(groups, ['draft', 'running']);
+    assert.deepEqual(await epicGroup('draft'), { ids: drafts, count: 2 });
+    assert.deepEqual(await epicGroup('running'), { ids: [running.id], count: 1 });
+    // Closing below expects only the running task.
+    for (const id of drafts) {
+      const response = await fetch(`${url}/api/tasks/${id}/action`, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: 'delete' }),
+      });
+      assert(response.ok, await response.text());
+    }
+    await page1.locator('[data-epic-tasks] [data-task-group="draft"]').waitFor({ state: 'detached' });
+  });
+
   await step('closing with unfinished tasks is refused, and cancels them when asked', async () => {
     const actions = page1.locator('[data-epic-actions]');
     await actions.getByRole('button', { name: 'Close', exact: true }).click();
@@ -624,6 +675,11 @@ try {
     await confirm.getByRole('button', { name: 'Close epic' }).click();
     await poll(async () => (await epic(page))!.state === 'closed', { message: 'never closed' });
     await page1.locator('[data-epic-progress]').getByText('1 canceled').waitFor();
+    // The canceled task moves to Finished.
+    const canceled = (await store<TaskView[]>(page, 'tasks')).find((t) => t.title === 'Write the schema')!;
+    await page1.locator(`[data-epic-tasks] [data-task-group="finished"] [data-task-row="${canceled.id}"]`).waitFor();
+    assert.deepEqual(await epicGroup('finished'), { ids: [canceled.id], count: 1 });
+    assert.equal(await page1.locator('[data-epic-tasks] [data-task-group="running"]').count(), 0);
     await actions.getByRole('button', { name: 'Reopen' }).waitFor();
     // No toast left to cover the view's controls.
     await settled(page);
