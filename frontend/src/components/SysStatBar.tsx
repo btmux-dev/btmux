@@ -51,7 +51,8 @@ function fmtPct(used: number, total: number): string {
 // visible whatever the palette's red.
 const MARK_CONTRAST = 3;
 
-const ICON_SIZE = 13;
+/** The stat icons' size, which the Tailscale row's glyph matches. */
+export const ICON_SIZE = 13;
 /** Rows' meter height, and the rail's. */
 const BAR_H = 4;
 const CPU_H = 12;
@@ -92,13 +93,13 @@ function cpuBars(cpu: number[]): number[] {
 function CpuBars({ cpu, c }: { cpu: number[]; c: ChromePalette }) {
   const bars = cpuBars(cpu);
   return (
-    // Bars shrink to fit, and the plot clips rather than push the value out.
+    // Columns share the row, as wide as the meters below; each is a track its load fills.
     <div
       data-cpu-plot
       style={{
         display: 'flex',
-        alignItems: 'flex-end',
-        gap: bars.length > 24 ? 0 : '1px',
+        // Even dense columns keep a gap, so equal loads don't merge into one strip.
+        gap: '1px',
         height: `${CPU_H}px`,
         flex: 1,
         minWidth: 0,
@@ -106,19 +107,28 @@ function CpuBars({ cpu, c }: { cpu: number[]; c: ChromePalette }) {
       }}
     >
       {bars.map((pct, i) => {
-        const t = Math.min(1, pct / 100);
+        const t = Math.min(1, Math.max(0, pct / 100));
         return (
           <div
             key={i}
             style={{
+              display: 'flex',
+              alignItems: 'flex-end',
               flex: '1 1 0',
-              maxWidth: '4px',
               minWidth: 0,
-              height: `${Math.max(1, Math.round(CPU_H * Math.max(0.08, t)))}px`,
-              background: loadColor(c, pct),
+              background: withAlpha(c.fgDim, 0.2),
               borderRadius: '1px',
+              overflow: 'hidden',
             }}
-          />
+          >
+            <div
+              style={{
+                width: '100%',
+                height: `${Math.max(1, Math.round(CPU_H * t))}px`,
+                background: loadColor(c, pct),
+              }}
+            />
+          </div>
         );
       })}
     </div>
@@ -286,7 +296,8 @@ export function SysStatBar({ c, collapsed, animations }: Props) {
             ) : (
               <>
                 <CpuBars cpu={stats.cpu} c={c} />
-                <span data-cpu-average>
+                {/* A flex item, as the meters' values are, so its min width applies. */}
+                <span data-cpu-average style={{ display: 'flex' }}>
                   <Value>{cpuAverage}%</Value>
                 </span>
               </>

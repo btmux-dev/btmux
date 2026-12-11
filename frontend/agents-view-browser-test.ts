@@ -1345,14 +1345,46 @@ try {
       bars: bars.length,
       right: Math.max(...bars.map((bar) => bar.right)),
       narrowest: Math.min(...bars.map((bar) => bar.width)),
+      tightest: Math.min(...bars.slice(1).map((bar, i) => bar.left - bars[i].right)),
       average: document.querySelector('[data-cpu-average]')!.getBoundingClientRect().left,
       nav: document.querySelector('nav.btm-side-nav')!.getBoundingClientRect().right,
     };
   });
   assert(plot.bars > 0 && plot.bars <= 48, `the CPU plot draws ${plot.bars} bars`);
   assert(plot.narrowest >= 1, `a CPU bar is ${plot.narrowest}px wide`);
+  // Equal loads stay separate bars rather than one strip.
+  assert(plot.tightest >= 0.9, `CPU bars ${plot.tightest}px apart`);
   assert(plot.right <= plot.average && plot.right <= plot.nav, `CPU bars overflow: ${JSON.stringify(plot)}`);
   await cores.close();
+
+  // Few cores: the plot still spans its row, ending where the memory meter does.
+  const few = await context.newPage();
+  await few.routeWebSocket(/\/ws\/sysstat/, (ws) => {
+    const frame = JSON.stringify({
+      cpu: [5, 80, 0, 40, 100, 20, 60, 10],
+      mem_used: 8e9,
+      mem_total: 16e9,
+      net_rx: 1000,
+      net_tx: 1000,
+      disk: null,
+    });
+    ws.send(frame);
+    const id = setInterval(() => ws.send(frame), 1000);
+    ws.onClose(() => clearInterval(id));
+  });
+  await few.goto(`${url}/agents/live`);
+  await few.locator('[data-cpu-plot]').waitFor();
+  const fewPlot = await few.evaluate(() => {
+    const bars = [...document.querySelector('[data-cpu-plot]')!.children].map((bar) => bar.getBoundingClientRect());
+    return {
+      bars: bars.length,
+      right: Math.max(...bars.map((bar) => bar.right)),
+      memory: document.querySelector('[role="meter"][aria-label="Memory"] div[aria-hidden]')!.getBoundingClientRect().right,
+    };
+  });
+  assert.equal(fewPlot.bars, 8);
+  assert(Math.abs(fewPlot.right - fewPlot.memory) <= 2, `the CPU plot ends short of the memory meter: ${JSON.stringify(fewPlot)}`);
+  await few.close();
 
   // On narrow screens the nav is a drawer: a page picked there takes the keyboard
   // once it closes, so Tab moves on to the next page.
