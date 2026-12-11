@@ -713,9 +713,8 @@ impl PtyHandle {
         if let Some(cwd) = self.cwd.lock().unwrap().clone() {
             return Some(cwd);
         }
-        self.spawn_cwd
-            .as_ref()
-            .map(|p| p.to_string_lossy().into_owned())
+        // As OSC 7 reports it: `C:/x` on Windows.
+        self.spawn_cwd.as_deref().map(crate::fs_ops::client_path)
     }
 
     /// The name of a program in the foreground instead of the shell.

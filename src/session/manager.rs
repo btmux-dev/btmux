@@ -2775,7 +2775,7 @@ mod pane_tests {
         let pane = mgr.find_pane(second).unwrap();
         assert_eq!(
             pane.pty.effective_cwd(),
-            Some(dir.to_string_lossy().into_owned())
+            Some(crate::fs_ops::client_path(&dir))
         );
     }
 
@@ -3801,7 +3801,7 @@ mod system_session_tests {
         assert_eq!(window_of(&mgr, pane).name, "docs-2");
         assert_eq!(window_of(&mgr, other).tag, None);
         let spawn_cwd = mgr.find_pane(pane).unwrap().pty.effective_cwd();
-        assert_eq!(spawn_cwd.as_deref(), dir.to_str());
+        assert_eq!(spawn_cwd, Some(crate::fs_ops::client_path(&dir)));
         // Found again, renamed or not, and only in its owner's session.
         let id = window_of(&mgr, pane).id;
         mgr.rename_window_by_id(id, "mine".into());
@@ -3838,7 +3838,7 @@ mod system_session_tests {
         assert_eq!(window_of(&mgr, replaced).id, window);
         assert_eq!(window_of(&mgr, replaced).panes.len(), 2);
         let spawn_cwd = mgr.find_pane(replaced).unwrap().pty.effective_cwd();
-        assert_eq!(spawn_cwd.as_deref(), dir.to_str());
+        assert_eq!(spawn_cwd, Some(crate::fs_ops::client_path(&dir)));
         assert_eq!(mgr.find_pane(split).unwrap().tag, None);
         assert_eq!(mgr.owned_pane(EPIC, SystemTag::Docs), Some(replaced));
         // With its session gone too.
