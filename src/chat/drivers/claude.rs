@@ -35,6 +35,9 @@ pub struct Claude {
     /// The text of prompts written during a turn that Claude hasn't
     /// replayed yet, i.e. taken into a turn: each runs after this one's result.
     unread: VecDeque<String>,
+    /// The prompt that opened this turn, until Claude replays it, so its
+    /// replay doesn't take a later identical prompt's place in `unread`.
+    opening: Option<String>,
     /// This turn was started for unread prompts, and how many it replayed.
     owed: bool,
     replayed: u32,
@@ -101,6 +104,7 @@ impl Claude {
             running: false,
             interrupting: false,
             unread: VecDeque::new(),
+            opening: None,
             owed: false,
             replayed: 0,
             owed_until: None,
@@ -459,6 +463,10 @@ impl Claude {
         // Matched by text, as the prompt that opened the turn is replayed too.
         if line["isReplay"] == true {
             let text = text_of(&line["message"]["content"]);
+            if self.opening.as_ref() == Some(&text) {
+                self.opening = None;
+                return;
+            }
             if let Some(at) = self.unread.iter().position(|unread| *unread == text) {
                 self.unread.remove(at);
                 self.replayed += 1;
@@ -539,6 +547,7 @@ impl Claude {
         }
         self.running = false;
         self.interrupting = false;
+        self.opening = None;
         self.streaming = None;
         self.streamed.clear();
         self.finals.clear();
@@ -1131,6 +1140,9 @@ impl Driver for Claude {
                 });
                 if during {
                     self.unread.push_back(text.clone());
+                } else if !text.starts_with('/') {
+                    // Slash commands aren't replayed.
+                    self.opening = Some(text.clone());
                 }
                 self.superseding |= now;
                 self.prompt(text, images, now, out);
@@ -1138,6 +1150,7 @@ impl Driver for Claude {
             // `cancel_queued` also drops prompts Claude hasn't taken in.
             HostCommand::Halt => {
                 self.unread.clear();
+                self.opening = None;
                 self.superseding = false;
                 if self.running {
                     self.interrupting = true;
@@ -1211,6 +1224,7 @@ impl Driver for Claude {
         {
             self.owed_until = None;
             self.unread.clear();
+            self.opening = None;
             self.superseding = false;
             self.running = false;
             out.event(ChatEvent::TurnEnded {
@@ -1728,6 +1742,38 @@ mod tests {
             assert!(claude.unread.is_empty() && claude.deadline().is_none());
             assert!(!claude.superseding);
         }
+    }
+
+    #[test]
+    fn the_opening_replay_leaves_an_identical_prompt_sent_now_unread() {
+        let mut claude = driver();
+        let mut out = Out::default();
+        let session = claude.session.clone();
+        claude
+            .command(HostCommand::prompt("same"), &mut out)
+            .unwrap();
+        let now = HostCommand::Prompt {
+            text: "same".into(),
+            images: vec![],
+            delivery: Delivery::Now,
+        };
+        claude.command(now, &mut out).unwrap();
+        let replay = json!({
+            "type": "user",
+            "message": { "role": "user", "content": [{ "type": "text", "text": "same" }] },
+            "session_id": session,
+            "isReplay": true,
+        });
+        claude.receive(replay.clone(), &mut out);
+        assert_eq!(claude.unread.len(), 1);
+        let mut out = Out::default();
+        claude.receive(
+            json!({ "type": "result", "subtype": "success", "terminal_reason": "aborted_streaming" }),
+            &mut out,
+        );
+        assert_eq!(outline(&out.events), ["end Superseded", "start"]);
+        claude.receive(replay, &mut out);
+        assert!(claude.unread.is_empty());
     }
 
     #[test]
