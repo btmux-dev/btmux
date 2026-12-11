@@ -39,7 +39,7 @@ PORT header to sort by number alone, or **Listeners first** to go back.
 - A UDP socket marked `BOUND` has a local port. That doesn't mean a service is
   listening on it.
 - A socket whose process is unknown can't be signaled. On macOS, sockets of
-  processes btmux isn't allowed to inspect can be missing altogether.
+  processes oodi isn't allowed to inspect can be missing altogether.
 
 ## Per-pane usage
 

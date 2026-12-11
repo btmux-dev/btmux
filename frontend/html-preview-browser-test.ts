@@ -6,10 +6,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { launchBrowser, poll, waitForAsync } from './browser-test-utils';
 
-const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
-const token = process.env.BTMUX_AUTH_TOKEN;
-assert(token, 'BTMUX_AUTH_TOKEN is required');
-const dir = mkdtempSync(path.join(tmpdir(), 'btmux html preview '));
+const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
+const token = process.env.OODI_AUTH_TOKEN;
+assert(token, 'OODI_AUTH_TOKEN is required');
+const dir = mkdtempSync(path.join(tmpdir(), 'oodi html preview '));
 const pixel = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAEAQH/7yMK/gAAAABJRU5ErkJggg==',
   'base64',

@@ -15,7 +15,7 @@ export function ConfigErrorBanner() {
       status="error"
       container="section"
       title="Config error: config.toml was rejected"
-      description="btmux keeps using the last valid config, or the defaults, until the file is fixed."
+      description="oodi keeps using the last valid config, or the defaults, until the file is fixed."
       endContent={
         <Button
           label="Show error"

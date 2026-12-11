@@ -1,4 +1,4 @@
-/** Run with `just test-browser`, or against a running stack with BTMUX_TEST_URL and BTMUX_AUTH_TOKEN. */
+/** Run with `just test-browser`, or against a running stack with OODI_TEST_URL and OODI_AUTH_TOKEN. */
 import assert from 'node:assert/strict';
 import { launchBrowser, poll, settled, waitForAsync } from './browser-test-utils';
 import { execFileSync } from 'node:child_process';
@@ -9,13 +9,13 @@ import { createConnection, createServer, type AddressInfo, type Socket } from 'n
 import { createSocket } from 'node:dgram';
 import { FALLBACK_DARK_THEME } from './src/state/startupTheme';
 
-const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
-const token = process.env.BTMUX_AUTH_TOKEN;
-assert(token, 'BTMUX_AUTH_TOKEN is required');
+const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
+const token = process.env.OODI_AUTH_TOKEN;
+assert(token, 'OODI_AUTH_TOKEN is required');
 // A throwaway repo with a staged change, independent of the user's Git config.
-const repo = mkdtempSync(path.join(tmpdir(), 'btmux-git-'));
+const repo = mkdtempSync(path.join(tmpdir(), 'oodi-git-'));
 const git = (...args: string[]) =>
-  execFileSync('git', ['-c', 'user.name=btmux', '-c', 'user.email=btmux@example.invalid', ...args], {
+  execFileSync('git', ['-c', 'user.name=oodi', '-c', 'user.email=oodi@example.invalid', ...args], {
     cwd: repo,
     env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
   });
@@ -40,8 +40,8 @@ try {
   const startup = await browser.newContext();
   await startup.addInitScript(
     (theme) => {
-      localStorage.setItem('btmux-appearance', 'dark');
-      localStorage.setItem('btmux-theme-dark', JSON.stringify(theme));
+      localStorage.setItem('oodi-appearance', 'dark');
+      localStorage.setItem('oodi-theme-dark', JSON.stringify(theme));
     },
     {
       ...FALLBACK_DARK_THEME,
@@ -52,7 +52,7 @@ try {
   await startup.routeWebSocket(/\/ws\/control/, () => {});
   const loadingPage = await startup.newPage();
   await loadingPage.goto(url);
-  await loadingPage.getByText('Connecting to btmux', { exact: true }).waitFor();
+  await loadingPage.getByText('Connecting to oodi', { exact: true }).waitFor();
   assert.equal(
     await loadingPage.locator('.bg-body').evaluate((element) => getComputedStyle(element).backgroundColor),
     'rgb(39, 53, 73)',
@@ -64,7 +64,7 @@ try {
     waveStart,
   );
   await loadingPage.reload();
-  await loadingPage.getByText('Connecting to btmux', { exact: true }).waitFor();
+  await loadingPage.getByText('Connecting to oodi', { exact: true }).waitFor();
   assert.equal(
     await loadingPage.locator('.bg-body').evaluate((element) => getComputedStyle(element).backgroundColor),
     'rgb(39, 53, 73)',
@@ -144,7 +144,7 @@ try {
   }
   await page.mouse.move(0, 0);
 
-  // Stacks set BTMUX_NO_UPDATE_CHECK, so the server pushes `disabled`.
+  // Stacks set OODI_NO_UPDATE_CHECK, so the server pushes `disabled`.
   await waitForAsync(page, async () => {
     const { useStore } = await import('/src/state/store.tsx' as string);
     return useStore.getState().updateStatus?.state === 'disabled';
@@ -164,22 +164,22 @@ try {
   const dot = page.locator('[data-update-dot]');
   const versionIcon = about.locator('[data-update-state]');
 
-  await page.getByRole('button', { name: 'About btmux', exact: true }).click();
+  await page.getByRole('button', { name: 'About oodi', exact: true }).click();
   await about.getByText('Version', { exact: true }).waitFor();
   assert.equal(await dot.count(), 0, 'no dot while checks are off');
   assert.equal(await versionIcon.count(), 0, 'no version icon while checks are off');
   await closeAbout();
 
   const available = { state: 'available', latest: '99.0.0', url: 'https://example.invalid/' };
-  const updateLabel = 'btmux 99.0.0 is available';
+  const updateLabel = 'oodi 99.0.0 is available';
   apiUpdate = available;
   await setUpdate(available);
   await dot.waitFor();
-  const aboutButton = page.getByRole('button', { name: `About btmux (${updateLabel})`, exact: true });
+  const aboutButton = page.getByRole('button', { name: `About oodi (${updateLabel})`, exact: true });
   await aboutButton.hover();
   await page
     .getByRole('tooltip')
-    .filter({ hasText: `About btmux: ${updateLabel}` })
+    .filter({ hasText: `About oodi: ${updateLabel}` })
     .waitFor();
   await aboutButton.click();
   await about.locator('[data-update-state="available"]').waitFor();
@@ -190,7 +190,7 @@ try {
   apiUpdate = current;
   await setUpdate(current);
   await dot.waitFor({ state: 'detached' });
-  await page.getByRole('button', { name: 'About btmux', exact: true }).click();
+  await page.getByRole('button', { name: 'About oodi', exact: true }).click();
   await about.locator('[data-update-state="current"]').waitFor();
   await about.getByText('Up to date (latest release: 0.0.1)').waitFor();
   await closeAbout();
@@ -803,7 +803,7 @@ try {
     0,
     'level help is hidden',
   );
-  const logTip = page.getByRole('tooltip').filter({ hasText: 'What btmux writes to standard error' });
+  const logTip = page.getByRole('tooltip').filter({ hasText: 'What oodi writes to standard error' });
   await consoleHelp.hover();
   await logTip.waitFor();
   await page.mouse.move(0, 0);
@@ -915,7 +915,7 @@ try {
     message: 'the Nix preview must show the edited binding',
   });
   const nixText = await nix.inputValue();
-  assert(nixText.includes('\nprograms.btmux.settings = {\n'), nixText);
+  assert(nixText.includes('\nprograms.oodi.settings = {\n'), nixText);
   assert.match(nixText.slice(nixText.indexOf('\n  keys = {\n')), /^ {4}[\w-]+ = "F9";$/m);
   await dialog.getByRole('radio', { name: 'config.toml', exact: true }).click();
   assert.deepEqual(await dialog.boundingBox(), settingsBox, 'the config file tab keeps the size');
@@ -952,7 +952,7 @@ try {
 
   await settings.click();
   const shellField = dialog.getByRole('combobox', { name: 'Shell for new panes', exact: true });
-  // The stack runs `btmux --shell /bin/sh`, which the setting can't change.
+  // The stack runs `oodi --shell /bin/sh`, which the setting can't change.
   await shellField.filter({ hasText: '/bin/sh' }).waitFor();
   assert.equal(await shellField.getAttribute('aria-disabled'), 'true');
   const setCliShell = (shell: string | null) =>
@@ -1093,7 +1093,7 @@ try {
     } as never);
   await clipboardPermission('denied');
   // Hold the fake agy's version, so its row is still checking while others finish.
-  const agy = process.env.BTMUX_TEST_AGY;
+  const agy = process.env.OODI_TEST_AGY;
   if (agy) {
     mkdirSync(agy, { recursive: true });
     writeFileSync(path.join(agy, 'hold'), '');

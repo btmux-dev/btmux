@@ -8,14 +8,14 @@ import path from 'node:path';
 import { devices, type Page } from 'playwright';
 import { launchBrowser, waitForAsync } from './browser-test-utils';
 
-const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
-const backend = process.env.BTMUX_TEST_BACKEND_URL;
-const token = process.env.BTMUX_AUTH_TOKEN;
-const agents = process.env.BTMUX_TEST_AGENTS;
-assert(token, 'BTMUX_AUTH_TOKEN is required');
+const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
+const backend = process.env.OODI_TEST_BACKEND_URL;
+const token = process.env.OODI_AUTH_TOKEN;
+const agents = process.env.OODI_TEST_AGENTS;
+assert(token, 'OODI_AUTH_TOKEN is required');
 assert(backend && agents, 'run through browser-test-stack.ts');
 
-const parent = realpathSync(mkdtempSync(path.join(tmpdir(), 'btmux-task-dots-')));
+const parent = realpathSync(mkdtempSync(path.join(tmpdir(), 'oodi-task-dots-')));
 const repo = path.join(parent, 'dots-repo');
 mkdirSync(repo);
 mkdirSync(agents, { recursive: true });
@@ -227,7 +227,7 @@ try {
   assert(badge.y >= agentsItem.y - 0.5, `the badge pokes ${agentsItem.y - badge.y}px above the item`);
 
   // Expanded, the dots sit inline before the badge.
-  await page.evaluate(() => localStorage.setItem('btmux-nav-collapsed', 'false'));
+  await page.evaluate(() => localStorage.setItem('oodi-nav-collapsed', 'false'));
   await page.reload();
   await page.locator('[data-task-dots] + [data-needs-you]').waitFor();
   assert.equal((await dots(page)).length, 16);

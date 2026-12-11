@@ -90,7 +90,7 @@ export function InfoDialog({ initialTab = 'about', onClose }: { initialTab?: Inf
     >
       <Layout
         header={
-          <DialogHeader title={<span className="btm-brand">btmux</span>} hasDivider={false} onOpenChange={changeOpen} />
+          <DialogHeader title={<span className="btm-brand">oodi</span>} hasDivider={false} onOpenChange={changeOpen} />
         }
         content={
           <Layout
@@ -177,7 +177,7 @@ function UpdateLine({ update }: { update: UpdateStatus | null }) {
     case 'available':
       return (
         <Text>
-          btmux {update.latest} is available.{' '}
+          oodi {update.latest} is available.{' '}
           <Link href={update.url} isExternalLink>
             Release notes
           </Link>

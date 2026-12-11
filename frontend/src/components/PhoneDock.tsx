@@ -31,7 +31,7 @@ import { ReconnectingIndicator } from './ConnectionBanner';
 import type { Theme } from '../generated/protocol';
 import type { ClientMessage } from '../protocol/messages';
 
-const KEYS_STORAGE = 'btmux-phone-keys';
+const KEYS_STORAGE = 'oodi-phone-keys';
 /** A button with the gap after it, the toolbar's padding and border, and the minimap's least width with its gap. */
 const BUTTON = 48;
 const TOOLBAR_FRAME = 10;

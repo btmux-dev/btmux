@@ -65,7 +65,7 @@ assert(built.success, 'building demo-animations.ts failed');
 const animations = await built.outputs[0].text();
 
 const browser = await chromium.launch({ headless: true });
-const frames = mkdtempSync(path.join(tmpdir(), 'btmux-readme-video-'));
+const frames = mkdtempSync(path.join(tmpdir(), 'oodi-readme-video-'));
 try {
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale });
   const page = await context.newPage();

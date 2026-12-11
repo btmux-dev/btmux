@@ -9,14 +9,14 @@ import { remarkApiEndpoints } from "./src/remark-api-endpoints.mjs";
 import { remarkRepoLinks } from "./src/remark-repo-links.mjs";
 import { generateChangelogPage } from "./scripts/changelog-page.mjs";
 
-const repo = "https://github.com/btmux-dev/btmux";
+const repo = "https://github.com/oodi-dev/oodi";
 
-// Served as a GitHub Pages project site, under /btmux.
-const site = "https://btmux-dev.github.io";
-const base = "/btmux";
+// Served as a GitHub Pages project site, under /oodi.
+const site = "https://oodi-dev.github.io";
+const base = "/oodi";
 
 // Render the repo-root CHANGELOG.md as the Project > Changelog page.
-const released = generateChangelogPage("https://github.com/btmux-dev/btmux");
+const released = generateChangelogPage("https://github.com/oodi-dev/oodi");
 
 // The version beside the site title (src/components/SiteTitle.astro), linking
 // to its changelog entry: heading anchors drop the dots, `## 0.0.206` is `#00206`.
@@ -52,8 +52,8 @@ export default defineConfig({
   },
   vite: {
     define: {
-      __BTMUX_VERSION__: JSON.stringify(version),
-      __BTMUX_VERSION_HREF__: JSON.stringify(versionHref),
+      __OODI_VERSION__: JSON.stringify(version),
+      __OODI_VERSION_HREF__: JSON.stringify(versionHref),
     },
   },
   integrations: [
@@ -77,12 +77,12 @@ export default defineConfig({
         starlightLinksValidator({ exclude: [`${base}/automation/api/**`] }),
         // /llms.txt, /llms-full.txt, and /llms-small.txt (https://llmstxt.org).
         starlightLlmsTxt({
-          projectName: "btmux",
+          projectName: "oodi",
           description:
-            "btmux is a persistent terminal workspace and tmux-style session manager that runs in the browser, a desktop app, and on phones. A Rust server owns the shells; clients attach over WebSockets. It tracks coding agents, and has a REST API, an MCP server, and a tmux-style CLI.",
+            "oodi is a persistent terminal workspace and tmux-style session manager that runs in the browser, a desktop app, and on phones. A Rust server owns the shells; clients attach over WebSockets. It tracks coding agents, and has a REST API, an MCP server, and a tmux-style CLI.",
         }),
       ],
-      title: "btmux",
+      title: "oodi",
       description:
         "A persistent terminal workspace and session manager for desktop, browser, and mobile.",
       customCss: [

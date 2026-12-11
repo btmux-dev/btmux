@@ -1,4 +1,4 @@
-//! The agents chats can run: their CLIs on btmux's `PATH` or the pane
+//! The agents chats can run: their CLIs on oodi's `PATH` or the pane
 //! shell's, which a service's lacks (`~/.local/bin`), as plan limits find them.
 
 use std::ffi::OsString;

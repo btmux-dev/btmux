@@ -33,9 +33,9 @@ import { gzipSync } from 'node:zlib';
 import { waitForAsync } from './browser-test-utils';
 import { createPlayground, stackCli } from './demo-playground';
 
-const url = process.env.BTMUX_TEST_URL!;
-const token = process.env.BTMUX_AUTH_TOKEN!;
-const configHome = process.env.BTMUX_TEST_CONFIG_HOME!;
+const url = process.env.OODI_TEST_URL!;
+const token = process.env.OODI_AUTH_TOKEN!;
+const configHome = process.env.OODI_TEST_CONFIG_HOME!;
 assert(url && token && configHome, 'run through browser-test-stack.ts');
 const demos = ['panes', 'files', 'editor', 'agents', 'latex', 'tasks'] as const;
 type Demo = (typeof demos)[number];
@@ -52,18 +52,18 @@ if (demo === 'editor')
 const { repo, router, site, ...playground } = createPlayground();
 // Resolved, as shells report it: /tmp is a link on macOS.
 const home = realpathSync(playground.home);
-const btmux = stackCli(root, configHome, token);
+const oodi = stackCli(root, configHome, token);
 const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 
 // Shells, including those the demos open, read this: a short prompt, the
 // playground as HOME (new windows start in the real one), and the demo agents
-// and btmux on PATH.
+// and oodi on PATH.
 const work = path.join(path.dirname(configHome), 'demo');
 const bin = path.join(work, 'bin');
 const sync = path.join(work, 'sync');
 mkdirSync(bin, { recursive: true });
 mkdirSync(sync, { recursive: true });
-symlinkSync(path.join(root, 'target', 'debug', 'btmux'), path.join(bin, 'btmux'));
+symlinkSync(path.join(root, 'target', 'debug', 'oodi'), path.join(bin, 'oodi'));
 for (const agent of ['claude', 'codex', 'agy']) {
   writeFileSync(
     path.join(bin, agent),
@@ -76,9 +76,9 @@ writeFileSync(
   [
     `HOME=${JSON.stringify(home)}`,
     `PATH=${JSON.stringify(bin)}:$PATH`,
-    `BTMUX_DEMO=${demo}`,
-    `BTMUX_DEMO_SYNC=${JSON.stringify(sync)}`,
-    'export HOME PATH BTMUX_DEMO BTMUX_DEMO_SYNC',
+    `OODI_DEMO=${demo}`,
+    `OODI_DEMO_SYNC=${JSON.stringify(sync)}`,
+    'export HOME PATH OODI_DEMO OODI_DEMO_SYNC',
     `[ "$PWD" = ${JSON.stringify(homedir())} ] && cd "$HOME"`,
     `PS1='~\${PWD#"$HOME"} $ '`,
     '',
@@ -86,7 +86,7 @@ writeFileSync(
 );
 
 // The tasks demo's pull request: the repository's origin is a GitHub URL
-// rewritten to a local bare repository, so btmux pushes there and opens the
+// rewritten to a local bare repository, so oodi pushes there and opens the
 // pull request with the fake `gh` (test-bin), whose checks run until the demo
 // lets them pass. The fake agents behind the new task form's model menus list
 // none, so the menus say Default.
@@ -122,20 +122,20 @@ if (demo === 'tasks') {
 }
 
 // Pressed key bindings and chords show on screen (`?keys` below); typing doesn't.
-mkdirSync(path.join(configHome, 'btmux'), { recursive: true });
-appendFileSync(path.join(configHome, 'btmux', 'config.toml'), '[key-overlay]\nmode = "chords"\n');
+mkdirSync(path.join(configHome, 'oodi'), { recursive: true });
+appendFileSync(path.join(configHome, 'oodi', 'config.toml'), '[key-overlay]\nmode = "chords"\n');
 // The tasks demo shows its agents in terminals.
-if (demo === 'tasks') appendFileSync(path.join(configHome, 'btmux', 'config.toml'), '[tasks]\ninterface = "tui"\n');
+if (demo === 'tasks') appendFileSync(path.join(configHome, 'oodi', 'config.toml'), '[tasks]\ninterface = "tui"\n');
 
 // The demo's sessions; the stack's default one goes.
 const first = demo === 'editor' ? router : repo;
-const firstPane = btmux('new-session', '-s', path.basename(first), '-n', 'main', '-c', first);
-if (demo === 'panes') btmux('new-session', '-s', 'website', '-n', 'main', '-c', site);
-btmux('kill-session', '-t', '0');
+const firstPane = oodi('new-session', '-s', path.basename(first), '-n', 'main', '-c', first);
+if (demo === 'panes') oodi('new-session', '-s', 'website', '-n', 'main', '-c', site);
+oodi('kill-session', '-t', '0');
 const startedAt = Date.now();
 await Bun.sleep(800);
 
-const browser = await chromium.launch({ headless: true, channel: process.env.BTMUX_TEST_BROWSER });
+const browser = await chromium.launch({ headless: true, channel: process.env.OODI_TEST_BROWSER });
 const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: scheme });
 const page = await context.newPage();
 // The fonts and images the page loads; the replay needs no others.
@@ -370,7 +370,7 @@ const scripts: Record<Demo, () => Promise<void>> = {
   // Splits, resizing, zoom, layouts, windows, the recent windows view, the session
   // picker, and the key bindings.
   async panes() {
-    await line('echo "hello from btmux"');
+    await line('echo "hello from oodi"');
     await pace(1);
     await prefix('%');
     await pace(1.2);
@@ -480,7 +480,7 @@ const scripts: Record<Demo, () => Promise<void>> = {
   // The native editor over a pane: quick open, a completion from
   // rust-analyzer, Git signs, saving, and the change in the shell.
   async editor() {
-    await line('btmux open-editor src/main.rs');
+    await line('oodi open-editor src/main.rs');
     await pace(1.5);
     await page.keyboard.press('ControlOrMeta+p');
     await pace(0.6);
@@ -560,7 +560,7 @@ const scripts: Record<Demo, () => Promise<void>> = {
   // A task from the new task form to its merge: the plan and the
   // implementation in the task's terminal, the implementer's question answered
   // there, a review that fixes what it finds, and the pull request's checks,
-  // after which btmux merges it.
+  // after which oodi merges it.
   async tasks() {
     await prefix('a');
     await pace(1.5);
@@ -604,7 +604,7 @@ const scripts: Record<Demo, () => Promise<void>> = {
     await wheel(steps, 600);
     await waitFor('codex-step-3', 60);
     await pace(2);
-    // The pull request's checks run, then pass, after which btmux merges it.
+    // The pull request's checks run, then pass, after which oodi merges it.
     await waitForTask('running checks', (task) => task.check_rounds.at(-1)?.state === 'running', 60);
     await wheel(steps, 600);
     await pace(3);

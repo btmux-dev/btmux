@@ -1,4 +1,4 @@
-//! What the control socket, REST, MCP, and `btmux workspace` share to create
+//! What the control socket, REST, MCP, and `oodi workspace` share to create
 //! and act on standalone workspaces: setting them up, starting their first
 //! agent, and the checks before cleaning one up.
 
@@ -221,7 +221,7 @@ impl ActError {
 pub use crate::tasks::control::CreateError;
 
 /// The process group the CLI runs in, sent with its pane.
-pub const PGRP_HEADER: &str = "x-btmux-pgrp";
+pub const PGRP_HEADER: &str = "x-oodi-pgrp";
 
 /// Who asks: the CLI names its pane and process group, which a cleanup
 /// doesn't count as a program running in the workspace; a promotion checks
@@ -810,7 +810,7 @@ pub async fn holds(
         .filter_map(|pane_id| {
             let pane = mgr.find_pane(pane_id)?;
             let program = match &pane.chat {
-                // Its foreground program is btmux's host.
+                // Its foreground program is oodi's host.
                 Some(_) => mgr
                     .agent_status(pane_id)
                     .and_then(|s| s.agent)
@@ -916,7 +916,7 @@ fn owned_message(id: WorkspaceId, owner: Owner) -> String {
         }
         Owner::Epic(epic) => format!(
             "W{id} belongs to epic E{epic}'s planner, and is cleaned up when the epic closes \
-(`btmux epic close E{epic}`)"
+(`oodi epic close E{epic}`)"
         ),
     }
 }
@@ -1109,7 +1109,7 @@ mod tests {
     /// A server with another session (the last is never closed) and a
     /// repository with a commit on main.
     async fn repo() -> (AppState, PathBuf) {
-        let parent = std::env::temp_dir().join(format!("btmux-ws-ctl-{}", Uuid::new_v4()));
+        let parent = std::env::temp_dir().join(format!("oodi-ws-ctl-{}", Uuid::new_v4()));
         let repo = crate::pane_git::real_path(&{
             std::fs::create_dir_all(parent.join("proj")).unwrap();
             parent.join("proj")

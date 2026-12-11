@@ -278,15 +278,15 @@ export function Overlay({ sessionId, send, config }: Props) {
             return;
           }
           if (id === 'about') {
-            setOverlay({ mode: 'info', title: 'About btmux' });
+            setOverlay({ mode: 'info', title: 'About oodi' });
             return;
           }
           if (id === 'system-info') {
-            setOverlay({ mode: 'info', title: 'About btmux', tab: 'system' });
+            setOverlay({ mode: 'info', title: 'About oodi', tab: 'system' });
             return;
           }
           if (id === 'health') {
-            setOverlay({ mode: 'info', title: 'About btmux', tab: 'health' });
+            setOverlay({ mode: 'info', title: 'About oodi', tab: 'health' });
             return;
           }
           if (id === 'toggle-latex') {

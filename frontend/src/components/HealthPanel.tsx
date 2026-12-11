@@ -113,7 +113,7 @@ export function HealthPanel() {
       )}
       {report && (
         <MetadataList title={<Text type="large">Search path</Text>} label={{ position: 'top' }}>
-          <MetadataListItem label="btmux looks for programs on the server's PATH, which can differ from your shell's.">
+          <MetadataListItem label="oodi looks for programs on the server's PATH, which can differ from your shell's.">
             <VStack gap={1}>
               {report.path.map((dir, index) => (
                 <Text key={`${index} ${dir}`} type="code" className="break-all">

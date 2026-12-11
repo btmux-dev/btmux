@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "btmux-desktop",
+      "name": "oodi-desktop",
       "devDependencies": {
         "@tauri-apps/cli": "^2.13.0",
       },

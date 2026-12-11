@@ -1,4 +1,4 @@
-//! A pane's shell: its command line and the syntax of the text btmux types
+//! A pane's shell: its command line and the syntax of the text oodi types
 //! into it.
 
 use serde::Serialize;
@@ -108,20 +108,20 @@ impl Dialect {
         }
     }
 
-    /// Text that runs this server's `btmux`: `exe` once an upgrade replaced
-    /// the shell's `$BTMUX_BIN`.
-    pub fn btmux(self, exe: Option<&str>) -> String {
+    /// Text that runs this server's `oodi`: `exe` once an upgrade replaced
+    /// the shell's `$OODI_BIN`.
+    pub fn oodi(self, exe: Option<&str>) -> String {
         match (self, exe) {
             (Self::PowerShell, Some(exe)) => format!("& {}", self.quote(exe)),
             (_, Some(exe)) => self.quote(&self.path(exe)),
-            (Self::Posix | Self::Wsl, None) => "\"$BTMUX_BIN\"".into(),
-            (Self::PowerShell, None) => "& $env:BTMUX_BIN".into(),
-            (Self::Cmd, None) => "\"%BTMUX_BIN%\"".into(),
+            (Self::Posix | Self::Wsl, None) => "\"$OODI_BIN\"".into(),
+            (Self::PowerShell, None) => "& $env:OODI_BIN".into(),
+            (Self::Cmd, None) => "\"%OODI_BIN%\"".into(),
         }
     }
 
-    /// Text that opens `path` (at `line`) with `btmux open-editor` through
-    /// `bin` (`btmux`), which resolves the editor's arguments; `local` skips
+    /// Text that opens `path` (at `line`) with `oodi open-editor` through
+    /// `bin` (`oodi`), which resolves the editor's arguments; `local` skips
     /// the server for `$EDITOR`. The leading space keeps it out of history in
     /// shells that honor it.
     pub fn open_editor(
@@ -134,7 +134,7 @@ impl Dialect {
         let line = line.filter(|&l| l >= 1);
         let path = path.map(|path| self.quote(&self.path(path)));
         let words: Vec<String> = if self == Self::Wsl {
-            // The Windows `btmux` would run a Windows editor.
+            // The Windows `oodi` would run a Windows editor.
             [
                 Some(LINUX_EDITOR.into()),
                 line.map(|l| format!("+{l}")),
@@ -427,31 +427,28 @@ mod tests {
 
     #[test]
     fn open_editor_per_dialect() {
-        let bin = Dialect::PowerShell.btmux(None);
+        let bin = Dialect::PowerShell.oodi(None);
         assert_eq!(
             Dialect::PowerShell.open_editor(&bin, false, Some(r"C:\a.rs"), Some(3)),
-            format!(r" & $env:BTMUX_BIN open-editor 'C:\a.rs' 3{ENTER}")
+            format!(r" & $env:OODI_BIN open-editor 'C:\a.rs' 3{ENTER}")
         );
-        assert_eq!(
-            Dialect::PowerShell.btmux(Some(r"C:\b.exe")),
-            r"& 'C:\b.exe'"
-        );
-        let bin = Dialect::Posix.btmux(None);
+        assert_eq!(Dialect::PowerShell.oodi(Some(r"C:\b.exe")), r"& 'C:\b.exe'");
+        let bin = Dialect::Posix.oodi(None);
         assert_eq!(
             Dialect::Posix.open_editor(&bin, false, None, None),
-            format!(" \"$BTMUX_BIN\" open-editor{ENTER}")
+            format!(" \"$OODI_BIN\" open-editor{ENTER}")
         );
         assert_eq!(
             Dialect::Posix.open_editor(&bin, true, Some("/a.rs"), Some(3)),
-            format!(" \"$BTMUX_BIN\" open-editor --kind pane '/a.rs' 3{ENTER}")
+            format!(" \"$OODI_BIN\" open-editor --kind pane '/a.rs' 3{ENTER}")
         );
         assert_eq!(
             Dialect::Wsl.open_editor("", false, Some(r"C:\a.rs"), Some(3)),
             format!(" {LINUX_EDITOR} +3 '/mnt/c/a.rs'{ENTER}")
         );
         assert_eq!(
-            Dialect::Cmd.open_editor(&Dialect::Cmd.btmux(None), false, Some(r"C:\a.rs"), None),
-            format!(" \"%BTMUX_BIN%\" open-editor \"C:\\a.rs\"{ENTER}")
+            Dialect::Cmd.open_editor(&Dialect::Cmd.oodi(None), false, Some(r"C:\a.rs"), None),
+            format!(" \"%OODI_BIN%\" open-editor \"C:\\a.rs\"{ENTER}")
         );
     }
 }

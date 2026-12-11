@@ -1,5 +1,5 @@
 /**
- * Run each browser test file against its own fresh btmux stack: a debug
+ * Run each browser test file against its own fresh oodi stack: a debug
  * backend and Vite on free ports, with a random token, `/bin/sh`, and
  * temporary XDG and Git config, so neither the user's config, profiles, shell,
  * nor a running `just dev` affects it. Shells read `shrc` in the config
@@ -8,14 +8,14 @@
  * directory. Fake `claude` and `codex` carry out task steps, saving their
  * arguments in its `agents` directory. Its config.toml sets `animations = false`
  * unless the file has a `// browser-test-stack: animations` line or
- * `BTMUX_TEST_ANIMATIONS=1` is set; tests rewrite it with `writeConfig`
- * (`browser-test-utils.ts`), which keeps that. Vite gets `VITE_BTMUX_TEST`, which
+ * `OODI_TEST_ANIMATIONS=1` is set; tests rewrite it with `writeConfig`
+ * (`browser-test-utils.ts`), which keeps that. Vite gets `VITE_OODI_TEST`, which
  * installs the page's test hook (`settled`, `command`). A file with a
  * `// browser-test-stack: restarts` line (and the chat test) gets its backend
  * started again after `POST /api/server/shutdown`.
  *
  * Usage: bun browser-test-stack.ts [--jobs N] [--shard I/N] [--repeat N] <test.ts>...
- * `--jobs` runs that many files at once (default `BTMUX_TEST_JOBS`, else 1 in
+ * `--jobs` runs that many files at once (default `OODI_TEST_JOBS`, else 1 in
  * CI and up to 4 by core count elsewhere), printing each file's output when it
  * ends. `--repeat N` runs each file N times, each on a fresh stack, and prints
  * per-file pass counts. `--shard I/N` runs every Nth run, starting with the
@@ -54,7 +54,7 @@ function usage(message?: string): never {
 }
 
 let jobs =
-  Number(process.env.BTMUX_TEST_JOBS) ||
+  Number(process.env.OODI_TEST_JOBS) ||
   (process.env.CI ? 1 : Math.min(4, Math.max(1, Math.floor(availableParallelism() / 4))));
 let shard = { index: 1, count: 1 };
 let repeat = 1;
@@ -141,10 +141,10 @@ function freePort() {
   });
 }
 
-/** The caller's environment without btmux pane variables or shell/editor config. */
+/** The caller's environment without oodi pane variables or shell/editor config. */
 function baseEnv() {
   const env = { ...process.env };
-  for (const key of Object.keys(env)) if (key.startsWith('BTMUX_') && key !== 'BTMUX_TEST_BROWSER') delete env[key];
+  for (const key of Object.keys(env)) if (key.startsWith('OODI_') && key !== 'OODI_TEST_BROWSER') delete env[key];
   delete env.ENV;
   delete env.BASH_ENV;
   // `test-editor` (`test-bin`) is the server's `$EDITOR`.
@@ -188,11 +188,11 @@ async function withStack(
     symlinkSync(path.join(testBin, 'lib'), path.join(shellBin, 'lib'));
     symlinkSync(process.execPath, path.join(serverBin, 'bun'));
     serverPath = [serverBin, '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(path.delimiter);
-    writeFileSync(shrc, `if [ "$TERM_PROGRAM" = btmux ]; then export PATH="${shellBin}:$PATH"; fi\n`);
+    writeFileSync(shrc, `if [ "$TERM_PROGRAM" = oodi ]; then export PATH="${shellBin}:$PATH"; fi\n`);
   }
-  mkdirSync(path.join(xdg.XDG_CONFIG_HOME, 'btmux'));
+  mkdirSync(path.join(xdg.XDG_CONFIG_HOME, 'oodi'));
   writeFileSync(
-    path.join(xdg.XDG_CONFIG_HOME, 'btmux', 'config.toml'),
+    path.join(xdg.XDG_CONFIG_HOME, 'oodi', 'config.toml'),
     chatTest ? `${baseConfig}[chat]\ndefault-agent = "codex"\n` : baseConfig,
   );
   const launchBackend = () =>
@@ -217,17 +217,17 @@ async function withStack(
           ...backendEnv,
           ...xdg,
           PATH: serverPath,
-          BTMUX_FAKE_MULTIPASS: path.join(dir, 'multipass'),
-          BTMUX_FAKE_GH: path.join(dir, 'gh'),
-          BTMUX_FAKE_GLAB: path.join(dir, 'glab'),
-          BTMUX_FAKE_GT: path.join(dir, 'gt'),
-          BTMUX_FAKE_AGY: path.join(dir, 'agy'),
-          BTMUX_FAKE_GROK: path.join(dir, 'grok'),
-          BTMUX_FAKE_AGENTS: path.join(dir, 'agents'),
-          BTMUX_FAKE_LSP: path.join(dir, 'lsp'),
-          BTMUX_AUTH_TOKEN: token,
+          OODI_FAKE_MULTIPASS: path.join(dir, 'multipass'),
+          OODI_FAKE_GH: path.join(dir, 'gh'),
+          OODI_FAKE_GLAB: path.join(dir, 'glab'),
+          OODI_FAKE_GT: path.join(dir, 'gt'),
+          OODI_FAKE_AGY: path.join(dir, 'agy'),
+          OODI_FAKE_GROK: path.join(dir, 'grok'),
+          OODI_FAKE_AGENTS: path.join(dir, 'agents'),
+          OODI_FAKE_LSP: path.join(dir, 'lsp'),
+          OODI_AUTH_TOKEN: token,
           // Never ask GitHub for releases; tests fake update status.
-          BTMUX_NO_UPDATE_CHECK: '1',
+          OODI_NO_UPDATE_CHECK: '1',
           ENV: shrc,
           GIT_CONFIG_GLOBAL: '/dev/null',
           GIT_CONFIG_NOSYSTEM: '1',
@@ -248,8 +248,8 @@ async function withStack(
   if (restarts) restart(backend);
   const vite = start('bunx', ['vite', '--port', String(vitePort), '--strictPort', '--bypass-lock'], {
     cwd: frontend,
-    // `VITE_BTMUX_TEST` installs the page's test hook (`settled`).
-    env: { ...baseEnv(), BTMUX_BACKEND_PORT: String(backendPort), VITE_BTMUX_TEST: '1' },
+    // `VITE_OODI_TEST` installs the page's test hook (`settled`).
+    env: { ...baseEnv(), OODI_BACKEND_PORT: String(backendPort), VITE_OODI_TEST: '1' },
     log: path.join(dir, 'vite.log'),
   });
   try {
@@ -271,7 +271,7 @@ async function withStack(
   }
 }
 
-const temp = mkdtempSync(path.join(tmpdir(), 'btmux-browser-test-'));
+const temp = mkdtempSync(path.join(tmpdir(), 'oodi-browser-test-'));
 // Vite's dependency cache is shared, so it's built once before stacks start.
 const optimizeLog = path.join(temp, 'vite-optimize.log');
 const optimize = start('bunx', ['vite', 'optimize'], { cwd: frontend, env: baseEnv(), log: optimizeLog });
@@ -284,7 +284,7 @@ if (optimized !== 0) {
   console.error(readFileSync(optimizeLog, 'utf8'));
   process.exit(1);
 }
-const binary = path.resolve(root, process.env.CARGO_TARGET_DIR ?? 'target', 'debug', 'btmux');
+const binary = path.resolve(root, process.env.CARGO_TARGET_DIR ?? 'target', 'debug', 'oodi');
 
 type Result = { file: string; run: number; ok: boolean; step?: string };
 const results: Result[] = [];
@@ -329,9 +329,9 @@ async function runFile(index: number, entry: Run) {
   const log = path.join(dir, 'test.log');
   if (streaming) console.log(`\n=== ${label(entry)}`);
   const startedAt = Date.now();
-  // Motion is off unless the file asks for it, or `BTMUX_TEST_ANIMATIONS=1` for every file.
+  // Motion is off unless the file asks for it, or `OODI_TEST_ANIMATIONS=1` for every file.
   const source = readFileSync(path.resolve(frontend, test), 'utf8');
-  const animations = process.env.BTMUX_TEST_ANIMATIONS === '1' || /^\/\/ browser-test-stack: animations$/m.test(source);
+  const animations = process.env.OODI_TEST_ANIMATIONS === '1' || /^\/\/ browser-test-stack: animations$/m.test(source);
   const baseConfig = animations ? '' : 'animations = false\n';
   let code: number;
   let error = '';
@@ -345,20 +345,20 @@ async function runFile(index: number, entry: Run) {
           stdio: ['ignore', 'pipe', 'pipe'],
           env: {
             ...process.env,
-            BTMUX_TEST_URL: url,
-            BTMUX_TEST_BACKEND_URL: backendUrl,
-            BTMUX_AUTH_TOKEN: token,
-            BTMUX_TEST_CONFIG_HOME: configHome,
-            BTMUX_TEST_MULTIPASS: path.join(dir, 'multipass'),
-            BTMUX_TEST_GH: path.join(dir, 'gh'),
-            BTMUX_TEST_GLAB: path.join(dir, 'glab'),
-            BTMUX_TEST_GT: path.join(dir, 'gt'),
-            BTMUX_TEST_AGY: path.join(dir, 'agy'),
-            BTMUX_TEST_GROK: path.join(dir, 'grok'),
-            BTMUX_TEST_AGENTS: path.join(dir, 'agents'),
-            BTMUX_TEST_LSP: path.join(dir, 'lsp'),
-            BTMUX_TEST_TRACES: path.join(dir, 'traces'),
-            BTMUX_TEST_BASE_CONFIG: baseConfig,
+            OODI_TEST_URL: url,
+            OODI_TEST_BACKEND_URL: backendUrl,
+            OODI_AUTH_TOKEN: token,
+            OODI_TEST_CONFIG_HOME: configHome,
+            OODI_TEST_MULTIPASS: path.join(dir, 'multipass'),
+            OODI_TEST_GH: path.join(dir, 'gh'),
+            OODI_TEST_GLAB: path.join(dir, 'glab'),
+            OODI_TEST_GT: path.join(dir, 'gt'),
+            OODI_TEST_AGY: path.join(dir, 'agy'),
+            OODI_TEST_GROK: path.join(dir, 'grok'),
+            OODI_TEST_AGENTS: path.join(dir, 'agents'),
+            OODI_TEST_LSP: path.join(dir, 'lsp'),
+            OODI_TEST_TRACES: path.join(dir, 'traces'),
+            OODI_TEST_BASE_CONFIG: baseConfig,
           },
         });
         live.add(child);

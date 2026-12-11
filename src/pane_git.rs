@@ -422,7 +422,7 @@ mod tests {
 
     impl Repo {
         fn new() -> Self {
-            let dir = std::env::temp_dir().join(format!("btmux-pane-git-{}", uuid::Uuid::new_v4()));
+            let dir = std::env::temp_dir().join(format!("oodi-pane-git-{}", uuid::Uuid::new_v4()));
             std::fs::create_dir_all(dir.join("proj")).unwrap();
             let dir = real_path(&dir);
             let main = dir.join("proj");

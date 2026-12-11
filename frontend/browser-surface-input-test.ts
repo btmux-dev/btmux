@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
 import { launchBrowser, poll, settled, waitForAsync } from './browser-test-utils';
 
-const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
-const token = process.env.BTMUX_AUTH_TOKEN;
-assert(token, 'BTMUX_AUTH_TOKEN is required');
+const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
+const token = process.env.OODI_AUTH_TOKEN;
+assert(token, 'OODI_AUTH_TOKEN is required');
 
 const log: string[] = [];
 const PAGE = `<!doctype html><title>Input test</title>
@@ -399,7 +399,7 @@ try {
   console.log('browser surface input test passed');
 } catch (error) {
   console.log(results.join('\n'));
-  await browser.contexts()[0]?.pages()[0]?.screenshot({ path: `${process.env.BTMUX_TEST_CONFIG_HOME}/failure.png` }).catch(() => {});
+  await browser.contexts()[0]?.pages()[0]?.screenshot({ path: `${process.env.OODI_TEST_CONFIG_HOME}/failure.png` }).catch(() => {});
   throw error;
 } finally {
   await browser.close();

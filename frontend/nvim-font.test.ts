@@ -27,7 +27,7 @@ test('accepts escaped spaces, underscores and escaped commas', () => {
   expect(parseGuifont('Odd\\,Name,Other').families).toEqual(['Odd,Name', 'Other']);
 });
 
-test('empty and "*" keep the btmux font', () => {
+test('empty and "*" keep the oodi font', () => {
   expect(parseGuifont('')).toMatchObject({ families: [], size: null });
   expect(parseGuifont('*:h14')).toMatchObject({ families: [], size: 18.67 });
 });

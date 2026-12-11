@@ -8,9 +8,9 @@ sidebar:
 for checking a dev server or reading docs beside your terminal. On touch
 screens, the key bar has a button to hide it.
 
-On macOS and Linux, btmux runs headless Chrome or Chromium from the server's
+On macOS and Linux, oodi runs headless Chrome or Chromium from the server's
 `PATH` or `/Applications`. Use `localhost` to reach the server. All clients
-share one page. New-tab links open there, and btmux answers JavaScript
+share one page. New-tab links open there, and oodi answers JavaScript
 dialogs automatically.
 
 The browser has its own profile for logins and reopens its last page after

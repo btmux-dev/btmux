@@ -1,4 +1,4 @@
-//! `btmux fzf`: a btmux menu for the fzf calls one can honor, the real fzf for the rest.
+//! `oodi fzf`: an oodi menu for the fzf calls one can honor, the real fzf for the rest.
 //!
 //! Anything not known to be safe to drop goes to the real fzf, so a script
 //! never gets a menu that behaves differently from what it asked for.
@@ -315,7 +315,7 @@ pub(crate) fn real_fzf() -> Option<PathBuf> {
 /// Runs the real fzf, sending what was already read from stdin and then the rest of it.
 fn run_real(args: &[OsString], read: Option<Vec<u8>>) -> i32 {
     let Some(fzf) = real_fzf() else {
-        eprintln!("btmux: this needs fzf, which isn't on PATH");
+        eprintln!("oodi: this needs fzf, which isn't on PATH");
         return EXIT_FAILED;
     };
     let mut command = Command::new(fzf);
@@ -326,7 +326,7 @@ fn run_real(args: &[OsString], read: Option<Vec<u8>>) -> i32 {
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
-            eprintln!("btmux: couldn't run fzf: {error}");
+            eprintln!("oodi: couldn't run fzf: {error}");
             return EXIT_FAILED;
         }
     };
@@ -341,7 +341,7 @@ fn run_real(args: &[OsString], read: Option<Vec<u8>>) -> i32 {
     match child.wait() {
         Ok(status) => status.code().unwrap_or(EXIT_FAILED),
         Err(error) => {
-            eprintln!("btmux: couldn't run fzf: {error}");
+            eprintln!("oodi: couldn't run fzf: {error}");
             EXIT_FAILED
         }
     }
@@ -391,7 +391,7 @@ pub async fn run(args: &[OsString]) -> i32 {
     let mut input = Vec::new();
     let limit = widget::MAX_BYTES as u64 + 1;
     if let Err(error) = (&mut stdin).take(limit).read_to_end(&mut input) {
-        eprintln!("btmux: {error}");
+        eprintln!("oodi: {error}");
         return EXIT_FAILED;
     }
     if input.len() > widget::MAX_BYTES {
@@ -585,7 +585,7 @@ mod tests {
     #[test]
     fn finds_the_first_executable_fzf_but_not_itself() {
         use std::os::unix::fs::PermissionsExt;
-        let root = std::env::temp_dir().join(format!("btmux-fzf-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("oodi-fzf-{}", uuid::Uuid::new_v4()));
         let dir = |name: &str| {
             let dir = root.join(name);
             std::fs::create_dir_all(&dir).unwrap();

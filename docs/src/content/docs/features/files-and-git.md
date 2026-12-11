@@ -7,7 +7,7 @@ sidebar:
 Browse files or manage Git from the active pane's directory. The dialog
 footer lists the available keys.
 
-<btmux-demo name="files" label="Demo: the file browser's filter, file search, and content search, then Git mode"></btmux-demo>
+<oodi-demo name="files" label="Demo: the file browser's filter, file search, and content search, then Git mode"></oodi-demo>
 
 ## File browser
 
@@ -44,7 +44,7 @@ default app instead of the editor.
 
 Name search uses `fd` and content search uses `rg` when they are installed,
 falling back to `find` and `grep`. Both show at most 100 results. Searches
-and filters here, as elsewhere in btmux, ignore case unless the query has an
+and filters here, as elsewhere in oodi, ignore case unless the query has an
 uppercase letter.
 
 ## Git mode
@@ -115,7 +115,7 @@ forge's logo, its pull request (a merge request on GitLab, as `!12`), review
 status, and check counts (pipeline jobs on GitLab). Click it to open the pull
 request or, if there's none, the branch.
 
-btmux asks each forge through its CLI, so it never reads a credential. Install
+oodi asks each forge through its CLI, so it never reads a credential. Install
 the one you need and log in:
 
 | Forge  | CLI                                         | Log in            |

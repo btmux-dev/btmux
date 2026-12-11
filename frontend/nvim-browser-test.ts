@@ -1,12 +1,12 @@
-/** Requires Neovim 0.12+. Run with `just test-nvim-browser`, or against a running stack with BTMUX_TEST_URL and BTMUX_AUTH_TOKEN. */
+/** Requires Neovim 0.12+. Run with `just test-nvim-browser`, or against a running stack with OODI_TEST_URL and OODI_AUTH_TOKEN. */
 import assert from 'node:assert/strict';
 import { chromium, devices } from 'playwright';
 import { encode, MsgpackStream, type MsgpackExt } from './src/lib/msgpack';
 import { launchBrowser, poll, settled, waitForAsync } from './browser-test-utils';
 
-const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
-const token = process.env.BTMUX_AUTH_TOKEN;
-assert(token, 'BTMUX_AUTH_TOKEN is required');
+const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
+const token = process.env.OODI_AUTH_TOKEN;
+assert(token, 'OODI_AUTH_TOKEN is required');
 const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 const api = async (path: string, method = 'GET', body?: unknown) => {
   const response = await fetch(`${url}${path}`, { headers, method, body: body ? JSON.stringify(body) : undefined });
@@ -426,7 +426,7 @@ try {
       s.url.endsWith('/ws/nvim'),
     );
   });
-  await page.keyboard.type(":lua _G.btmux_confirm_answer = vim.fn.confirm('Confirmation probe', '&Yes\\n&No', 2)");
+  await page.keyboard.type(":lua _G.oodi_confirm_answer = vim.fn.confirm('Confirmation probe', '&Yes\\n&No', 2)");
   await page.keyboard.press('Enter');
   const prompt = page.getByText('Confirmation probe', { exact: false });
   await prompt.waitFor();
@@ -457,7 +457,7 @@ try {
     'hiding and session eviction preserve the editor attachment',
   );
   await page.keyboard.press('y');
-  assert.equal(await rpc('nvim_exec_lua', ['return _G.btmux_confirm_answer', []]), 1);
+  assert.equal(await rpc('nvim_exec_lua', ['return _G.oodi_confirm_answer', []]), 1);
   console.log('PASS confirmation prompts and the editor socket survive hiding and session-pool eviction');
 
   const fontSize = await page.evaluate(async () => {
@@ -545,7 +545,7 @@ try {
     const grid = (window as any).nvimGrid;
     return grid.font.family.startsWith(getTerminalFontFamily((window as any).nvimStore.getState().config));
   });
-  console.log("PASS Neovim's default 'guifont' keeps the btmux font");
+  console.log("PASS Neovim's default 'guifont' keeps the oodi font");
 
   const update = (update: unknown) =>
     page.evaluate(async (update) => {
@@ -588,7 +588,7 @@ try {
         .getContext('2d')!
         .getImageData(Math.floor((x - r.left) * scale), Math.floor((y - r.top) * scale), 1, 1).data[3];
     });
-  for (const colors of ['btmux-default-light', 'btmux-default-dark']) {
+  for (const colors of ['oodi-default-light', 'oodi-default-dark']) {
     await update({ appearance: 'dark', colors_dark: colors });
     await page.waitForFunction((colors) => {
       return (window as any).nvimStore.getState().config?.colors_dark === colors;
@@ -600,7 +600,7 @@ try {
     await waitForNvim(
       async () => (await rpc!('nvim_get_hl', [0, { name: 'Normal' }])).fg === parseInt(palette.base05.slice(1), 16),
     );
-    assert.equal(await rpc('nvim_get_var', ['colors_name']), 'btmux');
+    assert.equal(await rpc('nvim_get_var', ['colors_name']), 'oodi');
     assert.equal((await rpc('nvim_get_hl', [0, { name: 'Comment' }])).fg, parseInt(palette.base03.slice(1), 16));
     assert.equal((await rpc('nvim_get_hl', [0, { name: 'Function' }])).fg, parseInt(palette.base0D.slice(1), 16));
     assert.equal(await rpc('nvim_get_var', ['terminal_color_9']), palette.base12);
@@ -660,21 +660,21 @@ try {
   console.log('PASS AltGr produces text in Neovim');
 
   await rpc('nvim_exec_lua', [
-    `_G.btmux_test_moves = {}
+    `_G.oodi_test_moves = {}
     vim.o.mousemoveevent = true
     vim.keymap.set("n", "<MouseMove>", function()
-      table.insert(_G.btmux_test_moves, vim.fn.getmousepos().screencol)
+      table.insert(_G.oodi_test_moves, vim.fn.getmousepos().screencol)
     end)`,
     [],
   ]);
   const hoverBox = (await input.locator('..').boundingBox())!;
   // Moves reach Neovim once the surface has the option; until then, move again.
   const hovered = async () => {
-    await rpc!('nvim_exec_lua', ['_G.btmux_test_moves = {}', []]);
+    await rpc!('nvim_exec_lua', ['_G.oodi_test_moves = {}', []]);
     for (const dx of [40, 42, 120]) await page.mouse.move(hoverBox.x + dx, hoverBox.y + 40);
     return poll(
       async () => {
-        const moves: number[] = await rpc!('nvim_exec_lua', ['return _G.btmux_test_moves', []]);
+        const moves: number[] = await rpc!('nvim_exec_lua', ['return _G.oodi_test_moves', []]);
         return moves.length >= 2 && moves.at(-1)! > moves[0];
       },
       { timeout: 1000 },
@@ -859,7 +859,7 @@ try {
   await rpc('nvim_exec_lua', [
     `local buf = vim.api.nvim_create_buf(false, true)
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, vim.tbl_map(tostring, vim.fn.range(1, 40)))
-    _G.btmux_test_float = vim.api.nvim_open_win(buf, false, {
+    _G.oodi_test_float = vim.api.nvim_open_win(buf, false, {
       relative = "editor", row = 4, col = 10, width = 30, height = 6, border = "rounded", title = " Float title ",
     })`,
     [],
@@ -892,7 +892,7 @@ try {
     'the card frames the float',
   );
   assert.equal((await title.evaluate(cardBlend)).alpha, 1, 'floats are opaque by default');
-  await rpc('nvim_exec_lua', ['vim.wo[_G.btmux_test_float].winblend = 40', []]);
+  await rpc('nvim_exec_lua', ['vim.wo[_G.oodi_test_float].winblend = 40', []]);
   await poll(
     async () => {
       const blended = await title.evaluate(cardBlend);
@@ -901,12 +901,12 @@ try {
     { message: "'winblend' makes the float's card translucent" },
   );
   console.log("PASS 'winblend' makes the float's card translucent and blurred");
-  const topline = () => rpc('nvim_exec_lua', ['return vim.fn.getwininfo(_G.btmux_test_float)[1].topline', []]);
+  const topline = () => rpc('nvim_exec_lua', ['return vim.fn.getwininfo(_G.oodi_test_float)[1].topline', []]);
   await floatCanvas.hover();
   await page.mouse.wheel(0, 300);
   await poll(async () => (await topline()) > 1, { message: 'the wheel scrolls the float under the pointer' });
   await floatCanvas.click();
-  await poll(() => rpc!('nvim_exec_lua', ['return vim.api.nvim_get_current_win() == _G.btmux_test_float', []]), {
+  await poll(() => rpc!('nvim_exec_lua', ['return vim.api.nvim_get_current_win() == _G.oodi_test_float', []]), {
     message: 'clicking a float focuses it',
   });
   // The cursor canvas stacks with the grid the cursor is in.
@@ -937,7 +937,7 @@ try {
     { message: 'cursor over its float' },
   ).catch((error) => assert.fail(`${error}: ${JSON.stringify(stacking)}`));
   await page.locator('.astryx-card.border-accent').waitFor();
-  await rpc('nvim_exec_lua', ['vim.cmd.wincmd("p"); vim.api.nvim_win_close(_G.btmux_test_float, true)', []]);
+  await rpc('nvim_exec_lua', ['vim.cmd.wincmd("p"); vim.api.nvim_win_close(_G.oodi_test_float, true)', []]);
   await poll(
     async () => {
       stacking = await cursorStacking();
@@ -961,7 +961,7 @@ try {
     [],
   ]);
   await rpc('nvim_exec_lua', [
-    `local ns = vim.api.nvim_create_namespace("btmux_test")
+    `local ns = vim.api.nvim_create_namespace("oodi_test")
     vim.diagnostic.set(ns, 0, { { lnum = 0, col = 0, message = "diagnostic probe" } })
     vim.diagnostic.open_float({ scope = "line" })`,
     [],
@@ -973,13 +973,13 @@ try {
   );
   await page.keyboard.press('0');
   await poll(async () => (await floatCount()) === 0, { message: 'the diagnostic float closes when the cursor moves' });
-  await rpc('nvim_exec_lua', ['vim.diagnostic.reset(vim.api.nvim_create_namespace("btmux_test"))', []]);
+  await rpc('nvim_exec_lua', ['vim.diagnostic.reset(vim.api.nvim_create_namespace("oodi_test"))', []]);
   console.log('PASS floats render in cropped Astryx frames, scroll and focus with the mouse, and close with Neovim');
   await rpc('nvim_exec_lua', [
-    `_G.btmux_test_focus = {}
+    `_G.oodi_test_focus = {}
     vim.api.nvim_create_autocmd({ "FocusGained", "FocusLost" }, {
-      group = vim.api.nvim_create_augroup("btmux_test_focus", {}),
-      callback = function(ev) table.insert(_G.btmux_test_focus, ev.event) end,
+      group = vim.api.nvim_create_augroup("oodi_test_focus", {}),
+      callback = function(ev) table.insert(_G.oodi_test_focus, ev.event) end,
     })`,
     [],
   ]);
@@ -990,10 +990,10 @@ try {
     useStore.getState().setNvimOpen(false);
   });
   await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Terminal');
-  const focusEvents = () => rpc!('nvim_exec_lua', ['return _G.btmux_test_focus', []]);
+  const focusEvents = () => rpc!('nvim_exec_lua', ['return _G.oodi_test_focus', []]);
   await poll(async () => (await focusEvents()).length >= 3, { message: 'focus changes reach Neovim' });
   assert.deepEqual(await focusEvents(), ['FocusLost', 'FocusGained', 'FocusLost'], 'focus changes reach Neovim');
-  await rpc('nvim_del_augroup_by_name', ['btmux_test_focus']);
+  await rpc('nvim_del_augroup_by_name', ['oodi_test_focus']);
   await page.evaluate(() => (window as any).nvimStore.getState().setSettingsOpen(true));
   await settled(page);
   await page.evaluate(() => (window as any).nvimStore.getState().setSettingsOpen(false));

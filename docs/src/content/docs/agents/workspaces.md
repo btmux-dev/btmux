@@ -4,9 +4,9 @@ sidebar:
   order: 5
 ---
 
-A workspace is an isolated worktree and window that btmux tracks. Use one to
+A workspace is an isolated worktree and window that oodi tracks. Use one to
 try a change, review a branch, or let an agent explore without touching your
-checkout: btmux creates the worktree on a branch of its own, opens a window
+checkout: oodi creates the worktree on a branch of its own, opens a window
 on it in the repository's session, starts an agent there if you like, and
 later removes it all again, checking first that nothing would be lost.
 
@@ -37,8 +37,8 @@ A new branch is named `ws-N` after the workspace's number (`W12` is on
 `ws-12`). A branch by name checks out that branch if it exists, locally or on
 `origin`, and creates it from the base branch if not. A local branch that
 already existed is yours: cleanup never deletes it. For a branch only on
-`origin`, such as a pull request's to review, btmux makes a local branch
-tracking it, which is btmux's and cleanup deletes; the branch on `origin`
+`origin`, such as a pull request's to review, oodi makes a local branch
+tracking it, which is oodi's and cleanup deletes; the branch on `origin`
 stays.
 
 The worktree goes where `worktree-path` says, as for
@@ -48,9 +48,9 @@ the repository's session, which is created if needed.
 From a shell:
 
 ```sh
-btmux workspace new "Find out why the build is slow"
-btmux workspace new --branch fix/login --agent codex,effort=high < prompt.md
-btmux workspace new --ref v1.2.0 --interface none
+oodi workspace new "Find out why the build is slow"
+oodi workspace new --branch fix/login --agent codex,effort=high < prompt.md
+oodi workspace new --ref v1.2.0 --interface none
 ```
 
 `--repo` defaults to the current directory. The command prints the new
@@ -90,7 +90,7 @@ agent did before.
 If the workspace's agent is an idle Claude Code or Codex chat and the task's
 agents run as chats, it takes the task's first step (planning or
 implementing) as a follow-up, keeping what it knows. It's switched to the
-task's [approval mode](tasks.md#approval-mode) first. btmux can't tell or set
+task's [approval mode](tasks.md#approval-mode) first. oodi can't tell or set
 the mode of an agent in a terminal, or of Antigravity CLI and Grok Build in a
 chat, so those stay as they are and a new agent takes the step, as it does
 when the agent is busy. Uncommitted changes are committed with the first
@@ -98,9 +98,9 @@ step's work, even a plan's. The task closes the workspace's agent only when
 it cleans up the workspace: when the plan goes to another implementer, or a
 step is restarted, the agent stays.
 
-A branch btmux named, such as `ws-12`, is renamed after the task, as a task's
+A branch oodi named, such as `ws-12`, is renamed after the task, as a task's
 `task-N` branch is. A branch you asked for, checked out, or renamed keeps its
-name, even one that looks like btmux's.
+name, even one that looks like oodi's.
 
 A detached checkout has no branch for a pull request: switch its worktree to
 one first (`git switch -c NAME`). **Base branch** then says where the pull
@@ -117,36 +117,36 @@ other, so a cleanup started before the cancel can't remove a workspace you
 kept.
 
 ```sh
-btmux workspace promote 12 --title "Speed up the build" --review codex
+oodi workspace promote 12 --title "Speed up the build" --review codex
 ```
 
-`promote` takes the settings `btmux task create` takes, or `--profile`.
+`promote` takes the settings `oodi task create` takes, or `--profile`.
 
 ## Cleaning up
 
-**Clean up** (`btmux workspace rm [ID]`) stops the workspace's agents, closes
-its panes, and removes its worktree, its window, and the branch if btmux
+**Clean up** (`oodi workspace rm [ID]`) stops the workspace's agents, closes
+its panes, and removes its worktree, its window, and the branch if oodi
 created it. **Keep the branch** (`--keep-branch`) leaves the branch.
 
 Cleanup is refused while it would lose something:
 
 - uncommitted changes in the worktree, untracked files included;
 - commits on the branch it would delete that no other branch, tag, or
-  remote branch has (none if you keep the branch, or it isn't btmux's);
+  remote branch has (none if you keep the branch, or it isn't oodi's);
 - commits on a detached HEAD in the worktree that no branch or tag has, even
   if you keep the branch;
 - programs running in its window or in panes under its worktree. An agent
-  that is idle or done doesn't count, nor does `btmux workspace rm` run
+  that is idle or done doesn't count, nor does `oodi workspace rm` run
   from one of its panes;
 - Git failing to check any of these.
 
 Nothing is stopped or closed until these checks pass. The refusal lists
 them, and **Clean up anyway** (`--force`) cleans up regardless, except for a
-locked worktree, which Git refuses to remove. A workspace whose worktree was removed outside btmux is only
+locked worktree, which Git refuses to remove. A workspace whose worktree was removed outside oodi is only
 forgotten, and its branch kept.
 
 A cleaned-up workspace stays in the list until **Delete**
-(`btmux workspace delete [ID]`). A task's workspace is cleaned up with the
+(`oodi workspace delete [ID]`). A task's workspace is cleaned up with the
 task, unless the task was canceled with **Keep the workspace**.
 
 ## Stale workspaces
@@ -171,13 +171,13 @@ says.
 ## Agents in a workspace
 
 Agents in a standalone workspace learn which workspace they're in from
-btmux's context hook (see [Skills](index.md#skills)), and that no task or
+oodi's context hook (see [Skills](index.md#skills)), and that no task or
 pull request is expected of them. Unlike a task's agents, they may create
 tasks and workspaces.
 
 ## Automation
 
-`btmux workspace` takes these commands, each defaulting `ID` to the
+`oodi workspace` takes these commands, each defaulting `ID` to the
 workspace of the pane it runs in:
 
 | Command                        | What it does                                         |

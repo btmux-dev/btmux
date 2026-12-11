@@ -1,4 +1,4 @@
-//! Connections that reach the server through a btmux connect relay: the
+//! Connections that reach the server through an oodi connect relay: the
 //! tunnel (`tunnel.rs`), or the hidden `--connect-listen` listener, which
 //! tests use in its place.
 //!
@@ -26,7 +26,7 @@ pub mod tunnel;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
-/// What starting btmux connect needs from the running server; installed at
+/// What starting oodi connect needs from the running server; installed at
 /// startup, so sign-up can start it later too.
 pub struct Server {
     pub app: Router,
@@ -45,17 +45,17 @@ pub fn install(server: Server) {
     let _ = SERVER.set(Arc::new(server));
 }
 
-/// What Settings shows, once btmux connect started.
+/// What Settings shows, once oodi connect started.
 pub fn status() -> Option<status::ConnectStatus> {
     Some(SERVER.get()?.status.get()?.get())
 }
 
-/// Brings up btmux connect for `registration`: relayed sign-in, Settings'
+/// Brings up oodi connect for `registration`: relayed sign-in, Settings'
 /// status, and the tunnel. Before any relayed listener: without the
 /// registration's origin, relayed requests are refused.
 pub fn start(registration: tunnel::Registration) -> Result<(), String> {
     start_with(
-        SERVER.get().ok_or("btmux connect needs a state file")?,
+        SERVER.get().ok_or("oodi connect needs a state file")?,
         registration,
     )
 }
@@ -65,7 +65,7 @@ fn start_with(server: &Server, registration: tunnel::Registration) -> Result<(),
     server
         .status
         .set(status.clone())
-        .map_err(|_| "btmux connect is already running".to_owned())?;
+        .map_err(|_| "oodi connect is already running".to_owned())?;
     // Replaces Settings' sign-up form.
     status.publish();
     let failed = |error: String| {
@@ -108,7 +108,7 @@ fn start_with(server: &Server, registration: tunnel::Registration) -> Result<(),
     ) {
         Ok(tunnel) => *slot = Some(tunnel),
         Err(error) => {
-            tracing::error!("btmux connect: {error}");
+            tracing::error!("oodi connect: {error}");
             status.update(|s| s.tunnel = status::TunnelState::Failed { error });
         }
     }
@@ -146,7 +146,7 @@ struct SignUp {
 /// One sign-up at a time, so two can't both register.
 static SIGNING_UP: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Redeems an invite for a registration and starts btmux connect with it.
+/// Redeems an invite for a registration and starts oodi connect with it.
 async fn register(
     tunneled: Option<Extension<Tunneled>>,
     axum::Json(request): axum::Json<SignUp>,
@@ -223,13 +223,13 @@ async fn redeem(
         "hostname": registration.hostname,
         "public_url": registration.public_url,
     });
-    tracing::info!(hostname = registration.hostname, "btmux connect: signed up");
+    tracing::info!(hostname = registration.hostname, "oodi connect: signed up");
     start_with(&server, registration)
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error))?;
     Ok(answer)
 }
 
-/// `btmux connect`: sign up with an invite code.
+/// `oodi connect`: sign up with an invite code.
 #[derive(clap::Args, Clone, Debug)]
 pub struct ConnectArgs {
     /// An invite code (`btmi_…`); asked for if not given.
@@ -255,7 +255,7 @@ pub async fn connect_cli(args: &ConnectArgs, profile: Option<&str>) -> i32 {
         None => match ask("Invite code: ") {
             Some(invite) if !invite.is_empty() => invite,
             _ => {
-                eprintln!("btmux: btmux connect needs an invite code");
+                eprintln!("oodi: oodi connect needs an invite code");
                 return 1;
             }
         },
@@ -268,7 +268,7 @@ pub async fn connect_cli(args: &ConnectArgs, profile: Option<&str>) -> i32 {
         let agreed = ask("Do you agree to it? [y/N] ")
             .is_some_and(|answer| matches!(answer.to_ascii_lowercase().as_str(), "y" | "yes"));
         if !agreed {
-            eprintln!("btmux: not connected");
+            eprintln!("oodi: not connected");
             return 1;
         }
     }
@@ -287,11 +287,11 @@ pub async fn connect_cli(args: &ConnectArgs, profile: Option<&str>) -> i32 {
             .and_then(|body| body["public_url"].as_str().map(str::to_owned))
             .unwrap_or_default(),
         Err(error) => {
-            eprintln!("btmux: {error}");
+            eprintln!("oodi: {error}");
             return 1;
         }
     };
-    eprintln!("btmux: connected; this machine is {url}");
+    eprintln!("oodi: connected; this machine is {url}");
     eprintln!(
         "Let's Encrypt issues its certificate within a minute or two; until then, browsers warn \
          about the address. Browsers sign in there with a passkey. Add the first one:"
@@ -496,7 +496,7 @@ fn refused(path: &str) -> bool {
 
 async fn refuse_surfaces(request: Request, next: Next) -> Response {
     if refused(request.uri().path()) {
-        return (StatusCode::FORBIDDEN, "Not available over btmux connect").into_response();
+        return (StatusCode::FORBIDDEN, "Not available over oodi connect").into_response();
     }
     next.run(request).await
 }
@@ -588,7 +588,7 @@ mod tests {
                     release.notified().await;
                     (
                         StatusCode::CREATED,
-                        axum::Json(signup::test_answer("abcd1234.btmux.test")),
+                        axum::Json(signup::test_answer("abcd1234.oodi.test")),
                     )
                 }),
             )
@@ -597,7 +597,7 @@ mod tests {
         let service = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await });
 
-        let dir = std::env::temp_dir().join(format!("btmux-sign-up-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-sign-up-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let state_file = dir.join("state.json");
         let server = Arc::new(Server {
@@ -620,7 +620,7 @@ mod tests {
             }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
-        assert_eq!(saved.expect("not saved").hostname, "abcd1234.btmux.test");
+        assert_eq!(saved.expect("not saved").hostname, "abcd1234.oodi.test");
         // And started: relayed sign-in now knows the machine's origin.
         for _ in 0..100 {
             if server.auth.passkeys().is_some() {
@@ -634,7 +634,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert!(event.contains("abcd1234.btmux.test"), "{event}");
+        assert!(event.contains("abcd1234.oodi.test"), "{event}");
         // Running, so another sign-up is refused, even without the file.
         std::fs::remove_file(tunnel::path(&state_file)).unwrap();
         let again = redeem(server.clone(), service, "good".into()).await;
@@ -677,7 +677,7 @@ mod tests {
     fn pane_frames_inflate_in_order_from_one_stream() {
         let mut deflater = PaneDeflater::new();
         let mut inflater = flate2::Decompress::new(false);
-        let prompt = b"\x1b[32m~/repos/btmux\x1b[0m main \xe2\x9d\xaf ".repeat(4);
+        let prompt = b"\x1b[32m~/repos/oodi\x1b[0m main \xe2\x9d\xaf ".repeat(4);
         let big: Vec<u8> = (0..200_000u32).map(|i| (i * 7919 % 251) as u8).collect();
         let mut sizes = Vec::new();
         for message in [&b"x"[..], &prompt, &prompt, &big, &prompt] {

@@ -1,7 +1,7 @@
 # Changelog
 
-Notable changes in each btmux release. Releases before 0.0.197 are listed on
-[GitHub](https://github.com/btmux-dev/btmux/releases).
+Notable changes in each oodi release. Releases before 0.0.197 are listed on
+[GitHub](https://github.com/oodi-dev/oodi/releases).
 
 There are no compatibility guarantees before 0.1.0: config fields, key
 actions, saved state, and API types can change in any release.
@@ -10,25 +10,25 @@ actions, saved state, and API types can change in any release.
 
 ### Added
 
-- Standalone workspaces: a worktree and window btmux tracks for work outside
+- Standalone workspaces: a worktree and window oodi tracks for work outside
   a task, on a new `ws-N` branch, a branch you name, or a detached ref, with
   an optional first agent as a chat or in a terminal. The Agents view's new
-  **Workspaces** tab, `btmux workspace`, REST, and MCP create, open, and clean
+  **Workspaces** tab, `oodi workspace`, REST, and MCP create, open, and clean
   them up; cleanup is refused while it would lose changes, unpushed commits,
   or running programs, and merged, clean ones are marked stale after
   `[workspaces] stale-after-days`
-  ([#323](https://github.com/btmux-dev/btmux/pull/323)).
-- Make a standalone workspace a task (**Make a task**, `btmux workspace
+  ([#323](https://github.com/oodi-dev/oodi/pull/323)).
+- Make a standalone workspace a task (**Make a task**, `oodi workspace
   promote`, REST, MCP `promote_workspace`): the task works on its branch from
   its base, its idle chat takes the first step, and reviews cover everything
   since it started. Canceling a task can **Keep the workspace** as a
   standalone one
-  ([#324](https://github.com/btmux-dev/btmux/pull/324)).
+  ([#324](https://github.com/oodi-dev/oodi/pull/324)).
 - Epics: groups of tasks toward one outcome that share a folder of Markdown
-  docs, a Git repository btmux commits. Every prompt of their agents quotes
+  docs, a Git repository oodi commits. Every prompt of their agents quotes
   the docs as of the step's launch, follow-ups carry only what changed, and
   each finished task gets an entry in `log.md` before its dependents go on.
-  `btmux epic`, `btmux task create --epic`, `btmux task set-epic`, REST, and
+  `oodi epic`, `oodi task create --epic`, `oodi task set-epic`, REST, and
   MCP manage them; `[epics] context-warn-tokens` warns when the quoted docs
   grow large.
 - Epics in the Agents view: an epic's page has its group actions, tasks,
@@ -38,8 +38,8 @@ actions, saved state, and API types can change in any release.
   epic and show its step's tokens at launch.
 - An epic's planner: an agent in a workspace of the epic's repository that
   splits its goal into draft tasks, keeps its docs current, and hears when
-  its tasks finish (`btmux epic create --planner`, `--from-workspace` for a
-  standalone workspace's agent, `btmux epic planner E3 start`, REST, MCP).
+  its tasks finish (`oodi epic create --planner`, `--from-workspace` for a
+  standalone workspace's agent, `oodi epic planner E3 start`, REST, MCP).
   It changes only its own epic, starts tasks only with `--planner-starts`,
   and never cancels or deletes; closing the epic cleans up its workspace.
   `[epics] interface`, `agent`, and `notify-planner` configure it.
@@ -49,7 +49,7 @@ actions, saved state, and API types can change in any release.
   matches `E3`. The New epic form and the epic's page start its planner,
   and the page shows where it works and whether its agent runs.
 - Compact an epic's docs: **Compact** on a doc, or **Compact all** for the
-  included ones, on the epic's page (`btmux epic compact`, REST, MCP
+  included ones, on the epic's page (`oodi epic compact`, REST, MCP
   `compact_epic`) has an agent rewrite them shorter in a worktree of the
   folder, as a chat in a window you can watch. The History tab shows its
   diff with token counts before and after; **Accept** merges it as one
@@ -57,14 +57,14 @@ actions, saved state, and API types can change in any release.
   agent with `[epics] compact-agent`.
 - System sessions: each epic gets a session of its own, `Epic #N`, where its
   compactions open their windows, instead of taking over any session named
-  `epics`. btmux creates it when needed and kills it with the epic. The
+  `epics`. oodi creates it when needed and kills it with the epic. The
   switcher and side nav list system sessions in their own group with a
   **system** token, `next-session`/`prev-session` skip them, and they can't be
-  renamed. Session listings (REST, MCP, `btmux ls`) report their `owner`.
+  renamed. Session listings (REST, MCP, `oodi ls`) report their `owner`.
 - Epic docs open on the epic's page, in the native editor, rather than over
   your last pane in the Panes view. It is the editor of a `docs` window in
   the epic's session, in its folder, so quick open finds the epic's docs;
-  btmux makes the window again if you close it. The `open_doc` epic action
+  oodi makes the window again if you close it. The `open_doc` epic action
   opens a doc there.
 - **Dismiss all** above two or more notification toasts, also the
   `dismiss-notifications` action, clears them all, including those waiting
@@ -72,6 +72,20 @@ actions, saved state, and API types can change in any release.
 
 ### Changed
 
+- btmux is now oodi, at [oodi-dev/oodi](https://github.com/oodi-dev/oodi):
+  the command, crate, Homebrew formula and cask (`oodi-dev/tap/oodi`),
+  release assets, desktop app (`com.oodi-dev.desktop`), service
+  (`com.oodi-dev.server`, `oodi.service`), state and config directories,
+  `OODI_*` variables, the Neovim plugin (`require("oodi")`, `g:oodi`), the
+  Home Manager module (`programs.oodi`), color schemes (`oodi-default-*`),
+  and the Multipass instance (`oodi-sandbox`). To move over, with btmux
+  still installed: run `btmux skill remove` and `btmux uninstall`, move
+  `~/.local/state/btmux` to `~/.local/state/oodi` and `~/.config/btmux` to
+  `~/.config/oodi` (or their `$XDG_*` equivalents), then install oodi and
+  run `oodi install` and `oodi skill setup`. Browsers sign in again, and the
+  desktop app's saved servers are added again. To keep the old sandbox, set
+  `[multipass] instance = "btmux-sandbox"`
+  ([#343](https://github.com/oodi-dev/oodi/pull/343)).
 - Tasks, epics, and workspaces are created in one **New** dialog, with a
   Task / Epic / Workspace switch that keeps what you typed in each form
   until it closes. The Agents nav's **+** opens it on what the page lists
@@ -107,7 +121,7 @@ actions, saved state, and API types can change in any release.
   a time.
 - A chat's composer no longer blurs over the chat frame's rounded bottom
   corners in Chrome or over its own buttons on iOS; messages fade under it
-  instead ([#330](https://github.com/btmux-dev/btmux/pull/330)).
+  instead ([#330](https://github.com/oodi-dev/oodi/pull/330)).
 
 ## [0.0.245] - 2026-12-08
 
@@ -116,21 +130,21 @@ actions, saved state, and API types can change in any release.
 - Key bindings without the prefix, like tmux's `bind -n`: a `[root-keys]`
   table maps actions to keys, such as `navigate-left = "C-h"`. None are bound
   by default, since these keys never reach programs in panes
-  ([#317](https://github.com/btmux-dev/btmux/pull/317)).
+  ([#317](https://github.com/oodi-dev/oodi/pull/317)).
 
 ### Fixed
 
 - On phones, a task's agent in the Agents view fills the visible task detail
   instead of a short box, so a chat shows its messages and a terminal more
   rows; it shrinks with the on-screen keyboard
-  ([#318](https://github.com/btmux-dev/btmux/pull/318)).
+  ([#318](https://github.com/oodi-dev/oodi/pull/318)).
 
 ## [0.0.244] - 2026-12-08
 
 ### Changed
 
-- The Homebrew cask also installs the `btmux` command, from the app, so it
-  updates with the app ([#315](https://github.com/btmux-dev/btmux/pull/315)).
+- The Homebrew cask also installs the `oodi` command, from the app, so it
+  updates with the app ([#315](https://github.com/oodi-dev/oodi/pull/315)).
 
 ### Fixed
 
@@ -149,16 +163,16 @@ actions, saved state, and API types can change in any release.
   off.
 - Claude Code chats show **waiting** while background work the agent started
   (shells, monitors, subagents) runs after its turn, as terminal panes do: in
-  the chat's header, the pane's title, the Agents view, and `btmux agents`.
+  the chat's header, the pane's title, the Agents view, and `oodi agents`.
   Tasks no longer stop to ask whether such an agent is asking you something.
 - Codex chats show **waiting** too, while a background terminal or sub-agent
   the agent started runs after its turn, and show a background terminal's
   output when it ends.
 - Grok Build chats show **waiting** too, while background shells, monitors,
   and subagents run, and show the turn Grok starts once they end
-  ([#306](https://github.com/btmux-dev/btmux/pull/306)).
+  ([#306](https://github.com/oodi-dev/oodi/pull/306)).
 - A task waiting for an answer, or stopped on an agent error, can be
-  dismissed (**Dismiss**, `btmux task dismiss`) when its agent isn't
+  dismissed (**Dismiss**, `oodi task dismiss`) when its agent isn't
   actually asking; the task asks again if the agent works and stops again
   without reporting.
 
@@ -174,22 +188,22 @@ actions, saved state, and API types can change in any release.
 - Closing a chat no longer sometimes shows a "Pane no longer exists" error.
 - Long notification toasts, such as a task's report, no longer fill the
   screen: they show at most 6 lines
-  ([#304](https://github.com/btmux-dev/btmux/pull/304)).
+  ([#304](https://github.com/oodi-dev/oodi/pull/304)).
 - Grok Build chats no longer show a subagent's messages and tool calls as
-  the main agent's ([#306](https://github.com/btmux-dev/btmux/pull/306)).
+  the main agent's ([#306](https://github.com/oodi-dev/oodi/pull/306)).
 - Antigravity chats show the reply agy sends once a daemon task (such as a
   dev server) ends as a turn, rather than as output with no turn running
-  ([#306](https://github.com/btmux-dev/btmux/pull/306)).
+  ([#306](https://github.com/oodi-dev/oodi/pull/306)).
 - With `animations = false`, dismissed toasts go away again, and a chat's
   jump to the newest message no longer scrolls smoothly
-  ([#308](https://github.com/btmux-dev/btmux/pull/308)).
+  ([#308](https://github.com/oodi-dev/oodi/pull/308)).
 - Esc in the editor dismisses a slow inline suggestion, even while the
   completion list is open, and Alt-\ is no longer replaced by the request
-  typing scheduled ([#308](https://github.com/btmux-dev/btmux/pull/308)).
+  typing scheduled ([#308](https://github.com/oodi-dev/oodi/pull/308)).
 - On phones, menus and popovers opened from the dock (Chat, Sandbox,
   Tailnet) show their rows at their normal size, each label beside its icon,
   rather than as 44px buttons with the label at the top
-  ([#309](https://github.com/btmux-dev/btmux/pull/309)).
+  ([#309](https://github.com/oodi-dev/oodi/pull/309)).
 - A chat's message box keeps focus when the pane's terminal under it
   finishes loading, so what you type no longer goes to the hidden terminal.
 - After you send a chat message, a prompt suggestion from before it no
@@ -229,9 +243,9 @@ actions, saved state, and API types can change in any release.
   not only when clicked.
 - Closing the overview no longer leaves the keyboard on nothing after the
   command palette, session switcher, or file browser was open
-  ([#296](https://github.com/btmux-dev/btmux/pull/296)).
+  ([#296](https://github.com/oodi-dev/oodi/pull/296)).
 - The count of agents and tasks needing you shows again on the collapsed
-  sidebar's Agents icon ([#297](https://github.com/btmux-dev/btmux/pull/297)).
+  sidebar's Agents icon ([#297](https://github.com/oodi-dev/oodi/pull/297)).
 
 ## [0.0.241] - 2026-12-06
 
@@ -239,13 +253,13 @@ actions, saved state, and API types can change in any release.
 
 - A chat's header wraps onto more rows instead of cutting off the model,
   effort, and mode menus, and the actions menu no longer repeats the effort.
-  ([PR 291](https://github.com/btmux-dev/btmux/pull/291))
+  ([PR 291](https://github.com/oodi-dev/oodi/pull/291))
 
 ### Fixed
 
 - A chat's message input keeps focus when the agent's turn ends, so you can
   type the next message without clicking it first.
-  ([PR 290](https://github.com/btmux-dev/btmux/pull/290))
+  ([PR 290](https://github.com/oodi-dev/oodi/pull/290))
 
 ## [0.0.240] - 2026-12-06
 
@@ -254,7 +268,7 @@ actions, saved state, and API types can change in any release.
 - The Tasks timeline shows one calendar day at a time, opening on the latest
   day with tasks, with buttons and Left and Right to page between days that
   have tasks. It replaces **Show _N_ older tasks**.
-  ([PR 289](https://github.com/btmux-dev/btmux/pull/289))
+  ([PR 289](https://github.com/oodi-dev/oodi/pull/289))
 - The Overview button moved from the sidebar to the phone dock; desktops
   keep the status bar's. The sidebar's items no longer shift when you switch
   between Panes and Agents.
@@ -286,7 +300,7 @@ actions, saved state, and API types can change in any release.
   base branch as it is then, once they are merged, and is listed as blocked
   until then. Each dependency says whether its cancellation cancels the task
   too or lets it start anyway. Pick them in the new task form, or use
-  `btmux task create --after` and `btmux task deps`. Finished tasks have a
+  `oodi task create --after` and `oodi task deps`. Finished tasks have a
   **Duplicate** action that saves a new draft with their settings as they ran.
 - Chats mark where the agent's context was cleared or compacted (Claude
   Code's `/clear` and `/compact`, or compaction when the context fills up)
@@ -299,7 +313,7 @@ actions, saved state, and API types can change in any release.
   used, in their header and on their tile in agent view.
 - Tasks keep what each step used: its time, active and waiting for you, and
   its agents' tokens, cost, and tool calls from telemetry, restarted attempts
-  included. The task's details show them per step and in total, and `btmux
+  included. The task's details show them per step and in total, and `oodi
   task show` and the API return them.
 
 ### Changed
@@ -314,10 +328,10 @@ actions, saved state, and API types can change in any release.
   between the views, and terminals keep running behind Agents. The
   `agent-grid` action is now `agents`, a new `panes` action goes back, and
   `start-view = "agents"` opens Agents at `/`.
-  ([PR 277](https://github.com/btmux-dev/btmux/pull/277))
+  ([PR 277](https://github.com/oodi-dev/oodi/pull/277))
 - A task's description starts collapsed to its first line in the Tasks tab,
   with **Show more** to read the rest, so its steps stay in view.
-  ([PR 270](https://github.com/btmux-dev/btmux/pull/270))
+  ([PR 270](https://github.com/oodi-dev/oodi/pull/270))
 - Dialogs come in four fixed sizes, so none fills a desktop screen: the file
   browser, Git mode, process viewer, and popups are the largest, and tabbed
   dialogs keep their height when you switch tabs. The file browser's `m`
@@ -342,8 +356,8 @@ actions, saved state, and API types can change in any release.
   model takes.
 - **End the chat and close the pane** in a chat's menu.
 - A started task can switch between manual and automatic merging, from its
-  **Merging** row, `btmux task set-merge`, REST, or MCP. Switching to manual
-  turns off a merge btmux already asked for.
+  **Merging** row, `oodi task set-merge`, REST, or MCP. Switching to manual
+  turns off a merge oodi already asked for.
 
 ### Changed
 
@@ -355,7 +369,7 @@ actions, saved state, and API types can change in any release.
   narrow panes too.
 - The Tasks tab's live preview and agent view's pane mirrors keep a gutter
   around the terminal, like regular panes.
-  ([PR 264](https://github.com/btmux-dev/btmux/pull/264))
+  ([PR 264](https://github.com/oodi-dev/oodi/pull/264))
 
 ### Fixed
 
@@ -369,27 +383,27 @@ actions, saved state, and API types can change in any release.
 - Codex chats get the mode menu (Ask, Accept edits, Auto, Bypass
   permissions); a change applies from the next message, keeping the sandbox
   settings from your Codex config, and Resume keeps the chat's mode.
-  ([PR 260](https://github.com/btmux-dev/btmux/pull/260))
+  ([PR 260](https://github.com/oodi-dev/oodi/pull/260))
 - Tasks have an approval mode (**Approval mode** in the new task form,
   `--permissions`, `[tasks] permissions`, profiles), for their agents in
   terminals and chats, shown in the task's details.
-  ([PR 260](https://github.com/btmux-dev/btmux/pull/260))
+  ([PR 260](https://github.com/oodi-dev/oodi/pull/260))
 - Grok Build support: detection of its terminal interface, status hooks and
-  the skill through `btmux skill setup`, usage through `btmux grok`, its plan
+  the skill through `oodi skill setup`, usage through `oodi grok`, its plan
   limit in agent view, its models in the new task form, and Grok Build as a
   task agent (`grok`) and in chats (`grok agent stdio`).
-  ([PR 261](https://github.com/btmux-dev/btmux/pull/261))
+  ([PR 261](https://github.com/oodi-dev/oodi/pull/261))
 
 ### Changed
 
 - Chats and tasks default to `auto` permissions. `[tasks] permissions`
   replaces `chat-permissions`, and the approval flags are gone from the
-  `[tasks] *-args` defaults: btmux adds each CLI's flags for the task's
+  `[tasks] *-args` defaults: oodi adds each CLI's flags for the task's
   mode, and approval flags in them are a config error.
-  ([PR 260](https://github.com/btmux-dev/btmux/pull/260))
+  ([PR 260](https://github.com/oodi-dev/oodi/pull/260))
 - The chat message box is roomier, and groups of tool calls start expanded,
   each call still collapsed.
-  ([PR 260](https://github.com/btmux-dev/btmux/pull/260))
+  ([PR 260](https://github.com/oodi-dev/oodi/pull/260))
 
 ## [0.0.236] - 2026-12-04
 
@@ -397,18 +411,18 @@ actions, saved state, and API types can change in any release.
 
 - Chats render `$…$` and `$$…$$` math with KaTeX, toggled per pane with
   `<prefix> + m` or the `∑` button in the chat's header.
-  ([PR 257](https://github.com/btmux-dev/btmux/pull/257))
+  ([PR 257](https://github.com/oodi-dev/oodi/pull/257))
 - An `auto` chat permission mode: each agent's own auto mode (Claude Code's
   `auto`, Codex's `--approve-for-me` reviewer, Antigravity CLI's `auto`).
-  ([PR 259](https://github.com/btmux-dev/btmux/pull/259))
+  ([PR 259](https://github.com/oodi-dev/oodi/pull/259))
 
 ### Changed
 
 - Tasks' chats default to `auto` permissions (`[tasks] chat-permissions`), as
   their terminal agents do, rather than `accept-edits`.
-  ([PR 259](https://github.com/btmux-dev/btmux/pull/259))
-- The experimental `btmux-orchestrate` skill is removed; tasks replace it.
-  ([PR 258](https://github.com/btmux-dev/btmux/pull/258))
+  ([PR 259](https://github.com/oodi-dev/oodi/pull/259))
+- The experimental `oodi-orchestrate` skill is removed; tasks replace it.
+  ([PR 258](https://github.com/oodi-dev/oodi/pull/258))
 
 ## [0.0.235] - 2026-12-04
 
@@ -417,77 +431,77 @@ actions, saved state, and API types can change in any release.
 - Chats: Claude Code, Codex, or Antigravity CLI run headless and shown over
   their pane as a conversation, with formatted replies, thinking, tool calls
   and diffs, the plan, and cards for permissions and questions. Start one
-  with `<prefix> + A`, the command palette, or `btmux chat`; switch to the
+  with `<prefix> + A`, the command palette, or `oodi chat`; switch to the
   agent's terminal interface at any time. `read_chat` and `create_chat` over
   REST and MCP, and `send_prompt` sends a chat a message.
-  ([PR 253](https://github.com/btmux-dev/btmux/pull/253))
+  ([PR 253](https://github.com/oodi-dev/oodi/pull/253))
 - Tasks can run their agents as chats (**Agents run as**, `--interface chat`,
   `[tasks] interface`), with their own `chat-permissions`.
-  ([PR 253](https://github.com/btmux-dev/btmux/pull/253))
+  ([PR 253](https://github.com/oodi-dev/oodi/pull/253))
 - Show or hide the active pane's chat and start new chats from the status
   bar, narrow-window Tools menu, and phone dock. `<prefix> + A` and the
   palette's **New chat** list installed agents with the default first when
   available. `new-chat` replaces the per-agent actions.
-  ([PR 256](https://github.com/btmux-dev/btmux/pull/256))
+  ([PR 256](https://github.com/oodi-dev/oodi/pull/256))
 
 ### Fixed
 
 - Starting a chat or a task's agent in fish no longer shows cursor position
   replies like `^[[7;1R` in the pane or passes them to the agent.
-  ([PR 255](https://github.com/btmux-dev/btmux/pull/255))
+  ([PR 255](https://github.com/oodi-dev/oodi/pull/255))
 
 ## [0.0.234] - 2026-12-04
 
 ### Added
 
 - Draft tasks: saved and listed, but not run until you start them, and
-  editable until then. Create one with **Save as draft**, `btmux task create
+  editable until then. Create one with **Save as draft**, `oodi task create
   --draft`, or `draft` over REST and MCP; agents in a task's panes may create
   drafts.
-  ([#252](https://github.com/btmux-dev/btmux/pull/252))
+  ([#252](https://github.com/oodi-dev/oodi/pull/252))
 - The native editor supports C# with Roslyn (`roslyn-ls`) when it is on
   `PATH`.
-  ([#250](https://github.com/btmux-dev/btmux/pull/250))
+  ([#250](https://github.com/oodi-dev/oodi/pull/250))
 
 ### Changed
 
 - Phones and narrow windows automatically fit the pane they show when it
   appears or the page becomes visible and focused again.
-  ([#249](https://github.com/btmux-dev/btmux/pull/249))
+  ([#249](https://github.com/oodi-dev/oodi/pull/249))
 - Task steps show their report's first line until expanded and display how
   long each step took.
-  ([#247](https://github.com/btmux-dev/btmux/pull/247))
+  ([#247](https://github.com/oodi-dev/oodi/pull/247))
 
 ### Fixed
 
-- btmux reconnects at once after you unlock your phone. It shows a small
+- oodi reconnects at once after you unlock your phone. It shows a small
   "Reconnecting…" note while you wait and opens a dialog if reconnecting
   takes a few seconds or an attempt fails while you're back in the app.
-  ([#251](https://github.com/btmux-dev/btmux/pull/251))
+  ([#251](https://github.com/oodi-dev/oodi/pull/251))
 - The Nix flake's `source` package builds with recent nixpkgs, which made it
   look for system zstd and AWS-LC libraries.
-  ([#246](https://github.com/btmux-dev/btmux/pull/246))
+  ([#246](https://github.com/oodi-dev/oodi/pull/246))
 
 ## [0.0.233] - 2026-12-03
 
 ### Added
 
 - The Nix flake's `source` package lets Home Manager build and run commits
-  from `main` before release. Set `programs.btmux.package` to
-  `inputs.btmux.packages.${pkgs.stdenv.hostPlatform.system}.source`.
-  ([#244](https://github.com/btmux-dev/btmux/pull/244))
-- `btmux --version` (`-V`) prints the version, as `btmux version` does.
-  ([#244](https://github.com/btmux-dev/btmux/pull/244))
+  from `main` before release. Set `programs.oodi.package` to
+  `inputs.oodi.packages.${pkgs.stdenv.hostPlatform.system}.source`.
+  ([#244](https://github.com/oodi-dev/oodi/pull/244))
+- `oodi --version` (`-V`) prints the version, as `oodi version` does.
+  ([#244](https://github.com/oodi-dev/oodi/pull/244))
 - Task profiles save a task's agents, review stages, questions, and merging,
   and optionally its repository and base branch, under a name. Pick one in the
   new task form to fill it in, or save the form's settings with **Save as
-  profile**. Scripts and agents use them with `btmux task create --profile`,
-  `btmux task profile`, the `profile` field of `POST /api/tasks` and
+  profile**. Scripts and agents use them with `oodi task create --profile`,
+  `oodi task profile`, the `profile` field of `POST /api/tasks` and
   `create_task`, `/api/task-profiles`, and the task profile MCP tools.
-  ([PR 243](https://github.com/btmux-dev/btmux/pull/243))
+  ([PR 243](https://github.com/oodi-dev/oodi/pull/243))
 - The agent view's Tasks tab selects the next or previous task with `Up` and
   `Down`, or `j` and `k`.
-  ([#242](https://github.com/btmux-dev/btmux/pull/242))
+  ([#242](https://github.com/oodi-dev/oodi/pull/242))
 
 ## [0.0.232] - 2026-12-03
 
@@ -497,19 +511,19 @@ actions, saved state, and API types can change in any release.
   pull request and CI status, with each forge's logo, and tasks open, check,
   and merge their pull requests there, through `glab` and `gt`. `[gitlab]` and
   `[gitea]` list self-hosted instances. The Health tab checks both CLIs.
-  ([#237](https://github.com/btmux-dev/btmux/pull/237))
+  ([#237](https://github.com/oodi-dev/oodi/pull/237))
 - Tasks can plan first: a planner reports a plan, which an optional plan
   reviewer checks and revises, or sends back to the planner to revise, and
   the implementer follows. Choose **Planner** as the implementer to have it
-  implement its plan in its own session. Also `btmux task create --plan`,
+  implement its plan in its own session. Also `oodi task create --plan`,
   `--plan-review`, and `--implementer planner`.
-  ([#236](https://github.com/btmux-dev/btmux/pull/236))
+  ([#236](https://github.com/oodi-dev/oodi/pull/236))
 - Review stages can be added to an unfinished task with **Add review**, and
   removed before they start, without recreating it. A task ready to merge
-  goes back to review. If btmux marked the pull request ready, it converts it
-  to a draft until the added reviews finish. Also `btmux task add-review`
+  goes back to review. If oodi marked the pull request ready, it converts it
+  to a draft until the added reviews finish. Also `oodi task add-review`
   and `remove-review`.
-  ([#240](https://github.com/btmux-dev/btmux/pull/240))
+  ([#240](https://github.com/oodi-dev/oodi/pull/240))
 
 ### Changed
 
@@ -518,45 +532,45 @@ actions, saved state, and API types can change in any release.
   all. The task's notification about an agent marks and opens its pane. An
   agent that stops on an error, such as a rate limit, is shown as an agent
   error, at error level, rather than reminded to report.
-  ([#239](https://github.com/btmux-dev/btmux/pull/239),
-  [#241](https://github.com/btmux-dev/btmux/pull/241))
+  ([#239](https://github.com/oodi-dev/oodi/pull/239),
+  [#241](https://github.com/oodi-dev/oodi/pull/241))
 - Settings put optional help in info tips beside field labels and add tips
   for options such as window sorting and wallpaper effects. Shader parameters,
   plan limits, passkeys, and the sandbox mount also have info tips.
-  ([#235](https://github.com/btmux-dev/btmux/pull/235))
+  ([#235](https://github.com/oodi-dev/oodi/pull/235))
 - The **New task** form shows each stage in its own color, as do the task's
   steps, grouped by stage. While agents work, the current step and the task's
-  status move. ([#236](https://github.com/btmux-dev/btmux/pull/236))
+  status move. ([#236](https://github.com/oodi-dev/oodi/pull/236))
 - A task's steps end with its pull request's checks, showing how many have
   finished and which failed, and its merge; failed checks, their fix, and the
   next round each have their own step. Tasks running checks or merging have
   their own groups. **Ready to merge** holds tasks that wait for you to merge
   after checks pass or when there are no checks. Tasks without a pull request
-  wait in **Ready to clean up**. ([#238](https://github.com/btmux-dev/btmux/pull/238))
+  wait in **Ready to clean up**. ([#238](https://github.com/oodi-dev/oodi/pull/238))
 - Steps show the models reported in the agent's telemetry for each step.
-  ([#238](https://github.com/btmux-dev/btmux/pull/238))
+  ([#238](https://github.com/oodi-dev/oodi/pull/238))
 
 ## [0.0.231] - 2026-12-03
 
 ### Added
 
-- Create, follow, and manage tasks from the shell (`btmux task create`,
+- Create, follow, and manage tasks from the shell (`oodi task create`,
   `list`, `show`, `wait`, `cancel`, and more), the REST API, and MCP. The
-  btmux skill teaches agents how. A task's own agents can't create tasks.
-  ([#232](https://github.com/btmux-dev/btmux/pull/232))
+  oodi skill teaches agents how. A task's own agents can't create tasks.
+  ([#232](https://github.com/oodi-dev/oodi/pull/232))
 
 ### Changed
 
 - A task's live preview sizes the pane to its box while shown in the focused
   client, and returns the size to the previous client when closed. Another
   client can take the size back with **Fit to this screen**, a click, or
-  typing. ([#233](https://github.com/btmux-dev/btmux/pull/233))
+  typing. ([#233](https://github.com/oodi-dev/oodi/pull/233))
 
 ### Fixed
 
 - A task whose pull request conflicts with its base no longer fails to
   merge: the implementer merges the base in and resolves the conflicts.
-  ([#234](https://github.com/btmux-dev/btmux/pull/234))
+  ([#234](https://github.com/oodi-dev/oodi/pull/234))
 
 ## [0.0.230] - 2026-12-02
 
@@ -568,21 +582,21 @@ actions, saved state, and API types can change in any release.
   pass, then cleans up after itself. The implementer can review its own work,
   and you choose which agents ask you questions and which decide themselves.
   Tasks waiting for an answer are marked and notify you, and a click shows the
-  agent's pane. ([#228](https://github.com/btmux-dev/btmux/pull/228),
-  [#229](https://github.com/btmux-dev/btmux/pull/229))
+  agent's pane. ([#228](https://github.com/oodi-dev/oodi/pull/228),
+  [#229](https://github.com/oodi-dev/oodi/pull/229))
 - The key bar on touch screens, and the keys panel on phones, have an Enter
   key, to confirm agent prompts without opening the keyboard.
-  ([#230](https://github.com/btmux-dev/btmux/pull/230))
+  ([#230](https://github.com/oodi-dev/oodi/pull/230))
 
 ### Fixed
 
 - A language server's question, such as nil's offer to fetch flake inputs
   after `nix flake update`, waits for the native editor to show one of its
   files in the active pane, rather than coming up over a terminal.
-  ([#227](https://github.com/btmux-dev/btmux/pull/227))
-- The touch key bar's keys reach `btmux pick`, `confirm`, and `input` with the
+  ([#227](https://github.com/oodi-dev/oodi/pull/227))
+- The touch key bar's keys reach `oodi pick`, `confirm`, and `input` with the
   on-screen keyboard hidden, and the native editor's panels, Vim prompt, and
-  go-to-line dialog. ([#230](https://github.com/btmux-dev/btmux/pull/230))
+  go-to-line dialog. ([#230](https://github.com/oodi-dev/oodi/pull/230))
 
 ## [0.0.229] - 2026-12-01
 
@@ -590,26 +604,26 @@ actions, saved state, and API types can change in any release.
 
 - Language servers that leave out `textDocumentSync` no longer get document
   notifications from the native editor, as the LSP spec says; they used to get
-  the full text. ([#219](https://github.com/btmux-dev/btmux/pull/219))
+  the full text. ([#219](https://github.com/oodi-dev/oodi/pull/219))
 
 ### Fixed
 
 - The native editor sends language servers only the document notifications
   they ask for, so nil no longer crashes on save notifications.
-  ([#219](https://github.com/btmux-dev/btmux/pull/219))
+  ([#219](https://github.com/oodi-dev/oodi/pull/219))
 
 ## [0.0.228] - 2026-12-01
 
 ### Added
 
 - Agent view's session menu counts each session's agents by state, such as
-  "(1 done, 2 working)". ([#217](https://github.com/btmux-dev/btmux/pull/217))
+  "(1 done, 2 working)". ([#217](https://github.com/oodi-dev/oodi/pull/217))
 
 ### Changed
 
 - Windows are listed and numbered in creation order by default, as in tmux;
   set `window-sort = "alphabetical"` for the old order.
-  ([#218](https://github.com/btmux-dev/btmux/pull/218))
+  ([#218](https://github.com/oodi-dev/oodi/pull/218))
 
 ## [0.0.227] - 2026-11-30
 
@@ -617,20 +631,20 @@ actions, saved state, and API types can change in any release.
 
 - Agent view can list one session's agents: pick it in the menu above the
   list, or press `s` to step through sessions. Each client remembers the
-  choice. ([#216](https://github.com/btmux-dev/btmux/pull/216))
-- The About btmux button shows a dot when a newer release is available, and
+  choice. ([#216](https://github.com/oodi-dev/oodi/pull/216))
+- The About oodi button shows a dot when a newer release is available, and
   About marks the version with a check when it is up to date or an arrow when
-  it isn't. ([#212](https://github.com/btmux-dev/btmux/pull/212))
-- An experimental `btmux-orchestrate` skill has your agent run each task in its own
+  it isn't. ([#212](https://github.com/oodi-dev/oodi/pull/212))
+- An experimental `oodi-orchestrate` skill has your agent run each task in its own
   worktree and window, with one agent opening a pull request and another
   reviewing it; the agents, models, and effort are parameters.
-  ([#213](https://github.com/btmux-dev/btmux/pull/213))
+  ([#213](https://github.com/oodi-dev/oodi/pull/213))
 
 ### Changed
 
 - The status bar's CPU, memory, disk, and network meters show their details
   in tooltips that appear right away, instead of the browser's slow native
-  ones. ([#212](https://github.com/btmux-dev/btmux/pull/212))
+  ones. ([#212](https://github.com/oodi-dev/oodi/pull/212))
 
 ## [0.0.226] - 2026-11-27
 
@@ -639,24 +653,24 @@ actions, saved state, and API types can change in any release.
 - In the side nav (not the drawer on narrow screens), the Workspace items
   stay in place while the session list scrolls, unless that would leave the
   list too little room, and the list's edges fade where more sessions are out
-  of view, instead of the collapsed rail showing a scrollbar. ([#211](https://github.com/btmux-dev/btmux/pull/211))
+  of view, instead of the collapsed rail showing a scrollbar. ([#211](https://github.com/oodi-dev/oodi/pull/211))
 
 ### Fixed
 
 - After the computer sleeps or the network drops, tabs reconnect as soon as
-  the network is back instead of after many seconds. ([#210](https://github.com/btmux-dev/btmux/pull/210))
+  the network is back instead of after many seconds. ([#210](https://github.com/oodi-dev/oodi/pull/210))
 
 ## [0.0.225] - 2026-11-27
 
 ### Changed
 
 - The "Fit to this screen" button is mostly opaque and blurs what is behind
-  it, so terminal text doesn't show through. ([#209](https://github.com/btmux-dev/btmux/pull/209))
+  it, so terminal text doesn't show through. ([#209](https://github.com/oodi-dev/oodi/pull/209))
 
 ### Fixed
 
 - On touch screens, a hidden native editor no longer leaves its tabs' close
-  buttons over the pane. ([#208](https://github.com/btmux-dev/btmux/pull/208))
+  buttons over the pane. ([#208](https://github.com/oodi-dev/oodi/pull/208))
 
 ## [0.0.224] - 2026-11-27
 
@@ -666,19 +680,19 @@ actions, saved state, and API types can change in any release.
   health while a session uses it: green when it answers, yellow while it
   starts, gray when stopped, and red when it doesn't answer although
   Multipass says it runs. A sandbox that doesn't answer can be force
-  stopped from it. ([#206](https://github.com/btmux-dev/btmux/pull/206))
+  stopped from it. ([#206](https://github.com/oodi-dev/oodi/pull/206))
 - The tailnet button's popover can copy a one-time sign-in link, to sign
   in another computer without the access token. Pairing links now open a
   page with a **Sign in** button, so link previews and scanners can't use
   the code up.
-  ([#207](https://github.com/btmux-dev/btmux/pull/207))
+  ([#207](https://github.com/oodi-dev/oodi/pull/207))
 
 ### Fixed
 
 - A sandboxed pane says when it waits for the sandbox to answer, no longer
   echoes keys typed meanwhile, and keeps its error shown until Enter is
   pressed after it. When the sandbox crashed but Multipass still says it
-  runs, the error says how to recover. ([#206](https://github.com/btmux-dev/btmux/pull/206))
+  runs, the error says how to recover. ([#206](https://github.com/oodi-dev/oodi/pull/206))
 
 ## [0.0.223] - 2026-11-27
 
@@ -690,25 +704,25 @@ actions, saved state, and API types can change in any release.
   process viewer, the sessions menu, and the tailnet and sandbox status. A window shows its active pane, with a map of
   its panes beside the buttons to switch panes with a tap. On other narrow
   screens, the status bar's session button opens the sessions list and its
-  tools are one **…** menu. ([#205](https://github.com/btmux-dev/btmux/pull/205))
+  tools are one **…** menu. ([#205](https://github.com/oodi-dev/oodi/pull/205))
 
 ### Fixed
 
 - Native editor diagnostics from servers that don't report a document version,
-  like Harper, no longer land a few characters off after an edit. ([#204](https://github.com/btmux-dev/btmux/pull/204))
+  like Harper, no longer land a few characters off after an edit. ([#204](https://github.com/oodi-dev/oodi/pull/204))
 
 ## [0.0.222] - 2026-11-24
 
 ### Added
 
-- Agent view's `b` sends one prompt to several agents at once. ([#203](https://github.com/btmux-dev/btmux/pull/203))
+- Agent view's `b` sends one prompt to several agents at once. ([#203](https://github.com/oodi-dev/oodi/pull/203))
 - The native editor soft-wraps long lines; `[native-editor] soft-wrap = false`,
-  also in Settings as **Soft wrap**, turns it off. ([#202](https://github.com/btmux-dev/btmux/pull/202))
+  also in Settings as **Soft wrap**, turns it off. ([#202](https://github.com/oodi-dev/oodi/pull/202))
 
 ### Fixed
 
 - The key help's editor tab lists the Vim commands `:bn`, `:bp`, `:copen`,
-  `:cclose`, `:cw`, `:lopen`, `:lclose`, and `:lw`. ([#202](https://github.com/btmux-dev/btmux/pull/202))
+  `:cclose`, `:cw`, `:lopen`, `:lclose`, and `:lw`. ([#202](https://github.com/oodi-dev/oodi/pull/202))
 
 ## [0.0.221] - 2026-11-24
 
@@ -716,23 +730,23 @@ actions, saved state, and API types can change in any release.
 
 - The native editor's problems list can show only the shown file's
   problems: `f` or the header's toggle, the `editor-file-problems` action,
-  and `:lopen`, `:lclose`, and `:lwindow` in Vim mode. ([#200](https://github.com/btmux-dev/btmux/pull/200))
+  and `:lopen`, `:lclose`, and `:lwindow` in Vim mode. ([#200](https://github.com/oodi-dev/oodi/pull/200))
 - Closing the other files in the native editor: a tab's right-click menu,
-  the `editor-close-others` action, and `:BufOnly` in Vim mode. ([#200](https://github.com/btmux-dev/btmux/pull/200))
-- `Tab` completes command names on the native editor's Vim `:` line. ([#200](https://github.com/btmux-dev/btmux/pull/200))
+  the `editor-close-others` action, and `:BufOnly` in Vim mode. ([#200](https://github.com/oodi-dev/oodi/pull/200))
+- `Tab` completes command names on the native editor's Vim `:` line. ([#200](https://github.com/oodi-dev/oodi/pull/200))
 
 ### Changed
 
 - rumdl no longer reports lines over 80 columns (MD013) in the native
-  editor. ([#201](https://github.com/btmux-dev/btmux/pull/201))
+  editor. ([#201](https://github.com/oodi-dev/oodi/pull/201))
 
 ### Fixed
 
 - Formatting in the native editor no longer moves the cursor to the start
   of the file, or piles diagnostics at its end, when a formatter replaces the
-  whole file (rumdl). ([#200](https://github.com/btmux-dev/btmux/pull/200))
+  whole file (rumdl). ([#200](https://github.com/oodi-dev/oodi/pull/200))
 - A line's diagnostics shown from the keyboard scroll instead of spilling
-  past the tooltip. ([#200](https://github.com/btmux-dev/btmux/pull/200))
+  past the tooltip. ([#200](https://github.com/oodi-dev/oodi/pull/200))
 
 ## [0.0.220] - 2026-11-23
 
@@ -741,11 +755,11 @@ actions, saved state, and API types can change in any release.
 - Markdown language servers in the native editor: rumdl (linting,
   formatting, links, and headings) and harper-ls (spelling and grammar),
   each used when installed. rumdl ignores its config files, which can run
-  commands. ([#198](https://github.com/btmux-dev/btmux/pull/198))
+  commands. ([#198](https://github.com/oodi-dev/oodi/pull/198))
 - A problems list in the native editor: every file's diagnostics, errors
   first. `Mod-Shift-M` shows or hides it, as do `:copen` and `:cclose` in Vim
   mode.
-  ([#199](https://github.com/btmux-dev/btmux/pull/199))
+  ([#199](https://github.com/oodi-dev/oodi/pull/199))
 
 ## [0.0.219] - 2026-11-23
 
@@ -754,140 +768,140 @@ actions, saved state, and API types can change in any release.
 - Keys for the native editor's next and previous file: `Alt-PageDown` and
   `Alt-PageUp`, VS Code's in the desktop app, and `gt`/`gT`, `]b`/`[b`,
   `:bn`, and `:bp` in Vim mode.
-  ([#197](https://github.com/btmux-dev/btmux/pull/197))
+  ([#197](https://github.com/oodi-dev/oodi/pull/197))
 
 ### Fixed
 
 - Reopening Git mode no longer briefly shows the last status, or drops popup
   keys like `%` typed before the new status loads.
-  ([#196](https://github.com/btmux-dev/btmux/pull/196))
+  ([#196](https://github.com/oodi-dev/oodi/pull/196))
 
 ## [0.0.218] - 2026-11-22
 
 ### Changed
 
-- The native editor's find and replace (`Mod-f`) uses btmux's own controls,
+- The native editor's find and replace (`Mod-f`) uses oodi's own controls,
   with toggles for case, whole words, and regular expressions; `Alt-Enter`
   selects every match and `Mod-Alt-Enter` replaces them all.
-  ([#193](https://github.com/btmux-dev/btmux/pull/193))
+  ([#193](https://github.com/oodi-dev/oodi/pull/193))
 
 ### Fixed
 
 - Holding Cmd (Ctrl outside macOS) over a link a program prints, as Claude
   Code does, shows the pointer and underline.
-  ([#192](https://github.com/btmux-dev/btmux/pull/192))
+  ([#192](https://github.com/oodi-dev/oodi/pull/192))
 - Language servers whose prompts need their answer's details, like nil's
   offer to fetch missing flake inputs, ask in the native editor instead of
   warning that the client can't confirm.
-  ([#195](https://github.com/btmux-dev/btmux/pull/195))
+  ([#195](https://github.com/oodi-dev/oodi/pull/195))
 
 ## [0.0.217] - 2026-11-22
 
 ### Added
 
 - The status bar shows the free space on the server's home volume beside
-  memory. ([#191](https://github.com/btmux-dev/btmux/pull/191))
+  memory. ([#191](https://github.com/oodi-dev/oodi/pull/191))
 
 ### Changed
 
 - The key help (`<prefix> + ?`) has tabs: the prefix's key bindings, the
   VS Code-style shortcuts, and the native editor's keys.
-  ([#189](https://github.com/btmux-dev/btmux/pull/189))
+  ([#189](https://github.com/oodi-dev/oodi/pull/189))
 
 ### Fixed
 
 - Window grid panes have rounded corners and a gap between them, as in the
   session switcher, and the status bar's critical CPU and memory levels use
   the color scheme's red.
-  ([#190](https://github.com/btmux-dev/btmux/pull/190))
+  ([#190](https://github.com/oodi-dev/oodi/pull/190))
 - Color schemes may use three-digit colors (`#a24`); high CPU load no longer
   stays yellow with them.
-  ([#190](https://github.com/btmux-dev/btmux/pull/190))
+  ([#190](https://github.com/oodi-dev/oodi/pull/190))
 
 ## [0.0.216] - 2026-11-21
 
 ### Added
 
-- Antigravity CLI (`agy`) gets what Claude Code and Codex have: `btmux skill
-setup` installs its status hooks, the btmux skill, and the hook that tells
+- Antigravity CLI (`agy`) gets what Claude Code and Codex have: `oodi skill
+setup` installs its status hooks, the oodi skill, and the hook that tells
   it its pane, and agent view's Usage tab shows its plan limits. The About
   dialog's Health tab lists it.
-  ([#188](https://github.com/btmux-dev/btmux/pull/188))
+  ([#188](https://github.com/oodi-dev/oodi/pull/188))
 - The About dialog's Health tab shows each check as it finishes, instead of
   waiting for the slowest.
-  ([#188](https://github.com/btmux-dev/btmux/pull/188))
+  ([#188](https://github.com/oodi-dev/oodi/pull/188))
 - `Cmd+Shift+P` (`Ctrl+Shift+P` on Windows and Linux) opens the command
   palette, as in VS Code.
-  ([#182](https://github.com/btmux-dev/btmux/pull/182))
+  ([#182](https://github.com/oodi-dev/oodi/pull/182))
 - More VS Code keys work without the prefix: `Cmd+P` quick open,
   `Cmd+Shift+E` the file browser, `Ctrl+Shift+G` Git mode, ``Ctrl+Shift+` ``
   a new window, and `Cmd+,` settings; in a terminal, `Cmd+F` searches and
   `Cmd+\` splits. On Windows and Linux, the `Ctrl+Shift` keys and `Ctrl+,`
   work, and `Ctrl+Shift+5` splits. `vscode-keys = false` turns them off.
-  ([#187](https://github.com/btmux-dev/btmux/pull/187))
+  ([#187](https://github.com/oodi-dev/oodi/pull/187))
 - Panes grow and shrink into place when they split, close, or change layout.
   The programs in them resize once, at the start, so prompts don't flicker.
-  ([#182](https://github.com/btmux-dev/btmux/pull/182))
-- `btmux events` prints server events as they happen: sessions, windows, and
+  ([#182](https://github.com/oodi-dev/oodi/pull/182))
+- `oodi events` prints server events as they happen: sessions, windows, and
   panes created, renamed, selected, or closed, agent state changes,
   notifications, and widgets and popups, one line each or as JSON with
   `--json`. `GET /api/events` streams the same.
-  ([#185](https://github.com/btmux-dev/btmux/pull/185))
-- `btmux skill setup` sets up Claude Code, Codex, and Gemini CLI: the hooks
+  ([#185](https://github.com/oodi-dev/oodi/pull/185))
+- `oodi skill setup` sets up Claude Code, Codex, and Gemini CLI: the hooks
   that report their state, and for Claude Code and Codex a skill that teaches
-  them the btmux CLI and a hook that tells them which pane they run in. The
-  skill and that hook take their text from the installed btmux, so upgrading
-  it updates them. `btmux skill show` prints the guide.
-  ([#185](https://github.com/btmux-dev/btmux/pull/185))
+  them the oodi CLI and a hook that tells them which pane they run in. The
+  skill and that hook take their text from the installed oodi, so upgrading
+  it updates them. `oodi skill show` prints the guide.
+  ([#185](https://github.com/oodi-dev/oodi/pull/185))
 - `new-window` and `split-window` run a command in the new pane, and with
   `--wait` exit with its status; `--keep-open` keeps the pane and its output
-  after the command exits. `btmux wait-exit` waits for any pane's program to
+  after the command exits. `oodi wait-exit` waits for any pane's program to
   exit and exits with its status. REST and MCP get the same, through
   `command` and `keep_open` and `GET /api/panes/{id}/exit` or
-  `wait_for_exit`. ([#183](https://github.com/btmux-dev/btmux/pull/183))
+  `wait_for_exit`. ([#183](https://github.com/oodi-dev/oodi/pull/183))
 - Settings' **Show TOML** panel can show the settings as Home Manager's
-  `programs.btmux.settings` in Nix, ready to paste.
-  ([#180](https://github.com/btmux-dev/btmux/pull/180))
+  `programs.oodi.settings` in Nix, ready to paste.
+  ([#180](https://github.com/oodi-dev/oodi/pull/180))
 - `[native-editor] virtual-text`, also in Settings as **Inline diagnostics**,
   shows each line's diagnostic at the end of the line.
-  ([#181](https://github.com/btmux-dev/btmux/pull/181))
-- `btmux forward` forwards a TCP port that a pane's program listens on, such
+  ([#181](https://github.com/oodi-dev/oodi/pull/181))
+- `oodi forward` forwards a TCP port that a pane's program listens on, such
   as a dev server, to a local port on your computer.
-  ([#184](https://github.com/btmux-dev/btmux/pull/184))
+  ([#184](https://github.com/oodi-dev/oodi/pull/184))
 
 ### Changed
 
 - Panes, and the editors and browser shown over them, have rounded corners
   and a small gap between them and around the pane area.
-  ([#182](https://github.com/btmux-dev/btmux/pull/182))
+  ([#182](https://github.com/oodi-dev/oodi/pull/182))
 - Agent view matches the rounded panes: its live panes have rounded corners,
   and the agent list has no divider and lines up with the title and tabs.
-  ([#186](https://github.com/btmux-dev/btmux/pull/186))
-- `btmux install-claude-code-hooks`, `install-codex-hooks`, and
-  `install-gemini-cli-hooks` are replaced by `btmux skill setup`, which
+  ([#186](https://github.com/oodi-dev/oodi/pull/186))
+- `oodi install-claude-code-hooks`, `install-codex-hooks`, and
+  `install-gemini-cli-hooks` are replaced by `oodi skill setup`, which
   installs the same hooks and can also show and remove them.
-  ([#185](https://github.com/btmux-dev/btmux/pull/185))
+  ([#185](https://github.com/oodi-dev/oodi/pull/185))
 - Python files in the native editor get ty and ruff instead of pyright, so
   formatting works: ruff formats and lints, ty checks types.
-  ([#181](https://github.com/btmux-dev/btmux/pull/181))
+  ([#181](https://github.com/oodi-dev/oodi/pull/181))
 - A native editor file with several language servers gets features from all
   of them: diagnostics, code actions, hovers, inlay hints, code lenses, and
   completions from each, and formatting and the rest from the first that can.
   Before, only the first server was used.
-  ([#181](https://github.com/btmux-dev/btmux/pull/181))
+  ([#181](https://github.com/oodi-dev/oodi/pull/181))
 - The native editor's close button is on each tab, so inactive tabs close
   too; a middle click or `Delete` on a focused tab closes a tab as well.
-  ([#181](https://github.com/btmux-dev/btmux/pull/181))
+  ([#181](https://github.com/oodi-dev/oodi/pull/181))
 - **Show TOML** shows the whole file Save would write, keeping settings the
   dialog doesn't have. It no longer adds `allow-transparency = false` when you
   add a wallpaper without touching the setting.
-  ([#180](https://github.com/btmux-dev/btmux/pull/180))
+  ([#180](https://github.com/oodi-dev/oodi/pull/180))
 
 ### Fixed
 
-- `btmux skill setup` no longer sets up Gemini CLI when only Antigravity CLI,
+- `oodi skill setup` no longer sets up Gemini CLI when only Antigravity CLI,
   which shares its `~/.gemini` directory, is installed.
-  ([#188](https://github.com/btmux-dev/btmux/pull/188))
+  ([#188](https://github.com/oodi-dev/oodi/pull/188))
 
 ## [0.0.215] - 2026-11-20
 
@@ -896,56 +910,56 @@ setup` installs its status hooks, the btmux skill, and the hook that tells
 - `popup-opacity` and `popup-blur` set the native editor's popups (completions,
   hovers, pickers); `popup-blur` also blurs behind Neovim floats. Popups are
   now 85% opaque, up from 50%.
-  ([#178](https://github.com/btmux-dev/btmux/pull/178))
+  ([#178](https://github.com/oodi-dev/oodi/pull/178))
 - The native editor's status line marks each language server with a dot:
   green when ready, pulsing while starting or working, yellow when not
   responding, red when it failed. A server silent for its `timeout`
   (`[language-server.NAME]`, default 20 s) while starting now fails instead
   of starting forever.
-  ([#178](https://github.com/btmux-dev/btmux/pull/178))
+  ([#178](https://github.com/oodi-dev/oodi/pull/178))
 - Settings has a search field that finds settings across all tabs. Typing
   anywhere in the dialog starts a search.
-  ([#179](https://github.com/btmux-dev/btmux/pull/179))
+  ([#179](https://github.com/oodi-dev/oodi/pull/179))
 - `toolbar-opacity`, `toolbar-blur`, and `toolbar-saturate` set the side bar
   and status bar's background, blur, and saturation, with sliders in
   Settings → Effects.
-  ([#179](https://github.com/btmux-dev/btmux/pull/179))
+  ([#179](https://github.com/oodi-dev/oodi/pull/179))
 
 ### Changed
 
 - Settings no longer blurs or dims the app behind it, so changes preview
   unobscured; the "Clear background" switch is gone.
-  ([#179](https://github.com/btmux-dev/btmux/pull/179))
+  ([#179](https://github.com/oodi-dev/oodi/pull/179))
 
 ### Fixed
 
 - Agent view shows live panes of mixed heights as large as they fit, and when
   they can't fit, scrolls back to the first row instead of cutting off its top.
-  ([#186](https://github.com/btmux-dev/btmux/pull/186))
+  ([#186](https://github.com/oodi-dev/oodi/pull/186))
 - A new pane no longer flashes an opaque background and "Connecting…" while
   it connects. The label shows only when connecting takes over a second.
-  ([#182](https://github.com/btmux-dev/btmux/pull/182))
+  ([#182](https://github.com/oodi-dev/oodi/pull/182))
 - Dragging a pane divider no longer makes the shell prompt flicker: terminals
   resize once, when the divider is released, and the layout no longer jumps
   back while the server confirms it.
-  ([#182](https://github.com/btmux-dev/btmux/pull/182))
+  ([#182](https://github.com/oodi-dev/oodi/pull/182))
 - The process viewer's port list shows a port's addresses one per line and
   never breaks one mid-address. Short columns fit their values; long
   addresses and process names end in an ellipsis, with the full text on hover.
   A list wider than its panel scrolls sideways with the arrow keys; `h` and
   `l` still fold and unfold.
-  ([#179](https://github.com/btmux-dev/btmux/pull/179))
+  ([#179](https://github.com/oodi-dev/oodi/pull/179))
 - The TOML Settings shows no longer writes `editor = "native"`, the
   default, or leaves out `editor = "neovim"`.
-  ([#179](https://github.com/btmux-dev/btmux/pull/179))
+  ([#179](https://github.com/oodi-dev/oodi/pull/179))
 - A native editor tab whose language server crashed while starting gets its
   features once the server restarts, without a reload.
-  ([#178](https://github.com/btmux-dev/btmux/pull/178))
+  ([#178](https://github.com/oodi-dev/oodi/pull/178))
 - The native editor highlights Python stubs (`.pyi`), JSONC with comments,
   zsh files, shell startup files (`.bashrc`, `.zshrc`, …), `.gitconfig`,
   `Cargo.lock`, and `flake.lock`; file previews highlight these too, as well
   as `.mts`, `.cts`, `.htm`, LESS, and more C++ extensions.
-  ([#177](https://github.com/btmux-dev/btmux/pull/177))
+  ([#177](https://github.com/oodi-dev/oodi/pull/177))
 
 ## [0.0.214] - 2026-11-19
 
@@ -953,10 +967,10 @@ setup` installs its status hooks, the btmux skill, and the hook that tells
 
 - A **waiting** agent state: an agent at its prompt with background shells or
   monitors, which resumes by itself once they end, shows `waiting on 1 shell`
-  instead of `working · 1 shell` or `idle · 1 shell`. `btmux wait` and
+  instead of `working · 1 shell` or `idle · 1 shell`. `oodi wait` and
   `wait_for_agent` keep waiting through it, and its "Done" notification is
   held until the turn it resumes notifies instead.
-  ([#176](https://github.com/btmux-dev/btmux/pull/176))
+  ([#176](https://github.com/oodi-dev/oodi/pull/176))
 
 ## [0.0.213] - 2026-11-19
 
@@ -965,7 +979,7 @@ setup` installs its status hooks, the btmux skill, and the hook that tells
 - `Ctrl-n` and `Ctrl-p` (as in Vim) and `Ctrl-j` and `Ctrl-k` (as in fzf,
   for browsers that keep `Ctrl-n`) move through the native editor's
   completions, quick open, and other pickers.
-  ([#174](https://github.com/btmux-dev/btmux/pull/174))
+  ([#174](https://github.com/oodi-dev/oodi/pull/174))
 
 ### Changed
 
@@ -973,41 +987,41 @@ setup` installs its status hooks, the btmux skill, and the hook that tells
   with an uppercase letter matches case, any other ignores it. This covers the
   file browser's search and filters, Git mode, quick open and the native
   editor's pickers, the session switcher, the command palette, the process
-  viewer, and `btmux pick` menus. Content search used to always match case.
-  ([#175](https://github.com/btmux-dev/btmux/pull/175))
+  viewer, and `oodi pick` menus. Content search used to always match case.
+  ([#175](https://github.com/oodi-dev/oodi/pull/175))
 
 - The native editor's completions use the editor's font and show a colored
   icon for each kind (field, struct, module, …), the ones the Neovim surface
   shows, instead of CodeMirror's symbols, which gave fields and properties an
   empty-looking square.
-  ([#174](https://github.com/btmux-dev/btmux/pull/174))
+  ([#174](https://github.com/oodi-dev/oodi/pull/174))
 
 ## [0.0.212] - 2026-11-19
 
 ### Added
 
-- An [API reference](https://btmux-dev.github.io/btmux/automation/api/) for the
+- An [API reference](https://oodi-dev.github.io/oodi/automation/api/) for the
   REST API, generated from its OpenAPI document, which servers serve at
   `/api/openapi.json`.
-  ([#171](https://github.com/btmux-dev/btmux/pull/171))
+  ([#171](https://github.com/oodi-dev/oodi/pull/171))
 - The key help (`<prefix> + ?`) lists the native editor's keys, and the
   command palette shows them beside each editor command, for Vim mode and
   your own mappings too.
-  ([#173](https://github.com/btmux-dev/btmux/pull/173))
+  ([#173](https://github.com/oodi-dev/oodi/pull/173))
 
 ### Changed
 
 - The native editor's popups (quick open, pickers, completions, hovers, the
   which-key popup, and Vim's `:` and `/` lines) are translucent and blur the
   text behind them, which they now float over.
-  ([#172](https://github.com/btmux-dev/btmux/pull/172))
+  ([#172](https://github.com/oodi-dev/oodi/pull/172))
 - Completion signatures are highlighted in the file's language.
-  ([#172](https://github.com/btmux-dev/btmux/pull/172))
+  ([#172](https://github.com/oodi-dev/oodi/pull/172))
 
 ### Fixed
 
 - Vim's cursor in the native editor keeps its full height while a `:` or `/`
-  line is open. ([#172](https://github.com/btmux-dev/btmux/pull/172))
+  line is open. ([#172](https://github.com/oodi-dev/oodi/pull/172))
 
 ## [0.0.211] - 2026-11-18
 
@@ -1016,47 +1030,47 @@ setup` installs its status hooks, the btmux skill, and the hook that tells
 - Vim mode in the native editor has Neovim's language server mappings (`grn`,
   `gra`, `grr`, `gri`, `grt`, `grx`, `gO`, `K`, `]d`),
   `gd`, `gD`, `gW`, `gq` formatting through the server, and `<leader>f`.
-  ([#169](https://github.com/btmux-dev/btmux/pull/169))
+  ([#169](https://github.com/oodi-dev/oodi/pull/169))
 - A `<leader>` (Space by default) and your own Vim mappings to any action or
   keys, in `[native-editor.vim-keys]`.
-  ([#169](https://github.com/btmux-dev/btmux/pull/169))
+  ([#169](https://github.com/oodi-dev/oodi/pull/169))
 - A which-key popup lists the keys that can follow a pending prefix, in Vim
   mode and after VS Code's `Mod+K` chords. The status line shows pending keys.
-  ([#169](https://github.com/btmux-dev/btmux/pull/169))
+  ([#169](https://github.com/oodi-dev/oodi/pull/169))
 - Go back and forward across files: `Ctrl+O` / `Ctrl+I` in Vim mode, VS Code's
   keys otherwise.
-  ([#169](https://github.com/btmux-dev/btmux/pull/169))
+  ([#169](https://github.com/oodi-dev/oodi/pull/169))
 - More of VS Code's keys in the native editor: `Mod+K` chords for hover,
   formatting, and folding, `Shift+F8`, expand and shrink selection,
   `Ctrl+G`, `Mod+Shift+Enter`, `Mod+F2`, and, in the desktop app, `Mod+T` and
   `Mod+W`.
-  ([#169](https://github.com/btmux-dev/btmux/pull/169))
+  ([#169](https://github.com/oodi-dev/oodi/pull/169))
 - `editor-*` actions for definitions, references, rename, hover, formatting,
   code lenses, diagnostics, folding, and going back and forward.
-  ([#169](https://github.com/btmux-dev/btmux/pull/169))
+  ([#169](https://github.com/oodi-dev/oodi/pull/169))
 
 ### Changed
 
 - The native editor's Vim hunk mappings start with the leader, Space, instead
   of `\`.
-  ([#169](https://github.com/btmux-dev/btmux/pull/169))
+  ([#169](https://github.com/oodi-dev/oodi/pull/169))
 - In the macOS desktop app, Close Window is `Cmd+Shift+W`: `Cmd+W` closes the
   native editor's file, and the window elsewhere.
-  ([#169](https://github.com/btmux-dev/btmux/pull/169))
+  ([#169](https://github.com/oodi-dev/oodi/pull/169))
 - Language servers' output, starts, and exits go to `lsp.log.YYYY-MM-DD`
-  beside btmux's own log (the last 14 are kept), rather than to `btmux.log`
+  beside oodi's own log (the last 14 are kept), rather than to `oodi.log`
   at the `debug` level only.
-  ([#168](https://github.com/btmux-dev/btmux/pull/168))
+  ([#168](https://github.com/oodi-dev/oodi/pull/168))
 
 ### Fixed
 
 - An agent notification's **View pane** button closes its toast.
-  ([#170](https://github.com/btmux-dev/btmux/pull/170))
+  ([#170](https://github.com/oodi-dev/oodi/pull/170))
 - Option chords in the native editor on macOS, such as `Shift+Option+F` to
   format.
-  ([#169](https://github.com/btmux-dev/btmux/pull/169))
+  ([#169](https://github.com/oodi-dev/oodi/pull/169))
 - Vim's `gg` and `G` after switching files in the native editor.
-  ([#169](https://github.com/btmux-dev/btmux/pull/169))
+  ([#169](https://github.com/oodi-dev/oodi/pull/169))
 
 ## [0.0.210] - 2026-11-18
 
@@ -1066,23 +1080,23 @@ setup` installs its status hooks, the btmux skill, and the hook that tells
   when the app is newer, the server's card in the picker shows **Upgrade**,
   which moves it to the app's version in place, keeping its shells when the
   versions are compatible.
-  ([#166](https://github.com/btmux-dev/btmux/pull/166))
+  ([#166](https://github.com/oodi-dev/oodi/pull/166))
 
 ### Changed
 
-- The Homebrew tap moved to `btmux-dev/tap`: `brew install btmux-dev/tap/btmux`.
-  Existing `buntec/btmux` taps keep updating.
-  ([#164](https://github.com/btmux-dev/btmux/pull/164))
+- The Homebrew tap moved to `oodi-dev/tap`: `brew install oodi-dev/tap/oodi`.
+  Existing `buntec/oodi` taps keep updating.
+  ([#164](https://github.com/oodi-dev/oodi/pull/164))
 - The status bar shows a button for the configured editor only, not one for
   each editor the server can run; the palette's `editor-*` actions still
   toggle the others.
-  ([#165](https://github.com/btmux-dev/btmux/pull/165))
+  ([#165](https://github.com/oodi-dev/oodi/pull/165))
 
 ### Fixed
 
 - Markdown previews show images in a paragraph, such as badges, on one line,
   as GitHub does, rather than one per line.
-  ([#164](https://github.com/btmux-dev/btmux/pull/164))
+  ([#164](https://github.com/oodi-dev/oodi/pull/164))
 
 ## [0.0.209] - 2026-11-18
 
@@ -1091,46 +1105,46 @@ setup` installs its status hooks, the btmux skill, and the hook that tells
 - A key overlay that shows pressed keys and the key bindings they ran, for
   recording demos. It is off by default; the status bar's keyboard button
   turns it on. Keys typed at a password prompt are hidden.
-  ([#160](https://github.com/btmux-dev/btmux/pull/160))
+  ([#160](https://github.com/oodi-dev/oodi/pull/160))
 - Justfile support in the native editor: syntax highlighting, with recipe
   bodies highlighted as shell, and just-lsp as a built-in language server.
-  ([#161](https://github.com/btmux-dev/btmux/pull/161))
+  ([#161](https://github.com/oodi-dev/oodi/pull/161))
 
 ### Changed
 
 - A `[[language]]` table's `file-types` are extensions only; whole file names,
   such as `Makefile`, go in `file-names` and match ignoring case.
-  ([#161](https://github.com/btmux-dev/btmux/pull/161))
+  ([#161](https://github.com/oodi-dev/oodi/pull/161))
 - The agent view shows agent logos in their brand colors instead of gray.
-  ([#163](https://github.com/btmux-dev/btmux/pull/163))
+  ([#163](https://github.com/oodi-dev/oodi/pull/163))
 
 ## [0.0.208] - 2026-11-18
 
 ### Added
 
 - A documentation site with a desktop walkthrough and references for commands
-  and configuration. ([#135](https://github.com/btmux-dev/btmux/pull/135))
-- The desktop app puts its bundled `btmux` command on `PATH`: on macOS through
-  **btmux → Install Command-Line Tool…**, on Windows from the installer.
-  ([#152](https://github.com/btmux-dev/btmux/pull/152))
+  and configuration. ([#135](https://github.com/oodi-dev/oodi/pull/135))
+- The desktop app puts its bundled `oodi` command on `PATH`: on macOS through
+  **oodi → Install Command-Line Tool…**, on Windows from the installer.
+  ([#152](https://github.com/oodi-dev/oodi/pull/152))
 - Nix syntax highlighting in the native editor.
-  ([#151](https://github.com/btmux-dev/btmux/pull/151))
+  ([#151](https://github.com/oodi-dev/oodi/pull/151))
 
 ### Changed
 
 - The agent view groups agents by state, most urgent first, and shows what
   each is asking, how long it has waited, and its branch. Clicking an agent
   goes to its pane; live tiles are shown only through the eye button.
-  ([#155](https://github.com/btmux-dev/btmux/pull/155))
+  ([#155](https://github.com/oodi-dev/oodi/pull/155))
 
 ### Fixed
 
 - `<prefix> + [` opens the pane's capture in the `editor` setting's editor
   over the pane, or `$EDITOR` in a popup with `editor = "pane"`, rather than
   typing a command into the pane, so it works in agent panes and other
-  programs. ([#158](https://github.com/btmux-dev/btmux/pull/158))
+  programs. ([#158](https://github.com/oodi-dev/oodi/pull/158))
 - GitHub status finds pull requests for branches pushed to a URL and for
-  renamed fork checkouts. ([#149](https://github.com/btmux-dev/btmux/pull/149))
+  renamed fork checkouts. ([#149](https://github.com/oodi-dev/oodi/pull/149))
 
 ## [0.0.207] - 2026-11-17
 
@@ -1138,13 +1152,13 @@ setup` installs its status hooks, the btmux skill, and the hook that tells
 
 - **A native editor**, now the default for `<prefix> + e`: shared live between
   clients, with language servers, quick open, Vim mode, and Git signs.
-  ([#134](https://github.com/btmux-dev/btmux/pull/134), [#137](https://github.com/btmux-dev/btmux/pull/137), [#138](https://github.com/btmux-dev/btmux/pull/138), [#143](https://github.com/btmux-dev/btmux/pull/143),
-  [#145](https://github.com/btmux-dev/btmux/pull/145))
-- `btmux upgrade` keeps the native editor's unsaved buffers.
-  ([#136](https://github.com/btmux-dev/btmux/pull/136))
+  ([#134](https://github.com/oodi-dev/oodi/pull/134), [#137](https://github.com/oodi-dev/oodi/pull/137), [#138](https://github.com/oodi-dev/oodi/pull/138), [#143](https://github.com/oodi-dev/oodi/pull/143),
+  [#145](https://github.com/oodi-dev/oodi/pull/145))
+- `oodi upgrade` keeps the native editor's unsaved buffers.
+  ([#136](https://github.com/oodi-dev/oodi/pull/136))
 - A **Fit to this screen** button on a pane that another client sized larger.
-  ([#147](https://github.com/btmux-dev/btmux/pull/147))
-- Links in notification toasts open. ([#146](https://github.com/btmux-dev/btmux/pull/146))
+  ([#147](https://github.com/oodi-dev/oodi/pull/147))
+- Links in notification toasts open. ([#146](https://github.com/oodi-dev/oodi/pull/146))
 
 ### Changed
 
@@ -1152,124 +1166,124 @@ setup` installs its status hooks, the btmux skill, and the hook that tells
 
 ### Fixed
 
-- Dictation on iOS. ([#148](https://github.com/btmux-dev/btmux/pull/148))
+- Dictation on iOS. ([#148](https://github.com/oodi-dev/oodi/pull/148))
 
 ## [0.0.206] - 2026-11-16
 
 ### Added
 
-- **Popups.** `btmux popup` runs a program in a terminal over its pane and
+- **Popups.** `oodi popup` runs a program in a terminal over its pane and
   closes it when the program exits; `[[popup]]` binds one to a key.
-  ([#131](https://github.com/btmux-dev/btmux/pull/131))
+  ([#131](https://github.com/oodi-dev/oodi/pull/131))
 - **Agent state from OSC 7501.** Programs can report their own state with
-  program status records. ([#132](https://github.com/btmux-dev/btmux/pull/132))
+  program status records. ([#132](https://github.com/oodi-dev/oodi/pull/132))
 - A menu to shut down the editors, and drag and drop in the desktop app.
-  ([#129](https://github.com/btmux-dev/btmux/pull/129))
+  ([#129](https://github.com/oodi-dev/oodi/pull/129))
 
 ### Changed
 
 - The desktop picker's color scheme matches its window or the system.
-  ([#128](https://github.com/btmux-dev/btmux/pull/128))
+  ([#128](https://github.com/oodi-dev/oodi/pull/128))
 
 ### Fixed
 
 - VS Code's lifecycle, settings sharing, and the window files open in.
-  ([#130](https://github.com/btmux-dev/btmux/pull/130))
+  ([#130](https://github.com/oodi-dev/oodi/pull/130))
 - Unrendered tiles no longer break the agent view's layout.
-  ([#127](https://github.com/btmux-dev/btmux/pull/127))
+  ([#127](https://github.com/oodi-dev/oodi/pull/127))
 - Windows builds no longer include Unix-only upgrade and VS Code items.
-  ([#133](https://github.com/btmux-dev/btmux/pull/133))
+  ([#133](https://github.com/oodi-dev/oodi/pull/133))
 
 ## [0.0.205] - 2026-11-15
 
 ### Added
 
-- Sign up for btmux connect with an invite code.
-  ([#124](https://github.com/btmux-dev/btmux/pull/124))
+- Sign up for oodi connect with an invite code.
+  ([#124](https://github.com/oodi-dev/oodi/pull/124))
 
 ### Changed
 
 - The sign-in page points to enrolling when no passkey exists.
-  ([#125](https://github.com/btmux-dev/btmux/pull/125))
+  ([#125](https://github.com/oodi-dev/oodi/pull/125))
 
 ## [0.0.204] - 2026-11-15
 
 ### Added
 
-- **btmux connect**, in progress: a tunnel to a relay, passkey sign-in, machine
+- **oodi connect**, in progress: a tunnel to a relay, passkey sign-in, machine
   certificates, and its status and passkeys in Settings.
-  ([#115](https://github.com/btmux-dev/btmux/pull/115),
-  [#117](https://github.com/btmux-dev/btmux/pull/117),
-  [#119](https://github.com/btmux-dev/btmux/pull/119),
-  [#122](https://github.com/btmux-dev/btmux/pull/122))
+  ([#115](https://github.com/oodi-dev/oodi/pull/115),
+  [#117](https://github.com/oodi-dev/oodi/pull/117),
+  [#119](https://github.com/oodi-dev/oodi/pull/119),
+  [#122](https://github.com/oodi-dev/oodi/pull/122))
 - Starfish, jellyfish, and seahorses in the aquarium wallpaper.
-  ([#113](https://github.com/btmux-dev/btmux/pull/113))
+  ([#113](https://github.com/oodi-dev/oodi/pull/113))
 
 ### Changed
 
 - Splitting a zoomed pane unzooms it.
-  ([#121](https://github.com/btmux-dev/btmux/pull/121))
+  ([#121](https://github.com/oodi-dev/oodi/pull/121))
 - Embedded assets are cached and compressed.
-  ([#112](https://github.com/btmux-dev/btmux/pull/112))
+  ([#112](https://github.com/oodi-dev/oodi/pull/112))
 - The access token is never accepted over a relay.
-  ([#116](https://github.com/btmux-dev/btmux/pull/116))
+  ([#116](https://github.com/oodi-dev/oodi/pull/116))
 
 ## [0.0.203] - 2026-11-14
 
 ### Added
 
 - Color pickers on Settings' color fields.
-  ([#107](https://github.com/btmux-dev/btmux/pull/107))
+  ([#107](https://github.com/oodi-dev/oodi/pull/107))
 - A pixel-art aquarium wallpaper shader.
-  ([#108](https://github.com/btmux-dev/btmux/pull/108))
+  ([#108](https://github.com/oodi-dev/oodi/pull/108))
 
 ## [0.0.202] - 2026-11-13
 
 ### Added
 
 - Several desktop app windows.
-  ([#105](https://github.com/btmux-dev/btmux/pull/105))
+  ([#105](https://github.com/oodi-dev/oodi/pull/105))
 
 ## [0.0.201] - 2026-11-13
 
 ### Added
 
 - Settings' Save writes to `config.toml`.
-  ([#104](https://github.com/btmux-dev/btmux/pull/104))
+  ([#104](https://github.com/oodi-dev/oodi/pull/104))
 
 ### Changed
 
 - Toasts with an action stay until dismissed.
-  ([#103](https://github.com/btmux-dev/btmux/pull/103))
+  ([#103](https://github.com/oodi-dev/oodi/pull/103))
 
 ## [0.0.200] - 2026-11-12
 
 ### Changed
 
 - The GitHub badge shows for every branch on GitHub, with or without a pull
-  request. ([#102](https://github.com/btmux-dev/btmux/pull/102))
+  request. ([#102](https://github.com/oodi-dev/oodi/pull/102))
 
 ## [0.0.199] - 2026-11-12
 
 ### Added
 
 - Pull request and CI status in the pane corner.
-  ([#100](https://github.com/btmux-dev/btmux/pull/100))
+  ([#100](https://github.com/oodi-dev/oodi/pull/100))
 - Local and remote branches side by side in the branch popup.
-  ([#101](https://github.com/btmux-dev/btmux/pull/101))
+  ([#101](https://github.com/oodi-dev/oodi/pull/101))
 
 ## [0.0.198] - 2026-11-10
 
 ### Added
 
 - **Sandboxed sessions** in a shared Multipass instance.
-  ([#98](https://github.com/btmux-dev/btmux/pull/98))
+  ([#98](https://github.com/oodi-dev/oodi/pull/98))
 - A kill button and tooltips in the agent view.
-  ([#99](https://github.com/btmux-dev/btmux/pull/99))
+  ([#99](https://github.com/oodi-dev/oodi/pull/99))
 
 ## [0.0.197] - 2026-11-09
 
 ### Added
 
 - Claude Code's background shells and monitors in agent status.
-  ([#97](https://github.com/btmux-dev/btmux/pull/97))
+  ([#97](https://github.com/oodi-dev/oodi/pull/97))

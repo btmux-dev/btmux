@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use aws_lc_rs::{aead, digest, hmac, rand};
 use base64::Engine;
 
-pub const SESSION_COOKIE: &str = "__Host-btmux_session";
+pub const SESSION_COOKIE: &str = "__Host-oodi_session";
 pub const SESSION_LIFETIME: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const VERSION: u8 = 1;
 
@@ -51,8 +51,8 @@ impl Keys {
     fn derive(secret: &[u8], rp_id: &str, salt: [u8; 16]) -> Self {
         let root = hmac::Key::new(hmac::HMAC_SHA256, secret);
         let derive = |label: &[u8]| hmac::sign(&root, label);
-        let session = hmac::Key::new(hmac::HMAC_SHA256, derive(b"btmux session v1").as_ref());
-        let ceremony = derive(&[b"btmux ceremony v1".as_slice(), &salt].concat());
+        let session = hmac::Key::new(hmac::HMAC_SHA256, derive(b"oodi session v1").as_ref());
+        let ceremony = derive(&[b"oodi ceremony v1".as_slice(), &salt].concat());
         let ceremony = aead::LessSafeKey::new(
             aead::UnboundKey::new(&aead::AES_256_GCM, ceremony.as_ref()).unwrap(),
         );
@@ -87,7 +87,7 @@ impl Keys {
 
     fn mac_input(&self, payload: &[u8]) -> Vec<u8> {
         let mut input = Vec::with_capacity(32 + self.rp_id.len() + payload.len());
-        input.extend_from_slice(b"btmux-session\0");
+        input.extend_from_slice(b"oodi-session\0");
         input.extend_from_slice(self.rp_id.as_bytes());
         input.push(0);
         input.extend_from_slice(payload);
@@ -120,7 +120,7 @@ impl Keys {
     }
 
     fn aad(&self) -> aead::Aad<Vec<u8>> {
-        let mut aad = b"btmux-ceremony\0".to_vec();
+        let mut aad = b"oodi-ceremony\0".to_vec();
         aad.extend_from_slice(self.rp_id.as_bytes());
         aead::Aad::from(aad)
     }
@@ -214,7 +214,7 @@ mod tests {
 
     #[test]
     fn sessions_verify_until_they_expire() {
-        let keys = keys("laptop.btmux.test");
+        let keys = keys("laptop.oodi.test");
         let credential = credential_digest(b"credential");
         let cookie = keys.sign(credential, 1_000);
         let session = keys.verify(&cookie, 1_000).unwrap();
@@ -234,7 +234,7 @@ mod tests {
 
     #[test]
     fn sessions_resist_tampering_and_other_keys() {
-        let keys = keys("laptop.btmux.test");
+        let keys = keys("laptop.oodi.test");
         let cookie = keys.sign(credential_digest(b"credential"), 1_000);
         let mut bytes = b64().decode(&cookie).unwrap();
         bytes[5] ^= 1;
@@ -242,17 +242,17 @@ mod tests {
         assert!(keys.verify("not base64!", 1_000).is_none());
         assert!(keys.verify("", 1_000).is_none());
         // Another hostname's registration, or a rotated secret.
-        assert!(self::keys("other.btmux.test")
+        assert!(self::keys("other.oodi.test")
             .verify(&cookie, 1_000)
             .is_none());
-        assert!(Keys::derive(&[8u8; 32], "laptop.btmux.test", [1; 16])
+        assert!(Keys::derive(&[8u8; 32], "laptop.oodi.test", [1; 16])
             .verify(&cookie, 1_000)
             .is_none());
     }
 
     #[test]
     fn sealed_state_opens_only_unaltered_here() {
-        let keys = keys("laptop.btmux.test");
+        let keys = keys("laptop.oodi.test");
         let sealed = keys.seal(b"ceremony state");
         assert_eq!(keys.open(&sealed).unwrap(), b"ceremony state");
         assert_ne!(keys.seal(b"ceremony state"), sealed, "nonces repeat");
@@ -260,23 +260,23 @@ mod tests {
         let last = bytes.len() - 1;
         bytes[last] ^= 1;
         assert!(keys.open(&b64().encode(&bytes)).is_none());
-        assert!(self::keys("other.btmux.test").open(&sealed).is_none());
+        assert!(self::keys("other.oodi.test").open(&sealed).is_none());
         assert!(keys.open("short").is_none());
     }
 
     #[test]
     fn secrets_are_private_and_rotate() {
-        let dir = std::env::temp_dir().join(format!("btmux-session-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-session-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let state = dir.join("state.json");
-        let first = Keys::load(&state, "laptop.btmux.test", [1; 16]).unwrap();
+        let first = Keys::load(&state, "laptop.oodi.test", [1; 16]).unwrap();
         let cookie = first.sign(credential_digest(b"c"), 1_000);
         // Another process: sessions carry over, sealed sign-in state doesn't.
         let sealed = first.seal(b"ceremony state");
-        let again = Keys::load(&state, "laptop.btmux.test", [2; 16]).unwrap();
+        let again = Keys::load(&state, "laptop.oodi.test", [2; 16]).unwrap();
         assert!(again.verify(&cookie, 1_000).is_some());
         assert!(again.open(&sealed).is_none());
-        let rotated = Keys::rotate(&state, "laptop.btmux.test", [2; 16]).unwrap();
+        let rotated = Keys::rotate(&state, "laptop.oodi.test", [2; 16]).unwrap();
         assert!(rotated.verify(&cookie, 1_000).is_none());
         #[cfg(unix)]
         {

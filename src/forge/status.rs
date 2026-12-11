@@ -1,5 +1,5 @@
 //! Pull request and CI status of the branches panes are on, from each forge's
-//! CLI, so btmux never reads a credential. Remotes and pushed commits are read
+//! CLI, so oodi never reads a credential. Remotes and pushed commits are read
 //! from the repo on disk; one query per repo covers all its branches (GitHub
 //! and GitLab), else one per repo and branch (Gitea). Polled only while a tab
 //! is connected, sooner while checks run or after a push or fetch moves the
@@ -866,7 +866,7 @@ mod tests {
 
     #[test]
     fn reads_loose_and_packed_refs() {
-        let dir = std::env::temp_dir().join(format!("btmux-github-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-github-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(dir.join("refs/remotes/origin")).unwrap();
         std::fs::write(dir.join("refs/remotes/origin/a"), "aaa\n").unwrap();
         std::fs::write(

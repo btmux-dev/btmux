@@ -6,7 +6,7 @@ import path from 'path';
 // Dev backend runs on 8044 (see `dev_port` in the justfile) so it doesn't
 // clash with a production/service instance on the default 8004. The browser
 // test harness overrides it.
-const backend = `http://localhost:${process.env.BTMUX_BACKEND_PORT ?? 8044}`;
+const backend = `http://localhost:${process.env.OODI_BACKEND_PORT ?? 8044}`;
 
 // Keep only woff2 sources in @font-face rules so fallback formats aren't bundled.
 // `Once` runs before Vite's url-rewriting `Once`, which emits the assets.

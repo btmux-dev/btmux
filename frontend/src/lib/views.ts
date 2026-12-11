@@ -42,9 +42,9 @@ export const workspacePath = (id: number) => `${AGENTS_PATH}/workspaces/${id}`;
 export const epicPath = (id: number) => `${AGENTS_PATH}/epics/${id}`;
 
 // The tab `/agents` opens, per browser.
-const TAB_KEY = 'btmux-agents-tab';
+const TAB_KEY = 'oodi-agents-tab';
 // The Agents path this browser tab showed last, so returning restores the task too.
-const LAST_KEY = 'btmux-last-agents';
+const LAST_KEY = 'oodi-last-agents';
 
 /** Each page's nav title, also its header's. */
 export const AGENTS_PAGE_TITLES: Record<AgentsTab, string> = {
@@ -98,8 +98,8 @@ export function sessionPath(session: SessionState): string {
 export function lastSession(sessions: SessionState[]): SessionState | undefined {
   const byName = (name: string | null) => sessions.find((s) => s.name === name);
   return (
-    byName(sessionStorage.getItem('btmux-last-session')) ??
-    byName(sessionStorage.getItem('btmux-prev-session')) ??
+    byName(sessionStorage.getItem('oodi-last-session')) ??
+    byName(sessionStorage.getItem('oodi-prev-session')) ??
     getSessionMruOrder()
       .map((id) => sessions.find((s) => s.id === id))
       .find((s) => s != null) ??

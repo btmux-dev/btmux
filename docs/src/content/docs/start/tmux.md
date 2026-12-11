@@ -1,10 +1,10 @@
 ---
-title: "btmux for tmux users"
+title: "oodi for tmux users"
 sidebar:
   order: 5
 ---
 
-Most default keys match tmux. btmux uses `Ctrl+A` for the prefix. Set
+Most default keys match tmux. oodi uses `Ctrl+A` for the prefix. Set
 `prefix = "C-b"` for tmux's default.
 
 ## Same as tmux
@@ -22,7 +22,7 @@ Most default keys match tmux. btmux uses `Ctrl+A` for the prefix. Set
 
 ## Same key, different meaning
 
-| Key     | tmux        | btmux                                             |
+| Key     | tmux        | oodi                                             |
 | ------- | ----------- | ------------------------------------------------- |
 | `w`     | choose-tree | recent windows (live thumbnails)                  |
 | `s`     | choose-tree | session/window switcher                           |
@@ -33,7 +33,7 @@ Most default keys match tmux. btmux uses `Ctrl+A` for the prefix. Set
 | `l`     | last-window | pane right (`h` `j` `k` too); last-window unbound |
 | `/`     | describe key | search the scrollback                            |
 | `]`     | paste buffer | pastes the system clipboard                      |
-| `:`     | command prompt | command palette of btmux commands              |
+| `:`     | command prompt | command palette of oodi commands              |
 | `C`     | (unbound)   | new session (prompts for name)                    |
 | `g` `a` | (unbound)   | Git mode, Agents view                             |
 | `A`     | (unbound)   | new [chat](../agents/chat.md) beside this pane    |
@@ -69,18 +69,18 @@ Rebind any of them under [`[keys]`](../configuration/keybindings.md).
   [macOS editing keys](../configuration/keybindings.md#macos-editing-keys).
 - **`[keys]`.** Each action has one key. Overriding it moves the action off its
   default key rather than adding a second one.
-- **Popups.** `btmux display-popup` (or `popup`) takes `-t -d -e -T -E` and
+- **Popups.** `oodi display-popup` (or `popup`) takes `-t -d -e -T -E` and
   closes when its program exits. Several arguments run as a program, not a
   shell command. Bind one with `[[popup]]` in `config.toml`. See
   [Popups](../automation/popups.md).
 
 ## Not available
 
-- Copy mode and paste buffers (`=`, `#`). Select with the mouse; btmux has no
+- Copy mode and paste buffers (`=`, `#`). Select with the mouse; oodi has no
   buffer stack.
-- tmux commands in `:`. The prompt is a palette of btmux commands, such as
+- tmux commands in `:`. The prompt is a palette of oodi commands, such as
   `select-layout-*`, not `split-window -h` or `resize-pane -R 5`. From a shell,
-  the [`btmux` command](../automation/cli.md) has a subset of tmux's.
+  the [`oodi` command](../automation/cli.md) has a subset of tmux's.
 - `d` detach, `!` break-pane, `.` move-window, `'` select window by prompt,
   `i` display message, `r` refresh, `C-o` rotate, `M-1`..`M-5` layouts.
 - `bind-key`, `set-option` and a `.tmux.conf`; configuration is `config.toml`.

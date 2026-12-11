@@ -396,13 +396,13 @@ mod tests {
             environment: [("A".to_string(), "1".to_string())].into(),
             ..Default::default()
         };
-        let args = sandbox_args("btmux-sandbox", std::path::Path::new("/w"), &config);
+        let args = sandbox_args("oodi-sandbox", std::path::Path::new("/w"), &config);
         let args: Vec<_> = args.iter().map(|a| a.to_str().unwrap()).collect();
         assert_eq!(
             args,
             [
                 "exec",
-                "btmux-sandbox",
+                "oodi-sandbox",
                 "--working-directory",
                 "/w",
                 "--",
@@ -423,22 +423,22 @@ mod tests {
         // Prints each argument with the shell's printf, the same everywhere.
         let (dir, tool) = crate::health::tests::test_script(r#"printf '%s|' "$@""#, 0o755);
         let config = LanguageServerConfig {
-            command: "btmux_roslyn_test_function".into(),
+            command: "oodi_roslyn_test_function".into(),
             fallbacks: vec![
-                "btmux-no-such-server".into(),
+                "oodi-no-such-server".into(),
                 tool.to_str().unwrap().into(),
                 "false".into(),
             ],
             args: vec!["--".into(), "a b".into()],
             ..Default::default()
         };
-        let args = sandbox_args("btmux-sandbox", std::path::Path::new("/w"), &config);
+        let args = sandbox_args("oodi-sandbox", std::path::Path::new("/w"), &config);
         let bash = args.iter().position(|a| a == "bash").unwrap();
         let output = std::process::Command::new("bash")
             .env_remove("BASH_ENV")
             .arg("-c")
             .arg(format!(
-                "btmux_roslyn_test_function() {{ :; }}\n{}",
+                "oodi_roslyn_test_function() {{ :; }}\n{}",
                 args[bash + 2].to_str().unwrap()
             ))
             .args(&args[bash + 3..])
@@ -448,10 +448,10 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&output.stdout), "--|a b|");
         // None found: the command's own "not found".
         let config = LanguageServerConfig {
-            fallbacks: vec!["btmux-no-such-either".into()],
+            fallbacks: vec!["oodi-no-such-either".into()],
             ..config
         };
-        let args = sandbox_args("btmux-sandbox", std::path::Path::new("/w"), &config);
+        let args = sandbox_args("oodi-sandbox", std::path::Path::new("/w"), &config);
         let status = std::process::Command::new("bash")
             .env_remove("BASH_ENV")
             .args(["-c"])
@@ -472,7 +472,7 @@ mod tests {
             ..Default::default()
         };
         // No shell asked, as the shell would fail.
-        let found = locate(&config, "/btmux-no-such-shell").await;
+        let found = locate(&config, "/oodi-no-such-shell").await;
         assert_eq!(found, Some((tool.clone(), None)));
         // Missing, or not executable.
         let (other, script) = crate::health::tests::test_script("exit 0", 0o644);
@@ -481,7 +481,7 @@ mod tests {
                 command: path.to_str().unwrap().into(),
                 ..Default::default()
             };
-            assert_eq!(locate(&config, "/btmux-no-such-shell").await, None);
+            assert_eq!(locate(&config, "/oodi-no-such-shell").await, None);
         }
         std::fs::remove_dir_all(other).unwrap();
         std::fs::remove_dir_all(dir).unwrap();

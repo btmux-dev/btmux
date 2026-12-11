@@ -160,7 +160,7 @@ test('default colors query Normal and fall back to the theme', () => {
   grid.redraw([['default_colors_set', [0xaaaaaa, 0x000000, 0xff0000, 0, 0]], ['flush', []]]);
   expect(queried).toBe(1);
   expect(grid.attrStyle(0)).toEqual({});
-  // Normal has a guifg but no guibg: Neovim's black is replaced by the btmux theme.
+  // Normal has a guifg but no guibg: Neovim's black is replaced by the oodi theme.
   grid.setNormal({ fg: 0xaaaaaa });
   canvas.calls = [];
   grid.redraw([['flush', []]]);

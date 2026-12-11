@@ -1,4 +1,4 @@
-//! TCP ports that a pane's programs listen on, for `btmux forward`, and which
+//! TCP ports that a pane's programs listen on, for `oodi forward`, and which
 //! program accepted a connection the server made to one.
 
 use std::collections::HashMap;
@@ -108,7 +108,7 @@ struct Socket {
     pid: Option<u32>,
 }
 
-/// The `btmux forward` process asking, and where it listens, so the server
+/// The `oodi forward` process asking, and where it listens, so the server
 /// never forwards to the forward itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Forwarder {
@@ -467,7 +467,7 @@ mod tests {
             // Pid 10 is the pane's shell, 11 its child; 20 is elsewhere.
             parents: HashMap::from([(11, 10), (20, 1)]),
             sessions: HashMap::new(),
-            names: HashMap::from([(20, "btmux".into())]),
+            names: HashMap::from([(20, "oodi".into())]),
         }
     }
 
@@ -506,7 +506,7 @@ mod tests {
             "127.0.0.1:8125",
         )
         .unwrap_err();
-        assert!(shadowed.contains("btmux (pid 20)"), "{shadowed}");
+        assert!(shadowed.contains("oodi (pid 20)"), "{shadowed}");
         // Unknown owners and vanished listeners are refused.
         assert!(
             check(vec![listen("127.0.0.1:8125", None)], "127.0.0.1:8125")

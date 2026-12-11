@@ -1,5 +1,5 @@
 //! What agents are told at each step. They end every step with
-//! `btmux task report`, which is how the runner knows a step is done.
+//! `oodi task report`, which is how the runner knows a step is done.
 
 use super::{trimmed, Placed, Questions, Reviser, Step, StepKind};
 pub use crate::epics::context::Context;
@@ -8,17 +8,17 @@ use crate::forge::Forge;
 /// The current step's number, so a late report can't end a later one.
 fn report_done(task: &Placed) -> String {
     let step = task.steps.len();
-    format!("btmux task report done --step {step} <<'EOF'\n<summary>\nEOF")
+    format!("oodi task report done --step {step} <<'EOF'\n<summary>\nEOF")
 }
 
 fn report_findings(task: &Placed) -> String {
     let step = task.steps.len();
-    format!("btmux task report findings --step {step} <<'EOF'\n<findings>\nEOF")
+    format!("oodi task report findings --step {step} <<'EOF'\n<findings>\nEOF")
 }
 
 fn header(task: &Placed, role: &str, epic: &Context) -> String {
     let mut text = format!(
-        "You are the {role} for btmux task {}: {}\n\n",
+        "You are the {role} for oodi task {}: {}\n\n",
         task.id, task.title
     );
     if task.body.is_empty() {
@@ -113,7 +113,7 @@ fn plan_report_block(task: &Placed, tag: &str, text: &str, max: usize) -> String
     let mut block = format!("<{tag}>\n{excerpt}\n</{tag}>");
     if text.trim().len() > max {
         block.push_str(&format!(
-            "\nRead the full {tag} with `btmux task show {}`.",
+            "\nRead the full {tag} with `oodi task show {}`.",
             task.id
         ));
     }
@@ -141,8 +141,8 @@ const CRITERIA: &str = "whether it does what the task asks, correctness, edge ca
 handling, tests, and code quality. Verify your findings rather than guessing.";
 
 const TAIL: &str = "Stay on the task's branch: don't create or switch to another. Write the task number without `#` in commits and reports (\"task 12\", not \
-\"#12\"): forges link `#12` to issue or pull request 12. Run `btmux` as `\"$BTMUX_BIN\"` if \
-it isn't on PATH. The report is how btmux knows you're finished, so always end with it, then \
+\"#12\"): forges link `#12` to issue or pull request 12. Run `oodi` as `\"$OODI_BIN\"` if \
+it isn't on PATH. The report is how oodi knows you're finished, so always end with it, then \
 stop.";
 
 fn diff(task: &Placed) -> String {
@@ -212,14 +212,14 @@ fn adopt(task: &Placed, step: &Step, epic: &Context) -> String {
         .map(|w| format!(" (workspace W{})", w.id))
         .unwrap_or_default();
     format!(
-        "The work in this worktree{workspace} is now btmux task {}. Carry it on with what you \
+        "The work in this worktree{workspace} is now oodi task {}. Carry it on with what you \
 know of it so far; what you did here already counts toward the task.\n\n{}",
         task.id,
         start(task, step, epic)
     )
 }
 
-/// Whether the implementer names the branch: only one btmux made and named,
+/// Whether the implementer names the branch: only one oodi made and named,
 /// such as `task-N` or a workspace's `ws-N`, not one the user asked for,
 /// checked out, or named before promoting its workspace.
 fn names_branch(task: &Placed) -> bool {
@@ -257,7 +257,7 @@ fn fix_checks(task: &Placed, step: &Step) -> String {
         list.push_str(&format!("- and {} more\n", failed.len() - MAX_CHECKS));
     }
     if list.is_empty() {
-        list.push_str("(btmux couldn't tell which ones)\n");
+        list.push_str("(oodi couldn't tell which ones)\n");
     }
     let (change, how) = match forge {
         Forge::Github => {
@@ -297,7 +297,7 @@ jobs, and `glab ci trace <job id> --repo {repo}` prints a job's log"
         "Checks failed on {change} for task {}:\n\n{list}\n\
 Find out why: {how}. Reproduce the failure locally where you can.\n\n\
 If the change caused it, fix it, commit with clear messages, and leave the working tree clean. \
-Don't push: btmux does, and the checks run again. If the failure isn't caused by the change, \
+Don't push: oodi does, and the checks run again. If the failure isn't caused by the change, \
 such as a flaky test, an outage, or missing secrets, don't change anything, and say so in \
 your summary. {ask}\n\n\
 When you're finished, report what you found and fixed:\n\n{done}\n\n{TAIL}\n",
@@ -331,7 +331,7 @@ can't merge it.\n\n\
 Run `git fetch origin refs/heads/{base}` and `git merge FETCH_HEAD`, then resolve each conflict \
 so that both the task's changes and those made on `{base}` keep working. Run the tests where the \
 project has them, commit the merge, and leave the working tree clean. Don't rebase or amend \
-commits already pushed: btmux pushes without force. Don't push either: btmux does, and the \
+commits already pushed: oodi pushes without force. Don't push either: oodi does, and the \
 checks run again. {ask}\n\n\
 When you're finished, report how you resolved the conflicts:\n\n{done}\n\n{TAIL}\n",
         task.id,
@@ -391,7 +391,7 @@ number, for example `git branch -m {}-fix-login-timeout`.",
     format!(
         "{branch}\n\n\
 Implement the task completely, with tests where the project has them. Commit your work with \
-clear messages and leave the working tree clean. Don't push or open a pull request: btmux \
+clear messages and leave the working tree clean. Don't push or open a pull request: oodi \
 does that, using your summary as the pull request's description.\n\n{ask}\n\n\
 When you're finished, report a summary of what you changed and why, written as a pull \
 request description:\n\n{done}\n\n{TAIL}{next}\n"
@@ -444,7 +444,7 @@ Don't change any files.\n\n"
     ));
     match plan_block(task) {
         Some(plan) => text.push_str(&format!("The plan:\n\n{plan}\n\n")),
-        None => text.push_str("btmux has no plan to show you: plan the task yourself.\n\n"),
+        None => text.push_str("oodi has no plan to show you: plan the task yourself.\n\n"),
     }
     if reports_findings(task, step) {
         text.push_str(&format!(
@@ -596,7 +596,7 @@ pub fn nudge(task: &Placed, step: &Step) -> String {
         Questions::Decide => questions(task, step),
     };
     format!(
-        "btmux is waiting for you to finish this step of task {}. If you're done, report \
+        "oodi is waiting for you to finish this step of task {}. If you're done, report \
 with {report}. {waiting}",
         task.id
     )
@@ -725,7 +725,7 @@ mod tests {
         assert!(text.contains("task 12: Fix login"));
         assert!(text.contains("Logins time out."));
         assert!(text.contains("git branch -m 12-"));
-        assert!(text.contains("btmux task report done"));
+        assert!(text.contains("oodi task report done"));
     }
 
     #[test]
@@ -737,14 +737,14 @@ mod tests {
         let mut step = Step::new(StepKind::Implement, None, task.implementer.clone());
         step.adopted = true;
         let text = follow_up(&task, &step);
-        assert!(text.starts_with("The work in this worktree (workspace W3) is now btmux task 12."));
-        assert!(text.contains("You are the implementer for btmux task 12"));
-        // Named like a task's, as btmux named it.
+        assert!(text.starts_with("The work in this worktree (workspace W3) is now oodi task 12."));
+        assert!(text.contains("You are the implementer for oodi task 12"));
+        // Named like a task's, as oodi named it.
         assert!(text.contains("git branch -m 12-"));
-        // As is one btmux named around an existing `ws-3`.
+        // As is one oodi named around an existing `ws-3`.
         task.workspace.as_mut().unwrap().branch = Some("ws-3-2".into());
         assert!(start(&task, &step).contains("git branch -m 12-"));
-        // A name the user asked for stays, even btmux's pattern.
+        // A name the user asked for stays, even oodi's pattern.
         let ws = task.workspace.as_mut().unwrap();
         ws.branch = Some("ws-3".into());
         ws.requested_branch = Some("ws-3".into());
@@ -917,8 +917,8 @@ mod tests {
         let review = Step::new(StepKind::Review, Some(0), task.implementer.clone());
         task.steps = vec![implement, review.clone()];
         for text in [start(&task, &review), nudge(&task, &review)] {
-            assert!(text.contains("btmux task report done --step 2 <<"));
-            assert!(text.contains("btmux task report findings --step 2 <<"));
+            assert!(text.contains("oodi task report done --step 2 <<"));
+            assert!(text.contains("oodi task report findings --step 2 <<"));
         }
     }
 
@@ -978,11 +978,11 @@ mod tests {
         let step = Step::new(StepKind::Plan, None, task.implementer.clone());
         task.steps.push(step.clone());
         let text = start(&task, &step);
-        assert!(text.contains("You are the planner for btmux task 12"));
+        assert!(text.contains("You are the planner for oodi task 12"));
         assert!(text.contains("Don't change any files"));
         assert!(text.contains("you may be asked to revise it"));
         assert!(text.contains("an implementer follows it"));
-        assert!(text.contains("btmux task report done --step 1"));
+        assert!(text.contains("oodi task report done --step 1"));
         task.planner_implements = true;
         assert!(start(&task, &step).contains("you implement it yourself"));
     }
@@ -1029,7 +1029,7 @@ mod tests {
         *findings = "é".repeat(crate::pty::MAX_INPUT / 2);
         let text = follow_up(&task, &step);
         assert!(text.len() + "\x1b[200~\x1b[201~".len() <= crate::pty::MAX_INPUT);
-        assert!(text.contains("btmux task show 12"));
+        assert!(text.contains("oodi task show 12"));
     }
 
     #[test]

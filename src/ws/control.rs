@@ -567,7 +567,7 @@ async fn handle_command(
 
     // Browser settings (color scheme, font, general settings, shader) are session-only:
     // they're layered over the on-disk config in memory and broadcast to every
-    // tab, but config.toml is left untouched, so they last until btmux restarts
+    // tab, but config.toml is left untouched, so they last until oodi restarts
     // or the config file is reloaded.
     if let ClientMessage::UpdateConfig { update } = &cmd {
         let mut update = update.clone();
@@ -1456,7 +1456,7 @@ pub enum ServerMessage {
     Update {
         status: Option<crate::update_check::UpdateStatus>,
     },
-    /// Sent on connect and on change while btmux connect is set up.
+    /// Sent on connect and on change while oodi connect is set up.
     Connect {
         status: crate::connect::status::ConnectStatus,
     },
@@ -1569,7 +1569,7 @@ mod tests {
         .await
         .ok()
         .flatten();
-        let file = std::env::temp_dir().join(format!("btmux-{}' test.txt", Uuid::new_v4()));
+        let file = std::env::temp_dir().join(format!("oodi-{}' test.txt", Uuid::new_v4()));
         std::fs::write(&file, "one\ntwo\nthree\n").unwrap();
         let opened = if let Some(addr) = detected {
             let path = file.to_str().unwrap();

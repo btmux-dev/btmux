@@ -202,7 +202,7 @@ export function CompactionCard({ epic, compaction, busy, onAccept, onDiscard, on
       {compaction.error && (
         <Banner
           status="warning"
-          title={closing ? 'Cleaning up failed, and btmux keeps trying' : 'The compaction stopped short'}
+          title={closing ? 'Cleaning up failed, and oodi keeps trying' : 'The compaction stopped short'}
           description={compaction.error}
         />
       )}

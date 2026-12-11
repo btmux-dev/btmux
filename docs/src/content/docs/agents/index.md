@@ -5,7 +5,7 @@ sidebar:
   label: "Overview"
 ---
 
-btmux tracks Claude Code, Codex, Gemini CLI, Antigravity CLI, Grok Build, and
+oodi tracks Claude Code, Codex, Gemini CLI, Antigravity CLI, Grok Build, and
 OpenCode in your panes so you can see which agents need attention. It can
 also run them for you:
 
@@ -14,74 +14,74 @@ also run them for you:
   questions it asks you.
 - A [task](tasks.md) hands a change to agents from start to finish: an
   optional plan, the implementation in a worktree of its own, review stages,
-  and a pull request that btmux merges once checks pass, or you do.
+  and a pull request that oodi merges once checks pass, or you do.
 
-<btmux-demo name="agents" label="Demo: three agents in split panes, approving a permission request from the Agents view, and jumping to a finished agent"></btmux-demo>
+<oodi-demo name="agents" label="Demo: three agents in split panes, approving a permission request from the Agents view, and jumping to a finished agent"></oodi-demo>
 
 ## Setup
 
-Run this once to set up every agent btmux finds (Claude Code, Codex, Gemini
+Run this once to set up every agent oodi finds (Claude Code, Codex, Gemini
 CLI, Antigravity CLI, and Grok Build):
 
 ```sh
-btmux skill setup
+oodi skill setup
 ```
 
 It installs, for each agent:
 
-- **Status hooks**, which report the agent's state to btmux for more reliable
+- **Status hooks**, which report the agent's state to oodi for more reliable
   status, notifications, and completion messages than detection by process
   and screen alone.
 - **A skill**, for Claude Code, Codex, Antigravity CLI, and Grok Build, that teaches the
-  agent to use btmux: to open windows and panes, run commands there and read
+  agent to use oodi: to open windows and panes, run commands there and read
   their output, ask you with [widgets](../automation/widgets.md), and
-  coordinate other agents. It goes in `~/.claude/skills/btmux` for Claude
-  Code (under `CLAUDE_CONFIG_DIR` if set), `~/.gemini/config/skills/btmux`
-  for Antigravity CLI, and `~/.agents/skills/btmux` for Codex, Grok Build,
-  and other agents, and tells the agent to read the guide `btmux skill show`
+  coordinate other agents. It goes in `~/.claude/skills/oodi` for Claude
+  Code (under `CLAUDE_CONFIG_DIR` if set), `~/.gemini/config/skills/oodi`
+  for Antigravity CLI, and `~/.agents/skills/oodi` for Codex, Grok Build,
+  and other agents, and tells the agent to read the guide `oodi skill show`
   prints.
 - **A context hook**, for the same agents but Grok Build, that tells the agent
-  at the start of each session which btmux session, window, and pane it runs
+  at the start of each session which oodi session, window, and pane it runs
   in. Grok Build's session start hooks can't add to its context.
 
-The skill and the context hook get their text from the installed `btmux` when
-the agent uses them, so upgrading btmux updates what agents are told. Hooks
+The skill and the context hook get their text from the installed `oodi` when
+the agent uses them, so upgrading oodi updates what agents are told. Hooks
 are merged into the agent's settings, leaving your own hooks alone. Running
-setup again is safe and updates what an older btmux installed.
+setup again is safe and updates what an older oodi installed.
 
 | Command               | Does                                         |
 | --------------------- | -------------------------------------------- |
-| `btmux skill setup`   | Install or update everything above           |
-| `btmux skill status`  | Show what is installed for each agent        |
-| `btmux skill remove`  | Remove it, leaving your other hooks alone    |
-| `btmux skill show`    | Print the guide                              |
+| `oodi skill setup`   | Install or update everything above           |
+| `oodi skill status`  | Show what is installed for each agent        |
+| `oodi skill remove`  | Remove it, leaving your other hooks alone    |
+| `oodi skill show`    | Print the guide                              |
 
 `setup` and `remove` take `--agent claude`, `codex`, `gemini`, `agy`, or `grok`
 (repeatable), `--dry-run` to report what would change, and `--json`. With no
 agent found, setup puts the skill alone in `~/.agents/skills`. Removing one
 agent keeps a skill in `~/.agents/skills` while another agent set up for
-btmux reads it. A `btmux` skill
-that btmux didn't install is left alone and reported as a conflict, and the
+oodi reads it. An `oodi` skill
+that oodi didn't install is left alone and reported as a conflict, and the
 context hook isn't added; `--force` moves the skill to the trash and replaces
 it.
 
 Restart running agents to load new hooks. Codex also skips new and changed
-hooks until you trust them: run `/hooks` in Codex and trust btmux's after
+hooks until you trust them: run `/hooks` in Codex and trust oodi's after
 setup, and again after an upgrade changes them.
 
 Antigravity CLI's hooks go in `~/.gemini/config/hooks.json`, as hooks named
-`btmux` and `btmux-context` beside your own. A hook of yours with one of those
-names is left alone and reported as a conflict, and turning btmux's off with
+`oodi` and `oodi-context` beside your own. A hook of yours with one of those
+names is left alone and reported as a conflict, and turning oodi's off with
 `"enabled": false` survives setup. Antigravity has no hook for permission
-requests, so btmux sees those on the screen.
+requests, so oodi sees those on the screen.
 
-Grok Build's hooks go in `~/.grok/hooks/btmux.json`. Grok Build also runs Claude Code's hooks, and runs a command named in
+Grok Build's hooks go in `~/.grok/hooks/oodi.json`. Grok Build also runs Claude Code's hooks, and runs a command named in
 both only once, so its hooks are the same commands as Claude Code's. Grok
 Build also reports its state itself, through the
 [program status](detection.md) protocol.
 
 To paste the status hooks yourself instead, print them with
-`btmux generate-claude-code-hooks`, `generate-codex-hooks`,
+`oodi generate-claude-code-hooks`, `generate-codex-hooks`,
 `generate-gemini-cli-hooks`, `generate-antigravity-hooks`, or
 `generate-grok-hooks`.
 
@@ -92,18 +92,18 @@ pane that started it. Run `codex --no-daemon` to report to the right pane.
 
 ## Skills
 
-The repository has a skill for agents running in btmux:
-[`btmux`](../../../../../skills/btmux/SKILL.md), for using btmux from the
+The repository has a skill for agents running in oodi:
+[`oodi`](../../../../../skills/oodi/SKILL.md), for using oodi from the
 shell: panes, windows, other agents, tasks, and the user.
 
-`btmux skill setup` installs it (see [Setup](#setup)), and it follows
+`oodi skill setup` installs it (see [Setup](#setup)), and it follows
 upgrades. To install it as a copy instead, run:
 
 ```sh
-npx skills add btmux-dev/btmux
+npx skills add oodi-dev/oodi
 ```
 
-It asks which agents to add it for. A copy doesn't change when btmux does; run
+It asks which agents to add it for. A copy doesn't change when oodi does; run
 the command again to update it.
 
 ## States
@@ -115,19 +115,19 @@ the command again to update it.
 | **blocked** | Waiting for you: a permission request or a question           |
 | **done**    | The turn finished and you haven't looked yet                  |
 | **idle**    | Waiting for a prompt                                          |
-| **unknown** | An agent is running, but btmux can't tell what it is doing    |
+| **unknown** | An agent is running, but oodi can't tell what it is doing    |
 
 The state appears as a badge on the pane, and the status bar marks windows
 with a working agent. `done` becomes `idle` once you view the pane. Work an
 agent leaves running between turns, such as Claude Code's background shells,
 is shown beside the state. An agent at its prompt with such work is
 **waiting**, since it starts again by itself once the work ends: `waiting on
-2 shells, 1 monitor`. `btmux wait` and `wait_for_agent` keep waiting through
+2 shells, 1 monitor`. `oodi wait` and `wait_for_agent` keep waiting through
 it.
 
 ## Agents view
 
-btmux has two views, listed under **Views** at the top of the side nav:
+oodi has two views, listed under **Views** at the top of the side nav:
 **Panes**, your sessions' terminals, and **Agents**, which shows what your
 agents and [tasks](tasks.md) are doing. A badge on **Agents** counts the
 tasks and agents that need you. `<prefix> + a` switches between the two,
@@ -169,7 +169,7 @@ a count of what it holds that's still open:
 | **Needs you**              | The tasks waiting on you: the Tasks page, filtered       | Tasks needing you           |
 | [Epics](epics.md)          | Groups of tasks with shared docs                         | Open epics                  |
 | [Tasks](tasks.md)          | Every task, with its steps and agents                    | Unfinished tasks            |
-| [Workspaces](workspaces.md) | Worktrees btmux set up for tasks, planners, and you     | Active workspaces           |
+| [Workspaces](workspaces.md) | Worktrees oodi set up for tasks, planners, and you     | Active workspaces           |
 | **Live panes**             | Every agent, with live tiles of the ones you pick        | Agents                      |
 | [Usage](usage.md)          | Tokens, cost, and plan limits                            |                             |
 
@@ -211,7 +211,7 @@ can bookmark one:
 | `/agents`            | The page you showed last (Tasks at first) |
 
 `start-view = "agents"` opens the Agents view when the address names no
-session or view, such as when you open btmux at `/`.
+session or view, such as when you open oodi at `/`.
 
 The Live panes page lists every agent on the server, grouped by state with the most urgent first: **blocked**, then
 **done**, **working**, **waiting**, and **idle**. Within a group, the agent
@@ -267,7 +267,7 @@ marked, to tick again only if it didn't.
 
 ## Notifications
 
-btmux notifies you when an agent gets blocked, fails, or finishes. A turn
+oodi notifies you when an agent gets blocked, fails, or finishes. A turn
 that ends with background work running notifies only if the agent doesn't
 start again by itself: while it is **waiting**, the notification is held (up
 to 10 minutes), and the turn it resumes notifies instead. A
@@ -281,7 +281,7 @@ the task notifies when it needs you.
   in any of them or its agent is working again. With two or more toasts,
   **Dismiss all** above them, or `dismiss-notifications` in the command
   palette, clears them all.
-- **An OS notification** while the btmux window is hidden or unfocused. The
+- **An OS notification** while the oodi window is hidden or unfocused. The
   first one offers to enable them, because browsers only grant the permission
   from a click. With several tabs or the desktop app connected, only the one
   you focused most recently notifies.
@@ -293,7 +293,7 @@ os-level = "attention"   # lowest level shown: info, success, attention, error
 ```
 
 Your own scripts can notify too, with
-[`btmux send-notification`](../automation/notifications.md).
+[`oodi send-notification`](../automation/notifications.md).
 
 ## More
 

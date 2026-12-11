@@ -1,6 +1,6 @@
 # Recorded from the real CLI (claude 2.1.337: a turn, /compact, a turn, /clear, a turn), scrubbed: ids renumbered, paths shortened, noise dropped.
->> {"type": "control_request", "request_id": "btmux-init", "request": {"subtype": "initialize"}}
-<< {"type": "control_response", "response": {"subtype": "success", "request_id": "btmux-init", "response": {"commands": [{"name": "compact", "description": "Clear conversation history but keep a summary in context"}, {"name": "clear", "description": "Clear conversation history and free up context"}], "claude_code_version": "2.1.337", "current_permission_mode": "default"}, "pending_permission_requests": [], "pending_user_dialog_requests": []}}
+>> {"type": "control_request", "request_id": "oodi-init", "request": {"subtype": "initialize"}}
+<< {"type": "control_response", "response": {"subtype": "success", "request_id": "oodi-init", "response": {"commands": [{"name": "compact", "description": "Clear conversation history but keep a summary in context"}, {"name": "clear", "description": "Clear conversation history and free up context"}], "claude_code_version": "2.1.337", "current_permission_mode": "default"}, "pending_permission_requests": [], "pending_user_dialog_requests": []}}
 >> {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "Reply with exactly: hello there"}]}, "parent_tool_use_id": null, "session_id": ""}
 << {"type": "system", "subtype": "init", "cwd": "/work", "session_id": "00000000-0000-4000-8000-000000000002", "model": "claude-haiku-5-5", "permissionMode": "default", "slash_commands": ["compact", "clear"]}
 << {"type": "system", "subtype": "status", "status": "requesting", "session_id": "00000000-0000-4000-8000-000000000002"}

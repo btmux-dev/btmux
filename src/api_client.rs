@@ -42,7 +42,7 @@ pub async fn request_with_status(
         .request(method, format!("{url}{path}"))
         .bearer_auth(token);
     // Which pane asks, as task creation checks.
-    if let Some(pane) = std::env::var("BTMUX_PANE_ID")
+    if let Some(pane) = std::env::var("OODI_PANE_ID")
         .ok()
         .and_then(|pane| pane.parse::<uuid::Uuid>().ok())
     {

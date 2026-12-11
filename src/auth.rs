@@ -26,7 +26,7 @@ pub struct Auth {
     cookie_name: String,
     /// One-time codes that sign in another device through `/pair`.
     pairing_codes: Mutex<Vec<(String, Instant)>>,
-    /// The only origin relayed requests may come from: the btmux connect
+    /// The only origin relayed requests may come from: the oodi connect
     /// registration's. Without one, relayed requests are refused.
     relayed_origin: RwLock<Option<String>>,
     /// Passkey sign-in for relayed requests.
@@ -70,7 +70,7 @@ impl Auth {
     ) -> Result<Self, String> {
         if !crate::discovery::valid_token(&token) {
             return Err(
-                "BTMUX_AUTH_TOKEN must contain at least 4 ASCII letters, digits, '-' or '_'".into(),
+                "OODI_AUTH_TOKEN must contain at least 4 ASCII letters, digits, '-' or '_'".into(),
             );
         }
         let mut urls = public_urls.to_vec();
@@ -99,7 +99,7 @@ impl Auth {
         Ok(Self {
             token,
             origins: RwLock::new(origins),
-            cookie_name: format!("btmux_auth_{port}"),
+            cookie_name: format!("oodi_auth_{port}"),
             pairing_codes: Mutex::new(Vec::new()),
             relayed_origin: RwLock::new(None),
             passkeys: OnceLock::new(),
@@ -114,7 +114,7 @@ impl Auth {
         self.passkeys.get()
     }
 
-    /// Accept relayed requests for the btmux connect registration's origin.
+    /// Accept relayed requests for the oodi connect registration's origin.
     pub fn set_relayed_origin(&self, url: &str) -> Result<(), String> {
         let origin = parse_origin(url)?;
         *self.relayed_origin.write().unwrap() = Some(origin);
@@ -275,7 +275,7 @@ pub async fn protect(State(auth): State<Arc<Auth>>, request: Request, next: Next
         };
         let mut request = request;
         // Guest pids name no host process.
-        request.headers_mut().remove("x-btmux-agent-pid");
+        request.headers_mut().remove("x-oodi-agent-pid");
         request.extensions_mut().insert(GuestRequest(pane));
         return next.run(request).await;
     }
@@ -283,14 +283,14 @@ pub async fn protect(State(auth): State<Arc<Auth>>, request: Request, next: Next
         if let Some(response) = return_same_site(&request) {
             return response;
         }
-        let mut response = (StatusCode::UNAUTHORIZED, "Use your btmux access token as the password. The token file location is printed when the server starts.").into_response();
+        let mut response = (StatusCode::UNAUTHORIZED, "Use your oodi access token as the password. The token file location is printed when the server starts.").into_response();
         if !request.uri().path().starts_with("/api/")
             && !request.uri().path().starts_with("/ws/")
             && !request.uri().path().starts_with("/mcp")
         {
             response.headers_mut().insert(
                 header::WWW_AUTHENTICATE,
-                "Basic realm=\"btmux\", charset=\"UTF-8\"".parse().unwrap(),
+                "Basic realm=\"oodi\", charset=\"UTF-8\"".parse().unwrap(),
             );
         }
         return response;
@@ -306,7 +306,7 @@ pub async fn protect(State(auth): State<Arc<Auth>>, request: Request, next: Next
     response
 }
 
-/// Requests through a btmux connect relay. The access token never works here,
+/// Requests through an oodi connect relay. The access token never works here,
 /// in any form: whoever has the link reaches the internet-facing hostname, so
 /// signing in takes a passkey enrolled on this machine (`connect::passkeys`),
 /// which yields a session cookie.
@@ -407,7 +407,7 @@ fn relayed_unauthorized() -> Response {
 
 fn mark_relayed_unauthorized(headers: &mut HeaderMap) {
     headers.insert(
-        HeaderName::from_static("x-btmux-login"),
+        HeaderName::from_static("x-oodi-login"),
         HeaderValue::from_static("passkey"),
     );
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -472,15 +472,15 @@ const PAIR_PAGE: &str = r#"<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>Sign in to btmux</title>
+<title>Sign in to oodi</title>
 <style>
   body { font: 16px system-ui, sans-serif; display: grid; place-items: center; min-height: 90vh; margin: 0 1em; }
   main { text-align: center; }
   button { font: inherit; padding: 0.6em 2em; border-radius: 8px; cursor: pointer; }
 </style>
 <main>
-  <h1>Sign in to btmux</h1>
-  <p>This browser will be signed in to the btmux server that issued this link.</p>
+  <h1>Sign in to oodi</h1>
+  <p>This browser will be signed in to the oodi server that issued this link.</p>
   <form method="post" action="/pair">
     <input type="hidden" name="code" value="CODE">
     <button autofocus>Sign in</button>
@@ -568,15 +568,15 @@ pub fn routes(auth: Arc<Auth>) -> Router {
 /// Persist a per-profile random credential with owner-only permissions. Never
 /// print the credential or put it in URLs, browser history, or access logs.
 pub fn load_token(state_path: Option<&Path>) -> Result<String, String> {
-    let token = if let Ok(token) = std::env::var("BTMUX_AUTH_TOKEN") {
+    let token = if let Ok(token) = std::env::var("OODI_AUTH_TOKEN") {
         token
     } else {
         let path = state_path
-            .ok_or("set BTMUX_AUTH_TOKEN when no state directory is available")?
+            .ok_or("set OODI_AUTH_TOKEN when no state directory is available")?
             .with_extension("token");
         let token = read_secret(&path)?;
         eprintln!(
-            "btmux access token: {} (browser username: btmux; password: file contents)",
+            "oodi access token: {} (browser username: oodi; password: file contents)",
             path.display()
         );
         token
@@ -655,7 +655,7 @@ pub fn guest_route(method: &Method, path: &str) -> Option<Option<uuid::Uuid>> {
     if path == "/api/notify" && method == Method::POST {
         return Some(None);
     }
-    // A guest pane's `btmux agent-host`.
+    // A guest pane's `oodi agent-host`.
     if let Some(rest) = path.strip_prefix("/ws/panes/") {
         let pane = rest.strip_suffix("/agent-host")?.parse().ok()?;
         return (method == Method::GET).then_some(Some(pane));
@@ -724,20 +724,19 @@ mod tests {
         ];
         assert_eq!(status(&app, request("GET", "/", &local)).await, 200);
         let relay = [
-            ("host", "laptop.btmux.test"),
+            ("host", "laptop.oodi.test"),
             ("authorization", bearer.as_str()),
         ];
         assert_eq!(status(&relayed, request("GET", "/", &relay)).await, 403);
 
-        auth.set_relayed_origin("https://laptop.btmux.test")
-            .unwrap();
-        let host = ("host", "laptop.btmux.test");
-        let origin = ("origin", "https://laptop.btmux.test");
+        auth.set_relayed_origin("https://laptop.oodi.test").unwrap();
+        let host = ("host", "laptop.oodi.test");
+        let origin = ("origin", "https://laptop.oodi.test");
         let basic = format!(
             "Basic {}",
-            base64::engine::general_purpose::STANDARD.encode(format!("btmux:{token}"))
+            base64::engine::general_purpose::STANDARD.encode(format!("oodi:{token}"))
         );
-        let cookie = format!("btmux_auth_8004={token}");
+        let cookie = format!("oodi_auth_8004={token}");
         for credential in [
             ("authorization", bearer.as_str()),
             ("authorization", basic.as_str()),
@@ -749,7 +748,7 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(response.status(), 401, "{credential:?}");
-            assert_eq!(response.headers()["x-btmux-login"], "passkey");
+            assert_eq!(response.headers()["x-oodi-login"], "passkey");
             assert!(response.headers().get(header::WWW_AUTHENTICATE).is_none());
             assert!(response.headers().get(header::SET_COOKIE).is_none());
         }
@@ -766,7 +765,7 @@ mod tests {
             (
                 "GET",
                 "/",
-                vec![host, ("origin", "https://other.btmux.test")],
+                vec![host, ("origin", "https://other.oodi.test")],
                 403,
             ),
             ("GET", "/", vec![host, ("sec-fetch-site", "same-site")], 403),
@@ -833,7 +832,7 @@ mod tests {
             format!(
                 "Basic {}",
                 base64::engine::general_purpose::STANDARD
-                    .encode(format!("btmux:{}", "a".repeat(64)))
+                    .encode(format!("oodi:{}", "a".repeat(64)))
             )
             .parse()
             .unwrap(),
@@ -842,7 +841,7 @@ mod tests {
         headers.remove(header::AUTHORIZATION);
         headers.insert(
             header::COOKIE,
-            format!("btmux_auth_8004={}", "a".repeat(64))
+            format!("oodi_auth_8004={}", "a".repeat(64))
                 .parse()
                 .unwrap(),
         );
@@ -1010,7 +1009,7 @@ mod middleware_tests {
         assert_eq!(response.status(), StatusCode::SEE_OTHER);
         assert_eq!(response.headers()[header::LOCATION], "/");
         let cookie = response.headers()[header::SET_COOKIE].to_str().unwrap();
-        assert!(cookie.starts_with(&format!("btmux_auth_8004={};", "a".repeat(64))));
+        assert!(cookie.starts_with(&format!("oodi_auth_8004={};", "a".repeat(64))));
         let response = app
             .clone()
             .oneshot(post(format!("code={code}"), origin))

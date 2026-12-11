@@ -1,29 +1,29 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Sends one notification per hook event type btmux knows about, so the
+# Sends one notification per hook event type oodi knows about, so the
 # toast/dot design can be eyeballed for every level (info/attention/success/error)
 # without waiting for real agent harness runs to hit each one.
 #
 # Usage: scripts/test-notifications.sh [pane_id]
-#   Uses $BTMUX_PANE_ID / $BTMUX_API_URL if set (already true inside a btmux
+#   Uses $OODI_PANE_ID / $OODI_API_URL if set (already true inside an oodi
 #   pane), otherwise pass a pane_id explicitly and it falls back to
 #   http://127.0.0.1:8004 for the API URL.
 
-: "${BTMUX_AUTH_TOKEN:?Set BTMUX_AUTH_TOKEN or run this inside a btmux pane}"
+: "${OODI_AUTH_TOKEN:?Set OODI_AUTH_TOKEN or run this inside an oodi pane}"
 
-PANE_ID="${1:-${BTMUX_PANE_ID:-}}"
-API_URL="${BTMUX_API_URL:-http://127.0.0.1:8004}"
+PANE_ID="${1:-${OODI_PANE_ID:-}}"
+API_URL="${OODI_API_URL:-http://127.0.0.1:8004}"
 
 if [ -z "$PANE_ID" ]; then
-  echo "error: no pane id. Run this from inside a btmux pane, or pass one: $0 <pane_id>" >&2
+  echo "error: no pane id. Run this from inside an oodi pane, or pass one: $0 <pane_id>" >&2
   exit 1
 fi
 
 send() {
   local desc="$1" payload="$2"
   echo "-> $desc"
-  curl -sf -H "Authorization: Bearer ${BTMUX_AUTH_TOKEN}" -X POST "$API_URL/api/panes/$PANE_ID/notify" \
+  curl -sf -H "Authorization: Bearer ${OODI_AUTH_TOKEN}" -X POST "$API_URL/api/panes/$PANE_ID/notify" \
     -H 'Content-Type: application/json' \
     --data-binary "$payload" >/dev/null
   sleep 2

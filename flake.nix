@@ -41,7 +41,7 @@
       );
 
       homeManagerModules = {
-        btmux = ./nix/home-manager.nix;
+        oodi = ./nix/home-manager.nix;
         default = ./nix/home-manager.nix;
       };
     };

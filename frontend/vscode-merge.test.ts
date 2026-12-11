@@ -14,32 +14,32 @@ test('settings changed here survive until the shared file changes them', () => {
   expect(mergeSettings(undefined, { a: 1, b: 1 }, { b: 2, local: true }, keep)).toEqual({ a: 1, b: 1, local: true });
   // Unchanged shared settings leave changes made here.
   const base = { a: 1, b: 1, gone: 1 };
-  expect(mergeSettings(base, base, { a: 5, b: 1, gone: 1, 'btmux.syncTheme': false }, keep)).toEqual({
+  expect(mergeSettings(base, base, { a: 5, b: 1, gone: 1, 'oodi.syncTheme': false }, keep)).toEqual({
     a: 5,
     b: 1,
     gone: 1,
-    'btmux.syncTheme': false,
+    'oodi.syncTheme': false,
   });
   // Changed, added, and removed shared settings apply.
   expect(mergeSettings(base, { a: 1, b: 2, c: 3 }, { a: 5, b: 1, gone: 1 }, keep)).toEqual({ a: 5, b: 2, c: 3 });
-  // Settings btmux wrote stay.
-  expect(mergeSettings(base, { a: 2, b: 1, gone: 1 }, { a: 'btmux' }, new Set(['a']))).toEqual({ a: 'btmux' });
+  // Settings oodi wrote stay.
+  expect(mergeSettings(base, { a: 2, b: 1, gone: 1 }, { a: 'oodi' }, new Set(['a']))).toEqual({ a: 'oodi' });
 });
 
 test('a sync the shared file turns off gives its settings back', () => {
   const groups: [string, string[]][] = [
-    ['btmux.syncTheme', ['workbench.colorTheme', 'workbench.colorCustomizations']],
-    ['btmux.syncFont', ['editor.fontFamily']],
+    ['oodi.syncTheme', ['workbench.colorTheme', 'workbench.colorCustomizations']],
+    ['oodi.syncFont', ['editor.fontFamily']],
   ];
   const written = new Set(['workbench.colorTheme', 'workbench.colorCustomizations', 'editor.fontFamily']);
   const desktop = { 'workbench.colorTheme': 'Solarized', 'editor.fontFamily': 'Menlo' };
-  const ours = { 'workbench.colorTheme': 'btmux', 'workbench.colorCustomizations': { x: 1 }, 'editor.fontFamily': 'Geist' };
-  expect(mergeSettings(desktop, { ...desktop, 'btmux.syncTheme': false }, ours, written, groups)).toEqual({
+  const ours = { 'workbench.colorTheme': 'oodi', 'workbench.colorCustomizations': { x: 1 }, 'editor.fontFamily': 'Geist' };
+  expect(mergeSettings(desktop, { ...desktop, 'oodi.syncTheme': false }, ours, written, groups)).toEqual({
     'workbench.colorTheme': 'Solarized',
-    'btmux.syncTheme': false,
+    'oodi.syncTheme': false,
     'editor.fontFamily': 'Geist',
   });
-  // Still on, btmux's stay.
+  // Still on, oodi's stay.
   expect(mergeSettings(desktop, desktop, ours, written, groups)).toEqual(ours);
 });
 

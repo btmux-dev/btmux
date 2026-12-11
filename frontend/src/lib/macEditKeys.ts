@@ -4,7 +4,7 @@ const IS_MAC = typeof navigator !== 'undefined' && navigator.platform.startsWith
 
 type KeyInit = Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey'>;
 
-/** Readline keys, as Ghostty binds them; Cmd+Delete's C-k is btmux's. */
+/** Readline keys, as Ghostty binds them; Cmd+Delete's C-k is oodi's. */
 const CMD_KEYS: Record<string, string> = {
   ArrowLeft: '\x01',
   ArrowRight: '\x05',

@@ -30,7 +30,7 @@ export function desktopVersionMismatch(desktop: string | null, server: string | 
   return desktop !== null && server !== undefined && desktop !== server;
 }
 
-/** Whether btmux runs in the desktop app. */
+/** Whether oodi runs in the desktop app. */
 export function isDesktopApp(): boolean {
   return !!(window as TauriWindow).__TAURI_INTERNALS__;
 }

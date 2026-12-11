@@ -9,16 +9,16 @@ import { Layout, LayoutContent } from '@astryxdesign/core/Layout';
 // auth.rs answers 403 when Host/Origin isn't an allowed authority.
 function failureMessage(status: number) {
   return status === 403
-    ? `btmux refused this address. Restart it with --public-url ${location.origin}.`
-    : `btmux returned HTTP ${status}. Check that the server is running.`;
+    ? `oodi refused this address. Restart it with --public-url ${location.origin}.`
+    : `oodi returned HTTP ${status}. Check that the server is running.`;
 }
 
 /**
- * Over a btmux connect relay the token doesn't work; the server answers a page
+ * Over an oodi connect relay the token doesn't work; the server answers a page
  * load with its passkey sign-in page instead, so reload into it.
  */
 export function needsPasskey(response: Response): boolean {
-  if (response.status !== 401 || response.headers.get('x-btmux-login') !== 'passkey') return false;
+  if (response.status !== 401 || response.headers.get('x-oodi-login') !== 'passkey') return false;
   location.reload();
   return true;
 }
@@ -41,16 +41,16 @@ export function AuthGate({ children }: { children: ReactNode }) {
         if (!response.ok && response.status !== 401) setError(failureMessage(response.status));
       })
       .catch((e) => {
-        if (e.name !== 'AbortError') setError('Could not reach btmux. Check that the server is running.');
+        if (e.name !== 'AbortError') setError('Could not reach oodi. Check that the server is running.');
       })
       .finally(() => {
         if (!controller.signal.aborted) setProbing(false);
       });
     const requireAuth = () => setAuthenticated(false);
-    window.addEventListener('btmux-auth-required', requireAuth);
+    window.addEventListener('oodi-auth-required', requireAuth);
     return () => {
       controller.abort();
-      window.removeEventListener('btmux-auth-required', requireAuth);
+      window.removeEventListener('oodi-auth-required', requireAuth);
     };
   }, []);
   if (authenticated) return children;
@@ -86,7 +86,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
                 }
               }}
             >
-              <Heading level={1}>Connect to btmux</Heading>
+              <Heading level={1}>Connect to oodi</Heading>
               <FormLayout>
                 <TextInput
                   label="Access token"
@@ -96,7 +96,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
                   onChange={setToken}
                   isRequired
                   isDisabled={busy}
-                  description="Use the token from the file shown when btmux starts."
+                  description="Use the token from the file shown when oodi starts."
                   status={error ? { type: 'error', message: error } : undefined}
                 />
                 <Button

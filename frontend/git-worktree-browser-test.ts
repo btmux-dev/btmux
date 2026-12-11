@@ -9,15 +9,15 @@ import { launchBrowser, waitForAsync } from './browser-test-utils';
 // The row holding the current marker: Astryx puts it on a row's focusable part.
 const CURRENT_ROW = ':is(li, [role="listitem"]):is([aria-current="true"], :has([aria-current="true"]))';
 
-const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
-const token = process.env.BTMUX_AUTH_TOKEN;
-assert(token, 'BTMUX_AUTH_TOKEN is required');
+const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
+const token = process.env.OODI_AUTH_TOKEN;
+assert(token, 'OODI_AUTH_TOKEN is required');
 // Worktrees default to siblings of the main one.
-const parent = realpathSync(mkdtempSync(path.join(tmpdir(), 'btmux-worktrees-')));
+const parent = realpathSync(mkdtempSync(path.join(tmpdir(), 'oodi-worktrees-')));
 const repo = path.join(parent, 'proj');
 const sibling = (branch: string) => path.join(parent, `proj-${branch}`);
 const git = (...args: string[]) =>
-  execFileSync('git', ['-c', 'user.name=btmux', '-c', 'user.email=btmux@example.invalid', ...args], {
+  execFileSync('git', ['-c', 'user.name=oodi', '-c', 'user.email=oodi@example.invalid', ...args], {
     cwd: repo,
     env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
   });
@@ -194,7 +194,7 @@ try {
   assert.deepEqual(errors, []);
 } catch (error) {
   console.error('Open dialogs:', await page.locator('dialog[open]').allTextContents());
-  await page.screenshot({ path: path.join(tmpdir(), 'btmux-worktree-failure.png') });
+  await page.screenshot({ path: path.join(tmpdir(), 'oodi-worktree-failure.png') });
   throw error;
 } finally {
   await browser.close();

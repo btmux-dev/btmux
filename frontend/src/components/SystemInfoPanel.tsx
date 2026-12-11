@@ -54,7 +54,7 @@ export function SystemInfoPanel({ desktopVersion }: { desktopVersion: string | n
           <Item label="Kernel" value={host.kernel} />
           <Item label="Uptime" value={duration(host.uptime)} />
           <Item label="Shell" value={host.shell} />
-          {config && <Item label="Terminal" value={`btmux ${config.version}`} />}
+          {config && <Item label="Terminal" value={`oodi ${config.version}`} />}
           <Item
             label="Terminal font"
             value={`${terminal?.fontFamily ?? CONFIG_DEFAULTS.terminal.fontFamily} (${terminal?.fontSize ?? CONFIG_DEFAULTS.terminal.fontSize}px)`}

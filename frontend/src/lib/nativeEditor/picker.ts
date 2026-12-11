@@ -53,7 +53,7 @@ function highlighted(text: string, matches: number[] | undefined): (string | HTM
     if (!run) return;
     if (marked) {
       const mark = document.createElement('span');
-      mark.className = 'cm-btmux-picker-match';
+      mark.className = 'cm-oodi-picker-match';
       mark.textContent = run;
       parts.push(mark);
     } else parts.push(run);
@@ -71,9 +71,9 @@ function highlighted(text: string, matches: number[] | undefined): (string | HTM
 }
 
 function pickerPanel(view: EditorView, spec: PickerSpec): Panel {
-  const id = `cm-btmux-picker-${nextId++}`;
+  const id = `cm-oodi-picker-${nextId++}`;
   const dom = document.createElement('div');
-  dom.className = 'cm-btmux-picker';
+  dom.className = 'cm-oodi-picker';
   const input = document.createElement('input');
   input.placeholder = spec.title;
   input.setAttribute('aria-label', spec.title);
@@ -109,7 +109,7 @@ function pickerPanel(view: EditorView, spec: PickerSpec): Panel {
         li.append(...highlighted(item.label, item.labelMatches));
         if (item.detail) {
           const detail = document.createElement('span');
-          detail.className = 'cm-btmux-picker-detail';
+          detail.className = 'cm-oodi-picker-detail';
           detail.append(...highlighted(item.detail, item.detailMatches));
           li.append(detail);
         }
@@ -225,13 +225,13 @@ export const pickerExtension = [
     // Capped on the panels, as a percentage on the picker would resolve
     // against their flex-shrunk height and clip the list. Short editors
     // give it at least 10em, or all of them.
-    '.cm-panels-top:has(.cm-btmux-picker)': {
+    '.cm-panels-top:has(.cm-oodi-picker)': {
       display: 'flex',
       flexDirection: 'column',
       maxHeight: 'max(45%, min(100%, 10em))',
     },
-    '.cm-btmux-picker': { display: 'flex', flexDirection: 'column', minHeight: 0 },
-    '.cm-btmux-picker input': {
+    '.cm-oodi-picker': { display: 'flex', flexDirection: 'column', minHeight: 0 },
+    '.cm-oodi-picker input': {
       font: 'inherit',
       margin: '6px 8px',
       padding: '2px 6px',
@@ -241,7 +241,7 @@ export const pickerExtension = [
       borderRadius: 'var(--radius-inner)',
       outline: 'none',
     },
-    '.cm-btmux-picker ul': {
+    '.cm-oodi-picker ul': {
       listStyle: 'none',
       margin: 0,
       padding: '0 0 4px',
@@ -249,16 +249,16 @@ export const pickerExtension = [
       overflowY: 'auto',
       maxHeight: '240px',
     },
-    '.cm-btmux-picker li': {
+    '.cm-oodi-picker li': {
       padding: '1px 12px',
       cursor: 'pointer',
       whiteSpace: 'pre',
       overflow: 'hidden',
       textOverflow: 'ellipsis',
     },
-    '.cm-btmux-picker li[aria-selected=true]': { background: 'var(--btm-editor-selection)' },
-    '.cm-btmux-picker-detail': { opacity: 0.6, marginLeft: '1em' },
-    '.cm-btmux-picker-match': { color: 'var(--btm-editor-blue)', fontWeight: 'bold' },
+    '.cm-oodi-picker li[aria-selected=true]': { background: 'var(--btm-editor-selection)' },
+    '.cm-oodi-picker-detail': { opacity: 0.6, marginLeft: '1em' },
+    '.cm-oodi-picker-match': { color: 'var(--btm-editor-blue)', fontWeight: 'bold' },
   }),
 ];
 

@@ -381,7 +381,7 @@ pub enum Authority {
     Program,
     /// `POST /agent-status`; screen detection never overrides it.
     Explicit,
-    /// The pane's `btmux agent-host`, which runs the agent and sees every
+    /// The pane's `oodi agent-host`, which runs the agent and sees every
     /// turn and request; nothing else changes its state.
     Host,
 }

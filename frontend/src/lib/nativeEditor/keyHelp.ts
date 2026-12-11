@@ -195,7 +195,7 @@ export function editorKeyRows(config: {
     const keys = editorKeys(action, vim);
     return keys.length ? [{ label: rowLabel(action, config.popups), keys }] : [];
   });
-  // The rest of the vim mappings: other btmux actions, and keys for vim.
+  // The rest of the vim mappings: other oodi actions, and keys for vim.
   const other = vimKeys((vim?.binds ?? []).filter((b) => !b.action || !EDITOR_COMMANDS.includes(b.action))).map(
     ({ bind: b, key }) => ({
       label: b.desc ?? (b.action ? rowLabel(b.action, config.popups) : `Types ${showKeys(b.rhs ?? [])}`),

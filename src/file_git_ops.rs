@@ -488,7 +488,7 @@ mod tests {
             index.add_path(Path::new("file.txt")).unwrap();
             index.write().unwrap();
             let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-            let signature = Signature::now("btmux", "btmux@example.com").unwrap();
+            let signature = Signature::now("oodi", "oodi@example.com").unwrap();
             repo.commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[])
                 .unwrap();
         }
@@ -497,7 +497,7 @@ mod tests {
 
     #[test]
     fn op_args_reject_option_like_values() {
-        let (root, repo) = init_repo("btmux-git-ops-args");
+        let (root, repo) = init_repo("oodi-git-ops-args");
         let op = GitOp::DeleteBranch {
             name: "--force".into(),
             force: false,
@@ -515,7 +515,7 @@ mod tests {
 
     #[test]
     fn op_args_build_expected_commands() {
-        let (root, repo) = init_repo("btmux-git-ops-build");
+        let (root, repo) = init_repo("oodi-git-ops-build");
         let head = repo.head().unwrap().peel_to_commit().unwrap();
         repo.branch("feature", &head, false).unwrap();
 
@@ -590,7 +590,7 @@ mod tests {
 
     #[tokio::test]
     async fn refs_include_commit_and_tracking_details() {
-        let (root, repo) = init_repo("btmux-git-refs");
+        let (root, repo) = init_repo("oodi-git-refs");
         let initial = repo.head().unwrap().peel_to_commit().unwrap();
         let name = repo.head().unwrap().shorthand().unwrap().to_string();
         repo.remote("origin", "https://example.invalid/repo.git")
@@ -606,7 +606,7 @@ mod tests {
         .unwrap();
         let mut local = repo.find_branch(&name, BranchType::Local).unwrap();
         local.set_upstream(Some("origin/main")).unwrap();
-        let signature = Signature::now("btmux", "btmux@example.com").unwrap();
+        let signature = Signature::now("oodi", "oodi@example.com").unwrap();
         let ahead = repo
             .commit(
                 Some("HEAD"),
@@ -667,9 +667,9 @@ mod tests {
 
     #[tokio::test]
     async fn safe_delete_rejects_unmerged_branch_and_force_delete_removes_it() {
-        let (root, repo) = init_repo("btmux-git-delete");
+        let (root, repo) = init_repo("oodi-git-delete");
         let initial = repo.head().unwrap().peel_to_commit().unwrap();
-        let signature = Signature::now("btmux", "btmux@example.com").unwrap();
+        let signature = Signature::now("oodi", "oodi@example.com").unwrap();
         let tip = repo
             .commit(
                 None,
@@ -717,10 +717,10 @@ mod tests {
 
     #[tokio::test]
     async fn branch_and_stash_round_trip() {
-        let (root, repo) = init_repo("btmux-git-ops-run");
+        let (root, repo) = init_repo("oodi-git-ops-run");
         let mut config = repo.config().unwrap();
-        config.set_str("user.name", "btmux").unwrap();
-        config.set_str("user.email", "btmux@example.com").unwrap();
+        config.set_str("user.name", "oodi").unwrap();
+        config.set_str("user.email", "oodi@example.com").unwrap();
 
         git_run(
             &root,
@@ -769,7 +769,7 @@ mod tests {
 
     #[tokio::test]
     async fn stage_all_skips_untracked_and_unstage_all_clears_index() {
-        let (root, _repo) = init_repo("btmux-git-ops-stage-all");
+        let (root, _repo) = init_repo("oodi-git-ops-stage-all");
         fs::write(root.join("file.txt"), "two\n").unwrap();
         fs::write(root.join("new.txt"), "new\n").unwrap();
 

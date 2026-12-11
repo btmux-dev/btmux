@@ -2,7 +2,7 @@
 //! window, checked by review stages one reviewer at a time, ending in a pull
 //! request. The runner (`runner.rs`) drives each task from its saved state,
 //! so an upgrade or restart picks up where it left off; agents end each step
-//! with `btmux task report`.
+//! with `oodi task report`.
 
 pub mod api;
 pub mod cli;
@@ -491,7 +491,7 @@ pub struct Step {
     /// An earlier agent started the step and was stopped.
     #[serde(default)]
     pub restarted: bool,
-    /// btmux reminded the agent to decide and report.
+    /// oodi reminded the agent to decide and report.
     #[serde(default)]
     pub reminded: bool,
     /// The user dismissed the agent's stop without a report, until it works
@@ -685,7 +685,7 @@ pub enum AttentionReason {
     AgentExited,
     /// The step's pane was closed.
     PaneClosed,
-    /// Something btmux ran failed; retry once it's fixed.
+    /// Something oodi ran failed; retry once it's fixed.
     Error,
     ChecksFailed,
     /// The pull request still conflicts with its base.
@@ -779,7 +779,7 @@ pub struct TaskPr {
     pub checks_total: u32,
 }
 
-/// Where a round of checks stands, as btmux judges it.
+/// Where a round of checks stands, as oodi judges it.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
@@ -871,19 +871,19 @@ pub struct Task {
     #[serde(default)]
     #[cfg_attr(test, ts(type = "number | null"))]
     pub merge_requested_at: Option<u64>,
-    /// Seconds from the accepted request until btmux saw the merge.
+    /// Seconds from the accepted request until oodi saw the merge.
     #[serde(default)]
     #[cfg_attr(test, ts(type = "number | null"))]
     pub merge_duration: Option<u64>,
-    /// A merge btmux asked for may have turned on the forge's auto-merge,
+    /// A merge oodi asked for may have turned on the forge's auto-merge,
     /// which outlasts failed checks and pushes.
     #[serde(default)]
     pub merge_armed: bool,
-    /// btmux marked the pull request ready, or is about to. Older tasks
+    /// oodi marked the pull request ready, or is about to. Older tasks
     /// didn't record this.
     #[serde(default)]
     pub marked_ready: Option<bool>,
-    /// btmux is asking the forge to merge, or taking a merge back, so other
+    /// oodi is asking the forge to merge, or taking a merge back, so other
     /// merge actions and cancelling wait.
     #[serde(skip)]
     #[cfg_attr(test, ts(skip))]
@@ -907,7 +907,7 @@ pub struct Task {
     /// Tasks to wait for: it starts once they are merged.
     #[serde(default)]
     pub dependencies: Vec<Dependency>,
-    /// Why btmux canceled it, as when a task it depends on was.
+    /// Why oodi canceled it, as when a task it depends on was.
     #[serde(default)]
     pub cancel_reason: Option<String>,
     /// The workspace it handed back when canceled, now a standalone one.
@@ -929,7 +929,7 @@ pub struct Task {
 }
 
 impl Task {
-    /// btmux asked the forge to merge, which it may still do. Older tasks
+    /// oodi asked the forge to merge, which it may still do. Older tasks
     /// recorded only the request.
     pub fn merge_asked(&self) -> bool {
         // A merged pull request keeps its request, for the timeline.
@@ -1310,7 +1310,7 @@ pub enum TaskAction {
     /// Merge the pull request now.
     Merge,
     /// Switch between merging by hand and once checks pass. Switching to
-    /// manual takes back a merge btmux asked for.
+    /// manual takes back a merge oodi asked for.
     SetMerge { merge: MergeMode },
     /// Add review stages after the others. A ready task goes back to review.
     AddStages { stages: Vec<ReviewStage> },
@@ -2056,14 +2056,14 @@ impl Tasks {
         if !self.workspaces.ensure_saved() {
             tracing::warn!("not saving {} before its workspaces", path.display());
             inner.unsaved = true;
-            return Err("btmux couldn't save its workspaces".into());
+            return Err("oodi couldn't save its workspaces".into());
         }
         let json = serde_json::to_vec_pretty(&inner.saved).unwrap();
         let tmp = path.with_extension("json.tmp");
         let result = std::fs::write(&tmp, json).and_then(|()| std::fs::rename(&tmp, path));
         result.map_err(|error| {
             tracing::warn!("cannot save {}: {error}", path.display());
-            format!("btmux couldn't save its tasks ({error})")
+            format!("oodi couldn't save its tasks ({error})")
         })
     }
 }
@@ -2552,7 +2552,7 @@ async fn submitted(
 }
 
 const MERGING: &str =
-    "btmux is asking the forge to merge the pull request, or not to; try again in a moment";
+    "oodi is asking the forge to merge the pull request, or not to; try again in a moment";
 
 /// Runs a user action on a task. Returns the task it created, if any.
 pub async fn act(
@@ -2699,7 +2699,7 @@ async fn act_inner(
                 (task, requested, halting)
             };
             halt_agents(state, &halting).await;
-            // Auto-merge that btmux turned on; a merge queue keeps its entry.
+            // Auto-merge that oodi turned on; a merge queue keeps its entry.
             if let Some(pr) = requested {
                 let shell = state.read().await.shell().to_owned();
                 if let Ok(dir) = task.dir() {
@@ -3348,7 +3348,7 @@ pub(crate) mod tests {
             repo_name("git@github.com:o/castle").as_deref(),
             Some("castle")
         );
-        let dir = std::env::temp_dir().join(format!("btmux-repo-name-{}", Uuid::new_v4().simple()));
+        let dir = std::env::temp_dir().join(format!("oodi-repo-name-{}", Uuid::new_v4().simple()));
         let main = dir.join("proj");
         let linked = dir.join("proj-task-3");
         std::fs::create_dir_all(main.join(".git/worktrees/proj-task-3")).unwrap();
@@ -3530,7 +3530,7 @@ pub(crate) mod tests {
 
     #[test]
     fn usage_is_saved_on_flush() {
-        let dir = std::env::temp_dir().join(format!("btmux-tasks-{}", Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-tasks-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("tasks.json");
         let mgr = manager();
@@ -3641,7 +3641,7 @@ pub(crate) mod tests {
 
     #[test]
     fn attempts_a_shutdown_stopped_end_then() {
-        let dir = std::env::temp_dir().join(format!("btmux-tasks-{}", Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-tasks-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("tasks.json");
         let mgr = manager();
@@ -4088,14 +4088,14 @@ pub(crate) mod tests {
         assert_eq!(runner::merge(&state, id, true).await, Ok(false));
         assert!(!get().await.merge_in_flight);
 
-        // Not while btmux asks the forge to merge.
+        // Not while oodi asks the forge to merge.
         update(&|task| task.merge_in_flight = true).await;
         let refused = set(MergeMode::Manual).await.unwrap_err();
         assert!(refused.contains("merge"), "{refused}");
         assert_eq!(get().await.merge, MergeMode::Auto);
         update(&|task| task.merge_in_flight = false).await;
 
-        // A merge btmux asked for that can't be taken back keeps the mode.
+        // A merge oodi asked for that can't be taken back keeps the mode.
         update(&|task| task.merge_armed = true).await;
         let refused = set(MergeMode::Manual).await.unwrap_err();
         assert!(refused.contains("no repository"), "{refused}");
@@ -4149,7 +4149,7 @@ pub(crate) mod tests {
     #[cfg(unix)]
     impl FakeGh {
         pub fn new() -> Self {
-            let dir = std::env::temp_dir().join(format!("btmux-fake-gh-{}", Uuid::new_v4()));
+            let dir = std::env::temp_dir().join(format!("oodi-fake-gh-{}", Uuid::new_v4()));
             std::fs::create_dir_all(&dir).unwrap();
             let script = format!(
                 r#"#!/bin/sh
@@ -4229,7 +4229,7 @@ esac
         }
     }
 
-    /// A ready task whose merge btmux asked for, with `gh` as its forge CLI.
+    /// A ready task whose merge oodi asked for, with `gh` as its forge CLI.
     #[cfg(unix)]
     pub(crate) fn asked_to_merge(gh: &FakeGh) -> (crate::AppState, TaskId) {
         let mgr = manager_with_shell(&gh.shell());
@@ -4611,7 +4611,7 @@ esac
 
     #[test]
     fn saves_and_loads_tasks() {
-        let dir = std::env::temp_dir().join(format!("btmux-tasks-{}", Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-tasks-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("tasks.json");
         let mgr = manager();
@@ -4632,7 +4632,7 @@ esac
 
     #[test]
     fn setup_reattaches_a_workspace_saved_before_a_crash() {
-        let dir = std::env::temp_dir().join(format!("btmux-tasks-{}", Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-tasks-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let mgr = loaded_from(&dir);
         let id = create(&mgr, spec()).unwrap();
@@ -4649,7 +4649,7 @@ esac
 
     #[test]
     fn deleting_drops_the_workspace_even_after_a_crash() {
-        let dir = std::env::temp_dir().join(format!("btmux-tasks-{}", Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-tasks-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let mgr = loaded_from(&dir);
         let id = create(&mgr, spec()).unwrap();
@@ -4673,7 +4673,7 @@ esac
 
     #[test]
     fn never_reuses_a_workspace_id_a_task_names() {
-        let dir = std::env::temp_dir().join(format!("btmux-tasks-{}", Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-tasks-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let mgr = loaded_from(&dir);
         let first = create(&mgr, spec()).unwrap();
@@ -4715,7 +4715,7 @@ esac
 
     #[tokio::test]
     async fn stages_change_only_where_they_have_not_started() {
-        let dir = std::env::temp_dir().join(format!("btmux-tasks-{}", Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-tasks-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("tasks.json");
         let mgr = manager();

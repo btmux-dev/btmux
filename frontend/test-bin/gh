@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# A fake `gh` for browser tests: every call is logged to $BTMUX_FAKE_GH/log and
-# `api graphql` prints $BTMUX_FAKE_GH/reply.json, so no test reaches GitHub.
+# A fake `gh` for browser tests: every call is logged to $OODI_FAKE_GH/log and
+# `api graphql` prints $OODI_FAKE_GH/reply.json, so no test reaches GitHub.
 set -euo pipefail
-state="${BTMUX_FAKE_GH:-}"
+state="${OODI_FAKE_GH:-}"
 if [ "${1:-}" = --version ]; then
   echo "gh version 0.0.0-fake"
   exit 0
 fi
-# With $BTMUX_FAKE_GH/pr, `pr` commands serve one pull request from files
+# With $OODI_FAKE_GH/pr, `pr` commands serve one pull request from files
 # there. Of its two checks, lint passes, and test fails until the pushed
 # commit has a ci-fixed.txt; with pr/pending, test is still running. With
 # pr/queue, a merge only queues it (pr/queued), as a merge queue does; with

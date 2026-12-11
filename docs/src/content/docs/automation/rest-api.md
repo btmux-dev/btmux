@@ -8,8 +8,8 @@ Manage sessions, windows, and panes over HTTP under `/api`. Send the
 [access token](index.md#authentication) with every request.
 
 ```sh
-api="${BTMUX_API_URL:-http://127.0.0.1:8004}/api"
-auth="Authorization: Bearer $BTMUX_AUTH_TOKEN"
+api="${OODI_API_URL:-http://127.0.0.1:8004}/api"
+auth="Authorization: Bearer $OODI_AUTH_TOKEN"
 
 # Create a session; the reply has its first pane's ID
 curl -H "$auth" -X POST "$api/sessions" --json '{"name":"build"}'
@@ -51,7 +51,7 @@ The [API reference](/automation/api/) gives each endpoint's parameters,
 request and response bodies, and status codes. It is generated from the
 server's code as an OpenAPI 3.1 document, which clients and tools can read
 too: a server serves the one for its version at `/api/openapi.json`, and this
-site [the latest](/openapi.json). Endpoints the btmux app uses for itself,
+site [the latest](/openapi.json). Endpoints the oodi app uses for itself,
 such as file previews and editors, aren't listed.
 
 Every endpoint can reply 401 for a missing or wrong token, and 403 for a

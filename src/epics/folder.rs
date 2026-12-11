@@ -1,4 +1,4 @@
-//! An epic's docs folder: a Git repository btmux commits to as itself, so
+//! An epic's docs folder: a Git repository oodi commits to as itself, so
 //! it needs no user Git config. Run off every lock.
 
 use std::collections::BTreeMap;
@@ -10,11 +10,11 @@ use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
 const GIT_TIMEOUT: Duration = Duration::from_secs(60);
-const NAME: &str = "btmux";
-const EMAIL: &str = "btmux@localhost";
+const NAME: &str = "oodi";
+const EMAIL: &str = "oodi@localhost";
 /// Where prompts too long for an argument go (see `context::prompt_file`).
 pub const PROMPTS: &str = ".prompts";
-/// btmux's own log of finished tasks.
+/// oodi's own log of finished tasks.
 pub const LOG: &str = "log.md";
 pub const INDEX: &str = "index.md";
 
@@ -221,7 +221,7 @@ pub async fn docs_at(dir: &Path, commit: &str) -> Result<BTreeMap<String, String
 }
 
 /// What Git operation the folder is in the middle of, if any (a merge,
-/// rebase, cherry-pick, or revert, or unmerged paths), which btmux leaves
+/// rebase, cherry-pick, or revert, or unmerged paths), which oodi leaves
 /// to whoever started it.
 pub async fn busy(dir: &Path) -> Result<Option<&'static str>, String> {
     let git_dir = dir.join(".git");
@@ -699,7 +699,7 @@ async fn resolve_tree(
     tree: &str,
     entries: &[(String, Option<(String, String)>)],
 ) -> Result<String, String> {
-    let index = dir.join(".git").join("btmux-merge-index");
+    let index = dir.join(".git").join("oodi-merge-index");
     let _ = tokio::fs::remove_file(&index).await;
     let in_index = |args: &[&str]| {
         let mut command = command(dir);
@@ -748,7 +748,7 @@ pub async fn apply(dir: &Path, current: &str, commit: &str) -> Result<(), String
         &[
             "update-ref",
             "-m",
-            "btmux: accept compaction",
+            "oodi: accept compaction",
             "HEAD",
             commit,
             current,
@@ -820,7 +820,7 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn commits_as_btmux_and_ignores_prompts() {
+    async fn commits_as_oodi_and_ignores_prompts() {
         let root = crate::epics::Scratch::new();
         let dir = root.path().join("1");
         let first = create(&dir, "Ship it", "The goal.").await.unwrap();
@@ -833,7 +833,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             String::from_utf8_lossy(&author).trim(),
-            "btmux <btmux@localhost>"
+            "oodi <oodi@localhost>"
         );
 
         // Nothing to commit.

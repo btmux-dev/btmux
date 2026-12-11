@@ -130,7 +130,7 @@ export function fileSyntaxLanguage(path: string): string {
 type HljsStyle = Record<string, CSSProperties>;
 
 /**
- * Maps btmux's Theme (ANSI palette from base16/24 translation) to hljs token
+ * Maps oodi's Theme (ANSI palette from base16/24 translation) to hljs token
  * styles. The ANSI colors correspond to base16 roles:
  *   red=base08, green=base0B, yellow=base0A, blue=base0D,
  *   magenta=base0E, cyan=base0C, brightBlack=base03, brightRed=base09

@@ -30,8 +30,8 @@ export function HtmlPreview() {
     if (!doc || !win) return false;
     if (forwarded.current.has(doc)) return true;
     let probed = false;
-    win.addEventListener('btmux-probe', () => (probed = true), { once: true });
-    win.dispatchEvent(new Event('btmux-probe'));
+    win.addEventListener('oodi-probe', () => (probed = true), { once: true });
+    win.dispatchEvent(new Event('oodi-probe'));
     if (!probed) return false;
     forwarded.current.add(doc);
     win.addEventListener('blur', onBlur);

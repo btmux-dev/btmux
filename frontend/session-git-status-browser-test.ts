@@ -6,15 +6,15 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { launchBrowser, poll, waitForAsync } from './browser-test-utils';
 
-const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
-const token = process.env.BTMUX_AUTH_TOKEN;
-assert(token, 'BTMUX_AUTH_TOKEN is required');
-const parent = realpathSync(mkdtempSync(path.join(tmpdir(), 'btmux-session-git-')));
+const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
+const token = process.env.OODI_AUTH_TOKEN;
+assert(token, 'OODI_AUTH_TOKEN is required');
+const parent = realpathSync(mkdtempSync(path.join(tmpdir(), 'oodi-session-git-')));
 const repo = path.join(parent, 'proj');
 const feat = path.join(parent, 'proj-feat');
 const other = path.join(parent, 'proj-other');
 const git = (...args: string[]) =>
-  execFileSync('git', ['-c', 'user.name=btmux', '-c', 'user.email=btmux@example.invalid', ...args], {
+  execFileSync('git', ['-c', 'user.name=oodi', '-c', 'user.email=oodi@example.invalid', ...args], {
     cwd: repo,
     env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
   });
@@ -91,7 +91,7 @@ try {
     getComputedStyle(el.closest('.astryx-token')!).color,
   ]);
   assert.equal(symbol, badge);
-  await page.screenshot({ path: path.join(tmpdir(), 'btmux-session-git-status.png') });
+  await page.screenshot({ path: path.join(tmpdir(), 'oodi-session-git-status.png') });
   console.log('PASS branch tokens show their own status');
 
   assert.deepEqual(errors, []);
@@ -242,7 +242,7 @@ try {
   await fresh.waitFor();
   console.log('PASS an outage queues nothing');
 } catch (error) {
-  await context.pages()[0]?.screenshot({ path: path.join(tmpdir(), 'btmux-session-git-failure.png') });
+  await context.pages()[0]?.screenshot({ path: path.join(tmpdir(), 'oodi-session-git-failure.png') });
   throw error;
 } finally {
   await browser.close();

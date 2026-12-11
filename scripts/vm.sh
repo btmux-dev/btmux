@@ -1,35 +1,35 @@
 #!/usr/bin/env bash
-# Linux VM (Multipass) running btmux as a user service, reachable from the host.
+# Linux VM (Multipass) running oodi as a user service, reachable from the host.
 set -euo pipefail
 
-VM="${BTMUX_VM:-btmux}"
-IMAGE="${BTMUX_VM_IMAGE:-26.04}"
-CPUS="${BTMUX_VM_CPUS:-4}"
-MEMORY="${BTMUX_VM_MEMORY:-8G}"
-DISK="${BTMUX_VM_DISK:-40G}"
-PORT="${BTMUX_VM_PORT:-8004}"
+VM="${OODI_VM:-oodi}"
+IMAGE="${OODI_VM_IMAGE:-26.04}"
+CPUS="${OODI_VM_CPUS:-4}"
+MEMORY="${OODI_VM_MEMORY:-8G}"
+DISK="${OODI_VM_DISK:-40G}"
+PORT="${OODI_VM_PORT:-8004}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-STATE_DIR=/home/ubuntu/.local/state/btmux
+STATE_DIR=/home/ubuntu/.local/state/oodi
 
 usage() {
     cat <<EOF
 usage: $0 <command> [args]
 
   up              create (or start) the VM
-  deploy          build this working tree in the VM and (re)start btmux
-  release [TAG]   install a release binary (default: latest) and (re)start btmux
+  deploy          build this working tree in the VM and (re)start oodi
+  release [TAG]   install a release binary (default: latest) and (re)start oodi
   info            print the URL and access token
   shell           open a shell in the VM
   stop            stop the VM
   delete          delete and purge the VM
 
-Environment: BTMUX_VM ($VM), BTMUX_VM_IMAGE ($IMAGE), BTMUX_VM_CPUS ($CPUS),
-BTMUX_VM_MEMORY ($MEMORY), BTMUX_VM_DISK ($DISK), BTMUX_VM_PORT ($PORT).
+Environment: OODI_VM ($VM), OODI_VM_IMAGE ($IMAGE), OODI_VM_CPUS ($CPUS),
+OODI_VM_MEMORY ($MEMORY), OODI_VM_DISK ($DISK), OODI_VM_PORT ($PORT).
 EOF
 }
 
 # Not a login shell: ~/.bash_logout turns `set -e; exit 0` into status 1.
-vsh() { multipass exec "$VM" -- bash -c ". /etc/profile.d/btmux-vm.sh; $1"; }
+vsh() { multipass exec "$VM" -- bash -c ". /etc/profile.d/oodi-vm.sh; $1"; }
 
 vm_state() { multipass info "$VM" 2>/dev/null | awk '/^State:/ {print $2}'; }
 
@@ -57,14 +57,14 @@ start_service() {
     local url
     url="http://$(vm_ip):$PORT"
     vsh "set -e
-        unit=~/.config/systemd/user/btmux.service
-        if systemctl --user is-active --quiet btmux && grep -qF -- '$url' \"\$unit\"; then
-            btmux upgrade || btmux restart
+        unit=~/.config/systemd/user/oodi.service
+        if systemctl --user is-active --quiet oodi && grep -qF -- '$url' \"\$unit\"; then
+            oodi upgrade || oodi restart
         else
-            btmux --host 0.0.0.0 --port $PORT --public-url $url install
+            oodi --host 0.0.0.0 --port $PORT --public-url $url install
         fi
         for _ in \$(seq 50); do [ -s $STATE_DIR/state.token ] && exit 0; sleep 0.2; done
-        echo 'btmux did not start; see journalctl --user -u btmux' >&2
+        echo 'oodi did not start; see journalctl --user -u oodi' >&2
         exit 1"
     info
 }
@@ -72,27 +72,27 @@ start_service() {
 deploy() {
     up
     local tarball
-    tarball="$(mktemp "${TMPDIR:-/tmp}/btmux-src.XXXXXX")"
+    tarball="$(mktemp "${TMPDIR:-/tmp}/oodi-src.XXXXXX")"
     # Tracked and untracked files, minus ignored ones and deleted ones.
     git -C "$ROOT" ls-files -z -co --exclude-standard --deduplicate |
         (cd "$ROOT" && while IFS= read -r -d '' f; do
             if [[ -e "$f" && "$f" != *.mp4 ]]; then printf '%s\0' "$f"; fi
         done) |
         COPYFILE_DISABLE=1 tar -C "$ROOT" --null -T - -czf "$tarball"
-    multipass transfer "$tarball" "$VM:/home/ubuntu/btmux-src.tar.gz"
+    multipass transfer "$tarball" "$VM:/home/ubuntu/oodi-src.tar.gz"
     rm -f "$tarball"
     vsh 'set -e
         command -v cargo >/dev/null || curl -fsSL https://sh.rustup.rs |
             sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
         command -v bun >/dev/null || curl -fsSL https://bun.sh/install | bash >/dev/null
-        mkdir -p ~/btmux-src && cd ~/btmux-src
+        mkdir -p ~/oodi-src && cd ~/oodi-src
         find . -mindepth 1 -maxdepth 1 ! -name target -exec rm -rf {} +
-        tar -xzf ~/btmux-src.tar.gz && rm ~/btmux-src.tar.gz
+        tar -xzf ~/oodi-src.tar.gz && rm ~/oodi-src.tar.gz
         rustup toolchain install
         (cd frontend && bun install --frozen-lockfile)
         cargo build --release
         mkdir -p ~/.local/bin
-        cp target/release/btmux ~/.local/bin/btmux.new && mv ~/.local/bin/btmux.new ~/.local/bin/btmux'
+        cp target/release/oodi ~/.local/bin/oodi.new && mv ~/.local/bin/oodi.new ~/.local/bin/oodi'
     start_service
 }
 
@@ -102,10 +102,10 @@ release() {
     [[ -n "${1:-}" ]] && path="download/$1"
     vsh "set -e
         mkdir -p ~/.local/bin
-        curl -fsSL https://github.com/btmux-dev/btmux/releases/$path/btmux-\$(uname -m)-unknown-linux-gnu \
-            -o ~/.local/bin/btmux.new
-        chmod +x ~/.local/bin/btmux.new && mv ~/.local/bin/btmux.new ~/.local/bin/btmux
-        btmux version"
+        curl -fsSL https://github.com/oodi-dev/oodi/releases/$path/oodi-\$(uname -m)-unknown-linux-gnu \
+            -o ~/.local/bin/oodi.new
+        chmod +x ~/.local/bin/oodi.new && mv ~/.local/bin/oodi.new ~/.local/bin/oodi
+        oodi version"
     start_service
 }
 
@@ -113,8 +113,8 @@ token() { multipass exec "$VM" -- cat "$STATE_DIR/state.token"; }
 
 info() {
     echo
-    echo "btmux:    http://$(vm_ip):$PORT"
-    echo "username: btmux"
+    echo "oodi:    http://$(vm_ip):$PORT"
+    echo "username: oodi"
     echo "token:    $(token)"
 }
 

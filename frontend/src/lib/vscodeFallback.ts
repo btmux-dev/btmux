@@ -2,7 +2,7 @@ import type { ClientConfig } from '../state/types';
 
 /**
  * Which editor a tab opens for an `open_vscode` request. A relayed tab
- * (btmux connect) has no VS Code, so a request that only followed the `editor`
+ * (oodi connect) has no VS Code, so a request that only followed the `editor`
  * setting opens in the editor its relayed config falls back to; one that named
  * VS Code still goes to VS Code, which shows why it can't open. Every tab gets
  * the request, so only the focused one, where the command was typed, runs the

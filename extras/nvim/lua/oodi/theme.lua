@@ -1,21 +1,21 @@
--- Base16/24 colors supplied by btmux on UI attach and config changes.
+-- Base16/24 colors supplied by oodi on UI attach and config changes.
 local M = {}
 
 function M.apply(palette, transparent)
   if
-    vim.g.colors_name == "btmux"
-    and vim.deep_equal(vim.g.btmux_palette, palette)
-    and vim.g.btmux_transparent == transparent
+    vim.g.colors_name == "oodi"
+    and vim.deep_equal(vim.g.oodi_palette, palette)
+    and vim.g.oodi_transparent == transparent
   then
     return
   end
-  vim.g.btmux_palette = palette
-  vim.g.btmux_transparent = transparent
-  vim.cmd.colorscheme("btmux")
+  vim.g.oodi_palette = palette
+  vim.g.oodi_transparent = transparent
+  vim.cmd.colorscheme("oodi")
 end
 
 function M.load()
-  local p = vim.g.btmux_palette
+  local p = vim.g.oodi_palette
   if not p then
     return
   end
@@ -23,7 +23,7 @@ function M.load()
   for i = 16, 23 do
     base24 = base24 and type(p[string.format("base%02X", i)]) == "string"
   end
-  local bg = vim.g.btmux_transparent and "NONE" or p.base00
+  local bg = vim.g.oodi_transparent and "NONE" or p.base00
   local deep = base24 and p.base10 or p.base00
   local deepest = base24 and p.base11 or p.base01
   local r, g, b = p.base00:match("#?(%x%x)(%x%x)(%x%x)")
@@ -33,7 +33,7 @@ function M.load()
     vim.o.background = light and "light" or "dark"
   end
   vim.cmd.highlight("clear")
-  vim.g.colors_name = "btmux"
+  vim.g.colors_name = "oodi"
 
   local function hi(names, fg, background, style)
     for name in names:gmatch("%S+") do

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # A fake `grok` for browser tests, so none runs the real one. `usage --json`
-# prints $BTMUX_FAKE_GROK/usage.json, else exits 1 (not signed in).
+# prints $OODI_FAKE_GROK/usage.json, else exits 1 (not signed in).
 # `agent stdio` is lib/fake-chat.ts.
 set -euo pipefail
-state="${BTMUX_FAKE_GROK:-}"
+state="${OODI_FAKE_GROK:-}"
 case "${1:-}" in
   --version | -v | version)
     echo "grok 2.0.9 (fake) [unified]"

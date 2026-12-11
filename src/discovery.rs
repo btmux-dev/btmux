@@ -29,7 +29,7 @@ pub fn state_dir() -> Option<PathBuf> {
     let home = env("LOCALAPPDATA");
     #[cfg(not(windows))]
     let home = env("HOME").map(|h| h.join(".local/state"));
-    Some(env("XDG_STATE_HOME").or(home)?.join("btmux"))
+    Some(env("XDG_STATE_HOME").or(home)?.join("oodi"))
 }
 
 /// The server's credential rule, shared with `auth.rs`.
@@ -271,7 +271,7 @@ pub mod acl {
                             .cast_mut()
                             .cast(),
                     ),
-                    // Object and callback entries: not written by btmux.
+                    // Object and callback entries: not written by oodi.
                     _ => false,
                 }
             })
@@ -316,7 +316,7 @@ mod tests {
 
     #[test]
     fn publishes_private_registration_and_removes_it_on_shutdown() {
-        let dir = std::env::temp_dir().join(format!("btmux-discovery-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-discovery-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("state.server");
         let registration = Registration::publish(
@@ -343,7 +343,7 @@ mod tests {
 
     #[test]
     fn rejects_remote_addresses_and_invalid_credentials() {
-        let dir = std::env::temp_dir().join(format!("btmux-discovery-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-discovery-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let state = dir.join("state.json");
         assert!(Registration::publish(
@@ -380,7 +380,7 @@ mod tests {
 
     #[test]
     fn scans_default_and_named_profiles_without_following_directory_symlinks() {
-        let dir = std::env::temp_dir().join(format!("btmux-discovery-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-discovery-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(dir.join("dev")).unwrap();
         symlink(dir.join("dev"), dir.join("linked")).unwrap();
         assert_eq!(

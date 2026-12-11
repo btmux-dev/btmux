@@ -178,7 +178,7 @@ async fn remote(url: &str) -> Result<Image, String> {
 async fn fetch(url: &str) -> Result<Image, String> {
     let client = reqwest::Client::builder()
         .timeout(REMOTE_TIMEOUT)
-        .user_agent(format!("btmux/{VERSION}"))
+        .user_agent(format!("oodi/{VERSION}"))
         .build()
         .map_err(|e| format!("could not create HTTP client: {e}"))?;
     let mut response = client
@@ -286,7 +286,7 @@ mod tests {
 
     #[tokio::test]
     async fn checks_sources() {
-        let dir = std::env::temp_dir().join(format!("btmux-wallpaper-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-wallpaper-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&dir).unwrap();
         let image = dir.join("bg.png");
         let text = dir.join("notes.txt");
@@ -331,7 +331,7 @@ mod tests {
     #[tokio::test]
     async fn served_images_cannot_run_script() {
         let path =
-            std::env::temp_dir().join(format!("btmux-wallpaper-{}.svg", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("oodi-wallpaper-{}.svg", uuid::Uuid::new_v4()));
         std::fs::write(&path, "<svg xmlns='http://www.w3.org/2000/svg'/>").unwrap();
         let response = serve(&path.display().to_string()).await;
         std::fs::remove_file(path).unwrap();

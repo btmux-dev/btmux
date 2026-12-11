@@ -1,6 +1,6 @@
 //! Subscription limits, read from the agent CLIs without sending a prompt.
 //!
-//! Each read starts the CLI, so it does its own auth and btmux never touches a
+//! Each read starts the CLI, so it does its own auth and oodi never touches a
 //! credential. `GET /api/agent-limits` reads at most once per `CACHE_FOR`,
 //! waiting up to `REFRESH_WAIT` for a refresh, and only tabs showing the limits ask.
 
@@ -34,7 +34,7 @@ const SHELL_PATH_TIMEOUT: Duration = Duration::from_secs(10);
 const SHELL_PATH_RETRY: Duration = Duration::from_secs(600);
 /// Shell startup can print anything, even on the line of an unterminated escape.
 #[cfg(unix)]
-const SHELL_PATH_MARKER: &str = "__btmux_path__";
+const SHELL_PATH_MARKER: &str = "__oodi_path__";
 /// Codex and Antigravity don't grade their windows; Claude's come graded.
 const WARNING_PERCENT: f64 = 80.0;
 const CODEX_DEFAULT_LIMIT: &str = "codex";
@@ -432,7 +432,7 @@ async fn shell_path(shell: &str, timeout: Duration) -> Result<OsString, String> 
             &format!("echo {SHELL_PATH_MARKER}; exec printenv PATH"),
         ])
         .env("TERM", "xterm-256color")
-        .env("TERM_PROGRAM", "btmux")
+        .env("TERM_PROGRAM", "oodi")
         .current_dir(std::env::temp_dir())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -514,7 +514,7 @@ async fn read_codex(path: Option<OsString>) -> Read {
             json!({
                 "id": 1,
                 "method": "initialize",
-                "params": { "clientInfo": { "name": "btmux", "version": env!("CARGO_PKG_VERSION") } },
+                "params": { "clientInfo": { "name": "oodi", "version": env!("CARGO_PKG_VERSION") } },
             }),
             json!({ "method": "initialized" }),
             json!({
@@ -654,7 +654,7 @@ pub(crate) async fn run_to_end(
         .args(args)
         .current_dir(std::env::temp_dir())
         // No hook runs for `/usage`, but this is no pane's agent if one does.
-        .env_remove("BTMUX_PANE_ID")
+        .env_remove("OODI_PANE_ID")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         // agy prints its help here.
@@ -696,7 +696,7 @@ pub(crate) async fn exchange(
         .args(args)
         // Outside any project, whose settings could apply.
         .current_dir(std::env::temp_dir())
-        // Set when the server runs inside `btmux claude`; this is not that agent's usage.
+        // Set when the server runs inside `oodi claude`; this is not that agent's usage.
         .env_remove("CLAUDE_CODE_ENABLE_TELEMETRY")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -1426,12 +1426,12 @@ mod tests {
 
             // A shim answers its version only with the `PATH` it was found on.
             let (dir, path) = test_script(
-                "case \":$PATH:\" in *:/btmux-shim:*) ;; *) exit 1;; esac\n\
+                "case \":$PATH:\" in *:/oodi-shim:*) ;; *) exit 1;; esac\n\
                  if [ \"$1\" = --version ]; then echo 1.5.14; else exit 2; fi",
                 0o755,
             );
             assert!(read_agy_at(&path, None, CHILD_STARTED).await.is_err());
-            let shim = Some(OsString::from("/btmux-shim:/usr/bin:/bin"));
+            let shim = Some(OsString::from("/oodi-shim:/usr/bin:/bin"));
             assert_eq!(read_agy_at(&path, shim, CHILD_STARTED).await, Ok(None));
             std::fs::remove_dir_all(&dir).unwrap();
         }
@@ -1515,7 +1515,7 @@ mod tests {
         #[tokio::test]
         async fn fails_when_the_program_is_missing() {
             let error = super::super::exchange(
-                "btmux-no-such-agent".into(),
+                "oodi-no-such-agent".into(),
                 None,
                 &[],
                 &[],
@@ -1524,18 +1524,18 @@ mod tests {
             )
             .await
             .unwrap_err();
-            assert!(error.contains("btmux-no-such-agent"), "{error}");
+            assert!(error.contains("oodi-no-such-agent"), "{error}");
         }
 
         #[tokio::test]
         async fn finds_the_program_on_the_given_path() {
-            let dir = std::env::temp_dir().join(format!("btmux-limits-{}", uuid::Uuid::new_v4()));
+            let dir = std::env::temp_dir().join(format!("oodi-limits-{}", uuid::Uuid::new_v4()));
             std::fs::create_dir_all(&dir).unwrap();
             // A link, since running a just-written script can fail with ETXTBSY.
             let sh = crate::vscode::find_on_path("sh").unwrap();
-            std::os::unix::fs::symlink(sh, dir.join("btmux-test-agent")).unwrap();
+            std::os::unix::fs::symlink(sh, dir.join("oodi-test-agent")).unwrap();
             let reply = super::super::exchange(
-                "btmux-test-agent".into(),
+                "oodi-test-agent".into(),
                 Some(dir.clone().into()),
                 &["-c", r#"echo '{"reply":true}'"#],
                 &[],
@@ -1551,7 +1551,7 @@ mod tests {
         async fn asks_the_shell_for_its_path() {
             let path = shell_path("sh", Duration::from_secs(10)).await.unwrap();
             assert!(!path.is_empty());
-            assert!(shell_path("btmux-no-such-shell", Duration::from_secs(10))
+            assert!(shell_path("oodi-no-such-shell", Duration::from_secs(10))
                 .await
                 .is_err());
         }
@@ -1559,11 +1559,11 @@ mod tests {
         #[test]
         fn parses_the_path_after_startup_noise() {
             assert_eq!(
-                parse_shell_path(b"welcome\n\x1b[6 q__btmux_path__\n/a/b:/c\n"),
+                parse_shell_path(b"welcome\n\x1b[6 q__oodi_path__\n/a/b:/c\n"),
                 Some("/a/b:/c".into())
             );
             for path in [".:/a/b:/c", ":/a/b:/c", "/a/b::rel:/c:"] {
-                let output = format!("__btmux_path__\n{path}\n");
+                let output = format!("__oodi_path__\n{path}\n");
                 assert_eq!(
                     parse_shell_path(output.as_bytes()),
                     Some("/a/b:/c".into()),
@@ -1572,10 +1572,10 @@ mod tests {
             }
             for output in [
                 &b"/a/b:/c\n"[..],
-                b"__btmux_path__\n",
-                b"__btmux_path__\n\n",
-                b"__btmux_path__\nnot a path\n",
-                b"__btmux_path__\n.:rel:\n",
+                b"__oodi_path__\n",
+                b"__oodi_path__\n\n",
+                b"__oodi_path__\nnot a path\n",
+                b"__oodi_path__\n.:rel:\n",
             ] {
                 assert_eq!(parse_shell_path(output), None);
             }
@@ -1633,16 +1633,12 @@ mod tests {
             let shell = OsStr::new("/shell/bin");
             assert_eq!(agent_path(sh, Some(&server), Some(shell)), None);
             assert_eq!(
-                agent_path(
-                    OsStr::new("btmux-no-such-agent"),
-                    Some(&server),
-                    Some(shell)
-                ),
+                agent_path(OsStr::new("oodi-no-such-agent"), Some(&server), Some(shell)),
                 Some(shell.into())
             );
             assert_eq!(agent_path(sh, None, Some(shell)), Some(shell.into()));
             assert_eq!(
-                agent_path(OsStr::new("btmux-no-such-agent"), Some(&server), None),
+                agent_path(OsStr::new("oodi-no-such-agent"), Some(&server), None),
                 None
             );
         }
@@ -1650,7 +1646,7 @@ mod tests {
         #[test]
         fn a_file_it_cannot_execute_is_not_on_the_path() {
             use std::os::unix::fs::PermissionsExt;
-            let dir = std::env::temp_dir().join(format!("btmux-limits-{}", uuid::Uuid::new_v4()));
+            let dir = std::env::temp_dir().join(format!("oodi-limits-{}", uuid::Uuid::new_v4()));
             std::fs::create_dir_all(dir.join("folder")).unwrap();
             let file = dir.join("file");
             std::fs::write(&file, "").unwrap();
@@ -1679,12 +1675,12 @@ mod tests {
         #[tokio::test]
         async fn asks_the_shell_once_until_the_retry_is_due() {
             let start = Instant::now();
-            let empty = OsStr::new("/btmux-no-such-dir");
+            let empty = OsStr::new("/oodi-no-such-dir");
             let mut path = ShellPath::default();
             let programs = [OsString::from("claude")];
             // A shell that can't start leaves nothing, and isn't run again before the retry.
             path.refresh(
-                "btmux-no-such-shell",
+                "oodi-no-such-shell",
                 &programs,
                 Some(empty),
                 start,

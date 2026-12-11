@@ -1,4 +1,4 @@
-/** `btmux pick`, `confirm`, and `input` against the isolated browser-test stack. */
+/** `oodi pick`, `confirm`, and `input` against the isolated browser-test stack. */
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -6,9 +6,9 @@ import { join } from 'node:path';
 import type { Page } from 'playwright';
 import { launchBrowser, poll, settled, waitForAsync } from './browser-test-utils';
 
-const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
-const token = process.env.BTMUX_AUTH_TOKEN;
-assert(token, 'BTMUX_AUTH_TOKEN is required');
+const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
+const token = process.env.OODI_AUTH_TOKEN;
+assert(token, 'OODI_AUTH_TOKEN is required');
 
 const LIST = `printf 'alpha\\tfirst note\\nbeta\\ngamma\\n'`;
 const PICKER = '[data-pane-widget]';
@@ -44,7 +44,7 @@ try {
   };
   const filter = (target: Page = page) => target.locator(`${PICKER} input`);
   const open = async (args = '') => {
-    await run(`clear; ${LIST} | "$BTMUX_BIN" pick ${args}; echo "rc=$?"`);
+    await run(`clear; ${LIST} | "$OODI_BIN" pick ${args}; echo "rc=$?"`);
     await page.waitForSelector(`${PICKER}:not(.opacity-0)`);
   };
   const closed = () => page.waitForSelector(PICKER, { state: 'detached' });
@@ -107,11 +107,11 @@ try {
   await waitForOutput('rc=130');
 
   // A lone match needs no menu, nor does no match, and neither applies otherwise.
-  await run(`clear; ${LIST} | "$BTMUX_BIN" pick --query gam --select-1; echo "rc=$?"`);
+  await run(`clear; ${LIST} | "$OODI_BIN" pick --query gam --select-1; echo "rc=$?"`);
   await waitForOutput('rc=0');
   assert(/^gamma$/m.test(await screen()));
   assert.equal(await page.locator(PICKER).count(), 0);
-  await run(`clear; ${LIST} | "$BTMUX_BIN" pick --query zzz --exit-0; echo "rc=$?"`);
+  await run(`clear; ${LIST} | "$OODI_BIN" pick --query zzz --exit-0; echo "rc=$?"`);
   await waitForOutput('rc=1');
   assert.equal(await page.locator(PICKER).count(), 0);
   await open('--select-1 --exit-0');
@@ -136,7 +136,7 @@ try {
 
   // As in fzf, the wrapper prints in the order marked.
   await run(
-    `clear; printf 'alpha\\nbeta\\ngamma\\n' | FZF_DEFAULT_OPTS= FZF_DEFAULT_OPTS_FILE= "$BTMUX_BIN" fzf --multi; echo "rc=$?"`,
+    `clear; printf 'alpha\\nbeta\\ngamma\\n' | FZF_DEFAULT_OPTS= FZF_DEFAULT_OPTS_FILE= "$OODI_BIN" fzf --multi; echo "rc=$?"`,
   );
   await page.waitForSelector(SHOWN);
   await page.keyboard.press('ArrowDown');
@@ -165,7 +165,7 @@ try {
 
   // Whole items: line breaks and tabs show on one row and print unchanged.
   await run(
-    `clear; printf 'a b\\nc\\td\\0other\\0' | "$BTMUX_BIN" pick --read0 --print0 | od -c | head -2; echo "rc=$?"`,
+    `clear; printf 'a b\\nc\\td\\0other\\0' | "$OODI_BIN" pick --read0 --print0 | od -c | head -2; echo "rc=$?"`,
   );
   await page.waitForSelector(`${PICKER}:not(.opacity-0)`);
   assert((await page.locator(PICKER).innerText()).includes('a b␤c␉d'));
@@ -174,8 +174,8 @@ try {
   await waitForOutput('rc=0');
   assert(/a\s+b\s+\\n\s+c\s+\\t\s+d\s+\\0/.test(await screen()), await screen());
 
-  // `btmux fzf`: a menu when it can honor the arguments, dropping previews and appearance.
-  const tools = mkdtempSync(join(tmpdir(), 'btmux-fzf-'));
+  // `oodi fzf`: a menu when it can honor the arguments, dropping previews and appearance.
+  const tools = mkdtempSync(join(tmpdir(), 'oodi-fzf-'));
   const real = join(tools, 'real');
   const linked = join(tools, 'linked');
   mkdirSync(real);
@@ -188,7 +188,7 @@ try {
   const FZF_LIST = `printf 'one\\ttab\\ntwo\\n'`;
   await run(
     rcOf(
-      `out=$(${FZF_LIST} | "$BTMUX_BIN" fzf --height=40% --preview='cat {}' --layout=reverse --query one --prompt='Pick> ')`,
+      `out=$(${FZF_LIST} | "$OODI_BIN" fzf --height=40% --preview='cat {}' --layout=reverse --query one --prompt='Pick> ')`,
     ) + `; printf '%s' "$out" | tr '\\t' '@'; echo`,
   );
   await page.waitForSelector(`${PICKER}:not(.opacity-0)`);
@@ -201,24 +201,24 @@ try {
   await waitForOutput('one@tab');
 
   // Arguments a menu can't honor go to the real fzf, with stdin untouched.
-  await run(rcOf(`printf 'kept\\n' | PATH="${real}:$PATH" "$BTMUX_BIN" fzf --expect=x`));
+  await run(rcOf(`printf 'kept\\n' | PATH="${real}:$PATH" "$OODI_BIN" fzf --expect=x`));
   await waitForRc(7);
   assert((await screen()).includes('real-fzf:--expect=x'));
   assert((await screen()).includes('kept'));
   assert.equal(await page.locator(PICKER).count(), 0);
 
   // So do FZF_DEFAULT_OPTS, outside a pane, and a failed menu, which sends what it read.
-  await run(rcOf(`printf 'kept\\n' | FZF_DEFAULT_OPTS='--header=x' PATH="${real}:$PATH" "$BTMUX_BIN" fzf`));
+  await run(rcOf(`printf 'kept\\n' | FZF_DEFAULT_OPTS='--header=x' PATH="${real}:$PATH" "$OODI_BIN" fzf`));
   await waitForRc(7);
-  await run(rcOf(`printf 'kept\\n' | BTMUX_PANE_ID= PATH="${real}:$PATH" "$BTMUX_BIN" fzf`));
+  await run(rcOf(`printf 'kept\\n' | OODI_PANE_ID= PATH="${real}:$PATH" "$OODI_BIN" fzf`));
   await waitForRc(7);
   assert((await screen()).includes('kept'));
-  await run(rcOf(`printf 'sent-on\\n' | BTMUX_API_URL=http://127.0.0.1:1 PATH="${real}:$PATH" "$BTMUX_BIN" fzf`));
+  await run(rcOf(`printf 'sent-on\\n' | OODI_API_URL=http://127.0.0.1:1 PATH="${real}:$PATH" "$OODI_BIN" fzf`));
   await waitForRc(7);
   assert((await screen()).includes('sent-on'), await screen());
 
   // Binds on events act with no key pressed, so they need the real fzf.
-  await run(rcOf(`printf 'kept\\n' | PATH="${real}:$PATH" "$BTMUX_BIN" fzf --bind=load:abort`));
+  await run(rcOf(`printf 'kept\\n' | PATH="${real}:$PATH" "$OODI_BIN" fzf --bind=load:abort`));
   await waitForRc(7);
   assert((await screen()).includes('real-fzf:--bind=load:abort'));
   assert.equal(await page.locator(PICKER).count(), 0);
@@ -227,14 +227,14 @@ try {
   const denied = join(tools, 'denied');
   mkdirSync(denied);
   writeFileSync(join(denied, 'fzf'), '', { mode: 0o644 });
-  await run(rcOf(`printf 'kept\\n' | PATH="${denied}:${real}:$PATH" "$BTMUX_BIN" fzf --expect=x`));
+  await run(rcOf(`printf 'kept\\n' | PATH="${denied}:${real}:$PATH" "$OODI_BIN" fzf --expect=x`));
   await waitForRc(7);
 
   // Empty records stay, as choices.
-  await run(rcOf(`printf '\\n' | "$BTMUX_BIN" fzf --select-1 | od -An -c`));
+  await run(rcOf(`printf '\\n' | "$OODI_BIN" fzf --select-1 | od -An -c`));
   await waitForRc(0);
   assert(/^\s*\\n\s*$/m.test(await screen()), await screen());
-  await run(rcOf(`printf 'a\\n\\nb\\n' | "$BTMUX_BIN" fzf | od -An -c`));
+  await run(rcOf(`printf 'a\\n\\nb\\n' | "$OODI_BIN" fzf | od -An -c`));
   await page.waitForSelector(`${PICKER}:not(.opacity-0)`);
   assert((await page.locator(PICKER).innerText()).includes('3/3'));
   await page.keyboard.press('ArrowDown');
@@ -244,7 +244,7 @@ try {
   assert(/^\s*\\n\s*$/m.test(await screen()), await screen());
 
   // Linked as `fzf` it behaves the same, and never finds itself as the real one.
-  await run(rcOf(`ln -s "$BTMUX_BIN" "${linked}/fzf"; ${FZF_LIST} | PATH="${linked}:${real}:$PATH" fzf`));
+  await run(rcOf(`ln -s "$OODI_BIN" "${linked}/fzf"; ${FZF_LIST} | PATH="${linked}:${real}:$PATH" fzf`));
   await page.waitForSelector(`${PICKER}:not(.opacity-0)`);
   await page.keyboard.press('Escape');
   await closed();
@@ -285,7 +285,7 @@ try {
   await page.keyboard.press('Escape');
   await closed();
   await waitForOutput('rc=130');
-  await run(`seq 200; ${LIST} | "$BTMUX_BIN" pick; echo "rc=$?"`);
+  await run(`seq 200; ${LIST} | "$OODI_BIN" pick; echo "rc=$?"`);
   await page.waitForSelector(`${PICKER}:not(.opacity-0)`);
   await poll(async () => {
     cursor = await cursorTop();
@@ -300,7 +300,7 @@ try {
 
   // Output arriving while it's open moves it with the cursor: the menu and the
   // pane's output come over different sockets, so either can arrive first.
-  await run(`clear; (sleep 1; seq 200) & ${LIST} | "$BTMUX_BIN" pick; echo "rc=$?"`);
+  await run(`clear; (sleep 1; seq 200) & ${LIST} | "$OODI_BIN" pick; echo "rc=$?"`);
   await page.waitForSelector(`${PICKER}:not(.opacity-0)`);
   const movedAbove = async () => {
     const box = (await page.locator(PICKER).boundingBox())!;
@@ -315,7 +315,7 @@ try {
 
   // Labels stay whole beside long descriptions; long lists are capped and scroll.
   await run(
-    `clear; for i in $(seq 1 300); do printf 'item-%s\\tA long description of this item that keeps going on and on and on and on and on and on and on and on\\n' "$i"; done | "$BTMUX_BIN" pick; echo "rc=$?"`,
+    `clear; for i in $(seq 1 300); do printf 'item-%s\\tA long description of this item that keeps going on and on and on and on and on and on and on and on\\n' "$i"; done | "$OODI_BIN" pick; echo "rc=$?"`,
   );
   await page.waitForSelector(`${PICKER}:not(.opacity-0)`);
   const text = await page.locator(PICKER).innerText();
@@ -339,7 +339,7 @@ try {
   await waitForOutput('rc=0');
   assert(/^item-299$/m.test(await screen()));
 
-  await run(`clear; ${LIST} | "$BTMUX_BIN" pick; echo "rc=$?"`);
+  await run(`clear; ${LIST} | "$OODI_BIN" pick; echo "rc=$?"`);
   await page.waitForSelector(`${PICKER}:not(.opacity-0)`);
 
   // Every tab showing the pane has the menu; the first answer closes both.
@@ -378,13 +378,13 @@ try {
 
   // A dead CLI closes the menu.
   await run('set +H');
-  await run(`clear; ${LIST} | "$BTMUX_BIN" pick & p=$!; sleep 1; kill $p; wait $p; echo "rc=$?"`);
+  await run(`clear; ${LIST} | "$OODI_BIN" pick & p=$!; sleep 1; kill $p; wait $p; echo "rc=$?"`);
   await page.waitForSelector(PICKER);
   await closed();
   await waitForOutput('rc=143');
 
   // No items.
-  await run(`clear; : | "$BTMUX_BIN" pick; echo "rc=$?"`);
+  await run(`clear; : | "$OODI_BIN" pick; echo "rc=$?"`);
   await waitForOutput('rc=1');
   assert.equal(await page.locator(PICKER).count(), 0);
 
@@ -407,7 +407,7 @@ try {
   const widget = page.locator(PICKER);
   const focusedText = () => page.evaluate(() => document.activeElement?.textContent ?? '');
   const ask = async (command: string) => {
-    await run(`clear; "$BTMUX_BIN" ${command}; echo "rc=$?"`);
+    await run(`clear; "$OODI_BIN" ${command}; echo "rc=$?"`);
     await page.waitForSelector(SHOWN);
   };
   const answered = async (rc: number) => {
@@ -490,7 +490,7 @@ try {
   await answered(130);
 
   // Input: the label, default, and text as typed.
-  await run(`clear; v="$("$BTMUX_BIN" input --prompt Name --default ab)"; echo "rc=$? [$v]"`);
+  await run(`clear; v="$("$OODI_BIN" input --prompt Name --default ab)"; echo "rc=$? [$v]"`);
   await page.waitForSelector(SHOWN);
   assert((await widget.innerText()).includes('Name'));
   assert.equal(await widget.locator('input').inputValue(), 'ab');
@@ -505,19 +505,19 @@ try {
   );
 
   // Submitting nothing is an answer; Esc is not.
-  await run(`clear; v="$("$BTMUX_BIN" input)"; echo "rc=$? [$v]"`);
+  await run(`clear; v="$("$OODI_BIN" input)"; echo "rc=$? [$v]"`);
   await page.waitForSelector(SHOWN);
   await page.keyboard.press('Enter');
   await closed();
   await waitForOutput('rc=0 []');
-  await run(`clear; v="$("$BTMUX_BIN" input --default keep)"; echo "rc=$? [$v]"`);
+  await run(`clear; v="$("$OODI_BIN" input --default keep)"; echo "rc=$? [$v]"`);
   await page.waitForSelector(SHOWN);
   await page.keyboard.press('Escape');
   await closed();
   await waitForOutput('rc=130 []');
 
   // Typing survives neither a reload nor the widget: it reopens with its default.
-  await run(`clear; v="$("$BTMUX_BIN" input --default start)"; echo "rc=$? [$v]"`);
+  await run(`clear; v="$("$OODI_BIN" input --default start)"; echo "rc=$? [$v]"`);
   await page.waitForSelector(SHOWN);
   await page.reload();
   await page.waitForSelector(SHOWN);
@@ -528,7 +528,7 @@ try {
 
   // Every command fails outside a pane.
   for (const command of [`confirm x`, `input`]) {
-    await run(`clear; BTMUX_PANE_ID= "$BTMUX_BIN" ${command}; echo "rc=$?"`);
+    await run(`clear; OODI_PANE_ID= "$OODI_BIN" ${command}; echo "rc=$?"`);
     await waitForOutput('rc=2');
   }
 

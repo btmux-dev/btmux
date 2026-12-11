@@ -47,7 +47,7 @@ export function searchPanel(show: (handle: SearchPanelHandle, open: boolean) => 
     top: true,
     createPanel(view: EditorView) {
       const dom = document.createElement('div');
-      dom.className = 'cm-btmux-search';
+      dom.className = 'cm-oodi-search';
       const listeners = new Set<() => void>();
       const handle: SearchPanelHandle = {
         dom,

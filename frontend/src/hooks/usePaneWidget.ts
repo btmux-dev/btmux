@@ -15,7 +15,7 @@ export interface PaneWidgetProps {
 export const isCancelKey = (e: KeyboardEvent) => e.key === 'Escape' || (e.ctrlKey && e.key === 'c');
 
 /**
- * What every `btmux` widget shares: reporting that it's shown, loading its
+ * What every `oodi` widget shares: reporting that it's shown, loading its
  * request, answering, and sitting at the pane's cursor. The caller sets
  * `term.setFocusTarget`, which this clears, and spreads `cardProps` on a `Card`.
  */

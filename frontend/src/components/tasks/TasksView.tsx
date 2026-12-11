@@ -171,7 +171,7 @@ const FOLLOW_UPS: Partial<Record<Step['kind'], [string, string]>> = {
 };
 
 export type TasksLayout = 'list' | 'timeline';
-const LAYOUT_KEY = 'btmux.tasks.layout';
+const LAYOUT_KEY = 'oodi.tasks.layout';
 
 /** The list or the timeline, remembered per browser tab. */
 export function useTasksLayout() {
@@ -904,7 +904,7 @@ function TaskDetail({
               title: task.pr
                 ? `Merge ${FORGES[task.pr.forge].change} ${changeRef(task.pr.forge, task.pr.number)}?`
                 : 'Merge?',
-              description: `Asks ${task.pr ? FORGES[task.pr.forge].name : 'the forge'} to merge it, or to queue it when the branch needs that. Once merged, btmux removes the task’s worktree, window, and branch.`,
+              description: `Asks ${task.pr ? FORGES[task.pr.forge].name : 'the forge'} to merge it, or to queue it when the branch needs that. Once merged, oodi removes the task’s worktree, window, and branch.`,
               actionLabel: 'Merge',
               action: { type: 'merge' },
             })
@@ -1173,8 +1173,8 @@ function attentionTitle(task: Task): string {
       return 'The pull request conflicts with its base';
     case 'forge_unreachable':
       return task.pr
-        ? `Can’t reach the ${FORGES[task.pr.forge].change} on ${FORGES[task.pr.forge].name}; btmux keeps trying`
-        : 'Can’t reach the pull request; btmux keeps trying';
+        ? `Can’t reach the ${FORGES[task.pr.forge].change} on ${FORGES[task.pr.forge].name}; oodi keeps trying`
+        : 'Can’t reach the pull request; oodi keeps trying';
     case 'pr_closed':
       return 'The pull request was closed';
     default:

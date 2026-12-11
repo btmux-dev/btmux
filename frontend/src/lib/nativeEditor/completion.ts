@@ -305,7 +305,7 @@ type ServerCompletion = Completion & { code?: string };
  */
 function highlightCode(state: EditorState, text: string): HTMLElement {
   const dom = document.createElement('span');
-  dom.className = 'cm-completionDetail cm-btmux-completionCode';
+  dom.className = 'cm-completionDetail cm-oodi-completionCode';
   const lang = state.facet(language);
   if (!lang) {
     dom.textContent = text;

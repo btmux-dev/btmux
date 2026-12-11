@@ -1,4 +1,4 @@
-//! `btmux epic`: groups of tasks sharing context docs.
+//! `oodi epic`: groups of tasks sharing context docs.
 
 use std::time::Duration;
 
@@ -90,7 +90,7 @@ pub enum EpicCommand {
     },
     /// Merge the epic's compaction into its folder as one commit, keeping
     /// edits made meanwhile. Review it first on the epic's page, or with
-    /// `git -C "$(btmux epic docs E3)" show compact-N`.
+    /// `git -C "$(oodi epic docs E3)" show compact-N`.
     Accept {
         #[arg(value_parser = parse_epic)]
         id: EpicId,
@@ -429,7 +429,7 @@ async fn context(profile: Option<&str>, id: EpicId) -> i32 {
             if warn > 0 && tokens > warn {
                 eprintln!(
                     "warning: over [epics] context-warn-tokens ({warn}): \
-                     list some docs by reference with `btmux epic reference`"
+                     list some docs by reference with `oodi epic reference`"
                 );
             }
             0

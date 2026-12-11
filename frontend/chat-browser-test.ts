@@ -1,15 +1,15 @@
-/** Chats (`btmux agent-host` and the chat surface) against the fake agents on an isolated stack. */
+/** Chats (`oodi agent-host` and the chat surface) against the fake agents on an isolated stack. */
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { devices, webkit, type Locator, type Page } from 'playwright';
 import { launchBrowser, poll, settled, waitForAsync } from './browser-test-utils';
 
-const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
-const token = process.env.BTMUX_AUTH_TOKEN;
-assert(token, 'BTMUX_AUTH_TOKEN is required');
-const agents = process.env.BTMUX_TEST_AGENTS;
-assert(agents, 'BTMUX_TEST_AGENTS is required');
+const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
+const token = process.env.OODI_AUTH_TOKEN;
+assert(token, 'OODI_AUTH_TOKEN is required');
+const agents = process.env.OODI_TEST_AGENTS;
+assert(agents, 'OODI_TEST_AGENTS is required');
 
 const chatLog = (agent: string): Record<string, unknown>[] => {
   try {

@@ -1,4 +1,4 @@
-export const WALLPAPER_KEYBOARD_CURSOR_EVENT = 'btmux:wallpaper-keyboard-cursor';
+export const WALLPAPER_KEYBOARD_CURSOR_EVENT = 'oodi:wallpaper-keyboard-cursor';
 
 export interface WallpaperKeyboardCursorDetail {
   x: number;

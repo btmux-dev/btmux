@@ -285,7 +285,7 @@ function toConfigUpdate(draft: Draft, dirty: Set<DraftKey>): ConfigUpdate {
 
 const FILE_FORMAT_NAMES = { toml: 'TOML', nix: 'Nix' };
 type FileFormat = keyof typeof FILE_FORMAT_NAMES;
-const FILE_FORMAT_KEY = 'btmux-settings-format';
+const FILE_FORMAT_KEY = 'oodi-settings-format';
 
 function storedFileFormat(): FileFormat {
   try {
@@ -335,7 +335,7 @@ const plainEntry = (id: string, terms: string, node: ReactNode): Entry => ({ id,
 const isEntry = (entry: Entry | false): entry is Entry => entry !== false;
 const withTerms = (entry: Entry, terms: string): Entry => ({ ...entry, terms: `${entry.terms} ${terms}` });
 const LOG_LEVEL_TIP =
-  'Log levels include off, error, warn, info, debug, and trace. Tracing directives such as btmux=debug,tower_http=info also work. Changes apply after restart.';
+  'Log levels include off, error, warn, info, debug, and trace. Tracing directives such as oodi=debug,tower_http=info also work. Changes apply after restart.';
 const TOOLBAR_TERMS = 'side bar sidebar status bar glass transparency';
 const WINDOW_GRID_TIP = 'How many live thumbnails of recently viewed windows Recent windows (prefix + w) shows.';
 
@@ -859,7 +859,7 @@ export function ConfigPage({ config, send, request }: Props) {
           value={config.cli_shell ?? shellChoice}
           presentation="adaptive"
           isDisabled={config.cli_shell != null}
-          disabledMessage="Set by btmux --shell."
+          disabledMessage="Set by oodi --shell."
           options={
             config.cli_shell != null
               ? [{ value: config.cli_shell, label: config.cli_shell }]
@@ -908,14 +908,14 @@ export function ConfigPage({ config, send, request }: Props) {
         [
           {
             value: 'native',
-            label: 'btmux',
-            description: "btmux's own editor.",
+            label: 'oodi',
+            description: "oodi's own editor.",
           },
           {
             value: 'neovim',
             label: 'Neovim',
             description:
-              "Run headless Neovim with btmux's built-in GUI. Injects config for theming and UI. (Requires Neovim 0.12+ on PATH.)",
+              "Run headless Neovim with oodi's built-in GUI. Injects config for theming and UI. (Requires Neovim 0.12+ on PATH.)",
           },
           {
             value: 'vscode',
@@ -934,14 +934,14 @@ export function ConfigPage({ config, send, request }: Props) {
       toggle(
         'vimMode',
         'Vim mode',
-        "Vim keybindings in btmux's editor. :w saves, :q hides it, and a double Esc hides it only from normal mode.",
+        "Vim keybindings in oodi's editor. :w saves, :q hides it, and a double Esc hides it only from normal mode.",
       ),
       toggle(
         'virtualText',
         'Inline diagnostics',
-        "Show errors, warnings, and infos from language servers at the end of their lines in btmux's editor.",
+        "Show errors, warnings, and infos from language servers at the end of their lines in oodi's editor.",
       ),
-      toggle('softWrap', 'Soft wrap', "Wrap long lines at the width of btmux's editor."),
+      toggle('softWrap', 'Soft wrap', "Wrap long lines at the width of oodi's editor."),
       choose(
         'chatAgent',
         'Chat agent',
@@ -951,7 +951,7 @@ export function ConfigPage({ config, send, request }: Props) {
           { value: 'agy', label: 'Antigravity CLI' },
           { value: 'grok', label: 'Grok Build' },
         ],
-        'The agent New chat (prefix + A) and btmux chat start.',
+        'The agent New chat (prefix + A) and oodi chat start.',
       ),
       choose(
         'chatPermissions',
@@ -1164,7 +1164,7 @@ export function ConfigPage({ config, send, request }: Props) {
       );
     }),
     notifications: [
-      toggle('osNotifications', 'OS notifications', 'Alert while btmux is hidden or unfocused.'),
+      toggle('osNotifications', 'OS notifications', 'Alert while oodi is hidden or unfocused.'),
       choose('osNotificationLevel', 'Minimum level', [
         { value: 'info', label: 'Info and above' },
         { value: 'success', label: 'Success and above' },
@@ -1199,8 +1199,8 @@ export function ConfigPage({ config, send, request }: Props) {
       ),
     ],
     logging: [
-      text('consoleLevel', 'Console level', `What btmux writes to standard error. ${LOG_LEVEL_TIP}`),
-      text('fileLevel', 'File level', `What btmux writes to its log file. ${LOG_LEVEL_TIP}`),
+      text('consoleLevel', 'Console level', `What oodi writes to standard error. ${LOG_LEVEL_TIP}`),
+      text('fileLevel', 'File level', `What oodi writes to its log file. ${LOG_LEVEL_TIP}`),
     ],
   };
 

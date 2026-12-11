@@ -1,4 +1,4 @@
-//! `btmux pick`, `confirm`, and `input`: a widget over the pane, whose answer
+//! `oodi pick`, `confirm`, and `input`: a widget over the pane, whose answer
 //! goes to a CLI process waiting on the request.
 
 use std::io::{IsTerminal, Read, Write};
@@ -328,15 +328,15 @@ fn parse_items(input: &[u8]) -> Vec<(&[u8], PickItem)> {
 }
 
 pub(crate) fn pane_id() -> Result<String, String> {
-    std::env::var("BTMUX_PANE_ID")
+    std::env::var("OODI_PANE_ID")
         .ok()
         .filter(|pane| !pane.is_empty())
-        .ok_or("this must run in a btmux pane".into())
+        .ok_or("this must run in an oodi pane".into())
 }
 
 /// Shows the widget and waits: `None` if canceled. In a popup, it shows there.
 async fn show(pane: &str, request: &WidgetRequest) -> Result<Option<WidgetAnswer>, String> {
-    let popup = std::env::var("BTMUX_POPUP_ID").ok();
+    let popup = std::env::var("OODI_POPUP_ID").ok();
     let pane = popup.as_deref().filter(|id| !id.is_empty()).unwrap_or(pane);
     let body = serde_json::to_value(request).map_err(|error| error.to_string())?;
     let reply = crate::api_client::request(
@@ -358,7 +358,7 @@ struct Reply {
 
 fn exit_code(result: Result<i32, String>) -> i32 {
     result.unwrap_or_else(|error| {
-        eprintln!("btmux: {error}");
+        eprintln!("oodi: {error}");
         EXIT_FAILED
     })
 }

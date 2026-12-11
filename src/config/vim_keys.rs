@@ -84,7 +84,7 @@ const DEFAULT_VIM_GROUPS: &[(&str, &str)] = &[
 /// What a `[native-editor.vim-keys]` entry does.
 #[derive(Clone, Debug, PartialEq)]
 pub enum VimTarget {
-    /// A btmux or `editor-*` action.
+    /// An oodi or `editor-*` action.
     Action(String),
     /// Keys vim gets instead.
     Keys(String),

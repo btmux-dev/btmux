@@ -683,7 +683,7 @@ impl Codex {
             }
             _ => out.write(json!({
                 "id": id,
-                "error": { "code": -32601, "message": "not supported by btmux" },
+                "error": { "code": -32601, "message": "not supported by oodi" },
             })),
         }
     }
@@ -1328,7 +1328,7 @@ impl Driver for Codex {
         self.request(
             "initialize",
             json!({
-                "clientInfo": { "name": "btmux", "version": env!("CARGO_PKG_VERSION") },
+                "clientInfo": { "name": "oodi", "version": env!("CARGO_PKG_VERSION") },
                 "capabilities": { "experimentalApi": true },
             }),
             out,

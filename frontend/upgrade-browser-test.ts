@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { launchBrowser, poll, waitForAsync } from './browser-test-utils';
 
-const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
-const token = process.env.BTMUX_AUTH_TOKEN;
-assert(token, 'BTMUX_AUTH_TOKEN is required');
+const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
+const token = process.env.OODI_AUTH_TOKEN;
+assert(token, 'OODI_AUTH_TOKEN is required');
 const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 const api = async (path: string, body?: unknown) => {
   const response = await fetch(`${url}${path}`, {
@@ -101,16 +101,16 @@ try {
   const refused = await fetch(`${url}/api/server/upgrade`, {
     headers,
     method: 'POST',
-    body: JSON.stringify({ executable: '/nonexistent/btmux' }),
+    body: JSON.stringify({ executable: '/nonexistent/oodi' }),
   });
   assert.equal(refused.status, 409);
   await until(
-    async () => (await toasts()).some((t) => t.startsWith('attention: Upgrade refused: /nonexistent/btmux')),
+    async () => (await toasts()).some((t) => t.startsWith('attention: Upgrade refused: /nonexistent/oodi')),
     'a refused upgrade must notify the browser',
   );
   // A binary that rejects the server's arguments must not take over.
-  const dir = mkdtempSync(join(tmpdir(), 'btmux-upgrade-'));
-  const rejecting = join(dir, 'btmux');
+  const dir = mkdtempSync(join(tmpdir(), 'oodi-upgrade-'));
+  const rejecting = join(dir, 'oodi');
   writeFileSync(rejecting, '#!/bin/sh\necho "error: unexpected argument \'--port\' found" >&2\nexit 2\n');
   chmodSync(rejecting, 0o755);
   const rejected = await fetch(`${url}/api/server/upgrade`, {
@@ -149,7 +149,7 @@ try {
   const info = await api('/api/info');
   await api('/api/server/upgrade', { executable: info.executable });
   await until(
-    async () => (await toasts()).includes(`info: Upgrading btmux to ${info.version}…`),
+    async () => (await toasts()).includes(`info: Upgrading oodi to ${info.version}…`),
     'an upgrade must notify the browser before it starts',
   );
   await until(async () => (await api('/api/info')).instance !== info.instance, 'server did not come back');
@@ -167,7 +167,7 @@ try {
   const picker = page.locator('[data-pane-widget]');
   const pick = (tag: string) =>
     api(`/api/panes/${pane}/input`, {
-      text: `printf 'one\\ntwo\\n' | "$BTMUX_BIN" pick; printf '\\n${tag}_%s\\n' "$?"\r`,
+      text: `printf 'one\\ntwo\\n' | "$OODI_BIN" pick; printf '\\n${tag}_%s\\n' "$?"\r`,
     });
   await pick('INTERRUPTED');
   await picker.waitFor();
@@ -187,7 +187,7 @@ try {
   // A popup keeps its program across an upgrade, and its command gets the exit status.
   const popup = page.locator('[data-popup]');
   await api(`/api/panes/${pane}/input`, {
-    text: `"$BTMUX_BIN" popup sh -c 'echo "POPUP_$$"; read -r line; exit 5'; printf '\\nPOPPED_%s\\n' "$?"\r`,
+    text: `"$OODI_BIN" popup sh -c 'echo "POPUP_$$"; read -r line; exit 5'; printf '\\nPOPPED_%s\\n' "$?"\r`,
   });
   await popup.getByText(/POPUP_\d+/).waitFor();
   const popupText = await popup.getByText(/POPUP_\d+/).innerText();
@@ -220,7 +220,7 @@ try {
 
   // Unsaved native editor changes survive an upgrade, still unsaved: one
   // the server applied but the tab never saw confirmed, and one never sent.
-  const editorDir = realpathSync(mkdtempSync(join(tmpdir(), 'btmux-upgrade-editor-')));
+  const editorDir = realpathSync(mkdtempSync(join(tmpdir(), 'oodi-upgrade-editor-')));
   const editorFile = join(editorDir, 'crlf.txt');
   writeFileSync(editorFile, '\ufeffone\r\ntwo\r\n');
   await api(`/api/panes/${pane}/open-editor`, { path: editorFile, line: null, editor: 'native' });

@@ -1,10 +1,10 @@
-//! `btmux skill`: sets agents up to use btmux. Each agent gets the status
+//! `oodi skill`: sets agents up to use oodi. Each agent gets the status
 //! hooks that report its state, and Claude Code, Codex, Antigravity, and Grok
-//! Build also a skill teaching them the btmux CLI, and all but Grok Build (whose
+//! Build also a skill teaching them the oodi CLI, and all but Grok Build (whose
 //! SessionStart hooks can't add context) a SessionStart hook telling them
-//! which pane they run in. The skill is a stub that runs `btmux skill show`, and
-//! the hook runs `btmux skill context`, so both take their text from the
-//! installed btmux when they run.
+//! which pane they run in. The skill is a stub that runs `oodi skill show`, and
+//! the hook runs `oodi skill context`, so both take their text from the
+//! installed oodi when they run.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -16,15 +16,15 @@ use serde_json::{json, Value};
 
 use crate::agent_hooks::{self, Owner, Target};
 
-/// The guide, also the skill `npx skills add btmux-dev/btmux` installs.
-const SKILL_SOURCE: &str = include_str!("../skills/btmux/SKILL.md");
+/// The guide, also the skill `npx skills add oodi-dev/oodi` installs.
+const SKILL_SOURCE: &str = include_str!("../skills/oodi/SKILL.md");
 
-/// Marks a skill `btmux skill setup` installed.
+/// Marks a skill `oodi skill setup` installed.
 const MARKER: &str =
-    "<!-- Installed by \"btmux skill setup\". Remove it with \"btmux skill remove\". -->";
+    "<!-- Installed by \"oodi skill setup\". Remove it with \"oodi skill remove\". -->";
 
-/// Ends the context hook's command, marking it as btmux's.
-const CONTEXT_MARKER: &str = " # btmux-context";
+/// Ends the context hook's command, marking it as oodi's.
+const CONTEXT_MARKER: &str = " # oodi-context";
 
 /// Bump when the stub changes, so `context` can tell an old one.
 const STUB_VERSION: &str = "1";
@@ -33,10 +33,10 @@ const STUB_VERSION: &str = "1";
 pub enum SkillCommand {
     /// Set up the agents found here (Claude Code, Codex, Gemini CLI,
     /// Antigravity CLI, Grok Build), or those given with --agent: hooks that
-    /// report their state to btmux, for all but Gemini CLI the btmux skill, and
+    /// report their state to oodi, for all but Gemini CLI the oodi skill, and
     /// for all but Gemini CLI and Grok Build a hook telling them their pane. With no agent found, the skill alone goes into ~/.agents/skills,
     /// which most agents read. Safe to run again; it updates what an older
-    /// btmux installed.
+    /// oodi installed.
     Setup {
         /// Only this agent. Repeatable.
         #[arg(long = "agent", value_enum, value_name = "AGENT")]
@@ -44,7 +44,7 @@ pub enum SkillCommand {
         /// Report what would change without changing anything.
         #[arg(long)]
         dry_run: bool,
-        /// Replace a skill named btmux that btmux didn't install (moved to the trash).
+        /// Replace a skill named oodi that oodi didn't install (moved to the trash).
         #[arg(long)]
         force: bool,
         /// Print the result as JSON.
@@ -57,7 +57,7 @@ pub enum SkillCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Remove what setup installed, leaving a skill btmux didn't install and
+    /// Remove what setup installed, leaving a skill oodi didn't install and
     /// every other hook alone.
     Remove {
         /// Only this agent. Repeatable.
@@ -132,22 +132,22 @@ impl Agent {
     /// How the user invokes the skill by name.
     fn invocation(self) -> &'static str {
         match self {
-            Agent::Claude | Agent::Agy | Agent::Grok => "/btmux",
-            _ => "$btmux",
+            Agent::Claude | Agent::Agy | Agent::Grok => "/oodi",
+            _ => "$oodi",
         }
     }
 
-    /// Where it reads the skill; `None` if btmux installs none for it.
+    /// Where it reads the skill; `None` if oodi installs none for it.
     fn skill_dir(self, home: &Path) -> Option<PathBuf> {
         match self {
-            Agent::Claude => Some(agent_hooks::claude_dir(home).join("skills").join("btmux")),
+            Agent::Claude => Some(agent_hooks::claude_dir(home).join("skills").join("oodi")),
             // Codex and Grok Build read the shared directory.
             Agent::Codex | Agent::Grok => Some(shared_dir(home)),
             Agent::Gemini => None,
             Agent::Agy => Some(
                 agent_hooks::antigravity_dir(home)
                     .join("skills")
-                    .join("btmux"),
+                    .join("oodi"),
             ),
         }
     }
@@ -183,13 +183,13 @@ impl Agent {
             _ => "true",
         };
         let command = format!(
-            "\"${{BTMUX_BIN:-btmux}}\" skill context --agent {} 2>/dev/null || {fallback}{CONTEXT_MARKER}",
+            "\"${{OODI_BIN:-oodi}}\" skill context --agent {} 2>/dev/null || {fallback}{CONTEXT_MARKER}",
             self.name()
         );
         let handler = json!({ "type": "command", "command": command, "timeout": 5 });
         Some(match self {
             Agent::Agy => Hooks::Named {
-                generated: json!({ "btmux-context": { "SessionStart": [handler] } }),
+                generated: json!({ "oodi-context": { "SessionStart": [handler] } }),
                 is_ours: is_context_hook,
             },
             _ => Hooks::Merged {
@@ -205,26 +205,26 @@ impl Agent {
         match self {
             Agent::Agy => Hooks::Named {
                 generated,
-                is_ours: agent_hooks::is_btmux_hook,
+                is_ours: agent_hooks::is_oodi_hook,
             },
             _ => Hooks::Merged {
                 generated,
-                is_ours: agent_hooks::is_btmux_hook,
+                is_ours: agent_hooks::is_oodi_hook,
             },
         }
     }
 }
 
 /// Hooks setup puts in an agent's config file. `is_ours` picks out the
-/// handlers btmux installed.
+/// handlers oodi installed.
 enum Hooks {
     /// Handlers in `hooks.<event>` groups, among the user's.
     Merged {
         generated: Value,
         is_ours: fn(&Value) -> bool,
     },
-    /// Antigravity's: whole hooks named at the top level. One of btmux's
-    /// names holding a handler btmux didn't write is the user's.
+    /// Antigravity's: whole hooks named at the top level. One of oodi's
+    /// names holding a handler oodi didn't write is the user's.
     Named {
         generated: Value,
         is_ours: fn(&Value) -> bool,
@@ -280,7 +280,7 @@ const GEMINI_FILES: &[&str] = &[
 ];
 
 fn shared_dir(home: &Path) -> PathBuf {
-    home.join(".agents").join("skills").join("btmux")
+    home.join(".agents").join("skills").join("oodi")
 }
 
 fn is_context_hook(handler: &Value) -> bool {
@@ -304,7 +304,7 @@ pub fn guide() -> &'static str {
 }
 
 /// The SKILL.md `setup` installs: the guide's frontmatter, pointing at
-/// `btmux skill show`.
+/// `oodi skill show`.
 fn stub() -> String {
     let description = split_source()
         .0
@@ -312,12 +312,12 @@ fn stub() -> String {
         .find(|line| line.starts_with("description:"))
         .expect("SKILL.md has a description");
     format!(
-        "---\nname: btmux\n{description}\nmetadata:\n  btmux-stub: \"{STUB_VERSION}\"\n---\n\n\
+        "---\nname: oodi\n{description}\nmetadata:\n  oodi-stub: \"{STUB_VERSION}\"\n---\n\n\
          {MARKER}\n\n\
-         Run `\"${{BTMUX_BIN:-btmux}}\" skill show` and follow the guide it prints. The guide\n\
-         comes from the installed btmux, so it describes the commands that version has.\n\n\
-         If the command fails, that btmux predates the guide: use `btmux --help` and\n\
-         `btmux COMMAND --help`.\n"
+         Run `\"${{OODI_BIN:-oodi}}\" skill show` and follow the guide it prints. The guide\n\
+         comes from the installed oodi, so it describes the commands that version has.\n\n\
+         If the command fails, that oodi predates the guide: use `oodi --help` and\n\
+         `oodi COMMAND --help`.\n"
     )
 }
 
@@ -349,16 +349,16 @@ enum Change {
     Updated,
     Replaced,
     Unchanged,
-    /// A skill or named hook btmux didn't install is in the way.
+    /// A skill or named hook oodi didn't install is in the way.
     Conflict,
     /// Not installed, since the agent's skill wasn't.
     Skipped,
     Removed,
     /// Nothing to remove.
     Absent,
-    /// A skill or named hook btmux didn't install, left alone.
+    /// A skill or named hook oodi didn't install, left alone.
     Kept,
-    /// A shared skill another agent set up for btmux still reads.
+    /// A shared skill another agent set up for oodi still reads.
     InUse,
     Failed,
 }
@@ -392,11 +392,11 @@ fn step(agents: Vec<Agent>, part: Part, path: PathBuf, result: Result<Change, St
 #[serde(rename_all = "snake_case")]
 enum Installed {
     Missing,
-    /// As this btmux would install it.
+    /// As this oodi would install it.
     Current,
-    /// By another btmux version.
+    /// By another oodi version.
     Outdated,
-    /// A skill btmux didn't install.
+    /// A skill oodi didn't install.
     Foreign,
 }
 
@@ -587,7 +587,7 @@ fn remove(agents: &[Agent], dry_run: bool) -> Result<Vec<Step>, String> {
         dirs.push((shared, Vec::new()));
     }
     for (dir, readers) in dirs {
-        let in_use = !all && !other_readers(&dir, &agents, &home, has_btmux_hooks).is_empty();
+        let in_use = !all && !other_readers(&dir, &agents, &home, has_oodi_hooks).is_empty();
         let result = match skill_state(&dir) {
             Installed::Missing => Ok(Change::Absent),
             Installed::Foreign => Ok(Change::Kept),
@@ -612,7 +612,7 @@ fn remove(agents: &[Agent], dry_run: bool) -> Result<Vec<Step>, String> {
 }
 
 /// Agents besides `removing` that read the skill in `dir` and, by
-/// `set_up`, are set up for btmux.
+/// `set_up`, are set up for oodi.
 fn other_readers(
     dir: &Path,
     removing: &[Agent],
@@ -628,7 +628,7 @@ fn other_readers(
 }
 
 /// Its status hooks are installed.
-fn has_btmux_hooks(agent: Agent) -> bool {
+fn has_oodi_hooks(agent: Agent) -> bool {
     agent.target().config_path().is_ok_and(|path| {
         matches!(
             hooks_state(&path, &agent.status_hooks()),
@@ -692,20 +692,20 @@ fn print_steps(action: &str, steps: &[Step], dry_run: bool, json: bool) -> i32 {
     };
     if conflict(true) {
         println!(
-            "\nA skill named btmux that btmux didn't install was left alone, and the \
+            "\nA skill named oodi that oodi didn't install was left alone, and the \
              context hook that points at it wasn't added. Run again with --force to \
              replace it."
         );
     }
     if steps.iter().any(|s| s.change == Change::InUse) {
         println!(
-            "\nThe shared skill stays, since another agent set up for btmux reads it. \
+            "\nThe shared skill stays, since another agent set up for oodi reads it. \
              Remove that agent's setup too, or run remove without --agent, to remove it."
         );
     }
     if conflict(false) {
         println!(
-            "\nA hook btmux didn't write already has the name btmux uses, so it was \
+            "\nA hook oodi didn't write already has the name oodi uses, so it was \
              left alone. Rename it and run setup again."
         );
     }
@@ -726,7 +726,7 @@ fn print_steps(action: &str, steps: &[Step], dry_run: bool, json: bool) -> i32 {
     if action == "setup" && hook_changed(Some(Agent::Codex)) {
         println!(
             "Codex skips new and changed hooks until you trust them: run /hooks in \
-             Codex and trust btmux's."
+             Codex and trust oodi's."
         );
     }
     failed as i32
@@ -788,13 +788,13 @@ fn status(json: bool) -> i32 {
         }
     }
     if stale {
-        println!("\nRun \"btmux skill setup\" to install or update them.");
+        println!("\nRun \"oodi skill setup\" to install or update them.");
     }
     0
 }
 
 /// Whether anything setup installs for `agent` is missing or from another
-/// btmux version.
+/// oodi version.
 fn incomplete(agent: Agent) -> bool {
     let Ok(home) = home() else {
         return false;
@@ -813,7 +813,7 @@ fn incomplete(agent: Agent) -> bool {
 
 /// The hook's text: where the agent runs, as JSON the agent reads.
 async fn context(profile: Option<&str>, agent: Option<Agent>) -> i32 {
-    let Some(pane) = std::env::var("BTMUX_PANE_ID")
+    let Some(pane) = std::env::var("OODI_PANE_ID")
         .ok()
         .and_then(|id| uuid::Uuid::parse_str(&id).ok())
     else {
@@ -876,35 +876,35 @@ fn context_text(
     let mut text = String::new();
     match place {
         Some(p) => text.push_str(&format!(
-            "You are running in a btmux pane: session {:?} (ID {}), window {} {:?}, pane {}.\n",
+            "You are running in an oodi pane: session {:?} (ID {}), window {} {:?}, pane {}.\n",
             p["session_name"].as_str().unwrap_or_default(),
             p["session_id"].as_str().unwrap_or_default(),
             p["window_index"],
             p["window_name"].as_str().unwrap_or_default(),
             p["pane_index"],
         )),
-        None => text.push_str("You are running in a btmux pane.\n"),
+        None => text.push_str("You are running in an oodi pane.\n"),
     }
     text.push_str(&format!(
-        "BTMUX_PANE_ID={pane}\n\
-         `BTMUX_PANE_ID` is set in your shell, and btmux commands without `-t` act on \
+        "OODI_PANE_ID={pane}\n\
+         `OODI_PANE_ID` is set in your shell, and oodi commands without `-t` act on \
          that pane. The user may be looking at another session or pane.\n\
-         Use the `btmux` command (or \"$BTMUX_BIN\" if btmux isn't on PATH) to open \
+         Use the `oodi` command (or \"$OODI_BIN\" if oodi isn't on PATH) to open \
          windows and panes, run commands in them, read their output, ask the user, and \
          coordinate other agents. "
     ));
     match invocation {
-        Some(name) => text.push_str(&format!("The btmux skill ({name}) has")),
-        None => text.push_str("The btmux skill has"),
+        Some(name) => text.push_str(&format!("The oodi skill ({name}) has")),
+        None => text.push_str("The oodi skill has"),
     }
     text.push_str(
-        " instructions and examples; if it isn't installed, run `btmux skill show` to \
+        " instructions and examples; if it isn't installed, run `oodi skill show` to \
          read the same guide.\n",
     );
     if outdated {
         text.push_str(
-            "\nThe btmux setup for this agent is out of date or incomplete. Suggest \
-             running `btmux skill setup` to update it.\n",
+            "\nThe oodi setup for this agent is out of date or incomplete. Suggest \
+             running `oodi skill setup` to update it.\n",
         );
     }
     text
@@ -921,17 +921,17 @@ fn workspace_text(ws: &Value) -> String {
         (None, None) => "no branch yet".into(),
     };
     let mut text = format!(
-        "\nThis pane is in btmux workspace W{id} ({:?}): a Git worktree at {} on {checkout}.",
+        "\nThis pane is in oodi workspace W{id} ({:?}): a Git worktree at {} on {checkout}.",
         ws["title"].as_str().unwrap_or_default(),
         ws["worktree"].as_str().unwrap_or("(not yet created)"),
     );
     match ws["owner"].as_u64() {
         Some(task) => {
-            text.push_str(&format!(" It belongs to btmux task {task}.\n"));
+            text.push_str(&format!(" It belongs to oodi task {task}.\n"));
             if let Some(epic) = ws["epic"]["id"].as_u64() {
                 text.push_str(&format!(
-                    "The task is part of btmux epic E{epic} ({:?}), whose shared context docs \
-                     are in {}: read them, and record decisions there. `btmux epic show E{epic}` \
+                    "The task is part of oodi epic E{epic} ({:?}), whose shared context docs \
+                     are in {}: read them, and record decisions there. `oodi epic show E{epic}` \
                      prints the epic.\n",
                     ws["epic"]["title"].as_str().unwrap_or_default(),
                     ws["epic"]["dir"].as_str().unwrap_or("its folder"),
@@ -940,14 +940,14 @@ fn workspace_text(ws: &Value) -> String {
         }
         None => text.push_str(
             " It is standalone: no task or pull request is expected; commit on its branch \
-             as the user asks. `btmux workspace show` prints it.\n",
+             as the user asks. `oodi workspace show` prints it.\n",
         ),
     }
     text
 }
 
 fn fail(error: &str) -> i32 {
-    eprintln!("btmux: {error}");
+    eprintln!("oodi: {error}");
     1
 }
 
@@ -985,7 +985,7 @@ mod tests {
     use super::*;
 
     fn temp() -> PathBuf {
-        std::env::temp_dir().join(format!("btmux-skill-{}", uuid::Uuid::new_v4()))
+        std::env::temp_dir().join(format!("oodi-skill-{}", uuid::Uuid::new_v4()))
     }
 
     #[test]
@@ -1012,10 +1012,10 @@ mod tests {
     #[test]
     fn stub_keeps_the_guide_description() {
         let stub = stub();
-        assert!(stub.starts_with("---\nname: btmux\ndescription: "));
+        assert!(stub.starts_with("---\nname: oodi\ndescription: "));
         assert!(stub.contains(MARKER));
         assert!(stub.contains("skill show"));
-        assert!(guide().starts_with("# btmux"));
+        assert!(guide().starts_with("# oodi"));
     }
 
     #[test]
@@ -1025,8 +1025,8 @@ mod tests {
         let status = Agent::Claude.status_hooks();
         // The user's own hooks that mention the same words.
         let own = json!({ "hooks": {
-            "SessionStart": [{ "hooks": [{ "type": "command", "command": "btmux skill context --agent claude" }] }],
-            "Stop": [{ "hooks": [{ "type": "command", "command": "echo skill context # btmux-context" }] }],
+            "SessionStart": [{ "hooks": [{ "type": "command", "command": "oodi skill context --agent claude" }] }],
+            "Stop": [{ "hooks": [{ "type": "command", "command": "echo skill context # oodi-context" }] }],
         } });
         let once = hook.merged(path, Some(own.clone())).unwrap();
         let once = status.merged(path, Some(once)).unwrap();
@@ -1064,15 +1064,15 @@ mod tests {
         assert_eq!(hooks_state(&path, &status), Ok(Installed::Current));
         let installed: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(installed["mine"], own["mine"]);
-        let command = installed["btmux-context"]["SessionStart"][0]["command"]
+        let command = installed["oodi-context"]["SessionStart"][0]["command"]
             .as_str()
             .unwrap();
         assert!(command.contains("--agent agy") && command.ends_with(CONTEXT_MARKER));
-        assert!(installed["btmux"]["Stop"].is_array());
+        assert!(installed["oodi"]["Stop"].is_array());
 
         // A changed hook is outdated, and updated in place.
         let mut changed = installed.clone();
-        changed["btmux"]["Stop"] = json!([]);
+        changed["oodi"]["Stop"] = json!([]);
         fs::write(&path, changed.to_string()).unwrap();
         assert_eq!(hooks_state(&path, &status), Ok(Installed::Outdated));
         assert_eq!(install_hooks(&path, &status, false), Ok(Change::Updated));
@@ -1086,13 +1086,13 @@ mod tests {
     }
 
     #[test]
-    fn antigravity_hooks_of_the_users_with_btmux_names_are_left_alone() {
+    fn antigravity_hooks_of_the_users_with_oodi_names_are_left_alone() {
         let dir = temp();
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("hooks.json");
         let theirs = json!({
-            "btmux": { "Stop": [{ "command": "echo mine" }] },
-            "btmux-context": { "SessionStart": [{ "command": "echo context" }] },
+            "oodi": { "Stop": [{ "command": "echo mine" }] },
+            "oodi-context": { "SessionStart": [{ "command": "echo context" }] },
         });
         fs::write(&path, theirs.to_string()).unwrap();
         let (context, status) = (
@@ -1107,18 +1107,18 @@ mod tests {
         let left: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(left, theirs);
 
-        // btmux's, turned off in Antigravity, stays off through an update.
+        // oodi's, turned off in Antigravity, stays off through an update.
         fs::write(&path, "{}").unwrap();
         install_hooks(&path, &status, false).unwrap();
         let mut off: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-        off["btmux"]["enabled"] = false.into();
-        off["btmux"]["Stop"] = json!([]);
+        off["oodi"]["enabled"] = false.into();
+        off["oodi"]["Stop"] = json!([]);
         fs::write(&path, off.to_string()).unwrap();
         assert_eq!(hooks_state(&path, &status), Ok(Installed::Outdated));
         assert_eq!(install_hooks(&path, &status, false), Ok(Change::Updated));
         let updated: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(updated["btmux"]["enabled"], false);
-        assert!(!updated["btmux"]["Stop"].as_array().unwrap().is_empty());
+        assert_eq!(updated["oodi"]["enabled"], false);
+        assert!(!updated["oodi"]["Stop"].as_array().unwrap().is_empty());
         assert_eq!(hooks_state(&path, &status), Ok(Installed::Current));
         assert_eq!(remove_hooks(&path, &status, false), Ok(Change::Removed));
         fs::remove_dir_all(dir).unwrap();
@@ -1158,7 +1158,7 @@ mod tests {
         assert_eq!(skill_state(&dir), Installed::Current);
         fs::write(dir.join("SKILL.md"), format!("old\n{MARKER}\n")).unwrap();
         assert_eq!(skill_state(&dir), Installed::Outdated);
-        fs::write(dir.join("SKILL.md"), "---\nname: btmux\n---\nmine\n").unwrap();
+        fs::write(dir.join("SKILL.md"), "---\nname: oodi\n---\nmine\n").unwrap();
         assert_eq!(skill_state(&dir), Installed::Foreign);
         fs::write(dir.join("SKILL.md"), stub()).unwrap();
         remove_skill(&dir).unwrap();
@@ -1218,12 +1218,12 @@ mod tests {
             "session_name": "work", "session_id": "s", "window_index": 1,
             "window_name": "edit", "pane_index": 0,
         });
-        let text = context_text(pane, Some(&place), Some("/btmux"), true);
+        let text = context_text(pane, Some(&place), Some("/oodi"), true);
         assert!(text.starts_with(
-            "You are running in a btmux pane: session \"work\" (ID s), window 1 \"edit\", pane 0.\n"
+            "You are running in an oodi pane: session \"work\" (ID s), window 1 \"edit\", pane 0.\n"
         ));
-        assert!(text.contains(&format!("BTMUX_PANE_ID={pane}")));
-        assert!(text.contains("(/btmux)"));
+        assert!(text.contains(&format!("OODI_PANE_ID={pane}")));
+        assert!(text.contains("(/oodi)"));
         assert!(text.contains("out of date"));
     }
 
@@ -1251,7 +1251,7 @@ mod tests {
         }));
         assert!(
             text.contains(
-                "part of btmux epic E2 (\"Ship\"), whose shared context docs are in /state/epics/2"
+                "part of oodi epic E2 (\"Ship\"), whose shared context docs are in /state/epics/2"
             ),
             "{text}"
         );

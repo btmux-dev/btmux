@@ -665,7 +665,7 @@ pub async fn resume(state: &AppState, pane_id: Uuid) -> Result<(), String> {
     start(state, pane_id, launch).await
 }
 
-/// Types `btmux agent-host` into the pane's shell, which asks for `launch`,
+/// Types `oodi agent-host` into the pane's shell, which asks for `launch`,
 /// so the agent gets the user's environment.
 pub async fn start(state: &AppState, pane_id: Uuid, launch: Launch) -> Result<(), String> {
     let command = {
@@ -710,7 +710,7 @@ pub struct LaunchQuery {
     default_agent: bool,
 }
 
-/// A host asks how to start (`btmux agent-host` without `--agent`).
+/// A host asks how to start (`oodi agent-host` without `--agent`).
 pub async fn api_launch(
     State(state): State<AppState>,
     Path(pane_id): Path<Uuid>,

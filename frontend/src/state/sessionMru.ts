@@ -1,8 +1,8 @@
 import { SessionState, SessionSort } from './types';
 
-export const SESSION_MRU_EVENT = 'btmux-session-mru-change';
+export const SESSION_MRU_EVENT = 'oodi-session-mru-change';
 
-const SESSION_MRU_KEY = 'btmux-session-mru';
+const SESSION_MRU_KEY = 'oodi-session-mru';
 
 export function getSessionMruOrder(): string[] {
   try {

@@ -1,4 +1,4 @@
-//! `btmux open-editor`: open a file (or just the editor) where `--kind` or
+//! `oodi open-editor`: open a file (or just the editor) where `--kind` or
 //! `editor` says: the built-in Neovim, VS Code, or `$EDITOR` in this terminal.
 //!
 //! Also injected into a pane's shell by `OpenFile` so the typed line stays
@@ -50,7 +50,7 @@ pub async fn run(file: Option<&str>, line: Option<u32>, kind: Option<Editor>) ->
     let file = match file.map(std::path::absolute).transpose() {
         Ok(file) => file.map(|f| f.to_string_lossy().into_owned()),
         Err(error) => {
-            eprintln!("btmux: {error}");
+            eprintln!("oodi: {error}");
             return 1;
         }
     };
@@ -61,14 +61,14 @@ pub async fn run(file: Option<&str>, line: Option<u32>, kind: Option<Editor>) ->
         Ok(true) => 0,
         Ok(false) => exec_editor(file.as_deref(), line),
         Err(error) => {
-            eprintln!("btmux: {error}");
+            eprintln!("oodi: {error}");
             1
         }
     }
 }
 
 /// Ask the server owning this pane to open its editor (`kind`, else the
-/// `editor` setting). `Ok(false)` means use `$EDITOR`: outside a btmux pane,
+/// `editor` setting). `Ok(false)` means use `$EDITOR`: outside an oodi pane,
 /// `editor = "pane"`, no server (or an older one) to ask, or a sandbox's
 /// token, which may not ask.
 async fn open_in_server(
@@ -78,9 +78,9 @@ async fn open_in_server(
 ) -> Result<bool, String> {
     let env = |name| std::env::var(name).ok().filter(|v| !v.is_empty());
     let (Some(url), Some(pane), Some(token)) = (
-        env("BTMUX_API_URL"),
-        env("BTMUX_PANE_ID"),
-        env("BTMUX_AUTH_TOKEN"),
+        env("OODI_API_URL"),
+        env("OODI_PANE_ID"),
+        env("OODI_AUTH_TOKEN"),
     ) else {
         return Ok(false);
     };
@@ -134,7 +134,7 @@ fn exec_editor(file: Option<&str>, line: Option<u32>) -> i32 {
         Ok(status) => return status.code().unwrap_or(1),
         Err(error) => error,
     };
-    eprintln!("btmux: cannot run {}: {error}", argv[0]);
+    eprintln!("oodi: cannot run {}: {error}", argv[0]);
     127
 }
 

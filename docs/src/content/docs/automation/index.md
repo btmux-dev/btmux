@@ -5,14 +5,14 @@ sidebar:
   label: "Overview"
 ---
 
-The CLI, REST API, and MCP server use the same btmux server as the UI, at
+The CLI, REST API, and MCP server use the same oodi server as the UI, at
 `127.0.0.1:8004` by default.
 
 | To                                         | Use                                   |
 | ------------------------------------------ | ------------------------------------- |
 | Script panes and windows from a shell      | [tmux-style commands](cli.md)         |
-| Call btmux over HTTP                       | [REST API](rest-api.md)               |
-| Give an agent tools for btmux              | [MCP server](mcp.md)                  |
+| Call oodi over HTTP                       | [REST API](rest-api.md)               |
+| Give an agent tools for oodi              | [MCP server](mcp.md)                  |
 | Ask the user something from a script       | [Widgets](widgets.md)                 |
 | Run a program over a pane                  | [Popups](popups.md)                   |
 | Tell the user something                    | [Notifications](notifications.md)     |
@@ -22,18 +22,18 @@ The CLI, REST API, and MCP server use the same btmux server as the UI, at
 
 ## Authentication
 
-The `btmux` commands find the server and its token themselves. HTTP and MCP
+The `oodi` commands find the server and its token themselves. HTTP and MCP
 requests need the access token in a header:
 
 ```text
-Authorization: Bearer $BTMUX_AUTH_TOKEN
+Authorization: Bearer $OODI_AUTH_TOKEN
 ```
 
-Inside a pane, `BTMUX_AUTH_TOKEN` and `BTMUX_API_URL` are already set. Outside
+Inside a pane, `OODI_AUTH_TOKEN` and `OODI_API_URL` are already set. Outside
 one, read the token from its file:
 
 ```sh
-export BTMUX_AUTH_TOKEN="$(cat "${XDG_STATE_HOME:-$HOME/.local/state}/btmux/state.token")"
+export OODI_AUTH_TOKEN="$(cat "${XDG_STATE_HOME:-$HOME/.local/state}/oodi/state.token")"
 ```
 
 A [profile](../configuration/profiles.md) has its own

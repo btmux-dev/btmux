@@ -270,7 +270,7 @@ async fn checked_out(worktree: &Path, branch: Option<&str>) -> bool {
 }
 
 /// The repository's session, by name, and whether it was made for the
-/// workspace. Never a sandboxed one: btmux runs Git on the host in the
+/// workspace. Never a sandboxed one: oodi runs Git on the host in the
 /// worktree, and its hooks and filters would be the guest's to set.
 pub(crate) async fn session(state: &AppState, ws: &Workspace, root: &Path) -> (Uuid, bool) {
     let name = root
@@ -517,7 +517,7 @@ mod tests {
 
     #[tokio::test]
     async fn sets_up_after_a_failure_then_cleans_up() {
-        let parent = std::env::temp_dir().join(format!("btmux-ws-life-{}", Uuid::new_v4()));
+        let parent = std::env::temp_dir().join(format!("oodi-ws-life-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&parent).unwrap();
         let parent = crate::pane_git::real_path(&parent);
         let repo = parent.join("proj");

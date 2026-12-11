@@ -172,7 +172,7 @@ const linkModifier = (event: { metaKey: boolean; ctrlKey: boolean }) => (IS_MAC 
 
 const cellText = (cell: CellData) => cell.chars ?? (cell.char > 32 ? String.fromCodePoint(cell.char) : ' ');
 
-/** btmux's view of a wterm emulator with the libghostty core. */
+/** oodi's view of a wterm emulator with the libghostty core. */
 export class PaneTerminal {
   private readonly wterm: WTerm;
   private readonly core: GhosttyCore;
@@ -264,7 +264,7 @@ export class PaneTerminal {
       throw e;
     }
     trackInputPosition(wterm, () => term.renderListeners.forEach((fn) => fn()));
-    // init() locks the element's height; btmux sizes it.
+    // init() locks the element's height; oodi sizes it.
     element.style.height = '';
     // Stay focusable while the pane hides its replay.
     const input = element.querySelector('textarea');
@@ -590,7 +590,7 @@ export class PaneTerminal {
     if (active instanceof HTMLElement && (this.element.contains(active) || active === this.focusTarget)) active.blur();
   }
 
-  /** While set, this element takes the pane's focus and keys, as the pane's `btmux` widgets do. */
+  /** While set, this element takes the pane's focus and keys, as the pane's `oodi` widgets do. */
   setFocusTarget(target: HTMLElement | null) {
     this.focusTarget = target;
   }

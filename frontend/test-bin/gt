@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # A fake `gt` (Gitea CLI) for browser tests: every call is logged to
-# $BTMUX_FAKE_GT/log, and `api` prints $BTMUX_FAKE_GT/pulls.json for a list of
-# pull requests and $BTMUX_FAKE_GT/status.json for a commit status, so no test
+# $OODI_FAKE_GT/log, and `api` prints $OODI_FAKE_GT/pulls.json for a list of
+# pull requests and $OODI_FAKE_GT/status.json for a commit status, so no test
 # reaches Gitea.
 set -euo pipefail
-state="${BTMUX_FAKE_GT:-}"
+state="${OODI_FAKE_GT:-}"
 if [ "${1:-}" = --version ]; then
   echo "gt version 0.0.0-fake"
   exit 0

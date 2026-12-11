@@ -16,21 +16,21 @@ address you can open from another computer, tablet, or phone.
 1. Install Tailscale on the server and on your other devices. Enable
    [MagicDNS](https://tailscale.com/kb/1081/magicdns) and
    [HTTPS certificates](https://tailscale.com/kb/1153/enabling-https) for the
-   tailnet. btmux uses the `tailscale` CLI; on macOS, the one bundled with the
+   tailnet. oodi uses the `tailscale` CLI; on macOS, the one bundled with the
    Tailscale app works.
 
-2. Start btmux with `--tailscale`:
+2. Start oodi with `--tailscale`:
 
    ```sh
-   btmux --tailscale            # https://<machine>.<tailnet>.ts.net:8004
-   btmux --tailscale install    # the same, as a background service
+   oodi --tailscale            # https://<machine>.<tailnet>.ts.net:8004
+   oodi --tailscale install    # the same, as a background service
    ```
 
    In the desktop app, check **Share it on my tailnet** when starting a
    [desktop server that keeps running](../start/desktop.md#other-machines).
 
 3. Open the URL printed at startup or shown by the tailnet button at the
-   bottom of the side nav. Sign in as `btmux` with the
+   bottom of the side nav. Sign in as `oodi` with the
    [access token](../start/installation.mdx#server-only). The browser keeps
    the login for 400 days.
 
@@ -48,12 +48,12 @@ connect to that URL too.
 ### What `--tailscale` does
 
 `tailscale serve` forwards HTTPS requests for the machine's tailnet name to
-btmux on `127.0.0.1`.
+oodi on `127.0.0.1`.
 
-- It never replaces another route on that port. If one exists, btmux serves
+- It never replaces another route on that port. If one exists, oodi serves
   locally and says so: remove that route or choose another `--port`.
-- Shutting down removes only a route btmux created; an upgrade keeps it.
-- If Tailscale isn't running yet, btmux keeps serving locally and retries. If
+- Shutting down removes only a route oodi created; an upgrade keeps it.
+- If Tailscale isn't running yet, oodi keeps serving locally and retries. If
   the route disappears later, for example after Tailscale restarts, it sets it
   up again.
 
@@ -64,7 +64,7 @@ clipboard, notifications, and WebGPU wallpapers only on secure origins.
 
 ## Without Tailscale
 
-Put btmux behind a reverse proxy that terminates HTTPS, and tell btmux its
+Put oodi behind a reverse proxy that terminates HTTPS, and tell oodi its
 public address with `--public-url`. See
 [Reverse proxies](../configuration/access.md#reverse-proxies).
 
@@ -76,12 +76,12 @@ isn't HTTP, such as a database or a debugger, forward the pane's port to your
 computer:
 
 ```sh
-btmux forward -t work:1.0            # the pane's only listening port
-btmux forward -t work:1.0 5432       # one of several
-btmux forward -t work:1.0 [::1]:8000 # a port held on several addresses
+oodi forward -t work:1.0            # the pane's only listening port
+oodi forward -t work:1.0 5432       # one of several
+oodi forward -t work:1.0 [::1]:8000 # a port held on several addresses
 ```
 
-`btmux forward` prints a local URL, such as `http://127.0.0.1:5173/`, and
+`oodi forward` prints a local URL, such as `http://127.0.0.1:5173/`, and
 forwards each connection to it until you press `Ctrl+C`. It uses the pane's
 port number locally when it's free, so sign-in redirects to `localhost` keep
 working; `--local-port` picks another and `--open` opens the URL in your
@@ -96,27 +96,27 @@ taking the pane's port number can stand in front of a program that listens on
 every address; it then takes any free port instead.
 
 In a pane, it forwards to your client's machine only if that is the server's
-too. From another computer with btmux installed, name the server's URL; the
-access token comes from `BTMUX_AUTH_TOKEN`, never the command line:
+too. From another computer with oodi installed, name the server's URL; the
+access token comes from `OODI_AUTH_TOKEN`, never the command line:
 
 ```sh
-export BTMUX_AUTH_TOKEN=...          # the server's access token
-btmux forward --server https://machine.tailnet.ts.net:8004 -t work:1.0
+export OODI_AUTH_TOKEN=...          # the server's access token
+oodi forward --server https://machine.tailnet.ts.net:8004 -t work:1.0
 ```
 
 Only programs in the pane, or in its popups, can be reached. The server checks
 each connection after making it: the program that accepted it, or the one
 listening where it arrived, must be in the pane, so a program that took over
 the port, or another listening on a more specific address, gets nothing.
-`btmux list-panes` in a pane on the server shows pane IDs, and
+`oodi list-panes` in a pane on the server shows pane IDs, and
 `GET /api/panes/{id}/ports` the ports.
 
 - A client may close its side of a connection and keep reading the reply.
-- Connections open during a `btmux upgrade` or restart are reset. New ones
+- Connections open during an `oodi upgrade` or restart are reset. New ones
   wait up to 10 seconds for the server, including through a proxy answering
   502, 503, or 504 meanwhile.
 - Panes of sandboxed sessions can't be forwarded yet.
-- btmux connect doesn't carry forwards, so forwarding needs Tailscale, a
+- oodi connect doesn't carry forwards, so forwarding needs Tailscale, a
   reverse proxy, or the same network.
 
 ## On a phone or tablet
@@ -145,4 +145,4 @@ below the terminal open what you need most:
 - Swipes scroll, including in full-screen programs such as `less`.
 - On narrow screens the file browser and process viewer fill the screen.
 - Key hints in footers can be tapped.
-- Add btmux to the home screen to run it without browser chrome.
+- Add oodi to the home screen to run it without browser chrome.

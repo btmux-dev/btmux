@@ -4,9 +4,9 @@ import { existsSync, readdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { launchBrowser, poll, waitForAsync, writeConfig } from './browser-test-utils';
 
-const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
-const token = process.env.BTMUX_AUTH_TOKEN;
-assert(token, 'BTMUX_AUTH_TOKEN is required');
+const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
+const token = process.env.OODI_AUTH_TOKEN;
+assert(token, 'OODI_AUTH_TOKEN is required');
 
 const POPUP = '[data-popup]';
 
@@ -67,7 +67,7 @@ try {
     paneId,
   );
   const [path] = await editorFiles();
-  assert.match(path, /btmux-capture-[0-9a-f]+\/capture-1\.txt$/);
+  assert.match(path, /oodi-capture-[0-9a-f]+\/capture-1\.txt$/);
   assert(existsSync(path), 'the capture is saved');
   assert(!(await screen()).includes('capture-1'), 'nothing was typed into the pane');
   console.log('PASS capture-pane opens the native editor over a busy pane');
@@ -113,7 +113,7 @@ try {
   await page.locator(POPUP).getByRole('button', { name: 'Close popup' }).click();
   await page.waitForSelector(POPUP, { state: 'detached', timeout: 15_000 });
   await captureRemoved();
-  assert(!(await screen()).includes('btmux-capture'), 'nothing was typed into the pane');
+  assert(!(await screen()).includes('oodi-capture'), 'nothing was typed into the pane');
   console.log('PASS closing the popup removes its capture');
 
   assert.deepEqual(errors, []);

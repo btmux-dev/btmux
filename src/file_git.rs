@@ -1189,7 +1189,7 @@ mod tests {
 
     #[test]
     fn count_untracked_lines_matches_file_lines() {
-        let root = std::env::temp_dir().join(format!("btmux-git-stats-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("oodi-git-stats-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
 
         let path = root.join("file.txt");
@@ -1204,7 +1204,7 @@ mod tests {
 
     #[test]
     fn delete_untracked_file_from_nested_directory() {
-        let root = std::env::temp_dir().join(format!("btmux-git-delete-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("oodi-git-delete-{}", uuid::Uuid::new_v4()));
         let nested = root.join("nested");
         fs::create_dir_all(&nested).unwrap();
         let repo = Repository::init(&root).unwrap();
@@ -1226,7 +1226,7 @@ mod tests {
 
     #[test]
     fn status_includes_staged_and_unstaged_line_counts() {
-        let root = std::env::temp_dir().join(format!("btmux-git-status-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("oodi-git-status-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         let file = root.join("file.txt");
         fs::write(&file, "one\n").unwrap();
@@ -1236,7 +1236,7 @@ mod tests {
         index.add_path(Path::new("file.txt")).unwrap();
         index.write().unwrap();
         let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-        let signature = Signature::now("btmux", "btmux@example.com").unwrap();
+        let signature = Signature::now("oodi", "oodi@example.com").unwrap();
         repo.commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[])
             .unwrap();
 
@@ -1261,7 +1261,7 @@ mod tests {
 
     #[test]
     fn status_of_nested_directory_matches_git_paths() {
-        let root = std::env::temp_dir().join(format!("btmux-git-nested-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("oodi-git-nested-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         let repo = Repository::init(&root).unwrap();
         // Resolved, like the roots browsers send.
@@ -1273,7 +1273,7 @@ mod tests {
         index.add_path(Path::new("nested/inner/child.txt")).unwrap();
         index.write().unwrap();
         let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-        let signature = Signature::now("btmux", "btmux@example.com").unwrap();
+        let signature = Signature::now("oodi", "oodi@example.com").unwrap();
         repo.commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[])
             .unwrap();
 
@@ -1291,7 +1291,7 @@ mod tests {
 
     #[test]
     fn staged_rename_is_reported_as_one_entry() {
-        let root = std::env::temp_dir().join(format!("btmux-git-rename-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("oodi-git-rename-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         let content = "alpha\nbeta\ngamma\ndelta\nepsilon\n";
         fs::write(root.join("old.txt"), content).unwrap();
@@ -1301,7 +1301,7 @@ mod tests {
         index.add_path(Path::new("old.txt")).unwrap();
         index.write().unwrap();
         let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-        let signature = Signature::now("btmux", "btmux@example.com").unwrap();
+        let signature = Signature::now("oodi", "oodi@example.com").unwrap();
         repo.commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[])
             .unwrap();
 
@@ -1331,7 +1331,7 @@ mod tests {
 
     #[test]
     fn diff_can_ignore_all_whitespace() {
-        let root = std::env::temp_dir().join(format!("btmux-git-diff-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("oodi-git-diff-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         let file = root.join("file.txt");
         fs::write(&file, "one two\nunchanged\n").unwrap();
@@ -1341,7 +1341,7 @@ mod tests {
         index.add_path(Path::new("file.txt")).unwrap();
         index.write().unwrap();
         let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-        let signature = Signature::now("btmux", "btmux@example.com").unwrap();
+        let signature = Signature::now("oodi", "oodi@example.com").unwrap();
         repo.commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[])
             .unwrap();
 
@@ -1358,7 +1358,7 @@ mod tests {
 
     #[test]
     fn diff_uses_requested_context_lines() {
-        let root = std::env::temp_dir().join(format!("btmux-git-context-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("oodi-git-context-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         let file = root.join("file.txt");
         let lines: Vec<String> = (1..=20).map(|n| format!("line {n}")).collect();
@@ -1369,7 +1369,7 @@ mod tests {
         index.add_path(Path::new("file.txt")).unwrap();
         index.write().unwrap();
         let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-        let signature = Signature::now("btmux", "btmux@example.com").unwrap();
+        let signature = Signature::now("oodi", "oodi@example.com").unwrap();
         repo.commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[])
             .unwrap();
 
@@ -1394,7 +1394,7 @@ mod tests {
 
     #[test]
     fn commit_uses_staged_changes_and_message_fields() {
-        let root = std::env::temp_dir().join(format!("btmux-git-commit-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("oodi-git-commit-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         let file = root.join("file.txt");
         fs::write(&file, "one\n").unwrap();
@@ -1402,13 +1402,13 @@ mod tests {
         let repo = Repository::init(&root).unwrap();
         // Without a global identity, as on CI.
         let mut config = repo.config().unwrap();
-        config.set_str("user.name", "btmux").unwrap();
-        config.set_str("user.email", "btmux@example.com").unwrap();
+        config.set_str("user.name", "oodi").unwrap();
+        config.set_str("user.email", "oodi@example.com").unwrap();
         let mut index = repo.index().unwrap();
         index.add_path(Path::new("file.txt")).unwrap();
         index.write().unwrap();
         let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-        let signature = Signature::now("btmux", "btmux@example.com").unwrap();
+        let signature = Signature::now("oodi", "oodi@example.com").unwrap();
         repo.commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[])
             .unwrap();
 
@@ -1437,13 +1437,13 @@ mod tests {
 
     #[test]
     fn first_commit_requires_staged_files() {
-        let root = std::env::temp_dir().join(format!("btmux-git-unborn-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("oodi-git-unborn-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("file.txt"), "one\n").unwrap();
         let repo = Repository::init(&root).unwrap();
         let mut config = repo.config().unwrap();
-        config.set_str("user.name", "btmux").unwrap();
-        config.set_str("user.email", "btmux@example.com").unwrap();
+        config.set_str("user.name", "oodi").unwrap();
+        config.set_str("user.email", "oodi@example.com").unwrap();
 
         assert_eq!(
             git_commit_sync(&root, "empty", "").unwrap_err(),
@@ -1460,7 +1460,7 @@ mod tests {
 
     #[test]
     fn log_includes_commit_metadata_and_all_local_refs() {
-        let root = std::env::temp_dir().join(format!("btmux-git-log-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("oodi-git-log-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         let file = root.join("file.txt");
         fs::write(&file, "one\n").unwrap();
@@ -1470,7 +1470,7 @@ mod tests {
         index.add_path(Path::new("file.txt")).unwrap();
         index.write().unwrap();
         let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-        let signature = Signature::now("btmux", "btmux@example.com").unwrap();
+        let signature = Signature::now("oodi", "oodi@example.com").unwrap();
         let oid = repo
             .commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[])
             .unwrap();
@@ -1481,7 +1481,7 @@ mod tests {
         assert_eq!(log.commits.len(), 1);
         assert!(!log.truncated);
         assert_eq!(log.commits[0].summary, "initial");
-        assert_eq!(log.commits[0].author, "btmux");
+        assert_eq!(log.commits[0].author, "oodi");
         assert!(log.commits[0].is_head);
         assert!(log.commits[0]
             .refs
@@ -1505,7 +1505,7 @@ mod tests {
             .unwrap();
         index.write().unwrap();
         let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-        let signature = Signature::now("btmux", "btmux@example.invalid").unwrap();
+        let signature = Signature::now("oodi", "oodi@example.invalid").unwrap();
         repo.commit(Some("HEAD"), &signature, &signature, "large", &tree, &[])
             .unwrap()
             .to_string()
@@ -1517,7 +1517,7 @@ mod tests {
 
     #[test]
     fn commit_diff_caps_each_file_but_counts_all_lines() {
-        let root = std::env::temp_dir().join(format!("btmux-git-cap-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("oodi-git-cap-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         Repository::init(&root).unwrap();
         let extra = 5;
@@ -1541,7 +1541,7 @@ mod tests {
 
     #[test]
     fn file_diffs_cap_tracked_and_untracked_files() {
-        let root = std::env::temp_dir().join(format!("btmux-git-cap-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("oodi-git-cap-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         Repository::init(&root).unwrap();
         let count = MAX_DIFF_FILE_LINES + 5;
@@ -1576,7 +1576,7 @@ mod tests {
 
     #[test]
     fn commit_diff_stops_at_the_commit_budgets() {
-        let root = std::env::temp_dir().join(format!("btmux-git-cap-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("oodi-git-cap-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         Repository::init(&root).unwrap();
         let count = MAX_COMMIT_DIFF_LINES / MAX_DIFF_FILE_LINES + 2;
@@ -1600,7 +1600,7 @@ mod tests {
 
     #[test]
     fn commit_diff_caps_files_and_long_lines() {
-        let root = std::env::temp_dir().join(format!("btmux-git-cap-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("oodi-git-cap-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         Repository::init(&root).unwrap();
         for index in 0..=MAX_COMMIT_DIFF_FILES {
@@ -1632,7 +1632,7 @@ mod tests {
 
     #[test]
     fn tracked_binary_change_is_reported_as_binary() {
-        let root = std::env::temp_dir().join(format!("btmux-git-cap-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("oodi-git-cap-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         Repository::init(&root).unwrap();
         fs::write(root.join("image.bin"), [0u8, 1, 2]).unwrap();
@@ -1648,7 +1648,7 @@ mod tests {
 
     #[test]
     fn byte_budget_counts_replacement_characters() {
-        let root = std::env::temp_dir().join(format!("btmux-git-cap-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("oodi-git-cap-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         Repository::init(&root).unwrap();
         // Half the budget in bytes, 1.5 times it once each byte becomes U+FFFD.
@@ -1674,7 +1674,7 @@ mod tests {
 
     #[test]
     fn shortened_lines_mark_diffs_truncated_and_keep_later_rows() {
-        let root = std::env::temp_dir().join(format!("btmux-git-cap-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("oodi-git-cap-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         Repository::init(&root).unwrap();
         let long = |tail: &str| format!("{}{tail}\nnext\n", "x".repeat(MAX_DIFF_LINE_BYTES));
@@ -1714,7 +1714,7 @@ mod tests {
     }
 
     fn discard_repo(files: &[&str]) -> std::path::PathBuf {
-        let root = std::env::temp_dir().join(format!("btmux-git-discard-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("oodi-git-discard-{}", uuid::Uuid::new_v4()));
         for file in files {
             let path = root.join(file);
             fs::create_dir_all(path.parent().unwrap()).unwrap();

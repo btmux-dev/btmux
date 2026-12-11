@@ -8,7 +8,7 @@ import type { AgentLimits, LimitSeverity } from '../generated/protocol';
 import { formatLimitPercent, formatLimitReset, limitsAreStale } from '../lib/agentUsage';
 import { Spinner } from './Spinner';
 
-const LIMITS_TIP = 'For the accounts logged in on this server, including use outside btmux.';
+const LIMITS_TIP = 'For the accounts logged in on this server, including use outside oodi.';
 
 const VARIANTS: Record<LimitSeverity, 'accent' | 'warning' | 'error'> = {
   normal: 'accent',

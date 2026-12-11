@@ -86,8 +86,8 @@ use ws::control::ServerMessage;
 
 pub type AppState = Arc<RwLock<SessionManager>>;
 
-const CONSOLE_LOG_ENV: &str = "BTMUX_CONSOLE_LOG";
-const FILE_LOG_ENV: &str = "BTMUX_FILE_LOG";
+const CONSOLE_LOG_ENV: &str = "OODI_CONSOLE_LOG";
+const FILE_LOG_ENV: &str = "OODI_FILE_LOG";
 
 fn resolve_log_level(configured: &str, environment: Option<String>) -> String {
     environment
@@ -102,7 +102,7 @@ fn log_directives(level: &str) -> String {
     let lsp = native_editor::lsp::process::LOG_TARGET;
     let directives = match level.trim() {
         simple @ ("error" | "warn" | "info" | "debug" | "trace") => {
-            format!("off,btmux={simple}")
+            format!("off,oodi={simple}")
         }
         directives => format!("off,{directives}"),
     };
@@ -123,7 +123,7 @@ fn log_directives(level: &str) -> String {
 }
 
 fn make_filter(level: &str) -> EnvFilter {
-    EnvFilter::try_new(log_directives(level)).unwrap_or_else(|_| EnvFilter::new("off,btmux=info"))
+    EnvFilter::try_new(log_directives(level)).unwrap_or_else(|_| EnvFilter::new("off,oodi=info"))
 }
 
 /// A daily log file in `dir`, keeping `keep` files if set, or why it can't be
@@ -155,7 +155,7 @@ async fn main() {
         clap_complete::generate(
             *shell,
             &mut CliArgs::command(),
-            "btmux",
+            "oodi",
             &mut std::io::stdout(),
         );
         return;
@@ -299,7 +299,7 @@ async fn main() {
     };
     let file_layer = log_dir
         .as_ref()
-        .and_then(|dir| open_log(dir, "btmux.log", None))
+        .and_then(|dir| open_log(dir, "oodi.log", None))
         .map(|appender| {
             tracing_subscriber::fmt::layer()
                 .with_writer(appender)
@@ -336,7 +336,7 @@ async fn main() {
     }
 
     if let Some(config::SubCommand::Version) = args.command {
-        println!("btmux {}", config::VERSION);
+        println!("oodi {}", config::VERSION);
         return;
     }
 
@@ -383,7 +383,7 @@ async fn main() {
                 }
             }
             Err(error) => {
-                eprintln!("btmux: {error}");
+                eprintln!("oodi: {error}");
                 std::process::exit(1);
             }
         }
@@ -415,7 +415,7 @@ async fn main() {
     }
 
     let mut inherited = handoff::take().unwrap_or_else(|error| {
-        eprintln!("btmux: {error}");
+        eprintln!("oodi: {error}");
         std::process::exit(2);
     });
     // Before an upgrade can replace the binary on disk.
@@ -491,7 +491,7 @@ async fn main() {
     let state_file = match persistence::state_path(args.profile.as_deref()) {
         Ok(path) => path,
         Err(e) => {
-            eprintln!("btmux: {e}");
+            eprintln!("oodi: {e}");
             std::process::exit(2);
         }
     };
@@ -501,7 +501,7 @@ async fn main() {
         Some(lock) => Some(lock),
         None => state_file.as_ref().map(|path| {
             persistence::ProfileLock::acquire(path).unwrap_or_else(|error| {
-                eprintln!("btmux: {error}");
+                eprintln!("oodi: {error}");
                 std::process::exit(2);
             })
         }),
@@ -509,12 +509,12 @@ async fn main() {
     let auth = auth::load_token(state_file.as_deref())
         .and_then(|token| auth::Auth::new(token, &args.host, args.port, &args.public_url))
         .unwrap_or_else(|error| {
-            eprintln!("btmux: {error}");
+            eprintln!("oodi: {error}");
             std::process::exit(2);
         });
     let auth = Arc::new(auth);
     auth::load_guest_token(state_file.as_deref()).unwrap_or_else(|error| {
-        eprintln!("btmux: {error}");
+        eprintln!("oodi: {error}");
         std::process::exit(2);
     });
     multipass::configure_bridge(auth.clone(), &args.host, args.port);
@@ -599,8 +599,8 @@ async fn main() {
         token_file: state_file
             .as_ref()
             .and_then(|path| absolute_path(&path.with_extension("token"))),
-        token_source: if std::env::var("BTMUX_AUTH_TOKEN").is_ok() {
-            "BTMUX_AUTH_TOKEN"
+        token_source: if std::env::var("OODI_AUTH_TOKEN").is_ok() {
+            "OODI_AUTH_TOKEN"
         } else {
             "token file"
         }
@@ -620,7 +620,7 @@ async fn main() {
     }
 
     let addr = format!("{}:{}", args.host, args.port);
-    tracing::info!("btmux listening on {}", addr);
+    tracing::info!("oodi listening on {}", addr);
 
     let app = server::create_app(state.clone())
         .merge(server::info_routes(info))
@@ -643,11 +643,11 @@ async fn main() {
         match connect::tunnel::Registration::load(state_file) {
             Ok(Some(registration)) => {
                 if let Err(error) = connect::start(registration) {
-                    tracing::error!("btmux connect: {error}");
+                    tracing::error!("oodi connect: {error}");
                 }
             }
             Ok(None) => {}
-            Err(error) => tracing::error!("btmux connect: {error}"),
+            Err(error) => tracing::error!("oodi connect: {error}"),
         }
     }
     if let Some(addr) = &args.connect_listen {
@@ -667,7 +667,7 @@ async fn main() {
         eprintln!("error: cannot bind to {addr}: {e}");
         if e.kind() == std::io::ErrorKind::AddrInUse {
             eprintln!(
-                "hint: another instance of btmux (or another program) is already using this port."
+                "hint: another instance of oodi (or another program) is already using this port."
             );
             eprintln!("      Use --port <PORT> to pick a different port.");
         }
@@ -1205,11 +1205,11 @@ mod tests {
     }
 
     #[test]
-    fn simple_levels_target_btmux_and_full_directives_are_preserved() {
-        assert_eq!(log_directives("debug"), "off,btmux=debug,lsp=off");
+    fn simple_levels_target_oodi_and_full_directives_are_preserved() {
+        assert_eq!(log_directives("debug"), "off,oodi=debug,lsp=off");
         assert_eq!(
-            log_directives("btmux=trace,tower_http=info"),
-            "off,btmux=trace,tower_http=info,lsp=off"
+            log_directives("oodi=trace,tower_http=info"),
+            "off,oodi=trace,tower_http=info,lsp=off"
         );
         // Naming the language server target opts into it.
         assert_eq!(log_directives("warn,lsp=info"), "off,warn,lsp=info");
@@ -1222,7 +1222,7 @@ mod tests {
         use super::*;
         use crate::session::AgentState;
         use tokio::sync::mpsc;
-        let directory = std::env::temp_dir().join(format!("btmux-agent-{}", uuid::Uuid::new_v4()));
+        let directory = std::env::temp_dir().join(format!("oodi-agent-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&directory).unwrap();
         let executable = directory.join("codex");
         // uutils' multicall cat (Ubuntu 26.04+) refuses to run as `codex`.
@@ -1340,7 +1340,7 @@ mod tests {
     #[tokio::test]
     async fn concurrent_saves_keep_every_change() {
         use super::config::ConfigUpdate;
-        let dir = std::env::temp_dir().join(format!("btmux-save-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-save-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.toml");
         std::fs::write(&path, "# mine\n").unwrap();
@@ -1413,7 +1413,7 @@ mod tests {
         tokio::spawn({
             let up = up.clone();
             async move {
-                let palette = include_str!("../extras/colors/btmux-default-dark.yml");
+                let palette = include_str!("../extras/colors/oodi-default-dark.yml");
                 loop {
                     let (mut socket, _) = listener.accept().await.unwrap();
                     let mut request = [0; 4096];
@@ -1430,7 +1430,7 @@ mod tests {
                 }
             }
         });
-        let dir = std::env::temp_dir().join(format!("btmux-save-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-save-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.toml");
         let original = format!("colors-dark = \"{url}\"\n");

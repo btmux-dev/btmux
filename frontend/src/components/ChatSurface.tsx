@@ -69,7 +69,7 @@ const MAX_PROMPT_BYTES = 256 * 1024;
 /** Base64 grows by a third; the server takes 10 MiB. */
 const MAX_IMAGE_BYTES = 7 * 1024 * 1024;
 const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
-const draftKey = (chat: string) => `btmux-chat-draft:${chat}`;
+const draftKey = (chat: string) => `oodi-chat-draft:${chat}`;
 
 const models = new Map<AgentCli, Promise<AgentModels>>();
 function agentModels(agent: AgentCli): Promise<AgentModels> {
@@ -641,7 +641,7 @@ const RowView = memo(function RowView({
 });
 
 /**
- * Every link opens in a new tab without access to btmux, whatever its form
+ * Every link opens in a new tab without access to oodi, whatever its form
  * (Astryx does so only for lowercase `http(s)://`); images aren't loaded.
  */
 const MARKDOWN_COMPONENTS: MarkdownComponents = {

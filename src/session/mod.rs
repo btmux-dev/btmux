@@ -14,14 +14,14 @@ pub struct Session {
     pub id: Uuid,
     pub name: String,
     pub runtime: Runtime,
-    /// Set on a system session, which btmux creates and removes for its owner.
+    /// Set on a system session, which oodi creates and removes for its owner.
     pub owner: Option<SessionOwner>,
     pub windows: Vec<Window>,
     pub active_window: usize,
     pub prev_window: Option<usize>,
 }
 
-/// What a system session exists for. btmux creates it when needed, finds it
+/// What a system session exists for. oodi creates it when needed, finds it
 /// by owner (never by name), and kills it with its owner.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -35,7 +35,7 @@ pub enum SessionOwner {
     },
 }
 
-/// What btmux made a window or pane in a system session for. btmux finds
+/// What oodi made a window or pane in a system session for. oodi finds
 /// them by their tag (never by name) and makes them again once closed.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
@@ -59,7 +59,7 @@ impl SessionOwner {
 pub struct Window {
     pub id: Uuid,
     pub name: String,
-    /// What btmux made the window for, in a system session.
+    /// What oodi made the window for, in a system session.
     pub tag: Option<SystemTag>,
     pub panes: Vec<Pane>,
     pub active_pane: usize,
@@ -121,9 +121,9 @@ pub struct Pane {
     pub unread: Option<PaneAlert>,
     pub prompt: Arc<PromptLock>,
     pub editor: PaneEditor,
-    /// The chat its `btmux agent-host` runs, kept after the host exits.
+    /// The chat its `oodi agent-host` runs, kept after the host exits.
     pub chat: Option<crate::chat::store::PaneChat>,
-    /// What btmux made the pane for, in a system session.
+    /// What oodi made the pane for, in a system session.
     pub tag: Option<SystemTag>,
 }
 
@@ -417,7 +417,7 @@ pub struct PaneSnapshot {
     /// The chat shown over the pane.
     #[serde(default)]
     pub chat: Option<crate::chat::store::PaneChat>,
-    /// Set on a pane btmux made for a system session's owner.
+    /// Set on a pane oodi made for a system session's owner.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub tag: Option<SystemTag>,

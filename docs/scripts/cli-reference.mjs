@@ -1,12 +1,12 @@
-// Writes the "All commands" page from the btmux binary's --help output.
-// Usage: node docs/scripts/cli-reference.mjs <path to btmux>
+// Writes the "All commands" page from the oodi binary's --help output.
+// Usage: node docs/scripts/cli-reference.mjs <path to oodi>
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const bin = process.argv[2];
-if (!bin) throw new Error("usage: cli-reference.mjs <btmux binary>");
+if (!bin) throw new Error("usage: cli-reference.mjs <oodi binary>");
 const out = join(
   dirname(fileURLToPath(import.meta.url)),
   "../src/content/docs/configuration/commands.md",
@@ -59,7 +59,7 @@ const section = (name, level = 3) => {
     .replace(/\n+Options:\s*$/, "")
     .trimEnd();
   // Each subcommand gets its own section.
-  const commands = text.includes(`Usage: btmux ${name} <COMMAND>`)
+  const commands = text.includes(`Usage: oodi ${name} <COMMAND>`)
     ? text
         .slice(text.indexOf("Commands:"), text.indexOf("Options:"))
         .split("\n")
@@ -68,7 +68,7 @@ const section = (name, level = 3) => {
     : [];
   const heading = "#".repeat(level);
   return [
-    `${heading} \`btmux ${name}\`\n\n${about}\n\n${fence(body)}`,
+    `${heading} \`oodi ${name}\`\n\n${about}\n\n${fence(body)}`,
     ...commands.map((sub) => section(`${name} ${sub}`, level + 1)),
   ].join("\n");
 };
@@ -79,8 +79,8 @@ sidebar:
   order: 4
 ---
 
-Every \`btmux\` command and flag, as \`--help\` prints them. Run without a
-command, \`btmux\` starts the server.
+Every \`oodi\` command and flag, as \`--help\` prints them. Run without a
+command, \`oodi\` starts the server.
 
 Inside a pane, commands talk to that pane's server. Elsewhere they find the
 running server of \`--profile\`, or the default profile.
@@ -94,15 +94,15 @@ Set in every pane's shell:
 
 | Variable              | Value                                             |
 | --------------------- | ------------------------------------------------- |
-| \`BTMUX_PANE_ID\`       | The pane's ID, the default target of commands     |
-| \`BTMUX_API_URL\`       | The server's address, for the [REST API](../automation/rest-api.md) |
-| \`BTMUX_AUTH_TOKEN\`    | The [access token](access.md)                     |
-| \`BTMUX_OTEL_ENDPOINT\` | Where agents send [usage](../agents/usage.md)     |
-| \`BTMUX_BIN\`           | The server's own binary                           |
-| \`TERM_PROGRAM\`        | \`btmux\`                                           |
+| \`OODI_PANE_ID\`       | The pane's ID, the default target of commands     |
+| \`OODI_API_URL\`       | The server's address, for the [REST API](../automation/rest-api.md) |
+| \`OODI_AUTH_TOKEN\`    | The [access token](access.md)                     |
+| \`OODI_OTEL_ENDPOINT\` | Where agents send [usage](../agents/usage.md)     |
+| \`OODI_BIN\`           | The server's own binary                           |
+| \`TERM_PROGRAM\`        | \`oodi\`                                           |
 
-Read by the server: \`BTMUX_AUTH_TOKEN\` sets the access token instead of the
-token file, and \`BTMUX_CONSOLE_LOG\` and \`BTMUX_FILE_LOG\` override the
+Read by the server: \`OODI_AUTH_TOKEN\` sets the access token instead of the
+token file, and \`OODI_CONSOLE_LOG\` and \`OODI_FILE_LOG\` override the
 \`[log]\` levels.
 
 ${Object.entries(groups)

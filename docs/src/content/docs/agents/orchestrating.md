@@ -8,30 +8,30 @@ Scripts and agents can submit prompts and wait for an agent to reach a
 [reported state](index.md#states).
 
 To hand a whole change to agents, from implementation to pull request, and
-have btmux run it, create a [task](tasks.md#automation) instead.
+have oodi run it, create a [task](tasks.md#automation) instead.
 
 ## An example
 
 Start an agent in a worktree, wait for it to go idle, then submit a task.
 
 ```sh
-pane=$(btmux new-worktree fix-flaky-tests)   # a worktree and a window; prints the pane
-btmux send-keys -t "$pane" 'btmux claude' Enter
-btmux wait "$pane" --state idle              # until the agent is ready
-btmux prompt "$pane" 'Find and fix the flaky test in tests/server.test.ts.'
+pane=$(oodi new-worktree fix-flaky-tests)   # a worktree and a window; prints the pane
+oodi send-keys -t "$pane" 'oodi claude' Enter
+oodi wait "$pane" --state idle              # until the agent is ready
+oodi prompt "$pane" 'Find and fix the flaky test in tests/server.test.ts.'
 ```
 
-`btmux prompt` returns when the turn ends, printing the agent's status and
+`oodi prompt` returns when the turn ends, printing the agent's status and
 final screen as JSON. Run several of these in the background to fan work out,
-then `btmux agents` to see where each one stands.
+then `oodi agents` to see where each one stands.
 
 ## The three operations
 
 | Shell          | MCP tool         | REST                               | Does                                                    |
 | -------------- | ---------------- | ---------------------------------- | ------------------------------------------------------- |
-| `btmux agents` | `list_agents`    | `GET /api/agents`                  | Lists panes running an agent, with session, window, directory, and state |
-| `btmux wait`   | `wait_for_agent` | `GET /api/panes/<pane-id>/wait`    | Waits until the agent reaches a state, or exits         |
-| `btmux prompt` | `send_prompt`    | `POST /api/panes/<pane-id>/prompt` | Submits a prompt and waits for the turn to finish       |
+| `oodi agents` | `list_agents`    | `GET /api/agents`                  | Lists panes running an agent, with session, window, directory, and state |
+| `oodi wait`   | `wait_for_agent` | `GET /api/panes/<pane-id>/wait`    | Waits until the agent reaches a state, or exits         |
+| `oodi prompt` | `send_prompt`    | `POST /api/panes/<pane-id>/prompt` | Submits a prompt and waits for the turn to finish       |
 
 Inside a pane the commands talk to that pane's server; elsewhere, to the
 running server of `--profile`.
@@ -39,7 +39,7 @@ running server of `--profile`.
 ## Waiting
 
 ```sh
-btmux wait <pane-id> --state done --state blocked --timeout 1800
+oodi wait <pane-id> --state done --state blocked --timeout 1800
 ```
 
 - By default it waits for `idle`, `done`, or `blocked`, for up to 10 minutes
@@ -52,9 +52,9 @@ btmux wait <pane-id> --state done --state blocked --timeout 1800
 ## Prompting
 
 ```sh
-btmux prompt <pane-id> 'Run the tests and fix any failures.'
-git diff | btmux prompt <pane-id>            # the prompt from stdin
-btmux prompt --no-wait <pane-id> 'Continue.' # submit and return
+oodi prompt <pane-id> 'Run the tests and fix any failures.'
+git diff | oodi prompt <pane-id>            # the prompt from stdin
+oodi prompt --no-wait <pane-id> 'Continue.' # submit and return
 ```
 
 `prompt` pastes multiline text and pauses before sending Enter so the agent's
@@ -77,7 +77,7 @@ agent's last reply.
 - **The agent is working or waiting** and the caller requested a wait. The
   running turn, or the one background work resumes, would finish first.
 - **A dialog is visible, or the state is unknown.** For agents tracked by
-  their screen, btmux checks the screen again right before pasting and before
+  their screen, oodi checks the screen again right before pasting and before
   Enter. Gemini CLI and OpenCode are exempt from the unknown-state rule, since
   their idle prompt can't be recognized.
 
@@ -99,8 +99,8 @@ input.
 ## Over REST
 
 ```sh
-curl -H "Authorization: Bearer $BTMUX_AUTH_TOKEN" \
-  -X POST "$BTMUX_API_URL/api/panes/<pane-id>/prompt" \
+curl -H "Authorization: Bearer $OODI_AUTH_TOKEN" \
+  -X POST "$OODI_API_URL/api/panes/<pane-id>/prompt" \
   -H 'Content-Type: application/json' \
   -d '{"prompt":"Run the tests and fix any failures."}'
 ```

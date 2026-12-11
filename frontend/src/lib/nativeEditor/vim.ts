@@ -120,7 +120,7 @@ for (const [name, fn] of Object.entries(commands)) {
 // `gq`: format with the language server when it formats ranges, else hard
 // wrap, as codemirror-vim's own `gq` does (Neovim sets 'formatexpr' to the
 // server's). `gw` keeps wrapping.
-Vim.defineOperator('btmuxFormat', (cm, args, ranges, oldAnchor) => {
+Vim.defineOperator('oodiFormat', (cm, args, ranges, oldAnchor) => {
   const view = cm.cm6;
   const { anchor, head } = ranges[0];
   if (canFormatRange(view)) {
@@ -137,10 +137,10 @@ Vim.defineOperator('btmuxFormat', (cm, args, ranges, oldAnchor) => {
   if (end > from && args.linewise) end--;
   return (args as { keepCursor?: boolean }).keepCursor ? oldAnchor : ({ line: end, ch: 0 } as typeof oldAnchor);
 });
-Vim.mapCommand('gq', 'operator', 'btmuxFormat', {}, {});
+Vim.mapCommand('gq', 'operator', 'oodiFormat', {}, {});
 
 // `ih`: the hunk's lines, as a text object.
-Vim.defineMotion('btmuxHunk', (cm, head) => {
+Vim.defineMotion('oodiHunk', (cm, head) => {
   const lines = hunkLines(cm.cm6, head.line);
   if (!lines) return null;
   const last = cm.cm6.state.doc.line(lines.last);
@@ -150,7 +150,7 @@ Vim.defineMotion('btmuxHunk', (cm, head) => {
   ];
 });
 for (const context of ['operatorPending', 'visual'])
-  Vim.mapCommand('ih', 'motion', 'btmuxHunk', { linewise: true }, { context });
+  Vim.mapCommand('ih', 'motion', 'oodiHunk', { linewise: true }, { context });
 
 type VimState = {
   insertMode?: boolean;
@@ -348,14 +348,14 @@ function showMatches(input: HTMLInputElement, state: Completing) {
   if (state.matches.length < 2) return;
   if (!state.list) {
     state.list = document.createElement('span');
-    state.list.className = 'cm-btmux-ex-matches';
+    state.list.className = 'cm-oodi-ex-matches';
     input.parentElement?.after(state.list);
   }
   state.list.replaceChildren(
     ...state.matches.map((name, i) => {
       const item = document.createElement('span');
       item.textContent = name;
-      if (i === state.index) item.className = 'cm-btmux-ex-match-selected';
+      if (i === state.index) item.className = 'cm-oodi-ex-match-selected';
       return item;
     }),
   );
@@ -410,7 +410,7 @@ const exCompletion = ViewPlugin.define((view) => {
 });
 
 const exCompletionTheme = EditorView.theme({
-  '.cm-btmux-ex-matches': {
+  '.cm-oodi-ex-matches': {
     display: 'flex',
     gap: '2ch',
     flex: '0 1 auto',
@@ -421,8 +421,8 @@ const exCompletionTheme = EditorView.theme({
     scrollbarWidth: 'none',
     whiteSpace: 'pre',
   },
-  '.cm-btmux-ex-matches > span': { opacity: 0.6 },
-  '.cm-btmux-ex-matches > .cm-btmux-ex-match-selected': { opacity: 1, color: 'var(--btm-editor-blue)' },
+  '.cm-oodi-ex-matches > span': { opacity: 0.6 },
+  '.cm-oodi-ex-matches > .cm-oodi-ex-match-selected': { opacity: 1, color: 'var(--btm-editor-blue)' },
 });
 
 /** Vim, ahead of every keymap so its Ctrl chords win; Esc handling stays the editor's (`PaneEditor.keydown`). */

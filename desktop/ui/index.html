@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>btmux</title>
+    <title>oodi</title>
     <script>
       // The window's scheme (`?scheme=`, from the window it opened from), else the system's.
       const pickedScheme = new URLSearchParams(location.search).get("scheme");
@@ -13,7 +13,7 @@
         const scheme = pickedScheme === "dark" || pickedScheme === "light" ? pickedScheme : lightQuery.matches ? "light" : "dark";
         document.documentElement.dataset.scheme = scheme;
         // Paints the window behind the transparent title bar (macOS).
-        if (window.__btmuxDesktopTransparency)
+        if (window.__oodiDesktopTransparency)
           window.__TAURI__?.core.invoke("set_background", { color: pickerBackgrounds[scheme] }).catch(() => {});
       }
       applyScheme();
@@ -78,7 +78,7 @@
   </head>
   <body>
     <main>
-      <h1>btmux</h1>
+      <h1>oodi</h1>
       <section id="desktop" aria-labelledby="desktop-title" hidden>
         <div class="head"><h2 id="desktop-title">Desktop server</h2></div>
         <div class="card">
@@ -96,14 +96,14 @@
           <div id="desktop-stopped">
             <div class="info"><strong>Not running</strong></div>
             <fieldset id="lifetime">
-              <legend hidden>When btmux quits</legend>
+              <legend hidden>When oodi quits</legend>
               <label>
                 <input type="radio" name="lifetime" value="private" checked />
-                <span>Stop it when btmux quits<small>Its shells close with the app.</small></span>
+                <span>Stop it when oodi quits<small>Its shells close with the app.</small></span>
               </label>
               <label>
                 <input id="persistent" type="radio" name="lifetime" value="persistent" />
-                <span>Keep it running after btmux quits<small>Its shells keep running until you stop it here or log out.</small></span>
+                <span>Keep it running after oodi quits<small>Its shells keep running until you stop it here or log out.</small></span>
               </label>
               <label class="sub">
                 <input id="tailscale" type="checkbox" />
@@ -120,7 +120,7 @@
           <button id="refresh" class="link" type="button">Refresh</button>
         </div>
         <ul id="servers" aria-labelledby="others-title"></ul>
-        <p id="none">None running. Servers you start with the <code>btmux</code> command appear here.</p>
+        <p id="none">None running. Servers you start with the <code>oodi</code> command appear here.</p>
       </section>
       <section id="remotes" aria-labelledby="remotes-title" hidden>
         <div class="head">
@@ -128,7 +128,7 @@
           <button id="add-remote" class="link" type="button">Add server</button>
         </div>
         <ul id="remote-list" aria-labelledby="remotes-title"></ul>
-        <p id="no-remotes">Servers on other machines, such as one started with <code>btmux --tailscale</code>.</p>
+        <p id="no-remotes">Servers on other machines, such as one started with <code>oodi --tailscale</code>.</p>
         <form id="remote-form" class="card" hidden>
           <div class="field">
             <label for="remote-url">Address</label>
@@ -170,15 +170,15 @@
       }
 
       try {
-        persistent.checked = localStorage.getItem("btmux-persistent") === "1";
-        tailscale.checked = localStorage.getItem("btmux-tailscale") === "1";
+        persistent.checked = localStorage.getItem("oodi-persistent") === "1";
+        tailscale.checked = localStorage.getItem("oodi-tailscale") === "1";
       } catch {}
       syncTailscale();
       element("lifetime").addEventListener("change", () => {
         syncTailscale();
         try {
-          localStorage.setItem("btmux-persistent", persistent.checked ? "1" : "0");
-          localStorage.setItem("btmux-tailscale", tailscale.checked ? "1" : "0");
+          localStorage.setItem("oodi-persistent", persistent.checked ? "1" : "0");
+          localStorage.setItem("oodi-tailscale", tailscale.checked ? "1" : "0");
         } catch {}
       });
 
@@ -322,7 +322,7 @@
         element("desktop-stopped").hidden = !!desktopServer;
         disarmStop();
         if (desktopServer) {
-          const lifetime = desktopServer.bundled ? "Stops when btmux quits" : "Keeps running after btmux quits";
+          const lifetime = desktopServer.bundled ? "Stops when oodi quits" : "Keeps running after oodi quits";
           element("desktop-detail").textContent = `${lifetime} · ${desktopServer.address}`;
         }
         renderUpgrade();
@@ -337,7 +337,7 @@
             // The command that starts it, which names its profile.
             const name = document.createElement("strong");
             const command = document.createElement("code");
-            command.textContent = server.profile === "default" ? "btmux" : `btmux --profile ${server.profile}`;
+            command.textContent = server.profile === "default" ? "oodi" : `oodi --profile ${server.profile}`;
             name.append(command);
             const address = document.createElement("small");
             address.textContent = server.address;
@@ -417,7 +417,7 @@
               detail.textContent = server.error;
               detail.classList.add("problem");
             } else {
-              const command = server.profile ? `btmux --profile ${server.profile}` : "btmux";
+              const command = server.profile ? `oodi --profile ${server.profile}` : "oodi";
               detail.textContent = `${command} · ${server.version}`;
             }
             info.append(name, detail);
@@ -479,7 +479,7 @@
       // Set when returning from a server; only a fresh launch starts one.
       const returned = new URLSearchParams(location.search).get("return");
       refresh(!returned).then(() => {
-        if (returned === "lost" && error.hidden) showError("The btmux server stopped responding.");
+        if (returned === "lost" && error.hidden) showError("The oodi server stopped responding.");
       });
     </script>
   </body>

@@ -4,35 +4,35 @@ sidebar:
   order: 13
 ---
 
-Match fish's colors to the btmux color scheme and optionally use btmux menus
+Match fish's colors to the oodi color scheme and optionally use oodi menus
 for completion and history.
 
 ```sh
-btmux install-fish-integration
+oodi install-fish-integration
 ```
 
 This writes two files under `~/.config/fish` (or `$XDG_CONFIG_HOME/fish`):
 
-- `themes/btmux.theme` uses named ANSI colors by their base16 roles, so it
-  follows the btmux scheme, live changes included.
-- `conf.d/btmux.fish` selects that theme inside btmux panes only, and
+- `themes/oodi.theme` uses named ANSI colors by their base16 roles, so it
+  follows the oodi scheme, live changes included.
+- `conf.d/oodi.fish` selects that theme inside oodi panes only, and
   overrides universal `fish_color_*` variables there.
 
-`btmux generate-fish-theme` prints the theme alone. The Home Manager module
+`oodi generate-fish-theme` prints the theme alone. The Home Manager module
 installs both files when `programs.fish.enable` is set.
 
 ## Menus
 
-To use [`btmux pick` menus](../automation/widgets.md#menus) for Tab
+To use [`oodi pick` menus](../automation/widgets.md#menus) for Tab
 completion, `Ctrl+R` history search, and `cdh`, add this to `config.fish`:
 
 ```fish
-set -g btmux_pick_menus 1
+set -g oodi_pick_menus 1
 ```
 
-With Home Manager, set `programs.btmux.fishPickMenus = true` instead.
+With Home Manager, set `programs.oodi.fishPickMenus = true` instead.
 
-- In btmux panes this replaces your own `Tab` and `Ctrl+R` bindings and `cdh`
+- In oodi panes this replaces your own `Tab` and `Ctrl+R` bindings and `cdh`
   function. It is read at the first prompt.
 - fish's own menus remain the fallback when no client can show one.
 - Tab still completes directly when there is at most one candidate.

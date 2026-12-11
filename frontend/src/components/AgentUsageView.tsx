@@ -254,7 +254,7 @@ export function AgentUsageView() {
             title="No usage received yet"
             actions={
               <Text color="secondary">
-                Run <Code>btmux claude</Code> or <Code>btmux codex</Code> in a pane to see tokens, costs, and tool
+                Run <Code>oodi claude</Code> or <Code>oodi codex</Code> in a pane to see tokens, costs, and tool
                 activity here.
               </Text>
             }

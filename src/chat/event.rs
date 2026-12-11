@@ -1,5 +1,5 @@
 //! The normalized, ACP-shaped events every agent driver produces, and the
-//! messages between `btmux agent-host`, the server, and browsers.
+//! messages between `oodi agent-host`, the server, and browsers.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

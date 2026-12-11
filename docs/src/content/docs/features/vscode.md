@@ -22,7 +22,7 @@ folder.
 
 Over a pane of a [sandboxed session](sandbox.md), VS Code still runs on the
 host: its terminals, tasks, and extensions act on files the sandbox can change,
-with your account. btmux warns about this once per session.
+with your account. oodi warns about this once per session.
 
 Files open in every client showing that folder. You can also
 [open VS Code directly](editors.md#using-both) with another default editor.
@@ -34,15 +34,15 @@ Files open in every client showing that folder. You can also
 server = "code"
 ```
 
-btmux reads `server` at VS Code startup.
+oodi reads `server` at VS Code startup.
 
 - `"code"` (default) runs `code serve-web` from an installed VS Code, found on
   the server's `PATH`, your shell's, or in `/Applications` on macOS. It
-  downloads the matching server on first use, and btmux asks you once per
+  downloads the matching server on first use, and oodi asks you once per
   profile to accept the VS Code Server license.
 - `"openvscode-server"` uses `openvscode-server` from `PATH`.
 
-When btmux's `PATH` lacks the server, as a service's may, VS Code runs with your
+When oodi's `PATH` lacks the server, as a service's may, VS Code runs with your
 shell's, so extensions find the same tools as your panes.
 
 User data and extensions are kept per profile, in a `vscode` directory beside
@@ -60,7 +60,7 @@ desktop = true
 ```
 
 `desktop = true` shares desktop VS Code's settings, key bindings, and
-extensions with btmux's VS Code. It reads them from the default locations:
+extensions with oodi's VS Code. It reads them from the default locations:
 
 | What                     | macOS                                     | Linux                        |
 | ------------------------ | ----------------------------------------- | ---------------------------- |
@@ -74,27 +74,27 @@ extensions with btmux's VS Code. It reads them from the default locations:
   whatever it takes from the default profile. A profile with no extensions of
   its own yet shares none.
 - With Home Manager, `programs.vscode` writes the default locations, so
-  `programs.btmux.settings.vscode.desktop = true` is all it takes.
+  `programs.oodi.settings.vscode.desktop = true` is all it takes.
 
 ### How settings stay in sync
 
-btmux stores browser settings separately and applies changes from shared
+oodi stores browser settings separately and applies changes from shared
 files each time a VS Code window loads.
 
-- A change you make in btmux's VS Code stays until the shared file changes the
+- A change you make in oodi's VS Code stays until the shared file changes the
   same setting or binding.
 - Key bindings follow the shared file's order, which decides which of two
-  bindings for a key wins. Bindings added in btmux's VS Code keep their place
+  bindings for a key wins. Bindings added in oodi's VS Code keep their place
   among them.
 
 ### How extensions stay in sync
 
-btmux links shared extensions at startup and refreshes the links when
+oodi links shared extensions at startup and refreshes the links when
 desktop VS Code installs, updates, or removes an extension.
 
-- Desktop VS Code updates them; btmux's doesn't.
-- Uninstalling one in btmux's VS Code lasts until it starts again.
-- Extensions you install in btmux's VS Code stay, unless desktop VS Code has
+- Desktop VS Code updates them; oodi's doesn't.
+- Uninstalling one in oodi's VS Code lasts until it starts again.
+- Extensions you install in oodi's VS Code stay, unless desktop VS Code has
   the same one.
 - With `openvscode-server`, Microsoft's and GitHub's closed-source extensions
   (Pylance, C/C++, C# Dev Kit, Copilot) aren't shared, as they run only in
@@ -113,17 +113,17 @@ browser, so some desktop extensions can't run:
   in the browser: VS Code's port forwarding doesn't work here, so from another
   device `localhost` is that device. On the server's own machine they work.
 - Keys typed in a webview (the Markdown preview, extension panels) reach it
-  before btmux, so after the prefix, the next key reaches it too.
+  before oodi, so after the prefix, the next key reaches it too.
 
 Signing in to a GitHub or Microsoft account works: their sites return you to
-btmux when you are done.
+oodi when you are done.
 
 ## Color scheme and font
 
-A bundled extension applies btmux's color scheme and terminal font to VS Code,
+A bundled extension applies oodi's color scheme and terminal font to VS Code,
 overriding [shared settings](#sharing-desktop-settings-and-extensions). The
 editor uses the font at 80% of its size.
 
-To keep your own, turn off `btmux.syncTheme` or `btmux.syncFont` in VS Code's
+To keep your own, turn off `oodi.syncTheme` or `oodi.syncFont` in VS Code's
 settings. Turned off in shared settings, they give VS Code the shared color
 scheme or font back.

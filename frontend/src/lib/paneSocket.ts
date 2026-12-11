@@ -1,5 +1,5 @@
 /**
- * Message handling for `/ws/pane` sockets. A relayed socket (btmux connect)
+ * Message handling for `/ws/pane` sockets. A relayed socket (oodi connect)
  * announces compressed output in its first frame: each binary frame is then a
  * big-endian u32 uncompressed length followed by the next piece of one raw
  * deflate stream, sync-flushed (`connect::PaneDeflater`). Inflating is async,
@@ -38,7 +38,7 @@ export function paneMessageHandler(handlers: { binary: (bytes: Uint8Array) => vo
       });
       // A corrupt stream can't recover; the socket's reconnect starts a new one.
       queue = queue.catch((error) => {
-        console.warn('btmux: pane output failed to inflate', error);
+        console.warn('oodi: pane output failed to inflate', error);
         disposed = true;
       });
     },

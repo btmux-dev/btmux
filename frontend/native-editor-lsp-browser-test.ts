@@ -6,10 +6,10 @@ import { join } from 'node:path';
 import type { Page } from 'playwright';
 import { launchBrowser, poll, settled, waitForAsync, writeConfig } from './browser-test-utils';
 
-const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
-const token = process.env.BTMUX_AUTH_TOKEN;
-const lspDir = process.env.BTMUX_TEST_LSP;
-const configHome = process.env.BTMUX_TEST_CONFIG_HOME;
+const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
+const token = process.env.OODI_AUTH_TOKEN;
+const lspDir = process.env.OODI_TEST_LSP;
+const configHome = process.env.OODI_TEST_CONFIG_HOME;
 assert(token && lspDir && configHome, 'run through browser-test-stack.ts');
 const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 const api = async (path: string, method = 'GET', body?: unknown) => {
@@ -36,7 +36,7 @@ const editorView = async (paneId: string, op: unknown) => {
   }
 };
 
-const dir = realpathSync(mkdtempSync(join(tmpdir(), 'btmux-lsp-')));
+const dir = realpathSync(mkdtempSync(join(tmpdir(), 'oodi-lsp-')));
 const main = join(dir, 'main.fake');
 writeFileSync(main, 'let thing = bad;\nuse thing;\nworse\nend\n');
 writeFileSync(join(dir, 'other.fake'), 'thing defined here\n');
@@ -385,7 +385,7 @@ try {
   const mcpHeaders = { ...headers, Accept: 'application/json, text/event-stream' };
   const rpc = async (body: object, session?: string) => {
     // Vite doesn't proxy /mcp.
-    const response = await fetch(`${process.env.BTMUX_TEST_BACKEND_URL ?? url}/mcp`, {
+    const response = await fetch(`${process.env.OODI_TEST_BACKEND_URL ?? url}/mcp`, {
       method: 'POST',
       headers: session ? { ...mcpHeaders, 'mcp-session-id': session } : mcpHeaders,
       body: JSON.stringify({ jsonrpc: '2.0', ...body }),
@@ -918,7 +918,7 @@ try {
 
   // The problems list: every file's, most severe first, whatever the position.
   await page.keyboard.press('ControlOrMeta+Shift+M');
-  const problems = pane.locator('.cm-btmux-problems');
+  const problems = pane.locator('.cm-oodi-problems');
   const duoRows = problems.locator('li[role=option]', { hasText: 'main.duo' });
   await until('both problems', async () => (await duoRows.count()) === 2);
   assert.match((await duoRows.nth(0).textContent()) ?? '', /^E.*main\.duo:2:1bad word/);
@@ -932,7 +932,7 @@ try {
     severities,
     [...severities].sort((a, b) => a - b),
   );
-  const inList = () => page.waitForFunction(() => document.activeElement?.closest('.cm-btmux-problems'));
+  const inList = () => page.waitForFunction(() => document.activeElement?.closest('.cm-oodi-problems'));
   const inText = () => page.waitForFunction(() => document.activeElement?.matches('.cm-content[data-native-editor]'));
   await inList();
   await duoRows.nth(0).click();
@@ -978,7 +978,7 @@ try {
   await inList();
   const counts = async () => {
     const m = /(\d+) errors?, (\d+) warnings?/.exec(
-      (await problems.locator('.cm-btmux-problems-counts').textContent()) ?? '',
+      (await problems.locator('.cm-oodi-problems-counts').textContent()) ?? '',
     );
     return m ? { errors: Number(m[1]), warnings: Number(m[2]) } : { errors: 0, warnings: 0 };
   };
@@ -1015,7 +1015,7 @@ try {
   // The editor's chords that don't need the text work from the list.
   await inList();
   await page.keyboard.press('ControlOrMeta+p');
-  const picker = pane.locator('.cm-btmux-picker');
+  const picker = pane.locator('.cm-oodi-picker');
   await picker.waitFor();
   await page.keyboard.press('Escape');
   await picker.waitFor({ state: 'detached' });

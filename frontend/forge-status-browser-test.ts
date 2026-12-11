@@ -6,20 +6,20 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { launchBrowser, waitForAsync, writeConfig } from './browser-test-utils';
 
-const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
-const token = process.env.BTMUX_AUTH_TOKEN;
-const glabDir = process.env.BTMUX_TEST_GLAB;
-const gtDir = process.env.BTMUX_TEST_GT;
-const configHome = process.env.BTMUX_TEST_CONFIG_HOME;
+const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
+const token = process.env.OODI_AUTH_TOKEN;
+const glabDir = process.env.OODI_TEST_GLAB;
+const gtDir = process.env.OODI_TEST_GT;
+const configHome = process.env.OODI_TEST_CONFIG_HOME;
 assert(token && glabDir && gtDir && configHome, 'run through browser-test-stack.ts');
 mkdirSync(glabDir, { recursive: true });
 mkdirSync(gtDir, { recursive: true });
 
 /** A repo on `branch`, pushed to `remote`. */
 function repo(name: string, remote: string, branch: string) {
-  const dir = path.join(realpathSync(mkdtempSync(path.join(tmpdir(), 'btmux-forge-'))), name);
+  const dir = path.join(realpathSync(mkdtempSync(path.join(tmpdir(), 'oodi-forge-'))), name);
   const git = (...args: string[]) =>
-    execFileSync('git', ['-c', 'user.name=btmux', '-c', 'user.email=btmux@example.invalid', ...args], {
+    execFileSync('git', ['-c', 'user.name=oodi', '-c', 'user.email=oodi@example.invalid', ...args], {
       cwd: dir,
       env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
     });
@@ -33,8 +33,8 @@ function repo(name: string, remote: string, branch: string) {
   return { dir, head: git('rev-parse', 'HEAD').toString().trim() };
 }
 
-const gitlab = repo('proj', 'git@gitlab.com:btmux-test/group/proj.git', 'feat');
-const gitea = repo('tool', 'https://gitea.com/btmux-test/tool.git', 'fix');
+const gitlab = repo('proj', 'git@gitlab.com:oodi-test/group/proj.git', 'feat');
+const gitea = repo('tool', 'https://gitea.com/oodi-test/tool.git', 'fix');
 
 const pipeline = (status: string, sha: string) => ({
   status,
@@ -42,7 +42,7 @@ const pipeline = (status: string, sha: string) => ({
   jobs: { count: 3 },
   failedJobs: {
     nodes:
-      status === 'FAILED' ? [{ name: 'test', allowFailure: false, webPath: '/btmux-test/group/proj/-/jobs/2' }] : [],
+      status === 'FAILED' ? [{ name: 'test', allowFailure: false, webPath: '/oodi-test/group/proj/-/jobs/2' }] : [],
   },
   pendingJobs: status === 'RUNNING' ? { count: 1, nodes: [{ name: 'e2e' }] } : { count: 0, nodes: [] },
 });
@@ -52,13 +52,13 @@ const gitlabReply = (status: string) =>
     JSON.stringify({
       data: {
         project: {
-          webUrl: 'https://gitlab.com/btmux-test/group/proj',
+          webUrl: 'https://gitlab.com/oodi-test/group/proj',
           b0: {
             nodes: [
               {
                 iid: '12',
                 title: 'Add the thing',
-                webUrl: 'https://gitlab.com/btmux-test/group/proj/-/merge_requests/12',
+                webUrl: 'https://gitlab.com/oodi-test/group/proj/-/merge_requests/12',
                 state: 'opened',
                 draft: false,
                 approvalsLeft: 1,
@@ -68,7 +68,7 @@ const gitlabReply = (status: string) =>
                 diffHeadSha: gitlab.head,
                 targetBranch: 'main',
                 autoMergeEnabled: false,
-                sourceProject: { fullPath: 'btmux-test/group/proj' },
+                sourceProject: { fullPath: 'oodi-test/group/proj' },
                 headPipeline: pipeline(status, 'synthetic-merge-commit'),
               },
             ],
@@ -91,8 +91,8 @@ writeFileSync(
       merged: false,
       draft: false,
       mergeable: true,
-      html_url: 'https://gitea.com/btmux-test/tool/pulls/4',
-      head: { ref: 'fix', sha: gitea.head, repo: { full_name: 'btmux-test/tool' } },
+      html_url: 'https://gitea.com/oodi-test/tool/pulls/4',
+      head: { ref: 'fix', sha: gitea.head, repo: { full_name: 'oodi-test/tool' } },
       base: { ref: 'main' },
     },
   ]),
@@ -104,7 +104,7 @@ writeFileSync(
     {
       state: 'failure',
       total_count: 1,
-      statuses: [{ context: 'CI / test', status: 'failure', target_url: '/btmux-test/tool/actions/runs/1/jobs/1' }],
+      statuses: [{ context: 'CI / test', status: 'failure', target_url: '/oodi-test/tool/actions/runs/1/jobs/1' }],
     },
   ]),
 );
@@ -145,11 +145,11 @@ try {
   await mr.waitFor({ timeout: 20_000 });
   assert.equal(await mr.getAttribute('data-color'), 'yellow');
   assert.equal(await mr.getAttribute('aria-description'), 'Open, 1 of 3 jobs pending');
-  assert.equal(await mr.getAttribute('href'), 'https://gitlab.com/btmux-test/group/proj/-/merge_requests/12');
+  assert.equal(await mr.getAttribute('href'), 'https://gitlab.com/oodi-test/group/proj/-/merge_requests/12');
   assert.equal(await mr.getByRole('img', { name: 'GitLab' }).count(), 1);
   const log = readFileSync(path.join(glabDir, 'log'), 'utf8');
   assert.match(log, /^api graphql --hostname gitlab\.com /m);
-  assert.match(log, / -f path=btmux-test\/group\/proj( |$)/m);
+  assert.match(log, / -f path=oodi-test\/group\/proj( |$)/m);
   assert.match(log, / -F b0=\["feat"\]/);
   console.log('PASS a GitLab branch shows its merge request and pipeline');
 
@@ -168,12 +168,12 @@ try {
   await pr.waitFor({ timeout: 20_000 });
   assert.equal(await pr.getAttribute('data-color'), 'red');
   assert.equal(await pr.getAttribute('aria-description'), 'Open, 1 of 2 checks failed');
-  assert.equal(await pr.getAttribute('href'), 'https://gitea.com/btmux-test/tool/pulls/4');
+  assert.equal(await pr.getAttribute('href'), 'https://gitea.com/oodi-test/tool/pulls/4');
   assert.equal(await pr.getByRole('img', { name: 'Gitea' }).count(), 1);
   const gtLog = readFileSync(path.join(gtDir, 'log'), 'utf8');
-  assert.match(gtLog, /^api --host https:\/\/gitea\.com -X GET --no-input repos\/btmux-test\/tool\/pulls\?/m);
-  assert.match(gtLog, new RegExp(`repos/btmux-test/tool/commits/${gitea.head}/status$`, 'm'));
-  await page.screenshot({ path: path.join(tmpdir(), 'btmux-forge-status.png') });
+  assert.match(gtLog, /^api --host https:\/\/gitea\.com -X GET --no-input repos\/oodi-test\/tool\/pulls\?/m);
+  assert.match(gtLog, new RegExp(`repos/oodi-test/tool/commits/${gitea.head}/status$`, 'm'));
+  await page.screenshot({ path: path.join(tmpdir(), 'oodi-forge-status.png') });
   console.log('PASS a Gitea branch shows its pull request, review, and checks from both pages');
 
   writeConfig('[gitea]\nenabled = false\n');

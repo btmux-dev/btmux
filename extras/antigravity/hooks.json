@@ -1,16 +1,16 @@
 {
-  "btmux": {
+  "oodi": {
     "SessionStart": [
       {
         "type": "command",
-        "command": "curl --connect-timeout 1 --max-time 2 -H \"X-Btmux-Agent-Pid: ${PPID}\" -H \"Authorization: Bearer ${BTMUX_AUTH_TOKEN}\" -sS --fail -X POST -H 'Content-Type: application/json' --data-binary @- \"${BTMUX_API_URL}/api/panes/${BTMUX_PANE_ID}/notify\" >/dev/null 2>&1 || true; printf '{}' # btmux-notify",
+        "command": "curl --connect-timeout 1 --max-time 2 -H \"X-Oodi-Agent-Pid: ${PPID}\" -H \"Authorization: Bearer ${OODI_AUTH_TOKEN}\" -sS --fail -X POST -H 'Content-Type: application/json' --data-binary @- \"${OODI_API_URL}/api/panes/${OODI_PANE_ID}/notify\" >/dev/null 2>&1 || true; printf '{}' # oodi-notify",
         "timeout": 5
       }
     ],
     "PreInvocation": [
       {
         "type": "command",
-        "command": "curl --connect-timeout 1 --max-time 2 -H \"X-Btmux-Agent-Pid: ${PPID}\" -H \"Authorization: Bearer ${BTMUX_AUTH_TOKEN}\" -sS --fail -X POST -H 'Content-Type: application/json' --data-binary @- \"${BTMUX_API_URL}/api/panes/${BTMUX_PANE_ID}/notify\" >/dev/null 2>&1 || true; printf '{}' # btmux-notify",
+        "command": "curl --connect-timeout 1 --max-time 2 -H \"X-Oodi-Agent-Pid: ${PPID}\" -H \"Authorization: Bearer ${OODI_AUTH_TOKEN}\" -sS --fail -X POST -H 'Content-Type: application/json' --data-binary @- \"${OODI_API_URL}/api/panes/${OODI_PANE_ID}/notify\" >/dev/null 2>&1 || true; printf '{}' # oodi-notify",
         "timeout": 5
       }
     ],
@@ -20,7 +20,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "curl --connect-timeout 1 --max-time 2 -H \"X-Btmux-Agent-Pid: ${PPID}\" -H \"Authorization: Bearer ${BTMUX_AUTH_TOKEN}\" -sS --fail -X POST -H 'Content-Type: application/json' --data-binary @- \"${BTMUX_API_URL}/api/panes/${BTMUX_PANE_ID}/notify\" >/dev/null 2>&1 || true; printf '{}' # btmux-notify",
+            "command": "curl --connect-timeout 1 --max-time 2 -H \"X-Oodi-Agent-Pid: ${PPID}\" -H \"Authorization: Bearer ${OODI_AUTH_TOKEN}\" -sS --fail -X POST -H 'Content-Type: application/json' --data-binary @- \"${OODI_API_URL}/api/panes/${OODI_PANE_ID}/notify\" >/dev/null 2>&1 || true; printf '{}' # oodi-notify",
             "timeout": 5
           }
         ]
@@ -29,7 +29,7 @@
     "Stop": [
       {
         "type": "command",
-        "command": "curl --connect-timeout 1 --max-time 2 -H \"X-Btmux-Agent-Pid: ${PPID}\" -H \"Authorization: Bearer ${BTMUX_AUTH_TOKEN}\" -sS --fail -X POST -H 'Content-Type: application/json' --data-binary @- \"${BTMUX_API_URL}/api/panes/${BTMUX_PANE_ID}/notify\" >/dev/null 2>&1 || true; printf '{}' # btmux-notify",
+        "command": "curl --connect-timeout 1 --max-time 2 -H \"X-Oodi-Agent-Pid: ${PPID}\" -H \"Authorization: Bearer ${OODI_AUTH_TOKEN}\" -sS --fail -X POST -H 'Content-Type: application/json' --data-binary @- \"${OODI_API_URL}/api/panes/${OODI_PANE_ID}/notify\" >/dev/null 2>&1 || true; printf '{}' # oodi-notify",
         "timeout": 5
       }
     ]

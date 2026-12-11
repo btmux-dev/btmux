@@ -9,12 +9,12 @@ import { launchBrowser, waitForAsync } from './browser-test-utils';
 // The row holding the current marker: Astryx puts it on a row's focusable part.
 const CURRENT_ROW = ':is(li, [role="listitem"]):is([aria-current="true"], :has([aria-current="true"]))';
 
-const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
-const token = process.env.BTMUX_AUTH_TOKEN;
-assert(token, 'BTMUX_AUTH_TOKEN is required');
-const repo = mkdtempSync(path.join(tmpdir(), 'btmux-branches-'));
+const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
+const token = process.env.OODI_AUTH_TOKEN;
+assert(token, 'OODI_AUTH_TOKEN is required');
+const repo = mkdtempSync(path.join(tmpdir(), 'oodi-branches-'));
 const git = (...args: string[]) =>
-  execFileSync('git', ['-c', 'user.name=btmux', '-c', 'user.email=btmux@example.invalid', ...args], {
+  execFileSync('git', ['-c', 'user.name=oodi', '-c', 'user.email=oodi@example.invalid', ...args], {
     cwd: repo,
     env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
   });
@@ -25,7 +25,7 @@ git('commit', '-m', 'Initial');
 git('branch', 'alpha');
 const unmerged = git('commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'Unmerged').toString().trim();
 git('branch', 'unmerged', unmerged);
-git('remote', 'add', 'origin', 'https://example.invalid/btmux.git');
+git('remote', 'add', 'origin', 'https://example.invalid/oodi.git');
 git('update-ref', 'refs/remotes/origin/main', 'HEAD');
 git('update-ref', 'refs/remotes/origin/topic', 'HEAD');
 git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
@@ -286,7 +286,7 @@ try {
   assert.deepEqual(errors, []);
 } catch (error) {
   console.error('Open dialogs:', await page.locator('dialog[open]').allTextContents());
-  await page.screenshot({ path: path.join(tmpdir(), 'btmux-branch-failure.png') });
+  await page.screenshot({ path: path.join(tmpdir(), 'oodi-branch-failure.png') });
   throw error;
 } finally {
   await browser.close();

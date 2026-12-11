@@ -82,7 +82,7 @@ function PairingQr({ url }: { url: string }) {
       <QrCode text={`${url}/pair?code=${code}`} />
       <HStack gap={1} vAlign="center">
         <Text type="supporting">
-          Scan to open btmux on a phone or tablet on your tailnet, or copy the link to another computer. Each code signs
+          Scan to open oodi on a phone or tablet on your tailnet, or copy the link to another computer. Each code signs
           in once.
         </Text>
         <IconButton
@@ -110,7 +110,7 @@ function Details({ status, open }: { status: TailscaleStatus; open: boolean }) {
     return (
       <VStack gap={1} className="btm-sans">
         <Text>{status.message}</Text>
-        <Text type="supporting">btmux keeps retrying.</Text>
+        <Text type="supporting">oodi keeps retrying.</Text>
       </VStack>
     );
   return (

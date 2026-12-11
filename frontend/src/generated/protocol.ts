@@ -415,14 +415,14 @@ agent_since: number | null, unread: PaneAlert | null, git: PaneGit | null, edito
  */
 chat: PaneChat | null,
 /**
- * Set on a pane btmux made for a system session's owner.
+ * Set on a pane oodi made for a system session's owner.
  */
 tag?: SystemTag, };
 
 // prettier-ignore
 export type WindowSnapshot = { id: string, name: string,
 /**
- * Set on a window btmux made for a system session's owner.
+ * Set on a window oodi made for a system session's owner.
  */
 tag: SystemTag | null, panes: Array<PaneSnapshot>, active_pane: number, layout: Layout, zoomed_pane: string | null, };
 
@@ -515,7 +515,7 @@ export type LogConfig = {
 // prettier-ignore
 export type NotificationConfig = {
 /**
- * Show OS notifications while btmux is hidden or unfocused.
+ * Show OS notifications while oodi is hidden or unfocused.
  */
 os: boolean,
 /**
@@ -593,7 +593,7 @@ smoothScrollDuration: number | null,
 cursorAnimationDuration: number | null,
 /**
  * Opacity, 0–1, of explicitly colored cell backgrounds (Visual,
- * CursorLine, …) when transparency is on. btmux-specific; Neovim only.
+ * CursorLine, …) when transparency is on. oodi-specific; Neovim only.
  */
 cellBackgroundOpacity: number | null, };
 
@@ -640,7 +640,7 @@ default_shell: string,
  */
 shells: Array<ShellOption>,
 /**
- * `btmux --shell`, which wins over `shell`. Set by `SessionManager`.
+ * `oodi --shell`, which wins over `shell`. Set by `SessionManager`.
  */
 cli_shell: string | null,
 /**
@@ -887,7 +887,7 @@ key_overlay_position: KeyOverlayPosition,
  */
 browser: boolean,
 /**
- * Whether this tab reaches the server through a btmux connect relay;
+ * Whether this tab reaches the server through an oodi connect relay;
  * set per control socket (`connect::relay_event`).
  */
 relayed: boolean,
@@ -909,12 +909,12 @@ multipass_shell: GuestShell,
  */
 window_grid_count: number,
 /**
- * btmux version (compile-time `CARGO_PKG_VERSION`), shown in the UI.
+ * oodi version (compile-time `CARGO_PKG_VERSION`), shown in the UI.
  */
 version: string,
 /**
  * Available color scheme names: bundled schemes plus files from
- * `$XDG_CONFIG_HOME/btmux/colors/`, falling back to `~/.config/btmux/colors/`.
+ * `$XDG_CONFIG_HOME/oodi/colors/`, falling back to `~/.config/oodi/colors/`.
  */
 color_schemes: Array<string>,
 /**
@@ -1410,7 +1410,7 @@ head: string | null,
  */
 restarted: boolean,
 /**
- * btmux reminded the agent to decide and report.
+ * oodi reminded the agent to decide and report.
  */
 reminded: boolean,
 /**
@@ -1617,7 +1617,7 @@ chat_id: string | null,
  */
 error: string | null,
 /**
- * When btmux last started it in `pane_id` (Unix seconds), so a program
+ * When oodi last started it in `pane_id` (Unix seconds), so a program
  * there soon after is taken for it until it reports.
  */
 launched_at: number | null, };
@@ -1906,7 +1906,7 @@ conflicts: Array<string>,
 conflicts_at: string | null,
 /**
  * The commit Accept is applying to the folder, for finding it there
- * if btmux stopped meanwhile.
+ * if oodi stopped meanwhile.
  */
 applying: string | null,
 /**
@@ -2035,7 +2035,7 @@ planner_starts?: boolean,
 /**
  * Make this standalone workspace its planner's, and its repository the
  * epic's: its agent becomes the planner, keeping its conversation, and
- * gets the planner's job once idle; without an agent btmux can prompt,
+ * gets the planner's job once idle; without an agent oodi can prompt,
  * a new planner starts there.
  */
 from_workspace?: number, };
@@ -2088,16 +2088,16 @@ implementer_pane: string | null, pr: TaskPr | null,
  */
 merge_requested_at: number | null,
 /**
- * Seconds from the accepted request until btmux saw the merge.
+ * Seconds from the accepted request until oodi saw the merge.
  */
 merge_duration: number | null,
 /**
- * A merge btmux asked for may have turned on the forge's auto-merge,
+ * A merge oodi asked for may have turned on the forge's auto-merge,
  * which outlasts failed checks and pushes.
  */
 merge_armed: boolean,
 /**
- * btmux marked the pull request ready, or is about to. Older tasks
+ * oodi marked the pull request ready, or is about to. Older tasks
  * didn't record this.
  */
 marked_ready: boolean | null, attention: Attention | null,
@@ -2125,7 +2125,7 @@ request: TaskRequest | null,
  */
 dependencies: Array<Dependency>,
 /**
- * Why btmux canceled it, as when a task it depends on was.
+ * Why oodi canceled it, as when a task it depends on was.
  */
 cancel_reason: string | null,
 /**
@@ -2196,16 +2196,16 @@ implementer_pane: string | null, pr: TaskPr | null,
  */
 merge_requested_at: number | null,
 /**
- * Seconds from the accepted request until btmux saw the merge.
+ * Seconds from the accepted request until oodi saw the merge.
  */
 merge_duration: number | null,
 /**
- * A merge btmux asked for may have turned on the forge's auto-merge,
+ * A merge oodi asked for may have turned on the forge's auto-merge,
  * which outlasts failed checks and pushes.
  */
 merge_armed: boolean,
 /**
- * btmux marked the pull request ready, or is about to. Older tasks
+ * oodi marked the pull request ready, or is about to. Older tasks
  * didn't record this.
  */
 marked_ready: boolean | null, attention: Attention | null,
@@ -2233,7 +2233,7 @@ request: TaskRequest | null,
  */
 dependencies: Array<Dependency>,
 /**
- * Why btmux canceled it, as when a task it depends on was.
+ * Why oodi canceled it, as when a task it depends on was.
  */
 cancel_reason: string | null,
 /**

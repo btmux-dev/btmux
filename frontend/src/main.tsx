@@ -1,6 +1,6 @@
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
-import { BtmuxTheme } from './components/BtmuxTheme';
+import { OodiTheme } from './components/OodiTheme';
 import { AuthGate } from './components/AuthGate';
 import { STARTUP_THEME } from './state/startupTheme';
 import { CONFIG_DEFAULTS } from './state/configDefaults';
@@ -62,19 +62,19 @@ import { setPageBackground } from './lib/desktopTransparency';
 // Set the same typography defaults used by terminal and chrome components
 // before React mounts, so CSS custom-property fallbacks do not become a second
 // source of configuration defaults during startup.
-document.documentElement.style.setProperty('--btmux-font', `"${CONFIG_DEFAULTS.terminal.fontFamily}", monospace`);
-document.documentElement.style.setProperty('--btmux-font-weight', String(CONFIG_DEFAULTS.terminal.fontWeight));
+document.documentElement.style.setProperty('--oodi-font', `"${CONFIG_DEFAULTS.terminal.fontFamily}", monospace`);
+document.documentElement.style.setProperty('--oodi-font-weight', String(CONFIG_DEFAULTS.terminal.fontWeight));
 
 setPageBackground(STARTUP_THEME.background, CONFIG_DEFAULTS.desktopBackgroundOpacity);
 
 function main() {
   const root = createRoot(document.getElementById('root')!);
   root.render(
-    <BtmuxTheme>
+    <OodiTheme>
       <AuthGate>
         <App />
       </AuthGate>
-    </BtmuxTheme>,
+    </OodiTheme>,
   );
 }
 

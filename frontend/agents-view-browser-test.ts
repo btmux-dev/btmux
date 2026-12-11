@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
 import { launchBrowser, poll, settled, waitForAsync } from './browser-test-utils';
 
-const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
-const backend = process.env.BTMUX_TEST_BACKEND_URL ?? url;
-const token = process.env.BTMUX_AUTH_TOKEN;
-assert(token, 'BTMUX_AUTH_TOKEN is required');
+const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
+const backend = process.env.OODI_TEST_BACKEND_URL ?? url;
+const token = process.env.OODI_AUTH_TOKEN;
+assert(token, 'OODI_AUTH_TOKEN is required');
 const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 const encoder = new TextEncoder();
 
@@ -530,7 +530,7 @@ try {
     }, pane);
   // The session menu lists one session's agents; `s` cycles all → each session → all.
   const sessionMenu = page.getByRole('combobox', { name: 'Session' });
-  const storedSession = () => page.evaluate(() => localStorage.getItem('btmux-agent-session'));
+  const storedSession = () => page.evaluate(() => localStorage.getItem('oodi-agent-session'));
   const sessionIdOf = (pane: string) =>
     page.evaluate(async (pane) => {
       const { useStore } = await import('/src/state/store.tsx' as string);

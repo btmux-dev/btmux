@@ -34,7 +34,7 @@ import {
 } from './features';
 import { mayHave, otherServers, pluginFor, pluginOf, pluginReady, plugins, serverIds } from './servers';
 
-/** btmux's language server clients speak to the server through `/ws/editor`; it syncs documents itself. */
+/** oodi's language server clients speak to the server through `/ws/editor`; it syncs documents itself. */
 
 type File = WorkspaceFile & { view: EditorView };
 
@@ -58,7 +58,7 @@ const pathOf = (uri: string) => {
 /** Set while one client's sync syncs the others. */
 let syncing = false;
 
-class BtmuxWorkspace extends Workspace {
+class OodiWorkspace extends Workspace {
   files: File[] = [];
 
   syncFiles() {
@@ -105,7 +105,7 @@ class BtmuxWorkspace extends Workspace {
     this.files = this.files.filter((f) => f.uri !== uri || f.view !== view);
   }
 
-  // btmux opens documents in the server itself.
+  // oodi opens documents in the server itself.
   connected() {}
 
   updateFile(uri: string, update: Parameters<Workspace['updateFile']>[1]) {
@@ -122,7 +122,7 @@ class BtmuxWorkspace extends Workspace {
 
 type PublishParams = {
   uri: string;
-  /** Each diagnostic's buffer version, added by btmux. */
+  /** Each diagnostic's buffer version, added by oodi. */
   versions?: (number | null)[];
   diagnostics: {
     range: { start: { line: number; character: number }; end: { line: number; character: number } };
@@ -348,7 +348,7 @@ onConfirmed((doc) => {
 });
 
 function serverDiagnostics(plugin: LSPPlugin, params: PublishParams): Diagnostic[] {
-  // Positions are in the buffer at the version btmux stamped them with
+  // Positions are in the buffer at the version oodi stamped them with
   // (servers may have seen edits this tab hasn't synced, or not yet seen
   // its own); map them over edits since. A version this tab doesn't have
   // is left out: one it opened after, or dropped, and one it hasn't got
@@ -401,7 +401,7 @@ function serverDiagnostics(plugin: LSPPlugin, params: PublishParams): Diagnostic
   });
 }
 
-function transport(server: number, workspace: () => BtmuxWorkspace): Transport {
+function transport(server: number, workspace: () => OodiWorkspace): Transport {
   const unsubscribe = new Map<(value: string) => void, () => void>();
   return {
     send(message: string) {
@@ -447,7 +447,7 @@ const renameField = StateField.define<RenameTarget | null>({
 
 function renamePanel(view: EditorView): Panel {
   const form = document.createElement('form');
-  form.className = 'cm-btmux-rename';
+  form.className = 'cm-oodi-rename';
   const label = document.createElement('label');
   label.textContent = 'Rename to ';
   const input = document.createElement('input');
@@ -633,7 +633,7 @@ function client(server: number): LSPClient {
   let found = clients.get(server);
   if (found) return found;
   const created: LSPClient = new LSPClient({
-    workspace: (c) => new BtmuxWorkspace(c),
+    workspace: (c) => new OodiWorkspace(c),
     // Servers can be slow while they index.
     timeout: 15_000,
     sanitizeHTML: (html) => DOMPurify.sanitize(html),
@@ -643,7 +643,7 @@ function client(server: number): LSPClient {
         let byUri = diagnostics.get(c);
         if (!byUri) diagnostics.set(c, (byUri = new Map()));
         byUri.set(params.uri, params);
-        for (const file of (c.workspace as BtmuxWorkspace).files)
+        for (const file of (c.workspace as OodiWorkspace).files)
           if (file.uri === params.uri) showDiagnostics(file.view, c);
         for (const listener of diagnosticListeners) listener();
         return true;
@@ -657,8 +657,8 @@ function client(server: number): LSPClient {
       },
       'window/logMessage': () => true,
       '$/progress': () => true,
-      '$/btmux/refresh': (c, params: { method: string }) => {
-        for (const file of (c.workspace as BtmuxWorkspace).files)
+      '$/oodi/refresh': (c, params: { method: string }) => {
+        for (const file of (c.workspace as OodiWorkspace).files)
           file.view.dispatch({ effects: refreshEffect.of(params.method) });
         return true;
       },
@@ -684,12 +684,12 @@ function client(server: number): LSPClient {
 }
 
 function connect(server: number, c: LSPClient) {
-  c.connect(transport(server, () => c.workspace as BtmuxWorkspace));
+  c.connect(transport(server, () => c.workspace as OodiWorkspace));
   const attempt = c.initializing;
   attempt.then(
     // Requesters that ran before the capabilities arrived ask again.
     () => {
-      for (const file of (c.workspace as BtmuxWorkspace).files)
+      for (const file of (c.workspace as OodiWorkspace).files)
         file.view.dispatch({ effects: refreshEffect.of(REFRESH_ALL) });
     },
     // A server that fails to start shows that in the status line. One that
@@ -878,7 +878,7 @@ const signatureDismissal: Extension = [
   EditorView.editorAttributes.compute([signatureField, dismissedSignature], (state): Record<string, string> => {
     const dismissed = state.field(dismissedSignature);
     return dismissed && state.field(signatureField, false)?.tooltip.create === dismissed
-      ? { class: 'cm-btmux-signature-dismissed' }
+      ? { class: 'cm-oodi-signature-dismissed' }
       : {};
   }),
   EditorState.transactionExtender.of((tr) => {
@@ -908,7 +908,7 @@ const signatureDismissal: Extension = [
         view.dispatch({ effects: dismissSignature.of(create) });
     },
   }),
-  EditorView.theme({ '&.cm-btmux-signature-dismissed .cm-lsp-signature-tooltip': { display: 'none' } }),
+  EditorView.theme({ '&.cm-oodi-signature-dismissed .cm-lsp-signature-tooltip': { display: 'none' } }),
 ];
 
 /**
@@ -943,8 +943,8 @@ export function lspExtension(doc: Doc): Extension {
       },
     }),
     EditorView.theme({
-      '.cm-btmux-rename': { padding: '4px 8px' },
-      '.cm-btmux-rename input': { marginLeft: '4px', font: 'inherit' },
+      '.cm-oodi-rename': { padding: '4px 8px' },
+      '.cm-oodi-rename input': { marginLeft: '4px', font: 'inherit' },
       // Diagnostic tags, as other editors show them: hints only fade or strike.
       '.cm-lsp-unnecessary': { opacity: '0.55' },
       '.cm-lsp-deprecated': { textDecoration: 'line-through' },

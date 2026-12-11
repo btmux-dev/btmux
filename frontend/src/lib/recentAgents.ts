@@ -8,8 +8,8 @@ export interface RecentItem {
 }
 
 // Per browser, like quick open's recent files; read on each change, since tabs share it.
-const KEY = 'btmux-recent-agents';
-const EVENT = 'btmux-recent-agents';
+const KEY = 'oodi-recent-agents';
+const EVENT = 'oodi-recent-agents';
 /** Kept beyond what the nav shows, so items that are gone leave others to show. */
 const LIMIT = 10;
 

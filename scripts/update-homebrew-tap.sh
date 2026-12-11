@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Write Formula/btmux.rb and Casks/btmux.rb for a GitHub release into a tap checkout.
+# Write Formula/oodi.rb and Casks/oodi.rb for a GitHub release into a tap checkout.
 # Usage: update-homebrew-tap.sh TAP_DIR [VERSION]
 set -euo pipefail
 
@@ -10,7 +10,7 @@ fi
 
 tap_dir="$1"
 version="${2:-}"
-repo="btmux-dev/btmux"
+repo="oodi-dev/oodi"
 
 if [[ -z "$version" ]]; then
   echo "looking up the latest GitHub release"
@@ -38,80 +38,80 @@ sha256() {
   shasum -a 256 "$tmp_dir/$name" | cut -d' ' -f1
 }
 
-aarch64_darwin="$(sha256 btmux-aarch64-apple-darwin)"
-aarch64_linux="$(sha256 btmux-aarch64-unknown-linux-gnu)"
-x86_64_linux="$(sha256 btmux-x86_64-unknown-linux-gnu)"
-desktop_darwin="$(sha256 btmux-desktop-aarch64-apple-darwin.zip)"
+aarch64_darwin="$(sha256 oodi-aarch64-apple-darwin)"
+aarch64_linux="$(sha256 oodi-aarch64-unknown-linux-gnu)"
+x86_64_linux="$(sha256 oodi-x86_64-unknown-linux-gnu)"
+desktop_darwin="$(sha256 oodi-desktop-aarch64-apple-darwin.zip)"
 
 mkdir -p "$tap_dir/Formula" "$tap_dir/Casks"
 
-cat > "$tap_dir/Formula/btmux.rb" <<EOF
-class Btmux < Formula
+cat > "$tap_dir/Formula/oodi.rb" <<EOF
+class Oodi < Formula
   desc "Persistent terminal workspace for desktop, browser, and mobile"
   homepage "https://github.com/$repo"
   license "MIT"
 
   on_macos do
     on_arm do
-      url "https://github.com/$repo/releases/download/v$version/btmux-aarch64-apple-darwin"
+      url "https://github.com/$repo/releases/download/v$version/oodi-aarch64-apple-darwin"
       sha256 "$aarch64_darwin"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/$repo/releases/download/v$version/btmux-aarch64-unknown-linux-gnu"
+      url "https://github.com/$repo/releases/download/v$version/oodi-aarch64-unknown-linux-gnu"
       sha256 "$aarch64_linux"
     end
     on_intel do
-      url "https://github.com/$repo/releases/download/v$version/btmux-x86_64-unknown-linux-gnu"
+      url "https://github.com/$repo/releases/download/v$version/oodi-x86_64-unknown-linux-gnu"
       sha256 "$x86_64_linux"
     end
   end
 
   def install
-    bin.install Dir["btmux-*"].first => "btmux"
+    bin.install Dir["oodi-*"].first => "oodi"
   end
 
   def caveats
     <<~EOS
-      The btmux cask installs this command too; install only one of them.
+      The oodi cask installs this command too; install only one of them.
       A running background service keeps the old version until restarted:
-        btmux restart
-      If you installed it with an older btmux, re-run \`btmux install\` once so
+        oodi restart
+      If you installed it with an older oodi, re-run \`oodi install\` once so
       it follows future upgrades.
     EOS
   end
 
   test do
-    assert_match "Browser-based tmux", shell_output("#{bin}/btmux --help")
+    assert_match "Browser-based tmux", shell_output("#{bin}/oodi --help")
   end
 end
 EOF
 
-cat > "$tap_dir/Casks/btmux.rb" <<EOF
-cask "btmux" do
+cat > "$tap_dir/Casks/oodi.rb" <<EOF
+cask "oodi" do
   version "$version"
   sha256 "$desktop_darwin"
 
-  url "https://github.com/$repo/releases/download/v#{version}/btmux-desktop-aarch64-apple-darwin.zip"
-  name "btmux"
-  desc "Desktop client for btmux"
+  url "https://github.com/$repo/releases/download/v#{version}/oodi-desktop-aarch64-apple-darwin.zip"
+  name "oodi"
+  desc "Desktop client for oodi"
   homepage "https://github.com/$repo"
 
   depends_on arch: :arm64
   depends_on :macos
 
-  app "btmux.app"
-  binary "#{appdir}/btmux.app/Contents/MacOS/btmux"
+  app "oodi.app"
+  binary "#{appdir}/oodi.app/Contents/MacOS/oodi"
 
   zap trash: [
-    "~/Library/Application Support/btmux-desktop",
-    "~/Library/Application Support/com.btmux.desktop",
-    "~/Library/Caches/btmux-desktop",
-    "~/Library/Caches/com.btmux.desktop",
-    "~/Library/WebKit/btmux-desktop",
-    "~/Library/WebKit/com.btmux.desktop",
+    "~/Library/Application Support/oodi-desktop",
+    "~/Library/Application Support/com.oodi-dev.desktop",
+    "~/Library/Caches/oodi-desktop",
+    "~/Library/Caches/com.oodi-dev.desktop",
+    "~/Library/WebKit/oodi-desktop",
+    "~/Library/WebKit/com.oodi-dev.desktop",
   ]
 end
 EOF

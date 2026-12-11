@@ -1,6 +1,6 @@
 // Cmd+W on macOS: the menus' Close Window is ⌘⇧W, so pages get ⌘W first.
-// One that takes it (btmux's editor closing a file) cancels it; otherwise it
-// closes the window, on every page: btmux, the picker, other servers'.
+// One that takes it (oodi's editor closing a file) cancels it; otherwise it
+// closes the window, on every page: oodi, the picker, other servers'.
 // CodeMirror panels (search, rename, pickers) keep it from closing the window.
 {
   if (/Mac/.test(navigator.platform))

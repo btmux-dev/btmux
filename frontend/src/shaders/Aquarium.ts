@@ -135,7 +135,7 @@ const JELLYFISH_COLORS = ['#ff9ad5', '#c59bff', '#ffb38a'];
 const body = `
   // Square cells of whole device pixels, shrunk to keep at least 32x24 of them; the last
   // column and row may be partial. logicalViewportSize is CSS pixels times the device pixel
-  // ratio, so btmux supplies the CSS width.
+  // ratio, so oodi supplies the CSS width.
   let dpr = viewport.x / select(screen.x, cssWidth, cssWidth > 0.0);
   let css = viewport / dpr;
   let logicalCell = min(max(pixelSize, 1.0), min(css.x / 32.0, css.y / 24.0));

@@ -21,7 +21,7 @@ class Message extends WidgetType {
 
   toDOM() {
     const el = document.createElement('span');
-    el.className = `cm-btmux-virtualText cm-btmux-virtualText-${this.severity}`;
+    el.className = `cm-oodi-virtualText cm-oodi-virtualText-${this.severity}`;
     el.setAttribute('aria-hidden', 'true');
     el.textContent = this.more > 0 ? `${this.text} (+${this.more})` : this.text;
     return el;
@@ -69,7 +69,7 @@ const plugin = ViewPlugin.fromClass(
 );
 
 const theme = EditorView.baseTheme({
-  '.cm-btmux-virtualText': {
+  '.cm-oodi-virtualText': {
     marginLeft: '3ch',
     padding: '0 0.5ch',
     borderRadius: '3px',
@@ -78,10 +78,10 @@ const theme = EditorView.baseTheme({
     backgroundColor: 'color-mix(in srgb, currentColor 12%, transparent)',
   },
   // Wider than the content, it would stop every line wrapping.
-  '.cm-lineWrapping .cm-btmux-virtualText': WRAP,
-  '.cm-btmux-virtualText-error': { color: 'var(--btm-editor-red)' },
-  '.cm-btmux-virtualText-warning': { color: 'var(--btm-editor-yellow)' },
-  '.cm-btmux-virtualText-info': { color: 'var(--btm-editor-blue)' },
+  '.cm-lineWrapping .cm-oodi-virtualText': WRAP,
+  '.cm-oodi-virtualText-error': { color: 'var(--btm-editor-red)' },
+  '.cm-oodi-virtualText-warning': { color: 'var(--btm-editor-yellow)' },
+  '.cm-oodi-virtualText-info': { color: 'var(--btm-editor-blue)' },
 });
 
 export const virtualText = [plugin, theme];

@@ -6,19 +6,19 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { launchBrowser, poll, waitForAsync } from './browser-test-utils';
 
-const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
-const backendUrl = process.env.BTMUX_TEST_BACKEND_URL;
-const token = process.env.BTMUX_AUTH_TOKEN;
-const fake = process.env.BTMUX_TEST_MULTIPASS;
+const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
+const backendUrl = process.env.OODI_TEST_BACKEND_URL;
+const token = process.env.OODI_AUTH_TOKEN;
+const fake = process.env.OODI_TEST_MULTIPASS;
 assert(token && backendUrl && fake, 'run through browser-test-stack.ts');
 
-const parent = realpathSync(mkdtempSync(path.join(tmpdir(), 'btmux-sandbox-')));
+const parent = realpathSync(mkdtempSync(path.join(tmpdir(), 'oodi-sandbox-')));
 const repo = path.join(parent, 'proj');
 const feat = path.join(parent, 'proj-feat');
 const elsewhere = path.join(parent, 'elsewhere');
 const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
 const git = (cwd: string, ...args: string[]) =>
-  execFileSync('git', ['-c', 'user.name=btmux', '-c', 'user.email=btmux@example.invalid', ...args], {
+  execFileSync('git', ['-c', 'user.name=oodi', '-c', 'user.email=oodi@example.invalid', ...args], {
     cwd,
     env: gitEnv,
   });
@@ -45,7 +45,7 @@ const calls = () =>
         .map((line) => line.split('\t'))
     : [];
 const shellExecs = () =>
-  calls().filter((args) => args[0] === 'exec' && args.some((arg) => arg.startsWith('BTMUX_PANE_ID=')));
+  calls().filter((args) => args[0] === 'exec' && args.some((arg) => arg.startsWith('OODI_PANE_ID=')));
 const until = <T>(what: string, check: () => Promise<T | undefined | false>, timeout = 15_000) =>
   poll(check, { timeout, interval: 100, message: what }) as Promise<T>;
 
@@ -100,11 +100,11 @@ try {
   assert.match(readFileSync(path.join(fake, 'cloud-init.yaml'), 'utf8'), /^#cloud-config/);
   for (const mount of [feat, path.join(repo, '.git')]) {
     assert(
-      calls().some((args) => args[0] === 'mount' && args[1] === mount && args[2] === `btmux-sandbox:${mount}`),
+      calls().some((args) => args[0] === 'mount' && args[1] === mount && args[2] === `oodi-sandbox:${mount}`),
       `mounts ${mount}`,
     );
   }
-  assert.deepEqual(shell.slice(0, 5), ['exec', 'btmux-sandbox', '-d', feat, '--']);
+  assert.deepEqual(shell.slice(0, 5), ['exec', 'oodi-sandbox', '-d', feat, '--']);
   assert.equal(shell.at(-2), 'bash');
   const env = Object.fromEntries(
     shell
@@ -112,16 +112,16 @@ try {
       .map((arg) => [arg.slice(0, arg.indexOf('=')), arg.slice(arg.indexOf('=') + 1)]),
   );
   const paneId = (await snapshot(sandboxed.id)).windows[0].panes[0].id;
-  assert.equal(env.BTMUX_PANE_ID, paneId);
-  assert.equal(env.BTMUX_API_URL, backendUrl);
-  assert.equal(env.BTMUX_OTEL_ENDPOINT, `${backendUrl}/api/panes/${paneId}/telemetry`);
-  assert.equal(env.BTMUX_BIN, '/usr/local/bin/btmux');
-  const guestToken = readFileSync(path.join(fake, 'home/.config/btmux/guest-token'), 'utf8');
+  assert.equal(env.OODI_PANE_ID, paneId);
+  assert.equal(env.OODI_API_URL, backendUrl);
+  assert.equal(env.OODI_OTEL_ENDPOINT, `${backendUrl}/api/panes/${paneId}/telemetry`);
+  assert.equal(env.OODI_BIN, '/usr/local/bin/oodi');
+  const guestToken = readFileSync(path.join(fake, 'home/.config/oodi/guest-token'), 'utf8');
   assert(guestToken && guestToken !== token, 'the guest gets its own token');
   assert(!calls().some((args) => args.some((arg) => arg.includes(guestToken))), 'in a file, not arguments');
   const screen = await (await api(`/api/panes/${paneId}/capture?scrollback=true`)).text();
-  assert.match(screen, /creating the Multipass instance btmux-sandbox/);
-  assert.match(screen, /btmux-sandbox is ready after \d+s/);
+  assert.match(screen, /creating the Multipass instance oodi-sandbox/);
+  assert.match(screen, /oodi-sandbox is ready after \d+s/);
   assert.doesNotMatch(screen, /fake cloud-init|Waiting for initialization/, 'the log window clears');
   assert.doesNotMatch(screen, /cloud-init ended/);
   assert(
@@ -155,14 +155,14 @@ try {
   console.log("PASS guest cwds under a mount are local; others aren't, though the host has them");
 
   const guest = (route: string, method = 'POST', extra: Record<string, string> = {}) =>
-    fetch(`${env.BTMUX_API_URL}${route}`, {
+    fetch(`${env.OODI_API_URL}${route}`, {
       method,
       headers: { Authorization: `Bearer ${guestToken}`, 'Content-Type': 'application/json', ...extra },
       body:
         method === 'GET' ? undefined : JSON.stringify({ hook_event_name: 'Notification', message: 'from the guest' }),
     }).then((response) => response.status);
   const localPane = (await snapshot(local.id)).windows[0].panes[0].id;
-  assert.equal(await guest(`/api/panes/${paneId}/notify`, 'POST', { 'X-Btmux-Agent-Pid': '1234' }), 204);
+  assert.equal(await guest(`/api/panes/${paneId}/notify`, 'POST', { 'X-Oodi-Agent-Pid': '1234' }), 204);
   assert.equal((await pane()).unread?.body, 'from the guest');
   assert.equal(await guest(`/api/panes/${localPane}/notify`), 403);
   assert.equal(await guest(`/api/panes/${paneId}/input`), 403);
@@ -178,7 +178,7 @@ try {
       body: new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
     })
   ).json();
-  assert.match(pasted.path, /^\/tmp\/btmux-paste-[0-9a-f]+\.png$/);
+  assert.match(pasted.path, /^\/tmp\/oodi-paste-[0-9a-f]+\.png$/);
   assert.deepEqual([...readFileSync(path.join(fake, 'guest', pasted.path))], [0x89, 0x50, 0x4e, 0x47]);
   assert(
     calls().some((args) => args[0] === 'exec' && args.at(-1) === pasted.path),
@@ -220,7 +220,7 @@ try {
   await confirm.getByRole('button', { name: 'Confirm' }).click();
   const paneScreen = async () => (await api(`/api/panes/${paneId}/capture`)).text();
   await until('the offer to create it again', async () =>
-    /btmux-sandbox was deleted\. Press Enter to create it again/.test(await paneScreen()),
+    /oodi-sandbox was deleted\. Press Enter to create it again/.test(await paneScreen()),
   );
   assert(
     (await sessions()).some((s) => s.name === 'sandboxed'),
@@ -244,7 +244,7 @@ try {
     calls().find((args) => args[0] === 'exec' && args.includes('pwd; read line')),
   );
   assert.equal(popupExec[popupExec.indexOf('-d') + 1], '/tmp');
-  assert(popupExec.includes(`BTMUX_POPUP_ID=${opened.id}`), 'its widgets show in it');
+  assert(popupExec.includes(`OODI_POPUP_ID=${opened.id}`), 'its widgets show in it');
   assert.equal(await guest(`/api/panes/${opened.id}/widget`), 422, 'the guest reaches its widget route');
   const popupImage = await (
     await api(`/api/panes/${opened.id}/paste-image`, {
@@ -253,14 +253,14 @@ try {
       body: new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
     })
   ).json();
-  assert.match(popupImage.path, /^\/tmp\/btmux-paste-[0-9a-f]+\.png$/, 'its images are copied into the guest');
+  assert.match(popupImage.path, /^\/tmp\/oodi-paste-[0-9a-f]+\.png$/, 'its images are copied into the guest');
   await page.locator('[data-popup]').getByRole('button', { name: 'Close popup' }).click();
   await page.locator('[data-popup]').waitFor({ state: 'detached' });
   console.log('PASS a popup runs in the guest in its own directory, with widgets and pasted images');
 
   // A VM that crashed while Multipass still calls it running: a red dot, and
   // Force stop in place of Restart and Stop.
-  writeFileSync(path.join(fake, 'instances', 'btmux-sandbox', 'crashed'), '');
+  writeFileSync(path.join(fake, 'instances', 'oodi-sandbox', 'crashed'), '');
   const sandboxButton = page.getByRole('button', { name: /^Multipass sandbox/ });
   const sandboxLabel = async () => (await sandboxButton.getAttribute('aria-label')) ?? '';
   await until('the red dot', async () => /: not answering: exec failed/.test(await sandboxLabel()), 60_000);
@@ -271,7 +271,7 @@ try {
   await popover.getByRole('button', { name: 'Force stop' }).click();
   await confirm.getByText(/killed without shutting down/).waitFor();
   await confirm.getByRole('button', { name: 'Confirm' }).click();
-  await until('the force stop', async () => calls().some((args) => args.join(' ') === 'stop --force btmux-sandbox'));
+  await until('the force stop', async () => calls().some((args) => args.join(' ') === 'stop --force oodi-sandbox'));
   await until('the gray dot', async () => /: stopped$/.test(await sandboxLabel()));
   console.log("PASS a sandbox that doesn't answer shows a red dot and can be force stopped");
 

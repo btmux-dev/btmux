@@ -1,6 +1,6 @@
 //! Compaction: an agent rewrites an epic's docs shorter in a Git worktree of
 //! its folder, on a `compact-N` branch, as a chat in a window the user can
-//! watch. Once its turn ends, btmux commits what it left as one commit, and
+//! watch. Once its turn ends, oodi commits what it left as one commit, and
 //! the epic's page shows the diff with token counts before and after.
 //! Accepting the commit shown merges it into the folder as one commit,
 //! keeping edits made meanwhile (in Git's object store, so the folder's
@@ -98,7 +98,7 @@ pub struct Compaction {
     #[serde(default)]
     pub conflicts_at: Option<String>,
     /// The commit Accept is applying to the folder, for finding it there
-    /// if btmux stopped meanwhile.
+    /// if oodi stopped meanwhile.
     #[serde(default)]
     pub applying: Option<String>,
     /// In `Closing`: whether it was accepted, rather than discarded.
@@ -140,10 +140,10 @@ fn names(docs: &[String]) -> String {
 /// The compaction agent's prompt.
 pub fn prompt(epic: &Epic, number: u64, dir: &Path, docs: &[String]) -> String {
     let mut text = format!(
-        "You are compacting the docs of btmux epic E{id}: {title}. Every agent of every task in \
+        "You are compacting the docs of oodi epic E{id}: {title}. Every agent of every task in \
 the epic reads its included docs in each prompt, so each token costs all of them.\n\n\
 Your working directory is a Git worktree of the epic's docs folder, on the branch {branch}. Edit \
-the docs here only, never in the epic's folder itself ({folder}), and don't commit: btmux commits \
+the docs here only, never in the epic's folder itself ({folder}), and don't commit: oodi commits \
 what you leave once you're done, and the user reviews the diff before anything applies.\n\n\
 Make these docs shorter:\n",
         id = epic.id,
@@ -162,13 +162,13 @@ needs.\n\
 - Keep each doc's first line meaningful, as prompts list docs by reference by path and first \
 line, and keep relative links between docs working.\n\
 - Don't rename or delete docs: other docs and people link to them.\n\
-- Change no other file: btmux won't apply a compaction that does.\n",
+- Change no other file: oodi won't apply a compaction that does.\n",
     );
     if docs.iter().any(|d| d == folder::LOG) {
         text.push_str(&format!(
             "- {log} has one entry per finished task, each headed `## #N Title: outcome date`. \
 Replace the entries so far with one summary entry, headed `## Summary of #N, #M, …` naming \
-every task it covers, that keeps what later tasks need from them. btmux appends new entries \
+every task it covers, that keeps what later tasks need from them. oodi appends new entries \
 after it.\n",
             log = folder::LOG,
         ));
@@ -178,7 +178,7 @@ after it.\n",
 }
 
 /// What a restarted agent is told.
-const RESUMED: &str = "btmux restarted while you were compacting the docs. Check what you \
+const RESUMED: &str = "oodi restarted while you were compacting the docs. Check what you \
 already changed in this worktree, finish the job as asked, and say what you cut.";
 
 /// Starts compacting `doc` in epic `id`, or every included doc without it.
@@ -193,7 +193,7 @@ pub async fn start(state: &AppState, id: EpicId, doc: Option<String>) -> Result<
             .unwrap_or(config.chat.default_agent);
         (mgr.epics.clone(), agent)
     };
-    let root = epics.root().ok_or("btmux keeps no state here")?;
+    let root = epics.root().ok_or("oodi keeps no state here")?;
     let _compacting = epics.compacting.lock().await;
     // A deletion claims first, then discards under this lock.
     if epics.claimed(id) {
@@ -329,7 +329,7 @@ window, or discard the compaction",
         } = reviewed;
         let (store, applying, number) = (epics.clone(), c.applying.clone(), c.number);
         let merged = super::control::in_folder(&epics, id, |dir| async move {
-            // Applied before btmux stopped.
+            // Applied before oodi stopped.
             if let Some(commit) = applying {
                 if folder::holds(&dir, &commit).await? {
                     return Ok(None);
@@ -505,7 +505,7 @@ async fn close(state: &AppState, epics: &Epics, id: EpicId, c: &Compaction) -> R
                 set(epics, id, c.number, |c| c.error = Some(error.clone()));
             }
             Err(format!(
-                "cleaning it up failed, and btmux keeps trying: {error}"
+                "cleaning it up failed, and oodi keeps trying: {error}"
             ))
         }
     }

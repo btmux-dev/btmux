@@ -86,7 +86,7 @@ function offerOsNotifications(showToast: ReturnType<typeof useStore.getState>['s
   if (osNotificationsOffered || typeof Notification === 'undefined' || Notification.permission !== 'default') return;
   osNotificationsOffered = true;
   showToast('Enable desktop notifications?', 'info', {
-    body: 'Get alerted when an agent needs you while btmux is in the background.',
+    body: 'Get alerted when an agent needs you while oodi is in the background.',
     persistent: true,
     action: {
       label: 'Enable',
@@ -165,7 +165,7 @@ export function useControlSocket() {
       let established = false;
 
       socket.onopen = () => {
-        console.log('[btmux] control socket connected');
+        console.log('[oodi] control socket connected');
       };
 
       // Show an OS notification if preferences allow and this client is the target.
@@ -231,7 +231,7 @@ export function useControlSocket() {
           setConfig(msg.config);
           // On reconnect after an upgrade or restart.
           if (previous && previous !== msg.config.version) {
-            showToast(`btmux server updated to ${msg.config.version}`, 'success', { body: `Was ${previous}` });
+            showToast(`oodi server updated to ${msg.config.version}`, 'success', { body: `Was ${previous}` });
           }
         } else if (msg.type === 'toast') {
           showToast(msg.message, msg.level, { persistent: msg.persistent });
@@ -242,7 +242,7 @@ export function useControlSocket() {
           // updating banner instead of stacking N popups (renotify
           // defaults to false, so updates don't re-alert).
           const taskId = msg.task_id ?? undefined;
-          notifyOs(msg, msg.title || `Agent: ${msg.event}`, `btmux-pane-${paneId}`, () =>
+          notifyOs(msg, msg.title || `Agent: ${msg.event}`, `oodi-pane-${paneId}`, () =>
             taskId != null ? useStore.getState().navigateToTask(taskId) : useStore.getState().navigateToPane(paneId),
           );
           if (msg.level === 'attention' || msg.level === 'error') {
@@ -340,7 +340,7 @@ export function useControlSocket() {
       };
 
       socket.onerror = (ev) => {
-        console.error('[btmux] control socket error:', ev);
+        console.error('[oodi] control socket error:', ev);
       };
 
       const lost = (retryingOnWake: boolean) => {
@@ -350,7 +350,7 @@ export function useControlSocket() {
           fetch('/api/sessions', { cache: 'no-store' })
             .then((response) => {
               if (disposed || needsPasskey(response)) return;
-              if (response.status === 401) window.dispatchEvent(new Event('btmux-auth-required'));
+              if (response.status === 401) window.dispatchEvent(new Event('oodi-auth-required'));
             })
             .catch(() => {});
         wsRef.current = null;
@@ -371,7 +371,7 @@ export function useControlSocket() {
           setControlConnectionState('reconnecting', outage);
           updateGrace();
           const delay = resumed ? 0 : 2000;
-          console.log(`[btmux] control socket closed, reconnecting in ${delay / 1000}s...`);
+          console.log(`[oodi] control socket closed, reconnecting in ${delay / 1000}s...`);
           reconnectTimer = window.setTimeout(connect, delay);
         }
       };
@@ -431,10 +431,10 @@ export function useControlSocket() {
 
   useEffect(() => {
     // Browser tests' handle on this tab's control socket (`settled` in browser-test-utils.ts).
-    if (!import.meta.env.VITE_BTMUX_TEST) return;
-    const w = window as { __btmuxTest?: { connected(): boolean; request: typeof request } };
-    w.__btmuxTest = { connected: () => wsRef.current?.readyState === WebSocket.OPEN, request };
-    return () => void delete w.__btmuxTest;
+    if (!import.meta.env.VITE_OODI_TEST) return;
+    const w = window as { __oodiTest?: { connected(): boolean; request: typeof request } };
+    w.__oodiTest = { connected: () => wsRef.current?.readyState === WebSocket.OPEN, request };
+    return () => void delete w.__oodiTest;
   }, [request]);
 
   return { send, request };

@@ -216,7 +216,7 @@ fn clean_blob(file: &GitFile, data: &[u8]) -> Result<git2::Oid, String> {
 }
 
 /// Temporary index files [`IndexLock`] writes in the git dir.
-pub const SCRATCH_PREFIX: &str = "index.btmux-";
+pub const SCRATCH_PREFIX: &str = "index.oodi-";
 
 /// Git's `index.lock`, held from reading the index to replacing it, so no
 /// other writer's change is lost in between.
@@ -400,7 +400,7 @@ mod tests {
     }
 
     fn repo() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("btmux-gitsigns-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-gitsigns-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let dir = dir.canonicalize().unwrap();
         git(&dir, &["init", "-q"]);

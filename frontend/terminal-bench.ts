@@ -9,8 +9,8 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-const url = process.env.BTMUX_TEST_URL!;
-const token = process.env.BTMUX_AUTH_TOKEN!;
+const url = process.env.OODI_TEST_URL!;
+const token = process.env.OODI_AUTH_TOKEN!;
 const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 const api = async (p: string, body?: unknown) => {
   const r = await fetch(`${url}${p}`, { headers, method: body ? 'POST' : 'GET', body: body ? JSON.stringify(body) : undefined });
@@ -22,7 +22,7 @@ const isAttached = () =>
   document.querySelector('[data-pane-id]') &&
   ![...document.querySelectorAll('[data-pane-id] [role=status]')].some((e) => /Connecting|Reconnecting/.test(e.textContent ?? ''));
 
-const dir = mkdtempSync(path.join(tmpdir(), 'btmux-bench-'));
+const dir = mkdtempSync(path.join(tmpdir(), 'oodi-bench-'));
 const frames = path.join(dir, 'frames.py');
 // A TUI-like redraw: alternate screen, color runs of 8 cells, full screen per frame.
 writeFileSync(

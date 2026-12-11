@@ -1,4 +1,4 @@
-//! `btmux popup`: a program in a terminal over its pane, closed when it exits.
+//! `oodi popup`: a program in a terminal over its pane, closed when it exits.
 //!
 //! A popup is a PTY outside the layout tree, owned by the pane it opened over
 //! and closed with it. Tabs showing that pane's window show it in a modal and
@@ -99,7 +99,7 @@ impl PopupCommand {
         argv
     }
 
-    /// `btmux guest-shell` arguments that run it instead of the guest's shell.
+    /// `oodi guest-shell` arguments that run it instead of the guest's shell.
     pub fn guest_args(&self) -> Vec<String> {
         match self {
             Self::Exec(argv) => std::iter::once("--".to_string())
@@ -737,13 +737,13 @@ pub struct PopupArgs {
     /// Set an environment variable, as NAME=VALUE. Repeatable.
     #[arg(short = 'e', long = "env", value_name = "NAME=VALUE")]
     env: Vec<String>,
-    /// The pane to open over, as `btmux list-panes` names it; this one by default.
+    /// The pane to open over, as `oodi list-panes` names it; this one by default.
     #[arg(short = 't')]
     target: Option<String>,
     /// Accepted for tmux's `display-popup -E`: popups always close when the command exits.
     #[arg(short = 'E', hide = true, action = clap::ArgAction::Count)]
     close_on_exit: u8,
-    // Accepted for tmux scripts: btmux sizes and draws popups itself.
+    // Accepted for tmux scripts: oodi sizes and draws popups itself.
     #[arg(short = 'w', hide = true)]
     _width: Option<String>,
     #[arg(short = 'h', hide = true)]
@@ -817,12 +817,12 @@ pub(crate) fn command_of(args: &[String]) -> PopupCommand {
     }
 }
 
-/// `btmux popup`: its exit status is the program's.
+/// `oodi popup`: its exit status is the program's.
 pub async fn run(profile: Option<&str>, args: &PopupArgs) -> i32 {
     match run_popup(profile, args).await {
         Ok(code) => code,
         Err(error) => {
-            eprintln!("btmux: {error}");
+            eprintln!("oodi: {error}");
             EXIT_FAILED
         }
     }
@@ -838,7 +838,7 @@ async fn run_popup(profile: Option<&str>, args: &PopupArgs) -> Result<i32, Strin
     };
     let pane = match crate::tmux_cli::resolve_pane(profile, args.target.as_deref()).await {
         Ok(pane) => pane,
-        // Outside btmux, it runs here.
+        // Outside oodi, it runs here.
         Err(_) if args.target.is_none() && crate::widget::pane_id().is_err() => {
             return run_inline(&command, &extra, &cwd);
         }
@@ -868,7 +868,7 @@ async fn run_popup(profile: Option<&str>, args: &PopupArgs) -> Result<i32, Strin
         // No tab shows the pane, as over ssh: it runs here.
         reqwest::StatusCode::CONFLICT => return run_inline(&command, &extra, &cwd),
         reqwest::StatusCode::UNPROCESSABLE_ENTITY => {
-            eprintln!("btmux: {reply}");
+            eprintln!("oodi: {reply}");
             return Ok(EXIT_NOT_FOUND);
         }
         _ => {
@@ -888,7 +888,7 @@ async fn run_popup(profile: Option<&str>, args: &PopupArgs) -> Result<i32, Strin
 }
 
 /// Wait for the popup's program to exit, reconnecting while the server
-/// restarts in place (`btmux upgrade`).
+/// restarts in place (`oodi upgrade`).
 async fn wait(profile: Option<&str>, pane: Uuid, id: Uuid) -> Result<i32, String> {
     let path = format!("/api/panes/{pane}/popup/{id}");
     match request_retrying(profile, reqwest::Method::GET, &path, None, NO_TIMEOUT).await? {
@@ -901,7 +901,7 @@ async fn wait(profile: Option<&str>, pane: Uuid, id: Uuid) -> Result<i32, String
             Ok(status.unwrap_or(1))
         }
         (reqwest::StatusCode::UNPROCESSABLE_ENTITY, reply) => {
-            eprintln!("btmux: {reply}");
+            eprintln!("oodi: {reply}");
             Ok(EXIT_NOT_FOUND)
         }
         (reqwest::StatusCode::NOT_FOUND, _) => {
@@ -939,7 +939,7 @@ pub(crate) async fn request_retrying(
             Ok(_) | Err(_) => {
                 let since = *unreachable_since.get_or_insert_with(Instant::now);
                 if since.elapsed() > Duration::from_secs(60) {
-                    return Err("lost the btmux server".into());
+                    return Err("lost the oodi server".into());
                 }
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
@@ -984,7 +984,7 @@ fn run_inline(
     let status = match process.status() {
         Ok(status) => status,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            eprintln!("btmux: {}: command not found", command.title());
+            eprintln!("oodi: {}: command not found", command.title());
             return Ok(EXIT_NOT_FOUND);
         }
         Err(error) => return Err(error.to_string()),
@@ -1254,7 +1254,7 @@ mod tests {
         let error = run_inline(
             &PopupCommand::Exec(vec!["true".into()]),
             &[],
-            std::path::Path::new("/nonexistent/btmux"),
+            std::path::Path::new("/nonexistent/oodi"),
         )
         .unwrap_err();
         assert!(error.contains("no such directory"), "{error}");
@@ -1319,7 +1319,7 @@ mod tests {
     #[tokio::test]
     async fn programs_that_cannot_start_fail_the_request() {
         let (state, app, pane) = app().await;
-        let body = serde_json::json!({ "command": { "exec": ["/nonexistent/btmux-popup"] } });
+        let body = serde_json::json!({ "command": { "exec": ["/nonexistent/oodi-popup"] } });
         let opened = call(
             &app,
             Request::post(format!("/api/panes/{pane}/popup"))
@@ -1440,7 +1440,7 @@ mod tests {
             .unwrap();
         assert_eq!(status, StatusCode::NOT_FOUND);
         let body =
-            serde_json::json!({ "command": { "shell": "true" }, "cwd": "/nonexistent/btmux" });
+            serde_json::json!({ "command": { "shell": "true" }, "cwd": "/nonexistent/oodi" });
         let (status, _) = call(
             &app,
             Request::post(format!("/api/panes/{pane}/popup"))

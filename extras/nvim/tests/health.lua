@@ -1,4 +1,4 @@
-local health = require("btmux.health")
+local health = require("oodi.health")
 
 local function messages()
   return vim.tbl_map(function(f)
@@ -30,7 +30,7 @@ vim.o.mouse = "a"
 
 package.loaded.fidget = {}
 assert(has("^warn: fidget"))
-require("btmux").config = vim.tbl_extend("force", require("btmux").defaults, { progress = false })
+require("oodi").config = vim.tbl_extend("force", require("oodi").defaults, { progress = false })
 assert(not has("fidget"))
 
 package.loaded["blink.cmp"] = {}

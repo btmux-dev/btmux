@@ -53,11 +53,11 @@ the guest.
 Register the server with Claude Code:
 
 ```sh
-claude mcp add --transport http btmux http://127.0.0.1:8004/mcp \
-  --header "Authorization: Bearer ${BTMUX_AUTH_TOKEN}"
+claude mcp add --transport http oodi http://127.0.0.1:8004/mcp \
+  --header "Authorization: Bearer ${OODI_AUTH_TOKEN}"
 claude mcp list
 ```
 
 Add `--scope user` to the first command to make it available in every project.
-The btmux server must already be running. Re-register the server if you change
+The oodi server must already be running. Re-register the server if you change
 its port or token.

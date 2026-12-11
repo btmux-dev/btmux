@@ -1,4 +1,4 @@
-/** Run with `just test-browser`, or against a running stack with BTMUX_TEST_URL and BTMUX_AUTH_TOKEN. */
+/** Run with `just test-browser`, or against a running stack with OODI_TEST_URL and OODI_AUTH_TOKEN. */
 import assert from 'node:assert/strict';
 import {
   chmodSync,
@@ -15,9 +15,9 @@ import { join } from 'node:path';
 import type { BrowserContext, Page } from 'playwright';
 import { launchBrowser, poll, waitForAsync, writeConfig } from './browser-test-utils';
 
-const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
-const token = process.env.BTMUX_AUTH_TOKEN;
-assert(token, 'BTMUX_AUTH_TOKEN is required');
+const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
+const token = process.env.OODI_AUTH_TOKEN;
+assert(token, 'OODI_AUTH_TOKEN is required');
 const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 const api = async (path: string, method = 'GET', body?: unknown) => {
   const response = await fetch(`${url}${path}`, { headers, method, body: body ? JSON.stringify(body) : undefined });
@@ -26,7 +26,7 @@ const api = async (path: string, method = 'GET', body?: unknown) => {
   return text ? JSON.parse(text) : null;
 };
 
-const dir = realpathSync(mkdtempSync(join(tmpdir(), 'btmux-editor-')));
+const dir = realpathSync(mkdtempSync(join(tmpdir(), 'oodi-editor-')));
 const fileA = join(dir, 'a.txt');
 const fileB = join(dir, 'b.ts');
 writeFileSync(fileA, 'one\ntwo\nthree\n');
@@ -85,7 +85,7 @@ try {
     return useStore.getState().getActivePaneId(id);
   }, session.id);
 
-  // `btmux open-editor` opens the native editor by default, on the given line.
+  // `oodi open-editor` opens the native editor by default, on the given line.
   assert.deepEqual(await api(`/api/panes/${paneId}/open-editor`, 'POST', { path: fileA, line: 2, editor: null }), {
     opened: true,
   });
@@ -231,7 +231,7 @@ try {
   // Without a query: the pane's other files, then recent ones (b.ts, shown in the other pane).
   await editorPane.getByRole('option', { name: /^b\.ts/ }).waitFor();
   // The picker fills its panel, so the list isn't clipped, and fits the editor.
-  const pickerBox = await editorPane.locator('.cm-btmux-picker').evaluate((picker) => ({
+  const pickerBox = await editorPane.locator('.cm-oodi-picker').evaluate((picker) => ({
     picker: picker.getBoundingClientRect().height,
     panels: picker.closest('.cm-panels')!.clientHeight,
     editor: picker.closest('.cm-editor')!.clientHeight,
@@ -243,7 +243,7 @@ try {
   await targetOption.waitFor();
   assert.equal(
     await targetOption
-      .locator('.cm-btmux-picker-match')
+      .locator('.cm-oodi-picker-match')
       .allTextContents()
       .then((m) => m.join('')),
     'qotgt',
@@ -268,7 +268,7 @@ try {
   // Ctrl-N and Ctrl-P move through the results, wrapping, as in vim.
   await page.keyboard.press('ControlOrMeta+p');
   await page.keyboard.type('.');
-  const options = editorPane.locator('.cm-btmux-picker [role=option]');
+  const options = editorPane.locator('.cm-oodi-picker [role=option]');
   await options.nth(2).waitFor();
   const selectedOption = () =>
     options.evaluateAll((items) => items.findIndex((li) => li.getAttribute('aria-selected') === 'true'));
@@ -360,7 +360,7 @@ try {
   // Over a symlinked folder, results still show relative to it (the server
   // searches it with symlinks resolved); and a pane whose cwd is on another
   // host gets a message, not an editor over it.
-  const link = join(tmpdir(), `btmux-editor-link-${Date.now()}`);
+  const link = join(tmpdir(), `oodi-editor-link-${Date.now()}`);
   symlinkSync(dir, link);
   const remote: { id: string; name: string; pane_id: string } = await api('/api/sessions', 'POST', {
     name: `native-editor-remote-${Date.now()}`,
@@ -393,7 +393,7 @@ try {
     assert.equal(await linked.textContent(), 'quickopen-target.mddeep/nested');
     // …and so are search results (highlighted, unlike recent files).
     await page.keyboard.type('qotgt');
-    await linked.locator('.cm-btmux-picker-match').first().waitFor();
+    await linked.locator('.cm-oodi-picker-match').first().waitFor();
     assert.equal(await linked.textContent(), 'quickopen-target.mddeep/nested');
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
@@ -422,15 +422,15 @@ try {
   console.log('PASS quick open over a remote cwd shows a message, not the editor');
 
   // Language servers, with a fake one (test-bin/fake-lsp).
-  const lspDir = process.env.BTMUX_TEST_LSP;
-  const configHome = process.env.BTMUX_TEST_CONFIG_HOME;
+  const lspDir = process.env.OODI_TEST_LSP;
+  const configHome = process.env.OODI_TEST_CONFIG_HOME;
   if (lspDir && configHome) {
     mkdirSync(lspDir, { recursive: true });
     const main = join(dir, 'main.fake');
     writeFileSync(main, 'let bad = 1;\nuse thing;\n');
     writeFileSync(join(dir, 'other.fake'), 'thing defined here\n');
     writeFileSync(join(dir, 'third.fake'), 'more thing\n');
-    mkdirSync(join(configHome, 'btmux'), { recursive: true });
+    mkdirSync(join(configHome, 'oodi'), { recursive: true });
     const lspToml = [
       '[native-editor]',
       'format-on-save = true',
@@ -467,7 +467,7 @@ try {
         },
         on,
       );
-    const inline = page.locator(`[data-editor-pane="${paneId}"] .cm-btmux-virtualText-error`);
+    const inline = page.locator(`[data-editor-pane="${paneId}"] .cm-oodi-virtualText-error`);
     assert.equal(await inline.count(), 0);
     writeConfig(lspToml.replace('[native-editor]\n', '[native-editor]\nvirtual-text = true\n'));
     await virtualText(true);
@@ -781,7 +781,7 @@ try {
     // A server that isn't installed shows in the status line, and its features stay off.
     const lspConfig = [
       '[language-server.missing]',
-      'command = "btmux-missing-lsp"',
+      'command = "oodi-missing-lsp"',
       '[language-server.stall]',
       'command = "fake-lsp"',
       'timeout = 2',
@@ -829,7 +829,7 @@ try {
     await api(`/api/panes/${paneId}/open-editor`, 'POST', { path: nolsp, line: null, editor: 'native' });
     await waitForText(page, paneId, 'plain\n');
     // The dot's tooltip has the same text.
-    await page.getByLabel('Language server missing').getByText('missing: btmux-missing-lsp not found').waitFor();
+    await page.getByLabel('Language server missing').getByText('missing: oodi-missing-lsp not found').waitFor();
     await page.locator(`[data-editor-pane="${paneId}"] [data-lsp-state="failed"]`).waitFor();
     const plain = (await wordRect(0, 'plain'))!;
     await page.mouse.move(plain.x, plain.y);
@@ -917,7 +917,7 @@ try {
   if (configHome) {
     const vimDir = join(dir, 'vim');
     mkdirSync(vimDir, { recursive: true });
-    mkdirSync(join(configHome, 'btmux'), { recursive: true });
+    mkdirSync(join(configHome, 'oodi'), { recursive: true });
     const vimFile = join(vimDir, 'vim.txt');
     writeFileSync(vimFile, 'alpha\nbeta\n');
     const lspConfig = lspDir

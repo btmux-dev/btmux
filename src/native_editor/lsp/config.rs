@@ -183,7 +183,7 @@ const SERVERS: &[(&str, &str, &[&str])] = &[
     ("ruff", "ruff", &["server"]),
     ("gopls", "gopls", &[]),
     ("clangd", "clangd", &[]),
-    // btmux sends no `solution/open`, so it loads the projects itself.
+    // oodi sends no `solution/open`, so it loads the projects itself.
     (
         "roslyn",
         ROSLYN_COMMAND,
@@ -249,7 +249,7 @@ fn options(name: &str) -> Option<&'static (&'static str, &'static str, &'static 
 pub struct LspConfig {
     pub languages: Vec<LanguageConfig>,
     pub servers: BTreeMap<String, LanguageServerConfig>,
-    /// The pane shell, whose `PATH` finds servers missing from btmux's.
+    /// The pane shell, whose `PATH` finds servers missing from oodi's.
     pub shell: String,
     /// Built-in languages whose typescript-language-server gives way to
     /// `tsc` in workspaces with TypeScript 7; none if either is configured.
@@ -695,7 +695,7 @@ mod tests {
 
     #[test]
     fn roots_stop_at_the_worktree() {
-        let dir = std::env::temp_dir().join(format!("btmux-lsp-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-lsp-{}", uuid::Uuid::new_v4()));
         let src = dir.join("repo/crate/src");
         std::fs::create_dir_all(&src).unwrap();
         std::fs::create_dir_all(dir.join("repo/.git")).unwrap();
@@ -713,7 +713,7 @@ mod tests {
 
     #[test]
     fn typescript_7_workspaces_run_its_own_server() {
-        let dir = std::env::temp_dir().join(format!("btmux-lsp-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-lsp-{}", uuid::Uuid::new_v4()));
         let repo = dir.join("repo");
         std::fs::create_dir_all(repo.join(".git")).unwrap();
         // A project (package.json) with TypeScript `version`, and its native

@@ -15,8 +15,8 @@ use super::text::{self, Change};
 pub const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 /// Updates kept for tabs catching up after a reconnect.
 const LOG_LIMIT: usize = 2000;
-/// The client id of changes btmux makes itself (reloads).
-pub const SERVER_CLIENT: &str = "btmux";
+/// The client id of changes oodi makes itself (reloads).
+pub const SERVER_CLIENT: &str = "oodi";
 
 /// A collab update: one `ChangeSet` from one editor.
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -322,7 +322,7 @@ pub struct Buffer {
     pub servers: Vec<u64>,
 }
 
-/// An unsaved buffer as `btmux upgrade` hands it over, without its
+/// An unsaved buffer as `oodi upgrade` hands it over, without its
 /// language servers.
 #[cfg(unix)]
 #[derive(Serialize, Deserialize)]
@@ -516,7 +516,7 @@ impl Buffer {
         update
     }
 
-    /// Apply sorted edits btmux makes itself, as one update.
+    /// Apply sorted edits oodi makes itself, as one update.
     pub fn edit(&mut self, changes: &[Change]) -> (Update, Applied) {
         let json = text::to_json(changes, text::len_utf16(&self.rope));
         let lsp = content_changes(&self.rope, changes);
@@ -676,7 +676,7 @@ mod tests {
     }
 
     fn tempfile_dir() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("btmux-buffer-{}", Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-buffer-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }

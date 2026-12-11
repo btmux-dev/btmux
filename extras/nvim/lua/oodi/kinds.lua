@@ -1,4 +1,4 @@
--- Completion kind icons from mini.icons (if set up), shown by btmux in its popupmenu.
+-- Completion kind icons from mini.icons (if set up), shown by oodi in its popupmenu.
 -- The UI asks for them with `icons()` after attaching; colorscheme changes push an update.
 local M = {}
 
@@ -24,9 +24,9 @@ end
 function M.setup()
   M.enabled = true
   api.nvim_create_autocmd("ColorScheme", {
-    group = api.nvim_create_augroup("btmux_kinds", {}),
+    group = api.nvim_create_augroup("oodi_kinds", {}),
     callback = function()
-      require("btmux").notify("btmux_kind_icons", M.icons())
+      require("oodi").notify("oodi_kind_icons", M.icons())
     end,
   })
 end

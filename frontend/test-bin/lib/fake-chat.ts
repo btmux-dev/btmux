@@ -3,12 +3,12 @@
 // picked by its words (see `script`); a task step's prompt runs the fake
 // agent's own turn (`claude` with FAKE_TURN_ONLY) and replies with its output.
 // "crash" exits, as an agent that died.
-// Arguments and prompts are logged to $BTMUX_FAKE_AGENTS/chat-<agent>.log.
-// With $BTMUX_FAKE_AGENTS/no-models, Codex lists no models.
+// Arguments and prompts are logged to $OODI_FAKE_AGENTS/chat-<agent>.log.
+// With $OODI_FAKE_AGENTS/no-models, Codex lists no models.
 // Claude with `--prompt-suggestions true` suggests a next prompt after a turn
 // whose prompt says "suggest", once the result is out, as Claude Code does.
 // Claude's "background work" starts a background shell that runs until
-// $BTMUX_FAKE_AGENTS/background-done exists, then starts a turn by itself.
+// $OODI_FAKE_AGENTS/background-done exists, then starts a turn by itself.
 // Asked to compact an epic's docs, it rewrites each in its worktree to its
 // first line and "Compacted.", and log.md to one summary entry.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -18,7 +18,7 @@ import { join } from 'node:path';
 type Agent = 'claude' | 'codex' | 'agy' | 'grok';
 const agent = process.argv[2] as Agent;
 const args = process.argv.slice(3);
-const dir = process.env.BTMUX_FAKE_AGENTS;
+const dir = process.env.OODI_FAKE_AGENTS;
 
 function log(entry: unknown) {
   if (!dir) return;
@@ -46,8 +46,8 @@ type Step =
 /** What a prompt makes the agent do. */
 function script(text: string): Step[] {
   const words = text.toLowerCase();
-  if (/btmux task \d+/.test(text)) return [{ kind: 'think', text: 'A task step.' }];
-  if (text.includes('You are compacting the docs of btmux epic')) {
+  if (/oodi task \d+/.test(text)) return [{ kind: 'think', text: 'A task step.' }];
+  if (text.includes('You are compacting the docs of oodi epic')) {
     const docs = (text.split('Make these docs shorter:\n')[1] ?? '')
       .split('\n\n')[0]
       .split('\n')
@@ -135,11 +135,11 @@ const CONTEXT_WINDOW = 1_000_000;
 let context = 40_000;
 const nextContext = (text: string) => (context = /full context/i.test(text) ? 850_000 : context + 2_000);
 
-// The task of the chat's first step; follow-ups name only `btmux task report`.
+// The task of the chat's first step; follow-ups name only `oodi task report`.
 let task: string | undefined;
 const taskStep = (text: string) => {
-  task ??= /btmux task (\d+)/.exec(text)?.[1];
-  return task !== undefined && /btmux task report/.test(text);
+  task ??= /oodi task (\d+)/.exec(text)?.[1];
+  return task !== undefined && /oodi task report/.test(text);
 };
 
 // The task turn running, which an interrupt ends, as Claude Code kills its tools.

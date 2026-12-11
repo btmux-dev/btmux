@@ -1,12 +1,12 @@
-/** `btmux popup` and `[[popup]]` keys against the isolated browser-test stack. */
+/** `oodi popup` and `[[popup]]` keys against the isolated browser-test stack. */
 import assert from 'node:assert/strict';
 import { launchBrowser, poll, settled, waitForAsync, writeConfig } from './browser-test-utils';
 
-const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
-const token = process.env.BTMUX_AUTH_TOKEN;
-assert(token, 'BTMUX_AUTH_TOKEN is required');
-const configHome = process.env.BTMUX_TEST_CONFIG_HOME;
-assert(configHome, 'BTMUX_TEST_CONFIG_HOME is required');
+const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
+const token = process.env.OODI_AUTH_TOKEN;
+assert(token, 'OODI_AUTH_TOKEN is required');
+const configHome = process.env.OODI_TEST_CONFIG_HOME;
+assert(configHome, 'OODI_TEST_CONFIG_HOME is required');
 
 const POPUP = '[data-popup]';
 
@@ -70,7 +70,7 @@ try {
   // A program and its arguments run directly, sized like the file browser; Esc
   // reaches the program, and its exit status is the command's.
   await run(
-    `clear; "$BTMUX_BIN" popup -T Test sh -c 'printf "ready\\n"; read -r line; echo "got $line"; exit 7'; echo "rc=$?"`,
+    `clear; "$OODI_BIN" popup -T Test sh -c 'printf "ready\\n"; read -r line; echo "got $line"; exit 7'; echo "rc=$?"`,
   );
   await popupShows('ready');
   assert((await popup.innerText()).includes('Test'));
@@ -87,7 +87,7 @@ try {
 
   // One argument is a command line; the caller's directory and environment apply.
   await run(
-    `clear; cd /tmp && "$BTMUX_BIN" popup -e FOO=bar 'echo "$FOO:$(pwd -P)"; read x; exit 3'; echo "rc=$?"; cd -`,
+    `clear; cd /tmp && "$OODI_BIN" popup -e FOO=bar 'echo "$FOO:$(pwd -P)"; read x; exit 3'; echo "rc=$?"; cd -`,
   );
   await popupShows('bar:');
   assert(/bar:\/(private\/)?tmp/.test(await popup.innerText()), await popup.innerText());
@@ -96,7 +96,7 @@ try {
   await waitForOutput('rc=3');
 
   // A popup outlives a reload, and the close button hangs it up.
-  await run(`clear; "$BTMUX_BIN" popup sh -c 'echo waiting; sleep 60'; echo "rc=$?"`);
+  await run(`clear; "$OODI_BIN" popup sh -c 'echo waiting; sleep 60'; echo "rc=$?"`);
   await popupShows('waiting');
   await page.reload();
   await popupShows('waiting');
@@ -173,16 +173,16 @@ try {
   await waitForOutput('rc=129');
 
   // A program that can't start fails the command.
-  await run(`clear; "$BTMUX_BIN" popup /nonexistent/btmux-popup x; echo "rc=$?"`);
+  await run(`clear; "$OODI_BIN" popup /nonexistent/oodi-popup x; echo "rc=$?"`);
   await waitForOutput('rc=127');
   assert.equal(await popup.count(), 0);
 
-  // Without a tab showing the pane, or outside btmux, it runs in place.
-  await run(`clear; p=$("$BTMUX_BIN" new-window -d); "$BTMUX_BIN" popup -t "$p" sh -c 'echo inline-run'; echo "rc=$?"`);
+  // Without a tab showing the pane, or outside oodi, it runs in place.
+  await run(`clear; p=$("$OODI_BIN" new-window -d); "$OODI_BIN" popup -t "$p" sh -c 'echo inline-run'; echo "rc=$?"`);
   await waitForOutput('rc=0');
   assert((await screen()).includes('inline-run'));
   assert.equal(await popup.count(), 0);
-  await run(`clear; BTMUX_PANE_ID= "$BTMUX_BIN" popup 'echo outside; exit 4'; echo "rc=$?"`);
+  await run(`clear; OODI_PANE_ID= "$OODI_BIN" popup 'echo outside; exit 4'; echo "rc=$?"`);
   await waitForOutput('rc=4');
   assert((await screen()).includes('outside'));
 
@@ -225,7 +225,7 @@ try {
 
   // Clipboard and image pastes, and pane search, go to the popup.
   await run(
-    `clear; "$BTMUX_BIN" popup sh -c 'echo paste-ready; read -r a; read -r b; echo "got=$a,$b"; read -r x'; echo "rc=$?"`,
+    `clear; "$OODI_BIN" popup sh -c 'echo paste-ready; read -r a; read -r b; echo "got=$a,$b"; read -r x'; echo "rc=$?"`,
   );
   await popupShows('paste-ready');
   await popupFocused();
@@ -292,7 +292,7 @@ try {
   assert.equal(await searchPane(), null);
 
   // Widgets of programs in a popup show in it.
-  await run(`clear; "$BTMUX_BIN" popup sh -c 'printf "one\\ntwo\\n" | "$BTMUX_BIN" pick; read -r x'; echo "rc=$?"`);
+  await run(`clear; "$OODI_BIN" popup sh -c 'printf "one\\ntwo\\n" | "$OODI_BIN" pick; read -r x'; echo "rc=$?"`);
   const picker = popup.locator('[data-pane-widget]:not(.opacity-0)');
   await picker.waitFor();
   await page.waitForFunction(() => document.activeElement?.closest('[data-popup] [data-pane-widget]') != null);
@@ -307,7 +307,7 @@ try {
 
   // The pane's own widgets, under the popup, aren't shown, so their callers fall back.
   await run(
-    `clear; (sleep 1; printf "a\\n" | "$BTMUX_BIN" pick; echo "bg=$?") & "$BTMUX_BIN" popup sh -c 'echo cover; read -r x'; wait; echo "rc=$?"`,
+    `clear; (sleep 1; printf "a\\n" | "$OODI_BIN" pick; echo "bg=$?") & "$OODI_BIN" popup sh -c 'echo cover; read -r x'; wait; echo "rc=$?"`,
   );
   await popupShows('cover');
   await waitForOutput('bg=2');
@@ -321,7 +321,7 @@ try {
   await page.keyboard.press('Control+a');
   await page.keyboard.press('f');
   await page.waitForSelector('dialog[open]');
-  await run(`clear; "$BTMUX_BIN" popup sh -c 'echo later; read -r x'; echo "rc=$?"`);
+  await run(`clear; "$OODI_BIN" popup sh -c 'echo later; read -r x'; echo "rc=$?"`);
   await settled(page);
   // absence: the popup must not show over the file browser.
   await page.waitForTimeout(500);

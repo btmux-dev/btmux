@@ -1,4 +1,4 @@
-// The key overlay's model: pressed keys as entries, with what btmux made of them.
+// The key overlay's model: pressed keys as entries, with what oodi made of them.
 import type { KeyOverlayMode } from '../generated/protocol';
 import { macOptionText } from './macOption';
 import { IS_MAC } from './nvimKeys';
@@ -33,7 +33,7 @@ export type Entry =
       canceled: boolean;
       count: number;
     }
-  /** Input to a terminal at a password prompt, or one btmux can't tell about. */
+  /** Input to a terminal at a password prompt, or one oodi can't tell about. */
   | { id: number; at: number; kind: 'hidden'; reason: HiddenReason };
 
 export type HiddenReason = 'password' | 'unknown';
@@ -299,7 +299,7 @@ export class KeyCaster {
 
   /** Whether held input is hidden; undefined while its terminal hasn't said. */
   private verdict(held: Held): HiddenReason | false | undefined {
-    // Keys btmux took never reach the terminal; keys never shown needn't wait.
+    // Keys oodi took never reach the terminal; keys never shown needn't wait.
     if (held.terminal === null || held.note || (held.key && !shown(held.key))) return false;
     const socket = held.socket;
     if (!socket || socket.closed) return 'unknown';

@@ -67,7 +67,7 @@ export interface FloatFrame {
   blend: number;
 }
 
-/** z-index of window canvases; floats stack above, below btmux widgets (z-40). */
+/** z-index of window canvases; floats stack above, below oodi widgets (z-40). */
 const WINDOW_Z = 1;
 const FLOAT_Z = 10;
 const FLOAT_Z_MAX = 38;
@@ -740,7 +740,7 @@ export class NvimGrid {
   private mode = 0;
   private busy = false;
   private nvimDefaults = { fg: -1, bg: -1, sp: -1 };
-  // Fields of the Normal group; unset ones fall back to the btmux theme, like a TUI.
+  // Fields of the Normal group; unset ones fall back to the oodi theme, like a TUI.
   private normal = { fg: false, bg: false, sp: false };
   private floatsKey = '';
   /** @internal Screen cells of visible windows. */

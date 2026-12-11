@@ -17,7 +17,7 @@ const MAX_ROWS = 200;
 
 type PickRequest = Extract<WidgetRequest, { type: 'pick' }>;
 
-/** `btmux pick`: a filterable menu at the pane's cursor. Keys reach it through `term.focus()`. */
+/** `oodi pick`: a filterable menu at the pane's cursor. Keys reach it through `term.focus()`. */
 export function PanePicker(props: PaneWidgetProps) {
   const { term } = props;
   const { request, failed, measured, answer, cardRef, cardProps } = usePaneWidget<PickRequest>(props);

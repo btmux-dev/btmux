@@ -1,5 +1,5 @@
 // A fake language server for browser tests, over stdio. It keeps the
-// documents it is sent and logs each method to $BTMUX_FAKE_LSP/log (if set):
+// documents it is sent and logs each method to $OODI_FAKE_LSP/log (if set):
 // - diagnostics: an error on every "bad"; a hint tagged unnecessary on every
 //   "unused", a warning tagged deprecated, with a code and its link and
 //   other.fake as related information, on every "old"
@@ -49,7 +49,7 @@
 // - progress: "Indexing" at 50% while any document contains "busy"
 // - hover on "stall": sends nothing for 6 s, then answers
 // - --no-init: never answers initialize; --crash-init: exits on the first
-//   initialize (once, with a marker in $BTMUX_FAKE_LSP); --no-format: no
+//   initialize (once, with a marker in $OODI_FAKE_LSP); --no-format: no
 //   formatting; --slow-publish: diagnostics only pushed, 2 s late after changes;
 //   --slow-init: answers initialize after 2 s; --no-version: only text sync,
 //   publishing diagnostics without the document version; --late-publish:
@@ -68,7 +68,7 @@ type Range = { start: Position; end: Position };
 
 const docs = new Map<string, { text: string; version: number }>();
 const log = (line: string) => {
-  const dir = process.env.BTMUX_FAKE_LSP;
+  const dir = process.env.OODI_FAKE_LSP;
   if (dir) appendFileSync(join(dir, 'log'), `${line}\n`);
 };
 
@@ -715,7 +715,7 @@ process.stdin.on('data', (chunk: Buffer) => {
     log(msg.method ?? 'response');
     if (msg.method === 'workspace/didChangeWatchedFiles') {
       log(`watched ${JSON.stringify(msg.params.changes)}`);
-      const marker = join(process.env.BTMUX_FAKE_LSP ?? '/nonexistent', 'crashed');
+      const marker = join(process.env.OODI_FAKE_LSP ?? '/nonexistent', 'crashed');
       if (msg.params.changes.some((c: { uri: string }) => c.uri.endsWith('/crash.fake')) && !existsSync(marker)) {
         writeFileSync(marker, '');
         process.exit(1);
@@ -751,7 +751,7 @@ process.stdin.on('data', (chunk: Buffer) => {
         );
       // Late capabilities: features must ask once they arrive.
       if (msg.method === 'initialize') {
-        const marker = join(process.env.BTMUX_FAKE_LSP ?? '/nonexistent', 'crashed-init');
+        const marker = join(process.env.OODI_FAKE_LSP ?? '/nonexistent', 'crashed-init');
         if (process.argv.includes('--crash-init') && !existsSync(marker)) {
           writeFileSync(marker, '');
           process.exit(1);

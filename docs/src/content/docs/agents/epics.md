@@ -7,28 +7,28 @@ sidebar:
 An epic groups [tasks](tasks.md) that work toward one outcome, such as a
 feature split into several pull requests. Its tasks share a folder of
 Markdown docs: the goal, the design, decisions made along the way, and a log
-of what each finished task did. Every prompt btmux gives the tasks' agents
+of what each finished task did. Every prompt oodi gives the tasks' agents
 quotes those docs, so an agent starting the third task knows what the first
 two decided without you repeating it.
 
 ## Creating an epic
 
 ```sh
-epic=$(btmux epic create 'Search' --repo ~/src/app <<'EOF'
+epic=$(oodi epic create 'Search' --repo ~/src/app <<'EOF'
 Add full-text search to the app: an index, an API, and a search page.
 EOF
 )
-btmux task create 'Build the search index' --epic "$epic" --draft
-btmux task create 'Add the search API' --epic "$epic" --after 12 --draft
-btmux epic start-all "$epic"
+oodi task create 'Build the search index' --epic "$epic" --draft
+oodi task create 'Add the search API' --epic "$epic" --after 12 --draft
+oodi epic start-all "$epic"
 ```
 
-`btmux epic create` prints the epic's number, such as `E3`. Commands take it
+`oodi epic create` prints the epic's number, such as `E3`. Commands take it
 with or without its letter. The description, from stdin or a second
 argument, becomes the folder's `index.md`.
 
 A task joins an epic with `--epic` when it's created, or at any time with
-`btmux task set-epic TASK E3` (`none` takes it out). Its next step's prompt
+`oodi task set-epic TASK E3` (`none` takes it out). Its next step's prompt
 follows. A draft created in a task's pane, as an agent may do, joins that
 task's epic, and one created by an epic's [planner](#the-planner) joins its
 epic. A closed epic takes no tasks.
@@ -93,13 +93,13 @@ prompt quoted when it launched; a finished task shows its last step's.
 
 ## The docs folder
 
-`btmux epic docs E3` prints the folder's path, in btmux's state directory
-(`~/.local/state/btmux/epics/3`). It starts with:
+`oodi epic docs E3` prints the folder's path, in oodi's state directory
+(`~/.local/state/oodi/epics/3`). It starts with:
 
 | File       | Holds                                                         |
 | ---------- | ------------------------------------------------------------- |
 | `index.md` | The epic's title and description: its goal                    |
-| `log.md`   | An entry for each finished task, which btmux adds             |
+| `log.md`   | An entry for each finished task, which oodi adds             |
 
 Add any other Markdown files, in subfolders too. You and the tasks' agents
 edit them freely, and agents are told to record their decisions there.
@@ -110,12 +110,12 @@ Build chat can't be given one, so it reaches the folder as its
 first. If a task joins or changes epics while an agent works on it, the
 next step that would go to that agent starts a new one with access instead.
 
-The folder is a Git repository. btmux commits edits after 10 seconds without
-changes, and when a step starts, as `btmux`, so each step's agent sees a
+The folder is a Git repository. oodi commits edits after 10 seconds without
+changes, and when a step starts, as `oodi`, so each step's agent sees a
 fixed version and its history shows who changed what. The epic's page shows
 that history, or run `git log` in the folder.
 
-When a task finishes (merged, done, or canceled), btmux appends an entry to
+When a task finishes (merged, done, or canceled), oodi appends an entry to
 `log.md`: the task, its outcome, its pull request, and its implementer's
 reports. That happens before any task in the epic that depends on it
 starts its next step, so a dependent's agent reads it.
@@ -131,7 +131,7 @@ Each agent's first prompt quotes the epic after the task's description:
   read when it needs them;
 - the epic's other tasks, with their state and pull request.
 
-A step quotes the docs as committed when it launched, also after btmux
+A step quotes the docs as committed when it launched, also after oodi
 restarts, so a step resumed later reads what it started with. A follow-up to
 an agent (a fix, a review's findings) carries only what changed in the docs
 since that agent's last prompt, as a diff, or the changed files' names when
@@ -141,13 +141,13 @@ Docs are included in full by default. List a long doc by reference instead
 to keep prompts short:
 
 ```sh
-btmux epic reference E3 specs/api.md
-btmux epic include E3 specs/api.md
-btmux epic context E3   # the context a new agent gets now, and its size
+oodi epic reference E3 specs/api.md
+oodi epic include E3 specs/api.md
+oodi epic context E3   # the context a new agent gets now, and its size
 ```
 
-btmux estimates each doc's tokens (about four bytes each). Past `[epics]
-context-warn-tokens` for the included docs, `btmux epic context` and the
+oodi estimates each doc's tokens (about four bytes each). Past `[epics]
+context-warn-tokens` for the included docs, `oodi epic context` and the
 task's details warn, and the details turn red past twice it; 0 turns this
 off. A prompt too long for a command line is written to the
 folder's `.prompts/`, which Git ignores, and the agent is told to read it.
@@ -160,14 +160,14 @@ review the result before anything changes.
 
 **Compact** on a doc in the Docs tab compacts that doc; **Compact all**
 compacts every included doc, including ones people wrote, since you review
-each change. btmux commits pending edits, makes a Git worktree of the folder
+each change. oodi commits pending edits, makes a Git worktree of the folder
 on a branch `compact-N`, and runs the agent there as a chat, in a window of
 the [epic's session](#the-epics-session) (**Open in Panes** shows it). The agent keeps decisions
 and their reasons, interfaces, open questions, and anything a later task
 needs, and drops narration and what later decisions superseded. It replaces
 `log.md`'s entries with one summary entry naming the tasks it covers.
 
-Once its turn ends, btmux commits what it left, and the History tab shows
+Once its turn ends, oodi commits what it left, and the History tab shows
 the diff with each doc's tokens before and after:
 
 - **Accept** merges the diff shown into the folder as one commit, keeping
@@ -184,20 +184,20 @@ the diff with each doc's tokens before and after:
 If the agent changed a file it wasn't asked to compact, the review lists it
 and Accept is refused: ask the agent to undo it, or discard.
 
-Either way btmux stops the agent and closes its window, then removes its
+Either way oodi stops the agent and closes its window, then removes its
 worktree and branch. If that fails (its window is the server's last, say),
-the History tab shows why and btmux keeps trying. Nothing reaches a prompt
+the History tab shows why and oodi keeps trying. Nothing reaches a prompt
 before you accept, and **Revert** on the accepted commit brings every
 original back. Ask the agent for more in its
 chat before accepting; the diff follows once it's done. One compaction runs
-at a time per epic. If btmux restarts while the agent works, the agent
+at a time per epic. If oodi restarts while the agent works, the agent
 resumes its session; if it stops, the History tab shows what it did, with
 why.
 
 ```sh
-btmux epic compact E3 log.md   # or every included doc without a doc
-btmux epic accept E3           # --head COMMIT to pin what you reviewed; --current DOC or --compacted DOC for conflicts
-btmux epic discard E3
+oodi epic compact E3 log.md   # or every included doc without a doc
+oodi epic accept E3           # --head COMMIT to pin what you reviewed; --current DOC or --compacted DOC for conflicts
+oodi epic discard E3
 ```
 
 The agent is `[epics] compact-agent`, else `[chat] default-agent`, in
@@ -211,21 +211,21 @@ Each epic gets a session of its own, **Epic #3** for E3, where its
 compactions open their windows. Its **docs** window, in the epic's folder,
 holds the editor its page shows, so the files you open there show over that
 window too, and the other browser tabs see the same ones. It is a system
-session: btmux creates it
+session: oodi creates it
 when something needs it and kills it, with every window in it, when you
 delete the epic. The session switcher and the side nav list system sessions
 in a group after yours, with a **system** token, and `<prefix> + (` / `)`
 skip them; open one from the switcher or with **Open in Panes**.
 
 Use it like any session: add, split, close, and rearrange windows and panes,
-or kill it, and btmux makes it again next time; the same goes for the docs
-window, which btmux knows by a tag rather than its name, so you may rename it.
-Close its docs pane and keep a split, and btmux adds a new docs pane beside
+or kill it, and oodi makes it again next time; the same goes for the docs
+window, which oodi knows by a tag rather than its name, so you may rename it.
+Close its docs pane and keep a split, and oodi adds a new docs pane beside
 the split; the editor always works in the epic's folder, wherever the docs
 pane's shell goes.
 Only renaming the session is refused,
-since btmux finds the session by its owner and names it. If a session of
-yours already has its name, btmux picks another, such as `Epic #3-2`, and
+since oodi finds the session by its owner and names it. If a session of
+yours already has its name, oodi picks another, such as `Epic #3-2`, and
 leaves yours alone.
 
 ## The planner
@@ -236,15 +236,15 @@ writes the design into the docs, creates the tasks, and keeps both current
 as tasks finish. You talk to it like any agent, in its pane.
 
 ```sh
-btmux epic create 'Search' --repo ~/src/app --planner <<'EOF'
+oodi epic create 'Search' --repo ~/src/app --planner <<'EOF'
 Add full-text search to the app: an index, an API, and a search page.
 EOF
-btmux epic planner E3 start            # for an epic created without one
-btmux epic create 'Search' --from-workspace W12
+oodi epic planner E3 start            # for an epic created without one
+oodi epic create 'Search' --from-workspace W12
 ```
 
 In the Agents view, the New epic form's **Start a planner** and the epic
-page's **Start planner** do the same as `--planner` and `btmux epic planner
+page's **Start planner** do the same as `--planner` and `oodi epic planner
 E3 start`.
 
 `--planner` sets up a workspace in the epic's repository, owned by the epic,
@@ -255,7 +255,7 @@ interface` and `agent` say (see [Configuration](#configuration)).
 `--from-workspace` makes a [standalone workspace](workspaces.md) the
 planner's instead, and its repository the epic's. Its agent keeps its
 conversation, so the research or design you did there carries over, and gets
-the planner's job once it's idle. If no agent btmux can prompt runs there, a
+the planner's job once it's idle. If no agent oodi can prompt runs there, a
 new planner starts: in the workspace's shell if it's idle with nothing typed
 there, else in a new pane beside it, so nothing running or typed gets run.
 
@@ -274,7 +274,7 @@ to you:
 | Start [compacting](#compacting-docs) its docs  | Accept or discard a compaction               |
 
 Without `--planner-starts`, its tasks wait as drafts for you to review and
-start (`btmux epic start-all E3`). btmux enforces this for the planner's
+start (`oodi epic start-all E3`). oodi enforces this for the planner's
 panes, as it keeps [tasks' agents](tasks.md#tasks-cant-create-tasks) from
 creating tasks, checking again as each change is made, so a task you move
 out of the epic or start meanwhile is out of its reach. A task's agents
@@ -282,7 +282,7 @@ create drafts only, in their task's epic, and change no tasks.
 
 ### Hearing about tasks
 
-When a task in the epic finishes, btmux sends the planner its `log.md`
+When a task in the epic finishes, oodi sends the planner its `log.md`
 entry, as committed, and the epic's tasks, asking it to update the docs and
 the plan. It waits until the planner is idle and nobody has typed in its
 pane for 10 seconds, and checks again just before sending, so a draft you're
@@ -293,8 +293,8 @@ that finished meanwhile together. `[epics] notify-planner = false` turns this of
 
 The Workspaces page lists planners' workspaces in a group of their own, with
 the epic's number. Closing the epic cleans the workspace up, after the same
-checks as `btmux workspace rm`: uncommitted changes, unpushed commits, or
-programs running there (but the planner) refuse the close, and `btmux epic
+checks as `oodi workspace rm`: uncommitted changes, unpushed commits, or
+programs running there (but the planner) refuse the close, and `oodi epic
 close E3 --force` cleans up anyway. A refused close changes nothing, not
 even with `--cancel-tasks`. If removing the workspace fails after the epic
 closed, close it again to retry; until then the planner keeps its limits. A
@@ -310,13 +310,13 @@ once you close it.
 
 | Shell                       | Does                                                              |
 | --------------------------- | ----------------------------------------------------------------- |
-| `btmux epic start-all E3`   | Starts every draft; dependencies still hold                       |
-| `btmux epic cancel-all E3`  | Cancels every unfinished task, drafts too                         |
-| `btmux epic close E3`       | Closes it, keeping its docs. Refused while a task is unfinished   |
-| `btmux epic close E3 --cancel-tasks` | Cancels its unfinished tasks, then closes it             |
-| `btmux epic close E3 --force` | Closes it, cleaning up its planner's workspace even if that would lose work |
-| `btmux epic reopen E3`      | Opens it again                                                    |
-| `btmux epic delete E3`      | Moves its folder to the trash and kills [its session](#the-epics-session); its tasks stay and leave it. Refused while a task is unfinished |
+| `oodi epic start-all E3`   | Starts every draft; dependencies still hold                       |
+| `oodi epic cancel-all E3`  | Cancels every unfinished task, drafts too                         |
+| `oodi epic close E3`       | Closes it, keeping its docs. Refused while a task is unfinished   |
+| `oodi epic close E3 --cancel-tasks` | Cancels its unfinished tasks, then closes it             |
+| `oodi epic close E3 --force` | Closes it, cleaning up its planner's workspace even if that would lose work |
+| `oodi epic reopen E3`      | Opens it again                                                    |
+| `oodi epic delete E3`      | Moves its folder to the trash and kills [its session](#the-epics-session); its tasks stay and leave it. Refused while a task is unfinished |
 
 Starting, canceling, closing, and deleting are refused from the panes of an
 unfinished task, as [creating tasks](tasks.md#tasks-cant-create-tasks) is.
@@ -326,18 +326,18 @@ Planners may close only their own epic ([above](#what-a-planner-may-do)).
 
 | Shell                   | MCP tool       | REST                          | Does                                     |
 | ----------------------- | -------------- | ----------------------------- | ---------------------------------------- |
-| `btmux epic create`     | `create_epic`  | `POST /api/epics`             | Creates an epic and its folder           |
-| `btmux epic list`       | `list_epics`   | `GET /api/epics`              | Lists epics with progress and docs       |
-| `btmux epic show`       | `show_epic`    | `GET /api/epics/<id>`         | Returns one with its tasks               |
-| `btmux epic context`    | `epic_context` | `GET /api/epics/<id>/context` | Returns the context prompts quote        |
-| `btmux epic close`, …   | `close_epic`   | `POST /api/epics/<id>/action` | Closes, reopens, deletes, starts, cancels |
-| `btmux epic compact`    | `compact_epic` | `POST /api/epics/<id>/action` | Starts a compaction                      |
-| `btmux epic accept`, `discard` |         | `POST /api/epics/<id>/action` | Accepts or discards it                   |
+| `oodi epic create`     | `create_epic`  | `POST /api/epics`             | Creates an epic and its folder           |
+| `oodi epic list`       | `list_epics`   | `GET /api/epics`              | Lists epics with progress and docs       |
+| `oodi epic show`       | `show_epic`    | `GET /api/epics/<id>`         | Returns one with its tasks               |
+| `oodi epic context`    | `epic_context` | `GET /api/epics/<id>/context` | Returns the context prompts quote        |
+| `oodi epic close`, …   | `close_epic`   | `POST /api/epics/<id>/action` | Closes, reopens, deletes, starts, cancels |
+| `oodi epic compact`    | `compact_epic` | `POST /api/epics/<id>/action` | Starts a compaction                      |
+| `oodi epic accept`, `discard` |         | `POST /api/epics/<id>/action` | Accepts or discards it                   |
 |                         |                | `GET /api/epics/<id>/compaction` | Returns it with its diff              |
 |                         |                | `GET /api/epics/<id>/history` | Lists the folder's commits               |
 |                         |                | `GET /api/epics/<id>/history/<commit>` | Returns a commit's diff         |
-| `btmux epic planner E3 start` | `start_epic_planner` | `POST /api/epics/<id>/action` | Starts its planner           |
-| `btmux task list --epic E3` |          | `GET /api/tasks?epic=3`       | Lists one epic's tasks                   |
+| `oodi epic planner E3 start` | `start_epic_planner` | `POST /api/epics/<id>/action` | Starts its planner           |
+| `oodi task list --epic E3` |          | `GET /api/tasks?epic=3`       | Lists one epic's tasks                   |
 
 Actions over REST are `{"type": "close", "cancel_tasks": false, "force":
 false}`, `reopen`, `delete`, `start_all`, `cancel_all`, `include`,
@@ -348,7 +348,7 @@ reviewed, and for conflicts `resolutions` (`{"design.md": "current"}` or
 `"compacted"`) with `current`, the compaction's `conflicts_at`, and
 `discard` with its `number`. `POST /api/epics` and `create_epic` take
 `planner`, `planner_starts`, and `from_workspace`; if the epic is created
-but its planner doesn't start, the error's `X-Btmux-Epic` header gives the
+but its planner doesn't start, the error's `X-Oodi-Epic` header gives the
 epic's number. Epics, as tabs and `GET /api/epics` get them, carry
 `planner_pane`, the pane their planner's agent runs in while it runs.
 `POST /api/tasks` and `create_task` take `epic`, and the task action
@@ -359,7 +359,7 @@ which change it only if the rest succeeds.
 
 ```toml
 [epics]
-context-warn-tokens = 40000   # included docs' estimated tokens past which btmux warns; 0 is off
+context-warn-tokens = 40000   # included docs' estimated tokens past which oodi warns; 0 is off
 interface = "chat"            # the planner: "chat" or "terminal"; unset, as [tasks] interface says
 agent = "claude"              # the planner's agent; unset, [chat] default-agent
 notify-planner = true         # tell the planner when one of its epic's tasks finishes

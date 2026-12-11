@@ -1,4 +1,4 @@
-//! What REST, MCP, and the `btmux task` commands share to create and watch
+//! What REST, MCP, and the `oodi task` commands share to create and watch
 //! tasks, and the check that keeps tasks' agents from creating more.
 
 use std::collections::HashMap;
@@ -156,7 +156,7 @@ pub struct TaskSummary {
     pub attention: Option<Attention>,
     /// Tasks it starts after, once they are merged.
     pub dependencies: Vec<Dependency>,
-    /// Why btmux canceled it, as when a task it depends on was.
+    /// Why oodi canceled it, as when a task it depends on was.
     pub cancel_reason: Option<String>,
     /// Unix seconds.
     pub created_at: u64,
@@ -541,7 +541,7 @@ pub async fn wait(
 }
 
 /// Names the pane a CLI command runs in.
-pub const PANE_HEADER: &str = "x-btmux-pane";
+pub const PANE_HEADER: &str = "x-oodi-pane";
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TaskCaller {

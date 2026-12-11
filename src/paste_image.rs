@@ -107,7 +107,7 @@ pub async fn api_paste_image(
         };
         // The guest can't see the host's temp dir.
         let name = path.file_name().unwrap().to_string_lossy();
-        let guest_path = format!("/tmp/btmux-{name}");
+        let guest_path = format!("/tmp/oodi-{name}");
         let copied = crate::multipass::copy_in(&instance, &path, &guest_path);
         let _ = std::fs::remove_file(&path);
         copied
@@ -144,7 +144,7 @@ mod tests {
 
     #[test]
     fn quotes_pasted_paths_only_if_needed() {
-        let p = "/var/folders/x_y/T/btmux-1/paste-2.png";
+        let p = "/var/folders/x_y/T/oodi-1/paste-2.png";
         assert_eq!(pasted_path(Dialect::Posix, p), p);
         assert_eq!(
             pasted_path(Dialect::Posix, "/tmp/a b/paste.png"),

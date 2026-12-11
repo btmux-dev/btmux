@@ -1,8 +1,8 @@
--- LSP signature help, shown by btmux beside the cursor while typing a call.
+-- LSP signature help, shown by oodi beside the cursor while typing a call.
 local M = {}
 
 local api = vim.api
-local notify = require("btmux").notify
+local notify = require("oodi").notify
 
 local shown = false
 local generation = 0
@@ -11,7 +11,7 @@ local function hide()
   generation = generation + 1
   if shown then
     shown = false
-    notify("btmux_signature", vim.NIL)
+    notify("oodi_signature", vim.NIL)
   end
 end
 
@@ -34,7 +34,7 @@ local function show(result)
   local cursor = api.nvim_win_get_cursor(0)
   local pos = vim.fn.screenpos(0, cursor[1], cursor[2] + 1)
   shown = true
-  notify("btmux_signature", {
+  notify("oodi_signature", {
     label = sig.label,
     -- A substring or [start, end) UTF-16 offsets into the label.
     param = param and param.label or vim.NIL,
@@ -98,7 +98,7 @@ function M.setup(opts)
       end)
     )
   end
-  local group = api.nvim_create_augroup("btmux_signature", {})
+  local group = api.nvim_create_augroup("oodi_signature", {})
   -- Fires for every typed character, unlike TextChangedI, which waits for typeahead.
   api.nvim_create_autocmd("InsertCharPre", {
     group = group,
@@ -127,7 +127,7 @@ function M.setup(opts)
   if opts.keymap then
     vim.keymap.set("i", opts.keymap, function()
       M.request()
-    end, { desc = "Signature help (btmux)" })
+    end, { desc = "Signature help (oodi)" })
   end
 end
 

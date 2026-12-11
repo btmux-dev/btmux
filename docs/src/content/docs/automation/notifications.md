@@ -4,10 +4,10 @@ sidebar:
   order: 8
 ---
 
-`btmux send-notification` shows a notification in every connected client:
+`oodi send-notification` shows a notification in every connected client:
 
 ```sh
-btmux send-notification --level attention --body "All tests passed" "Build done"
+oodi send-notification --level attention --body "All tests passed" "Build done"
 ```
 
 `--level` is `info` (default), `success`, `attention`, or `error`. Every

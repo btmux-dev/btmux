@@ -16,4 +16,4 @@ export function adjacentSession<T extends { id: string; owner?: unknown }>(
 
 /** Why a system session can't be renamed. */
 export const SYSTEM_SESSION_TIP =
-  "btmux keeps this session for an epic and names it, so it can't be renamed. Windows and panes work as anywhere; killed, it comes back when needed.";
+  "oodi keeps this session for an epic and names it, so it can't be renamed. Windows and panes work as anywhere; killed, it comes back when needed.";

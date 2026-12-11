@@ -46,7 +46,7 @@ async function open(
   page.on('pageerror', (error) => errors.push(error.message));
   await page.addInitScript(
     ({ servers, failures, persistent, remotes, holdRemotes }) => {
-      if (persistent) localStorage.setItem('btmux-persistent', '1');
+      if (persistent) localStorage.setItem('oodi-persistent', '1');
       const state: LauncherWindow['launcherTest'] = { choices: servers, remotes, failures, calls: [], holdRemotes };
       Object.assign(window, {
         launcherTest: state,
@@ -117,8 +117,8 @@ try {
   // The keep-running choice is remembered and applies to automatic starts.
   const choose = await open(choices);
   await choose.getByRole('button', { name: 'Connect to default' }).waitFor();
-  assert(await choose.getByRole('radio', { name: 'Stop it when btmux quits' }).isChecked());
-  await choose.getByRole('radio', { name: 'Keep it running after btmux quits' }).check();
+  assert(await choose.getByRole('radio', { name: 'Stop it when oodi quits' }).isChecked());
+  await choose.getByRole('radio', { name: 'Keep it running after oodi quits' }).check();
   await choose.getByRole('button', { name: 'Start desktop server' }).click();
   assert.deepEqual((await calls(choose)).at(-1), {
     command: 'start_server',
@@ -126,7 +126,7 @@ try {
   });
   await choose.reload();
   await choose.getByRole('button', { name: 'Connect to default' }).waitFor();
-  assert(await choose.getByRole('radio', { name: 'Keep it running after btmux quits' }).isChecked());
+  assert(await choose.getByRole('radio', { name: 'Keep it running after oodi quits' }).isChecked());
   await choose.close();
   const remembered = await open([], {}, '', true);
   await remembered.getByRole('status').filter({ hasText: 'Starting the desktop server' }).waitFor();
@@ -141,7 +141,7 @@ try {
   await share.getByRole('button', { name: 'Connect to default' }).waitFor();
   const shareBox = share.getByRole('checkbox', { name: /Share it on my tailnet/ });
   assert(await shareBox.isDisabled());
-  await share.getByRole('radio', { name: 'Keep it running after btmux quits' }).check();
+  await share.getByRole('radio', { name: 'Keep it running after oodi quits' }).check();
   await shareBox.check();
   await share.getByRole('button', { name: 'Start desktop server' }).click();
   assert.deepEqual((await calls(share)).at(-1), {
@@ -152,7 +152,7 @@ try {
   await share.getByRole('button', { name: 'Connect to default' }).waitFor();
   assert(await shareBox.isChecked());
   // Kept checked but not sent for a server that stops with the app.
-  await share.getByRole('radio', { name: 'Stop it when btmux quits' }).check();
+  await share.getByRole('radio', { name: 'Stop it when oodi quits' }).check();
   assert(await shareBox.isDisabled());
   await share.getByRole('button', { name: 'Start desktop server' }).click();
   assert.deepEqual((await calls(share)).at(-1), {
@@ -163,7 +163,7 @@ try {
 
   const kept = { address: '127.0.0.1:9400', profile: 'desktop', url: 'http://127.0.0.1:9400/', bundled: false, desktop: true };
   const stopping = await open([kept, choices[0]], {}, '?return=switch');
-  await stopping.getByText('Keeps running after btmux quits').waitFor();
+  await stopping.getByText('Keeps running after oodi quits').waitFor();
   assert.equal(await stopping.getByRole('button', { name: /^Stop/ }).count(), 1);
   assert(await stopping.getByRole('button', { name: 'Start desktop server' }).isHidden());
   await stopping.getByRole('button', { name: 'Stop the desktop server' }).click();
@@ -200,7 +200,7 @@ try {
   assert(await problem());
   await tailnetPage.close();
   const unshared = await open([kept], {}, '?return=switch');
-  await unshared.getByText('Keeps running after btmux quits').waitFor();
+  await unshared.getByText('Keeps running after oodi quits').waitFor();
   assert(await unshared.locator('#desktop-tailnet').isHidden());
   assert(await unshared.getByRole('button', { name: 'Upgrade the desktop server' }).isHidden());
   await unshared.close();
@@ -279,7 +279,7 @@ try {
   const bundled = { address: '127.0.0.1:9300', profile: 'desktop', url: 'http://127.0.0.1:9300/', bundled: true, desktop: true };
   const switcher = await open([bundled], {}, '?return=switch');
   await switcher.getByRole('button', { name: 'Connect to the desktop server' }).waitFor();
-  assert.equal(await switcher.getByText('Stops when btmux quits').count(), 1);
+  assert.equal(await switcher.getByText('Stops when oodi quits').count(), 1);
   assert.equal(await switcher.getByRole('alert').isHidden(), true);
   await switcher.close();
   // Saved remote servers suppress the automatic start and list their state.
@@ -287,7 +287,7 @@ try {
   const down: Remote = { url: 'https://down.example', profile: 'work', version: null, error: 'Could not reach https://down.example.' };
   const remotes = await open([], {}, '', false, [box, down]);
   await remotes.getByRole('button', { name: `Connect to ${box.url}` }).waitFor();
-  await remotes.getByText('btmux · 0.0.175').waitFor();
+  await remotes.getByText('oodi · 0.0.175').waitFor();
   await remotes.getByText(down.error!).waitFor();
   assert.equal((await calls(remotes)).filter((call) => call.command === 'start_server').length, 0);
   assert(await remotes.getByRole('button', { name: 'Start desktop server' }).isEnabled());

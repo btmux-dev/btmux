@@ -1,5 +1,5 @@
 {
-  "name": "btmux-desktop",
+  "name": "oodi-desktop",
   "private": true,
   "scripts": {
     "dev": "tauri dev",

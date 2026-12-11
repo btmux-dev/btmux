@@ -105,7 +105,7 @@ pub fn webauthn(registration: &super::tunnel::Registration) -> Result<(Webauthn,
     let origin = Url::parse(&registration.public_url).map_err(|e| e.to_string())?;
     // User verification is always required; no subdomains, no other ports.
     let webauthn = WebauthnBuilder::new(&registration.hostname, &origin)
-        .and_then(|builder| builder.rp_name("btmux").build())
+        .and_then(|builder| builder.rp_name("oodi").build())
         .map_err(|e| format!("passkeys for {}: {e}", registration.hostname))?;
     Ok((webauthn, origin))
 }
@@ -285,7 +285,7 @@ impl Passkeys {
         };
         let (options, state) = self
             .webauthn
-            .start_passkey_registration(user_id, "btmux", &self.hostname, Some(exclude))
+            .start_passkey_registration(user_id, "oodi", &self.hostname, Some(exclude))
             .map_err(Refusal::from)?;
         let id = session::random_id();
         let mut registrations = self.registrations.lock().unwrap();
@@ -339,7 +339,7 @@ impl Passkeys {
                 return Err(Refusal(StatusCode::INTERNAL_SERVER_ERROR, error));
             }
         }
-        tracing::info!(label, "btmux connect: passkey enrolled");
+        tracing::info!(label, "oodi connect: passkey enrolled");
         self.publish();
         self.notify(format!("A passkey was added: {label}"));
         Ok(self
@@ -361,7 +361,7 @@ impl Passkeys {
             .collect();
         if passkeys.is_empty() {
             return Err(Refusal::unauthorized(
-                "No passkey is enrolled on this machine yet. Run `btmux connect-enroll` there.",
+                "No passkey is enrolled on this machine yet. Run `oodi connect-enroll` there.",
             ));
         }
         let (options, state) = self
@@ -424,11 +424,11 @@ impl Passkeys {
         // A failed write keeps the old counter on disk, which only makes the
         // next check stricter.
         if let Err(error) = self.save(&store) {
-            tracing::warn!("btmux connect: {error}");
+            tracing::warn!("oodi connect: {error}");
         }
         drop(store);
         self.publish();
-        tracing::info!(label, "btmux connect: signed in");
+        tracing::info!(label, "oodi connect: signed in");
         Ok(self
             .keys
             .read()
@@ -496,8 +496,8 @@ impl Passkeys {
                 &format!(
                     "<h1>Add a passkey for {hostname}</h1>\
                      <p>No passkey is enrolled on this machine yet. Open the enrollment link \
-                     that <code>btmux connect</code> printed, or make a new one on the machine: \
-                     run <code>btmux connect-enroll</code>, or use Settings → Connect → Add a \
+                     that <code>oodi connect</code> printed, or make a new one on the machine: \
+                     run <code>oodi connect-enroll</code>, or use Settings → Connect → Add a \
                      passkey.</p>"
                 ),
             );
@@ -563,7 +563,7 @@ fn too_many_passkeys() -> Refusal {
         StatusCode::CONFLICT,
         format!(
             "This machine already has {MAX_PASSKEYS} passkeys, the most it allows. \
-             Remove one with `btmux connect-passkeys --remove` there."
+             Remove one with `oodi connect-passkeys --remove` there."
         ),
     )
 }
@@ -579,7 +579,7 @@ impl Refusal {
 
 impl From<WebauthnError> for Refusal {
     fn from(error: WebauthnError) -> Self {
-        tracing::debug!("btmux connect: passkey ceremony failed: {error:?}");
+        tracing::debug!("oodi connect: passkey ceremony failed: {error:?}");
         Self(
             StatusCode::UNAUTHORIZED,
             "The passkey wasn't accepted.".into(),
@@ -608,7 +608,7 @@ fn page(title: &str, body: &str) -> Response {
     let html = format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-         <title>{title} · btmux</title><style>{STYLE}</style>\
+         <title>{title} · oodi</title><style>{STYLE}</style>\
          <script src=\"/connect/signin.js\" defer></script></head>\
          <body><main>{body}<p id=\"status\" role=\"status\"></p></main></body></html>"
     );
@@ -654,7 +654,7 @@ pub fn public_route(method: &axum::http::Method, path: &str) -> bool {
 
 fn passkeys(auth: &Auth) -> Result<&Arc<Passkeys>, Refusal> {
     auth.passkeys()
-        .ok_or_else(|| Refusal(StatusCode::NOT_FOUND, "btmux connect isn't set up.".into()))
+        .ok_or_else(|| Refusal(StatusCode::NOT_FOUND, "oodi connect isn't set up.".into()))
 }
 
 fn signed_in(cookie: String) -> Response {
@@ -875,7 +875,7 @@ pub fn routes(auth: Arc<Auth>) -> Router {
         .with_state(auth)
 }
 
-/// `btmux connect-enroll`: print a one-time enrollment link.
+/// `oodi connect-enroll`: print a one-time enrollment link.
 pub async fn enroll_cli(profile: Option<&str>) -> i32 {
     let response = crate::api_client::request(
         profile,
@@ -896,13 +896,13 @@ pub async fn enroll_cli(profile: Option<&str>) -> i32 {
             0
         }
         Err(error) => {
-            eprintln!("btmux: {error}");
+            eprintln!("oodi: {error}");
             1
         }
     }
 }
 
-/// `btmux connect-passkeys`: list passkeys, remove one, or sign out everywhere.
+/// `oodi connect-passkeys`: list passkeys, remove one, or sign out everywhere.
 #[derive(clap::Args, Clone, Debug)]
 pub struct PasskeysArgs {
     /// Remove the passkey with this ID; its sessions end.
@@ -925,7 +925,7 @@ pub async fn passkeys_cli(args: &PasskeysArgs, profile: Option<&str>) -> i32 {
             timeout,
         )
         .await
-        .map(|_| eprintln!("btmux: removed"))
+        .map(|_| eprintln!("oodi: removed"))
     } else if args.sign_out_everywhere {
         crate::api_client::request(
             profile,
@@ -935,7 +935,7 @@ pub async fn passkeys_cli(args: &PasskeysArgs, profile: Option<&str>) -> i32 {
             timeout,
         )
         .await
-        .map(|_| eprintln!("btmux: every relayed session ended"))
+        .map(|_| eprintln!("oodi: every relayed session ended"))
     } else {
         crate::api_client::request(profile, Method::GET, "/api/connect/passkeys", None, timeout)
             .await
@@ -944,7 +944,7 @@ pub async fn passkeys_cli(args: &PasskeysArgs, profile: Option<&str>) -> i32 {
     match result {
         Ok(()) => 0,
         Err(error) => {
-            eprintln!("btmux: {error}");
+            eprintln!("oodi: {error}");
             1
         }
     }
@@ -955,7 +955,7 @@ mod tests {
     use super::*;
 
     fn passkeys() -> (Passkeys, PathBuf) {
-        let dir = std::env::temp_dir().join(format!("btmux-passkeys-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-passkeys-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         (passkeys_in(&dir), dir)
     }
@@ -966,8 +966,8 @@ mod tests {
             relay: "relay.test:4433".into(),
             relay_name: "relay.test".into(),
             relay_ca: String::new(),
-            hostname: "laptop.btmux.test".into(),
-            public_url: "https://laptop.btmux.test".into(),
+            hostname: "laptop.oodi.test".into(),
+            public_url: "https://laptop.oodi.test".into(),
             token: String::new(),
             cert: String::new(),
             key: String::new(),
@@ -1046,7 +1046,7 @@ mod tests {
             #[command(flatten)]
             args: PasskeysArgs,
         }
-        let cli = Cli::try_parse_from(["btmux", "--remove", "-fAbc_123"]).unwrap();
+        let cli = Cli::try_parse_from(["oodi", "--remove", "-fAbc_123"]).unwrap();
         assert_eq!(cli.args.remove.as_deref(), Some("-fAbc_123"));
     }
 
@@ -1056,7 +1056,7 @@ mod tests {
         let (code, url) = passkeys.issue_code();
         assert_eq!(
             url,
-            format!("https://laptop.btmux.test/connect/enroll#code={code}")
+            format!("https://laptop.oodi.test/connect/enroll#code={code}")
         );
         assert!(passkeys.register_start(&code).is_ok());
         assert!(passkeys.register_start(&code).is_err());

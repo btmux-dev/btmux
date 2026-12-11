@@ -17,7 +17,7 @@ export function PaneWidget({ kind, ...props }: PaneWidgetProps & { kind: WidgetK
   return <PaneInput {...props} />;
 }
 
-/** `btmux confirm`: a question with Yes and No at the pane's cursor. */
+/** `oodi confirm`: a question with Yes and No at the pane's cursor. */
 function PaneConfirm(props: PaneWidgetProps) {
   const { term } = props;
   const widget = usePaneWidget<Extract<WidgetRequest, { type: 'confirm' }>>(props);
@@ -82,7 +82,7 @@ function PaneConfirm(props: PaneWidgetProps) {
   );
 }
 
-/** `btmux input`: a line of text at the pane's cursor. */
+/** `oodi input`: a line of text at the pane's cursor. */
 function PaneInput(props: PaneWidgetProps) {
   const { term } = props;
   const widget = usePaneWidget<Extract<WidgetRequest, { type: 'input' }>>(props);

@@ -525,8 +525,8 @@ pub async fn remove_at(state: &AppState, dir: &Path, force: bool) -> Result<Remo
         for &id in &panes {
             let pane = mgr.find_pane(id).unwrap();
             if let Some(program) = pane.pty.foreground_program() {
-                // The `btmux remove-worktree` asking for this.
-                if program != "btmux" {
+                // The `oodi remove-worktree` asking for this.
+                if program != "oodi" {
                     return Err(Error::Conflict(format!(
                         "A pane in {} is running {program}",
                         target.root.display()
@@ -758,7 +758,7 @@ mod tests {
 
     impl Repo {
         fn new() -> Self {
-            let dir = std::env::temp_dir().join(format!("btmux-worktree-{}", Uuid::new_v4()));
+            let dir = std::env::temp_dir().join(format!("oodi-worktree-{}", Uuid::new_v4()));
             std::fs::create_dir_all(dir.join("proj")).unwrap();
             // Spelled as worktree roots (`TEMP` may hold 8.3 names).
             let dir = crate::pane_git::real_path(&dir);

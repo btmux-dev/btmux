@@ -1,23 +1,23 @@
 #!/usr/bin/env bash
 # A fake coding agent, also run as `codex`, so browser tests never start a real
 # one. It lists models; otherwise, outside a task step, it exits 2. In one, it
-# saves its arguments in $BTMUX_FAKE_AGENTS, does what the prompt asks, reports
-# with `btmux task report`, and then, as an interactive agent, takes pasted
-# prompts. A reviewer waits while $BTMUX_FAKE_AGENTS/ask exists, as if for the
-# user's answer, and an implementer while $BTMUX_FAKE_AGENTS/hold-implementer
+# saves its arguments in $OODI_FAKE_AGENTS, does what the prompt asks, reports
+# with `oodi task report`, and then, as an interactive agent, takes pasted
+# prompts. A reviewer waits while $OODI_FAKE_AGENTS/ask exists, as if for the
+# user's answer, and an implementer while $OODI_FAKE_AGENTS/hold-implementer
 # does, before it changes anything. One that fixes stops without reporting, until reminded, if
-# $BTMUX_FAKE_AGENTS/stall exists. Asked to fix failed checks, it adds ci-fixed.txt, which the
-# fake `gh` passes, unless $BTMUX_FAKE_AGENTS/flaky exists. Asked to resolve
+# $OODI_FAKE_AGENTS/stall exists. Asked to fix failed checks, it adds ci-fixed.txt, which the
+# fake `gh` passes, unless $OODI_FAKE_AGENTS/flaky exists. Asked to resolve
 # conflicts, it runs the prompt's fetch and merge and keeps both sides. A planner
 # reports a plan, and a plan reviewer finds something when the planner revises.
 # An epic's planner creates tasks (allowed and refused ones) and records the
 # news of finished tasks in planner-news.
 # Status comes from hooks, as for real agents, and each turn reports its model
 # in telemetry: the one asked for, or the default, with Claude's as resolved.
-# With $BTMUX_FAKE_AGENTS/no-models, it lists no models.
+# With $OODI_FAKE_AGENTS/no-models, it lists no models.
 # Headless, as chats run it, it is lib/fake-chat.ts.
 set -euo pipefail
-dir="${BTMUX_FAKE_AGENTS:-}"
+dir="${OODI_FAKE_AGENTS:-}"
 if [ "${1:-}" = --version ]; then
   if [ "${FAKE_AGENT_NAME:-claude}" = codex ]; then
     echo "codex-cli 0.173.0"
@@ -59,17 +59,17 @@ fi
 if [ -z "$dir" ] || [ $# -eq 0 ]; then exit 2; fi
 prompt="${*: -1}"
 name="${FAKE_AGENT_NAME:-claude}"
-epic=$(printf '%s\n' "$prompt" | sed -n 's/.*You are the planner of btmux epic E\([0-9][0-9]*\).*/\1/p' | head -n 1)
-task=${FAKE_TASK:-$(printf '%s\n' "$prompt" | sed -n 's/.*btmux task \([0-9][0-9]*\).*/\1/p' | head -n 1)}
+epic=$(printf '%s\n' "$prompt" | sed -n 's/.*You are the planner of oodi epic E\([0-9][0-9]*\).*/\1/p' | head -n 1)
+task=${FAKE_TASK:-$(printf '%s\n' "$prompt" | sed -n 's/.*oodi task \([0-9][0-9]*\).*/\1/p' | head -n 1)}
 [ -n "$task$epic" ] || exit 2
 mkdir -p "$dir"
 printf "%s\n" "$name" "$@" >"$dir/$name-$$.args"
-report() { "$BTMUX_BIN" task report "$1" --step "$step" "$2"; }
-# Status hooks, as `btmux skill setup` installs them.
+report() { "$OODI_BIN" task report "$1" --step "$step" "$2"; }
+# Status hooks, as `oodi skill setup` installs them.
 hook() {
-  curl -sS --fail -X POST -H "X-Btmux-Agent-Pid: $$" -H "Authorization: Bearer $BTMUX_AUTH_TOKEN" \
+  curl -sS --fail -X POST -H "X-Oodi-Agent-Pid: $$" -H "Authorization: Bearer $OODI_AUTH_TOKEN" \
     -H 'Content-Type: application/json' --data-binary "{\"hook_event_name\":\"$1\",\"session_id\":\"fake-$$\"${2:-}}" \
-    "$BTMUX_API_URL/api/panes/$BTMUX_PANE_ID/notify" >/dev/null
+    "$OODI_API_URL/api/panes/$OODI_PANE_ID/notify" >/dev/null
 }
 
 model=''
@@ -92,28 +92,28 @@ telemetry() {
   local now turn
   now=$(bun -e 'process.stdout.write(String(BigInt(Date.now()) * 1_000_000n))')
   turn="{\"key\":\"turn\",\"value\":{\"stringValue\":\"$$-$RANDOM\"}}"
-  curl -sS --fail -X POST -H "Authorization: Bearer $BTMUX_AUTH_TOKEN" -H 'Content-Type: application/json' \
+  curl -sS --fail -X POST -H "Authorization: Bearer $OODI_AUTH_TOKEN" -H 'Content-Type: application/json' \
     --data-binary "{\"resourceLogs\":[{\"scopeLogs\":[{\"logRecords\":[{\"timeUnixNano\":\"$now\",\"attributes\":[$record,{\"key\":\"model\",\"value\":{\"stringValue\":\"$model\"}},$turn]},{\"timeUnixNano\":\"$now\",\"attributes\":[{\"key\":\"event.name\",\"value\":{\"stringValue\":\"$tool\"}},$turn]}]}]}]}" \
-    "$BTMUX_API_URL/api/panes/$BTMUX_PANE_ID/telemetry/v1/logs" >/dev/null || true
+    "$OODI_API_URL/api/panes/$OODI_PANE_ID/telemetry/v1/logs" >/dev/null || true
 }
 
 turn() {
-  step=$(printf '%s\n' "$1" | sed -n 's/.*btmux task report [a-z]* --step \([0-9][0-9]*\).*/\1/p' | head -n 1)
+  step=$(printf '%s\n' "$1" | sed -n 's/.*oodi task report [a-z]* --step \([0-9][0-9]*\).*/\1/p' | head -n 1)
   hook UserPromptSubmit
   telemetry
   case "$1" in
-  *"You are the planner of btmux epic"*)
-    # A draft in its epic, one in $BTMUX_FAKE_AGENTS/other-epic's, and a started task.
-    echo "$BTMUX_PANE_ID" >"$dir/epic-planner-pane"
-    "$BTMUX_BIN" task create --epic "E$epic" --draft --repo "$PWD" Planned -- "Do the first part." \
+  *"You are the planner of oodi epic"*)
+    # A draft in its epic, one in $OODI_FAKE_AGENTS/other-epic's, and a started task.
+    echo "$OODI_PANE_ID" >"$dir/epic-planner-pane"
+    "$OODI_BIN" task create --epic "E$epic" --draft --repo "$PWD" Planned -- "Do the first part." \
       >"$dir/planner-draft" 2>&1 || true
-    "$BTMUX_BIN" task create --epic "$(cat "$dir/other-epic")" --draft --repo "$PWD" Elsewhere -- x \
+    "$OODI_BIN" task create --epic "$(cat "$dir/other-epic")" --draft --repo "$PWD" Elsewhere -- x \
       >"$dir/planner-elsewhere" 2>&1 || true
     # Renamed into place, as the test waits for it to exist.
-    "$BTMUX_BIN" task create --epic "E$epic" --repo "$PWD" Started -- x >"$dir/planner-start.tmp" 2>&1 || true
+    "$OODI_BIN" task create --epic "E$epic" --repo "$PWD" Started -- x >"$dir/planner-start.tmp" 2>&1 || true
     mv "$dir/planner-start.tmp" "$dir/planner-start"
     ;;
-  *"finished since you last heard from btmux"*)
+  *"finished since you last heard from oodi"*)
     { cat "$dir/planner-news" 2>/dev/null || true; printf '%s\n' "$1"; } >"$dir/planner-news.tmp"
     mv "$dir/planner-news.tmp" "$dir/planner-news"
     ;;
@@ -121,23 +121,23 @@ turn() {
     report done "Decided and noted it."
     ;;
   *"problems in your plan"*)
-    echo "$BTMUX_PANE_ID" >>"$dir/planner-panes"
+    echo "$OODI_PANE_ID" >>"$dir/planner-panes"
     report done "1. Add hello.txt greeting the world."
     ;;
   *"You are the planner"*)
-    echo "$BTMUX_PANE_ID" >>"$dir/planner-panes"
+    echo "$OODI_PANE_ID" >>"$dir/planner-panes"
     while [ -e "$dir/hold-plan" ]; do sleep 0.1; done
     report done "1. Add hello.txt."
     ;;
   *"You are the plan reviewer"*)
-    echo "$BTMUX_PANE_ID" >"$dir/plan-reviewer-pane"
+    echo "$OODI_PANE_ID" >"$dir/plan-reviewer-pane"
     case "$1" in
     *"findings for the planner"*) report findings "1. Greet the world, not nobody." ;;
     *) report done "1. Add hello.txt greeting the world. Changed: the greeting." ;;
     esac
     ;;
   *"Now implement your plan"*)
-    echo "$BTMUX_PANE_ID" >>"$dir/planner-panes"
+    echo "$OODI_PANE_ID" >>"$dir/planner-panes"
     git branch -m "$task-planned"
     echo "Hello, world." >planned.txt
     git add planned.txt
@@ -180,13 +180,13 @@ turn() {
     ;;
   *"You are the implementer"*)
     # The CLI names its pane; a bare request is traced to it.
-    "$BTMUX_BIN" task create Another -- more >"$dir/create-cli" 2>&1 || true
-    curl -sS -H "Authorization: Bearer $BTMUX_AUTH_TOKEN" -H 'Content-Type: application/json' \
+    "$OODI_BIN" task create Another -- more >"$dir/create-cli" 2>&1 || true
+    curl -sS -H "Authorization: Bearer $OODI_AUTH_TOKEN" -H 'Content-Type: application/json' \
       --data-binary '{"title":"Another","repo":"/x","implementer":{"cli":"claude"}}' \
-      "$BTMUX_API_URL/api/tasks" >"$dir/create-curl" 2>&1 || true
+      "$OODI_API_URL/api/tasks" >"$dir/create-curl" 2>&1 || true
     mcp() {
-      curl -sS -H "Authorization: Bearer $BTMUX_AUTH_TOKEN" -H 'Content-Type: application/json' \
-        -H 'Accept: application/json, text/event-stream' "$BTMUX_API_URL/mcp" --data-binary "$@" 2>&1
+      curl -sS -H "Authorization: Bearer $OODI_AUTH_TOKEN" -H 'Content-Type: application/json' \
+        -H 'Accept: application/json, text/event-stream' "$OODI_API_URL/mcp" --data-binary "$@" 2>&1
     }
     session=$(mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}' \
       -D - -o /dev/null | tr -d '\r' | sed -n 's/^mcp-session-id: //p')
@@ -194,9 +194,9 @@ turn() {
     mcp '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"create_task","arguments":{"title":"Another","repo":"/x","implementer":{"cli":"claude"}}}}' \
       -H "Mcp-Session-Id: $session" >"$dir/create-mcp" || true
     bun - >"$dir/create-ws" 2>&1 <<'JS' || true
-const url = process.env.BTMUX_API_URL.replace(/^http/, 'ws');
+const url = process.env.OODI_API_URL.replace(/^http/, 'ws');
 const socket = new WebSocket(`${url}/ws/control`, {
-  headers: { Authorization: `Bearer ${process.env.BTMUX_AUTH_TOKEN}` },
+  headers: { Authorization: `Bearer ${process.env.OODI_AUTH_TOKEN}` },
 });
 const timeout = setTimeout(() => { console.error('No command result'); socket.close(); }, 10_000);
 socket.onopen = () => socket.send(JSON.stringify({
@@ -220,7 +220,7 @@ JS
     report done "Adds hello.txt."
     ;;
   *"Don't change any files"*)
-    echo "$BTMUX_PANE_ID" >"$dir/reviewer-pane"
+    echo "$OODI_PANE_ID" >"$dir/reviewer-pane"
     if [ -e "$dir/ask" ]; then
       hook PermissionRequest ',"tool_name":"AskUserQuestion","tool_input":{"description":"Which greeting?"}'
       echo "Which greeting?"
@@ -231,7 +231,7 @@ JS
     ;;
   *reviewer*)
     echo "Reviewed." >>hello.txt
-    # Left uncommitted: btmux commits it.
+    # Left uncommitted: oodi commits it.
     if [ -e "$dir/stall" ]; then
       rm "$dir/stall"
       echo "Is this fine?"

@@ -1,1 +1,0 @@
-require("btmux.theme").load()

@@ -91,7 +91,7 @@ pub fn spawn(state: AppState) {
 
 /// At startup, restarts steps whose agent didn't survive: after a restart,
 /// panes come back with a fresh shell, or none until a tab attaches. After
-/// `btmux upgrade` agents still run, and their steps go on.
+/// `oodi upgrade` agents still run, and their steps go on.
 pub(super) async fn resume_interrupted(state: &AppState) {
     let (tasks, stopped) = {
         let mgr = state.read().await;
@@ -276,7 +276,7 @@ impl Runner {
                 ) {
                     if !git::holds_branch(Path::new(root), branch, head).await {
                         return Err(format!(
-                            "Merged without the newest commits on {branch}, so btmux keeps it. \
+                            "Merged without the newest commits on {branch}, so oodi keeps it. \
 Retry once they're elsewhere, or choose Clean up, which keeps the branch."
                         ));
                     }
@@ -284,7 +284,7 @@ Retry once they're elsewhere, or choose Clean up, which keeps the branch."
                 // Not forced: edits made in the worktree meanwhile wait for the user.
                 clean_up(state, task, false, false).await.map_err(|error| {
                     format!(
-                        "Merged, but btmux can't remove the worktree: {error}. Retry once that's \
+                        "Merged, but oodi can't remove the worktree: {error}. Retry once that's \
 resolved, or choose Clean up to discard the worktree's changes."
                     )
                 })?;
@@ -415,7 +415,7 @@ resolved, or choose Clean up to discard the worktree's changes."
         }
         tracing::warn!("task #{id}: can't remind its agent: {error}");
         let message = format!(
-            "The agent stopped without reporting, and btmux couldn't remind it: {error}. Clear \
+            "The agent stopped without reporting, and oodi couldn't remind it: {error}. Clear \
 its input with Ctrl+U in the pane, or submit it."
         );
         watch.unsent = Some(message.clone());
@@ -657,7 +657,7 @@ its input with Ctrl+U in the pane, or submit it."
                 Ok(Some(false))
             )
         {
-            // Not one btmux took back meanwhile, or is taking back.
+            // Not one oodi took back meanwhile, or is taking back.
             let owned = state.read().await.tasks.update(task.id, |task| {
                 let owned = task.merge_requested_at == requested && !task.merge_in_flight;
                 if owned {
@@ -669,7 +669,7 @@ its input with Ctrl+U in the pane, or submit it."
                 return Ok(());
             }
             return Err(format!(
-                "{} dropped the merge btmux asked for, such as after its merge queue's \
+                "{} dropped the merge oodi asked for, such as after its merge queue's \
 checks failed. Retry, or merge again, once that's resolved.",
                 pr.forge.name()
             ));
@@ -864,7 +864,7 @@ async fn unreachable(state: &AppState, task: &Task, error: String) {
     attend(state, task, Some(need)).await;
 }
 
-/// Turns off the auto-merge a merge btmux asked for left on.
+/// Turns off the auto-merge a merge oodi asked for left on.
 pub async fn disarm(state: &AppState, task: &Placed) -> Result<(), String> {
     let Some(pr) = task
         .pr
@@ -971,7 +971,7 @@ pub fn review_again(task: &mut Task) {
 }
 
 /// Before a review added once the pull request was ready: turns off the
-/// merge btmux requested and drafts the pull request again if btmux marked it
+/// merge oodi requested and drafts the pull request again if oodi marked it
 /// ready. Returns whether the review can proceed.
 async fn redraft(state: &AppState, task: &Placed, index: usize) -> Result<bool, String> {
     let marked_ready = task.marked_ready == Some(true);
@@ -1040,7 +1040,7 @@ async fn disable_auto(state: &AppState, task: &Placed, pr: &TaskPr) -> Result<()
     git::pr_disable_auto(&shell, &task.dir()?, pr.forge, &pr.url).await
 }
 
-/// Stops the forge merging `seen`, as btmux asked it to: turns off its
+/// Stops the forge merging `seen`, as oodi asked it to: turns off its
 /// auto-merge, else takes it out of the merge queue. Callers record it.
 async fn withdraw(state: &AppState, task: &Placed, seen: &mut TaskPr) -> Result<(), String> {
     if seen.auto_merge {
@@ -1055,7 +1055,7 @@ async fn withdraw(state: &AppState, task: &Placed, seen: &mut TaskPr) -> Result<
 
 pub const ALREADY_MERGED: &str = "The pull request has already merged";
 
-/// Takes back a merge btmux asked for, which the forge may still carry out,
+/// Takes back a merge oodi asked for, which the forge may still carry out,
 /// for a task to be merged by hand. The caller holds its merge claim and
 /// records the result.
 pub async fn withdraw_merge(state: &AppState, task: &Placed) -> Result<(), String> {
@@ -1208,7 +1208,7 @@ async fn setup(state: &AppState, task: &Placed) -> Result<(), String> {
 }
 
 /// Starts the step's agent: a follow-up goes to the implementer (or planner)
-/// still running, anything else to a new pane, whose shell runs `btmux task
+/// still running, anything else to a new pane, whose shell runs `oodi task
 /// run-agent`.
 async fn launch(state: &AppState, task: &Placed, index: usize) -> Result<(), String> {
     let step = &task.steps[index];
@@ -1275,7 +1275,7 @@ or press Enter there and mark the step done once it is."
                     }
                     Err(e) => {
                         let message = format!(
-                            "Can't prompt the {role} yet: {e}. btmux tries again; close its \
+                            "Can't prompt the {role} yet: {e}. oodi tries again; close its \
 pane to start a new {role}."
                         );
                         let need = (AttentionReason::Blocked, Some(message), Some(pane));
@@ -1620,7 +1620,7 @@ retry, or cancel the task.";
                 .map(|r| r.summary.as_str())
                 .unwrap_or("");
             // No `#`, which forges would link to another issue or pull request.
-            let body = format!("{summary}\n\n---\nbtmux task {}", task.id);
+            let body = format!("{summary}\n\n---\noodi task {}", task.id);
             let base = task.base().ok_or("The task has no base branch")?;
             pr = Some(
                 git::pr_create(&shell, &worktree, &repo, &branch, base, &task.title, &body).await?,
@@ -2442,7 +2442,7 @@ mod tests {
         assert!(runner.remind(&state, &task, 0, need()).await.is_none());
         assert!(get(&state, task.id).await.steps[0].reminded);
 
-        // After a restart, btmux can't tell.
+        // After a restart, oodi can't tell.
         let (mut runner, state, task, _) = stalled().await;
         runner.watches.get_mut(&(task.id, 0)).unwrap().typed = None;
         assert!(runner.remind(&state, &task, 0, need()).await.is_some());
@@ -2931,7 +2931,7 @@ mod tests {
     /// A repository on `main` with a worktree on `task-1`, whose task has
     /// reported its implementation. The window's shell is elsewhere.
     async fn repository() -> (PathBuf, AppState, TaskId) {
-        let parent = std::env::temp_dir().join(format!("btmux-task-run-{}", Uuid::new_v4()));
+        let parent = std::env::temp_dir().join(format!("oodi-task-run-{}", Uuid::new_v4()));
         let repo = parent.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
         let parent = crate::pane_git::real_path(&parent);
@@ -3029,7 +3029,7 @@ mod tests {
         let mut spec = crate::tasks::tests::spec();
         // Setup would fail here, asking for attention.
         spec.repo = std::env::temp_dir()
-            .join(format!("btmux-missing-{}", Uuid::new_v4()))
+            .join(format!("oodi-missing-{}", Uuid::new_v4()))
             .to_string_lossy()
             .into_owned();
         let request = crate::tasks::TaskRequest::Explicit(spec.clone());
@@ -3053,7 +3053,7 @@ mod tests {
         let mut spec = crate::tasks::tests::spec();
         // Setup would fail here, asking for attention.
         spec.repo = std::env::temp_dir()
-            .join(format!("btmux-missing-{}", Uuid::new_v4()))
+            .join(format!("oodi-missing-{}", Uuid::new_v4()))
             .to_string_lossy()
             .into_owned();
         let request = TaskRequest::Explicit(spec.clone());
@@ -3478,7 +3478,7 @@ mod tests {
             judge_checks(&once, &pr("b", failure), 0, 3, 2010),
             Checks::Fix
         );
-        // Long after, a head btmux didn't push (the user's) counts.
+        // Long after, a head oodi didn't push (the user's) counts.
         assert_eq!(
             judge_checks(&once, &pr("z", failure), 0, 3, 9000),
             Checks::Fix
@@ -3566,7 +3566,7 @@ mod tests {
             judge_checks(&task, &pr("b", success), 0, 3, 2000 + SETTLE),
             Checks::Passed
         );
-        // Someone else's push, long after btmux's.
+        // Someone else's push, long after oodi's.
         let none = pr("z", None);
         let seen = 9000;
         assert_eq!(

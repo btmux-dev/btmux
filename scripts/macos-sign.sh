@@ -26,9 +26,9 @@ if [[ $identity == "-" && $notarizing == true ]]; then
 fi
 
 if [[ $identity == "-" ]]; then
-    codesign --force --sign - --identifier com.btmux.cli "$binary"
+    codesign --force --sign - --identifier com.oodi-dev.cli "$binary"
 else
-    codesign --force --options runtime --timestamp --sign "$identity" --identifier com.btmux.cli "$binary"
+    codesign --force --options runtime --timestamp --sign "$identity" --identifier com.oodi-dev.cli "$binary"
 fi
 codesign --verify --strict --verbose=1 "$binary"
 

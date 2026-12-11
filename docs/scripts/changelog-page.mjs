@@ -34,7 +34,7 @@ export function generateChangelogPage(repo) {
     });
   const page = `---
 title: "Changelog"
-description: "Notable changes in each btmux release."
+description: "Notable changes in each oodi release."
 editUrl: "${repo}/edit/main/CHANGELOG.md"
 sidebar:
   order: 3

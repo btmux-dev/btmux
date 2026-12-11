@@ -84,7 +84,7 @@ export function AppFrame({ children, send }: { children: ReactNode; send: (messa
   );
   const [collapsed, setCollapsed] = useState(() => {
     try {
-      return localStorage.getItem('btmux-nav-collapsed') !== 'false';
+      return localStorage.getItem('oodi-nav-collapsed') !== 'false';
     } catch {
       return true;
     }
@@ -137,7 +137,7 @@ export function AppFrame({ children, send }: { children: ReactNode; send: (messa
   const nextAppearance = APPEARANCES[(appearanceIndex + 1) % APPEARANCES.length];
   const animations = getAnimations(config);
   const update = useStore((state) => state.updateStatus);
-  const updateLabel = update?.state === 'available' ? `btmux ${update.latest} is available` : null;
+  const updateLabel = update?.state === 'available' ? `oodi ${update.latest} is available` : null;
   const newSession = () => {
     closeSurfaces();
     setOverlay({ mode: 'prompt', title: 'New session', value: '', action: 'new-session' });
@@ -220,12 +220,12 @@ export function AppFrame({ children, send }: { children: ReactNode; send: (messa
             onCollapsedChange: (value) => {
               setCollapsed(value);
               try {
-                localStorage.setItem('btmux-nav-collapsed', String(value));
+                localStorage.setItem('oodi-nav-collapsed', String(value));
               } catch {}
             },
           }}
           // Collapsed, the iconless heading renders nothing but SideNav would still pad it.
-          header={collapsed ? undefined : <SideNavHeading heading="btmux" className="btm-brand" />}
+          header={collapsed ? undefined : <SideNavHeading heading="oodi" className="btm-brand" />}
           // Pinned above the scrolling nav body while that leaves it room.
           topContent={pinTop ? top : undefined}
           footer={statusScrolls ? undefined : <FrameStatus />}
@@ -267,13 +267,13 @@ export function AppFrame({ children, send }: { children: ReactNode; send: (messa
               />
               <span className="relative inline-flex">
                 <IconButton
-                  label={updateLabel ? `About btmux (${updateLabel})` : 'About btmux'}
-                  tooltip={updateLabel ? `About btmux: ${updateLabel}` : 'About btmux'}
+                  label={updateLabel ? `About oodi (${updateLabel})` : 'About oodi'}
+                  tooltip={updateLabel ? `About oodi: ${updateLabel}` : 'About oodi'}
                   variant="ghost"
                   icon={<Info />}
                   onClick={() => {
                     closeSurfaces();
-                    setOverlay({ mode: 'info', title: 'About btmux' });
+                    setOverlay({ mode: 'info', title: 'About oodi' });
                   }}
                 />
                 {updateLabel && (

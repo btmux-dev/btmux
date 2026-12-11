@@ -1,4 +1,4 @@
-//! The routes that manage tasks, for automation, and those `btmux task` uses
+//! The routes that manage tasks, for automation, and those `oodi task` uses
 //! from a task's panes: what agent to run, and its report when a step is done.
 //! The latter two are guest routes, so sandboxed panes can use them.
 
@@ -426,7 +426,7 @@ pub(crate) fn approval_flag(cli: AgentCli, args: &[String]) -> Option<&str> {
 /// agy's `--settings` for a session: the worktree's trust (see `trust.rs`)
 /// and, for Ask, agy's default mode, `agentMode: ""`, which no `--mode`
 /// selects. agy takes the last `--settings` only, so the user's own inline
-/// JSON gets the mode, and otherwise replaces btmux's.
+/// JSON gets the mode, and otherwise replaces oodi's.
 fn agy_session(
     args: &mut Vec<String>,
     permissions: Permissions,
@@ -460,7 +460,7 @@ fn agy_session(
     };
     let mut settings = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&value)
         .map_err(|_| {
-        "[tasks] agy-args gives --settings a file, so btmux can't set agy's default mode \
+        "[tasks] agy-args gives --settings a file, so oodi can't set agy's default mode \
              for this Ask task: give the settings as a JSON object instead"
             .to_string()
     })?;
@@ -631,7 +631,7 @@ async fn agent(State(state): State<AppState>, Path(pane_id): Path<Uuid>) -> Resp
         match crate::epics::context::prompt_file(
             &dir,
             &format!("task-{}-step-{}", task.id, index + 1),
-            &format!("an agent of btmux task {}", task.id),
+            &format!("an agent of oodi task {}", task.id),
             &prompt,
         )
         .await

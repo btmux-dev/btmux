@@ -1,4 +1,4 @@
-// btmux connect sign-up and passkey sign-in, end to end in Chromium with a
+// oodi connect sign-up and passkey sign-in, end to end in Chromium with a
 // virtual authenticator. Starts its own backend and a fake sign-up service,
 // which registers `localhost` (no relay; the hidden --connect-listen listener
 // stands in for the tunnel).
@@ -12,7 +12,7 @@ import type { CDPSession, Page } from 'playwright';
 import { launchBrowser, poll } from './browser-test-utils';
 
 const root = path.dirname(import.meta.dir);
-const binary = path.resolve(root, process.env.CARGO_TARGET_DIR ?? 'target', 'debug', 'btmux');
+const binary = path.resolve(root, process.env.CARGO_TARGET_DIR ?? 'target', 'debug', 'oodi');
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -28,9 +28,9 @@ function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
 
-const dir = mkdtempSync(path.join(tmpdir(), 'btmux-passkey-test-'));
+const dir = mkdtempSync(path.join(tmpdir(), 'oodi-passkey-test-'));
 const env: NodeJS.ProcessEnv = { ...process.env };
-for (const key of Object.keys(env)) if (key.startsWith('BTMUX_')) delete env[key];
+for (const key of Object.keys(env)) if (key.startsWith('OODI_')) delete env[key];
 for (const name of ['CONFIG', 'STATE', 'DATA', 'CACHE']) {
   const home = path.join(dir, name.toLowerCase());
   mkdirSync(home, { recursive: true });
@@ -41,8 +41,8 @@ const [port, relayedPort] = [await freePort(), await freePort()];
 const origin = `http://localhost:${relayedPort}`;
 
 function cli(...args: string[]) {
-  const result = spawnSync(binary, args, { env: { ...env, BTMUX_CONNECT_TOKEN: 'unused' }, encoding: 'utf8' });
-  assert(result.status === 0, `btmux ${args.join(' ')}: ${result.stderr}`);
+  const result = spawnSync(binary, args, { env: { ...env, OODI_CONNECT_TOKEN: 'unused' }, encoding: 'utf8' });
+  assert(result.status === 0, `oodi ${args.join(' ')}: ${result.stderr}`);
   return result.stdout.trim();
 }
 
@@ -84,9 +84,9 @@ try {
     {
       env: {
         ...env,
-        BTMUX_AUTH_TOKEN: token,
-        BTMUX_CONNECT_SERVICE: `http://127.0.0.1:${service.port}`,
-        BTMUX_CONNECT_ACME: 'none',
+        OODI_AUTH_TOKEN: token,
+        OODI_CONNECT_SERVICE: `http://127.0.0.1:${service.port}`,
+        OODI_CONNECT_ACME: 'none',
       },
       stdio: ['ignore', 'ignore', 'inherit'],
     },
@@ -132,7 +132,7 @@ try {
   const localOrigin = `http://127.0.0.1:${port}`;
   const localContext = await browser.newContext({
     // The browser's own prompt: any user name, the token as the password.
-    httpCredentials: { username: 'btmux', password: token, origin: localOrigin },
+    httpCredentials: { username: 'oodi', password: token, origin: localOrigin },
   });
   const local = await localContext.newPage();
   await local.goto(`${localOrigin}/`);
@@ -160,7 +160,7 @@ try {
   // The token never works over the relay, in any form.
   const bearer = await fetch(`${origin}/api/sessions`, { headers: { Authorization: `Bearer ${token}` } });
   assert(bearer.status === 401, `Bearer over the relay: ${bearer.status}`);
-  assert(bearer.headers.get('x-btmux-login') === 'passkey', 'the 401 should ask for a passkey');
+  assert(bearer.headers.get('x-oodi-login') === 'passkey', 'the 401 should ask for a passkey');
 
   // Enroll through a one-time link; the app opens signed in.
   const link = cli('connect-enroll');
@@ -175,7 +175,7 @@ try {
   await page.waitForFunction(() => document.body.innerText.includes('relayed-42'));
   const cookies = await context.cookies();
   assert(
-    cookies.some((c) => c.name === '__Host-btmux_session' && c.httpOnly && c.secure && c.sameSite === 'Strict'),
+    cookies.some((c) => c.name === '__Host-oodi_session' && c.httpOnly && c.secure && c.sameSite === 'Strict'),
     'expected a Strict, HttpOnly, Secure __Host- session cookie',
   );
 

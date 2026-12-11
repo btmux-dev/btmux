@@ -158,7 +158,7 @@ async fn discover_servers(
         Ok::<_, String>(servers)
     })
     .await
-    .map_err(|_| "Could not look for running btmux servers.".to_string())??;
+    .map_err(|_| "Could not look for running oodi servers.".to_string())??;
     let (servers, choices): (Vec<_>, Vec<_>) = discovered
         .into_iter()
         .map(|found| {
@@ -255,7 +255,7 @@ fn watch(window: WebviewWindow, id: u64, ready: impl Fn() -> bool + Send + 'stat
 fn open_server(window: &WebviewWindow, server: &discovery::RunningServer) -> Result<(), String> {
     // IPv6 needs the bare form: WKWebView ignores a "[::1]" domain.
     let cookie = Cookie::build((
-        format!("btmux_auth_{}", server.address.port()),
+        format!("oodi_auth_{}", server.address.port()),
         server.token.clone(),
     ))
     .domain(server.address.ip().to_string())
@@ -278,20 +278,20 @@ fn open_page(
     let (name, token) = (cookie.name().to_string(), cookie.value().to_string());
     window
         .set_cookie(cookie)
-        .map_err(|_| "Could not authenticate btmux.".to_string())?;
+        .map_err(|_| "Could not authenticate oodi.".to_string())?;
     let cookies = window
         .cookies()
-        .map_err(|_| "Could not authenticate btmux.".to_string())?;
+        .map_err(|_| "Could not authenticate oodi.".to_string())?;
     if !cookies
         .iter()
         .any(|cookie| cookie.name() == name && cookie.value() == token)
     {
-        return Err("Could not authenticate btmux.".into());
+        return Err("Could not authenticate oodi.".into());
     }
     let id = window.state::<Server>().navigate(window.label());
     window
         .navigate(url)
-        .map_err(|_| "Could not open btmux.".to_string())?;
+        .map_err(|_| "Could not open oodi.".to_string())?;
     watch(window.clone(), id, ready);
     Ok(())
 }
@@ -310,7 +310,7 @@ async fn connect_server(
         open_server(&window, &server)
     })
     .await
-    .map_err(|_| "Could not connect to btmux.".to_string())?
+    .map_err(|_| "Could not connect to oodi.".to_string())?
 }
 
 fn config_dir(app: &AppHandle) -> Result<PathBuf, String> {
@@ -420,7 +420,7 @@ async fn connect_remote_server(
         })
     })
     .await
-    .map_err(|_| "Could not connect to btmux.".to_string())?
+    .map_err(|_| "Could not connect to oodi.".to_string())?
 }
 
 // Grants a remote origin what capabilities/notifications.json grants loopback.
@@ -431,7 +431,7 @@ fn allow_remote(app: &AppHandle, origin: &str) -> Result<(), String> {
         return Ok(());
     }
     let capability = CapabilityBuilder::new(format!("remote-{}", allowed.len()))
-        .remote(remote::url_pattern(origin).ok_or("Could not open btmux.")?)
+        .remote(remote::url_pattern(origin).ok_or("Could not open oodi.")?)
         .local(false)
         .window("*")
         .permission("allow-notify")
@@ -444,7 +444,7 @@ fn allow_remote(app: &AppHandle, origin: &str) -> Result<(), String> {
         .permission("allow-set-color-scheme")
         .permission("shell:allow-open");
     app.add_capability(capability)
-        .map_err(|_| "Could not open btmux.".to_string())?;
+        .map_err(|_| "Could not open oodi.".to_string())?;
     allowed.insert(origin.to_string());
     Ok(())
 }
@@ -458,16 +458,16 @@ fn terminate(child: CommandChild) {
     let _ = child.kill();
 }
 
-fn bundled_btmux(app: &AppHandle) -> Result<Command, String> {
+fn bundled_oodi(app: &AppHandle) -> Result<Command, String> {
     app.shell()
-        .sidecar("btmux")
-        .map_err(|_| "Could not find the bundled btmux server.".to_string())
+        .sidecar("oodi")
+        .map_err(|_| "Could not find the bundled oodi server.".to_string())
 }
 
 // The bundled server's command, with the desktop profile.
 fn sidecar(app: &AppHandle, port: u16) -> Result<Command, String> {
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
-    let mut sidecar = bundled_btmux(app)?;
+    let mut sidecar = bundled_oodi(app)?;
     // Can take seconds: probe before taking locks.
     #[cfg(target_os = "macos")]
     if let Some(shell) = login_shell() {
@@ -562,7 +562,7 @@ fn start_desktop_server(
             unused_loopback_port().map_err(|_| "Could not choose a server port.".to_string())?;
         (
             port,
-            format!("Port {port} was taken before btmux could use it. Try again."),
+            format!("Port {port} was taken before oodi could use it. Try again."),
         )
     };
     let sidecar = sidecar(&app, port)?;
@@ -596,9 +596,9 @@ fn start_private_server(
     }
     let (mut events, child) = sidecar
         .args(["--desktop-parent-pid", &std::process::id().to_string()])
-        .env("BTMUX_AUTH_TOKEN", &token)
+        .env("OODI_AUTH_TOKEN", &token)
         .spawn()
-        .map_err(|_| "Could not start the bundled btmux server.".to_string())?;
+        .map_err(|_| "Could not start the bundled oodi server.".to_string())?;
     let pid = child.pid();
     *owned = Some(child);
     drop(owned);
@@ -610,7 +610,7 @@ fn start_private_server(
                 CommandEvent::Stderr(line) => eprint!("{}", String::from_utf8_lossy(&line)),
                 CommandEvent::Stdout(line) => print!("{}", String::from_utf8_lossy(&line)),
                 CommandEvent::Terminated(payload) => {
-                    eprintln!("btmux server exited: {:?}", payload.code);
+                    eprintln!("oodi server exited: {:?}", payload.code);
                     // Already reaped: forget it so its PID is never signaled.
                     let state = events_app.state::<Server>();
                     let mut owned = state.child.lock().unwrap();
@@ -644,7 +644,7 @@ fn start_private_server(
             }
             std::thread::sleep(Duration::from_millis(100));
         }
-        Err("Could not start btmux. Check the desktop app logs.".into())
+        Err("Could not start oodi. Check the desktop app logs.".into())
     })();
     if result.is_err()
         && let Some(child) = state.child.lock().unwrap().take()
@@ -656,7 +656,7 @@ fn start_private_server(
 }
 
 const PROFILE_IN_USE: &str =
-    "The bundled server exited. Another btmux app or server may be using the desktop profile.";
+    "The bundled server exited. Another oodi app or server may be using the desktop profile.";
 
 // Detached from the app: no parent watch, pipes, or shared session. It
 // registers like a CLI server, so later launches discover it.
@@ -667,7 +667,7 @@ fn start_persistent_server(
     window: &WebviewWindow,
 ) -> Result<(), String> {
     let registration = discovery::state_dir()
-        .ok_or("Could not find the btmux state directory.")?
+        .ok_or("Could not find the oodi state directory.")?
         .join(DESKTOP_PROFILE)
         .join("state.server");
     let mut command = std::process::Command::from(sidecar);
@@ -693,7 +693,7 @@ fn start_persistent_server(
     }
     let mut child = command
         .spawn()
-        .map_err(|_| "Could not start the bundled btmux server.".to_string())?;
+        .map_err(|_| "Could not start the bundled oodi server.".to_string())?;
     let pid = child.id();
     let deadline = Instant::now() + Duration::from_secs(15);
     let server = loop {
@@ -713,7 +713,7 @@ fn start_persistent_server(
         if Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
-            return Err("Could not start btmux. Check the btmux logs.".into());
+            return Err("Could not start oodi. Check the oodi logs.".into());
         }
         std::thread::sleep(Duration::from_millis(100));
     };
@@ -733,7 +733,7 @@ async fn start_server(
         start_desktop_server(app, window, persistent, tailscale)
     })
     .await
-    .map_err(|_| "Could not start btmux.".to_string())?
+    .map_err(|_| "Could not start oodi.".to_string())?
 }
 
 #[tauri::command]
@@ -756,7 +756,7 @@ async fn stop_server(
     tauri::async_runtime::spawn_blocking(move || {
         let registration = discovery::state_dir()
             .map(|dir| dir.join(DESKTOP_PROFILE).join("state.server"))
-            .ok_or("Could not find the btmux state directory.")?;
+            .ok_or("Could not find the oodi state directory.")?;
         // Lets it save state and stop editors; a signal on Windows can't.
         servers::shutdown(&server)?;
         let state = app.state::<Server>();
@@ -779,7 +779,7 @@ async fn stop_server(
         Ok(())
     })
     .await
-    .map_err(|_| "Could not stop btmux.".to_string())?
+    .map_err(|_| "Could not stop oodi.".to_string())?
 }
 
 // Moves a kept desktop server to the bundled binary, keeping its shells.
@@ -794,11 +794,11 @@ async fn upgrade_server(
     if server.profile.as_deref() != Some(DESKTOP_PROFILE) {
         return Err("Only desktop servers can be upgraded here.".into());
     }
-    let sidecar = bundled_btmux(&app)?;
+    let sidecar = bundled_oodi(&app)?;
     let exe = PathBuf::from(std::process::Command::from(sidecar).get_program());
     tauri::async_runtime::spawn_blocking(move || servers::upgrade(&server, &exe, APP_VERSION))
         .await
-        .map_err(|_| "Could not upgrade btmux.".to_string())?
+        .map_err(|_| "Could not upgrade oodi.".to_string())?
 }
 
 // Cleared by the exit handler once the private server stops.
@@ -823,7 +823,7 @@ fn stop_private_server(state: &Server) {
     }
 }
 
-// Lets connected btmux pages return to the picker on every platform.
+// Lets connected oodi pages return to the picker on every platform.
 #[tauri::command]
 fn switch_server(window: WebviewWindow) {
     show_picker(&window, "switch");
@@ -875,7 +875,7 @@ fn notify(window: WebviewWindow, id: String, title: String, body: String) {
             .show()
         {
             Ok(handle) => handle.wait_for_action(|action| clicked = action == "default"),
-            Err(error) => eprintln!("btmux notification failed: {error}"),
+            Err(error) => eprintln!("oodi notification failed: {error}"),
         }
         if clicked {
             let _ = window.unminimize();
@@ -883,7 +883,7 @@ fn notify(window: WebviewWindow, id: String, title: String, body: String) {
             let _ = window.set_focus();
         }
         let id = serde_json::to_string(&id).unwrap();
-        let _ = window.eval(format!("window.__btmuxNotificationDone?.({id}, {clicked})"));
+        let _ = window.eval(format!("window.__oodiNotificationDone?.({id}, {clicked})"));
     });
 }
 
@@ -1009,7 +1009,7 @@ fn open_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         // Shows the window background, which pages set to their own.
         .title_bar_style(TitleBarStyle::Transparent)
         .background_color(scheme.unwrap_or(Scheme::Dark).picker_background())
-        .initialization_script("window.__btmuxDesktopTransparency = true;");
+        .initialization_script("window.__oodiDesktopTransparency = true;");
     let window = builder.build()?;
     if scheme.is_none() {
         set_picker_background(&window, None);
@@ -1105,7 +1105,7 @@ pub fn run() {
                         _ => None,
                     })
                 };
-                // After "About btmux" and its separator.
+                // After "About oodi" and its separator.
                 if let Some(MenuItemKind::Submenu(app_menu)) = menu.items()?.into_iter().next() {
                     let install = MenuItem::with_id(
                         app,
@@ -1175,7 +1175,7 @@ pub fn run() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("error while building btmux desktop")
+        .expect("error while building oodi desktop")
         .run(|app, event| {
             if let RunEvent::Exit = event
                 && let Some(server) = app.try_state::<Server>()

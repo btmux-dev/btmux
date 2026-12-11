@@ -1,5 +1,5 @@
 // Three-way merges of the shared user files into VS Code's own: a change made
-// in btmux's VS Code stays until the shared file changes the same setting or
+// in oodi's VS Code stays until the shared file changes the same setting or
 // binding. `base` is the shared file as last applied, if any.
 
 /** Parse JSON with comments and trailing commas, as VS Code's user files allow. */
@@ -38,7 +38,7 @@ function parseJsonc(text) {
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 /**
- * `ours` with the settings `theirs` changed since `base`, except those btmux
+ * `ours` with the settings `theirs` changed since `base`, except those oodi
  * `written`, which stay so they don't flicker. Each of `groups`, a sync
  * setting and the keys it writes, that the result turns off gets `theirs`'
  * values for those keys back instead.

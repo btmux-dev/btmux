@@ -16,22 +16,22 @@
 
 /* Demos (src/scripts/demo-player.ts): the recording's viewport, scaled to the
    column, above a play button, a seek bar, and the time. */
-btmux-demo {
+oodi-demo {
   display: block;
   border: 1px solid var(--sl-color-gray-5);
   border-radius: 0.5rem;
   overflow: hidden;
 }
-btmux-demo[hidden] {
+oodi-demo[hidden] {
   display: none;
 }
-btmux-demo .demo-frame {
+oodi-demo .demo-frame {
   position: relative;
   aspect-ratio: var(--demo-width, 1280) / var(--demo-height, 800);
   overflow: hidden;
   background: var(--sl-color-gray-6);
 }
-btmux-demo .demo-stage {
+oodi-demo .demo-stage {
   position: absolute;
   inset: 0 auto auto 0;
   width: calc(var(--demo-width, 1280) * 1px);
@@ -41,17 +41,17 @@ btmux-demo .demo-stage {
   pointer-events: none;
 }
 /* Starlight sizes content iframes to the column; this one is the recording's. */
-btmux-demo .replayer-wrapper iframe {
+oodi-demo .replayer-wrapper iframe {
   display: block;
   width: calc(var(--demo-width, 1280) * 1px);
   max-width: none;
   height: calc(var(--demo-height, 800) * 1px);
   border: 0;
 }
-btmux-demo:not(.demo-mouse) .replayer-mouse {
+oodi-demo:not(.demo-mouse) .replayer-mouse {
   display: none;
 }
-btmux-demo .demo-controls {
+oodi-demo .demo-controls {
   display: flex;
   align-items: center;
   gap: 0.75rem;
@@ -62,10 +62,10 @@ btmux-demo .demo-controls {
   font-variant-numeric: tabular-nums;
   color: var(--sl-color-gray-2);
 }
-btmux-demo .demo-controls > * {
+oodi-demo .demo-controls > * {
   margin: 0;
 }
-btmux-demo .demo-play {
+oodi-demo .demo-play {
   display: grid;
   place-items: center;
   width: 1.75rem;
@@ -77,10 +77,10 @@ btmux-demo .demo-play {
   color: inherit;
   cursor: pointer;
 }
-btmux-demo .demo-play:hover {
+oodi-demo .demo-play:hover {
   color: var(--sl-color-white);
 }
-btmux-demo .demo-play::before {
+oodi-demo .demo-play::before {
   content: "";
   width: 0;
   height: 0;
@@ -89,14 +89,14 @@ btmux-demo .demo-play::before {
   border-width: 0.45rem 0 0.45rem 0.75rem;
   border-color: transparent transparent transparent currentColor;
 }
-btmux-demo.demo-playing .demo-play::before {
+oodi-demo.demo-playing .demo-play::before {
   width: 0.65rem;
   height: 0.8rem;
   margin: 0;
   border-width: 0 0.2rem;
   border-color: currentColor;
 }
-btmux-demo .demo-seek {
+oodi-demo .demo-seek {
   flex: 1;
   min-width: 0;
   accent-color: var(--sl-color-accent);

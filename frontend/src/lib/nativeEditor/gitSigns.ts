@@ -435,7 +435,7 @@ const previewDecorations = StateField.define<DecorationSet>({
 
 // --- Blame ---
 
-const BLAME_KEY = 'btmux.editor.lineBlame';
+const BLAME_KEY = 'oodi.editor.lineBlame';
 const BLAME_DELAY_MS = 400;
 /** Retries while the server hasn't applied this tab's edits yet. */
 const BLAME_RETRIES = 6;
@@ -661,7 +661,7 @@ export function hunkLines(view: EditorView, line: number): { first: number; last
   return hunks(view.state).hunks.find((h) => covers(h, line + 1))?.lines ?? null;
 }
 
-/** Commands for the btmux command palette, by action name. */
+/** Commands for the oodi command palette, by action name. */
 export const gitCommands: Record<string, (view: EditorView) => boolean> = {
   'editor-next-hunk': nextHunk,
   'editor-prev-hunk': prevHunk,

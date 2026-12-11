@@ -5,11 +5,11 @@ sidebar:
 ---
 
 Inspect or report an agent's [state](index.md#states), or customize the
-screen rules btmux uses to detect it.
+screen rules oodi uses to detect it.
 
 ## Sources
 
-btmux combines four kinds of evidence:
+oodi combines four kinds of evidence:
 
 - **Processes.** It detects interactive Codex, Claude Code, Gemini CLI,
   Antigravity CLI, Grok Build, and OpenCode processes under each pane's shell, including known Node/Bun entry points,
@@ -19,7 +19,7 @@ btmux combines four kinds of evidence:
   and a suspended agent keeps its hook session and resumes it after `fg`.
 - **Hooks.** The [installed hooks](index.md#setup) report session and turn
   starts, permission requests, tool completions, and the end of a turn.
-- **The screen.** While a pane has a detected agent, btmux reconstructs its
+- **The screen.** While a pane has a detected agent, oodi reconstructs its
   terminal screen and, about every 300 ms, matches bundled rules against it
   and against OSC title and progress signals. Rules recognize working
   indicators, approval dialogs, and idle prompts, scoped to the current UI so
@@ -29,7 +29,7 @@ btmux combines four kinds of evidence:
   [program status](https://www.superlogical.com/rex/docs/build/program-status)
   records; see [below](#osc-7501).
 
-btmux uses these rules to resolve conflicting reports.
+oodi uses these rules to resolve conflicting reports.
 
 1. A state [reported directly](#reporting-status-yourself) stands until its
    reporter changes it. Screen detection never overrides it.
@@ -84,8 +84,8 @@ States are not saved: they reset when the server restarts.
 ## Inspecting a pane
 
 ```sh
-curl -H "Authorization: Bearer $BTMUX_AUTH_TOKEN" \
-  "${BTMUX_API_URL}/api/panes/${BTMUX_PANE_ID}/agent-status"
+curl -H "Authorization: Bearer $OODI_AUTH_TOKEN" \
+  "${OODI_API_URL}/api/panes/${OODI_PANE_ID}/agent-status"
 ```
 
 The response includes `status`, the `authority` that set it (`explicit`, `hook`,
@@ -99,8 +99,8 @@ means no rule matched; a null detection means no screen evaluation is available.
 An integration can set the state directly:
 
 ```sh
-curl -H "Authorization: Bearer $BTMUX_AUTH_TOKEN" \
-  -X POST "${BTMUX_API_URL}/api/panes/${BTMUX_PANE_ID}/agent-status" \
+curl -H "Authorization: Bearer $OODI_AUTH_TOKEN" \
+  -X POST "${OODI_API_URL}/api/panes/${OODI_PANE_ID}/agent-status" \
   -H 'Content-Type: application/json' \
   -d '{"state":"working","agent":"codex","source":"hook"}'
 ```
@@ -119,7 +119,7 @@ turn identities can't be ordered this way.
 
 Programs can report their own state with OSC 7501
 ([program status](https://www.superlogical.com/rex/docs/build/program-status)),
-and btmux answers its support queries. A pane with records counts as an agent,
+and oodi answers its support queries. A pane with records counts as an agent,
 named by the record's `app` unless a detected process or hook names it.
 
 - The record most in need of attention sets the state: `blocked`, then
@@ -133,19 +133,19 @@ named by the record's `app` unless a detected process or hook names it.
   are ignored.
 - An idle record does not acknowledge `done`, and a `done` or `error` result
   stays at the shell prompt until it is acknowledged or cleared.
-- Records survive `btmux upgrade`.
+- Records survive `oodi upgrade`.
 
 ## Hooks for other agents
 
-Each pane's shell receives `BTMUX_PANE_ID`, `BTMUX_API_URL`, and
-`BTMUX_AUTH_TOKEN`. Any harness with command hooks can POST its JSON hook
+Each pane's shell receives `OODI_PANE_ID`, `OODI_API_URL`, and
+`OODI_AUTH_TOKEN`. Any harness with command hooks can POST its JSON hook
 payload:
 
 ```sh
-curl -H "Authorization: Bearer $BTMUX_AUTH_TOKEN" \
+curl -H "Authorization: Bearer $OODI_AUTH_TOKEN" \
   -H 'Content-Type: application/json' \
   -X POST --data-binary @- \
-  "$BTMUX_API_URL/api/panes/$BTMUX_PANE_ID/notify"
+  "$OODI_API_URL/api/panes/$OODI_PANE_ID/notify"
 ```
 
 `/notify` maps the hook events it knows to state changes:
@@ -177,9 +177,9 @@ spinner, unless its working timer shows.
 A local file replaces an agent's bundled rules:
 
 ```text
-~/.config/btmux/agent-detection/claude.toml
-~/.config/btmux/agent-detection/codex.toml
-~/.config/btmux/agent-detection/gemini.toml
+~/.config/oodi/agent-detection/claude.toml
+~/.config/oodi/agent-detection/codex.toml
+~/.config/oodi/agent-detection/gemini.toml
 ```
 
 The directory follows `$XDG_CONFIG_HOME`, like `config.toml`. Edits are picked

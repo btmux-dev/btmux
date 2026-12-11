@@ -669,7 +669,7 @@ async fn a_restart_resumes_the_agent_once_then_shows_what_it_did() {
     let c = phase(&state, id).await.unwrap();
     let pane = c.pane.unwrap();
     state.read().await.chats.take_launch(pane);
-    // Its chat had a session, then btmux restarted: no host, no program.
+    // Its chat had a session, then oodi restarted: no host, no program.
     let conn = turn(&state, pane, Some("session-1"), TurnEnd::Interrupted).await;
     {
         let mut mgr = state.write().await;
@@ -686,7 +686,7 @@ async fn a_restart_resumes_the_agent_once_then_shows_what_it_did() {
     runner.pass(&state).await;
     let launch = state.read().await.chats.take_launch(pane).unwrap();
     assert_eq!(launch.resume.as_deref(), Some("session-1"));
-    assert!(launch.prompt.unwrap().contains("btmux restarted"));
+    assert!(launch.prompt.unwrap().contains("oodi restarted"));
     assert_eq!(
         phase(&state, id).await.unwrap().phase,
         CompactionPhase::Running

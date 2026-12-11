@@ -821,7 +821,7 @@ export function runAction(
       // session for this tab. Session switching is URL-based (no server-side
       // "current session"), so resolve the remembered name and navigate to it
       // only if that session still exists.
-      const prevName = sessionStorage.getItem('btmux-prev-session');
+      const prevName = sessionStorage.getItem('oodi-prev-session');
       if (prevName && prevName !== session?.name && store.allSessions.some((s) => s.name === prevName)) {
         onSwitchToSession(prevName);
       }

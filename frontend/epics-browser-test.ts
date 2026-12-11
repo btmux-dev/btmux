@@ -8,15 +8,15 @@ import type { Page } from 'playwright';
 import { launchBrowser, poll, settled, step, waitForAsync, writeConfig } from './browser-test-utils';
 import type { EpicView, SessionSnapshot, TaskView } from './src/generated/protocol';
 
-const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
-const token = process.env.BTMUX_AUTH_TOKEN;
-const agents = process.env.BTMUX_TEST_AGENTS;
-assert(token, 'BTMUX_AUTH_TOKEN is required');
-assert(agents, 'BTMUX_TEST_AGENTS is required (run through browser-test-stack.ts)');
+const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
+const token = process.env.OODI_AUTH_TOKEN;
+const agents = process.env.OODI_TEST_AGENTS;
+assert(token, 'OODI_AUTH_TOKEN is required');
+assert(agents, 'OODI_TEST_AGENTS is required (run through browser-test-stack.ts)');
 const headers = { Authorization: `Bearer ${token}` };
 
 // A repository with no remote, so tasks open no pull request.
-const parent = realpathSync(mkdtempSync(path.join(tmpdir(), 'btmux-epic-test-')));
+const parent = realpathSync(mkdtempSync(path.join(tmpdir(), 'oodi-epic-test-')));
 const repo = path.join(parent, 'proj');
 mkdirSync(repo);
 mkdirSync(agents, { recursive: true });
@@ -143,7 +143,7 @@ try {
       await page.locator('[data-agents-page][aria-current="page"]').getAttribute('data-agents-page'),
       'epics',
     );
-    assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('btmux-recent-agents') ?? '[]')[0]), {
+    assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('oodi-recent-agents') ?? '[]')[0]), {
       kind: 'epic',
       id: 1,
     });

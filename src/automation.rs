@@ -908,7 +908,7 @@ mod tests {
 
         let prompt = tokio::spawn({
             let state = state.clone();
-            async move { send_prompt(&state, pane_id, "echo btmux-$((6*7))", true, DEFAULT_WAIT).await }
+            async move { send_prompt(&state, pane_id, "echo oodi-$((6*7))", true, DEFAULT_WAIT).await }
         });
         tokio::time::sleep(SUBMIT_DELAY * 2).await;
         set(&state, pane_id, AgentState::Working).await;
@@ -923,7 +923,7 @@ mod tests {
             .await
             .ok()
             .unwrap();
-        assert!(screen.contains("btmux-42"), "{screen}");
+        assert!(screen.contains("oodi-42"), "{screen}");
     }
 
     #[cfg(unix)]
@@ -937,7 +937,7 @@ mod tests {
                 &state,
                 pane_id,
                 Some(agent),
-                "echo btmux-sent",
+                "echo oodi-sent",
                 false,
                 DEFAULT_WAIT,
             )

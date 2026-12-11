@@ -1,8 +1,8 @@
--- `:checkhealth btmux`: plugins and settings that conflict with btmux's UI.
+-- `:checkhealth oodi`: plugins and settings that conflict with oodi's UI.
 local M = {}
 
----@class btmux.Finding
----@field warn boolean A conflict, rather than a feature btmux can't apply.
+---@class oodi.Finding
+---@field warn boolean A conflict, rather than a feature oodi can't apply.
 ---@field msg string
 ---@field advice? string
 
@@ -29,47 +29,47 @@ local function scroll_animation()
   end
 end
 
----@return btmux.Finding[]
+---@return oodi.Finding[]
 function M.findings()
-  local btmux = require("btmux")
-  local config = btmux.config or btmux.defaults
+  local oodi = require("oodi")
+  local config = oodi.config or oodi.defaults
   local found = {}
   local function add(warn, msg, advice)
     found[#found + 1] = { warn = warn, msg = msg, advice = advice }
   end
-  local skip = "Skip it when `vim.g.btmux` is set."
+  local skip = "Skip it when `vim.g.oodi` is set."
 
   if loaded("noice") then
-    add(true, "noice.nvim draws its own cmdline, messages, and popups over btmux's.", skip)
+    add(true, "noice.nvim draws its own cmdline, messages, and popups over oodi's.", skip)
   else
     -- Neovim's own is compiled in (`vim/_core/editor`) or loaded from $VIMRUNTIME.
     local source = debug.getinfo(vim.notify, "S").source:gsub("^@", "")
     if not (source:find("^vim/") or source:find("/lua/vim/", 1, true)) then
-      add(true, "`vim.notify` is replaced (" .. source .. "), so notifications bypass btmux's toasts.", skip)
+      add(true, "`vim.notify` is replaced (" .. source .. "), so notifications bypass oodi's toasts.", skip)
     end
   end
   local ui2 = package.loaded["vim._core.ui2"]
   if type(ui2) == "table" and ui2.cmd and vim.tbl_get(ui2, "cfg", "enable") ~= false then
-    add(true, "ui2 draws the cmdline and messages in windows instead of btmux's UI.", skip)
+    add(true, "ui2 draws the cmdline and messages in windows instead of oodi's UI.", skip)
   end
   if config.progress and loaded("fidget") then
     add(
       true,
-      "fidget.nvim duplicates btmux's progress cards.",
-      'Disable its progress, or btmux\'s with `require("btmux").setup({ progress = false })`.'
+      "fidget.nvim duplicates oodi's progress cards.",
+      'Disable its progress, or oodi\'s with `require("oodi").setup({ progress = false })`.'
     )
   end
   if config.signature and (loaded("lsp_signature") or blink_signature()) then
     add(
       true,
       (loaded("lsp_signature") and "lsp_signature.nvim" or "blink.cmp's signature help")
-        .. " duplicates btmux's signature help.",
-      'Disable it, or btmux\'s with `require("btmux").setup({ signature = false })`.'
+        .. " duplicates oodi's signature help.",
+      'Disable it, or oodi\'s with `require("oodi").setup({ signature = false })`.'
     )
   end
   local scroll = scroll_animation()
   if scroll then
-    add(true, scroll .. " fights btmux's smooth scrolling.", skip)
+    add(true, scroll .. " fights oodi's smooth scrolling.", skip)
   end
   if vim.o.mouse == "" then
     add(true, "'mouse' is empty, so clicks and the wheel do nothing.", "Set 'mouse' to `a`.")
@@ -81,16 +81,16 @@ function M.findings()
     add(
       false,
       (loaded("blink.cmp") and "blink.cmp" or "nvim-cmp")
-        .. " draws its own completion menu; btmux's menu, docs, and kind icons only apply to native completion."
+        .. " draws its own completion menu; oodi's menu, docs, and kind icons only apply to native completion."
     )
   end
   return found
 end
 
 function M.check()
-  vim.health.start("btmux")
-  if not vim.g.btmux then
-    return vim.health.info("Not running in btmux's Neovim GUI.")
+  vim.health.start("oodi")
+  if not vim.g.oodi then
+    return vim.health.info("Not running in oodi's Neovim GUI.")
   end
   local found = M.findings()
   if #found == 0 then
@@ -105,14 +105,14 @@ function M.check()
   end
 end
 
---- Point out conflicts once, as a btmux toast.
+--- Point out conflicts once, as an oodi toast.
 function M.notify()
   local n = #vim.tbl_filter(function(f)
     return f.warn
   end, M.findings())
   if n > 0 then
     vim.notify(
-      ("btmux: %d conflict%s with your config. See :checkhealth btmux"):format(n, n == 1 and "" or "s"),
+      ("oodi: %d conflict%s with your config. See :checkhealth oodi"):format(n, n == 1 and "" or "s"),
       vim.log.levels.WARN
     )
   end

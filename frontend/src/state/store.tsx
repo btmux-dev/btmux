@@ -53,9 +53,9 @@ interface AppStore {
   /** Whether this client shows pressed keys. Local UI state. */
   keyOverlay: boolean;
   setKeyOverlay: (on: boolean) => void;
-  /** Open `btmux pick`, `confirm`, and `input` widgets. */
+  /** Open `oodi pick`, `confirm`, and `input` widgets. */
   widgets: WidgetSummary[];
-  /** Open `btmux popup` popups, over their panes. */
+  /** Open `oodi popup` popups, over their panes. */
   popups: PopupSummary[];
   /** The popup this tab shows, which owns the keyboard. */
   popupShown: PopupSummary | null;
@@ -86,7 +86,7 @@ interface AppStore {
   updateStatus: UpdateStatus | null;
   // The Multipass sandbox's heartbeat, while a session uses it.
   sandboxHealth: SandboxHealth | null;
-  // The server's btmux connect status; null without a registration.
+  // The server's oodi connect status; null without a registration.
   connect: ConnectStatus | null;
   // display-panes (prefix + q): briefly overlays each pane's index on the active
   // window. While true the keybinding hook captures digit presses to select a
@@ -241,7 +241,7 @@ const sameRect = (a: LayoutRect | null, b: LayoutRect | null) =>
 /** Relayed tabs get no browser or VS Code surface; the server refuses both. */
 function unavailableOverRelay(config: ClientConfig | null, name: string): boolean {
   if (!config?.relayed) return false;
-  showNotification({ message: `${name} isn't available over btmux connect`, level: 'info' });
+  showNotification({ message: `${name} isn't available over oodi connect`, level: 'info' });
   return true;
 }
 
@@ -291,7 +291,7 @@ export const nativeEditorOver = (s: AppStore, paneId: string | null | undefined)
 export const nativeEditorInput = (paneId: string) =>
   document.querySelector(`[data-native-editor][data-pane-id="${CSS.escape(paneId)}"]`);
 
-const KEY_OVERLAY_STORAGE = 'btmux.keyOverlay';
+const KEY_OVERLAY_STORAGE = 'oodi.keyOverlay';
 
 /** On with `?keys` in the URL (for recordings), else as this browser last left it. */
 function initialKeyOverlay(): boolean {

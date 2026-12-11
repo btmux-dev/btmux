@@ -682,7 +682,7 @@ mod create_entry_tests {
 
     impl TempDir {
         fn new() -> Self {
-            let p = std::env::temp_dir().join(format!("btmux-fs-{}", uuid::Uuid::new_v4()));
+            let p = std::env::temp_dir().join(format!("oodi-fs-{}", uuid::Uuid::new_v4()));
             std::fs::create_dir_all(&p).unwrap();
             Self(p)
         }

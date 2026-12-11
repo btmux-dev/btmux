@@ -152,7 +152,7 @@ function AppInner({
 
   const currentSessionNameMatch = location.pathname.match(/^\/s\/([^/]+)/);
   const currentSessionName = currentSessionNameMatch ? decodeURIComponent(currentSessionNameMatch[1]) : null;
-  const lastSessionName = currentSessionName ?? sessionStorage.getItem('btmux-last-session');
+  const lastSessionName = currentSessionName ?? sessionStorage.getItem('oodi-last-session');
   const currentSessionId = allSessions.find((s) => s.name === lastSessionName)?.id ?? null;
   // The Agents view acts on the last session's panes, as / does.
   const keySessionId = currentSessionId ?? lastSession(allSessions)?.id ?? '';
@@ -205,11 +205,11 @@ function AppInner({
   // back to it — mirroring tmux's `switch-client -l`.
   useEffect(() => {
     if (currentSessionName) {
-      const prevCurrent = sessionStorage.getItem('btmux-last-session');
+      const prevCurrent = sessionStorage.getItem('oodi-last-session');
       if (prevCurrent && prevCurrent !== currentSessionName) {
-        sessionStorage.setItem('btmux-prev-session', prevCurrent);
+        sessionStorage.setItem('oodi-prev-session', prevCurrent);
       }
-      sessionStorage.setItem('btmux-last-session', currentSessionName);
+      sessionStorage.setItem('oodi-last-session', currentSessionName);
     }
   }, [currentSessionName]);
 
@@ -385,8 +385,8 @@ export function App() {
   useEffect(() => {
     const family = getTerminalFontFamily(effectiveConfig);
     const weight = String(getTerminalFontWeight(effectiveConfig));
-    document.documentElement.style.setProperty('--btmux-font', `"${family}", monospace`);
-    document.documentElement.style.setProperty('--btmux-font-weight', weight);
+    document.documentElement.style.setProperty('--oodi-font', `"${family}", monospace`);
+    document.documentElement.style.setProperty('--oodi-font-weight', weight);
   }, [effectiveConfig?.terminal?.fontFamily, effectiveConfig?.terminal?.fontWeight]);
 
   // The shown mode, which a preview or a light palette in the dark slot can change.
@@ -405,7 +405,7 @@ export function App() {
   if (allSessions.length === 0 || !config) {
     return (
       <VStack hAlign="center" vAlign="center" className="h-full bg-body">
-        <Spinner size="xl" label="Connecting to btmux" />
+        <Spinner size="xl" label="Connecting to oodi" />
       </VStack>
     );
   }

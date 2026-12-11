@@ -1,4 +1,4 @@
-//! What Settings shows about btmux connect: the tunnel, the certificate, and
+//! What Settings shows about oodi connect: the tunnel, the certificate, and
 //! the passkeys. Pushed to every control socket on connect and on change.
 
 use std::sync::{Arc, Mutex};

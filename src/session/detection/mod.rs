@@ -568,7 +568,7 @@ mod tests {
         let screen = |summary: &str, prompt: &str, footer: &str| {
             format!(
                 "✻ Cogitated for 1m 46s · done 9:22 AM{summary}\n\n{rule}\n❯ {prompt}\n{rule}\n  \
-                 Opus 5.5 (high) | ~/repos/btmux | main | 9% ctx\n{footer}\n",
+                 Opus 5.5 (high) | ~/repos/oodi | main | 9% ctx\n{footer}\n",
                 rule = "─".repeat(40),
             )
         };
@@ -633,7 +633,7 @@ mod tests {
     #[test]
     fn local_overrides_reload_and_invalid_edits_fall_back() {
         let directory =
-            std::env::temp_dir().join(format!("btmux-manifest-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("oodi-manifest-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&directory).unwrap();
         let path = directory.join("codex.toml");
         std::fs::write(&path, "id='codex'\nversion='test'\n[[rules]]\nid='local'\nstate='blocked'\ncontains=['custom marker']").unwrap();

@@ -29,7 +29,7 @@ const UNFOLLOWED: std::time::Duration = std::time::Duration::from_secs(60);
 /// How long servers get to answer `will…Files`.
 const WILL_CHANGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 /// Why changes are refused while an upgrade hands the buffers over.
-const UPGRADING: &str = "btmux is upgrading; try again in a moment";
+const UPGRADING: &str = "oodi is upgrading; try again in a moment";
 
 /// From a tab.
 #[derive(Deserialize, Debug)]
@@ -335,7 +335,7 @@ pub fn buffers() -> Vec<serde_json::Value> {
     list
 }
 
-/// The native editor's state as `btmux upgrade` hands it over.
+/// The native editor's state as `oodi upgrade` hands it over.
 #[cfg(unix)]
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -1798,7 +1798,7 @@ mod tests {
 
     #[tokio::test]
     async fn refuses_edits_to_older_versions() {
-        let dir = std::env::temp_dir().join(format!("btmux-edit-{}", Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-edit-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("f.txt");
         std::fs::write(&path, "abc\n").unwrap();
@@ -1841,7 +1841,7 @@ mod tests {
 
     #[tokio::test]
     async fn renames_onto_open_buffers_are_refused() {
-        let dir = std::env::temp_dir().join(format!("btmux-collide-{}", Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-collide-{}", Uuid::new_v4()));
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         let (a, b) = (dir.join("a.txt"), dir.join("sub/b.txt"));
         std::fs::write(&a, "a").unwrap();
@@ -1887,7 +1887,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn text_edits_follow_symlinks_as_earlier_steps_left_them() {
-        let dir = std::env::temp_dir().join(format!("btmux-steps-{}", Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-steps-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let dir = dir.canonicalize().unwrap();
         std::fs::write(dir.join("old.txt"), "old text\n").unwrap();
@@ -1917,7 +1917,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_created_file_replaces_a_clean_buffer_of_the_old_one() {
-        let dir = std::env::temp_dir().join(format!("btmux-recreate-{}", Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-recreate-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("replaced.txt");
         std::fs::write(&path, "old content\n").unwrap();
@@ -1946,7 +1946,7 @@ mod tests {
 
     #[tokio::test]
     async fn edits_apply_in_order_or_not_at_all() {
-        let dir = std::env::temp_dir().join(format!("btmux-edit-{}", Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-edit-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("f.txt");
         std::fs::write(&path, "abc\n").unwrap();
@@ -1980,7 +1980,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn hands_over_unsaved_buffers() {
-        let dir = std::env::temp_dir().join(format!("btmux-handoff-{}", Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-handoff-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("f.txt");
         std::fs::write(&path, "\u{feff}one\r\ntwo\r\n").unwrap();
@@ -2057,7 +2057,7 @@ mod tests {
     async fn upgrades_wait_for_saves() {
         // Its own hub: a frozen one refuses other tests' edits.
         let hub: &'static Hub = Box::leak(Box::new(Hub::new()));
-        let dir = std::env::temp_dir().join(format!("btmux-freeze-{}", Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("oodi-freeze-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("f.txt");
         std::fs::write(&path, "abc\n").unwrap();

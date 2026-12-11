@@ -640,7 +640,7 @@ mod tests {
         {
             return;
         }
-        let root = std::env::temp_dir().join(format!("btmux-file-search-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("oodi-file-search-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(root.join(".git")).unwrap();
         fs::create_dir_all(root.join("build")).unwrap();
         fs::write(root.join(".gitignore"), "build/\n").unwrap();
@@ -671,7 +671,7 @@ mod tests {
     }
 
     fn temp_root(name: &str) -> std::path::PathBuf {
-        let root = std::env::temp_dir().join(format!("btmux-{}-{}", name, uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("oodi-{}-{}", name, uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         root.canonicalize().unwrap()
     }
@@ -905,7 +905,7 @@ mod tests {
     #[tokio::test]
     async fn content_search_finds_matching_lines() {
         let root =
-            std::env::temp_dir().join(format!("btmux-content-search-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("oodi-content-search-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(root.join("nested")).unwrap();
         fs::write(
             root.join("nested/matches.txt"),
@@ -939,7 +939,7 @@ mod tests {
         {
             return;
         }
-        let root = std::env::temp_dir().join(format!("btmux-grep-search-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("oodi-grep-search-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("cases.txt"), "ABC\nabc\n123\n").unwrap();
         let lines = |results: Vec<super::SearchResult>| {

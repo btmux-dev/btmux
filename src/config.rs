@@ -29,9 +29,9 @@ const SHELL_DEFAULT_HELP: &str = "Defaults to $SHELL / /bin/bash.";
 #[cfg(windows)]
 const SHELL_DEFAULT_HELP: &str = "Defaults to powershell.exe. A command line:
 # pwsh, cmd.exe, 'C:\\Program Files\\Git\\bin\\bash.exe', 'wsl.exe -d Ubuntu'.
-# Under bash (Git Bash, WSL), btmux tracks the directory and prompt with
+# Under bash (Git Bash, WSL), oodi tracks the directory and prompt with
 # PROMPT_COMMAND and PS0; if your bashrc replaces them, emit OSC 7 and OSC
-# 133 A/C marks yourself, or btmux can't open files in the pane's editor.";
+# 133 A/C marks yourself, or oodi can't open files in the pane's editor.";
 pub const DEFAULT_PTY_COLS: u16 = 80;
 pub const DEFAULT_PTY_ROWS: u16 = 24;
 
@@ -440,7 +440,7 @@ impl std::ops::Deref for ShaderLayers {
 
 /// Command-line arguments. These take precedence over the file config where they overlap.
 #[derive(Parser, Clone)]
-#[command(name = "btmux", about = "Browser-based tmux", version = VERSION)]
+#[command(name = "oodi", about = "Browser-based tmux", version = VERSION)]
 pub struct CliArgs {
     #[command(subcommand)]
     pub command: Option<SubCommand>,
@@ -468,7 +468,7 @@ pub struct CliArgs {
     #[arg(long)]
     pub no_browser: bool,
 
-    /// Serve connections a btmux connect relay delivers here (development,
+    /// Serve connections an oodi connect relay delivers here (development,
     /// until the tunnel client lands).
     #[arg(long, hide = true, value_name = "ADDR")]
     pub connect_listen: Option<String>,
@@ -484,7 +484,7 @@ pub struct CliArgs {
 
 #[derive(clap::Subcommand, Clone)]
 pub enum SubCommand {
-    /// Print the btmux version and exit.
+    /// Print the oodi version and exit.
     Version,
     /// Run Claude Code with telemetry collection in this pane. All arguments go to Claude.
     #[command(disable_help_flag = true)]
@@ -508,12 +508,12 @@ pub enum SubCommand {
     /// chat, shown in the browser over this pane (or, with --split or --window, a new one).
     /// Its transcript shows in the pane too, where a number answers a request.
     Chat(crate::chat::cli::ChatArgs),
-    /// Run an agent headless in this pane as a chat (`btmux chat` runs this).
+    /// Run an agent headless in this pane as a chat (`oodi chat` runs this).
     #[command(hide = true)]
     AgentHost(crate::chat::host::Args),
-    /// Open FILE (or just the editor), jumping to LINE. In a btmux pane, this
+    /// Open FILE (or just the editor), jumping to LINE. In an oodi pane, this
     /// opens the `editor` setting's editor over the pane; with `editor =
-    /// "pane"`, or outside btmux, `$EDITOR` (falling back to `vi`).
+    /// "pane"`, or outside oodi, `$EDITOR` (falling back to `vi`).
     OpenEditor {
         file: Option<String>,
         line: Option<u32>,
@@ -521,7 +521,7 @@ pub enum SubCommand {
         #[arg(long, value_enum)]
         kind: Option<Editor>,
     },
-    /// Show a notification in every connected browser. Inside a btmux pane
+    /// Show a notification in every connected browser. Inside an oodi pane
     /// this targets that pane's server; otherwise the `--profile` server.
     SendNotification {
         /// Notification title.
@@ -537,12 +537,12 @@ pub enum SubCommand {
     /// Exits 1 with no items, 2 if no tab shows the pane, and 130 if canceled.
     Pick(crate::widget::PickArgs),
     /// Run a program in a popup over this pane, closed when it exits, and exit
-    /// with its status. Outside btmux, or if no tab shows the pane, it runs
+    /// with its status. Outside oodi, or if no tab shows the pane, it runs
     /// here instead.
     #[command(visible_alias = "display-popup", disable_help_flag = true)]
     Popup(crate::popup::PopupArgs),
-    /// Run fzf with a btmux menu when it can do what the arguments ask, else
-    /// the real fzf. Linked as `fzf` on PATH, btmux behaves as this command.
+    /// Run fzf with an oodi menu when it can do what the arguments ask, else
+    /// the real fzf. Linked as `fzf` on PATH, oodi behaves as this command.
     #[command(disable_help_flag = true)]
     Fzf {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
@@ -569,7 +569,7 @@ pub enum SubCommand {
     },
     /// Print server events as they happen, one line each, until interrupted:
     /// sessions, windows, and panes created, renamed, selected, or closed;
-    /// agent state changes; notifications; widgets and popups. Inside a btmux
+    /// agent state changes; notifications; widgets and popups. Inside an oodi
     /// pane this targets that pane's server; otherwise the `--profile`
     /// server. Reconnects after the server restarts or upgrades. Sandboxed
     /// panes can't use it.
@@ -581,9 +581,9 @@ pub enum SubCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Set up coding agents (Claude Code, Codex, Antigravity CLI, Grok Build) to use btmux: a skill that
+    /// Set up coding agents (Claude Code, Codex, Antigravity CLI, Grok Build) to use oodi: a skill that
     /// teaches them its CLI, and a hook that tells them which pane they run
-    /// in. Both take their text from the installed btmux when they run.
+    /// in. Both take their text from the installed oodi when they run.
     Skill {
         #[command(subcommand)]
         command: crate::skill::SkillCommand,
@@ -601,20 +601,20 @@ pub enum SubCommand {
         command: crate::epics::cli::EpicCommand,
     },
     /// Create and manage workspaces: isolated worktrees, each on its own
-    /// branch with a window and usually an agent, that btmux tracks and
+    /// branch with a window and usually an agent, that oodi tracks and
     /// cleans up.
     Workspace {
         #[command(subcommand)]
         command: crate::workspaces::cli::WorkspaceCommand,
     },
     /// Print the panes running a coding agent, with their states, as JSON.
-    /// Inside a btmux pane this targets that pane's server; otherwise the
+    /// Inside an oodi pane this targets that pane's server; otherwise the
     /// `--profile` server.
     Agents,
     /// Wait until the agent in PANE is idle, done, or blocked (or a `--state`),
     /// then print its status as JSON. Exits 2 on timeout.
     Wait {
-        /// Pane ID, as `btmux agents` lists it.
+        /// Pane ID, as `oodi agents` lists it.
         pane: String,
         /// Agent state to wait for: idle, working, waiting, blocked, done, or unknown. Repeatable.
         #[arg(long = "state")]
@@ -626,7 +626,7 @@ pub enum SubCommand {
     /// Submit PROMPT (or stdin) to the agent in PANE, wait for its turn to
     /// finish, and print its status and screen as JSON. Exits 2 on timeout.
     Prompt {
-        /// Pane ID, as `btmux agents` lists it.
+        /// Pane ID, as `oodi agents` lists it.
         pane: String,
         /// Prompt text; read from stdin if omitted or `-`.
         prompt: Option<String>,
@@ -651,22 +651,22 @@ pub enum SubCommand {
     },
     /// Print a default config.toml with all settings documented and commented out.
     GenerateConfig,
-    /// Print a Claude Code hooks.json snippet for btmux pane notifications.
+    /// Print a Claude Code hooks.json snippet for oodi pane notifications.
     GenerateClaudeCodeHooks,
-    /// Print a Codex hooks.json snippet for btmux pane notifications.
+    /// Print a Codex hooks.json snippet for oodi pane notifications.
     GenerateCodexHooks,
-    /// Print a Gemini CLI settings.json hooks snippet for btmux pane notifications.
+    /// Print a Gemini CLI settings.json hooks snippet for oodi pane notifications.
     GenerateGeminiCliHooks,
-    /// Print an Antigravity CLI hooks.json for btmux pane notifications.
+    /// Print an Antigravity CLI hooks.json for oodi pane notifications.
     GenerateAntigravityHooks,
-    /// Print a Grok Build hooks file (~/.grok/hooks/btmux.json) for btmux pane notifications.
+    /// Print a Grok Build hooks file (~/.grok/hooks/oodi.json) for oodi pane notifications.
     GenerateGrokHooks,
-    /// Print a fish theme that follows the btmux color scheme.
+    /// Print a fish theme that follows the oodi color scheme.
     GenerateFishTheme,
-    /// Install the btmux fish theme and a conf.d snippet for btmux panes, which
-    /// selects it and can make Tab complete through `btmux pick`.
+    /// Install the oodi fish theme and a conf.d snippet for oodi panes, which
+    /// selects it and can make Tab complete through `oodi pick`.
     InstallFishIntegration,
-    /// Install btmux as a per-user background service so it starts at login and
+    /// Install oodi as a per-user background service so it starts at login and
     /// restarts on crash. The current `--host`/`--port`/`--profile`/`--shell`/
     /// `--public-url` and the installing shell's PATH are baked into the
     /// generated unit. Uses launchd on macOS and systemd on Linux.
@@ -678,7 +678,7 @@ pub enum SubCommand {
     /// Uninstall the background service created by `install` (stop it and remove
     /// its service unit).
     Uninstall,
-    /// Restart the background service (e.g. after updating the btmux binary).
+    /// Restart the background service (e.g. after updating the oodi binary).
     Restart,
     /// Move the running `--profile` server to this binary in place, keeping
     /// its shells and scrollback.
@@ -689,22 +689,22 @@ pub enum SubCommand {
     /// A sandboxed pane's shell: set up the Multipass instance, then enter it.
     #[command(hide = true)]
     GuestShell(crate::multipass::GuestShellArgs),
-    /// Connect this server to btmux connect with an invite code, to reach it
+    /// Connect this server to oodi connect with an invite code, to reach it
     /// from anywhere at its own `*.btmux.net` address.
     Connect(crate::connect::ConnectArgs),
-    /// Register with a btmux connect relay by hand, using a self-signed
+    /// Register with an oodi connect relay by hand, using a self-signed
     /// certificate (development).
     #[command(hide = true)]
     ConnectDev(crate::connect::tunnel::DevArgs),
-    /// Print a one-time link that enrolls a passkey for btmux connect.
+    /// Print a one-time link that enrolls a passkey for oodi connect.
     #[command(hide = true)]
     ConnectEnroll,
-    /// List btmux connect passkeys, remove one, or sign out every relayed browser.
+    /// List oodi connect passkeys, remove one, or sign out every relayed browser.
     #[command(hide = true)]
     ConnectPasskeys(crate::connect::passkeys::PasskeysArgs),
 }
 
-/// The btmux version, taken from `Cargo.toml` at compile time. Shown by the
+/// The oodi version, taken from `Cargo.toml` at compile time. Shown by the
 /// `version` subcommand and sent to the browser in `ClientConfig` for display.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -783,13 +783,13 @@ impl Appearance {
 }
 
 /// The editor `prefix + e`, `prefix + [`, the file browser, Git mode, and
-/// `btmux open-editor` open. Unset, it is the native editor.
+/// `oodi open-editor` open. Unset, it is the native editor.
 #[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq, clap::ValueEnum)]
 #[serde(rename_all = "kebab-case")]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[cfg_attr(test, derive(utoipa::ToSchema))]
 pub enum Editor {
-    /// btmux's own editor.
+    /// oodi's own editor.
     Native,
     /// The pane's foreground Neovim, or `$EDITOR` in its shell (for
     /// `prefix + [`, in a popup).
@@ -837,7 +837,7 @@ pub struct VscodeConfig {
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
 pub struct MultipassConfig {
-    /// Defaults to `btmux-sandbox`, suffixed with the profile.
+    /// Defaults to `oodi-sandbox`, suffixed with the profile.
     pub instance: Option<String>,
     pub image: String,
     pub cpus: u32,
@@ -845,7 +845,7 @@ pub struct MultipassConfig {
     pub disk: String,
     /// The shell new sandboxed sessions offer first.
     pub shell: Option<crate::multipass::GuestShell>,
-    /// A cloud-init file to create the instance with instead of btmux's.
+    /// A cloud-init file to create the instance with instead of oodi's.
     pub cloud_init: Option<String>,
     /// Files and directories in your home copied to the guest's home when a
     /// sandboxed pane starts, if changed. Copied, never mounted.
@@ -952,7 +952,7 @@ pub enum KeyOverlayMode {
     /// Every key, with typing merged into runs.
     #[default]
     All,
-    /// btmux key bindings and chords with Ctrl, Alt, or Cmd only.
+    /// oodi key bindings and chords with Ctrl, Alt, or Cmd only.
     Chords,
 }
 
@@ -1104,7 +1104,7 @@ impl Default for TasksConfig {
 }
 
 /// `[workspaces]`: isolated worktrees with an agent, created in the Agents
-/// view or with `btmux workspace new`.
+/// view or with `oodi workspace new`.
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
 pub struct WorkspacesConfig {
@@ -1195,7 +1195,7 @@ fn planner_interface<'de, D: serde::Deserializer<'de>>(
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
 pub struct ChatConfig {
-    /// The agent `btmux chat` starts, and first in the New chat menus.
+    /// The agent `oodi chat` starts, and first in the New chat menus.
     pub default_agent: crate::tasks::AgentCli,
     /// When the agent asks before acting.
     pub permissions: crate::chat::drivers::Permissions,
@@ -1368,7 +1368,7 @@ impl Default for LogConfig {
 #[serde(default, deny_unknown_fields)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct NotificationConfig {
-    /// Show OS notifications while btmux is hidden or unfocused.
+    /// Show OS notifications while oodi is hidden or unfocused.
     pub os: bool,
     /// Lowest level that triggers an OS notification.
     #[serde(rename = "os-level")]
@@ -1565,8 +1565,8 @@ pub struct FileConfig {
     pub theme_dark: Option<BaseTheme>,
     #[serde(rename = "theme-light")]
     pub theme_light: Option<BaseTheme>,
-    /// Name of a color scheme file in `$XDG_CONFIG_HOME/btmux/colors/` (falling back
-    /// to `~/.config/btmux/colors/`) without extension, an absolute or `~/`-relative
+    /// Name of a color scheme file in `$XDG_CONFIG_HOME/oodi/colors/` (falling back
+    /// to `~/.config/oodi/colors/`) without extension, an absolute or `~/`-relative
     /// local path, or an HTTP(S) URL to a base16/base24 YAML file. Overridden by the
     /// matching inline `[theme-dark]`/`[theme-light]`.
     #[serde(rename = "colors-dark")]
@@ -1678,7 +1678,7 @@ pub struct TerminalOptions {
     /// Neovim cursor movement animation, in ms.
     pub cursor_animation_duration: Option<f32>,
     /// Opacity, 0–1, of explicitly colored cell backgrounds (Visual,
-    /// CursorLine, …) when transparency is on. btmux-specific; Neovim only.
+    /// CursorLine, …) when transparency is on. oodi-specific; Neovim only.
     pub cell_background_opacity: Option<f32>,
 }
 
@@ -1969,12 +1969,12 @@ fn default_commands() -> Vec<Command> {
         Command {
             id: "open-config".to_string(),
             label: "config: open settings".to_string(),
-            description: "Open the btmux configuration view.".to_string(),
+            description: "Open the oodi configuration view.".to_string(),
             confirm: None,
         },
         Command {
             id: "about".to_string(),
-            label: "about btmux".to_string(),
+            label: "about oodi".to_string(),
             description: "Show the version, profile, and file locations.".to_string(),
             confirm: None,
         },
@@ -1987,7 +1987,7 @@ fn default_commands() -> Vec<Command> {
         Command {
             id: "health".to_string(),
             label: "about: health".to_string(),
-            description: "Check the editors, agents, and tools btmux can use.".to_string(),
+            description: "Check the editors, agents, and tools oodi can use.".to_string(),
             confirm: None,
         },
     ]
@@ -2058,7 +2058,7 @@ pub struct ClientConfig {
     pub default_shell: String,
     /// Installed shells to choose from.
     pub shells: Vec<crate::shell::ShellOption>,
-    /// `btmux --shell`, which wins over `shell`. Set by `SessionManager`.
+    /// `oodi --shell`, which wins over `shell`. Set by `SessionManager`.
     pub cli_shell: Option<String>,
     /// Exact `[keys]` overrides from config.toml. `binds` is the effective table.
     pub keys: BTreeMap<String, String>,
@@ -2190,7 +2190,7 @@ pub struct ClientConfig {
     pub key_overlay_position: KeyOverlayPosition,
     /// Whether the server found Chrome or Chromium for the browser surface.
     pub browser: bool,
-    /// Whether this tab reaches the server through a btmux connect relay;
+    /// Whether this tab reaches the server through an oodi connect relay;
     /// set per control socket (`connect::relay_event`).
     pub relayed: bool,
     /// Where the browser's address bar searches; `%s` is the text.
@@ -2210,10 +2210,10 @@ pub struct ClientConfig {
     /// How many live thumbnails of recently viewed windows Recent windows
     /// (`prefix + w`) shows.
     pub window_grid_count: u32,
-    /// btmux version (compile-time `CARGO_PKG_VERSION`), shown in the UI.
+    /// oodi version (compile-time `CARGO_PKG_VERSION`), shown in the UI.
     pub version: String,
     /// Available color scheme names: bundled schemes plus files from
-    /// `$XDG_CONFIG_HOME/btmux/colors/`, falling back to `~/.config/btmux/colors/`.
+    /// `$XDG_CONFIG_HOME/oodi/colors/`, falling back to `~/.config/oodi/colors/`.
     pub color_schemes: Vec<String>,
     /// Resolved themes for locally previewing available color schemes in the
     /// browser without applying a session-only override.
@@ -2290,8 +2290,8 @@ const DEFAULT_BINDS: &[(&str, &str)] = &[
     ("A", "new-chat"),
 ];
 
-/// Resolve the config file path: `$XDG_CONFIG_HOME/btmux/config.toml`, falling
-/// back to `$HOME/.config/btmux/config.toml` (`%APPDATA%` on Windows).
+/// Resolve the config file path: `$XDG_CONFIG_HOME/oodi/config.toml`, falling
+/// back to `$HOME/.config/oodi/config.toml` (`%APPDATA%` on Windows).
 pub fn config_path() -> Option<PathBuf> {
     let env = |name| {
         std::env::var_os(name)
@@ -2305,13 +2305,13 @@ pub fn config_path() -> Option<PathBuf> {
     Some(
         env("XDG_CONFIG_HOME")
             .or(home)?
-            .join("btmux")
+            .join("oodi")
             .join("config.toml"),
     )
 }
 
-/// Resolve the colors directory: `$XDG_CONFIG_HOME/btmux/colors/`, falling back
-/// to `$HOME/.config/btmux/colors/`.
+/// Resolve the colors directory: `$XDG_CONFIG_HOME/oodi/colors/`, falling back
+/// to `$HOME/.config/oodi/colors/`.
 pub fn colors_dir() -> Option<PathBuf> {
     config_path().map(|p| p.parent().unwrap().join("colors"))
 }
@@ -2343,12 +2343,12 @@ pub fn expand_home(value: &str) -> PathBuf {
 /// same name in the colors directory takes precedence.
 const BUNDLED_COLOR_SCHEMES: &[(&str, &str)] = &[
     (
-        "btmux-default-dark",
-        include_str!("../extras/colors/btmux-default-dark.yml"),
+        "oodi-default-dark",
+        include_str!("../extras/colors/oodi-default-dark.yml"),
     ),
     (
-        "btmux-default-light",
-        include_str!("../extras/colors/btmux-default-light.yml"),
+        "oodi-default-light",
+        include_str!("../extras/colors/oodi-default-light.yml"),
     ),
     ("kauz-dark", include_str!("../extras/colors/kauz-dark.yml")),
     (
@@ -2357,8 +2357,8 @@ const BUNDLED_COLOR_SCHEMES: &[(&str, &str)] = &[
     ),
 ];
 
-pub const DEFAULT_DARK_COLOR_SCHEME: &str = "btmux-default-dark";
-pub const DEFAULT_LIGHT_COLOR_SCHEME: &str = "btmux-default-light";
+pub const DEFAULT_DARK_COLOR_SCHEME: &str = "oodi-default-dark";
+pub const DEFAULT_LIGHT_COLOR_SCHEME: &str = "oodi-default-light";
 
 fn bundled_color_scheme(name: &str) -> Option<BaseTheme> {
     BUNDLED_COLOR_SCHEMES
@@ -2433,7 +2433,7 @@ pub async fn load_remote_color_scheme(url: &str) -> Result<BaseTheme, String> {
 
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
-        .user_agent(format!("btmux/{}", VERSION))
+        .user_agent(format!("oodi/{}", VERSION))
         .build()
         .map_err(|e| format!("could not create HTTP client: {e}"))?;
     let response = client
@@ -2604,8 +2604,8 @@ pub fn generate_config_toml() -> String {
         .collect();
 
     format!(
-        r##"# btmux configuration
-# Generated by `btmux generate-config`. All values are the built-in defaults.
+        r##"# oodi configuration
+# Generated by `oodi generate-config`. All values are the built-in defaults.
 # Uncomment and edit any line to override that setting.
 
 # Prefix key (tmux-style): optional C- (ctrl) and M- (alt) modifiers, then one
@@ -2638,8 +2638,8 @@ pub fn generate_config_toml() -> String {
 # show-pane-titles = {DEFAULT_SHOW_PANE_TITLES}
 
 # Check GitHub for a newer release: periodically, with a toast and a dot on
-# the About btmux button when one is available, and when About btmux opens.
-# btmux never updates itself; upgrade with your usual package manager.
+# the About oodi button when one is available, and when About oodi opens.
+# oodi never updates itself; upgrade with your usual package manager.
 # check-for-updates = {DEFAULT_CHECK_FOR_UPDATES}
 
 # Background wallpaper image displayed behind all terminal panes.
@@ -2713,8 +2713,8 @@ pub fn generate_config_toml() -> String {
 # start-view = "panes"
 
 # The editor prefix + e, prefix + [, the file browser, and Git mode open.
-# "native" = btmux's own editor (default),
-# "neovim" = your Neovim in btmux's GUI (needs Neovim 0.12+),
+# "native" = oodi's own editor (default),
+# "neovim" = your Neovim in oodi's GUI (needs Neovim 0.12+),
 # "vscode" = VS Code in the browser,
 # "pane" = the terminal: the pane's running Neovim, else $EDITOR in its shell
 #   (prefix + [ runs $EDITOR in a popup).
@@ -2727,10 +2727,10 @@ pub fn generate_config_toml() -> String {
 # Show the dark or light color scheme; "auto" follows the system setting.
 # appearance = "auto"
 
-# Color schemes from $XDG_CONFIG_HOME/btmux/colors/<name>.yaml (falling back to
-# ~/.config/btmux/colors/; base16/base24 YAML files), an absolute or ~/relative
+# Color schemes from $XDG_CONFIG_HOME/oodi/colors/<name>.yaml (falling back to
+# ~/.config/oodi/colors/; base16/base24 YAML files), an absolute or ~/relative
 # local path, or a URL to a base16/base24 YAML file.
-# Bundled: btmux-default-dark, btmux-default-light (the defaults), kauz-dark,
+# Bundled: oodi-default-dark, oodi-default-light (the defaults), kauz-dark,
 # kauz-light. A colors-directory file of the same name takes precedence.
 # A `palette` wrapper is supported.
 # An inline [theme-dark] or [theme-light] below overrides these.
@@ -2758,7 +2758,7 @@ pub fn generate_config_toml() -> String {
 # command = "lazygit"
 # title = "Git"
 
-# Terminal options. All are optional; absent fields use btmux's built-in
+# Terminal options. All are optional; absent fields use oodi's built-in
 # defaults shown below.
 # [terminal]
 # cursor-blink = {DEFAULT_CURSOR_BLINK}
@@ -2779,14 +2779,14 @@ pub fn generate_config_toml() -> String {
 
 # Logging configuration. Both levels accept standard tracing directives:
 # "error", "warn", "info", "debug", "trace", or full EnvFilter syntax like
-# "btmux=debug,tower_http=info".
-# BTMUX_CONSOLE_LOG and BTMUX_FILE_LOG override these values when set.
-# Language servers' output goes to lsp.log.YYYY-MM-DD beside btmux's log (the
+# "oodi=debug,tower_http=info".
+# OODI_CONSOLE_LOG and OODI_FILE_LOG override these values when set.
+# Language servers' output goes to lsp.log.YYYY-MM-DD beside oodi's log (the
 # last 14 are kept), unless file-level is "off"; a level naming the lsp target,
 # like "warn,lsp=info", sends it there too.
 # [log]
 # console-level = "{DEFAULT_CONSOLE_LOG}"    # stderr output (keep the terminal quiet)
-# file-level = "{DEFAULT_FILE_LOG}"       # file output ($XDG_STATE_HOME/btmux/log/btmux.log.YYYY-MM-DD, falling back to ~/.local/state/btmux/)
+# file-level = "{DEFAULT_FILE_LOG}"       # file output ($XDG_STATE_HOME/oodi/log/oodi.log.YYYY-MM-DD, falling back to ~/.local/state/oodi/)
 
 # VS Code (editor = "vscode").
 # [vscode]
@@ -2804,15 +2804,15 @@ pub fn generate_config_toml() -> String {
 # block-autoplay = true   # keep media from playing until you click or press a key
 
 # The shared Multipass instance sandboxed sessions run in. Its settings apply
-# when btmux creates it.
+# when oodi creates it.
 # [multipass]
-# instance = "btmux-sandbox"   # default; other profiles append "-<profile>"
+# instance = "oodi-sandbox"   # default; other profiles append "-<profile>"
 # image = "26.04"
 # cpus = 4
 # memory = "8G"
 # disk = "40G"
 # shell = "bash"   # "bash", "zsh", or "fish"; the one new sandboxed sessions offer first (default: yours, if one of these)
-# cloud-init = "~/btmux-cloud-init.yaml"   # instead of btmux's (packages, Claude Code, Codex)
+# cloud-init = "~/oodi-cloud-init.yaml"   # instead of oodi's (packages, Claude Code, Codex)
 # copy = ["~/.config/fish/config.fish", "~/.config/starship.toml"]   # into the guest's home when a pane starts, if changed
 
 # Pull request and CI status in the corner of panes on a GitHub, GitLab, or
@@ -2845,13 +2845,13 @@ pub fn generate_config_toml() -> String {
 # interface = "chat"   # "chat" runs agents as chats over their panes, "tui" in terminals
 
 # Workspaces in the Agents view: an isolated worktree on its own branch, with a window and
-# usually an agent, that btmux tracks until you clean it up (`btmux workspace`).
+# usually an agent, that oodi tracks until you clean it up (`oodi workspace`).
 # [workspaces]
 # interface = "chat"   # the first agent: "chat", "terminal", or "none"; unset, as [tasks] interface says
 # stale-after-days = 3   # days until a merged, clean workspace is marked stale (0.5 is 12 hours); 0 is off
 
 # Epics: groups of tasks toward one outcome, sharing a folder of Markdown docs their agents
-# read in every prompt (`btmux epic`).
+# read in every prompt (`oodi epic`).
 # [epics]
 # context-warn-tokens = 40000   # estimated tokens of included docs past which the count warns; 0 is off
 # interface = "chat"   # the planner: "chat" or "terminal"; unset, as [tasks] interface says
@@ -2860,7 +2860,7 @@ pub fn generate_config_toml() -> String {
 # compact-agent = "claude"   # the chat agent that compacts docs: "claude", "codex", "agy", or "grok"; unset, [chat] default-agent
 
 # Chats: Claude Code, Codex, Antigravity CLI, or Grok Build run headless in a pane and shown
-# as a chat over it (`btmux chat`, the chat button, or the new-chat key binding).
+# as a chat over it (`oodi chat`, the chat button, or the new-chat key binding).
 # [chat]
 # default-agent = "claude"   # "claude", "codex", "agy", or "grok"; first in New chat menus
 # permissions = "auto"   # "ask", "accept-edits" (edits without asking), "auto" (the agent decides), or "bypass" (never asks)
@@ -2908,7 +2908,7 @@ pub fn generate_config_toml() -> String {
 # mode = "all"   # or "chords": key bindings and Ctrl, Alt, or Cmd chords only
 # position = "bottom"   # "bottom-left", "bottom-right", "top", "top-left", or "top-right"
 
-# OS notifications for agent and pane events while btmux is hidden or
+# OS notifications for agent and pane events while oodi is hidden or
 # unfocused. In-app toasts are unaffected.
 # [notifications]
 # os = true
@@ -3292,7 +3292,7 @@ pub fn resolve_binds(file: &FileConfig, system: ColorMode) -> ClientConfig {
 /// (`SessionManager::apply_config_override`). An absent field means
 /// "leave as configured"; an empty string clears that setting.
 ///
-/// They live only until btmux restarts or the config file is reloaded (which
+/// They live only until oodi restarts or the config file is reloaded (which
 /// drops them, see `SessionManager::set_file_config`), unless the settings
 /// dialog saves them to config.toml (`save_config`).
 #[derive(Deserialize, Debug, Clone, Default)]
@@ -3856,7 +3856,7 @@ palette:
         let palette = parse_color_scheme(BASE24_YAML).unwrap();
         let file = FileConfig {
             theme_dark: Some(palette.clone()),
-            colors_dark: Some("btmux-default-light".into()),
+            colors_dark: Some("oodi-default-light".into()),
             ..FileConfig::default()
         };
         let resolved = resolve_binds(&file, ColorMode::Dark);
@@ -3868,16 +3868,16 @@ palette:
         let overridden = resolve_with_overrides(
             &file,
             &ConfigUpdate {
-                colors_dark: Some("btmux-default-light".into()),
+                colors_dark: Some("oodi-default-light".into()),
                 ..ConfigUpdate::default()
             },
             ColorMode::Dark,
         );
         assert_eq!(
             overridden.color_palette,
-            bundled_color_scheme("btmux-default-light").unwrap()
+            bundled_color_scheme("oodi-default-light").unwrap()
         );
-        assert_eq!(overridden.color_scheme, "btmux-default-light");
+        assert_eq!(overridden.color_scheme, "oodi-default-light");
         assert_eq!(overridden.color_palette.to_theme(), overridden.theme);
     }
 
@@ -3936,7 +3936,7 @@ palette:
     #[test]
     fn absolute_color_scheme_file_is_used_as_the_active_theme() {
         let path =
-            std::env::temp_dir().join(format!("btmux-color-scheme-{}.yaml", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("oodi-color-scheme-{}.yaml", uuid::Uuid::new_v4()));
         std::fs::write(&path, BASE24_YAML).expect("test palette should be written");
 
         let path_string = path.to_string_lossy().into_owned();

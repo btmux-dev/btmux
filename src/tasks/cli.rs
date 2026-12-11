@@ -1,4 +1,4 @@
-//! `btmux task`: managing tasks, and what agents in a task's panes run.
+//! `oodi task`: managing tasks, and what agents in a task's panes run.
 
 use std::ffi::OsString;
 use std::io::{IsTerminal, Read};
@@ -84,7 +84,7 @@ pub enum TaskCommand {
     Cancel {
         id: TaskId,
         /// Hand its workspace back as a standalone one, which you clean up
-        /// (`btmux workspace rm`), rather than the task.
+        /// (`oodi workspace rm`), rather than the task.
         #[arg(long)]
         keep_workspace: bool,
     },
@@ -111,7 +111,7 @@ pub enum TaskCommand {
     /// Ask the forge to merge the pull request.
     Merge { id: TaskId },
     /// Switch between merging once checks pass (auto) and by you (manual).
-    /// Manual takes back a merge btmux asked for.
+    /// Manual takes back a merge oodi asked for.
     SetMerge {
         id: TaskId,
         #[arg(value_enum)]
@@ -158,8 +158,8 @@ pub enum TaskCommand {
 pub struct CreateArgs {
     #[command(flatten)]
     request: RequestArgs,
-    /// Save it without starting it, for the user to review and start (`btmux
-    /// task start`) or amend (`btmux task edit`). A draft with `--profile`
+    /// Save it without starting it, for the user to review and start (`oodi
+    /// task start`) or amend (`oodi task edit`). A draft with `--profile`
     /// takes the profile's settings when it starts.
     #[arg(long)]
     draft: bool,
@@ -202,7 +202,7 @@ pub struct RequestArgs {
     #[arg(long)]
     base: Option<String>,
     /// Take the agents, stages, questions, and merging from a saved task
-    /// profile (see `btmux task profile`).
+    /// profile (see `oodi task profile`).
     #[arg(long, conflicts_with_all = SETTINGS)]
     profile: Option<String>,
     #[command(flatten)]
@@ -749,10 +749,10 @@ async fn wait(profile: Option<&str>, id: TaskId, states: &[TaskState], timeout: 
 }
 
 pub(crate) fn pane() -> Result<uuid::Uuid, String> {
-    std::env::var("BTMUX_PANE_ID")
+    std::env::var("OODI_PANE_ID")
         .ok()
         .and_then(|id| uuid::Uuid::parse_str(&id).ok())
-        .ok_or_else(|| "not in a btmux pane".into())
+        .ok_or_else(|| "not in an oodi pane".into())
 }
 
 pub(crate) fn text_or_stdin(text: &Option<String>) -> Result<String, String> {
@@ -769,7 +769,7 @@ pub(crate) fn text_or_stdin(text: &Option<String>) -> Result<String, String> {
 }
 
 pub(crate) fn fail(error: &str) -> i32 {
-    eprintln!("btmux: {error}");
+    eprintln!("oodi: {error}");
     1
 }
 

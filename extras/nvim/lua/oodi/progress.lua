@@ -1,4 +1,4 @@
--- Progress, shown by btmux as cards in the corner. LSP `$/progress` becomes a
+-- Progress, shown by oodi as cards in the corner. LSP `$/progress` becomes a
 -- progress-message (`nvim_echo` kind "progress"), and every progress-message
 -- (LSP, `:write`, `vim.pack`, …) is forwarded with its title, status and percent,
 -- which `msg_show` doesn't carry.
@@ -19,8 +19,8 @@ local function flatten(text)
 end
 
 function M.setup()
-  local notify = require("btmux").notify
-  local group = api.nvim_create_augroup("btmux_progress", {})
+  local notify = require("oodi").notify
+  local group = api.nvim_create_augroup("oodi_progress", {})
   api.nvim_create_autocmd("LspProgress", {
     group = group,
     callback = function(ev)
@@ -30,7 +30,7 @@ function M.setup()
       end
       local client = vim.lsp.get_client_by_id(ev.data.client_id)
       api.nvim_echo({ { value.message or "" } }, false, {
-        id = ("btmux.lsp.%d.%s"):format(ev.data.client_id, tostring(ev.data.params.token)),
+        id = ("oodi.lsp.%d.%s"):format(ev.data.client_id, tostring(ev.data.params.token)),
         kind = "progress",
         title = value.title,
         source = client and client.name or "lsp",
@@ -43,7 +43,7 @@ function M.setup()
     group = group,
     callback = function(ev)
       local data = ev.data
-      notify("btmux_progress", {
+      notify("oodi_progress", {
         id = tostring(data.id),
         text = vim.trim(flatten(data.text)),
         title = data.title or "",

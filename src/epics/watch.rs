@@ -48,7 +48,7 @@ pub fn spawn(state: AppState) {
                 None
             }
         };
-        // Edits made while btmux wasn't running.
+        // Edits made while oodi wasn't running.
         for epic in epics.list() {
             commit_edits(&epics, epic.id).await;
         }
@@ -82,7 +82,7 @@ pub fn spawn(state: AppState) {
 }
 
 /// The epic whose folder `path` is in, unless it's in Git's own files or
-/// the prompts btmux writes.
+/// the prompts oodi writes.
 fn epic_of(root: &Path, path: &Path) -> Option<EpicId> {
     let mut parts = path.strip_prefix(root).ok()?.components();
     let Some(Component::Normal(id)) = parts.next() else {

@@ -1,10 +1,10 @@
-// btmux integration for the VS Code surface (prefix + E). btmux sends
-// newline-delimited JSON over a private Unix socket (BTMUX_VSCODE_SOCKET):
+// oodi integration for the VS Code surface (prefix + E). oodi sends
+// newline-delimited JSON over a private Unix socket (OODI_VSCODE_SOCKET):
 //   {"type":"user","settings":{…}|null,"keybindings":[…]|null}
 //   {"type":"style","palette":{base00…base0F[, base10…base17]},
 //    "font":{"family":"Geist Mono","size":18,"weight":200}}
 //   {"type":"open","id":1,"path":"/abs/file","line":12,"folder":"/abs"|null}
-// A window showing an open's folder replies {"type":"opened","id":1}, so btmux
+// A window showing an open's folder replies {"type":"opened","id":1}, so oodi
 // stops replaying it to windows that connect later.
 const net = require('net');
 const vscode = require('vscode');
@@ -25,15 +25,15 @@ const FONT_KEYS = [
   'terminal.integrated.fontSize',
   'terminal.integrated.fontWeight',
 ];
-// The btmux terminal's fallbacks (TerminalPane's FONT_FALLBACK).
+// The oodi terminal's fallbacks (TerminalPane's FONT_FALLBACK).
 const FONT_FALLBACK = "'Symbols Nerd Font Mono', Menlo, Monaco, monospace";
-// Code reads better a bit smaller than terminal text: btmux's default 18 becomes 14.
+// Code reads better a bit smaller than terminal text: oodi's default 18 becomes 14.
 const EDITOR_FONT_SCALE = 0.8;
 
-// Settings btmux wrote, as JSON by key, so turning a sync off clears only those.
-const WRITTEN = 'btmux.written';
+// Settings oodi wrote, as JSON by key, so turning a sync off clears only those.
+const WRITTEN = 'oodi.written';
 // The shared settings and keybindings as last applied, to merge their changes.
-const SHARED = 'btmux.shared';
+const SHARED = 'oodi.shared';
 // In the browser, user settings and keybindings live in VS Code's IndexedDB.
 const USER_DIR = vscode.Uri.from({ scheme: 'vscode-userdata', path: '/User' });
 
@@ -42,7 +42,7 @@ let state = null;
 
 function activate(context) {
   state = context.globalState;
-  const path = process.env.BTMUX_VSCODE_SOCKET;
+  const path = process.env.OODI_VSCODE_SOCKET;
   if (!path) return;
   let socket = null;
   let retry = null;
@@ -62,7 +62,7 @@ function activate(context) {
         buffer = buffer.slice(end + 1);
         const message = JSON.parse(line);
         const reply = (answer) => conn.write(`${JSON.stringify(answer)}\n`);
-        queue = queue.then(() => handle(message, reply)).catch((e) => console.error('btmux:', e));
+        queue = queue.then(() => handle(message, reply)).catch((e) => console.error('oodi:', e));
       }
     });
     socket.on('error', () => {});
@@ -73,8 +73,8 @@ function activate(context) {
   connect();
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((e) => {
-      if (e.affectsConfiguration('btmux.syncTheme') || e.affectsConfiguration('btmux.syncFont')) {
-        applyStyle().catch((err) => console.error('btmux:', err));
+      if (e.affectsConfiguration('oodi.syncTheme') || e.affectsConfiguration('oodi.syncFont')) {
+        applyStyle().catch((err) => console.error('oodi:', err));
       }
     }),
     {
@@ -114,7 +114,7 @@ function showsFolder(folder) {
 
 /**
  * Merge what changed in the shared settings and keybindings into the user
- * files, keeping changes made here and the theme and font settings btmux
+ * files, keeping changes made here and the theme and font settings oodi
  * wrote, so they don't flicker.
  */
 async function applyUser({ settings, keybindings }) {
@@ -123,8 +123,8 @@ async function applyUser({ settings, keybindings }) {
     const ours = await readUserFile('settings.json');
     const written = new Set(Object.keys(state.get(WRITTEN, {})));
     const groups = [
-      ['btmux.syncTheme', THEME_KEYS],
-      ['btmux.syncFont', FONT_KEYS],
+      ['oodi.syncTheme', THEME_KEYS],
+      ['oodi.syncFont', FONT_KEYS],
     ];
     const merged = mergeSettings(base.settings, settings, isObject(ours) ? ours : {}, written, groups);
     // The style that follows reads the sync settings: wait for VS Code to load them.
@@ -176,14 +176,14 @@ function configurationChange(timeout = 2000) {
 
 /**
  * Write the theme and font settings, skipping unchanged ones. When a sync is
- * off, clear the settings btmux wrote, unless they have been changed since.
+ * off, clear the settings oodi wrote, unless they have been changed since.
  */
 async function applyStyle() {
   if (!style) return;
   const config = vscode.workspace.getConfiguration();
   const groups = [
-    [THEME_KEYS, config.get('btmux.syncTheme', true) && themeSettings(style.palette)],
-    [FONT_KEYS, config.get('btmux.syncFont', true) && fontSettings(style.font)],
+    [THEME_KEYS, config.get('oodi.syncTheme', true) && themeSettings(style.palette)],
+    [FONT_KEYS, config.get('oodi.syncFont', true) && fontSettings(style.font)],
   ];
   const written = state.get(WRITTEN, {});
   for (const [keys, values] of groups) {

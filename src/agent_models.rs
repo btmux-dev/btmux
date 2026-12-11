@@ -177,7 +177,7 @@ async fn read_codex(program: OsString, path: Option<OsString>) -> Result<AgentMo
             json!({
                 "id": 1,
                 "method": "initialize",
-                "params": { "clientInfo": { "name": "btmux", "version": env!("CARGO_PKG_VERSION") } },
+                "params": { "clientInfo": { "name": "oodi", "version": env!("CARGO_PKG_VERSION") } },
             }),
             json!({ "method": "initialized" }),
             json!({ "id": 2, "method": "model/list", "params": {} }),

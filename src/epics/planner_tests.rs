@@ -413,12 +413,12 @@ async fn planners_hear_of_finished_tasks_once_logged() {
 async fn the_planners_prompt_has_its_job_and_the_context() {
     let (state, _scratch, _, mine, _) = app().await;
     let text = super::planner::prompt(&state, mine, "").await.unwrap();
-    assert!(text.starts_with("You are the planner of btmux epic E1: Mine."));
+    assert!(text.starts_with("You are the planner of oodi epic E1: Mine."));
     assert!(
-        text.contains("btmux task create --epic E1 --draft"),
+        text.contains("oodi task create --epic E1 --draft"),
         "{text}"
     );
-    assert!(text.contains("btmux epic close E1"), "{text}");
+    assert!(text.contains("oodi epic close E1"), "{text}");
     assert!(text.contains("doesn't let you start tasks"), "{text}");
     assert!(text.contains("<doc path=\"index.md\">"), "{text}");
     assert!(text.contains("The epic has no tasks yet."), "{text}");

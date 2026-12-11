@@ -36,7 +36,7 @@ import { gather, has, mayHave, plugins, pluginFor, pluginReady, pluginsFor, plug
 
 export { has };
 
-/** A server-sent `$/btmux/refresh` (semantic tokens, inlay hints, code lenses). */
+/** A server-sent `$/oodi/refresh` (semantic tokens, inlay hints, code lenses). */
 export const refreshEffect = StateEffect.define<string>();
 /** A `refreshEffect` every requester takes: the client (re)initialized. */
 export const REFRESH_ALL = 'initialized';
@@ -1106,7 +1106,7 @@ export function findReferences(view: EditorView) {
   return true;
 }
 
-/** Commands for the btmux command palette, by action name. */
+/** Commands for the oodi command palette, by action name. */
 export const editorCommands: Record<string, (view: EditorView) => boolean | Promise<boolean>> = {
   'editor-code-actions': codeActions,
   'editor-document-symbols': documentSymbols,

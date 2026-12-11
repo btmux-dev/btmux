@@ -94,7 +94,7 @@ const FONT_FALLBACKS = 'Symbols Nerd Font Mono, monospace';
 const SANS_FALLBACKS = 'system-ui, sans-serif, Symbols Nerd Font Mono';
 const UI_SANS = 'Geist Variable';
 
-export function createBtmuxTheme(palette: Theme, fontFamily: string, animations: boolean, scheme?: BaseTheme | null) {
+export function createOodiTheme(palette: Theme, fontFamily: string, animations: boolean, scheme?: BaseTheme | null) {
   const background = palette.background;
   const surface = mix(background, palette.foreground, 0.05);
   const popover = mix(background, palette.foreground, 0.08);
@@ -165,7 +165,7 @@ export function createBtmuxTheme(palette: Theme, fontFamily: string, animations:
     tokens[`--color-icon-${name}` as TokenName] = readableColor(color, popover);
   }
   return defineTheme({
-    name: 'btmux',
+    name: 'oodi',
     extends: neutralTheme,
     typography: {
       body: { family: UI_SANS, fallbacks: SANS_FALLBACKS },

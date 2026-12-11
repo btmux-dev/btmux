@@ -5,11 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { command, launchBrowser, poll, settled, step, waitForAsync, writeConfig } from './browser-test-utils';
 
-const url = process.env.BTMUX_TEST_URL ?? 'http://localhost:5173';
-const token = process.env.BTMUX_AUTH_TOKEN;
-assert(token, 'BTMUX_AUTH_TOKEN is required');
+const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
+const token = process.env.OODI_AUTH_TOKEN;
+assert(token, 'OODI_AUTH_TOKEN is required');
 const headers = { Authorization: `Bearer ${token}` };
-const dir = realpathSync(mkdtempSync(join(tmpdir(), 'btmux-root-keys-')));
+const dir = realpathSync(mkdtempSync(join(tmpdir(), 'oodi-root-keys-')));
 const file = join(dir, 'root.txt');
 writeFileSync(file, 'root keys\n');
 

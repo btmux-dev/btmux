@@ -482,7 +482,7 @@ export function SessionPane({ sessionId, isActiveSession, previewConfig, send, r
                   border: `2px solid ${accent}`,
                   borderRadius: 'var(--radius-element)',
                   padding: '0.1em 0.4em',
-                  fontFamily: 'var(--btmux-font)',
+                  fontFamily: 'var(--oodi-font)',
                   fontWeight: 'bold',
                   // Scale the digit with the pane, clamped so tiny panes stay legible.
                   fontSize: 'clamp(1.5rem, 8vmin, 6rem)',

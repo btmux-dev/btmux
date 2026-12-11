@@ -1,5 +1,5 @@
 //! In-place upgrades need `execve` and inheritable PTY masters; Windows has
-//! neither, so `btmux upgrade` is refused there and a restart is required.
+//! neither, so `oodi upgrade` is refused there and a restart is required.
 
 use crate::AppState;
 use std::path::PathBuf;
@@ -7,7 +7,7 @@ use std::path::PathBuf;
 /// No handoff file format.
 pub const VERSION: u32 = 0;
 
-const UNSUPPORTED: &str = "in-place upgrades are not supported on Windows; restart btmux";
+const UNSUPPORTED: &str = "in-place upgrades are not supported on Windows; restart oodi";
 
 /// Why an upgrade didn't start.
 pub enum Refusal {
@@ -51,9 +51,9 @@ pub fn last_error() -> Option<String> {
     None
 }
 
-/// `btmux upgrade`.
+/// `oodi upgrade`.
 pub async fn run_cli(_profile: Option<&str>) -> i32 {
-    eprintln!("btmux: {UNSUPPORTED}");
+    eprintln!("oodi: {UNSUPPORTED}");
     // The server keeps running unchanged.
     3
 }
