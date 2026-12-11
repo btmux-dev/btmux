@@ -20,8 +20,6 @@ pub const INDEX: &str = "index.md";
 
 fn command(dir: &Path) -> Command {
     let mut command = Command::new("git");
-    // No user or system config: no signing, hooks, or templates.
-    let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
     // Not a repository the server's environment names.
     for name in [
         "GIT_DIR",
@@ -43,7 +41,9 @@ fn command(dir: &Path) -> Command {
         .arg("-C")
         .arg(dir)
         .args(["-c", "core.quotepath=false"])
-        .env("GIT_CONFIG_GLOBAL", null)
+        // No user or system config: no signing, hooks, or templates. Git for
+        // Windows maps /dev/null too, and refuses NUL.
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_AUTHOR_NAME", NAME)
         .env("GIT_AUTHOR_EMAIL", EMAIL)
