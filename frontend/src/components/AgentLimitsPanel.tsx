@@ -6,7 +6,7 @@ import { ProgressBar } from '@astryxdesign/core/ProgressBar';
 import { Text } from '@astryxdesign/core/Text';
 import type { AgentLimits, LimitSeverity } from '../generated/protocol';
 import { formatLimitPercent, formatLimitReset, limitsAreStale } from '../lib/agentUsage';
-import { Spinner } from './Spinner';
+import { Spinner } from '@astryxdesign/core/Spinner';
 
 const LIMITS_TIP = 'For the accounts logged in on this server, including use outside oodi.';
 

@@ -39,7 +39,7 @@ import {
   getTerminalFontWeight,
 } from '../state/configDefaults';
 import { buildFontFamily, terminalTransparency } from './TerminalPane';
-import { Spinner } from './Spinner';
+import { Spinner } from '@astryxdesign/core/Spinner';
 import { ProgressCard } from './ProgressCard';
 import { lspProgress, type LspProgress } from '../lib/nativeEditor/lspProgress';
 

@@ -3,7 +3,7 @@ import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { ProgressBar } from '@astryxdesign/core/ProgressBar';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Text } from '@astryxdesign/core/Text';
-import { Spinner } from './Spinner';
+import { Spinner } from '@astryxdesign/core/Spinner';
 import type { Progress } from '../lib/progress';
 
 /** A progress toast: Neovim's progress-messages, native editor language server work. Its container sets the room. */

@@ -1,5 +1,5 @@
 import { Layout, LayoutContent, LayoutFooter, VStack } from '@astryxdesign/core/Layout';
-import { Spinner } from './components/Spinner';
+import { Spinner } from '@astryxdesign/core/Spinner';
 import { AppFrame } from './components/AppFrame';
 import { useCallback, useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route, useNavigate, useLocation } from 'react-router-dom';

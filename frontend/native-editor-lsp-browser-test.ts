@@ -341,7 +341,8 @@ try {
   await page.keyboard.type('busy');
   const toast = pane.locator('[data-lsp-progress]', { hasText: 'Indexing' });
   await toast.getByText('1/2').waitFor();
-  await toast.getByRole('progressbar').waitFor();
+  // The spinner and the percent bar.
+  await toast.getByRole('progressbar').nth(1).waitFor();
   assert.equal(await toast.getByText('fake').count(), 1);
   // In a pane narrower than the card, it shrinks to fit.
   const splits: string[] = [];
