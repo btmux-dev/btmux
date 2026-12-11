@@ -74,7 +74,9 @@ up() {
     esac
     # SSH can briefly fail right after launch or start.
     for _ in $(seq 30); do multipass exec "$VM" -- true 2>/dev/null && break; sleep 2; done
-    vsh 'cloud-init status --wait >/dev/null' || {
+    # Status 2 is done with recoverable errors, such as Multipass's
+    # interface rename on 26.04.
+    vsh 'cloud-init status --wait >/dev/null; [ $? -ne 1 ]' || {
         echo "cloud-init failed; see /var/log/cloud-init-output.log in the VM" >&2
         exit 1
     }
