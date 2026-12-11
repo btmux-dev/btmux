@@ -696,7 +696,7 @@ mod tests {
             promoted: false,
             epic: None,
             epic_logged: None,
-            ready_notified: None,
+            ready_notified: Vec::new(),
             merged_notified: false,
         };
         let workspace = crate::workspaces::Workspace {

@@ -273,7 +273,10 @@ that ends with background work running notifies only if the agent doesn't
 start again by itself: while it is **waiting**, the notification is held (up
 to 10 minutes), and the turn it resumes notifies instead. A
 [task](tasks.md)'s agent doesn't notify on its own while it works on a step:
-the task notifies when it needs you.
+the task notifies when it needs you. A task you merge yourself also notifies
+when its pull request is ready to merge (once per commit), and every task
+notifies when its pull request merged. Clicking a task's notification opens
+the task.
 
 - **A dot** on the pane and its window, in every connected client. Viewing the
   pane clears it everywhere.

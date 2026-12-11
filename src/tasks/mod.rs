@@ -930,9 +930,9 @@ pub struct Task {
     /// didn't record this.
     #[serde(default)]
     pub marked_ready: Option<bool>,
-    /// The pull request head oodi last told the user was ready to merge.
+    /// The pull request heads oodi told the user were ready to merge.
     #[serde(default)]
-    pub ready_notified: Option<String>,
+    pub ready_notified: Vec<String>,
     /// oodi told the user the pull request merged.
     #[serde(default)]
     pub merged_notified: bool,
@@ -2406,7 +2406,7 @@ fn checked(spec: TaskSpec, config: &crate::config::TasksConfig) -> Result<Task, 
         promoted: false,
         epic: None,
         epic_logged: None,
-        ready_notified: None,
+        ready_notified: Vec::new(),
         merged_notified: false,
     })
 }

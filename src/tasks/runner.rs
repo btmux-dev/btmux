@@ -236,8 +236,8 @@ impl Runner {
             if matches!(task.phase, Phase::Draft | Phase::Blocked) {
                 continue;
             }
-            // Before cleanup ends a merged task.
-            announce(state, task.id).await;
+            // A merge the runner saw, before cleanup ends the task.
+            announce(state, task.id, Announcing::Merged).await;
             // Its epic's log lacks a dependency's entry, so it waits.
             if task.epic.is_some()
                 && task
@@ -262,8 +262,6 @@ impl Runner {
                 )
                 .await;
             }
-            // In the pass that found it ready, before the user can merge it.
-            announce(state, task.id).await;
         }
     }
 
@@ -665,7 +663,9 @@ its input with Ctrl+U in the pane, or submit it."
             let owned = state.read().await.tasks.update(task.id, |task| {
                 let owned = task.merge_requested_at == requested && !task.merge_in_flight;
                 if owned {
+                    // Neither queued nor set to merge automatically.
                     task.merge_requested_at = None;
+                    task.merge_armed = false;
                 }
                 owned
             });
@@ -721,6 +721,8 @@ checks failed. Retry, or merge again, once that's resolved.",
                 }
             },
         }
+        // Only once a poll confirmed the head, not from state saved before a restart.
+        announce(state, task.id, Announcing::Ready).await;
         Ok(())
     }
 }
@@ -1182,36 +1184,36 @@ async fn attend(state: &AppState, seen: &Task, need: Need) {
 
 /// Tells the user, once, that a task waits for them to merge it (per pull
 /// request head) or that its pull request merged.
-async fn announce(state: &AppState, id: TaskId) {
-    let due = |task: &Task| match task.phase {
-        Phase::Ready => {
+async fn announce(state: &AppState, id: TaskId, what: Announcing) {
+    let due = |task: &Task| match (what, task.phase) {
+        (Announcing::Ready, Phase::Ready) => {
             let head = task.pr.as_ref().and_then(|pr| pr.head.clone())?;
             let waits = task.merge == MergeMode::Manual
+                && !task.merge_asked()
                 && task.readiness() == Some(Readiness::Mergeable)
-                && task.ready_notified.as_ref() != Some(&head);
-            waits.then_some(Announce::Ready(head))
+                && !task.ready_notified.contains(&head);
+            waits.then_some(Some(head))
         }
-        Phase::Merged if !task.merged_notified => Some(Announce::Merged),
+        (Announcing::Merged, Phase::Merged) if !task.merged_notified => Some(None),
         _ => None,
     };
     let mgr = state.read().await;
     let announced = mgr.tasks.update(id, |task| {
-        let due = due(task)?;
-        match &due {
-            Announce::Ready(head) => task.ready_notified = Some(head.clone()),
-            Announce::Merged => task.merged_notified = true,
+        match due(task)? {
+            Some(head) => task.ready_notified.push(head),
+            None => task.merged_notified = true,
         }
-        Some((due, task.title.clone()))
+        Some(task.title.clone())
     });
-    let Some((due, title)) = announced.flatten() else {
+    let Some(title) = announced.flatten() else {
         return;
     };
-    let (level, title) = match due {
-        Announce::Ready(_) => (
+    let (level, title) = match what {
+        Announcing::Ready => (
             NotificationLevel::Attention,
             format!("Task #{id} is ready to merge: {title}"),
         ),
-        Announce::Merged => (
+        Announcing::Merged => (
             NotificationLevel::Success,
             format!("Task #{id} merged: {title}"),
         ),
@@ -1226,9 +1228,10 @@ async fn announce(state: &AppState, id: TaskId) {
     let _ = mgr.events().send(serde_json::to_string(&msg).unwrap());
 }
 
-enum Announce {
-    /// Ready to merge at this head.
-    Ready(String),
+#[derive(Clone, Copy)]
+enum Announcing {
+    /// Ready for the user to merge, at a head not announced before.
+    Ready,
     Merged,
 }
 
@@ -1986,7 +1989,7 @@ mod tests {
             promoted: false,
             epic: None,
             epic_logged: None,
-            ready_notified: None,
+            ready_notified: Vec::new(),
             merged_notified: false,
         }
     }
@@ -2860,7 +2863,9 @@ mod tests {
 
     #[tokio::test]
     async fn ready_to_merge_notifies_once_per_head() {
-        let mgr = crate::tasks::tests::manager();
+        let dir = std::env::temp_dir().join(format!("oodi-tasks-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mgr = crate::tasks::tests::loaded_from(&dir);
         let id = crate::tasks::create(&mgr, crate::tasks::tests::spec()).unwrap();
         let ready = crate::tasks::tests::ready(Some(ChecksState::Passed));
         mgr.tasks.update(id, |task| {
@@ -2873,8 +2878,18 @@ mod tests {
         let title = mgr.tasks.get(id).unwrap().title;
         let mut events = mgr.events().subscribe();
         let state = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
+        let ready = Announcing::Ready;
+        let at = |head: &'static str| {
+            move |task: &mut Task| {
+                task.pr.as_mut().unwrap().head = Some(head.into());
+                task.check_rounds[0].head = Some(head.into());
+            }
+        };
 
-        announce(&state, id).await;
+        // Only from a poll: the pass's announcement before cleanup is for merges.
+        announce(&state, id, Announcing::Merged).await;
+        assert!(notifications(&mut events).is_empty());
+        announce(&state, id, ready).await;
         let sent = notifications(&mut events);
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0]["level"], "attention");
@@ -2883,40 +2898,62 @@ mod tests {
             sent[0]["title"],
             format!("Task #{id} is ready to merge: {title}")
         );
-        // Saved, so a restart doesn't repeat it.
-        let task = get(&state, id).await;
-        assert_eq!(task.ready_notified.as_deref(), Some("abc"));
-        announce(&state, id).await;
+        announce(&state, id, ready).await;
         assert!(notifications(&mut events).is_empty());
 
         // Checks run again on a new head: once they pass, it notifies again.
-        let tasks = &state.read().await.tasks;
-        tasks.update(id, |task| {
-            task.pr.as_mut().unwrap().head = Some("def".into());
-        });
-        announce(&state, id).await;
+        {
+            let tasks = &state.read().await.tasks;
+            tasks.update(id, |task| {
+                task.pr.as_mut().unwrap().head = Some("def".into());
+            });
+        }
+        announce(&state, id, ready).await;
         assert!(notifications(&mut events).is_empty());
-        tasks.update(id, |task| {
-            task.check_rounds[0].head = Some("def".into());
-        });
-        announce(&state, id).await;
+        state.read().await.tasks.update(id, at("def"));
+        announce(&state, id, ready).await;
         assert_eq!(notifications(&mut events).len(), 1);
-        announce(&state, id).await;
-        assert!(notifications(&mut events).is_empty());
 
-        // Auto merge, or a merge already requested, doesn't wait on the user.
-        tasks.update(id, |task| {
-            task.pr.as_mut().unwrap().head = Some("ghi".into());
-            task.check_rounds[0].head = Some("ghi".into());
-            task.merge = MergeMode::Auto;
-        });
-        announce(&state, id).await;
-        tasks.update(id, |task| {
+        // Back at a head it announced, also after a restart: saved in tasks.json.
+        let again = crate::tasks::tests::loaded_from(&dir);
+        again.tasks.update(id, at("abc"));
+        let mut events = again.events().subscribe();
+        let state = std::sync::Arc::new(tokio::sync::RwLock::new(again));
+        announce(&state, id, ready).await;
+        state.read().await.tasks.update(id, at("def"));
+        announce(&state, id, ready).await;
+        assert!(notifications(&mut events).is_empty());
+        assert_eq!(get(&state, id).await.ready_notified, ["abc", "def"]);
+
+        // Auto merge, or a merge oodi asked for, doesn't wait on the user,
+        // even once the forge no longer shows the request.
+        let at_ghi = |f: fn(&mut Task)| {
+            let state = state.clone();
+            async move {
+                state.read().await.tasks.update(id, at("ghi"));
+                state.read().await.tasks.update(id, f);
+            }
+        };
+        at_ghi(|task| task.merge = MergeMode::Auto).await;
+        announce(&state, id, ready).await;
+        at_ghi(|task| {
             task.merge = MergeMode::Manual;
             task.merge_requested_at = Some(now());
-        });
-        announce(&state, id).await;
+        })
+        .await;
+        announce(&state, id, ready).await;
+        at_ghi(|task| {
+            task.merge_requested_at = None;
+            task.merge_armed = true;
+            task.pr.as_mut().unwrap().auto_merge = false;
+        })
+        .await;
+        announce(&state, id, ready).await;
         assert!(notifications(&mut events).is_empty());
+        at_ghi(|task| task.merge_armed = false).await;
+        announce(&state, id, ready).await;
+        assert_eq!(notifications(&mut events).len(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]
@@ -2934,14 +2971,14 @@ mod tests {
         let mut events = mgr.events().subscribe();
         let state = std::sync::Arc::new(tokio::sync::RwLock::new(mgr));
 
-        announce(&state, id).await;
+        announce(&state, id, Announcing::Merged).await;
         let sent = notifications(&mut events);
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0]["level"], "success");
         assert_eq!(sent[0]["task_id"], id);
         assert_eq!(sent[0]["title"], format!("Task #{id} merged: {title}"));
         assert!(get(&state, id).await.merged_notified);
-        announce(&state, id).await;
+        announce(&state, id, Announcing::Merged).await;
         assert!(notifications(&mut events).is_empty());
         // Nor once cleaned up.
         state
@@ -2949,7 +2986,7 @@ mod tests {
             .await
             .tasks
             .update(id, |task| task.phase = Phase::Done);
-        announce(&state, id).await;
+        announce(&state, id, Announcing::Merged).await;
         assert!(notifications(&mut events).is_empty());
     }
 

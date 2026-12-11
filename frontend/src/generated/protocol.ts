@@ -2126,9 +2126,9 @@ merge_armed: boolean,
  */
 marked_ready: boolean | null,
 /**
- * The pull request head oodi last told the user was ready to merge.
+ * The pull request heads oodi told the user were ready to merge.
  */
-ready_notified: string | null,
+ready_notified: Array<string>,
 /**
  * oodi told the user the pull request merged.
  */
@@ -2246,9 +2246,9 @@ merge_armed: boolean,
  */
 marked_ready: boolean | null,
 /**
- * The pull request head oodi last told the user was ready to merge.
+ * The pull request heads oodi told the user were ready to merge.
  */
-ready_notified: string | null,
+ready_notified: Array<string>,
 /**
  * oodi told the user the pull request merged.
  */
