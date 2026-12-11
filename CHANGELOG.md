@@ -8,6 +8,11 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Changed
+
+- The native editor shows diagnostics' messages at the end of their lines by
+  default; `[native-editor] virtual-text = false` turns them off.
+
 ### Fixed
 
 - The file browser shows SVGs as images: one with only a `viewBox` fills the

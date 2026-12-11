@@ -78,10 +78,10 @@ const browser = await launchBrowser();
 const lines = (page: Page, paneId: string) =>
   page.evaluate((id) => {
     const content = document.querySelector(`[data-native-editor][data-pane-id="${id}"]`);
-    // The text, without inlay hints.
+    // The text, without inlay hints and virtual text.
     const text = (line: Element) => {
       const copy = line.cloneNode(true) as Element;
-      for (const hint of copy.querySelectorAll('.cm-lsp-inlay-hint')) hint.remove();
+      for (const hint of copy.querySelectorAll('.cm-lsp-inlay-hint, .cm-oodi-virtualText')) hint.remove();
       return copy.textContent;
     };
     return content ? Array.from(content.querySelectorAll(':scope > .cm-line'), text).join('\n') : null;
