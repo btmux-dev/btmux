@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Write Formula/oodi.rb and Casks/oodi.rb for a GitHub release into a tap checkout.
+# Write Formula/oodi.rb and Casks/oodi.rb for a GitHub release into a tap checkout,
+# replacing btmux's, with renames so `brew upgrade` moves btmux installs over.
 # Usage: update-homebrew-tap.sh TAP_DIR [VERSION]
 set -euo pipefail
 
@@ -80,6 +81,9 @@ class Oodi < Formula
         oodi restart
       If you installed it with an older oodi, re-run \`oodi install\` once so
       it follows future upgrades.
+      Coming from btmux: its service and agent hooks stay behind. See
+        https://github.com/$repo/blob/main/CHANGELOG.md
+      for moving your sessions and config over.
     EOS
   end
 
@@ -115,5 +119,9 @@ cask "oodi" do
   ]
 end
 EOF
+
+rm -f "$tap_dir/Formula/btmux.rb" "$tap_dir/Casks/btmux.rb"
+echo '{ "btmux": "oodi" }' > "$tap_dir/formula_renames.json"
+echo '{ "btmux": "oodi" }' > "$tap_dir/cask_renames.json"
 
 echo "updated Homebrew tap to $version"
