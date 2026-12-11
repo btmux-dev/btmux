@@ -20,6 +20,9 @@ actions, saved state, and API types can change in any release.
   and a task's prompt quotes the log entries of the tasks it depends on.
   Include the log in full with its **Included** switch
   ([#357](https://github.com/oodi-dev/oodi/pull/357)).
+- New sandbox VMs also get Neovim and pkg-config, from the provisioning
+  scripts in `extras/image`, which `just vm` now shares
+  ([#359](https://github.com/oodi-dev/oodi/pull/359)).
 
 ### Fixed
 

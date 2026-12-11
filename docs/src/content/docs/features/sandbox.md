@@ -14,8 +14,8 @@ fish) and a directory to mount. The active pane's worktree is the default.
 
 Sandboxed sessions share one VM per profile, `oodi-sandbox` by default.
 The first pane shows progress while Multipass downloads Ubuntu and installs
-build tools, shells, Claude Code, and Codex. Later panes reuse the VM and
-start it if needed.
+build tools, Git, ripgrep, jq, Node, Neovim, the bash, zsh, and fish shells,
+Claude Code, and Codex. Later panes reuse the VM and start it if needed.
 
 The mounted directory appears at the **same path** in the instance, so the
 file browser, Git mode, and the editors work on a sandboxed pane's directory as
@@ -110,6 +110,10 @@ copy = ["~/.config/fish"]   # into the instance's home when a pane starts
 All but `shell` and `copy` apply when oodi creates the instance. To change
 them later, delete it from the status bar (or run `multipass delete --purge
 oodi-sandbox`); the next sandboxed pane creates it again.
+
+A `cloud-init` of your own replaces oodi's, which runs
+[`provision.sh` and `install-agents.sh`](https://github.com/oodi-dev/oodi/tree/main/extras/image)
+as root; run them from yours to keep the tools above.
 
 REST (`POST /api/sessions` with `"runtime": {"type": "multipass", "mounts":
 ["/path"], "shell": "bash"}`) and MCP (`create_session` with `sandbox_mounts`)
