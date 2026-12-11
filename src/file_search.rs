@@ -899,7 +899,15 @@ mod tests {
             }
         }
         assert!(dropped, "idle root dropped");
-        fs::remove_dir_all(root).unwrap();
+        // Dropping doesn't wait for the listing, which may still run in the
+        // root, and Windows can't remove a process's working directory.
+        for attempt in 0.. {
+            match fs::remove_dir_all(&root) {
+                Ok(()) => break,
+                Err(_) if attempt < 100 => tokio::time::sleep(Duration::from_millis(50)).await,
+                Err(error) => panic!("removing the root: {error}"),
+            }
+        }
     }
 
     #[tokio::test]

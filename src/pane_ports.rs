@@ -426,8 +426,13 @@ mod tests {
         assert_eq!(found.pid, Some(std::process::id()));
 
         // A shell that isn't an ancestor doesn't get it.
-        let mut child = std::process::Command::new("sleep")
-            .arg("30")
+        #[cfg(unix)]
+        let (program, args) = ("sleep", ["30"].as_slice());
+        #[cfg(windows)]
+        let (program, args) = ("ping", ["-n", "31", "127.0.0.1"].as_slice());
+        let mut child = std::process::Command::new(program)
+            .args(args)
+            .stdout(std::process::Stdio::null())
             .spawn()
             .unwrap();
         let other = Uuid::new_v4();
