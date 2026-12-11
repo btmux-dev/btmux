@@ -1265,10 +1265,18 @@ try {
     .getByRole('combobox', { name: `If #${upstream} is canceled` })
     .getByText('cancel this too')
     .waitFor();
-  assert.match(
-    (await link.getByRole('link', { name: `#${upstream} Upstream` }).getAttribute('href'))!,
-    new RegExp(`/agents/tasks/${upstream}$`),
-  );
+  // The title opens the upstream in a new tab, keeping the form and what it holds.
+  const formUrl = page.url();
+  const [upstreamTab] = await Promise.all([
+    page.context().waitForEvent('page'),
+    link.getByRole('link', { name: `#${upstream} Upstream` }).click(),
+  ]);
+  await upstreamTab.waitForURL(new RegExp(`/agents/tasks/${upstream}$`));
+  await upstreamTab.locator(`[data-task-detail="${upstream}"]`).waitFor();
+  await upstreamTab.close();
+  assert.equal(page.url(), formUrl, 'the form stays where it was');
+  assert.equal(await form.getByRole('textbox', { name: 'Title' }).inputValue(), 'Downstream');
+  await link.waitFor();
   await dependencyRowFits(form, upstream);
   await form.getByRole('button', { name: 'Create task' }).click();
   await form.waitFor({ state: 'hidden' });

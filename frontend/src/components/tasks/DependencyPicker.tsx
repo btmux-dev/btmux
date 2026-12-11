@@ -30,10 +30,13 @@ function DependencyRow({
   link,
   onRule,
   onRemove,
+  newTab,
 }: {
   link: DependencyLink;
   onRule?: (rule: OnCancel) => void;
   onRemove?: () => void;
+  /** Opens the upstream in a new tab, leaving what's open here alone. */
+  newTab?: boolean;
 }) {
   const id = link.dependency.task;
   const status = dependencyStatus(link);
@@ -46,7 +49,12 @@ function DependencyRow({
       label={
         <Text maxLines={1}>
           {link.task ? (
-            <Link href={taskPath(id)} as={RouterLink} data-task-dependency-link>
+            <Link
+              href={taskPath(id)}
+              as={RouterLink}
+              {...(newTab && { target: '_blank', rel: 'noopener' })}
+              data-task-dependency-link
+            >
               <Text type="inherit" color="secondary" hasTabularNumbers>
                 #{id}
               </Text>{' '}
@@ -103,8 +111,10 @@ function DependencyRow({
 export function DependencyList({
   links,
   onChange,
+  newTab,
 }: {
   links: DependencyLink[];
+  newTab?: boolean;
   onChange?: (value: Dependency[]) => void;
 }) {
   if (!links.length) return null;
@@ -118,6 +128,7 @@ export function DependencyList({
             <DependencyRow
               key={id}
               link={link}
+              newTab={newTab}
               onRule={
                 onChange && ((rule) => onChange(value.map((d) => (d.task === id ? { ...d, on_cancel: rule } : d))))
               }
@@ -136,15 +147,15 @@ export function DependencyPicker({
   onChange,
   tasks,
   self,
-  hasHeading = false,
+  isInForm = false,
 }: {
   value: Dependency[];
   onChange: (value: Dependency[]) => void;
   tasks: Task[];
   /** The draft's own number, which it can't wait for. */
   self: number | null;
-  /** Labels the rows "Wait for", where nothing else heads them (the New task form). */
-  hasHeading?: boolean;
+  /** In the New task form: rows get a "Wait for" heading, as nothing else heads them, and titles open in a new tab, keeping the form. */
+  isInForm?: boolean;
 }) {
   const links = dependencyLinks({ dependencies: value }, tasks);
   // Remounts the add menu empty after each pick, even one the server refuses.
@@ -152,7 +163,7 @@ export function DependencyPicker({
   const candidates = dependencyCandidates(tasks, self).filter((t) => !value.some((d) => d.task === t.id));
   return (
     <VStack gap={2} data-task-dependencies>
-      {hasHeading && links.length > 0 && (
+      {isInForm && links.length > 0 && (
         <HStack gap={1} vAlign="center">
           <Text type="label" data-task-dependencies-heading>
             Wait for
@@ -160,7 +171,7 @@ export function DependencyPicker({
           <InfoTip label="About waiting for tasks" content={WAIT_TIP} />
         </HStack>
       )}
-      <DependencyList links={links} onChange={onChange} />
+      <DependencyList links={links} onChange={onChange} newTab={isInForm} />
       <Selector
         label="Wait for"
         isLabelHidden={links.length > 0}
