@@ -411,14 +411,24 @@ try {
   await page.keyboard.press('Tab');
   await page.getByRole('heading', { name: 'No usage received yet' }).waitFor();
   assert.equal(await selectedView(), 'usage');
+  // Empty states center on the page: no empty list column beside them.
+  const centered = async (name: string) => {
+    const heading = page.getByRole('heading', { name });
+    await heading.waitFor();
+    await settled(page);
+    const [h, p] = await Promise.all([heading.boundingBox(), page.locator('#agents-tasks').boundingBox()]);
+    assert(h && p, `${name} has no box`);
+    const off = h.x + h.width / 2 - (p.x + p.width / 2);
+    assert(Math.abs(off) <= 2, `${name} is ${off}px off center`);
+  };
   await page.keyboard.press('Tab');
-  await page.getByRole('heading', { name: 'Nothing needs you' }).waitFor();
+  await centered('Nothing needs you');
   assert.equal(await selectedView(), 'needs-you');
   await page.keyboard.press('Tab');
   await page.getByRole('heading', { name: 'No epics yet' }).waitFor();
   assert.equal(await selectedView(), 'epics');
   await page.keyboard.press('Tab');
-  await page.getByRole('heading', { name: 'No tasks yet' }).waitFor();
+  await centered('No tasks yet');
   assert.equal(await selectedView(), 'tasks');
   await page.keyboard.press('Tab');
   await page.getByRole('heading', { name: 'No workspaces yet' }).waitFor();

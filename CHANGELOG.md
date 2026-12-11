@@ -10,6 +10,8 @@ actions, saved state, and API types can change in any release.
 
 ### Fixed
 
+- The Agents view's Needs you and Tasks pages center their empty state on
+  wide screens ([#362](https://github.com/oodi-dev/oodi/pull/362)).
 - Chrome shows oodi's tab icon in light ink on a dark browser theme: it
   now uses the SVG icon, which follows the browser's color scheme, also when
   the scheme changes. The docs site's icon follows a change too.
