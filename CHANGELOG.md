@@ -8,6 +8,12 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Changed
+
+- A new app icon and favicon: two touching circles, owl eyes whose pupils
+  are a shell prompt. Loading indicators are the standard spinner again
+  ([#348](https://github.com/oodi-dev/oodi/pull/348)).
+
 ## [0.0.246] - 2026-12-11
 
 ### Moving from btmux

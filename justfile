@@ -162,6 +162,11 @@ setup:
 sync-shaders:
     bun scripts/sync-shaders.mjs
 
+# Render the favicons and app icons from the SVG masters in extras/brand.
+icons:
+    cd desktop && bun install --frozen-lockfile
+    bun extras/brand/render.ts
+
 # Clean build artifacts
 clean:
     cargo clean
