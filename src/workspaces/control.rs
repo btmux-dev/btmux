@@ -414,7 +414,7 @@ async fn set_up(state: &AppState, id: WorkspaceId, _busy: super::Busy) -> Result
     if owner.is_some_and(|o| o.task().is_some()) {
         return Ok(());
     }
-    let name = format!("ws-{id}");
+    let name = default_branch(id, owner);
     let start = match (&ws.requested_branch, ws.detached) {
         (_, true) => Start::Detached(&name),
         (Some(branch), false) => Start::Named(branch),
@@ -434,6 +434,15 @@ async fn set_up(state: &AppState, id: WorkspaceId, _busy: super::Busy) -> Result
     launch_agent_in(state, id, None).await;
     workspaces.request_check(id);
     Ok(())
+}
+
+/// The branch oodi names when none was asked for: `epic-N-planner` for an
+/// epic's planner, else `ws-N`.
+fn default_branch(id: WorkspaceId, owner: Option<Owner>) -> String {
+    match owner.and_then(Owner::epic) {
+        Some(epic) => format!("epic-{epic}-planner"),
+        None => format!("ws-{id}"),
+    }
 }
 
 /// Starts the workspace's first agent in `target`, else its shell's pane,
@@ -1265,6 +1274,71 @@ mod tests {
             .ok()
             .unwrap();
         assert!(state.read().await.workspaces.get(ws.id).is_none());
+    }
+
+    #[tokio::test]
+    async fn planners_branches_are_named_after_their_epic() {
+        let (state, repo) = repo().await;
+        let scratch = crate::epics::Scratch::new();
+        state
+            .write()
+            .await
+            .epics
+            .set_dir(scratch.path().to_path_buf());
+        let new = crate::epics::control::NewEpic {
+            title: "Search".into(),
+            ..Default::default()
+        };
+        let epic = crate::epics::control::create(&state, TaskCaller::default(), new)
+            .await
+            .unwrap()
+            .epic
+            .epic
+            .id;
+        let planner = async || {
+            let id = state.read().await.workspaces.transact(|saved| {
+                saved.insert(|id| {
+                    let repo = repo.display().to_string();
+                    Workspace::new(id, "planner".into(), repo, Some(Owner::Epic(epic)))
+                })
+            });
+            set_up_now(&state, id).await.unwrap();
+            let ws = state.read().await.workspaces.get(id).unwrap();
+            assert_eq!(ws.phase, WorkspacePhase::Active, "{:?}", ws.error);
+            ws
+        };
+        let name = format!("epic-{epic}-planner");
+        let ws = planner().await;
+        assert_eq!(ws.branch.as_deref(), Some(name.as_str()));
+        // oodi's name, not one asked for.
+        assert!(ws.own_branch && ws.requested_branch.is_none());
+        let worktree = PathBuf::from(ws.worktree.clone().unwrap());
+        assert!(
+            worktree.ends_with(format!("proj-{name}")),
+            "{}",
+            worktree.display()
+        );
+
+        // Taken, the next is `-2`, and so is its worktree.
+        let second = planner().await;
+        assert_eq!(second.branch, Some(format!("{name}-2")));
+        let path = PathBuf::from(second.worktree.clone().unwrap());
+        assert!(
+            path.ends_with(format!("proj-{name}-2")),
+            "{}",
+            path.display()
+        );
+
+        // Cleanup deletes it, as it does `ws-N`.
+        for ws in [&ws, &second] {
+            let how = Cleanup {
+                renamable: true,
+                ..Default::default()
+            };
+            lifecycle::clean_up(&state, ws.id, how).await.unwrap();
+        }
+        assert!(!worktree.exists());
+        assert!(!branches(&repo).await.contains(&name));
     }
 
     #[tokio::test]
