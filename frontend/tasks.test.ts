@@ -665,15 +665,36 @@ test("a dependency's status is its upstream's group while live, else how it ende
   ];
   const status = (deps: { task: number; on_cancel: 'cancel' | 'unblock' }[]) =>
     dependencyLinks({ dependencies: deps }, tasks).map(dependencyStatus);
-  expect(status([after(1), after(2), after(3), after(3, 'unblock'), after(4), after(5), after(9)])).toEqual([
+  expect(
+    status([
+      after(1),
+      after(1, 'unblock'),
+      after(2),
+      after(2, 'unblock'),
+      after(3),
+      after(3, 'unblock'),
+      after(4),
+      after(5),
+      after(9),
+      after(9, 'unblock'),
+    ]),
+  ).toEqual([
+    { label: 'Merged', dot: 'success' },
     { label: 'Merged', dot: 'success' },
     { label: 'Ended without a merge', dot: 'error' },
+    { label: 'Ended without a merge', dot: 'success' },
     { label: 'Canceled', dot: 'error' },
-    { label: 'Canceled', dot: 'neutral' },
+    { label: 'Canceled', dot: 'success' },
     { label: 'Draft', dot: 'neutral' },
     { label: 'Running', dot: 'accent' },
     { label: 'Deleted', dot: 'error' },
+    { label: 'Deleted', dot: 'error' },
   ]);
+  // The warning names each dead link's outcome as its row does.
+  const mixed = task(6, { phase: 'draft', dependencies: [after(3), after(9), after(2), after(8)] });
+  expect(deadDependencies(mixed, tasks)).toBe(
+    '#3 canceled, #9, #8 deleted, #2 ended without a merge: remove them, or start anyway, to start',
+  );
 });
 
 test('only pending tasks block others', () => {

@@ -700,8 +700,9 @@ export function dependencyStatus({ task, state }: DependencyLink): {
   label: string;
   dot: 'warning' | 'accent' | 'success' | 'neutral' | 'error';
 } {
-  const ended = state === 'dead' ? 'error' : 'neutral';
-  if (!task) return { label: 'Deleted', dot: ended };
+  if (!task) return { label: 'Deleted', dot: 'error' };
+  // Ended: green once it no longer holds the dependent back, red when it cancels it.
+  const ended = state === 'dead' ? 'error' : 'success';
   if (merged(task)) return { label: 'Merged', dot: 'success' };
   if (task.phase === 'canceled') return { label: 'Canceled', dot: ended };
   if (task.phase === 'done') return { label: 'Ended without a merge', dot: ended };
@@ -714,8 +715,14 @@ export function deadDependencies(task: Task, tasks: Task[]): string | null {
   if (task.phase !== 'draft' && task.phase !== 'blocked') return null;
   const dead = dependencyLinks(task, tasks).filter((l) => l.state === 'dead');
   if (!dead.length) return null;
-  const what = dead[0].task ? 'canceled' : 'deleted';
-  return `${taskRefs(dead.map((l) => l.dependency.task))} ${what}: remove it, or start anyway, to start`;
+  // Grouped by outcome, as the rows name them.
+  const outcomes = new Map<string, number[]>();
+  for (const link of dead) {
+    const label = dependencyStatus(link).label.toLowerCase();
+    outcomes.set(label, [...(outcomes.get(label) ?? []), link.dependency.task]);
+  }
+  const what = [...outcomes].map(([label, ids]) => `${taskRefs(ids)} ${label}`).join(', ');
+  return `${what}: remove ${dead.length > 1 ? 'them' : 'it'}, or start anyway, to start`;
 }
 
 /** How many dependencies a draft or blocked task still waits for. */
