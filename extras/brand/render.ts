@@ -1,6 +1,6 @@
 // Renders every raster icon from the SVG masters beside it: `just icons`.
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { chromium } from '../../frontend/node_modules/playwright';
@@ -75,14 +75,17 @@ try {
   ] as const)
     writeFileSync(path.join(pub, name), await render(appIcon, size));
 
-  // The desktop app's icons, from one master through the Tauri CLI; keep the files already there.
+  // The desktop app's icons, from one master through the Tauri CLI.
   const scratch = mkdtempSync(path.join(tmpdir(), 'oodi-icons-'));
   try {
     const png = path.join(scratch, 'app-icon.png');
     writeFileSync(png, await render(macosIcon, 1024));
     const out = path.join(scratch, 'icons');
     execFileSync('bunx', ['tauri', 'icon', png, '-o', out], { cwd: path.join(root, 'desktop'), stdio: 'inherit' });
-    for (const file of readdirSync(tauriIcons)) copyFileSync(path.join(out, file), path.join(tauriIcons, file));
+    // The desktop set is the top-level files; subdirectories hold mobile icons.
+    mkdirSync(tauriIcons, { recursive: true });
+    for (const entry of readdirSync(out, { withFileTypes: true }))
+      if (entry.isFile()) copyFileSync(path.join(out, entry.name), path.join(tauriIcons, entry.name));
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
