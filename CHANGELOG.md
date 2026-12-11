@@ -22,6 +22,9 @@ actions, saved state, and API types can change in any release.
 
 ### Fixed
 
+- The expanded side nav's CPU plot spans its row, ending where the memory and
+  disk meters do, and the Tailscale button lines up with the stat icons, with
+  its state beside it ([#347](https://github.com/oodi-dev/oodi/pull/347)).
 - `<prefix> <prefix>` in a chat or the native editor sends the prefix key
   there, rather than leaving the prefix armed for the next key
   ([#346](https://github.com/oodi-dev/oodi/pull/346)).

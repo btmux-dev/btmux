@@ -416,7 +416,7 @@ function FrameStatus({ className }: { className?: string }) {
   return (
     <VStack gap={2} hAlign={rail ? 'center' : 'stretch'} paddingBlock={1} className={className} data-frame-status>
       <HStack gap={1} vAlign="center" hAlign={rail ? 'center' : 'start'} wrap="wrap" className="empty:hidden">
-        <TailscaleButton />
+        <TailscaleButton size={rail ? 'sm' : 'row'} />
         <ReconnectingIndicator compact={rail} />
       </HStack>
       <SysStatBar c={chromePalette(config?.theme ?? null)} collapsed={rail} animations={getAnimations(config)} />
