@@ -238,12 +238,9 @@ fn standing(task: &Task) -> String {
         Phase::Ready if task.merge_requested_at.is_some() => "merging",
         Phase::Ready => "ready to merge",
     };
-    let pending = matches!(
-        task.phase,
-        Phase::Setup | Phase::Running | Phase::Ready | Phase::Blocked
-    );
+    // A merged task still needs the user if its cleanup failed.
     match &task.attention {
-        Some(attention) if pending => {
+        Some(attention) if !task.phase.finished() => {
             format!("{state}, needs you: {}", needs(attention.reason))
         }
         _ => state.to_string(),
@@ -670,6 +667,8 @@ mod tests {
         assert_eq!(standing(&task), "in review, needs you: agent stopped");
         let task = needing(at(Phase::Ready, &[]), AttentionReason::ChecksFailed);
         assert_eq!(standing(&task), "ready to merge, needs you: checks failed");
+        let task = needing(at(Phase::Merged, &[]), AttentionReason::Error);
+        assert_eq!(standing(&task), "merged, needs you: error");
         // Finished tasks need nothing.
         let task = needing(at(Phase::Canceled, &[]), AttentionReason::Error);
         assert_eq!(standing(&task), "canceled");
