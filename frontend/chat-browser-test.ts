@@ -71,9 +71,19 @@ async function checkComposerDock(input: Locator, forcedColors = false) {
   }
 }
 
+// Clicked where it shows. A locator click first scrolls its target into view,
+// which for the docked composer can scroll a transcript still catching up with
+// a reply up a little, as a reader would, so the chat stops following.
+async function clickInPlace(target: Locator) {
+  await target.waitFor();
+  const box = (await target.boundingBox())!;
+  await target.page().mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await until('the click focused it', () => target.evaluate((el) => el.contains(document.activeElement)));
+}
+
 async function say(page: Page, pane: string, text: string) {
   const input = composer(page, pane);
-  await input.click();
+  await clickInPlace(input);
   await page.keyboard.type(text);
   await page.keyboard.press('Enter');
 }
@@ -485,6 +495,13 @@ try {
   const scroller = surface(page, claude).locator('[data-chat-scroller]');
   const newMessages = surface(page, claude).getByRole('button', { name: 'New messages', exact: true });
   await until('a scrollable chat', () => scroller.evaluate((el) => el.scrollHeight > el.clientHeight + 200));
+  // It starts out following the newest message.
+  await until('following the newest', () =>
+    scroller.evaluate(
+      (el) => el.hasAttribute('data-astryx-scroll-anchoring') && el.scrollHeight - el.scrollTop - el.clientHeight < 10,
+    ),
+  );
+  assert(!(await newMessages.isVisible()), 'New messages while following');
   // Scrolled directly: under the pointer, a code block or formula may take the wheel.
   const scrollTo = (top: 'top' | 'bottom') =>
     scroller.evaluate((el, top) => el.scrollTo({ top: top === 'top' ? 0 : el.scrollHeight, behavior: 'instant' }), top);
