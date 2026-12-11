@@ -8,6 +8,8 @@ import {
   capFinished,
   canChangeStages,
   checksSummary,
+  deadDependencies,
+  dependencyStatus,
   dependents,
   dependencyLinks,
   emptySpec,
@@ -35,6 +37,7 @@ import {
   taskRows,
   taskStatus,
   taskTime,
+  waitingCount,
   waitingSummary,
 } from './src/lib/tasks';
 
@@ -653,6 +656,52 @@ test('dependencies are met once merged, and dead once canceled unless they unblo
   const dead = task(6, { phase: 'draft', dependencies: [after(9)] });
   expect(waitingSummary(dead, tasks)).toBe('#9 deleted: remove it, or start anyway, to start');
   expect(waitingSummary(task(7), tasks)).toBeNull();
+  expect(deadDependencies(dead, tasks)).toBe('#9 deleted: remove it, or start anyway, to start');
+  expect(deadDependencies(blocked, tasks)).toBeNull();
+  expect(waitingCount(blocked, [...tasks, blocked])).toBe(1);
+  expect(waitingCount(task(8, { dependencies: [after(4)] }), tasks)).toBe(0);
+});
+
+test("a dependency's status is its upstream's group while live, else how it ended", () => {
+  const tasks = [
+    task(1, { phase: 'done', pr: mergedPr('merged') }),
+    task(2, { phase: 'done' }),
+    task(3, { phase: 'canceled' }),
+    task(4, { phase: 'draft' }),
+    task(5),
+  ];
+  const status = (deps: { task: number; on_cancel: 'cancel' | 'unblock' }[]) =>
+    dependencyLinks({ dependencies: deps }, tasks).map(dependencyStatus);
+  expect(
+    status([
+      after(1),
+      after(1, 'unblock'),
+      after(2),
+      after(2, 'unblock'),
+      after(3),
+      after(3, 'unblock'),
+      after(4),
+      after(5),
+      after(9),
+      after(9, 'unblock'),
+    ]),
+  ).toEqual([
+    { label: 'Merged', dot: 'success' },
+    { label: 'Merged', dot: 'success' },
+    { label: 'Ended without a merge', dot: 'error' },
+    { label: 'Ended without a merge', dot: 'success' },
+    { label: 'Canceled', dot: 'error' },
+    { label: 'Canceled', dot: 'success' },
+    { label: 'Draft', dot: 'neutral' },
+    { label: 'Running', dot: 'accent' },
+    { label: 'Deleted', dot: 'error' },
+    { label: 'Deleted', dot: 'error' },
+  ]);
+  // The warning names each dead link's outcome as its row does.
+  const mixed = task(6, { phase: 'draft', dependencies: [after(3), after(9), after(2), after(8)] });
+  expect(deadDependencies(mixed, tasks)).toBe(
+    '#3 canceled, #9, #8 deleted, #2 ended without a merge: remove them, or start anyway, to start',
+  );
 });
 
 test('only pending tasks block others', () => {
@@ -701,7 +750,10 @@ test('names the agent in a pane by its last step there', () => {
     role: 'Implementer',
     agent: agentLabel(agy),
   });
-  expect(paneRole(task(1, { plan, planner_pane: 'p' }), null, 'p')).toEqual({ role: 'Planner', agent: agentLabel(agy) });
+  expect(paneRole(task(1, { plan, planner_pane: 'p' }), null, 'p')).toEqual({
+    role: 'Planner',
+    agent: agentLabel(agy),
+  });
   expect(paneRole(task(1, { implementer_pane: 'i' }), null, 'i')).toEqual({
     role: 'Implementer',
     agent: agentLabel(emptySpec().implementer!),

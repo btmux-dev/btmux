@@ -125,7 +125,7 @@ canceled. Each row in **Wait for** says what that does:
 
 | If canceled     | Then this task                                                             |
 | --------------- | -------------------------------------------------------------------------- |
-| Cancel too      | Is canceled as well, saying why; the default. Its own dependents follow suit |
+| Cancel this too | Is canceled as well, saying why; the default. Its own dependents follow suit |
 | Start anyway    | Counts the dependency as met                                               |
 
 A draft isn't canceled this way: it shows the canceled dependency and can't
@@ -134,11 +134,13 @@ that others wait for counts as canceling it, and the confirmation lists the
 tasks it affects.
 
 The list shows what each task waits for ("Blocked by #3, #5", noting ones
-that haven't started) and the tasks it blocks. A blocked task's details let
-you change its dependencies; removing the last one that isn't merged starts
-it. **Back to draft** makes it a draft again, and **Cancel task** cancels it.
+that haven't started) and the tasks it blocks. A task's details list its
+dependencies as rows, with how many it still waits for: each names the
+task, linked, its status (Running, Ready to merge, Merged, Canceled, …),
+and its rule. A blocked task's details let you change them; removing the
+last one that isn't merged starts it. **Back to draft** makes it a draft again, and **Cancel task** cancels it.
 oodi refuses a dependency on the task itself, one that would form a cycle
-("#3 → #5 → #3"), and a new **Cancel too** dependency on a task that was
+("#3 → #5 → #3"), and a new **Cancel this too** dependency on a task that was
 already canceled.
 
 **Duplicate**, on a finished task, saves a new draft with its title,

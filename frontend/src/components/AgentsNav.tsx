@@ -16,12 +16,11 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useStore } from '../state/store';
-import { needsYouCount, taskGroup } from '../lib/tasks';
+import { GROUP_DOT, needsYouCount, taskGroup } from '../lib/tasks';
 import { epicStatus, epicTasks, unfinished, type EpicStatus } from '../lib/epics';
 import { useRecentItems } from '../lib/recentAgents';
 import { AGENTS_PAGE_TITLES, agentsPagePath, epicPath, taskPath, type AgentsRoute, type AgentsTab } from '../lib/views';
 import { NEW_LABELS, newRequestFor } from '../lib/newItem';
-import { GROUP_DOT } from './tasks/TaskGroups';
 import { RouterLink } from './RouterLink';
 
 const PAGE_ICONS: Record<AgentsTab, LucideIcon> = {

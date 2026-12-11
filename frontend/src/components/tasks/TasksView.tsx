@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useCallback,
   useEffect,
   useId,
@@ -62,7 +63,6 @@ import {
   cancelEffects,
   dependencyLinks,
   dependents,
-  endedUnmerged,
   draftView,
   focusPane,
   followsUp,
@@ -89,7 +89,8 @@ import {
   taskStatus,
   taskTime,
   waitingSummary,
-  type LinkState,
+  deadDependencies,
+  waitingCount,
   type RowProgress,
   type RowTiming,
   type TaskRow,
@@ -98,7 +99,7 @@ import {
 import { MAX_STAGES, NewTaskDialog } from './NewTaskDialog';
 import type { NewRequest } from '../../lib/newItem';
 import { AddReviewDialog } from './AddReviewDialog';
-import { DependencyPicker } from './DependencyPicker';
+import { DependencyList, DependencyPicker } from './DependencyPicker';
 import { STAGE_ICONS } from './stageIcons';
 import { TaskTimeline, TaskTimelineRow, type TimelineKeys } from './TaskTimeline';
 import type { Segment } from '../../lib/taskTimeline';
@@ -1050,11 +1051,16 @@ function revealRow(task: Task, segment: Segment, animations: boolean) {
   row.focus({ preventScroll: true });
 }
 
-function linkStatus(state: LinkState, upstream: Task | null): string {
-  if (!upstream) return 'deleted';
-  if (state === 'met') return endedUnmerged(upstream) ? 'ended without a merge' : 'merged';
-  if (state === 'dead') return 'canceled';
-  return taskStatus(upstream);
+/** "#3, #5", each a link to its task. */
+function TaskRefLinks({ ids }: { ids: number[] }) {
+  return ids.map((id, i) => (
+    <Fragment key={id}>
+      {i > 0 && ', '}
+      <Link href={taskPath(id)} as={RouterLink}>
+        #{id}
+      </Link>
+    </Fragment>
+  ));
 }
 
 /** What the task waits for, editable while blocked, and the tasks waiting for it. */
@@ -1065,17 +1071,22 @@ function TaskDependencies({
   isBusy,
 }: { task: Task; tasks: Task[] } & Pick<DetailProps, 'act' | 'isBusy'>) {
   const links = dependencyLinks(task, tasks);
-  const waiting = dependents(task, tasks);
-  const summary = waitingSummary(task, tasks);
-  if (!links.length && !waiting.length && task.phase !== 'blocked') return null;
+  const blocks = dependents(task, tasks);
+  const dead = deadDependencies(task, tasks);
+  const waiting = waitingCount(task, tasks);
+  if (!links.length && !blocks.length && task.phase !== 'blocked') return null;
   return (
     <VStack gap={2} data-task-deps={task.id}>
-      <Text type="label">Dependencies</Text>
-      {summary && (
-        <Text type="supporting" color="secondary" data-task-waiting>
-          {summary}
-        </Text>
-      )}
+      <Text type="label">
+        Dependencies
+        {waiting > 0 && (
+          <Text type="inherit" color="secondary" hasTabularNumbers data-task-waiting-count>
+            {' '}
+            · waiting for {waiting}
+          </Text>
+        )}
+      </Text>
+      {dead && <Banner status="warning" title={dead} data-task-waiting />}
       {task.phase === 'blocked' ? (
         <DependencyPicker
           value={task.dependencies}
@@ -1086,19 +1097,11 @@ function TaskDependencies({
           self={task.id}
         />
       ) : (
-        links.map(({ dependency, task: upstream, state }) => (
-          <Text key={dependency.task} type="supporting">
-            <Text type="inherit" color="secondary" hasTabularNumbers>
-              #{dependency.task}
-            </Text>{' '}
-            {upstream?.title ?? 'Deleted task'} · {linkStatus(state, upstream)} · if canceled:{' '}
-            {dependency.on_cancel === 'cancel' ? 'cancel too' : 'start anyway'}
-          </Text>
-        ))
+        <DependencyList links={links} />
       )}
-      {waiting.length > 0 && (
+      {blocks.length > 0 && (
         <Text type="supporting" color="secondary" data-task-blocks>
-          Blocks {taskRefs(waiting.map((t) => t.id))}
+          Blocks <TaskRefLinks ids={blocks.map((t) => t.id)} />
         </Text>
       )}
     </VStack>

@@ -4,20 +4,7 @@ import { List } from '@astryxdesign/core/List';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Text } from '@astryxdesign/core/Text';
 import type { TaskView as Task } from '../../generated/protocol';
-import { TASK_GROUP_LABELS, type TaskGroup } from '../../lib/tasks';
-
-/** Each group's status dot, also the Agents nav's for recent tasks. */
-export const GROUP_DOT: Record<TaskGroup, 'warning' | 'accent' | 'success' | 'neutral'> = {
-  attention: 'warning',
-  draft: 'neutral',
-  blocked: 'neutral',
-  running: 'accent',
-  checks: 'accent',
-  merging: 'accent',
-  ready: 'success',
-  cleanup: 'neutral',
-  finished: 'neutral',
-};
+import { GROUP_DOT, TASK_GROUP_LABELS, type TaskGroup } from '../../lib/tasks';
 
 interface Props {
   /** From `groupTasks`, maybe capped. */

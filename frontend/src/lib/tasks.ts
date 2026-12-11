@@ -37,6 +37,19 @@ export const TASK_GROUP_LABELS: Record<TaskGroup, string> = {
   finished: 'Finished',
 };
 
+/** Each group's status dot, also the Agents nav's for recent tasks. */
+export const GROUP_DOT: Record<TaskGroup, 'warning' | 'accent' | 'success' | 'neutral'> = {
+  attention: 'warning',
+  draft: 'neutral',
+  blocked: 'neutral',
+  running: 'accent',
+  checks: 'accent',
+  merging: 'accent',
+  ready: 'success',
+  cleanup: 'neutral',
+  finished: 'neutral',
+};
+
 const GROUP_ORDER: TaskGroup[] = [
   'attention',
   'draft',
@@ -689,16 +702,48 @@ export function cancelEffects(
 /** "#3, #5" */
 export const taskRefs = (ids: number[]) => ids.map((id) => `#${id}`).join(', ');
 
+/** How an upstream task stands, for its dependency's row: its group while live, else how it ended. */
+export function dependencyStatus({ task, state }: DependencyLink): {
+  label: string;
+  dot: 'warning' | 'accent' | 'success' | 'neutral' | 'error';
+} {
+  if (!task) return { label: 'Deleted', dot: 'error' };
+  // Ended: green once it no longer holds the dependent back, red when it cancels it.
+  const ended = state === 'dead' ? 'error' : 'success';
+  if (merged(task)) return { label: 'Merged', dot: 'success' };
+  if (task.phase === 'canceled') return { label: 'Canceled', dot: ended };
+  if (task.phase === 'done') return { label: 'Ended without a merge', dot: ended };
+  const group = taskGroup(task);
+  return { label: group === 'draft' ? 'Draft' : TASK_GROUP_LABELS[group], dot: GROUP_DOT[group] };
+}
+
+/** What a draft or blocked task needs done about dependencies that canceled it, or null. */
+export function deadDependencies(task: Task, tasks: Task[]): string | null {
+  if (task.phase !== 'draft' && task.phase !== 'blocked') return null;
+  const dead = dependencyLinks(task, tasks).filter((l) => l.state === 'dead');
+  if (!dead.length) return null;
+  // Grouped by outcome, as the rows name them.
+  const outcomes = new Map<string, number[]>();
+  for (const link of dead) {
+    const label = dependencyStatus(link).label.toLowerCase();
+    outcomes.set(label, [...(outcomes.get(label) ?? []), link.dependency.task]);
+  }
+  const what = [...outcomes].map(([label, ids]) => `${taskRefs(ids)} ${label}`).join(', ');
+  return `${what}: remove ${dead.length > 1 ? 'them' : 'it'}, or start anyway, to start`;
+}
+
+/** How many dependencies a draft or blocked task still waits for. */
+export function waitingCount(task: Task, tasks: Task[]): number {
+  if (task.phase !== 'draft' && task.phase !== 'blocked') return 0;
+  return dependencyLinks(task, tasks).filter((l) => l.state === 'waiting').length;
+}
+
 /** What a draft or blocked task waits for, in a few words, or null for nothing. */
 export function waitingSummary(task: Task, tasks: Task[]): string | null {
   if (task.phase !== 'draft' && task.phase !== 'blocked') return null;
-  const links = dependencyLinks(task, tasks);
-  const dead = links.filter((l) => l.state === 'dead');
-  if (dead.length) {
-    const what = dead[0].task ? 'canceled' : 'deleted';
-    return `${taskRefs(dead.map((l) => l.dependency.task))} ${what}: remove it, or start anyway, to start`;
-  }
-  const waiting = links.filter((l) => l.state === 'waiting');
+  const dead = deadDependencies(task, tasks);
+  if (dead) return dead;
+  const waiting = dependencyLinks(task, tasks).filter((l) => l.state === 'waiting');
   if (!waiting.length) return null;
   const drafts = waiting.filter((l) => l.task?.phase === 'draft').map((l) => l.dependency.task);
   const unstarted = drafts.length ? ` (${taskRefs(drafts)} not started)` : '';
