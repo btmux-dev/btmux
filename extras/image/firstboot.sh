@@ -1,7 +1,7 @@
 #!/bin/bash
-# oodi-firstboot.service on the agent image: on the first boot, installs the
-# agents and oodi's user service; on every boot, prints where oodi serves
-# and follows a changed address. Does nothing with
+# oodi-firstboot.service on the agent image: on every boot, starts oodi's user
+# service (reinstalled when the VM's address changed) and prints where it
+# serves, then installs the agents until that succeeds once. Does nothing with
 # /etc/oodi/firstboot.disabled (sandboxes, `just vm`). /etc/oodi/firstboot.env
 # may set TAILSCALE_AUTHKEY (serve on the tailnet only) and
 # OODI_CONNECT_INVITE (register with oodi connect).
@@ -50,33 +50,36 @@ fi
 # The image has no host keys; cloud-init makes them when it runs.
 ssh-keygen -A >/dev/null && systemctl try-restart ssh.service
 
-if [[ ! -e "$state/agents.done" ]]; then
-    say "installing the agents (Claude Code, Antigravity, Grok Build)"
-    bash "$lib/install-agents.sh" || say "some agents failed to install; rerun $lib/install-agents.sh"
-    as_user 'oodi skill setup >/dev/null' || say "oodi skill setup failed"
-    as_user 'oodi install-fish-integration >/dev/null' || true
-    touch "$state/agents.done"
-fi
-
-# oodi's service runs without a login session.
+# oodi's service runs without a login session. Its PATH comes from the
+# login shell that installs it, which has ~/.local/bin (the agents) only if
+# it exists.
 loginctl enable-linger "$user"
 systemctl start "user@$uid.service"
+install -d -o "$user" -g "$user" "$home/.local" "$home/.local/bin"
 
 if [[ -n "$TAILSCALE_AUTHKEY" && ! -e "$state/tailscale.done" ]]; then
     say "joining the tailnet"
+    joined=''
     for _ in 1 2 3 4 5 6; do
-        tailscale up --auth-key="$TAILSCALE_AUTHKEY" --operator="$user" && break
+        if timeout 60 tailscale up --auth-key="$TAILSCALE_AUTHKEY" --operator="$user"; then
+            joined=1
+            break
+        fi
         sleep 10
-    done && touch "$state/tailscale.done"
+    done
+    if [[ -n "$joined" ]]; then
+        touch "$state/tailscale.done"
+    else
+        say "couldn't join the tailnet; oodi serves on loopback only. Fix" \
+            "TAILSCALE_AUTHKEY in /etc/oodi/firstboot.env and reboot"
+    fi
 fi
 
-# Where oodi listens and which origins it allows: the tailnet's HTTPS URL
-# (served on loopback), else every IPv4 address of the machine.
-urls=()
+# Where oodi listens and which origins it allows: loopback, served on the
+# tailnet with --tailscale, else every IPv4 address of the machine.
+lan=()
 if [[ -n "$TAILSCALE_AUTHKEY" ]]; then
     args=(--host 127.0.0.1 --port "$port" --tailscale)
-    name="$(tailscale status --json 2>/dev/null | jq -r '.Self.DNSName // empty')"
-    [[ -n "$name" ]] && urls+=("https://${name%.}:$port")
 else
     args=(--host 0.0.0.0 --port "$port")
     for _ in $(seq 30); do
@@ -85,39 +88,72 @@ else
         sleep 1
     done
     for address in "${addresses[@]}"; do
-        urls+=("http://$address:$port")
+        lan+=("http://$address:$port")
         args+=(--public-url "http://$address:$port")
     done
 fi
 
-# (Re)install the service when its arguments changed (a new address), unless
-# someone replaced the unit this script wrote.
+# (Re)install and restart the service when its arguments changed (a new
+# address), unless someone replaced the unit this script wrote: `oodi
+# install` doesn't restart a running service. The arguments are recorded
+# once the new server answers.
 unit="$home/.config/systemd/user/oodi.service"
 exec_start() { grep -m1 '^ExecStart=' "$unit" 2>/dev/null; }
+changed=''
 if [[ ! -e "$state/service" || "$(exec_start)" == "$(cat "$state/service")" ]]; then
     if [[ "$(cat "$state/args" 2>/dev/null)" != "${args[*]}" || ! -e "$unit" ]]; then
         say "starting oodi's service: oodi ${args[*]}"
-        if as_user "oodi ${args[*]@Q} install >/dev/null"; then
-            printf '%s' "${args[*]}" >"$state/args"
-            exec_start >"$state/service"
-        else
+        as_user "oodi ${args[*]@Q} install >/dev/null && systemctl --user restart oodi.service" ||
             say "oodi install failed"
-        fi
+        changed=1
     fi
 fi
 
-for _ in $(seq 60); do [[ -s "$oodi_state/state.token" ]] && break; sleep 1; done
-token="$(cat "$oodi_state/state.token" 2>/dev/null)"
-if [[ -z "$token" ]]; then
-    say "oodi isn't running; see journalctl --user -u oodi as $user"
+# Ready once an authenticated request gets an answer, and the record the
+# CLI finds the server by is written.
+info=''
+for _ in $(seq 120); do
+    token="$(cat "$oodi_state/state.token" 2>/dev/null)"
+    if [[ -n "$token" && -e "$oodi_state/state.server" ]] &&
+        info="$(curl -fsS -m 2 -H "Authorization: Bearer $token" "http://127.0.0.1:$port/api/info" 2>/dev/null)"; then
+        break
+    fi
+    info=''
+    sleep 1
+done
+if [[ -z "$info" ]]; then
+    say "oodi didn't start; see journalctl --user -u oodi as $user"
     exit 1
+fi
+if [[ -n "$changed" ]]; then
+    printf '%s' "${args[*]}" >"$state/args"
+    exec_start >"$state/service"
+fi
+
+urls=("${lan[@]}")
+if [[ -n "$TAILSCALE_AUTHKEY" ]]; then
+    # Serving once Tailscale has a certificate for the machine.
+    serving=''
+    for _ in $(seq 60); do
+        tailscale="$(curl -fsS -m 2 -H "Authorization: Bearer $token" \
+            "http://127.0.0.1:$port/api/info" 2>/dev/null | jq -c '.tailscale // empty')"
+        serving="$(jq -r 'select(.state == "serving") | .url' <<<"$tailscale" 2>/dev/null)"
+        [[ -n "$serving" ]] && break
+        sleep 2
+    done
+    if [[ -n "$serving" ]]; then
+        urls+=("$serving")
+    else
+        say "oodi isn't served on the tailnet yet: $(jq -r '.message // .state // "no status"' <<<"$tailscale" 2>/dev/null)"
+        urls+=("http://127.0.0.1:$port (in the VM; not on the tailnet yet)")
+    fi
 fi
 
 if [[ -n "$OODI_CONNECT_INVITE" && ! -e "$oodi_state/state.connect" ]]; then
     say "registering with oodi connect"
     # Setting the invite agrees to Let's Encrypt's terms for the certificate.
     as_user "oodi connect --accept-acme-terms ${OODI_CONNECT_INVITE@Q}" ||
-        say "oodi connect failed"
+        say "oodi connect failed; it's tried again at the next boot"
 fi
 
 # For the console's login prompt, the MOTD (motd.sh), and now.
@@ -135,3 +171,20 @@ install -m 0600 /dev/null /etc/issue.d/oodi.issue
 printf '%s\n\n' "${banner//\\/\\\\}" >/etc/issue.d/oodi.issue
 agetty --reload 2>/dev/null || true
 echo "$banner"
+
+# The agents and their oodi hooks, after oodi is up since their downloads
+# can take long; retried at each boot until all succeed.
+if [[ ! -e "$state/agents.done" ]]; then
+    say "installing the agents (Claude Code, Antigravity, Grok Build)"
+    ok=1
+    bash "$lib/install-agents.sh" || { ok=''; say "some agents failed to install"; }
+    as_user 'oodi skill setup >/dev/null' || { ok=''; say "oodi skill setup failed"; }
+    as_user 'oodi install-fish-integration >/dev/null' || { ok=''; say "fish integration failed"; }
+    if [[ -n "$ok" ]]; then
+        touch "$state/agents.done"
+        say "agents installed; log in to each from an oodi pane"
+    else
+        say "rerun at the next boot, or now: sudo systemctl restart oodi-firstboot"
+        exit 1
+    fi
+fi
