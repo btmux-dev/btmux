@@ -39,38 +39,119 @@ fn heading_prefix(id: u64) -> String {
     format!("## #{id} ")
 }
 
-/// Whether `line` starts an entry: `## #N `.
-fn is_heading(line: &str) -> bool {
-    line.strip_prefix("## #")
-        .and_then(|rest| rest.split_once(' '))
-        .is_some_and(|(id, _)| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+/// What a line of the log is to its structure.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Line {
+    /// The heading of task N's entry, as `entry` writes it.
+    Entry(u64),
+    /// The heading of a compaction's summary of earlier entries.
+    Summary,
+    Text,
 }
 
-/// How many entries `log` holds.
+/// The id of the entry `line` heads: `## #N Title: outcome date`, as
+/// `entry` writes it, so headings in reports don't count.
+fn entry_heading(line: &str) -> Option<u64> {
+    let rest = line.trim_end().strip_prefix("## #")?;
+    let (id, rest) = rest.split_once(' ')?;
+    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let (_, tail) = rest.rsplit_once(": ")?;
+    let (outcome, date) = tail.split_once(' ').unwrap_or((tail, ""));
+    let dated = date.is_empty()
+        || (date.len() == 10
+            && date.bytes().enumerate().all(|(i, b)| {
+                if i == 4 || i == 7 {
+                    b == b'-'
+                } else {
+                    b.is_ascii_digit()
+                }
+            }));
+    let outcome = matches!(outcome, "merged" | "done" | "canceled");
+    (outcome && dated).then(|| id.parse().ok()).flatten()
+}
+
+/// A code fence's marker: its character and length, if `line` is one.
+fn fence(line: &str) -> Option<(u8, usize, &str)> {
+    let trimmed = line.trim_start_matches(' ');
+    if line.len() - trimmed.len() > 3 {
+        return None;
+    }
+    let c = *trimmed.as_bytes().first()?;
+    if c != b'`' && c != b'~' {
+        return None;
+    }
+    let n = trimmed.bytes().take_while(|&b| b == c).count();
+    (n >= 3).then(|| (c, n, &trimmed[n..]))
+}
+
+/// The log's lines (with their line endings), each with what it is.
+/// Headings in fenced code, such as an example in a report, are text.
+fn scan(log: &str) -> impl Iterator<Item = (&str, Line)> {
+    let mut open: Option<(u8, usize)> = None;
+    log.split_inclusive('\n').map(move |line| {
+        if let Some((c, n, rest)) = fence(line) {
+            match open {
+                None => open = Some((c, n)),
+                Some((oc, on)) if c == oc && n >= on && rest.trim().is_empty() => open = None,
+                Some(_) => {}
+            }
+            return (line, Line::Text);
+        }
+        if open.is_some() {
+            return (line, Line::Text);
+        }
+        let kind = if let Some(id) = entry_heading(line) {
+            Line::Entry(id)
+        } else if line.starts_with("## Summary of ") {
+            Line::Summary
+        } else {
+            Line::Text
+        };
+        (line, kind)
+    })
+}
+
+/// Whether `log` holds task `id`'s entry.
+fn has_entry(log: &str, id: u64) -> bool {
+    scan(log).any(|(_, kind)| kind == Line::Entry(id))
+}
+
+/// How many entries `log` holds, not counting a compaction's summary.
 pub fn count(log: &str) -> usize {
-    log.lines().filter(|line| is_heading(line)).count()
+    scan(log)
+        .filter(|(_, kind)| matches!(kind, Line::Entry(_)))
+        .count()
 }
 
 /// How prompts and the Epics page describe the log when listing it by
 /// reference: its first line is just the oldest entry's heading.
 pub fn description(log: &str) -> String {
-    match count(log) {
-        0 => "what finished tasks did and reported, no entries yet".into(),
-        1 => "what finished tasks did and reported, 1 entry".into(),
-        n => format!("what finished tasks did and reported, {n} entries"),
-    }
+    let summary = scan(log).any(|(_, kind)| kind == Line::Summary);
+    let entries = match count(log) {
+        1 => "1 entry".to_string(),
+        n => format!("{n} entries"),
+    };
+    let what = match (summary, count(log)) {
+        (false, 0) => "no entries yet".to_string(),
+        (false, _) => entries,
+        (true, 0) => "a summary of earlier tasks".to_string(),
+        (true, _) => format!("a summary of earlier tasks and {entries} since"),
+    };
+    format!("what finished tasks did and reported, {what}")
 }
 
-/// Task `id`'s entry in `log`: its heading up to the next entry's.
+/// Task `id`'s entry in `log`: its heading up to the next entry's or a
+/// summary's.
 pub fn entry_of(log: &str, id: u64) -> Option<String> {
-    let prefix = heading_prefix(id);
     let mut entry: Option<String> = None;
-    for line in log.split_inclusive('\n') {
-        match &mut entry {
-            None if line.starts_with(&prefix) => entry = Some(line.to_string()),
-            None => {}
-            Some(_) if is_heading(line) => break,
-            Some(entry) => entry.push_str(line),
+    for (line, kind) in scan(log) {
+        match (&mut entry, kind) {
+            (None, Line::Entry(n)) if n == id => entry = Some(line.to_string()),
+            (None, _) => {}
+            (Some(_), Line::Entry(_) | Line::Summary) => break,
+            (Some(entry), Line::Text) => entry.push_str(line),
         }
     }
     entry.map(|entry| entry.trim_end().to_string())
@@ -143,8 +224,7 @@ pub async fn append(dir: &Path, id: u64, outcome: &str, entry: &str) -> Result<(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(error) => return Err(format!("Can't read {}: {error}", path.display())),
     };
-    let prefix = heading_prefix(id);
-    if !log.lines().any(|line| line.starts_with(&prefix)) {
+    if !has_entry(&log, id) {
         if !log.is_empty() {
             while !log.ends_with("\n\n") {
                 log.push('\n');
@@ -290,10 +370,14 @@ Repository: {}, no pull request\n\n\
     #[test]
     fn finds_entries_by_heading() {
         let log = "## #4 A: merged 2026-01-01\n\nOne.\n\n### #5 not a heading\n\
-## #40 B: done 2026-01-02\n\nTwo.\n\n## #5 C: done 2026-01-03\n\nThree.\n";
+## #40 a report's heading\n\n## #40 B: done 2026-01-02\n\nTwo.\n\n\
+## #5 C: done 2026-01-03\n\nThree.\n";
         assert_eq!(
             entry_of(log, 4).as_deref(),
-            Some("## #4 A: merged 2026-01-01\n\nOne.\n\n### #5 not a heading")
+            Some(
+                "## #4 A: merged 2026-01-01\n\nOne.\n\n### #5 not a heading\n\
+## #40 a report's heading"
+            )
         );
         assert_eq!(
             entry_of(log, 5).as_deref(),
@@ -308,6 +392,48 @@ Repository: {}, no pull request\n\n\
         assert_eq!(
             description(""),
             "what finished tasks did and reported, no entries yet"
+        );
+    }
+
+    #[test]
+    fn headings_in_fenced_examples_are_text() {
+        let example = "## #4 A: merged 2026-01-01\n\nThe log looks like:\n\n\
+````md\n## #5 Fixture: done 2026-01-02\n\n```\nnested\n```\n````\n\n~~~\n## Summary of #1\n~~~\n";
+        let real = "## #5 B: done 2026-01-03\n\nThe real one.";
+        let log = format!("{example}\n{real}\n");
+        assert_eq!(count(&log), 2);
+        assert_eq!(entry_of(&log, 4).as_deref(), Some(example.trim_end()));
+        assert_eq!(entry_of(&log, 5).as_deref(), Some(real));
+        assert!(has_entry(&log, 5));
+        assert!(!has_entry(example, 5));
+        assert_eq!(
+            description(&log),
+            "what finished tasks did and reported, 2 entries"
+        );
+    }
+
+    #[test]
+    fn describes_a_compacted_log() {
+        let summary = "## Summary of #1, #2\n\nSQLite.\n";
+        assert_eq!(
+            description(summary),
+            "what finished tasks did and reported, a summary of earlier tasks"
+        );
+        let log = format!("{summary}\n## #3 C: merged 2026-01-03\n\nThree.\n");
+        assert_eq!(
+            description(&log),
+            "what finished tasks did and reported, a summary of earlier tasks and 1 entry since"
+        );
+        assert_eq!(entry_of(&log, 1), None);
+        assert_eq!(
+            entry_of(&log, 3).as_deref(),
+            Some("## #3 C: merged 2026-01-03\n\nThree.")
+        );
+        // An entry before a summary ends at it.
+        let log = format!("## #3 C: merged 2026-01-03\n\nThree.\n\n{summary}");
+        assert_eq!(
+            entry_of(&log, 3).as_deref(),
+            Some("## #3 C: merged 2026-01-03\n\nThree.")
         );
     }
 

@@ -449,8 +449,10 @@ never held with the workspaces lock, and Git runs off every lock, serialized
 by `Epics::git`. `watch.rs` commits edits after 10 s of quiet (and at
 startup) and recounts. Prompts quote the epic after the task's body
 (`context.rs`): included docs in full, in link order from `index.md`, others
-by path and first line (`log.md` by its entry count, `docs::describe`, also
-the Epics page's `first_line`), the log entries of the task's direct
+by path and first line (`log.md` by its entry count and any compaction
+summary, `docs::describe`, also the Epics page's `first_line`; `log::scan`
+finds entry headings as `entry` writes them, outside fenced code), the log
+entries of the task's direct
 dependencies in the epic while `log.md` is by reference, as new epics start
 it (`log::entry_of`, from the quoted commit), and the other tasks. A step
 records what it quotes (`Step::quoted`: epic, commit, docs by reference, and

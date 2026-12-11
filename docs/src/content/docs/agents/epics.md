@@ -135,8 +135,9 @@ Each agent's first prompt quotes the epic after the task's description:
 - every included doc in full, starting with `index.md`, then the docs it
   links to, depth first, then the rest by name;
 - the docs listed by reference, by path and first line, for the agent to
-  read when it needs them (`log.md` by its number of entries, as its first
-  line is just the oldest entry's heading);
+  read when it needs them (`log.md` by its number of entries, and whether
+  it holds a compaction's summary, as its first line is just the oldest
+  entry's heading);
 - while `log.md` is listed by reference, the log entries of the tasks this
   task directly depends on in the epic, in full;
 - the epic's other tasks, with their state and pull request.
@@ -145,14 +146,17 @@ A step quotes the docs as committed when it launched, also after oodi
 restarts, so a step resumed later reads what it started with. A follow-up to
 an agent (a fix, a review's findings) carries only what changed in the docs
 since that agent's last prompt, as a diff, or the changed files' names when
-the diff is long. A log that grew is listed again with its new count.
+the diff is long. A `log.md` listed by reference that grew is listed again
+with its new count, without its new entries.
 
-Docs are included in full by default, except `log.md`: it only grows, what
-merged is in the code, and decisions belong in the design docs, so a task
-gets only its dependencies' entries, and the [planner](#hearing-about-tasks)
-each entry as it's logged. Include the log in full with its **Included**
-switch or `oodi epic include E3 log.md`; it then holds those entries, which
-aren't quoted twice. List a long doc by reference to keep prompts short:
+Docs are included in full by default. New epics list `log.md` by reference,
+though: it only grows, what merged is in the code, and decisions belong in
+the design docs, so a task gets only its dependencies' entries, and the
+[planner](#hearing-about-tasks) each entry as it's logged. Epics created
+before oodi did this keep their setting. Include the log in full with its
+**Included** switch or `oodi epic include E3 log.md`; it then holds those
+entries, which aren't quoted twice, and follow-ups get its new entries as a
+diff. List a long doc by reference to keep prompts short:
 
 ```sh
 oodi epic reference E3 specs/api.md
