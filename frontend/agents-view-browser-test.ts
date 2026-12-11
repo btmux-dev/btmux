@@ -1354,6 +1354,35 @@ try {
   assert(plot.right <= plot.average && plot.right <= plot.nav, `CPU bars overflow: ${JSON.stringify(plot)}`);
   await cores.close();
 
+  // Few cores: the plot still spans its row, ending where the memory meter does.
+  const few = await context.newPage();
+  await few.routeWebSocket(/\/ws\/sysstat/, (ws) => {
+    const frame = JSON.stringify({
+      cpu: [5, 80, 0, 40, 100, 20, 60, 10],
+      mem_used: 8e9,
+      mem_total: 16e9,
+      net_rx: 1000,
+      net_tx: 1000,
+      disk: null,
+    });
+    ws.send(frame);
+    const id = setInterval(() => ws.send(frame), 1000);
+    ws.onClose(() => clearInterval(id));
+  });
+  await few.goto(`${url}/agents/live`);
+  await few.locator('[data-cpu-plot]').waitFor();
+  const fewPlot = await few.evaluate(() => {
+    const bars = [...document.querySelector('[data-cpu-plot]')!.children].map((bar) => bar.getBoundingClientRect());
+    return {
+      bars: bars.length,
+      right: Math.max(...bars.map((bar) => bar.right)),
+      memory: document.querySelector('[role="meter"][aria-label="Memory"] div[aria-hidden]')!.getBoundingClientRect().right,
+    };
+  });
+  assert.equal(fewPlot.bars, 8);
+  assert(Math.abs(fewPlot.right - fewPlot.memory) <= 2, `the CPU plot ends short of the memory meter: ${JSON.stringify(fewPlot)}`);
+  await few.close();
+
   // On narrow screens the nav is a drawer: a page picked there takes the keyboard
   // once it closes, so Tab moves on to the next page.
   // The drawer is expanded even with the rail saved, so at a height the rail's status

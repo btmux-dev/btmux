@@ -8,6 +8,7 @@ import { StatusDot } from '@astryxdesign/core/StatusDot';
 import type { TailscaleStatus } from '../generated/protocol';
 import { useStore } from '../state/store';
 import { QrCode } from './QrCode';
+import { ICON_SIZE } from './SysStatBar';
 
 // Tailscale's nine-dot mark. Sized in em: WebKit collapses an unsized SVG flex item to 0x0.
 function TailscaleGlyph(props: SVGProps<SVGSVGElement>) {
@@ -137,8 +138,11 @@ function Details({ status, open }: { status: TailscaleStatus; open: boolean }) {
   );
 }
 
-/** The tailnet address of a server started with `--tailscale`; `sm` is the side nav's, `lg` the phone dock's. */
-export function TailscaleButton({ size = 'sm' }: { size?: 'sm' | 'lg' }) {
+/**
+ * The tailnet address of a server started with `--tailscale`; `sm` is the rail's, `lg` the phone
+ * dock's, and `row` the expanded side nav's: the glyph in the stat icons' column with its state beside it.
+ */
+export function TailscaleButton({ size = 'sm' }: { size?: 'sm' | 'lg' | 'row' }) {
   const status = useStore((state) => state.tailscale);
   const [open, setOpen] = useState(false);
   if (!status) return null;
@@ -154,13 +158,21 @@ export function TailscaleButton({ size = 'sm' }: { size?: 'sm' | 'lg' }) {
         onOpenChange={setOpen}
         content={<Details status={status} open={open} />}
       >
-        <IconButton
-          label={label}
-          tooltip={label}
-          variant="ghost"
-          size={size}
-          icon={<TailscaleGlyph opacity={status.state === 'serving' ? 1 : 0.5} />}
-        />
+        {size === 'row' ? (
+          // Laid out as a stat row; its padding sits in the margin, so the glyph is in the icons' column.
+          <button type="button" aria-label={label} data-tailscale-row className="btm-tailscale-row">
+            <TailscaleGlyph width={ICON_SIZE} height={ICON_SIZE} opacity={status.state === 'serving' ? 1 : 0.5} />
+            {status.state === 'serving' ? 'Tailnet' : status.state === 'error' ? 'Not serving' : 'Starting…'}
+          </button>
+        ) : (
+          <IconButton
+            label={label}
+            tooltip={label}
+            variant="ghost"
+            size={size}
+            icon={<TailscaleGlyph opacity={status.state === 'serving' ? 1 : 0.5} />}
+          />
+        )}
       </Popover>
       {status.state === 'error' && <StatusDot variant="warning" label="Tailnet not serving" />}
     </HStack>

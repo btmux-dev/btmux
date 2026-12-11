@@ -500,6 +500,31 @@
   border: 0;
   cursor: pointer;
 }
+.btm-tailscale-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 22px;
+  margin-inline-start: -6px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: var(--radius-element);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+.btm-tailscale-row > svg {
+  flex-shrink: 0;
+}
+.btm-tailscale-row:hover {
+  background: var(--color-overlay-hover);
+}
+.btm-tailscale-row:focus-visible {
+  outline: 2px solid var(--color-text-primary);
+  outline-offset: 1px;
+}
 .btm-timeline-seg:focus-visible {
   outline: 2px solid var(--color-text-primary);
   outline-offset: 1px;

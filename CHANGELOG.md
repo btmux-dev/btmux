@@ -8,6 +8,12 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Fixed
+
+- The expanded side nav's CPU plot spans its row, ending where the memory and
+  disk meters do, and the Tailscale button lines up with the stat icons, with
+  its state beside it.
+
 ## [0.0.246] - 2026-12-11
 
 ### Moving from btmux
