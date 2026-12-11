@@ -65,6 +65,19 @@ const DISPLAY_PANES_MS = 1500;
 /** Auto-hide timer for the display-panes overlay (module-scoped: one at a time). */
 let paneNumbersTimer = 0;
 
+/** Set while the prefix is forwarded as a synthetic keydown, which the handler lets through to its target. */
+let forwarding = false;
+
+/** Presses the prefix in `input`, a chat's or editor's, without arming it again. */
+function forwardPrefix(input: Element, p: ParsedKey) {
+  forwarding = true;
+  try {
+    dispatchKey(input, p.key, { ctrlKey: p.ctrl, altKey: p.alt });
+  } finally {
+    forwarding = false;
+  }
+}
+
 function sendPrefix(sessionId: string, p: ParsedKey, send: (msg: ClientMessage) => void) {
   const popup = useStore.getState().popupShown;
   if (popup) {
@@ -79,13 +92,13 @@ function sendPrefix(sessionId: string, p: ParsedKey, send: (msg: ClientMessage) 
   const paneId = getActivePaneId(sessionId);
   if (nativeEditorOver(state, paneId)) {
     const input = nativeEditorInput(paneId!);
-    if (input) dispatchKey(input, p.key, { ctrlKey: p.ctrl, altKey: p.alt });
+    if (input) forwardPrefix(input, p);
     return;
   }
   // The terminal under a chat is its host's.
   if (chatOver(state, paneId)) {
     const input = chatInput(paneId!);
-    if (input) dispatchKey(input, p.key, { ctrlKey: p.ctrl, altKey: p.alt });
+    if (input) forwardPrefix(input, p);
     return;
   }
   // The browser or VS Code covers this pane's terminal, which mustn't get its keys.
@@ -101,7 +114,7 @@ function sendPrefixToTaskAgent(target: EventTarget | null, p: ParsedKey, send: (
   const editor = target instanceof Element ? target.closest<HTMLElement>('[data-page-editor]') : null;
   if (editor?.dataset.pageEditor) {
     const input = nativeEditorInput(editor.dataset.pageEditor);
-    if (input) dispatchKey(input, p.key, { ctrlKey: p.ctrl, altKey: p.alt });
+    if (input) forwardPrefix(input, p);
     return true;
   }
   const surface = target instanceof Element ? target.closest<HTMLElement>('[data-task-agent]') : null;
@@ -110,7 +123,7 @@ function sendPrefixToTaskAgent(target: EventTarget | null, p: ParsedKey, send: (
   // The terminal under a chat is its host's, so it never gets the prefix.
   if (surface.querySelector('[data-chat-pane]')) {
     const input = surface.querySelector('[data-chat-pane] [contenteditable="true"], [data-chat-pane] textarea');
-    if (input) dispatchKey(input, p.key, { ctrlKey: p.ctrl, altKey: p.alt });
+    if (input) forwardPrefix(input, p);
     return true;
   }
   const session = useStore
@@ -299,6 +312,7 @@ export function useKeybindings(
     };
 
     const handler = (e: KeyboardEvent) => {
+      if (forwarding) return;
       const isFKey = e.key.startsWith('F') && e.key.length >= 2 && e.key.length <= 3 && !isNaN(Number(e.key.slice(1)));
       // The built-in Neovim and the browser decide themselves which of these to keep.
       const dataset = (e.target as HTMLElement | null)?.dataset;

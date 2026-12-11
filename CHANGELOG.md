@@ -14,6 +14,11 @@ actions, saved state, and API types can change in any release.
   there: beside the details on a wide page, below the planner's section on a
   narrow one, as a task's page shows its agent.
 
+### Fixed
+
+- `<prefix> <prefix>` in a chat or the native editor sends the prefix key
+  there, rather than leaving the prefix armed for the next key.
+
 ## [0.0.246] - 2026-12-11
 
 ### Moving from btmux
