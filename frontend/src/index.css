@@ -88,20 +88,6 @@
   border-radius: var(--radius-inner);
 }
 
-/* oodi wordmark: Geist Pixel only shows its grid at large sizes. The
-   variables size SideNavHeading's inner heading. */
-.btm-brand {
-  --text-large-size: 40px;
-  --text-large-leading: 1;
-  --font-weight-semibold: 400;
-  font-family: 'Geist Pixel Variable', var(--font-family-heading);
-  /* Named instance "Grid". */
-  font-variation-settings: 'ELSH' 40;
-  font-size: 40px;
-  font-weight: 400;
-  line-height: 1;
-}
-
 /* Keep file previews on the configured terminal typography. Tailwind's
    preflight gives pre/code the default mono family, which can also change the
    apparent weight when the configured family or weight is lighter. */

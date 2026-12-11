@@ -102,7 +102,8 @@ step 1.
   (`com.oodi-dev.server`, `oodi.service`), state and config directories,
   `OODI_*` variables, the Neovim plugin (`require("oodi")`, `g:oodi`), the
   Home Manager module (`programs.oodi`), color schemes (`oodi-default-*`),
-  and the Multipass instance (`oodi-sandbox`). See *Moving from btmux*
+  and the Multipass instance (`oodi-sandbox`). The pixel wordmark in the
+  sidebar, About dialog, and docs is gone for now. See *Moving from btmux*
   above ([#343](https://github.com/oodi-dev/oodi/pull/343)).
 - Tasks, epics, and workspaces are created in one **New** dialog, with a
   Task / Epic / Workspace switch that keeps what you typed in each form

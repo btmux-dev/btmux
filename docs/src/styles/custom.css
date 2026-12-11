@@ -3,17 +3,6 @@
   --sl-font-mono: "Geist Mono Variable", var(--sl-font-system-mono);
 }
 
-/* The wordmark, as in the app: Geist Pixel's "Grid" instance. */
-.site-title {
-  font-family: "Geist Pixel Variable", var(--sl-font);
-  font-variation-settings: "ELSH" 40;
-  font-weight: 400;
-  font-size: 38px;
-  line-height: 1;
-  letter-spacing: 0;
-  color: var(--sl-color-white);
-}
-
 /* Demos (src/scripts/demo-player.ts): the recording's viewport, scaled to the
    column, above a play button, a seek bar, and the time. */
 oodi-demo {
@@ -100,16 +89,6 @@ oodi-demo .demo-seek {
   flex: 1;
   min-width: 0;
   accent-color: var(--sl-color-accent);
-}
-
-/* The landing page's title is the wordmark too. */
-.hero h1 {
-  font-family: "Geist Pixel Variable", var(--sl-font);
-  font-variation-settings: "ELSH" 40;
-  font-weight: 400;
-  letter-spacing: 0;
-  font-size: clamp(4rem, 2rem + 8vw, 7.5rem);
-  line-height: 1;
 }
 
 /* Screenshots come in pairs; show the one for the site's theme. */

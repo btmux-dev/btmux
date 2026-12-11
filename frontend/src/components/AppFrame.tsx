@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { AppShell } from '@astryxdesign/core/AppShell';
-import { SideNav, SideNavHeading, SideNavItem, SideNavSection, useSideNavCollapse } from '@astryxdesign/core/SideNav';
+import { SideNav, SideNavItem, SideNavSection, useSideNavCollapse } from '@astryxdesign/core/SideNav';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Badge } from '@astryxdesign/core/Badge';
@@ -224,8 +224,6 @@ export function AppFrame({ children, send }: { children: ReactNode; send: (messa
               } catch {}
             },
           }}
-          // Collapsed, the iconless heading renders nothing but SideNav would still pad it.
-          header={collapsed ? undefined : <SideNavHeading heading="oodi" className="btm-brand" />}
           // Pinned above the scrolling nav body while that leaves it room.
           topContent={pinTop ? top : undefined}
           footer={statusScrolls ? undefined : <FrameStatus />}

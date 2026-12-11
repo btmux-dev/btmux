@@ -89,9 +89,7 @@ export function InfoDialog({ initialTab = 'about', onClose }: { initialTab?: Inf
       }}
     >
       <Layout
-        header={
-          <DialogHeader title={<span className="btm-brand">oodi</span>} hasDivider={false} onOpenChange={changeOpen} />
-        }
+        header={<DialogHeader title="oodi" hasDivider={false} onOpenChange={changeOpen} />}
         content={
           <Layout
             header={

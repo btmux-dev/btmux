@@ -869,10 +869,7 @@ uses the configured terminal font. Identifiers and code-like chrome go in
 `--font-weight-normal` so Astryx inputs and menus inside follow the terminal
 font and weight. It covers the status bar, pane titles, file
 browser, process viewer, Neovim surface, command palette labels, and
-session/window names; prose, labels, and descriptions stay sans. Geist Pixel is
-only for the "oodi" wordmark in the sidebar header and About dialog
-(`.btm-brand`: 40px, `ELSH` 40 = the "Grid" instance); smaller, it loses its
-pixel grid.
+session/window names; prose, labels, and descriptions stay sans.
 
 Terminal geometry, live mirrors, and file previews retain specialized rendering.
 UI navigation must preserve terminal and socket lifetimes.

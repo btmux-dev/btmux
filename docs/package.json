@@ -12,7 +12,6 @@
     "@astrojs/starlight": "0.43.1",
     "@fontsource-variable/geist": "^5.3.0",
     "@fontsource-variable/geist-mono": "^5.3.0",
-    "@fontsource-variable/geist-pixel": "^5.3.1",
     "@rrweb/replay": "2.2.2",
     "astro": "7.4.12",
     "sharp": "^0.35.5",
