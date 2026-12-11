@@ -78,14 +78,15 @@ try {
         type: link.getAttribute('type'),
       })),
     );
+  // Chrome keeps an SVG favicon's bitmap per URL, across visits: one per scheme.
+  const svgLink = (href: string) =>
+    faviconPage.locator(`link[type="image/svg+xml"][href="${href}"]`).waitFor({ state: 'attached' });
+  await svgLink('/favicon.svg?light');
   // A sized .ico keeps Chrome from preferring it to the scheme-aware SVG.
   assert.deepEqual(await icons(), [
     { href: '/favicon.ico', sizes: '32x32', type: null },
-    { href: '/favicon.svg', sizes: null, type: 'image/svg+xml' },
+    { href: '/favicon.svg?light', sizes: null, type: 'image/svg+xml' },
   ]);
-  // Chrome redraws an SVG favicon only for a new URL.
-  const svgLink = (href: string) =>
-    faviconPage.locator(`link[type="image/svg+xml"][href="${href}"]`).waitFor({ state: 'attached' });
   await faviconPage.emulateMedia({ colorScheme: 'dark' });
   await svgLink('/favicon.svg?dark');
   await faviconPage.emulateMedia({ colorScheme: 'light' });

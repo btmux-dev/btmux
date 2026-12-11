@@ -1,8 +1,11 @@
-// Chrome rasterizes an SVG favicon once, in the browser's color scheme, and
-// redraws it only for a new URL: give it one when the scheme changes.
+// Chrome rasterizes an SVG favicon in the browser's color scheme and keeps
+// the bitmap per URL, across visits, so each scheme gets its own URL.
 export function followColorSchemeInFavicon() {
-  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (event) => {
+  const dark = matchMedia('(prefers-color-scheme: dark)');
+  const update = () => {
     const link = document.querySelector<HTMLLinkElement>('link[rel="icon"][type="image/svg+xml"]');
-    if (link) link.href = `/favicon.svg?${event.matches ? 'dark' : 'light'}`;
-  });
+    if (link) link.href = `/favicon.svg?${dark.matches ? 'dark' : 'light'}`;
+  };
+  update();
+  dark.addEventListener('change', update);
 }
