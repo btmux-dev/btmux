@@ -22,6 +22,11 @@ actions, saved state, and API types can change in any release.
 - A new app icon and favicon: two touching circles, owl eyes whose pupils
   are a shell prompt. Loading indicators are the standard spinner again
   ([#348](https://github.com/oodi-dev/oodi/pull/348)).
+- A task's dependencies are compact rows, in the task's details and the New
+  task form alike: the upstream task's status and linked title, with its
+  cancel rule beside the status. The section's heading counts what the task
+  still waits for, and the tasks it blocks are links
+  ([#350](https://github.com/oodi-dev/oodi/pull/350)).
 
 ### Fixed
 
