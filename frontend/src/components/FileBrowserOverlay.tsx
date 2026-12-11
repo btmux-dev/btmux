@@ -121,6 +121,7 @@ export function FileBrowserOverlay({ cwd, sessionId, paneId, send, onClose }: Fi
   const wrapLines = useFileStore((s) => s.wrapLines);
   const previewSource = useFileStore((s) => s.previewSource);
   const selectedFile = useFileStore((s) => s.selectedFile);
+  const fileContent = useFileStore((s) => s.fileContent);
   const isGitMode = useFileStore((s) => s.isGitMode);
   const gitView = useFileStore((s) => s.gitView);
   const treeDepth = useFileStore((s) => s.treeDepth);
@@ -1423,7 +1424,7 @@ export function FileBrowserOverlay({ cwd, sessionId, paneId, send, onClose }: Fi
           break;
         case 'v':
           e.preventDefault();
-          if (renderedKind(store.getState().selectedFile))
+          if (renderedKind(store.getState().selectedFile, store.getState().fileContent))
             store.getState().setPreviewSource(!store.getState().previewSource);
           break;
         case 'g':
@@ -1622,8 +1623,13 @@ export function FileBrowserOverlay({ cwd, sessionId, paneId, send, onClose }: Fi
             { keys: ['ctrl+n', 'ctrl+p'], label: focusedEntryIsDir ? `depth (${treeDepth})` : 'navigate' },
             ...BROWSE_HINTS.slice(0, -1),
             { keys: ['w'], label: wrapLines ? 'wrap: on' : 'wrap: off' },
-            ...(renderedKind(selectedFile)
-              ? [{ keys: ['v'], label: `${renderedKind(selectedFile)}: ${previewSource ? 'source' : 'rendered'}` }]
+            ...(renderedKind(selectedFile, fileContent)
+              ? [
+                  {
+                    keys: ['v'],
+                    label: `${renderedKind(selectedFile, fileContent)}: ${previewSource ? 'source' : 'rendered'}`,
+                  },
+                ]
               : []),
             ...BROWSE_HINTS.slice(-1),
           ];

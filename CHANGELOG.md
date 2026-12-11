@@ -12,7 +12,8 @@ actions, saved state, and API types can change in any release.
 
 - The file browser shows SVGs as images: one with only a `viewBox` fills the
   preview instead of showing nothing, and an SVG's styles and scripts no
-  longer reach oodi. `v` shows its source.
+  longer reach oodi. `v` shows its source
+  ([#355](https://github.com/oodi-dev/oodi/pull/355)).
 
 ## [0.0.247] - 2026-12-11
 

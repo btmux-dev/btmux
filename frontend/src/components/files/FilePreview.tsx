@@ -10,13 +10,18 @@ import { MediaPreview } from './previews/MediaPreview';
 import { PdfPreview } from './previews/PdfPreview';
 import { HtmlPreview, isHtmlFile } from './previews/HtmlPreview';
 import { DirectoryPreview } from './previews/DirectoryPreview';
-import type { ServerFileMessage } from '@/protocol/file-messages';
+import type { FileContent, ServerFileMessage } from '@/protocol/file-messages';
 import { Placeholder } from './Placeholder';
 
 /** Files with a rendered preview that `v` swaps for their source. */
-export function renderedKind(path: string | null): 'html' | 'svg' | null {
+export function renderedKind(path: string | null, content: FileContent | null): 'html' | 'svg' | null {
   if (isHtmlFile(path)) return 'html';
-  return path?.split('.').pop()?.toLowerCase() === 'svg' ? 'svg' : null;
+  return isSvgText(path, content) ? 'svg' : null;
+}
+
+/** An SVG whose source CodePreview can show. */
+function isSvgText(path: string | null, content: FileContent | null): boolean {
+  return !!content && content.path === path && content.mime_type === 'image/svg+xml' && content.encoding === 'utf-8';
 }
 
 type PreviewType =
@@ -167,7 +172,8 @@ export function FilePreview({ fileSend }: FilePreviewProps) {
     return <HtmlPreview key={selectedFile} />;
   }
 
-  const svgSource = previewSource && fileContent.mime_type === 'image/svg+xml' && fileContent.encoding === 'utf-8';
+  // Content search results show lines of the source.
+  const svgSource = (previewSource || searchMode === 'content') && isSvgText(selectedFile, fileContent);
   const previewType = svgSource ? 'code' : getPreviewType(selectedFile, fileContent.mime_type, fileContent.encoding);
 
   if (previewType === 'pdf') {
