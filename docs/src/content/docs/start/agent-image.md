@@ -35,9 +35,9 @@ AMD:
 
 ```sh
 base=https://github.com/oodi-dev/oodi/releases/latest/download
-curl -LO $base/oodi-agent-ubuntu-26.04-amd64.qcow2
-curl -LO $base/oodi-agent-ubuntu-26.04-amd64.qcow2.sha256
-sha256sum -c oodi-agent-ubuntu-26.04-amd64.qcow2.sha256 # macOS: shasum -a 256 -c
+curl -fLO $base/oodi-agent-ubuntu-26.04-amd64.qcow2 &&
+  curl -fLO $base/oodi-agent-ubuntu-26.04-amd64.qcow2.sha256 &&
+  sha256sum -c oodi-agent-ubuntu-26.04-amd64.qcow2.sha256 # macOS: shasum -a 256 -c
 ```
 
 The image is about 1.8 GB. These URLs always give the latest release's
@@ -131,15 +131,22 @@ slow.
 ```sh
 multipass launch file://$PWD/oodi-agent-ubuntu-26.04-arm64.qcow2 \
   --name agents --cpus 4 --memory 8G --disk 40G
-multipass exec agents -- sudo cat /etc/issue.d/oodi.issue
+```
+
+`multipass launch` returns once cloud-init is done, before oodi has started.
+This waits up to two minutes for the address and token:
+
+```sh
+multipass exec agents -- sudo sh -c \
+  'for i in $(seq 60); do [ -s /etc/issue.d/oodi.issue ] && exec cat /etc/issue.d/oodi.issue; sleep 2; done; exit 1'
 ```
 
 To set [options](#options), add `--cloud-init user-data.yaml`.
 
 ### Proxmox
 
-On the Proxmox host, import the amd64 image as a new VM's disk, grow it, and
-start the VM (9000 is a free VM ID, `local-lvm` your storage):
+On the Proxmox host, import the amd64 image as a new VM's disk and grow it
+(9000 is a free VM ID, `local-lvm` your storage):
 
 ```sh
 qm create 9000 --name agents --cores 4 --memory 8192 --cpu host \
@@ -147,13 +154,20 @@ qm create 9000 --name agents --cores 4 --memory 8192 --cpu host \
 qm disk import 9000 oodi-agent-ubuntu-26.04-amd64.qcow2 local-lvm
 qm set 9000 --scsi0 local-lvm:vm-9000-disk-0 --boot order=scsi0
 qm disk resize 9000 scsi0 60G
-qm start 9000
 ```
 
-The VM's console in the web interface shows the address and token. To set
-[options](#options), add a cloud-init drive (`qm set 9000 --ide2
-local-lvm:cloudinit`) and pass your user-data as a snippet (`--cicustom
-user=local:snippets/oodi.yaml`).
+To set [options](#options), do this before the first start: enable the
+**Snippets** content type on a storage (here `local`, under Datacenter →
+Storage), put your user-data in its `snippets` directory
+(`/var/lib/vz/snippets/oodi.yaml` for `local`), and add a cloud-init drive
+that uses it:
+
+```sh
+qm set 9000 --ide2 local-lvm:cloudinit --cicustom user=local:snippets/oodi.yaml
+```
+
+Then start it with `qm start 9000`. The VM's console in the web interface
+shows the address and token.
 
 ### libvirt
 

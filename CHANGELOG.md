@@ -16,7 +16,8 @@ actions, saved state, and API types can change in any release.
   ([#368](https://github.com/oodi-dev/oodi/pull/368)).
 - Each release has the agent VM image for amd64 and arm64, with checksums,
   at a stable `releases/latest/download` URL; the docs show how to run it
-  in QEMU, UTM, Multipass, Proxmox, and libvirt.
+  in QEMU, UTM, Multipass, Proxmox, and libvirt
+  ([#371](https://github.com/oodi-dev/oodi/pull/371)).
 - Tasks notify you when their pull request is ready for you to merge
   (again after each new commit that becomes ready) and once it merged.
   Needs you lists tasks ready to merge too, in their own group, and counts
