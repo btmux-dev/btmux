@@ -1,3 +1,4 @@
+import { useMemo, useState } from 'react';
 import { ScrollableArea } from '@astryxdesign/core/ScrollableArea';
 import { useFileStore } from '@/state/fileStore';
 import { CodePreview } from './previews/CodePreview';
@@ -9,8 +10,19 @@ import { MediaPreview } from './previews/MediaPreview';
 import { PdfPreview } from './previews/PdfPreview';
 import { HtmlPreview, isHtmlFile } from './previews/HtmlPreview';
 import { DirectoryPreview } from './previews/DirectoryPreview';
-import type { ServerFileMessage } from '@/protocol/file-messages';
+import type { FileContent, ServerFileMessage } from '@/protocol/file-messages';
 import { Placeholder } from './Placeholder';
+
+/** Files with a rendered preview that `v` swaps for their source. */
+export function renderedKind(path: string | null, content: FileContent | null): 'html' | 'svg' | null {
+  if (isHtmlFile(path)) return 'html';
+  return isSvgText(path, content) ? 'svg' : null;
+}
+
+/** An SVG whose source CodePreview can show. */
+function isSvgText(path: string | null, content: FileContent | null): boolean {
+  return !!content && content.path === path && content.mime_type === 'image/svg+xml' && content.encoding === 'utf-8';
+}
 
 type PreviewType =
   'code' | 'image' | 'markdown' | 'json' | 'csv' | 'diff' | 'pdf' | 'video' | 'audio' | 'directory' | 'unknown';
@@ -129,7 +141,7 @@ export function FilePreview({ fileSend }: FilePreviewProps) {
   const selectedDirectory = useFileStore((s) => s.selectedDirectory);
   const searchMode = useFileStore((s) => s.searchMode);
   const wrapLines = useFileStore((s) => s.wrapLines);
-  const htmlSource = useFileStore((s) => s.htmlSource);
+  const previewSource = useFileStore((s) => s.previewSource);
 
   if (isGitMode) {
     if (gitDiff) return <DiffPreview />;
@@ -156,11 +168,12 @@ export function FilePreview({ fileSend }: FilePreviewProps) {
   }
 
   // Content search results show lines of the source.
-  if (isHtmlFile(selectedFile) && !htmlSource && searchMode !== 'content') {
+  if (isHtmlFile(selectedFile) && !previewSource && searchMode !== 'content') {
     return <HtmlPreview key={selectedFile} />;
   }
 
-  const previewType = getPreviewType(selectedFile, fileContent.mime_type, fileContent.encoding);
+  const svgSource = (previewSource || searchMode === 'content') && isSvgText(selectedFile, fileContent);
+  const previewType = svgSource ? 'code' : getPreviewType(selectedFile, fileContent.mime_type, fileContent.encoding);
 
   if (previewType === 'pdf') {
     return <PdfPreview />;
@@ -171,15 +184,8 @@ export function FilePreview({ fileSend }: FilePreviewProps) {
   }
 
   if (previewType === 'image') {
-    if (fileContent.mime_type === 'image/svg+xml' && fileContent.encoding === 'utf-8') {
-      return (
-        <ScrollableArea label="File preview" axis="both" data-preview-viewport className="flex-1 overflow-auto">
-          <div className="flex items-center justify-center p-4">
-            <div dangerouslySetInnerHTML={{ __html: sanitizeSvg(fileContent.content) }} />
-          </div>
-        </ScrollableArea>
-      );
-    }
+    // An image never runs script, takes the app's styles, or loads resources.
+    if (fileContent.mime_type === 'image/svg+xml') return <SvgPreview key={selectedFile} />;
 
     const src =
       fileContent.encoding === 'base64' ? `data:${fileContent.mime_type};base64,${fileContent.content}` : undefined;
@@ -238,18 +244,27 @@ export function FilePreview({ fileSend }: FilePreviewProps) {
   );
 }
 
-function sanitizeSvg(raw: string): string {
-  const parser = new DOMParser();
-  const doc = parser.parseFromString(raw, 'image/svg+xml');
-  doc.querySelectorAll('script').forEach((el) => el.remove());
-  doc.querySelectorAll('[onload],[onerror],[onclick],[onmouseover]').forEach((el) => {
-    el.removeAttribute('onload');
-    el.removeAttribute('onerror');
-    el.removeAttribute('onclick');
-    el.removeAttribute('onmouseover');
-  });
-  doc.querySelectorAll('foreignObject').forEach((el) => el.remove());
-  return doc.documentElement.outerHTML;
+let svgVersion = 0;
+
+/** Fills the preview, since an SVG with only a viewBox has no size of its own. */
+function SvgPreview() {
+  const selectedFile = useFileStore((s) => s.selectedFile);
+  const fileContent = useFileStore((s) => s.fileContent);
+  // /api/file isn't cached, so a new version reloads a changed file.
+  const version = useMemo(() => ++svgVersion, [fileContent]);
+  const [failed, setFailed] = useState<number | null>(null);
+  if (!selectedFile) return null;
+  if (failed === version) return <Placeholder isError>Cannot preview image</Placeholder>;
+  return (
+    <div role="group" aria-label="File preview" className="flex min-h-0 min-w-0 flex-1 p-4">
+      <img
+        src={`/api/file?path=${encodeURIComponent(selectedFile)}&v=${version}`}
+        alt={selectedFile}
+        className="min-h-0 min-w-0 flex-1 object-contain"
+        onError={() => setFailed(version)}
+      />
+    </div>
+  );
 }
 
 function formatSize(bytes: number): string {

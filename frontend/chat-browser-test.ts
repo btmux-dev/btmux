@@ -452,6 +452,17 @@ try {
   await composer(page, claude).press('Escape');
   await shows(page, claude, 'Interrupted');
 
+  // A prompt during a turn goes to Claude at once, which runs it after an interrupt.
+  await say(page, claude, 'something slow again');
+  await surface(page, claude).getByRole('button', { name: 'Stop', exact: true }).waitFor();
+  await surface(page, claude).locator('[data-chat-input]').getByText('Steer the turn…').waitFor();
+  await say(page, claude, 'and steer it');
+  await shows(page, claude, 'Sent during a turn');
+  await until('the steer written', () => chatLog('claude').some((e) => e.prompt === 'and steer it'));
+  await surface(page, claude).getByRole('button', { name: 'Stop', exact: true }).first().click();
+  await shows(page, claude, 'You said: and steer it');
+  await waitState(page, claude, 'done');
+
   // send_prompt goes to the chat, and waits for its reply.
   const prompt = await page.request.post(`${url}/api/panes/${claude}/prompt`, {
     data: { prompt: 'from automation', timeout_ms: 20_000 },

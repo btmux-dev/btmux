@@ -60,7 +60,7 @@ impl Printer {
         }
         match event {
             ChatEvent::UserMessage { text, queued, .. } => {
-                let queued = if *queued { " (queued)" } else { "" };
+                let queued = if *queued { " (sent during a turn)" } else { "" };
                 let _ = write!(
                     out,
                     "\r\n{BOLD}{CYAN}›{RESET} {BOLD}{}{RESET}{DIM}{queued}{RESET}\r\n",

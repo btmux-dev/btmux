@@ -37,7 +37,7 @@ footer lists the available keys.
 | `m`, `w`                    | Preview fills the dialog, wrap lines                   |
 | `q`, `Esc`                  | Close                                                  |
 
-Previews cover code with syntax highlighting, Markdown, JSON, CSV, images,
+Previews cover code with syntax highlighting, Markdown, JSON, CSV, images (`v` shows an SVG's source),
 PDF, video, audio, and HTML (rendered without scripts; `v` shows the source).
 A directory previews as a tree. Binary files open with the server machine's
 default app instead of the editor.

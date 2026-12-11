@@ -587,7 +587,13 @@ other than the session's is set as the `model` option, whose reply lists
 its efforts; Grok has no accept-edits over ACP, so the driver approves `edit`
 permission requests itself) and drives it with a driver per protocol
 (`drivers/`: translates agent lines and server commands into `ChatEvent`s,
-tested on recorded sessions). The host owns the chat's events,
+tested on recorded sessions). A prompt sent during a turn steers it:
+Claude's driver writes it at once (Claude takes it in at the next tool
+boundary) and counts it unread until Claude replays it
+(`--replay-user-messages`); one unread at a `result` keeps the chat running
+into the turn Claude starts for it (`owed`, ended after `OWED_WAIT` if none
+starts), and `Halt` interrupts with `cancel_queued`. Codex gets `turn/steer`;
+ACP drivers queue it until the turn ends. The host owns the chat's events,
 numbering them (`SeqEvent`), prints them to the pane (`render.rs`), where
 typing a number answers the oldest request, and keeps the server's copy
 current over `/ws/panes/{id}/agent-host`, a guest route, which it reopens
