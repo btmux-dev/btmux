@@ -8,6 +8,11 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Fixed
+
+- The Agents view's Needs you and Tasks pages center their empty state on
+  wide screens.
+
 ## [0.0.248] - 2026-12-11
 
 ### Added
