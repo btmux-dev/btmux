@@ -27,6 +27,25 @@ The first boot installs Claude Code, Antigravity CLI (`agy`), and Grok Build
 with their official installers, since their licenses may not allow
 redistributing them. The image holds no logins, tokens, or SSH keys.
 
+## Download it
+
+Each release has an image for each architecture, with its SHA-256 checksum.
+Take `arm64` for Apple silicon and other ARM machines, `amd64` for Intel and
+AMD:
+
+```sh
+base=https://github.com/oodi-dev/oodi/releases/latest/download
+curl -fLO $base/oodi-agent-ubuntu-26.04-amd64.qcow2 &&
+  curl -fLO $base/oodi-agent-ubuntu-26.04-amd64.qcow2.sha256 &&
+  sha256sum -c oodi-agent-ubuntu-26.04-amd64.qcow2.sha256 # macOS: shasum -a 256 -c
+```
+
+The image is about 1.8 GB. These URLs always give the latest release's
+image; for another release, use `releases/download/v<version>/` instead of
+`releases/latest/download/`. Images are built after a release is
+published and added to it later, so just after a release the latest one may
+have none yet.
+
 ## Build it
 
 On Linux, install QEMU (and for arm64, its UEFI firmware), then build from
@@ -104,13 +123,70 @@ Create a virtual machine with **Virtualize**, **Other**, skip the ISO, and
 import the qcow2 as its drive. With **Shared Network**, open the address the
 console shows.
 
+On Apple silicon, use the arm64 image; amd64 needs **Emulate**, which is
+slow.
+
 ### Multipass
 
 ```sh
 multipass launch file://$PWD/oodi-agent-ubuntu-26.04-arm64.qcow2 \
   --name agents --cpus 4 --memory 8G --disk 40G
-multipass exec agents -- sudo cat /etc/issue.d/oodi.issue
 ```
+
+`multipass launch` returns once cloud-init is done, before oodi has started.
+This waits up to two minutes for the address and token:
+
+```sh
+multipass exec agents -- sudo sh -c \
+  'for i in $(seq 60); do [ -s /etc/issue.d/oodi.issue ] && exec cat /etc/issue.d/oodi.issue; sleep 2; done; exit 1'
+```
+
+To set [options](#options), add `--cloud-init user-data.yaml`.
+
+### Proxmox
+
+On the Proxmox host, import the amd64 image as a new VM's disk and grow it
+(9000 is a free VM ID, `local-lvm` your storage):
+
+```sh
+qm create 9000 --name agents --cores 4 --memory 8192 --cpu host \
+  --net0 virtio,bridge=vmbr0 --scsihw virtio-scsi-pci --ostype l26
+qm disk import 9000 oodi-agent-ubuntu-26.04-amd64.qcow2 local-lvm
+qm set 9000 --scsi0 local-lvm:vm-9000-disk-0 --boot order=scsi0
+qm disk resize 9000 scsi0 60G
+```
+
+To set [options](#options), do this before the first start: enable the
+**Snippets** content type on a storage (here `local`, under Datacenter →
+Storage), put your user-data in its `snippets` directory
+(`/var/lib/vz/snippets/oodi.yaml` for `local`), and add a cloud-init drive
+that uses it:
+
+```sh
+qm set 9000 --ide2 local-lvm:cloudinit --cicustom user=local:snippets/oodi.yaml
+```
+
+Then start it with `qm start 9000`. The VM's console in the web interface
+shows the address and token.
+
+### libvirt
+
+Copy the image into libvirt's storage, grow it, and import it with
+`virt-install`:
+
+```sh
+sudo cp oodi-agent-ubuntu-26.04-amd64.qcow2 /var/lib/libvirt/images/agents.qcow2
+sudo qemu-img resize /var/lib/libvirt/images/agents.qcow2 60G
+sudo virt-install --name agents --import --vcpus 4 --memory 8192 \
+  --disk /var/lib/libvirt/images/agents.qcow2,bus=virtio \
+  --osinfo ubuntu24.04 --network network=default --graphics none --noautoconsole
+sudo virsh console agents
+```
+
+The console shows the address and token; `sudo virsh domifaddr agents` shows
+the address too. To set [options](#options), add `--cloud-init
+user-data=user-data.yaml`. On arm64, libvirt boots the image with UEFI by
+itself.
 
 ## Options
 
@@ -167,3 +243,9 @@ writes the address and token to the console, `/etc/issue.d/oodi.issue`, and
 installs the agents (`install-agents.sh`) and oodi's agent hooks, at every
 boot until that succeeds; `sudo systemctl restart oodi-firstboot` retries at
 once.
+
+The release workflow's `image` job builds both architectures on GitHub's
+Linux runners (arm64 on an arm64 runner) from the release's Linux binaries,
+after the release is published, and adds each image and its `.sha256` to it.
+It fails rather than upload a file of 2 GiB or more, GitHub's limit for
+release files. A manual run of the workflow keeps them as workflow artifacts.

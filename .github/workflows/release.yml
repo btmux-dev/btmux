@@ -1,7 +1,7 @@
 name: Release
 
-# A vX.Y.Z tag builds, publishes the release, and updates Homebrew and Nix. A manual run
-# only builds, keeping the files as workflow artifacts.
+# A vX.Y.Z tag builds, publishes the release, adds the agent VM images to it, and updates
+# Homebrew and Nix. A manual run only builds, keeping the files as workflow artifacts.
 #
 # macOS signing and notarization use the secrets of the `release` environment:
 #   MACOS_CERTIFICATE_P12       base64 of the "Developer ID Application" certificate and key (.p12)
@@ -55,7 +55,7 @@ jobs:
 
       # The other targets check the same files; `python3` may be a Store stub here.
       - name: Verify release version
-        if: runner.os != 'Windows' && startsWith(github.ref, 'refs/tags/')
+        if: runner.os != 'Windows' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
@@ -246,7 +246,8 @@ jobs:
   release:
     name: Create Release
     needs: build
-    if: startsWith(github.ref, 'refs/tags/')
+    # Only a pushed tag publishes; a manual run, even on a tag, only builds.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8
@@ -258,6 +259,100 @@ jobs:
         with:
           files: oodi-*
           generate_release_notes: true
+
+  # The agent VM image (extras/image), added to the published release; it never
+  # holds up the release or the jobs after it. A manual run keeps it as an artifact.
+  image:
+    name: Agent image ${{ matrix.arch }}
+    needs: [build, release]
+    if: >-
+      !cancelled() && needs.build.result == 'success' &&
+      (needs.release.result == 'success' ||
+       (needs.release.result == 'skipped' && github.event_name == 'workflow_dispatch'))
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240 # emulated when the runner has no KVM
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: amd64
+            target: x86_64-unknown-linux-gnu
+            qemu: qemu-system-x86
+          - os: ubuntu-24.04-arm
+            arch: arm64
+            target: aarch64-unknown-linux-gnu
+            qemu: qemu-system-arm qemu-efi-aarch64
+    env:
+      NAME: oodi-agent-ubuntu-26.04-${{ matrix.arch }}.qcow2
+      OODI_IMAGE_OUT: ${{ github.workspace }}/image
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: oodi-${{ matrix.target }}
+          path: bin
+
+      - name: Install QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-utils ${{ matrix.qemu }}
+
+      # Hosted runners have /dev/kvm only on some machines, and it is root's. GitHub's
+      # arm64 fleet has none (actions/runner-images issue 14062).
+      - name: Check KVM
+        run: |
+          if [[ -e /dev/kvm ]]; then
+            sudo chmod 0666 /dev/kvm
+            exposed=yes
+          else
+            exposed=no
+          fi
+          if [[ -w /dev/kvm ]]; then usable='yes'; else usable='no (emulated)'; fi
+          echo "/dev/kvm on ${{ matrix.os }}: present: $exposed, usable: $usable" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # `packer init` asks GitHub's API for the QEMU plugin; unauthenticated, shared
+      # runner addresses hit its rate limit.
+      - name: Build image
+        env:
+          PACKER_GITHUB_API_TOKEN: ${{ github.token }}
+        run: |
+          df -h "$GITHUB_WORKSPACE"
+          start=$SECONDS
+          extras/image/build.sh ${{ matrix.arch }} "bin/oodi-${{ matrix.target }}"
+          echo "Built $NAME in $(( (SECONDS - start) / 60 )) min" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # Release assets must be under 2 GiB.
+      - name: Check image
+        working-directory: image
+        run: |
+          sha256sum -c "$NAME.sha256"
+          qemu-img check "$NAME"
+          size=$(stat -c %s "$NAME")
+          echo "$NAME: $size bytes" | tee -a "$GITHUB_STEP_SUMMARY"
+          if (( size >= 2 * 1024 * 1024 * 1024 )); then
+            echo "::error::$NAME is $size bytes, over GitHub's 2 GiB release asset limit"
+            exit 1
+          fi
+
+      - name: Upload artifact
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.NAME }}
+          path: |
+            image/${{ env.NAME }}
+            image/${{ env.NAME }}.sha256
+          compression-level: 0 # already compressed
+          if-no-files-found: error
+
+      - name: Upload to the release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+        working-directory: image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" "$NAME" "$NAME.sha256" --clobber --repo "$GITHUB_REPOSITORY"
 
   homebrew:
     name: Update Homebrew tap

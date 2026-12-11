@@ -9,7 +9,8 @@
 # qemu-system-aarch64, and qemu-img), for arm64 its UEFI firmware
 # (qemu-efi-aarch64 on Debian and Ubuntu), and Packer, which this fetches
 # when it isn't on PATH. KVM (Linux) or HVF (macOS) makes it fast when ARCH
-# is the host's; otherwise QEMU emulates the machine, which takes hours.
+# is the host's; otherwise QEMU emulates the machine, which is several
+# times slower.
 #
 # Writes oodi-agent-ubuntu-26.04-ARCH.qcow2 and its .sha256 to
 # $OODI_IMAGE_OUT (default target/image).
