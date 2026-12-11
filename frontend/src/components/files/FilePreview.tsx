@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { ScrollableArea } from '@astryxdesign/core/ScrollableArea';
 import { useFileStore } from '@/state/fileStore';
 import { CodePreview } from './previews/CodePreview';
@@ -172,7 +172,6 @@ export function FilePreview({ fileSend }: FilePreviewProps) {
     return <HtmlPreview key={selectedFile} />;
   }
 
-  // Content search results show lines of the source.
   const svgSource = (previewSource || searchMode === 'content') && isSvgText(selectedFile, fileContent);
   const previewType = svgSource ? 'code' : getPreviewType(selectedFile, fileContent.mime_type, fileContent.encoding);
 
@@ -253,13 +252,16 @@ function SvgPreview() {
   const fileContent = useFileStore((s) => s.fileContent);
   // /api/file isn't cached, so a new version reloads a changed file.
   const version = useMemo(() => ++svgVersion, [fileContent]);
+  const [failed, setFailed] = useState<number | null>(null);
   if (!selectedFile) return null;
+  if (failed === version) return <Placeholder isError>Cannot preview image</Placeholder>;
   return (
     <div role="group" aria-label="File preview" className="flex min-h-0 min-w-0 flex-1 p-4">
       <img
         src={`/api/file?path=${encodeURIComponent(selectedFile)}&v=${version}`}
         alt={selectedFile}
         className="min-h-0 min-w-0 flex-1 object-contain"
+        onError={() => setFailed(version)}
       />
     </div>
   );

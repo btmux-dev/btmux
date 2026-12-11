@@ -33,6 +33,7 @@ writeFileSync(
   path.join(dir, 'f-utf16.svg'),
   Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(svg('viewBox="0 0 100 50"', ''), 'utf16le')]),
 );
+writeFileSync(path.join(dir, 'g-broken.svg'), '<svg xmlns="http://www.w3.org/2000/svg"><rect');
 const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 const response = await fetch(`${url}/api/sessions`, {
   method: 'POST',
@@ -125,6 +126,10 @@ try {
       assert.equal(await page.getByText('svg: rendered').count(), 0);
       await page.keyboard.press('v');
       await shownImage(page, 'f-utf16.svg');
+
+      // A broken SVG says so.
+      await page.keyboard.press('j');
+      await page.getByText('Cannot preview image').waitFor();
 
       // Content search shows the matching line of the source.
       await page.keyboard.press('s');
