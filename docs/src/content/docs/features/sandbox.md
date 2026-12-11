@@ -120,6 +120,9 @@ oodi-sandbox`); the next sandboxed pane creates it again.
 A `cloud-init` of your own replaces oodi's, which runs
 [`provision.sh` and `install-agents.sh`](https://github.com/oodi-dev/oodi/tree/main/extras/image)
 as root; run them from yours to keep the tools above.
+With the [agent image](../start/agent-image.md) as `image`, write
+`/etc/oodi/firstboot.disabled` from yours too, so the instance doesn't run
+an oodi server of its own.
 
 REST (`POST /api/sessions` with `"runtime": {"type": "multipass", "mounts":
 ["/path"], "shell": "bash"}`) and MCP (`create_session` with `sandbox_mounts`)

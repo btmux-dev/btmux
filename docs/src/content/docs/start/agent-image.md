@@ -1,0 +1,156 @@
+---
+title: "Agent VM image"
+sidebar:
+  order: 6
+---
+
+The agent image is a Linux VM disk with oodi, its tools, and the coding
+agents installed. It gives agents an isolated machine where they can run
+with broad permissions, and it serves oodi to your browser a minute after
+it boots.
+
+It is Ubuntu 26.04 as a compressed qcow2 disk, for amd64 and arm64. It runs
+in QEMU, UTM, Multipass, Proxmox, and other hypervisors that read qcow2.
+
+## What's in it
+
+- oodi, at `/usr/local/bin/oodi`;
+- Chromium for the [browser](../features/browser.md), openvscode-server for
+  [VS Code](../features/vscode.md), and Neovim 0.12+;
+- Git, ripgrep, fd, fzf, jq, lsof, build tools, Node, Bun, and the bash,
+  zsh, and fish shells;
+- language servers for the native editor: typescript-language-server, ty,
+  ruff, and basedpyright;
+- Codex, and Tailscale.
+
+The first boot installs Claude Code, Antigravity CLI (`agy`), and Grok Build
+with their official installers, since their licenses may not allow
+redistributing them. The image holds no logins, tokens, or SSH keys.
+
+## Build it
+
+On Linux, install QEMU (and for arm64, its UEFI firmware), then build from
+a checkout of oodi:
+
+```sh
+sudo apt install qemu-system-x86 qemu-system-arm qemu-efi-aarch64 qemu-utils
+just image amd64          # or arm64
+just image arm64 v0.0.248 # oodi from a release tag, or a path to a binary
+```
+
+The build fetches Packer if it isn't installed, boots the Ubuntu cloud
+image, runs the same provisioning scripts as
+[sandboxed sessions](../features/sandbox.md), and writes
+`target/image/oodi-agent-ubuntu-26.04-<arch>.qcow2` with a `.sha256` file.
+It takes a few minutes with KVM (Linux) or HVF (macOS, which can build too
+with QEMU from Homebrew) for the host's own architecture. Building the other
+architecture emulates the machine and is much slower.
+
+## Run it
+
+Give the VM 2 or more CPUs, 4 GB of memory or more, and grow the disk to
+the size you want: it is 20 GB, and the root file system grows to fill a
+larger disk at boot.
+
+On the first boot, the console shows the address and access token once oodi
+is up, which takes under a minute on a fast connection:
+
+```
+oodi is serving at:
+  http://192.168.64.5:8004
+  access token: 3eb5…
+```
+
+Open the address in your browser and sign in with the token. The console's
+login prompt and the message of the day show them again. oodi allows each of
+the VM's IPv4 addresses and `localhost`; a later boot with a new address
+allows that one instead.
+
+Log in to each agent from an oodi pane.
+
+### QEMU
+
+QEMU's user networking hides the VM's address, so forward port 8004 and
+open `http://localhost:8004`. The forwarded port must be 8004, as oodi
+checks the browser's address.
+
+```sh
+qemu-img create -f qcow2 -F qcow2 -b oodi-agent-ubuntu-26.04-arm64.qcow2 vm.qcow2 60G
+cp /opt/homebrew/share/qemu/edk2-arm-vars.fd vars.fd
+qemu-system-aarch64 -machine virt,accel=hvf -cpu host -smp 4 -m 8G \
+  -drive if=pflash,format=raw,readonly=on,file=/opt/homebrew/share/qemu/edk2-aarch64-code.fd \
+  -drive if=pflash,format=raw,file=vars.fd \
+  -drive if=virtio,file=vm.qcow2 \
+  -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:8004-:8004 -nographic
+```
+
+On Linux, use `accel=kvm` and the firmware in `/usr/share/AAVMF`. amd64
+boots without the firmware lines, with `qemu-system-x86_64`.
+
+### UTM
+
+Create a virtual machine with **Virtualize**, **Other**, skip the ISO, and
+import the qcow2 as its drive. With **Shared Network**, open the address the
+console shows.
+
+### Multipass
+
+```sh
+multipass launch file://$PWD/oodi-agent-ubuntu-26.04-arm64.qcow2 \
+  --name agents --cpus 4 --memory 8G --disk 40G
+multipass exec agents -- sudo cat /etc/issue.d/oodi.issue
+```
+
+## Options
+
+Write `/etc/oodi/firstboot.env` from your cloud-init user-data to change
+what the first boot does:
+
+```yaml
+#cloud-config
+write_files:
+  - path: /etc/oodi/firstboot.env
+    permissions: "0600"
+    content: |
+      TAILSCALE_AUTHKEY=tskey-auth-…
+      OODI_CONNECT_INVITE=…
+```
+
+| Variable | Effect |
+| --- | --- |
+| `TAILSCALE_AUTHKEY` | Joins your tailnet and serves oodi only there, over HTTPS (`--tailscale`), at `https://<machine>.<tailnet>.ts.net:8004`. Your tailnet needs HTTPS certificates turned on. |
+| `OODI_CONNECT_INVITE` | Registers the machine with [oodi connect](../features/remote-access.mdx). Setting it agrees to Let's Encrypt's Subscriber Agreement for the machine's certificate. The console then shows a link to enroll a passkey, valid for 5 minutes; run `oodi connect-enroll` in the VM for another. |
+
+To use the image without oodi's server, such as for your own setup, create
+`/etc/oodi/firstboot.disabled` in user-data; the first boot then does
+nothing. Sandboxed sessions and `just vm` do this.
+
+## Limits
+
+- Over plain HTTP on an address other than `localhost`, VS Code's webviews
+  (Markdown preview, extension pages) don't load, as browsers allow them only
+  in secure contexts. Use Tailscale, oodi connect, or a port forward to
+  `localhost`.
+- Chromium has no CJK fonts.
+
+## Internals
+
+`extras/image/build.sh` runs Packer's QEMU builder (`agent-image.pkr.hcl`),
+which boots the cloud image with a NoCloud seed served over HTTP and runs, as
+root, `provision.sh` (shared with sandboxes and `just vm`),
+`provision-image.sh` (Chromium from the xtradeb PPA, since Ubuntu's is a
+snap that can't write oodi's hidden profile directory; openvscode-server;
+Tailscale; oodi; and `oodi-firstboot.service`), and `clean-image.sh`
+(`cloud-init clean`, machine ID, SSH host keys and authorized keys, the
+password, apt lists, logs; then `fstrim`). Packer's `qemu-img convert -c`
+then writes the compressed disk.
+
+`oodi-firstboot.service` runs `/usr/local/lib/oodi/firstboot.sh` at every
+boot, after cloud-init if it runs; it works with cloud-init disabled, as it
+is when a hypervisor gives no datasource. The first time, it installs the
+agents (`install-agents.sh`) and oodi's agent hooks. Every time, it makes
+missing SSH host keys, turns on linger for `ubuntu`, and installs oodi's
+user service (`oodi install`) when its addresses changed, unless you
+replaced that service. It writes the address and token to the console,
+`/etc/issue.d/oodi.issue`, and `/var/lib/oodi/urls`, which
+`/etc/update-motd.d/90-oodi` reads.

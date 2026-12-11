@@ -8,6 +8,12 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Added
+
+- `just image amd64|arm64` builds a Linux VM image with oodi, its tools,
+  and the coding agents: boot it in QEMU, UTM, Multipass, or Proxmox, and
+  open oodi from your browser with the address and token the console shows.
+
 ### Fixed
 
 - Chrome shows oodi's tab icon in light ink on a dark browser theme: it
