@@ -8,6 +8,13 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Changed
+
+- A message sent to a Claude Code chat while it works steers the turn:
+  Claude Code reads it after the tool call it's running, rather than after
+  the whole turn
+  ([#357](https://github.com/oodi-dev/oodi/pull/357)).
+
 ## [0.0.247] - 2026-12-11
 
 ### Added
