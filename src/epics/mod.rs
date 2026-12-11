@@ -474,17 +474,15 @@ pub fn folder_of(root: &Path, id: EpicId) -> PathBuf {
 /// Recounts epic `id`'s docs from its folder's head commit, off the lock.
 pub async fn refresh(epics: &Epics, id: EpicId) {
     let Some(dir) = epics.dir(id) else { return };
-    let (head, docs) = {
-        let _git = epics.git.lock().await;
-        let head = folder::head(&dir).await;
-        let docs = match &head {
-            Some(head) => folder::docs_at(&dir, head).await.unwrap_or_else(|error| {
-                tracing::warn!("epic E{id}: {error}");
-                Default::default()
-            }),
-            None => Default::default(),
-        };
-        (head, docs)
+    // Stored under the lock too, so an older count never replaces a newer.
+    let _git = epics.git.lock().await;
+    let head = folder::head(&dir).await;
+    let docs = match &head {
+        Some(head) => folder::docs_at(&dir, head).await.unwrap_or_else(|error| {
+            tracing::warn!("epic E{id}: {error}");
+            Default::default()
+        }),
+        None => Default::default(),
     };
     let summary = docs::order(&docs)
         .into_iter()

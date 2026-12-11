@@ -411,14 +411,24 @@ try {
   await page.keyboard.press('Tab');
   await page.getByRole('heading', { name: 'No usage received yet' }).waitFor();
   assert.equal(await selectedView(), 'usage');
+  // Empty states center on the page: no empty list column beside them.
+  const centered = async (name: string) => {
+    const heading = page.getByRole('heading', { name });
+    await heading.waitFor();
+    await settled(page);
+    const [h, p] = await Promise.all([heading.boundingBox(), page.locator('#agents-tasks').boundingBox()]);
+    assert(h && p, `${name} has no box`);
+    const off = h.x + h.width / 2 - (p.x + p.width / 2);
+    assert(Math.abs(off) <= 2, `${name} is ${off}px off center`);
+  };
   await page.keyboard.press('Tab');
-  await page.getByRole('heading', { name: 'Nothing needs you' }).waitFor();
+  await centered('Nothing needs you');
   assert.equal(await selectedView(), 'needs-you');
   await page.keyboard.press('Tab');
   await page.getByRole('heading', { name: 'No epics yet' }).waitFor();
   assert.equal(await selectedView(), 'epics');
   await page.keyboard.press('Tab');
-  await page.getByRole('heading', { name: 'No tasks yet' }).waitFor();
+  await centered('No tasks yet');
   assert.equal(await selectedView(), 'tasks');
   await page.keyboard.press('Tab');
   await page.getByRole('heading', { name: 'No workspaces yet' }).waitFor();
@@ -1309,6 +1319,76 @@ try {
   await nav.locator('a[data-agents-page="live"]').click();
   await page.waitForURL(/\/agents\/live$/);
 
+  // The tailnet button is a footer icon between Pause/Resume animations and Settings, one row
+  // expanded and one column on the rail; its warning dot sits on its corner.
+  const setTailscale = (status: object | null) =>
+    page.evaluate(async (status) => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      useStore.getState().setTailscale(status);
+    }, status);
+  await setTailscale({ state: 'error', message: 'tailscale is not running' });
+  const tailnet = nav.getByRole('button', { name: 'Tailnet: not serving', exact: true });
+  for (const collapsedNav of [false, true]) {
+    await expanded(!collapsedNav);
+    await tailnet.waitFor();
+    await settled(page);
+    const footer = await tailnet.evaluate((button) => {
+      const row = button.closest('nav')!.querySelectorAll('button');
+      const names = [...row].map((b) => b.getAttribute('aria-label'));
+      const at = names.indexOf('Tailnet: not serving');
+      const box = (el: Element) => el.getBoundingClientRect().toJSON() as DOMRect;
+      const neighbors = [...row].slice(at - 1, at + 2).map(box);
+      const dot = box(button.closest('nav')!.querySelector('[data-tailscale-dot]')!);
+      // The footer row: the sidebar toggle's parent.
+      const toggle = [...row].find((b) => / sidebar$/.test(b.getAttribute('aria-label') ?? ''))!;
+      // Less the tailnet popover's close button, kept mounted while closed.
+      const icons = [...toggle.parentElement!.querySelectorAll('button')].filter(
+        (b) => !b.closest('[data-astryx-popover-fallback-close]'),
+      );
+      return {
+        around: names.slice(at - 1, at + 2),
+        neighbors,
+        icons: icons.map(box),
+        names: icons.map((b) => b.getAttribute('aria-label')),
+        dot,
+        nav: box(button.closest('nav')!),
+      };
+    });
+    assert.deepEqual(
+      footer.around,
+      ['Resume animations', 'Tailnet: not serving', 'Settings'],
+      `footer order (collapsed: ${collapsedNav})`,
+    );
+    const [before, button, after] = footer.neighbors;
+    for (const other of [before, after]) {
+      assert(Math.abs(other.width - button.width) < 0.5 && Math.abs(other.height - button.height) < 0.5, 'sized alike');
+      assert(collapsedNav ? Math.abs(other.x - button.x) < 0.5 : Math.abs(other.y - button.y) < 0.5, 'in line');
+    }
+    assert.equal(footer.icons.length, 7, `the toggle and six icons: ${JSON.stringify(footer.names)}`);
+    for (const icon of footer.icons)
+      assert(
+        icon.left >= footer.nav.left && icon.right <= footer.nav.right && icon.bottom <= footer.nav.bottom,
+        `the footer fits the nav: ${JSON.stringify(footer)}`,
+      );
+    const { dot } = footer;
+    assert(
+      dot.left >= button.left && dot.right <= button.right && dot.top >= button.top && dot.bottom <= button.bottom,
+      `the dot is on the button: ${JSON.stringify(footer)}`,
+    );
+  }
+  await setTailscale({ state: 'starting' });
+  await nav.getByRole('button', { name: 'Tailnet: starting', exact: true }).waitFor();
+  assert.equal(await nav.locator('[data-tailscale-dot]').count(), 0, 'no dot while starting');
+  await setTailscale({ state: 'serving', url });
+  await nav.getByRole('button', { name: 'Tailnet', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Tailnet' }).getByText(url, { exact: true }).waitFor();
+  const popover = (await page.getByRole('dialog', { name: 'Tailnet' }).boundingBox())!;
+  const trigger = (await nav.getByRole('button', { name: 'Tailnet', exact: true }).boundingBox())!;
+  assert(popover.y + popover.height <= trigger.y + 1, 'the popover opens above the button');
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog', { name: 'Tailnet' }).waitFor({ state: 'hidden' });
+  await expanded(true);
+
   // In a short window the global status scrolls with the nav body, which would
   // otherwise be squeezed between it and the footer icons.
   const navBody = nav.locator('div:has(> .btm-nav-body)');
@@ -1319,14 +1399,21 @@ try {
       const status = document.querySelector('[data-frame-status]');
       return !!status && !!status.parentElement?.querySelector(':scope > .btm-nav-body');
     });
-    const room = await navBody.evaluate((el) => el.clientHeight);
-    assert(room >= 120, `the nav body has ${room}px at 1000x320 (collapsed: ${collapsedNav})`);
+    // The tailnet button, a footer icon, takes one more row on the rail.
+    for (const tailscale of [null, { state: 'serving', url }]) {
+      await setTailscale(tailscale);
+      await settled(page);
+      const room = await navBody.evaluate((el) => el.clientHeight);
+      const least = collapsedNav && tailscale ? 88 : 120;
+      assert(room >= least, `the nav body has ${room}px at 1000x320 (collapsed: ${collapsedNav}, tailnet: ${!!tailscale})`);
+    }
     await page.setViewportSize({ width: 1440, height: 900 });
     await waitForAsync(page, () => {
       const status = document.querySelector('[data-frame-status]');
       return !!status && !status.parentElement?.querySelector(':scope > .btm-nav-body');
     });
   }
+  await setTailscale(null);
   await expanded(true);
 
   // Many cores: the CPU plot groups them so its bars stay left of the average.

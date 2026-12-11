@@ -10,6 +10,10 @@ actions, saved state, and API types can change in any release.
 
 ### Changed
 
+- The side nav's tailnet button is now an icon among those at its
+  bottom, between Pause animations and Settings, with no text beside it;
+  a dimmed icon, a warning dot, and its tooltip show its state
+  ([#364](https://github.com/oodi-dev/oodi/pull/364)).
 - The task lists in an epic's prompts name the current step of each task
   in progress, such as "in review" or "fixing failed checks", rather than
   "running", and say when one needs you; a ready task whose merge was
@@ -17,6 +21,8 @@ actions, saved state, and API types can change in any release.
 
 ### Fixed
 
+- The Agents view's Needs you and Tasks pages center their empty state on
+  wide screens ([#362](https://github.com/oodi-dev/oodi/pull/362)).
 - Chrome shows oodi's tab icon in light ink on a dark browser theme: it
   now uses the SVG icon, which follows the browser's color scheme, also when
   the scheme changes. The docs site's icon follows a change too.
@@ -46,6 +52,10 @@ actions, saved state, and API types can change in any release.
 - New sandbox VMs also get Neovim and pkg-config, from the provisioning
   scripts in `extras/image`, which `just vm` now shares
   ([#359](https://github.com/oodi-dev/oodi/pull/359)).
+- Sandbox VMs and `just vm` also get fd, fzf, lsof, Bun, the TypeScript and
+  Python language servers (typescript-language-server, ty, ruff,
+  basedpyright), Antigravity CLI, and Grok Build
+  ([#361](https://github.com/oodi-dev/oodi/pull/361)).
 
 ### Fixed
 
