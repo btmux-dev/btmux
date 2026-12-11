@@ -455,12 +455,37 @@ try {
   // A prompt during a turn goes to Claude at once, which runs it after an interrupt.
   await say(page, claude, 'something slow again');
   await surface(page, claude).getByRole('button', { name: 'Stop', exact: true }).waitFor();
-  await surface(page, claude).locator('[data-chat-input]').getByText('Steer the turn…').waitFor();
+  await surface(page, claude)
+    .locator('[data-chat-input]')
+    .getByText(/^Steer the turn, or (Ctrl|Cmd)\+Enter to send now…$/)
+    .waitFor();
   await say(page, claude, 'and steer it');
   await shows(page, claude, 'Sent during a turn');
   await until('the steer written', () => chatLog('claude').some((e) => e.prompt === 'and steer it'));
   await surface(page, claude).getByRole('button', { name: 'Stop', exact: true }).first().click();
   await shows(page, claude, 'You said: and steer it');
+  await waitState(page, claude, 'done');
+
+  // Ctrl+Enter during a turn sends now: the turn ends, and the message is answered.
+  await say(page, claude, 'something slow once more');
+  await surface(page, claude).getByRole('button', { name: 'Stop', exact: true }).waitFor();
+  await clickInPlace(composer(page, claude));
+  await page.keyboard.type('answer this now');
+  await surface(page, claude).getByRole('button', { name: 'Send now', exact: true }).waitFor();
+  await page.keyboard.press('Control+Enter');
+  await shows(page, claude, 'Sent now');
+  await until('the prompt sent now', () =>
+    chatLog('claude').some((e) => e.prompt === 'answer this now' && e.priority === 'now'),
+  );
+  await shows(page, claude, 'Stopped for the next message');
+  await shows(page, claude, 'You said: answer this now');
+  await waitState(page, claude, 'done');
+  // With no turn running, it sends as Enter does.
+  await clickInPlace(composer(page, claude));
+  await page.keyboard.type('no turn now');
+  await page.keyboard.press('Control+Enter');
+  await shows(page, claude, 'You said: no turn now');
+  assert(chatLog('claude').some((e) => e.prompt === 'no turn now' && !e.priority));
   await waitState(page, claude, 'done');
 
   // send_prompt goes to the chat, and waits for its reply.
@@ -673,6 +698,15 @@ try {
   await until('the steer', () => chatLog('codex').some((e) => e.steer === 'and also this'));
   await surface(page, codex).getByRole('button', { name: 'Stop', exact: true }).first().click();
   await shows(page, codex, 'Interrupted');
+  // Send now, as touch screens do: Codex's turn is interrupted, then the message starts one.
+  await say(page, codex, 'something slow');
+  await surface(page, codex).getByRole('button', { name: 'Stop', exact: true }).waitFor();
+  await clickInPlace(composer(page, codex));
+  await page.keyboard.type('now please');
+  await surface(page, codex).getByRole('button', { name: 'Send now', exact: true }).click();
+  await shows(page, codex, 'Stopped for the next message');
+  await shows(page, codex, 'You said: now please');
+  await waitState(page, codex, 'done');
   await say(page, codex, 'ask permission');
   await surface(page, codex).getByRole('button', { name: 'Allow once', exact: true }).click();
   await shows(page, codex, 'There is **hello.txt**'.replace(/\*/g, ''));

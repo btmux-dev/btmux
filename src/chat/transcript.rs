@@ -456,6 +456,7 @@ mod tests {
                 text: "hi".into(),
                 images: 0,
                 queued: false,
+                now: false,
                 automated: false,
             },
             ChatEvent::ContextReset {

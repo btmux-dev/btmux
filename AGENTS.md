@@ -587,7 +587,13 @@ boundary) and counts it unread until Claude replays it
 (`--replay-user-messages`); one unread at a `result` keeps the chat running
 into the turn Claude starts for it (`owed`, ended after `OWED_WAIT` if none
 starts), and `Halt` interrupts with `cancel_queued`. Codex gets `turn/steer`;
-ACP drivers queue it until the turn ends. The host owns the chat's events,
+ACP drivers queue it until the turn ends. One with `delivery: "now"`
+(Ctrl+Enter, **Send now**) stops the turn instead, which ends
+`TurnEnd::Superseded` with the next turn started in the same batch: Claude
+gets `"priority": "now"` and starts that turn itself (counted as unread);
+Codex gets `turn/interrupt`, then `turn/start` once `turn/completed` comes,
+steering nothing meanwhile; ACP gets `session/cancel`, then the prompt
+ahead of the queue. The host owns the chat's events,
 numbering them (`SeqEvent`), prints them to the pane (`render.rs`), where
 typing a number answers the oldest request, and keeps the server's copy
 current over `/ws/panes/{id}/agent-host`, a guest route, which it reopens

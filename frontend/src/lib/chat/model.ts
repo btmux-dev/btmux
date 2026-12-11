@@ -29,7 +29,7 @@ interface Base {
 }
 export type Row = Base &
   (
-    | { kind: 'user'; text: string; images: number; queued: boolean; at: number }
+    | { kind: 'user'; text: string; images: number; queued: boolean; now: boolean; at: number }
     | { kind: 'assistant'; id: string; text: string; streaming: boolean }
     | { kind: 'thinking'; id: string; text: string; streaming: boolean }
     | {
@@ -264,6 +264,7 @@ function push(view: ChatView, event: SeqEvent) {
         text: event.text,
         images: event.images,
         queued: event.queued,
+        now: event.now,
         at: event.at,
       });
       break;

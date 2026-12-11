@@ -1089,10 +1089,7 @@ mod tests {
         let pane = Uuid::new_v4();
         let (tx, _rx) = mpsc::unbounded_channel();
         let (_, conn, _) = chats.attach(pane, info(), true, tx);
-        let prompt = || HostCommand::Prompt {
-            text: "x".into(),
-            images: vec![],
-        };
+        let prompt = || HostCommand::prompt("x");
         let message = |seq, automated| {
             at(
                 seq,
@@ -1100,6 +1097,7 @@ mod tests {
                     text: "x".into(),
                     images: 0,
                     queued: false,
+                    now: false,
                     automated,
                 },
             )
