@@ -560,9 +560,11 @@ impl Claude {
         });
         // Prompts that came too late for this turn run in turns of their own,
         // which Claude starts by itself: shown running from now, never done.
-        if !self.unread.is_empty() {
+        // So does one sent now, even if Claude replayed it before this result.
+        if !self.unread.is_empty() || superseded {
             self.start_turn(out);
-            self.owed = true;
+            // Owed to unread prompts, whose replays it counts.
+            self.owed = !self.unread.is_empty();
             self.owed_until = Some(std::time::Instant::now() + OWED_WAIT);
         }
     }
@@ -1774,6 +1776,32 @@ mod tests {
         assert_eq!(outline(&out.events), ["end Superseded", "start"]);
         claude.receive(replay, &mut out);
         assert!(claude.unread.is_empty());
+    }
+
+    #[test]
+    fn a_prompt_sent_now_replayed_before_the_result_still_keeps_the_chat_running() {
+        let mut claude = prompted();
+        let mut out = Out::default();
+        let now = HostCommand::Prompt {
+            text: "stop".into(),
+            images: vec![],
+            delivery: Delivery::Now,
+        };
+        claude.command(now, &mut out).unwrap();
+        let replay = json!({
+            "type": "user",
+            "message": { "role": "user", "content": [{ "type": "text", "text": "stop" }] },
+            "isReplay": true,
+        });
+        claude.receive(replay, &mut out);
+        assert!(claude.unread.is_empty());
+        let mut out = Out::default();
+        claude.receive(
+            json!({ "type": "result", "subtype": "success", "terminal_reason": "aborted_tools" }),
+            &mut out,
+        );
+        assert_eq!(outline(&out.events), ["end Superseded", "start"]);
+        assert!(claude.deadline().is_some() && !claude.owed);
     }
 
     #[test]
