@@ -515,6 +515,12 @@
   line-height: 1.2;
   cursor: pointer;
 }
+/* The nav drawer on touch screens: as tall as the button it replaced, or more. */
+@media (pointer: coarse) {
+  .btm-tailscale-row {
+    min-height: 32px;
+  }
+}
 .btm-tailscale-row > svg {
   flex-shrink: 0;
 }
