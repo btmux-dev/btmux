@@ -8,6 +8,11 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Changed
+
+- The native editor shows diagnostics' messages at the end of their lines by
+  default; `[native-editor] virtual-text = false` turns them off.
+
 ## [0.0.247] - 2026-12-11
 
 ### Added
