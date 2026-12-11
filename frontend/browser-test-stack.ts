@@ -133,7 +133,7 @@ function start(command: string, args: string[], options: { cwd: string; env: Nod
 /** Ports handed to running stacks, so no two of their servers get one. */
 const claimed = new Set<number>();
 
-/** A free port no running stack holds; `release` it once the stack stopped. */
+/** A free port no running stack holds, claimed until `withStack` ends. */
 async function claimPort() {
   for (;;) {
     const port = await new Promise<number>((resolve, reject) => {
