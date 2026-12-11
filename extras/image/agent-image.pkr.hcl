@@ -65,11 +65,13 @@ source "qemu" "image" {
   qemu_binary  = local.arm64 ? "qemu-system-aarch64" : "qemu-system-x86_64"
   machine_type = local.arm64 ? "virt" : "q35"
   accelerator  = var.accelerator
-  cpu_model    = var.accelerator == "tcg" ? "max" : "host"
-  cpus         = 4
-  memory       = 4096
-  net_device   = "virtio-net"
-  headless     = true
+  # Emulated arm64 checks pointer authentication with QEMU's own cipher,
+  # much faster than the architected one.
+  cpu_model  = var.accelerator != "tcg" ? "host" : (local.arm64 ? "max,pauth-impdef=on" : "max")
+  cpus       = 4
+  memory     = 4096
+  net_device = "virtio-net"
+  headless   = true
 
   efi_boot          = local.arm64
   efi_firmware_code = local.arm64 ? var.efi_code : null
