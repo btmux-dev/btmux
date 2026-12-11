@@ -10,10 +10,10 @@ actions, saved state, and API types can change in any release.
 
 ### Changed
 
-- An epic's prompts name the current step of each other task in progress,
-  such as "in review" or "fixing failed checks", rather than "running", and
-  say when one needs you; a ready task whose merge was requested reads
-  "merging" ([#365](https://github.com/oodi-dev/oodi/pull/365)).
+- The task lists in an epic's prompts name the current step of each task
+  in progress, such as "in review" or "fixing failed checks", rather than
+  "running", and say when one needs you; a ready task whose merge was
+  requested reads "merging" ([#365](https://github.com/oodi-dev/oodi/pull/365)).
 
 ### Fixed
 
