@@ -1329,6 +1329,12 @@ mod tests {
             path.display()
         );
 
+        let suffixed = format!("{name}-2");
+        for (dir, branch) in [(&worktree, &name), (&path, &suffixed)] {
+            let head = run(dir, &["rev-parse", "--abbrev-ref", "HEAD"]).await;
+            assert_eq!(&head, branch);
+        }
+
         // Cleanup deletes it, as it does `ws-N`.
         for ws in [&ws, &second] {
             let how = Cleanup {
@@ -1337,8 +1343,9 @@ mod tests {
             };
             lifecycle::clean_up(&state, ws.id, how).await.unwrap();
         }
-        assert!(!worktree.exists());
-        assert!(!branches(&repo).await.contains(&name));
+        assert!(!worktree.exists() && !path.exists());
+        let left = branches(&repo).await;
+        assert!(left.lines().all(|b| b != name && b != suffixed), "{left}");
     }
 
     #[tokio::test]
