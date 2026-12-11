@@ -8,8 +8,11 @@ export DEBIAN_FRONTEND=noninteractive
 # DNS can fail early in the first boot, so retry.
 retry() { for _ in 1 2 3 4 5 6; do "$@" && return; sleep 10; done; return 1; }
 
-retry apt-get update -q
-retry apt-get install -y -q \
+# Wait for the dpkg lock, which unattended-upgrades may hold on first boot,
+# as cloud-init's packages module did.
+apt=(apt-get -q -o DPkg::Lock::Timeout=600)
+retry "${apt[@]}" update
+retry "${apt[@]}" install -y \
     build-essential \
     ca-certificates \
     curl \
