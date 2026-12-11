@@ -996,6 +996,7 @@ export function NewTaskForm({
                   onChange={setDependencies}
                   tasks={tasks}
                   self={draft?.id ?? null}
+                  hasHeading
                 />
               )}
               {(spec.permissions ?? defaultPermissions) === 'bypass' && (

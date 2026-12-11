@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { Page } from 'playwright';
+import type { Locator, Page } from 'playwright';
 import { launchBrowser, poll, settled, waitForAsync, writeConfig } from './browser-test-utils';
 
 const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
@@ -57,6 +57,24 @@ type Task = {
   }[];
   usage: { tool_calls: number } | null;
 };
+/** Checks a dependency's row keeps its rule beside its status and within the rows' maximum width (40rem), or the viewport. */
+async function dependencyRowFits(scope: Locator, id: number, viewport?: number) {
+  const row = scope.locator(`[data-task-dependency="${id}"]`);
+  const rows = scope.locator('[data-task-dependency-rows]');
+  const status = await row.locator('[data-task-dependency-status]').boundingBox();
+  const rule = (await row.getByRole('combobox', { name: `If #${id} is canceled` }).boundingBox())!;
+  const box = (await rows.boundingBox())!;
+  assert(status && rule && box, `#${id}'s row is laid out`);
+  assert(box.width <= 641, `the rows are at most 40rem wide (${box.width})`);
+  if (viewport) assert(box.x + box.width <= viewport, 'the rows fit the screen');
+  assert(rule.x + rule.width <= box.x + box.width + 0.5, "the rule's selector stays in the row");
+  assert(rule.x >= status.x, 'the rule follows the status');
+  if (!viewport) {
+    assert(Math.abs(rule.y + rule.height / 2 - (status.y + status.height / 2)) < 8, 'the rule is on the status line');
+    assert(rule.x - (status.x + status.width) < 140, 'the rule sits next to the status');
+  }
+}
+
 const tasks = (page: Page) =>
   page.evaluate(async () => {
     const { useStore } = await import('/src/state/store.tsx' as string);
@@ -1239,11 +1257,19 @@ try {
   await form.getByRole('combobox', { name: 'Wait for' }).click();
   await page.getByRole('option', { name: `#${upstream} Upstream` }).click();
   const link = form.locator(`[data-task-dependency="${upstream}"]`);
-  await link.getByText('Not started').waitFor();
+  // A row: the upstream's status, then its cancel rule beside it, and its title linking to it.
+  await link.locator('[data-task-dependency-status]').getByText('Draft', { exact: true }).waitFor();
+  await link.getByText('If canceled:').waitFor();
+  await form.locator('[data-task-dependencies-heading]').getByText('Wait for').waitFor();
   await link
     .getByRole('combobox', { name: `If #${upstream} is canceled` })
-    .getByText('If canceled: cancel too')
+    .getByText('cancel this too')
     .waitFor();
+  assert.match(
+    (await link.getByRole('link', { name: `#${upstream} Upstream` }).getAttribute('href'))!,
+    new RegExp(`/agents/tasks/${upstream}$`),
+  );
+  await dependencyRowFits(form, upstream);
   await form.getByRole('button', { name: 'Create task' }).click();
   await form.waitFor({ state: 'hidden' });
   const downstream = (await tasks(page)).find((t) => t.title === 'Downstream')!.id;
@@ -1280,6 +1306,50 @@ try {
   await page.getByRole('radio', { name: 'List', exact: true }).click();
   const blockedWait = JSON.parse(cli(['wait', String(downstream), '--state', 'blocked']).stdout);
   assert.equal(blockedWait.task.state, 'blocked');
+  // The detail: a count while waiting, the same rows, linked titles, and the status of a live upstream.
+  await blockedRow.click();
+  const waitingDetail = page.locator(`[data-task-detail="${downstream}"]`);
+  const deps = waitingDetail.locator(`[data-task-deps="${downstream}"]`);
+  await deps.locator('[data-task-waiting-count]').getByText('· waiting for 1').waitFor();
+  assert.equal(await deps.locator('[data-task-waiting]').count(), 0, 'no line repeats the rows');
+  await dependencyRowFits(deps, upstream);
+  const live = (await tasks(page)).find((t) => t.phase === 'ready' || t.phase === 'running')!;
+  assert(live, 'a running or ready task to wait for');
+  assert.equal(cli(['deps', String(downstream), String(upstream), String(live.id)]).status, 0);
+  const liveGroup = await page
+    .locator(`[data-task-row="${live.id}"]`)
+    .evaluate((el) => el.closest('[data-task-group]')!.getAttribute('data-task-group')!);
+  const liveLabel = {
+    running: 'Running',
+    checks: 'Running checks',
+    merging: 'Merging',
+    ready: 'Ready to merge',
+    cleanup: 'Ready to clean up',
+    attention: 'Needs you',
+  }[liveGroup];
+  assert(liveLabel, `an unexpected group ${liveGroup}`);
+  const liveRow = deps.locator(`[data-task-dependency="${live.id}"]`);
+  await liveRow.locator('[data-task-dependency-status]').getByText(liveLabel, { exact: true }).waitFor();
+  await deps.locator('[data-task-waiting-count]').getByText('· waiting for 2').waitFor();
+  await dependencyRowFits(deps, live.id);
+  // Narrow, the second line may wrap, but stays in the row.
+  await phone.evaluate(async (route) => {
+    const { useStore } = await import('/src/state/store.tsx' as string);
+    useStore.getState().navigateFn(route);
+  }, `/agents/tasks/${downstream}`);
+  const phoneDeps = phone.locator(`[data-task-deps="${downstream}"]`);
+  await phoneDeps.locator(`[data-task-dependency="${live.id}"]`).waitFor();
+  for (const id of [upstream, live.id]) await dependencyRowFits(phoneDeps, id, 390);
+  // The title goes to the task.
+  await liveRow.getByRole('link', { name: new RegExp(`^#${live.id} `) }).click();
+  await page.waitForURL(new RegExp(`/agents/tasks/${live.id}$`));
+  await page
+    .locator(`[data-task-detail="${live.id}"] [data-task-blocks]`)
+    .getByRole('link', { name: `#${downstream}` })
+    .click();
+  await page.waitForURL(new RegExp(`/agents/tasks/${downstream}$`));
+  assert.equal(cli(['deps', String(downstream), String(upstream)]).status, 0);
+  await deps.locator(`[data-task-dependency="${live.id}"]`).waitFor({ state: 'detached' });
   // Cycles are refused, naming them; rules change while blocked.
   const cycle = cli(['deps', String(upstream), String(downstream)]);
   assert.notEqual(cycle.status, 0);

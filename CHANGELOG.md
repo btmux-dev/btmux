@@ -12,6 +12,10 @@ actions, saved state, and API types can change in any release.
 
 - An epic's planner works on a branch named after the epic,
   `epic-N-planner` (worktree `<repo>-epic-N-planner`), not `ws-N`.
+- A task's dependencies are compact rows, in the task's details and the New
+  task form alike: the upstream task's status and linked title, with its
+  cancel rule beside the status. The section's heading counts what the task
+  still waits for, and the tasks it blocks are links.
 
 ### Fixed
 
