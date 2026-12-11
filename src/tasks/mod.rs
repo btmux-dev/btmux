@@ -819,9 +819,13 @@ pub enum Readiness {
     ChecksWaiting,
     /// Checks passed, but the pull request is a draft.
     Draft,
-    /// Checks passed, and the forge merges it (asked to, or auto-merge on),
-    /// or oodi does (`merge = "auto"`).
+    /// The forge accepted a merge (asked to, or auto-merge on), which it
+    /// does once checks pass; or checks passed and oodi merges it
+    /// (`merge = "auto"`).
     Merging,
+    /// Checks passed, but oodi's automatic merge failed, and it waits for
+    /// the user to retry.
+    MergeFailed,
     /// Checks passed; it waits for the user to merge.
     Mergeable,
 }
@@ -1005,6 +1009,11 @@ impl Task {
             return Some(Readiness::NoPr);
         };
         let round = self.current_round();
+        // The forge merges it once checks pass, as GitLab does with a
+        // pipeline running.
+        let accepted = self.merge_requested_at.is_some() || pr.auto_merge;
+        // A held error stops the runner, so its automatic merge waits.
+        let failed = self.attention.as_ref().is_some_and(|a| a.reason.holds());
         Some(match pr.status {
             PrStatus::Merged => Readiness::Merged,
             PrStatus::Closed => Readiness::Closed,
@@ -1012,16 +1021,13 @@ impl Task {
             _ => match round.map(|r| r.state) {
                 Some(ChecksState::Failed) => Readiness::ChecksFailed,
                 Some(ChecksState::Stopped) => Readiness::ChecksStopped,
+                _ if accepted && pr.status == PrStatus::Open => Readiness::Merging,
                 Some(ChecksState::Passed) if round.is_some_and(|r| r.head == pr.head) => {
-                    if pr.status == PrStatus::Draft {
-                        Readiness::Draft
-                    } else if self.merge_requested_at.is_some()
-                        || pr.auto_merge
-                        || self.merge == MergeMode::Auto
-                    {
-                        Readiness::Merging
-                    } else {
-                        Readiness::Mergeable
+                    match (pr.status, self.merge) {
+                        (PrStatus::Draft, _) => Readiness::Draft,
+                        (_, MergeMode::Auto) if failed => Readiness::MergeFailed,
+                        (_, MergeMode::Auto) => Readiness::Merging,
+                        _ => Readiness::Mergeable,
                     }
                 }
                 Some(ChecksState::Running) => Readiness::ChecksRunning,
@@ -3583,14 +3589,36 @@ pub(crate) mod tests {
         let mut task = ready(Some(C::Passed));
         task.merge_requested_at = Some(1);
         assert_eq!(of(&task), Readiness::Merging);
-        // The forge waits for checks.
+        // An accepted merge waits for checks on the forge.
         task.check_rounds[0].state = C::Running;
+        assert_eq!(of(&task), Readiness::Merging);
+        task.check_rounds.clear();
+        assert_eq!(of(&task), Readiness::Merging);
+        // Not once they fail, nor on a draft.
+        task.check_rounds = ready(Some(C::Failed)).check_rounds;
+        assert_eq!(of(&task), Readiness::ChecksFailed);
+        task.check_rounds = ready(Some(C::Running)).check_rounds;
+        task.pr.as_mut().unwrap().status = PrStatus::Draft;
         assert_eq!(of(&task), Readiness::ChecksRunning);
-        let mut task = ready(Some(C::Passed));
+        let mut task = ready(Some(C::Running));
         task.pr.as_mut().unwrap().auto_merge = true;
         assert_eq!(of(&task), Readiness::Merging);
-        let mut task = ready(Some(C::Passed));
+        // Merging by itself needs the current head's checks passed.
+        let mut task = ready(Some(C::Running));
         task.merge = MergeMode::Auto;
+        assert_eq!(of(&task), Readiness::ChecksRunning);
+        task.check_rounds[0].state = C::Passed;
+        assert_eq!(of(&task), Readiness::Merging);
+        // The forge refused oodi's merge: the runner holds it until Retry.
+        task.attention = Some(Attention {
+            reason: AttentionReason::Error,
+            message: Some("merge refused".into()),
+            pane_id: None,
+            since: 0,
+        });
+        assert_eq!(of(&task), Readiness::MergeFailed);
+        // Unless a merge was accepted before.
+        task.merge_requested_at = Some(1);
         assert_eq!(of(&task), Readiness::Merging);
         // Only mergeable or merging tasks count as ready.
         let ready_ones = [
@@ -3610,6 +3638,7 @@ pub(crate) mod tests {
             Readiness::ChecksRunning,
             Readiness::ChecksWaiting,
             Readiness::Draft,
+            Readiness::MergeFailed,
         ];
         for readiness in waiting {
             assert!(!readiness.ready(), "{readiness:?}");

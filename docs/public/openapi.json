@@ -11742,6 +11742,7 @@
           "checks_waiting",
           "draft",
           "merging",
+          "merge_failed",
           "mergeable"
         ]
       },

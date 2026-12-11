@@ -255,6 +255,7 @@ fn waiting_on(readiness: Readiness) -> &'static str {
     match readiness {
         Readiness::NoPr | Readiness::Mergeable => "ready to merge",
         Readiness::Merging => "merging",
+        Readiness::MergeFailed => "merge failed",
         Readiness::Merged => "merged, cleaning up",
         Readiness::Closed => "pull request closed",
         Readiness::Conflicts => "resolving merge conflicts",
@@ -717,7 +718,10 @@ mod tests {
         assert_eq!(standing(&task), "merging");
         // The forge merges once checks pass.
         task.check_rounds[0].state = C::Running;
-        assert_eq!(standing(&task), "checks running");
+        assert_eq!(standing(&task), "merging");
+        let mut task = needing(ready(Some(C::Passed)), AttentionReason::Error);
+        task.merge = crate::tasks::MergeMode::Auto;
+        assert_eq!(standing(&task), "merge failed, needs you: error");
         assert_eq!(standing(&ready(None)), "waiting for checks");
         assert_eq!(standing(&ready(Some(C::Failed))), "checks failed");
         assert_eq!(standing(&ready(Some(C::Stopped))), "checks stopped");

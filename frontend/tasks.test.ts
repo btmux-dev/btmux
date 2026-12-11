@@ -403,6 +403,7 @@ test('ready tasks group and read as the server judges them', () => {
     ['checks_waiting', 'checks', 'Waiting for checks to start'],
     ['draft', 'attention', 'Pull request is a draft'],
     ['merging', 'merging', 'Merging'],
+    ['merge_failed', 'attention', 'Merge failed'],
     ['mergeable', 'ready', 'Ready to merge'],
   ];
   for (const [readiness, group, status] of cases) {

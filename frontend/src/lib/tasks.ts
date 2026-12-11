@@ -93,6 +93,8 @@ const READINESS_GROUPS: Record<Readiness, TaskGroup> = {
   checks_waiting: 'checks',
   draft: 'attention',
   merging: 'merging',
+  // Held with an error until the user retries.
+  merge_failed: 'attention',
   mergeable: 'ready',
 };
 
@@ -634,6 +636,8 @@ export function taskStatus(task: Task): string {
           return 'Pull request is a draft';
         case 'merging':
           return 'Merging';
+        case 'merge_failed':
+          return 'Merge failed';
         case 'mergeable':
           return 'Ready to merge';
         case 'checks_running':
