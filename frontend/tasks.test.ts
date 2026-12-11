@@ -119,6 +119,13 @@ test('tasks needing the user come first, newest first in each group', () => {
     ['cleanup', [5]],
     ['finished', [6, 1]],
   ]);
+  const oldest = groupTasks([task(4), task(1, { phase: 'done' }), task(2), task(3, { phase: 'canceled' })], {
+    order: 'oldest',
+  });
+  expect(oldest.map(([group, members]) => [group, members.map((t) => t.id)])).toEqual([
+    ['running', [2, 4]],
+    ['finished', [1, 3]],
+  ]);
   expect(needsYouCount([task(1, { attention }), task(2), task(3, { phase: 'done', attention })])).toBe(1);
 });
 

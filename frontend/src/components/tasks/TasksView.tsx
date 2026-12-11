@@ -13,7 +13,7 @@ import {
 } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
-import { List, ListItem } from '@astryxdesign/core/List';
+import { ListItem } from '@astryxdesign/core/List';
 import { Button } from '@astryxdesign/core/Button';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Text, useTruncation } from '@astryxdesign/core/Text';
@@ -22,7 +22,7 @@ import { InfoTip } from '@astryxdesign/core/InfoTip';
 import { Link } from '@astryxdesign/core/Link';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Icon } from '@astryxdesign/core/Icon';
-import { StatusDot } from '@astryxdesign/core/StatusDot';
+import { TaskGroups } from './TaskGroups';
 import { Stepper, Step as StepperStep } from '@astryxdesign/core/Stepper';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
@@ -56,7 +56,6 @@ import {
   PERMISSIONS_TIP,
   STAGE_COLORS,
   STAGE_LABELS,
-  TASK_GROUP_LABELS,
   agentLabel,
   canChangeStages,
   capFinished,
@@ -94,7 +93,6 @@ import {
   type LinkState,
   type RowProgress,
   type RowTiming,
-  type TaskGroup,
   type TaskRow,
   type TaskStage,
 } from '../../lib/tasks';
@@ -147,19 +145,6 @@ export interface TasksKeys {
 // Controls that take these keys themselves.
 const OWN_KEYS =
   'input, textarea, select, [contenteditable="true"], [role="combobox"], [role="listbox"], [role="menu"]';
-
-/** Each group's status dot, also the Agents nav's for recent tasks. */
-export const GROUP_DOT: Record<TaskGroup, 'warning' | 'accent' | 'success' | 'neutral'> = {
-  attention: 'warning',
-  draft: 'neutral',
-  blocked: 'neutral',
-  running: 'accent',
-  checks: 'accent',
-  merging: 'accent',
-  ready: 'success',
-  cleanup: 'neutral',
-  finished: 'neutral',
-};
 
 // What a step that follows up in a running session sends, and to whom.
 const FOLLOW_UPS: Partial<Record<Step['kind'], [string, string]>> = {
@@ -485,24 +470,7 @@ export function TasksView({
   const list = (
     <VStack gap={3}>
       {toolbar}
-      {groups.map(([group, members]) => (
-        <List
-          key={group}
-          density="compact"
-          data-task-group={group}
-          header={
-            <HStack gap={2} vAlign="center">
-              <StatusDot variant={GROUP_DOT[group]} label={TASK_GROUP_LABELS[group]} />
-              <Text type="label">{TASK_GROUP_LABELS[group]}</Text>
-              <Text type="supporting" color="secondary" hasTabularNumbers data-task-group-count={group}>
-                {members.length + (group === 'finished' ? hiddenFinished : 0)}
-              </Text>
-            </HStack>
-          }
-        >
-          {members.map((task) => taskRow(task))}
-        </List>
-      ))}
+      <TaskGroups groups={groups} row={taskRow} hiddenFinished={hiddenFinished} />
       {hiddenFinished > 0 && <ShowMoreFinished hidden={hiddenFinished} onShow={showMoreFinished} />}
     </VStack>
   );

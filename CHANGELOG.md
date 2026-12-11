@@ -22,6 +22,8 @@ actions, saved state, and API types can change in any release.
 - A new app icon and favicon: two touching circles, owl eyes whose pupils
   are a shell prompt. Loading indicators are the standard spinner again
   ([#348](https://github.com/oodi-dev/oodi/pull/348)).
+- An epic page's Tasks tab groups its tasks as the Tasks page does (Needs
+  you, Drafts, Running, …, Finished), oldest first within each group.
 
 ### Fixed
 
