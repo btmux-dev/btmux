@@ -1031,6 +1031,21 @@ async fn prompts_quote_the_log_entries_of_dependencies() {
         )
     );
     assert!(!block.contains(&format!("Did {unrelated}.")));
+    // A step keeps what it recorded, whatever its dependencies and the log
+    // are since.
+    depend(&state, task, &[unrelated]).await;
+    log_entries(&state, id, &[unrelated]).await;
+    let placed = state.read().await.tasks.placed(task).unwrap();
+    let mut recorded = Step::new(StepKind::Implement, None, crate::tasks::tests::agent());
+    recorded.quoted = Some(quoted.clone());
+    let again = super::context::start(&state, &placed, &recorded)
+        .await
+        .unwrap()
+        .block
+        .unwrap();
+    assert_eq!(again, block);
+    depend(&state, task, &[second, first, elsewhere]).await;
+    log_entries(&state, id, &[first, unrelated, second]).await;
     // Counted with the included docs.
     let docs_only = control::context(&state, id).await.unwrap().tokens;
     assert!(quoted.tokens.unwrap() > docs_only);
@@ -1048,8 +1063,29 @@ async fn prompts_quote_the_log_entries_of_dependencies() {
         Some(control::context(&state, id).await.unwrap().tokens)
     );
 
-    // A task without dependencies gets no entries.
     reference(&state, id, folder::LOG, true).await;
+    // A dependency the log has no entry of, as a compaction summarized it,
+    // is named.
+    write(
+        &state,
+        id,
+        folder::LOG,
+        &format!("## Summary of #{first}\n\nDid it all.\n\n## #{second} Task {second}: merged 2026-12-11\n\nDid {second}.\n"),
+    )
+    .await;
+    let (block, _) = new_agent_block(&state, task).await;
+    assert!(block.contains(&format!("Did {second}.")), "{block}");
+    assert!(
+        block.contains(&format!(
+            "task {first} has no entry of its own in log.md, which may summarize it"
+        )),
+        "{block}"
+    );
+    assert!(block.contains(
+        "- log.md: what finished tasks did and reported, a summary of earlier tasks and 1 entry since"
+    ));
+
+    // A task without dependencies gets no entries.
     let (block, _) = new_agent_block(&state, unrelated).await;
     assert!(!block.contains("Log entries of the tasks"));
     assert!(!block.contains(&format!("Did {first}.")));

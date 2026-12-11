@@ -96,30 +96,43 @@ fn included_tokens(
         .filter(|(path, _)| !by_reference.contains(*path))
         .map(|(_, text)| docs::tokens(text))
         .sum();
-    let entries: u64 = dependency_entries(docs, by_reference, dependencies)
-        .iter()
-        .map(|entry| docs::tokens(entry))
-        .sum();
+    let entries = dependency_entries(docs, by_reference, dependencies)
+        .map_or(0, |section| docs::tokens(&section));
     docs_tokens + entries
 }
 
-/// The log entries of `dependencies` in `docs`' log, when it's listed by
-/// reference: included in full, it holds them already.
+/// The section quoting the log entries of `dependencies` in `docs`' log,
+/// when it's listed by reference: included in full, it holds them
+/// already. Those without an entry, as a compaction summarized them, are
+/// named, for the agent to look them up in the log.
 fn dependency_entries(
     docs: &BTreeMap<String, String>,
     by_reference: &BTreeSet<String>,
     dependencies: &[TaskId],
-) -> Vec<String> {
-    let Some(log) = docs
+) -> Option<String> {
+    let log = docs
         .get(folder::LOG)
-        .filter(|_| by_reference.contains(folder::LOG))
-    else {
-        return Vec::new();
-    };
-    dependencies
-        .iter()
-        .filter_map(|id| super::log::entry_of(log, *id))
-        .collect()
+        .filter(|_| by_reference.contains(folder::LOG))?;
+    if dependencies.is_empty() {
+        return None;
+    }
+    let mut text = String::from("\nLog entries of the tasks this task depends on:\n");
+    let mut missing = Vec::new();
+    for &id in dependencies {
+        match super::log::entry_of(log, id) {
+            Some(entry) => text.push_str(&format!("\n{entry}\n")),
+            None => missing.push(format!("task {id}")),
+        }
+    }
+    if !missing.is_empty() {
+        text.push_str(&format!(
+            "\n{} {} no entry of its own in {}, which may summarize it: read it there.\n",
+            missing.join(", "),
+            if missing.len() == 1 { "has" } else { "have" },
+            folder::LOG
+        ));
+    }
+    Some(text)
 }
 
 impl View {
@@ -178,16 +191,12 @@ not only in your report; oodi commits edits there by itself.\n\n",
                 text.push_str(&format!("- {path}: {line}\n"));
             }
         }
-        let entries = dependency_entries(
+        if let Some(section) = dependency_entries(
             &self.docs,
             &self.quoted.by_reference,
             &self.quoted.dependencies,
-        );
-        if !entries.is_empty() {
-            text.push_str("\nLog entries of the tasks this task depends on:\n");
-            for entry in entries {
-                text.push_str(&format!("\n{entry}\n"));
-            }
+        ) {
+            text.push_str(&section);
         }
         if others.is_empty() {
             text.push_str(&format!("\n{}\n", self.no_tasks));

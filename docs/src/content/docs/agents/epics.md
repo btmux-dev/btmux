@@ -184,7 +184,8 @@ the [epic's session](#the-epics-session) (**Open in Panes** shows it). The agent
 and their reasons, interfaces, open questions, and anything a later task
 needs, and drops narration and what later decisions superseded. It replaces
 `log.md`'s entries with one summary entry naming the tasks it covers, so a
-dependent of one of those tasks no longer gets its entry. **Compact all**
+dependent of one of those tasks is told to read the summary instead of
+getting its entry. **Compact all**
 covers `log.md` only while it's included in full.
 
 Once its turn ends, oodi commits what it left, and the History tab shows
