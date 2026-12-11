@@ -56,7 +56,8 @@ import { keyCaster } from '../lib/keyCast';
 import { chatAgents, newChat, noChatAgents } from '../lib/chat/agents';
 import { cliLabel } from '../lib/tasks';
 import { OPEN_SETTINGS, workbenchKey, type WorkbenchKey } from '../lib/workbenchKeys';
-import { agentsTabPath, isAgentsPath, isTasksTab, lastAgentsPath, parseAgentsPath, showPanes } from '../lib/views';
+import { agentsTabPath, isAgentsPath, lastAgentsPath, parseAgentsPath, showPanes } from '../lib/views';
+import { routeEpic } from '../lib/newItem';
 
 /** How long the display-panes (prefix + q) number overlay stays up, in ms. */
 const DISPLAY_PANES_MS = 1500;
@@ -774,31 +775,27 @@ export function runAction(
       leaveAgents();
       break;
     case 'new-task':
-      // A tasks page opens the dialog once it shows (AgentsView); a request it never shows would linger.
-      if (!isTasksTab(parseAgentsPath(window.location.pathname)?.tab)) {
-        if (!store.navigateFn) break;
-        store.navigateFn(agentsTabPath('tasks'));
-      }
-      store.setNewTaskRequested(true);
-      break;
-    case 'new-workspace': {
-      // As new-task, from the repository of this session's active pane.
-      const pane = session?.windows.flatMap((w) => w.panes).find((p) => p.id === paneId);
-      if (parseAgentsPath(window.location.pathname)?.tab !== 'workspaces') {
-        if (!store.navigateFn) break;
-        store.navigateFn(agentsTabPath('workspaces'));
-      }
-      store.setNewWorkspaceRequested({ repo: pane?.git?.worktree_root ?? (pane?.cwd_remote ? '' : (pane?.cwd ?? '')) });
-      break;
-    }
+    case 'new-workspace':
     case 'new-epic': {
-      // As new-workspace, on the Epics tab, with the active pane's repository as its primary one.
+      // The New dialog opens over the Agents view once it shows; from Panes, on the kind's page.
+      const route = parseAgentsPath(window.location.pathname);
       const pane = session?.windows.flatMap((w) => w.panes).find((p) => p.id === paneId);
-      if (parseAgentsPath(window.location.pathname)?.tab !== 'epics') {
+      // The active pane's repository, for an epic's primary one or a workspace's.
+      const repo =
+        action === 'new-workspace'
+          ? (pane?.git?.worktree_root ?? (pane?.cwd_remote ? '' : (pane?.cwd ?? '')))
+          : (pane?.git?.worktree_root ?? '');
+      if (!route) {
         if (!store.navigateFn) break;
-        store.navigateFn(agentsTabPath('epics'));
+        store.navigateFn(
+          agentsTabPath(action === 'new-task' ? 'tasks' : action === 'new-epic' ? 'epics' : 'workspaces'),
+        );
       }
-      store.setNewEpicRequested({ repo: pane?.git?.worktree_root ?? '' });
+      store.setNewRequested(
+        action === 'new-task'
+          ? { kind: 'task', epic: routeEpic(route, store.epics) }
+          : { kind: action === 'new-epic' ? 'epic' : 'workspace', repo },
+      );
       break;
     }
     case 'rename-session':

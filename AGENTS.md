@@ -960,8 +960,13 @@ view stays mounted once shown. Panes and Agents are peers in one frame
 (`AppFrame.tsx`): the side nav's header, Views, and `footer` (`FrameStatus`:
 `TailscaleButton`, `ReconnectingIndicator`, `SysStatBar`) are shared, and its
 body is the view's: sessions and windows, or `AgentsNav.tsx`'s pages (with
-counts, a "+" that does what the page's New button does, and Recent, from
-`lib/recentAgents.ts` in `localStorage`). Only Panes has the app footer
+counts, a "+", and Recent, from `lib/recentAgents.ts` in `localStorage`).
+Tasks, epics, and workspaces are created in one dialog (`tasks/NewDialog.tsx`):
+the "+", the pages' New buttons, and the `new-*` actions set
+`newRequested` (`lib/newItem.ts`; `newRequestFor` picks the "+"'s kind from
+the route), which `AgentsView` opens once shown. Its three forms stay
+mounted behind a `TabList` while it's open, start over on each opening, and
+a submitting form keeps the dialog on it and open. Only Panes has the app footer
 (status bar, key bar, `PhoneDock`); on narrow screens the Agents header has a
 Menu button for the nav drawer, which hands the keyboard to the page picked
 in it, and its key hints in a popover (no footer). Needs you is the Tasks page

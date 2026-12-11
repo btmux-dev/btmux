@@ -23,6 +23,7 @@ import type {
 import { mergeTelemetry } from '../lib/agentUsage';
 import { cacheThemes } from './startupTheme';
 import { taskPath } from '../lib/views';
+import type { NewRequest } from '../lib/newItem';
 
 export const forgeKey = (repoId: string, branch: string) => `${repoId}\n${branch}`;
 
@@ -95,12 +96,8 @@ interface AppStore {
   // with a session→window tree and a live pane preview. Like the recent windows view it
   // takes over the keyboard while open (the keybinding hook early-returns).
   switcherOpen: boolean;
-  // The new-task action asked for the New task dialog, which the Agents view opens once its Tasks tab shows.
-  newTaskRequested: boolean;
-  // The new-workspace action, likewise for the Workspaces tab, with the repository to start from.
-  newWorkspaceRequested: { repo: string } | null;
-  // The new-epic action, likewise for the New epic dialog on the Epics tab, with the repository to start from.
-  newEpicRequested: { repo: string } | null;
+  // The New dialog, asked for by the new-* actions and the nav's "+", which the Agents view opens once it shows.
+  newRequested: NewRequest | null;
   // The phone-width sidebar drawer, opened from the status bar.
   mobileNavOpen: boolean;
   // Neovim surface (prefix + e with editor = neovim), pinned over nvimPaneId.
@@ -186,9 +183,7 @@ interface AppStore {
   setConnect: (status: ConnectStatus | null) => void;
   setPaneNumbersVisible: (visible: boolean) => void;
   setSwitcherOpen: (open: boolean) => void;
-  setNewTaskRequested: (requested: boolean) => void;
-  setNewWorkspaceRequested: (requested: { repo: string } | null) => void;
-  setNewEpicRequested: (requested: { repo: string } | null) => void;
+  setNewRequested: (requested: NewRequest | null) => void;
   setMobileNavOpen: (open: boolean) => void;
   showToast: (
     message: string,
@@ -378,9 +373,7 @@ export const useStore = create<AppStore>((set, get) => ({
   connect: null,
   paneNumbersVisible: false,
   switcherOpen: false,
-  newTaskRequested: false,
-  newWorkspaceRequested: null,
-  newEpicRequested: null,
+  newRequested: null,
   mobileNavOpen: false,
   nvimOpen: false,
   nvimPaneId: null,
@@ -493,9 +486,7 @@ export const useStore = create<AppStore>((set, get) => ({
   setConnect: (connect) => set({ connect }),
   setPaneNumbersVisible: (visible) => set({ paneNumbersVisible: visible }),
   setSwitcherOpen: (open) => set({ switcherOpen: open }),
-  setNewTaskRequested: (newTaskRequested) => set({ newTaskRequested }),
-  setNewWorkspaceRequested: (newWorkspaceRequested) => set({ newWorkspaceRequested }),
-  setNewEpicRequested: (newEpicRequested) => set({ newEpicRequested }),
+  setNewRequested: (newRequested) => set({ newRequested }),
   setMobileNavOpen: (open) => set({ mobileNavOpen: open }),
   // One surface per pane: opening one over another's pane closes the other.
   setNvimOpen: (open, paneId) =>

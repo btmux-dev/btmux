@@ -173,10 +173,21 @@ a count of what it holds that's still open:
 | **Live panes**             | Every agent, with live tiles of the ones you pick        | Agents                      |
 | [Usage](usage.md)          | Tokens, cost, and plan limits                            |                             |
 
-The **+** beside the section's heading creates what the page's own **New**
-button does: a task on Tasks and Needs you, an epic on Epics, a workspace
-on Workspaces, and a task anywhere else. With the nav collapsed, it is the
-last item instead, and the counts are in each item's tooltip.
+### Creating tasks, epics, and workspaces
+
+Tasks, epics, and workspaces are created in one **New** dialog, with
+**Task**, **Epic**, and **Workspace** tabs above the form for each. What you
+type in one form stays while you switch to another, until the dialog closes.
+While something is being created, the dialog stays on its form and open.
+
+The **+** beside the nav's **Agents** heading opens it on what the page
+lists: a task on Tasks and Needs you, an epic on Epics, a task in the epic
+on an open epic's page, a workspace on Workspaces, and a task anywhere else.
+With the nav collapsed, the **+** is the last item instead, and the counts
+are in each item's tooltip. The **New task**, **New epic**, and **New
+workspace** buttons in the page headers, `<prefix> + T` (`new-task`), and
+the unbound `new-epic` and `new-workspace` actions open it on their kind.
+From Panes, the actions first show that kind's page.
 
 Below, **Recent** lists the last tasks and epics you opened in this
 browser, with a dot for their state and their number, such as `#12` or

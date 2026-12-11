@@ -187,9 +187,9 @@ try {
 
   // prefix + T opens New task from the panes, before the Agents view first shows, and closing it gives the keys to the view.
   const newTaskForm = page.getByRole('dialog', { name: 'New task' });
-  const closeToView = async () => {
-    await newTaskForm.waitFor();
-    assert.match(page.url(), /\/agents\/tasks$/);
+  const closeToView = async (path: RegExp) => {
+    await newTaskForm.getByRole('tab', { name: 'Task', selected: true }).waitFor();
+    assert.match(page.url(), path);
     await page.keyboard.press('Escape');
     await newTaskForm.waitFor({ state: 'hidden' });
     await waitForAsync(page, () => !!document.activeElement?.closest('[data-agents-view]'));
@@ -197,19 +197,20 @@ try {
   await page.locator('[data-pane-terminal]').first().click();
   await page.keyboard.press('Control+a');
   await page.keyboard.press('Shift+T');
-  await closeToView();
-  // The palette runs it too, from another page.
+  await closeToView(/\/agents\/tasks$/);
+  // The palette runs it too, over another page.
   await page.locator('a[data-agents-page="usage"]').click();
   await page.waitForURL(/\/agents\/usage$/);
   await page.keyboard.press('Control+a');
   await page.keyboard.press(':');
   await page.keyboard.type('New task');
   await page.keyboard.press('Enter');
-  await closeToView();
+  await closeToView(/\/agents\/usage$/);
+  await page.locator('a[data-agents-page="tasks"]').click();
 
   await setOpen(page, false);
 
-  // Tasks is the Agents view's default page, which /agents opens.
+  // /agents opens the page shown last.
   await setOpen(page, true);
   await page.waitForURL(/\/agents\/tasks$/);
   assert.equal(await page.locator('[data-agents-page][aria-current="page"]').getAttribute('data-agents-page'), 'tasks');
@@ -1063,6 +1064,9 @@ try {
   await form.getByRole('combobox', { name: 'Stage 1 reviewer agent' }).getByText('Implementer').waitFor();
   assert.equal(await form.getByRole('button', { name: /^Remove stage/ }).count(), 1);
   await form.getByRole('button', { name: 'Add stage' }).click();
+  // With a title and repository, Ctrl+Enter in the profile's name saves only the profile.
+  await form.getByRole('textbox', { name: 'Title' }).fill('Not a task');
+  const tasksBefore = (await tasks(page)).length;
   await form.getByRole('button', { name: 'Save as profile' }).click();
   const naming = page.getByRole('dialog', { name: 'Save as profile' });
   const profileName = naming.getByRole('textbox', { name: 'Profile name' });
@@ -1070,8 +1074,11 @@ try {
   await naming.getByRole('button', { name: 'Replace' }).waitFor();
   await profileName.fill('Twice');
   await naming.getByRole('switch', { name: 'Include repository and base branch' }).click();
-  await naming.getByRole('button', { name: 'Save', exact: true }).click();
+  await profileName.press('Control+Enter');
   await naming.waitFor({ state: 'hidden' });
+  await settled(page);
+  assert(await form.isVisible(), 'Ctrl+Enter in the profile closed the task form');
+  assert.equal((await tasks(page)).length, tasksBefore, 'Ctrl+Enter in the profile created a task');
   const twice = JSON.parse(cli(['profile', 'show', 'Twice']).stdout);
   assert.equal(twice.repo, null);
   assert.equal(twice.merge, 'auto');

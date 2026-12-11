@@ -1,24 +1,20 @@
-import { useLayoutEffect, useRef, useState } from 'react';
-import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Layout, LayoutContent, LayoutFooter, HStack, VStack } from '@astryxdesign/core/Layout';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Button } from '@astryxdesign/core/Button';
 import { Banner } from '@astryxdesign/core/Banner';
-import { dialogSize } from '../../lib/dialogSize';
-import { layerTakesEscape } from '../../lib/layerEscape';
 import type { AgentSpec, NewWorkspace, Workspace, WorkspaceInterface } from '../../generated/protocol';
 import { useStore } from '../../state/store';
 import { AGENT_CLIS, defaultAgent } from '../../lib/tasks';
 import { AgentFields, RepoField, useAgentModels } from './NewTaskDialog';
+import { submitKey, type NewFormProps } from './newForm';
 
-interface Props {
-  isOpen: boolean;
+interface Props extends NewFormProps {
   /** The repository to start from, such as the active pane's. */
-  repo: string | null;
-  onClose: () => void;
-  /** Called with the new workspace's number. */
+  repo: string;
+  /** Called with the new workspace's number; the dialog closes. */
   onCreated: (id: number) => void;
 }
 
@@ -54,7 +50,7 @@ const INTERFACES: { value: WorkspaceInterface; label: string }[] = [
 ];
 
 /** A standalone workspace: a worktree and window for work outside tasks, with an optional first agent. */
-export function NewWorkspaceDialog({ isOpen, repo: initialRepo, onClose, onCreated }: Props) {
+export function NewWorkspaceForm({ isOpen, isActive, repo: initialRepo, onClose, onBusyChange, onCreated }: Props) {
   const config = useStore((s) => s.config);
   const [repo, setRepo] = useState('');
   const [prompt, setPrompt] = useState('');
@@ -68,7 +64,7 @@ export function NewWorkspaceDialog({ isOpen, repo: initialRepo, onClose, onCreat
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const promptRef = useRef<HTMLDivElement>(null);
-  const models = useAgentModels(isOpen && iface !== 'none', [agent.cli]);
+  const models = useAgentModels(isOpen && isActive && iface !== 'none', [agent.cli]);
 
   const wasOpen = useRef(false);
   // Before paint, so the dialog never shows the last form's values.
@@ -85,10 +81,11 @@ export function NewWorkspaceDialog({ isOpen, repo: initialRepo, onClose, onCreat
       setAgent(saved.agent ?? defaultAgent(config?.chat_default_agent ?? 'claude'));
       setIface(saved.interface ?? config?.workspace_interface ?? 'chat');
       setError(null);
-      requestAnimationFrame(() => promptRef.current?.querySelector('textarea')?.focus());
+      if (isActive) requestAnimationFrame(() => promptRef.current?.querySelector('textarea')?.focus());
     }
     wasOpen.current = isOpen;
-  }, [isOpen, initialRepo, config?.chat_default_agent, config?.workspace_interface]);
+  }, [isOpen, isActive, initialRepo, config?.chat_default_agent, config?.workspace_interface]);
+  useEffect(() => onBusyChange?.(submitting), [submitting, onBusyChange]);
 
   const missing = !repo.trim() || (start === 'branch' && !branch.trim()) || (start === 'ref' && !ref.trim());
   const canSubmit = !submitting && !missing;
@@ -130,7 +127,6 @@ export function NewWorkspaceDialog({ isOpen, repo: initialRepo, onClose, onCreat
       } catch {}
       useStore.getState().showToast(`Workspace W${created.id} setting up: ${created.title}`, 'success');
       onCreated(created.id);
-      onClose();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
     } finally {
@@ -139,29 +135,8 @@ export function NewWorkspaceDialog({ isOpen, repo: initialRepo, onClose, onCreat
   };
 
   return (
-    <Dialog
-      isOpen={isOpen}
-      onOpenChange={(value) => {
-        if (!value) close();
-      }}
-      purpose="form"
-      {...dialogSize('M')}
-      onKeyDown={(e: React.KeyboardEvent) => {
-        if (layerTakesEscape(e)) return;
-        // React bubbles portal events to the Agents view's handler.
-        e.stopPropagation();
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          close();
-        }
-        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-          e.preventDefault();
-          void submit();
-        }
-      }}
-    >
+    <VStack className="h-full min-h-0" onKeyDown={submitKey(submit)}>
       <Layout
-        header={<DialogHeader title="New workspace" onOpenChange={(value) => !value && close()} />}
         content={
           <LayoutContent padding={4}>
             <VStack gap={4}>
@@ -270,6 +245,6 @@ export function NewWorkspaceDialog({ isOpen, repo: initialRepo, onClose, onCreat
           </LayoutFooter>
         }
       />
-    </Dialog>
+    </VStack>
   );
 }

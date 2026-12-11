@@ -38,7 +38,7 @@ import {
   workspaceRef,
   workspaceStatus,
 } from '../../lib/workspaces';
-import { NewWorkspaceDialog } from './NewWorkspaceDialog';
+import type { NewRequest } from '../../lib/newItem';
 import { NewTaskDialog } from './NewTaskDialog';
 import { useNavigate } from 'react-router-dom';
 import { TaskAgent } from './TaskAgent';
@@ -56,8 +56,8 @@ interface Props {
   selectedId: number | null;
   onSelect: (id: number | null, replace?: boolean) => void;
   /** The New workspace dialog's repository while it's open, else null. */
-  creating: string | null;
-  onCreatingChange: (repo: string | null) => void;
+  /** Opens the New dialog. */
+  onNew: (request: NewRequest) => void;
 }
 
 export interface WorkspacesKeys {
@@ -94,16 +94,7 @@ function useNow(wake: (now: number) => number | null) {
 }
 
 /** Workspaces in the Agents view: worktrees and windows btmux tracks, standalone ones and tasks'. */
-export function WorkspacesView({
-  send,
-  request,
-  onGoToPane,
-  keys,
-  selectedId,
-  onSelect,
-  creating,
-  onCreatingChange,
-}: Props) {
+export function WorkspacesView({ send, request, onGoToPane, keys, selectedId, onSelect, onNew }: Props) {
   const navigate = useNavigate();
   const workspaces = useStore((s) => s.workspaces);
   const allSessions = useStore((s) => s.allSessions);
@@ -243,7 +234,7 @@ export function WorkspacesView({
         icon={<Icon icon={FolderGit2} size="lg" color="secondary" />}
         title="No workspaces yet"
         description="A workspace is an isolated worktree and window that btmux tracks, for work outside a task: try a change, review a branch, or let an agent explore."
-        actions={<Button label="New workspace" icon={<Plus />} onClick={() => onCreatingChange('')} />}
+        actions={<Button label="New workspace" icon={<Plus />} onClick={() => onNew({ kind: 'workspace' })} />}
       />
     </VStack>
   );
@@ -355,12 +346,6 @@ export function WorkspacesView({
         onClose={() => setPromoting(null)}
         onPromoted={(task) => navigate(taskPath(task))}
         request={request}
-      />
-      <NewWorkspaceDialog
-        isOpen={creating !== null}
-        repo={creating}
-        onClose={() => onCreatingChange(null)}
-        onCreated={(id) => onSelect(id)}
       />
       {showList && (
         <VStack className={narrow ? 'min-w-0 flex-1 overflow-auto' : 'w-80 shrink-0 overflow-auto'} gap={3}>
