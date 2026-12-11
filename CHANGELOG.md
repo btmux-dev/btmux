@@ -8,6 +8,8 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+## [0.0.246] - 2026-12-11
+
 ### Moving from btmux
 
 btmux is now oodi. Nothing moves over by itself, so do this once, in order:
