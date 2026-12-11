@@ -1326,7 +1326,7 @@ function Composer({
       : !live
         ? 'The agent isn’t running'
         : running
-          ? view?.agent === 'codex'
+          ? view?.agent === 'codex' || view?.agent === 'claude'
             ? 'Steer the turn…'
             : 'Queue a message…'
           : `Message ${agentName(view?.agent ?? 'claude')}…`;

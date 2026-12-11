@@ -39,8 +39,11 @@ sets up, as panes get it.
 Type in the message box and press Enter; Shift+Enter starts a new line. Paste
 or drop images to send them with the message. While the agent works:
 
-- A message sent to Claude Code, Antigravity CLI, or Grok Build waits for the turn to
-  end. Codex takes it at once to steer the turn. A Codex model or effort
+- A message sent to Claude Code or Codex steers the turn: the agent reads it
+  after the tool call it's running, or, if it was too late for the turn,
+  answers it in a turn of its own right after. A message sent to Antigravity
+  CLI or Grok Build waits for the turn to end. The message box says which
+  (**Steer the turn…** or **Queue a message…**). A Codex model or effort
   change takes effect on the next turn.
 - Esc in the message box, or **Stop**, interrupts the turn.
 - A permission request shows the options the agent offers, and a question
@@ -226,6 +229,15 @@ into chat events, prints them in the pane, and sends them to the server over
 `/ws/panes/<id>/agent-host`, reconnecting after drops and upgrades. Clients
 follow a chat over `/ws/chat/<pane>`. Its state counts as the agent's status,
 so notifications, the Agents view, and waits work as for agents in terminals.
+
+A message sent to Claude Code during a turn is written to it at once, and
+Claude Code takes it into the turn at its next tool boundary.
+`--replay-user-messages` makes Claude Code echo each message as it takes it
+in, so the driver knows whether one is still waiting when the turn's result
+arrives; if so, the chat stays running into the turn Claude Code starts for
+it. A task that borrowed the agent ends its turn with an interrupt that also
+cancels such messages (`cancel_queued`). Codex gets the message as
+`turn/steer`; ACP agents get it once the turn ends.
 
 The context comes from each agent's own report: for Claude Code, the input,
 cache creation, and cache read tokens of the last main-agent message (as its
