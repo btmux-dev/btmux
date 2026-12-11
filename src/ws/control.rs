@@ -1554,48 +1554,53 @@ mod tests {
         });
         let tui_pid = tui.process_id().unwrap();
         let pgrp = crate::process::group(tui_pid as crate::process::Pid).unwrap();
-        let detected = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        // A failure bound: detection waits on Neovim's server, however slow its start.
+        let addr = tokio::time::timeout(std::time::Duration::from_secs(60), async {
             loop {
                 for pid in foreground_neovim_pids(pgrp).await {
                     for addr in neovim_socket_paths(pid).await {
                         if neovim_server_pid(&addr).await == Some(pid) {
-                            return Some(addr);
+                            return addr;
                         }
                     }
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             }
         })
-        .await
-        .ok()
-        .flatten();
+        .await;
         let file = std::env::temp_dir().join(format!("oodi-{}' test.txt", Uuid::new_v4()));
         std::fs::write(&file, "one\ntwo\nthree\n").unwrap();
-        let opened = if let Some(addr) = detected {
-            let path = file.to_str().unwrap();
-            if remote_open_in_editor(&addr, path, Some(3)).await.is_ok() {
-                let result = tokio::process::Command::new("nvim")
+        let shown = match &addr {
+            Ok(addr) => match remote_open_in_editor(addr, file.to_str().unwrap(), Some(3)).await {
+                Ok(()) => tokio::process::Command::new("nvim")
                     .args([
                         "--headless",
                         "--server",
-                        &addr,
+                        addr,
                         "--remote-expr",
                         "expand('%:p').'|'.line('.')",
                     ])
                     .output()
                     .await
-                    .unwrap();
-                result.status.success()
-                    && String::from_utf8_lossy(&result.stdout).trim() == format!("{path}|3")
-            } else {
-                false
-            }
-        } else {
-            false
+                    .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+                    .map_err(|error| error.to_string()),
+                Err(()) => Err("remote open failed".into()),
+            },
+            Err(_) => Err("no Neovim server found".into()),
         };
         let _ = tui.kill();
-        let _ = std::fs::remove_file(file);
-        assert!(opened);
+        let expected = format!("{}|3", std::fs::canonicalize(&file).unwrap().display());
+        // An open that beats Neovim's startup is renamed to the resolved path
+        // (`/private/var` on macOS) when startup shortens buffer names.
+        let shown = shown.map(|shown| match shown.rsplit_once('|') {
+            Some((path, line)) => match std::fs::canonicalize(path) {
+                Ok(path) => format!("{}|{line}", path.display()),
+                Err(_) => shown,
+            },
+            None => shown,
+        });
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(shown, Ok(expected));
     }
 
     #[test]

@@ -4182,13 +4182,7 @@ esac
 "#,
                 dir.display()
             );
-            let gh = dir.join("gh");
-            std::fs::write(&gh, script).unwrap();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
-            }
+            crate::health::tests::write_script(&dir.join("gh"), &script, 0o755);
             std::fs::write(dir.join("state"), "OPEN\n").unwrap();
             Self { dir }
         }
