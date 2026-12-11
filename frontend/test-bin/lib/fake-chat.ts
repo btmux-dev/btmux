@@ -193,6 +193,7 @@ async function claude() {
   let effort = flag('--effort') ?? 'max';
   const mode = flag('--permission-mode') ?? 'default';
   const suggests = flag('--prompt-suggestions') === 'true';
+  const replays = args.includes('--replay-user-messages');
   let initialized = false;
   const queue: string[] = [];
   let running = false;
@@ -217,6 +218,10 @@ async function claude() {
     running = true;
     interrupted = false;
     init();
+    // As Claude Code, which takes prompts sent during a turn into it, or the
+    // next, and replays each as it does, but not slash commands.
+    if (replays && !text.startsWith('/'))
+      send({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] }, session_id: session, parent_tool_use_id: null, isReplay: true });
     // As Claude Code: `/clear` starts a new session, `/compact` keeps it.
     const command = text.trim();
     if (command === '/clear' || command === '/compact') {
@@ -365,7 +370,10 @@ async function claude() {
     if (message.type === 'control_request') {
       const request = message.request;
       log({ control: request });
-      if (request.subtype === 'interrupt') interrupt();
+      if (request.subtype === 'interrupt') {
+        if (request.cancel_queued) queue.length = 0;
+        interrupt();
+      }
       if (request.subtype === 'set_model') model = request.model;
       // As Claude Code, which applies a level only on a model that takes it.
       const level = request.settings?.effortLevel;
