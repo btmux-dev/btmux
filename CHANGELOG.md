@@ -8,6 +8,13 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Changed
+
+- The side nav's tailnet button is now an icon among those at its
+  bottom, between Pause animations and Settings, with no text beside it;
+  a dimmed icon, a warning dot, and its tooltip show its state
+  ([#364](https://github.com/oodi-dev/oodi/pull/364)).
+
 ### Fixed
 
 - The Agents view's Needs you and Tasks pages center their empty state on
