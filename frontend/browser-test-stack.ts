@@ -130,15 +130,26 @@ function start(command: string, args: string[], options: { cwd: string; env: Nod
   return child;
 }
 
-function freePort() {
-  return new Promise<number>((resolve, reject) => {
-    const server = createServer();
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address() as { port: number };
-      server.close(() => resolve(port));
+/** Ports handed to running stacks, so no two of their servers get one. */
+const claimed = new Set<number>();
+
+/** A free port no running stack holds; `release` it once the stack stopped. */
+async function claimPort() {
+  for (;;) {
+    const port = await new Promise<number>((resolve, reject) => {
+      const server = createServer();
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', () => {
+        const { port } = server.address() as { port: number };
+        server.close(() => resolve(port));
+      });
     });
-  });
+    // The OS may hand out a port again once it's closed, before its server binds it.
+    if (!claimed.has(port)) {
+      claimed.add(port);
+      return port;
+    }
+  }
 }
 
 /** The caller's environment without oodi pane variables or shell/editor config. */
@@ -161,7 +172,25 @@ async function withStack(
   /** Start the backend again after it exits cleanly (`POST /api/server/shutdown`). */
   restarts: boolean,
 ) {
-  const [backendPort, vitePort] = [await freePort(), await freePort()];
+  const backendPort = await claimPort();
+  const vitePort = await claimPort();
+  try {
+    return await withPorts(dir, run, chatTest, baseConfig, restarts, backendPort, vitePort);
+  } finally {
+    claimed.delete(backendPort);
+    claimed.delete(vitePort);
+  }
+}
+
+async function withPorts(
+  dir: string,
+  run: (url: string, backendUrl: string, token: string, configHome: string) => Promise<number>,
+  chatTest: boolean,
+  baseConfig: string,
+  restarts: boolean,
+  backendPort: number,
+  vitePort: number,
+) {
   const token = randomBytes(18).toString('base64url');
   const url = `http://localhost:${vitePort}`;
   const xdg = Object.fromEntries(
@@ -256,9 +285,13 @@ async function withStack(
     const deadline = Date.now() + 60_000;
     for (;;) {
       if (backend.exitCode !== null || vite.exitCode !== null) throw new Error('stack exited during startup');
+      // Vite itself must answer, and proxy to this stack's backend (the token is
+      // its own): a backend on Vite's port would pass the second check alone.
       try {
+        const client = await fetch(`${url}/@vite/client`);
+        const vited = client.ok && (await client.text()).includes('[vite]');
         const response = await fetch(`${url}/api/sessions`, { headers: { Authorization: `Bearer ${token}` } });
-        if (response.ok) break;
+        if (vited && response.ok) break;
       } catch {}
       if (Date.now() > deadline) throw new Error('stack did not become ready within 60s');
       if (interrupted) return 130;
