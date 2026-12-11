@@ -16,7 +16,7 @@ use crate::chat::event::{
 const MAX_OUTPUT: usize = crate::chat::transcript::MAX_OUTPUT;
 /// How long a turn owed to unread prompts may take to start before it
 /// counts as ended: a `Halt` may have dropped them, or Claude did.
-const OWED_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+const OWED_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 struct Pending {
     input: Value,
@@ -915,11 +915,13 @@ impl Driver for Claude {
         if message["parent_tool_use_id"].is_string() {
             return;
         }
-        // Claude started the turn owed to unread prompts.
+        // Claude started the turn owed to unread prompts. A slash command's
+        // `/compact` says only `status` (compacting) until it ends.
         if matches!(
             message["type"].as_str(),
             Some("stream_event" | "assistant" | "user")
-        ) || (message["type"] == "system" && message["subtype"] == "init")
+        ) || (message["type"] == "system"
+            && matches!(message["subtype"].as_str(), Some("init" | "status")))
         {
             self.owed_until = None;
         }
@@ -1688,7 +1690,13 @@ mod tests {
         let result =
             json!({ "type": "result", "subtype": "success", "session_id": session(&claude) });
         claude.receive(result.clone(), &mut out);
-        assert!(claude.running());
+        assert!(claude.running() && claude.deadline().is_some());
+        // As `/compact` does while it runs: no deadline from then on.
+        claude.receive(
+            json!({ "type": "system", "subtype": "status", "status": "compacting" }),
+            &mut out,
+        );
+        assert!(claude.deadline().is_none());
         claude.receive(
             json!({ "type": "system", "subtype": "init", "session_id": session(&claude) }),
             &mut out,
