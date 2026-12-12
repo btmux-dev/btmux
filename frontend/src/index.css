@@ -1,14 +1,15 @@
 @layer reset, theme, base, astryx-base, astryx-theme, components, utilities;
 
-@import 'tailwindcss/theme.css' layer(theme);
-@import 'tailwindcss/preflight.css' layer(base);
-@import '@astryxdesign/core/reset.css';
-@import '@astryxdesign/core/astryx.css';
-@import '@astryxdesign/core/tailwind-theme.css';
-@import 'tailwindcss/utilities.css' layer(utilities);
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/preflight.css" layer(base);
+@import "@astryxdesign/core/reset.css";
+@import "@astryxdesign/core/astryx.css";
+@import "@astryxdesign/core/tailwind-theme.css";
+@import "tailwindcss/utilities.css" layer(utilities);
 
 @plugin "@tailwindcss/typography";
 @custom-variant dark (&:is([data-theme="dark"] *));
+
 
 @layer base {
   body {
@@ -604,36 +605,20 @@
     animation: none !important;
   }
   @keyframes btm-bloom {
-    from {
-      opacity: 0.3;
-    }
-    to {
-      opacity: 1;
-    }
+    from { opacity: 0.3; }
+    to   { opacity: 1; }
   }
   @keyframes btm-prefix-pulse {
-    from,
-    to {
-      box-shadow: none;
-    }
+    from, to { box-shadow: none; }
   }
   @keyframes btm-pane-border-trace {
-    from,
-    to {
-      --btm-bi-p: 1;
-    }
+    from, to { --btm-bi-p: 1; }
   }
   @keyframes btm-pane-border-sweep {
-    from,
-    to {
-      --btm-bi-angle: 360deg;
-    }
+    from, to { --btm-bi-angle: 360deg; }
   }
   @keyframes btm-pane-border-wipe {
-    from,
-    to {
-      --btm-bi-pct: 100%;
-    }
+    from, to { --btm-bi-pct: 100%; }
   }
 }
 
