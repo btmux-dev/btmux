@@ -11743,7 +11743,8 @@
           "draft",
           "merging",
           "merge_failed",
-          "mergeable"
+          "mergeable",
+          "unreachable"
         ]
       },
       "Removed": {

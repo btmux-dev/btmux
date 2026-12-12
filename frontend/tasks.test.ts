@@ -405,6 +405,7 @@ test('ready tasks group and read as the server judges them', () => {
     ['merging', 'merging', 'Merging'],
     ['merge_failed', 'attention', 'Merge failed'],
     ['mergeable', 'ready', 'Ready to merge'],
+    ['unreachable', 'attention', 'Can’t reach the pull request'],
   ];
   for (const [readiness, group, status] of cases) {
     const t = ready(readiness, { check_rounds: [round(1, 'running')] });
