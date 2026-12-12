@@ -8,6 +8,8 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+## [0.0.249] - 2026-12-12
+
 ### Added
 
 - `just image amd64|arm64` builds a Linux VM image with oodi, its tools,
