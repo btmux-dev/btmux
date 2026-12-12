@@ -59,11 +59,17 @@ export function usePageKeys<C>(
     register = false,
     publish = register,
     host: given,
+    refocus = 'restore',
+    fallback,
   }: {
     register?: boolean;
     publish?: boolean;
     /** The view, where the hook runs outside its pages' context (Live). */
     host?: PageKeysHost;
+    /** Where focus goes after a confirmation: back where it was (else `fallback`), or to the view. */
+    refocus?: 'restore' | 'view';
+    /** Where focus goes when what had it is gone; the view by default. */
+    fallback?: () => void;
   } = {},
 ): PageKeys<C> {
   const context = usePageKeysHost();
@@ -71,6 +77,10 @@ export function usePageKeys<C>(
   const latest = useRef({ table, ctx });
   latest.current = { table, ctx };
   const [asking, setAsking] = useState<Asking<C> | null>(null);
+  // What had focus when the confirmation opened.
+  const opener = useRef<HTMLElement | null>(null);
+  const fallbackRef = useRef(fallback);
+  fallbackRef.current = fallback;
 
   const start = useCallback((action: string, overrides?: Partial<C>, e?: KeyboardEvent<HTMLElement>) => {
     const { table, ctx } = latest.current;
@@ -78,6 +88,7 @@ export function usePageKeys<C>(
     const scoped = { ...ctx, ...overrides } as C;
     if (!entry || !applies(entry, scoped)) return false;
     if (entry.confirm) {
+      opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       setAsking({ action, overrides, subject: entry.confirm(scoped).subject });
       return true;
     }
@@ -109,9 +120,16 @@ export function usePageKeys<C>(
   }, [asking, shownSpec]);
   const close = useCallback(() => {
     setAsking(null);
+    const was = opener.current;
+    opener.current = null;
     // After the dialog returns focus to its trigger, so the view keeps its keys.
-    requestAnimationFrame(() => host?.focusView());
-  }, [host]);
+    requestAnimationFrame(() => {
+      if (refocus === 'view') host?.focusView();
+      else if (was?.isConnected && was.checkVisibility()) was.focus();
+      else if (fallbackRef.current) fallbackRef.current();
+      else host?.focusView();
+    });
+  }, [host, refocus]);
   const confirm = (
     <ConfirmDialog
       spec={shownSpec}

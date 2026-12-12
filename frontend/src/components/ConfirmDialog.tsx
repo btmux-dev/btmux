@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { HStack, Layout, LayoutContent, LayoutFooter, VStack } from '@astryxdesign/core/Layout';
 import { Button } from '@astryxdesign/core/Button';
@@ -26,6 +26,7 @@ export function ConfirmDialog({
 }) {
   const [on, setOn] = useState(false);
   const refuse = useRef<HTMLButtonElement>(null);
+  const descriptionId = useId();
   const isOpen = spec !== null;
   const title = spec?.title;
   useEffect(() => {
@@ -42,6 +43,7 @@ export function ConfirmDialog({
         if (!value) onClose();
       }}
       role="alertdialog"
+      aria-describedby={descriptionId}
       {...dialogSize('S')}
       onKeyDown={(e: React.KeyboardEvent) => {
         if (layerTakesEscape(e)) return;
@@ -63,7 +65,7 @@ export function ConfirmDialog({
         content={
           <LayoutContent padding={4}>
             <VStack gap={3} data-epic-confirm>
-              <Text>{spec?.description}</Text>
+              <Text id={descriptionId}>{spec?.description}</Text>
               {spec?.option && (
                 <Switch
                   label={spec.option.label}

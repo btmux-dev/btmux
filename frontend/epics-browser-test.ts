@@ -600,7 +600,10 @@ try {
     await page1.getByRole('tab', { name: /Docs/ }).click();
     await page1.locator('[data-epic-compaction-link]').click();
     await card.getByRole('button', { name: 'Discard' }).click();
-    await page.getByRole('alertdialog', { name: 'Discard compact-2?' }).getByRole('button', { name: 'Discard' }).click();
+    await page
+      .getByRole('alertdialog', { name: 'Discard compact-2?' })
+      .getByRole('button', { name: 'Discard' })
+      .click();
     await poll(async () => (await epic(page))!.compaction === null, { message: 'never discarded' });
     assert.equal((await history())[0].id, head);
     assert.equal(readFileSync(path.join(await dir(), 'design.md'), 'utf8'), LONG);
@@ -869,6 +872,16 @@ try {
     await press('Shift+Tab');
     assert(await focused('[data-epic-row="3"] button'), 'Shift+Tab goes back to the row');
     assert((await hinted()).includes('tab: next section'));
+    // Tapping the Tab hint does the same, from the section that has focus, and then moves between the detail's controls.
+    await hints.getByRole('button', { name: 'tab: next section' }).click();
+    await settled(page);
+    assert(await focused('[data-agent-section="detail"]'), 'the hint moves to the detail');
+    assert.match(page.url(), /\/agents\/epics\/3$/);
+    await hints.getByRole('button', { name: 'tab: next control' }).click();
+    await settled(page);
+    assert(await focused('[data-agent-section="detail"] button'), 'the hint moves to the detail’s first control');
+    await press('Shift+Tab');
+    assert(await focused('[data-epic-row="3"] button'), 'Shift+Tab from the first control goes to the row');
 
     // s starts every draft.
     await press('s');
@@ -880,9 +893,17 @@ try {
     for (const refuse of ['n', 'Escape', 'Enter']) {
       await press('c');
       await confirm.getByText("Cancel E3's tasks?").waitFor();
+      // Its explanation is its description.
+      assert.match(
+        await confirm.evaluate((dialog) => {
+          const id = dialog.getAttribute('aria-describedby');
+          return (id && document.getElementById(id)?.textContent) ?? '';
+        }),
+        /^Cancels its 2 unfinished tasks/,
+      );
       await press(refuse);
       await confirm.waitFor({ state: 'hidden' });
-      assert(await focused('[data-agents-view]'), `${refuse} gives the keys back to the view`);
+      assert(await focused('[data-epic-row="3"] button'), `${refuse} gives focus back to the row`);
     }
     assert(
       (await epic3Tasks()).every((t) => t.phase !== 'canceled'),
@@ -927,14 +948,26 @@ try {
     await press('v');
     assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
 
-    // / filters; Tab leaves the filter for the next section, and Escape clears it from there.
+    // / filters; Down goes into the results with the query kept, and Enter opens the match.
+    const search = page.getByRole('searchbox', { name: 'Filter epics' });
     await press('/');
     assert(await focused('[data-agent-filter] input'));
     await page.keyboard.type('E2');
     await settled(page);
     await page.locator('[data-epic-row="3"]').waitFor({ state: 'detached' });
+    assert((await hinted()).includes('down: results'));
+    await expectActionKeys(page, notYet);
+    await press('ArrowDown');
+    await page.waitForURL(/\/agents\/epics\/2$/);
+    assert(await focused('[data-epic-row="2"] button'), 'Down goes to the match');
+    assert.equal(await search.inputValue(), 'E2');
+    await press('Enter');
+    assert(await focused('[data-agent-section="detail"]'), 'Enter opens the match');
+    assert.equal(await search.inputValue(), 'E2');
+    // Tab, too, goes from the filter to the results; Escape clears it from there.
+    await press('/');
     await press('Tab');
-    assert(await focused('[data-agent-section="detail"]'));
+    assert(await focused('[data-epic-row="2"] button'), 'Tab goes to the match');
     assert((await hinted()).includes('esc: clear filter'));
     await press('Escape');
     await page.locator('[data-epic-row="3"]').waitFor();
@@ -942,13 +975,11 @@ try {
     await press('/');
     await page.keyboard.type('Keys');
     await press('Escape');
-    assert.equal(await page.getByRole('searchbox', { name: 'Filter epics' }).inputValue(), '');
+    assert.equal(await search.inputValue(), '');
     await press('Escape');
-    assert(await focused('[data-epic-row="3"] button'), 'Escape goes from the empty filter to the list');
+    assert(await focused('[data-epic-row="2"] button'), 'Escape goes from the empty filter to the list');
 
     // Enter opens the selected epic: its detail takes the keys.
-    await press('j');
-    await page.waitForURL(/\/agents\/epics\/2$/);
     await press('Enter');
     assert(await focused('[data-agent-section="detail"]'));
     await press('Shift+Tab');
@@ -978,6 +1009,42 @@ try {
     await page.locator('[data-epic-page="2"]').waitFor();
     assert(await focused('[data-epic-row="2"] button'), 'focus goes to the neighbor');
     await expectActionKeys(page, notYet);
+
+    // p starts the planner once it has a repository, and g goes to its pane.
+    const planned = await fetch(`${url}/api/epics`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Planned' }),
+    });
+    assert.equal(planned.status, 200, await planned.text());
+    const page4 = page.locator('[data-epic-page="4"]');
+    await page.locator('[data-epic-row="4"]').waitFor();
+    await press('k');
+    await page.waitForURL(/\/agents\/epics\/4$/);
+    await page4.waitFor();
+    assert((await hinted()).includes("p: planner's repository"));
+    await press('p');
+    assert(await focused('[data-epic-planner] input'), 'p focuses the repository');
+    await page.keyboard.type(repo);
+    await press('Escape');
+    assert((await hinted()).includes('p: start planner'));
+    await press('p');
+    await page4.locator('[data-epic-planner="running"]').waitFor({ timeout: 60_000 });
+    await settled(page);
+    assert((await hinted()).includes("g: planner's pane"));
+    assert((await expectActionKeys(page, notYet)).includes('epic-planner-pane'));
+    const plannerPane = await page4.locator('[data-epic-planner-pane]').getAttribute('data-epic-planner-pane');
+    await press('g');
+    await page.waitForURL(/\/s\//);
+    await waitForAsync(
+      page,
+      async (pane) => {
+        const { useStore } = await import('/src/state/store.tsx' as string);
+        const state = useStore.getState();
+        return state.allSessions.some((s: SessionSnapshot) => state.getActivePaneId(s.id) === pane);
+      },
+      plannerPane,
+    );
   });
 
   await step('an epic route naming no epic says so', async () => {

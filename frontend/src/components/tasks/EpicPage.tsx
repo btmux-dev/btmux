@@ -277,6 +277,7 @@ export function EpicPage({
             paneId={planner.pane.id}
             send={send}
             onGoToPane={onGoToPane}
+            openAction="epic-planner-pane"
           />
         )
       }

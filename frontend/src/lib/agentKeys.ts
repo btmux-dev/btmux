@@ -137,6 +137,20 @@ export function sectionStep(root: HTMLElement, from: Element, back: boolean): HT
   return sections[index + (back ? -1 : 1)] ?? 'page';
 }
 
+/**
+ * The control Tab or Shift+Tab reaches within `from`'s section, where
+ * `sectionStep` leaves the key to the browser: a synthetic Tab (a tapped
+ * hint) moves no focus, so it moves there itself.
+ */
+export function controlStep(root: HTMLElement, from: Element, back: boolean): HTMLElement | null {
+  const section = [...root.querySelectorAll<HTMLElement>('[data-agent-section]')].find((s) => s.contains(from));
+  if (!section) return null;
+  const inner = tabbables(section);
+  if (from === section) return back ? null : (inner[0] ?? null);
+  const at = inner.indexOf(from as HTMLElement);
+  return at < 0 ? null : (inner[at + (back ? -1 : 1)] ?? null);
+}
+
 /** Focuses a section: its `data-agent-section-focus` element (the selected row) or the control in it, else the section. */
 export function focusSection(section: HTMLElement) {
   const marked = section.querySelector<HTMLElement>('[data-agent-section-focus]');

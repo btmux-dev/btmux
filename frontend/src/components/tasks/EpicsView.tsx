@@ -31,7 +31,7 @@ import {
 import { EpicPage, EpicTokens, PLANNER_BADGE } from './EpicPage';
 import { useEpicActions, usePlannerState, type EpicActions } from './epicActions';
 import { usePageKeys, usePageKeysHost } from '../../hooks/usePageKeys';
-import { focusSection, sectionStep, type PageKeyTable } from '../../lib/agentKeys';
+import { controlStep, focusSection, sectionStep, type PageKeyTable } from '../../lib/agentKeys';
 import type { NewRequest } from '../../lib/newItem';
 import { TaskListRow, useNow } from './TasksView';
 
@@ -111,6 +111,8 @@ export function EpicsView({ send, request, onGoToPane, selectedId, onSelect, onN
   const rootRef = useRef<HTMLDivElement>(null);
   // The section with focus, for the keys and hints that depend on it.
   const [section, setSection] = useState<string | null>(null);
+  // Whether the filter field has focus.
+  const [inFilter, setInFilter] = useState(false);
   const filterRef = useRef<HTMLDivElement>(null);
 
   /** Moves the selection, keeping focus on its row; narrow screens hide the list: keys stay on the view. */
@@ -131,22 +133,50 @@ export function EpicsView({ send, request, onGoToPane, selectedId, onSelect, onN
   };
   const sectionNamed = (name: string) =>
     rootRef.current?.querySelector<HTMLElement>(`[data-agent-section="${name}"]`) ?? null;
+  /** From the filter into what it matches, keeping the query: the selected epic if listed, else the first. */
+  const enterResults = () => moveTo(selected && ordered.includes(selected) ? selected : ordered[0]);
   const tab = (back: boolean) => (_ctx: EpicsCtx, e: KeyboardEvent<HTMLElement> | null) => {
     const root = rootRef.current;
     const from = (e?.target as Element | undefined) ?? document.activeElement;
     if (!root || !from) return false;
+    // From the filter, Tab goes on to its results.
+    if (!back && from.closest('[data-agent-filter]') && ordered.length) return enterResults();
     const to = sectionStep(root, from, back);
-    if (to === null) return false;
+    if (to === null) {
+      if (e?.nativeEvent.isTrusted !== false) return false;
+      // A tapped hint's Tab moves no focus by itself.
+      const control = controlStep(root, from, back);
+      if (!control) return false;
+      control.focus();
+      return;
+    }
     if (to === 'page') host?.cyclePage(back ? -1 : 1);
     else focusSection(to);
   };
 
-  const ctx: EpicsCtx = { selected, actions, section, filtering, narrow, missing, showList, showDetail };
+  const ctx: EpicsCtx = {
+    selected,
+    actions,
+    section,
+    inFilter,
+    filtering,
+    narrow,
+    missing,
+    showList,
+    showDetail,
+  };
   const table: PageKeyTable<EpicsCtx> = [
     {
       action: 'next-section',
       keys: ['tab'],
-      label: (ctx) => (ctx.section === 'detail' ? 'next control' : ctx.showDetail ? 'next section' : 'next page'),
+      label: (ctx) =>
+        ctx.inFilter && ordered.length
+          ? 'results'
+          : ctx.section === 'detail'
+            ? 'next control'
+            : ctx.showDetail
+              ? 'next section'
+              : 'next page',
       when: (ctx) => ctx.section !== null,
       inFilter: true,
       run: tab(false),
@@ -159,6 +189,15 @@ export function EpicsView({ send, request, onGoToPane, selectedId, onSelect, onN
       when: (ctx) => ctx.section !== null,
       inFilter: true,
       run: tab(true),
+    },
+    {
+      action: 'epic-filter-results',
+      keys: ['down', 'enter'],
+      hintKeys: ['down'],
+      label: 'results',
+      inFilter: true,
+      when: (ctx) => ctx.inFilter && ordered.length > 0,
+      run: enterResults,
     },
     {
       action: 'leave-field',
@@ -303,7 +342,15 @@ export function EpicsView({ send, request, onGoToPane, selectedId, onSelect, onN
       run: (ctx) => onGoToPane(ctx.actions.planner.pane!.id),
     },
   ];
-  const keys = usePageKeys(table, ctx, { register: true });
+  const keys = usePageKeys(table, ctx, {
+    register: true,
+    // What had focus went away: the list, else the detail.
+    fallback: () => {
+      const to = sectionNamed('list') ?? sectionNamed('detail');
+      if (to) focusSection(to);
+      else host?.focusView();
+    },
+  });
 
   // When the selected epic goes away, selection and focus go to its neighbor, else the list.
   const seen = useRef<{ id: number; ids: number[] } | null>(null);
@@ -433,9 +480,14 @@ export function EpicsView({ send, request, onGoToPane, selectedId, onSelect, onN
       className="h-full min-h-0"
       vAlign="stretch"
       data-epic-view
-      onFocus={(e) => setSection(e.target.closest('[data-agent-section]')?.getAttribute('data-agent-section') ?? null)}
+      onFocus={(e) => {
+        setSection(e.target.closest('[data-agent-section]')?.getAttribute('data-agent-section') ?? null);
+        setInFilter(!!e.target.closest('[data-agent-filter]'));
+      }}
       onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget)) setSection(null);
+        if (e.currentTarget.contains(e.relatedTarget)) return;
+        setSection(null);
+        setInFilter(false);
       }}
     >
       {keys.confirm}
@@ -579,6 +631,8 @@ interface EpicsCtx {
   actions: EpicActions;
   /** The section with focus. */
   section: string | null;
+  /** The filter field has focus. */
+  inFilter: boolean;
   filtering: boolean;
   narrow: boolean;
   /** The route names an epic that isn't there. */

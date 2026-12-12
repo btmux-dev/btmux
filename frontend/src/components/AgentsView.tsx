@@ -473,7 +473,12 @@ export function AgentsView({ route, send, request }: Props) {
   const dialogRef = useRef<HTMLDivElement>(null);
   // A synthetic Tab moves no focus, so hints must reach the view's handler.
   const focusDialog = useCallback(() => dialogRef.current?.focus(), []);
-  const pressHint = usePressHint(dialogRef, focusDialog);
+  // Whether the page's sections take Tab, which then starts from the focused section.
+  const pageTakesTab = useRef(false);
+  const beforePress = useCallback(() => {
+    if (!pageTakesTab.current || !dialogRef.current?.contains(document.activeElement)) focusDialog();
+  }, [focusDialog]);
+  const pressHint = usePressHint(dialogRef, beforePress);
   const tasksKeys = useRef<TasksKeys>(null);
   // The header shows these on the Tasks and Needs you pages.
   const [tasksLayout, setTasksLayout] = useTasksLayout();
@@ -798,7 +803,11 @@ export function AgentsView({ route, send, request }: Props) {
     [view, navigate],
   );
 
-  const liveKeys = usePageKeys(liveTable, liveCtx, { publish: open && view === 'live', host: pageHost });
+  const liveKeys = usePageKeys(liveTable, liveCtx, {
+    publish: open && view === 'live',
+    host: pageHost,
+    refocus: 'view',
+  });
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
     if (layerTakesEscape(e)) return;
@@ -1190,7 +1199,8 @@ export function AgentsView({ route, send, request }: Props) {
           ? WORKSPACE_HINTS
           : (pageKeys?.hints ?? []);
   // Tab goes to the next page unless the page's sections take it.
-  const hints = pageHints.some((h) => h.keys.includes('tab')) ? pageHints : [TAB_HINT, ...pageHints];
+  pageTakesTab.current = pageHints.some((h) => h.keys.includes('tab'));
+  const hints = pageTakesTab.current ? pageHints : [TAB_HINT, ...pageHints];
 
   return (
     <Card
