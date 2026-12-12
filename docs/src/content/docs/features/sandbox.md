@@ -18,9 +18,14 @@ The first pane shows progress while Multipass downloads oodi's
 installs what it lacks:
 
 - build tools, Git, ripgrep, fd, fzf, jq, lsof, Node, Bun, and Neovim;
+- Rust (through rustup) and Go;
+- the GitHub, GitLab, and Gitea CLIs (`gh`, `glab`, `gt`);
 - the bash, zsh, and fish shells;
-- language servers for the native editor: typescript-language-server, ty,
-  ruff, and basedpyright;
+- language servers for the native editor: rust-analyzer, gopls, clangd,
+  typescript-language-server, ty, ruff, basedpyright, bash-language-server,
+  yaml-language-server, the JSON, CSS, and HTML servers from
+  vscode-langservers-extracted, lua-language-server, taplo, just-lsp,
+  rumdl, and harper-ls;
 - the agents: Claude Code, Codex, Antigravity CLI (`agy`), and Grok Build.
 
 Later panes reuse the VM and start it if needed.

@@ -79,6 +79,10 @@ try {
   writeFileSync(path.join(here, 'avatar-dark.png'), await render(appIcon, 1024));
   const inverted = appIcon.replace('#14110b', '#ink').replace('#efebe1', '#14110b').replace('#ink', '#efebe1');
   writeFileSync(path.join(here, 'avatar-light.png'), await render(inverted, 1024));
+  // The outlined mark alone on a transparent square, in each ink.
+  const bare = appIcon.replace(/\s*<rect [^>]*\/>/, '');
+  writeFileSync(path.join(here, 'mark-white.png'), await render(bare, 1024));
+  writeFileSync(path.join(here, 'mark-black.png'), await render(bare.replace('#efebe1', '#14110b'), 1024));
 
   // The desktop app's icons, from one master through the Tauri CLI.
   const scratch = mkdtempSync(path.join(tmpdir(), 'oodi-icons-'));

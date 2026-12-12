@@ -10,11 +10,25 @@ actions, saved state, and API types can change in any release.
 
 ### Added
 
+- The agent VM image, sandboxed sessions, and `just vm` have the GitHub,
+  GitLab, and Gitea CLIs (`gh`, `glab`, `gt`), so agents there can open pull
+  requests ([#377](https://github.com/oodi-dev/oodi/pull/377)).
+- They also have Rust and Go, and the native editor's language servers for
+  Rust, Go, C and C++, shell, YAML, JSON, CSS, HTML, Lua, TOML, justfiles,
+  and Markdown ([#377](https://github.com/oodi-dev/oodi/pull/377)).
 - Team mode: with `[team] url` set, each member signs in at that address
   with a passkey, the access token (or an `oodi team-setup` link) sets up
   the first admin and then works only as `Bearer` for the CLI and
-  automation, pairing links are off, and only admins can upgrade or shut down the server. See the trust model in
-  Access tokens → Team mode first.
+  automation, pairing links are off, and only admins can upgrade or shut
+  down the server. See the trust model in Access tokens → Team mode first
+  ([#379](https://github.com/oodi-dev/oodi/pull/379)).
+
+### Changed
+
+- The agent VM image serves oodi over HTTPS on your tailnet once you log
+  in with `sudo tailscale up`, not only with an auth key: restart
+  `oodi-firstboot` or reboot, and the console shows the new address. The
+  docs explain why HTTPS matters and lead the Multipass steps with it.
 
 ## [0.0.249] - 2026-12-12
 
