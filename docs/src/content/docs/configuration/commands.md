@@ -846,7 +846,7 @@ Usage: oodi task <COMMAND>
 Commands:
   create             Create a task and print its number. Refused in the panes of an unfinished task, except with `--draft`
   edit               Replace a draft's title, description, and settings with these, as `create` takes them. Without `--repo`, the draft keeps its repository
-  start              Start a draft. Refused in the panes of an unfinished task. With dependencies not yet merged, it waits, blocked, until they are
+  start              Start a draft. Refused in the panes of an unfinished task, and while its epic is closed. With dependencies not yet merged, it waits, blocked, until they are
   deps               Replace the tasks a draft or blocked task waits for; none clears them. Refused for a blocked task in the panes of an unfinished task
   back-to-draft      Turn a blocked task back into a draft
   duplicate          Save a new draft with a finished task's title, description, and settings as it ran, and print its number
@@ -1066,7 +1066,7 @@ Options:
 
 #### `oodi task start`
 
-Start a draft. Refused in the panes of an unfinished task. With dependencies not yet merged, it waits, blocked, until they are
+Start a draft. Refused in the panes of an unfinished task, and while its epic is closed. With dependencies not yet merged, it waits, blocked, until they are
 
 ```text
 Usage: oodi task start <ID>
@@ -1743,9 +1743,9 @@ Commands:
   discard     Delete the epic's compaction: its agent, window, worktree, and branch
   start-all   Start every draft in the epic; dependencies still hold
   cancel-all  Cancel every unfinished task in the epic, drafts too
-  close       Close an epic, keeping its docs, and clean up its planner's workspace. Refused while a task is unfinished, or the workspace has uncommitted changes, unpushed commits, or programs running but the planner
+  close       Close an epic, keeping its docs, and clean up its planner's workspace. Drafts stay drafts, startable once it's reopened. Refused while a started task is unfinished, or the workspace has uncommitted changes, unpushed commits, or programs running but the planner
   planner     Manage an epic's planner
-  reopen      Open a closed epic again
+  reopen      Open a closed epic again, so its drafts can start
   delete      Move an epic's docs folder to the trash and forget it, killing its session with every window in it; its tasks stay and leave it. Refused while a task is unfinished
   help        Print this message or the help of the given subcommand(s)
 ```
@@ -1897,7 +1897,7 @@ Arguments:
 
 #### `oodi epic close`
 
-Close an epic, keeping its docs, and clean up its planner's workspace. Refused while a task is unfinished, or the workspace has uncommitted changes, unpushed commits, or programs running but the planner
+Close an epic, keeping its docs, and clean up its planner's workspace. Drafts stay drafts, startable once it's reopened. Refused while a started task is unfinished, or the workspace has uncommitted changes, unpushed commits, or programs running but the planner
 
 ```text
 Usage: oodi epic close [OPTIONS] <ID>
@@ -1906,7 +1906,7 @@ Arguments:
   <ID>
 
 Options:
-      --cancel-tasks  Cancel unfinished tasks first
+      --cancel-tasks  Cancel unfinished tasks, drafts too, first
       --force         Clean up the planner's workspace whatever it would lose
 ```
 
@@ -1927,7 +1927,7 @@ Arguments:
 
 #### `oodi epic reopen`
 
-Open a closed epic again
+Open a closed epic again, so its drafts can start
 
 ```text
 Usage: oodi epic reopen <ID>

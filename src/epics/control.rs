@@ -31,6 +31,12 @@ pub fn unfinished(task: &Task) -> bool {
     !task.phase.finished() && task.phase != Phase::Merged
 }
 
+/// Whether a task in an epic started and hasn't finished: blocked, setting
+/// up, running, or ready. These keep it from closing; drafts don't.
+pub fn in_progress(task: &Task) -> bool {
+    unfinished(task) && task.phase != Phase::Draft
+}
+
 impl EpicStatus {
     pub fn of(state: EpicState, tasks: &[&Task]) -> Self {
         match state {
@@ -180,8 +186,10 @@ pub struct NewEpic {
 #[serde(tag = "type", rename_all = "snake_case")]
 #[cfg_attr(test, derive(ts_rs::TS, utoipa::ToSchema))]
 pub enum EpicAction {
-    /// Close it, refused while a task is unfinished unless `cancel_tasks`
-    /// cancels them first. Its docs stay.
+    /// Close it, refused while a started task is unfinished (blocked,
+    /// setting up, running, or ready) unless `cancel_tasks` cancels them,
+    /// drafts too, first. Drafts stay drafts otherwise, and can't start
+    /// until it's reopened. Its docs stay.
     /// Its planner's workspace is cleaned up, refused while it has
     /// uncommitted changes, unpushed commits, or programs running (but the
     /// planner) unless `force`.
@@ -634,7 +642,7 @@ async fn act_inner(
                 return Err(format!("E{id} is already closed"));
             }
             if !closed && !cancel_tasks {
-                refuse_unfinished(state, id).await?;
+                refuse_in_progress(state, id).await?;
             }
             let closing_state = state.clone();
             let closing: crate::workspaces::control::Then = Box::new(move || {
@@ -645,7 +653,7 @@ async fn act_inner(
                     if cancel_tasks {
                         cancel_all(&closing_state, id).await?;
                     }
-                    close(&closing_state, id).await
+                    close(&closing_state, id, cancel_tasks).await
                 })
             });
             planner::close(state, id, cleanup, force, closing).await?;
@@ -803,23 +811,17 @@ fn set_included(epics: &Epics, id: EpicId, doc: &str, included: bool) -> Result<
     Ok(())
 }
 
-/// The epic's unfinished tasks, for refusals.
-fn unfinished_list(tasks: &[Task], id: EpicId) -> Vec<TaskId> {
+/// The epic's tasks `which` picks, for refusals.
+fn listed(tasks: &[Task], id: EpicId, which: fn(&Task) -> bool) -> Vec<TaskId> {
     tasks
         .iter()
-        .filter(|t| t.epic == Some(id) && unfinished(t))
+        .filter(|t| t.epic == Some(id) && which(t))
         .map(|t| t.id)
         .collect()
 }
 
-fn names(ids: &[TaskId]) -> String {
-    let names: Vec<String> = ids.iter().map(|id| format!("task {id}")).collect();
-    names.join(", ")
-}
-
-/// Refuses while epic `id` has unfinished tasks, before slower checks.
-async fn refuse_unfinished(state: &AppState, id: EpicId) -> Result<(), String> {
-    let open = unfinished_list(&state.read().await.tasks.list(), id);
+fn refuse_close(tasks: &[Task], id: EpicId) -> Result<(), String> {
+    let open = listed(tasks, id, in_progress);
     if open.is_empty() {
         return Ok(());
     }
@@ -829,18 +831,34 @@ async fn refuse_unfinished(state: &AppState, id: EpicId) -> Result<(), String> {
     ))
 }
 
-/// Closes epic `id`, refused while a task is unfinished; checked under the
-/// tasks' lock, so none joins or starts meanwhile.
-pub async fn close(state: &AppState, id: EpicId) -> Result<(), String> {
+fn names(ids: &[TaskId]) -> String {
+    let names: Vec<String> = ids.iter().map(|id| format!("task {id}")).collect();
+    names.join(", ")
+}
+
+/// Refuses while epic `id` has started tasks that haven't finished, before
+/// slower checks.
+async fn refuse_in_progress(state: &AppState, id: EpicId) -> Result<(), String> {
+    refuse_close(&state.read().await.tasks.list(), id)
+}
+
+/// Closes epic `id`, refused while a started task is unfinished; checked
+/// under the tasks' lock, so none joins or starts meanwhile. Drafts stay,
+/// unless `canceled`: then any task left unfinished (one that joined after
+/// the cancel) refuses it, for the caller to retry.
+pub async fn close(state: &AppState, id: EpicId, canceled: bool) -> Result<(), String> {
     let mgr = state.read().await;
     mgr.tasks.with_tasks(|tasks| {
-        let open = unfinished_list(tasks, id);
-        if !open.is_empty() {
-            return Err(format!(
-                "E{id} has unfinished tasks ({}): cancel them, or close with --cancel-tasks",
-                names(&open)
-            ));
+        if canceled {
+            let open = listed(tasks, id, unfinished);
+            if !open.is_empty() {
+                return Err(format!(
+                    "E{id} has unfinished tasks ({}) that joined as it closed: close it again",
+                    names(&open)
+                ));
+            }
         }
+        refuse_close(tasks, id)?;
         mgr.epics
             .update(id, |epic| {
                 if epic.state == EpicState::Closed {
@@ -941,7 +959,7 @@ pub async fn delete(state: &AppState, id: EpicId) -> Result<(), String> {
         ));
     }
     let refuse = |tasks: &[Task]| {
-        let open = unfinished_list(tasks, id);
+        let open = listed(tasks, id, unfinished);
         if open.is_empty() {
             Ok(())
         } else {

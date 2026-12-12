@@ -510,20 +510,27 @@ async fn lifecycle_refusals() {
         async move { control::act(&state, caller, id, action).await }
     };
     let draft = task_in(&state, Some(id)).await;
+    let running = task_in(&state, Some(id)).await;
+    state.read().await.tasks.update(running, |t| {
+        t.phase = Phase::Running;
+    });
     let status = |state: AppState| async move { control::detail(&state, id).await.unwrap().status };
     assert_eq!(status(state.clone()).await, EpicStatus::Open);
     assert!(act(EpicAction::Reopen)
         .await
         .unwrap_err()
         .contains("isn't closed"));
+    // Started tasks refuse a close; drafts don't.
     let refused = act(EpicAction::Close {
         cancel_tasks: false,
         force: false,
     })
     .await
     .unwrap_err();
+    assert!(refused.contains(&format!("task {running}")), "{refused}");
+    assert!(!refused.contains(&format!("task {draft}")), "{refused}");
+    let refused = act(EpicAction::Delete).await.unwrap_err();
     assert!(refused.contains(&format!("task {draft}")), "{refused}");
-    assert!(act(EpicAction::Delete).await.is_err());
     // Docs switch between included and by reference.
     assert!(act(EpicAction::Reference {
         doc: "../x.md".into()
@@ -554,6 +561,8 @@ async fn lifecycle_refusals() {
     assert_eq!(closed.status, EpicStatus::Closed);
     let task = state.read().await.tasks.get(draft).unwrap();
     assert_eq!(task.phase, Phase::Canceled);
+    let task = state.read().await.tasks.get(running).unwrap();
+    assert!(task.phase.finished(), "{:?}", task.phase);
     // No task joins a closed epic.
     let joined = {
         let mgr = state.read().await;
@@ -599,6 +608,100 @@ async fn lifecycle_refusals() {
     assert!(!dir.exists());
     assert!(state.read().await.epics.get(id).is_none());
     assert_eq!(state.read().await.tasks.get(draft).unwrap().epic, None);
+}
+
+#[tokio::test]
+async fn closing_keeps_drafts_parked_until_reopened() {
+    let (state, _scratch) = app().await;
+    let caller = TaskCaller::default();
+    let id = epic(&state, "").await;
+    let merged = task_in(&state, Some(id)).await;
+    state.read().await.tasks.update(merged, |t| {
+        t.phase = Phase::Merged;
+    });
+    let draft = task_in(&state, Some(id)).await;
+    let act = |action: EpicAction| {
+        let state = state.clone();
+        async move { control::act(&state, caller, id, action).await }
+    };
+    let task_act = |action: TaskAction| {
+        let state = state.clone();
+        async move { crate::tasks::control::act(&state, caller, draft, action).await }
+    };
+    let start = || TaskAction::Start {
+        request: None,
+        epic: None,
+    };
+
+    let closed = act(EpicAction::Close {
+        cancel_tasks: false,
+        force: false,
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(closed.status, EpicStatus::Closed);
+    assert_eq!((closed.progress.merged, closed.progress.draft), (1, 1));
+    let task = state.read().await.tasks.get(draft).unwrap();
+    assert_eq!((task.phase, task.epic), (Phase::Draft, Some(id)));
+
+    // Not started, alone or with the rest, but still edited.
+    let refused = task_act(start()).await.unwrap_err();
+    assert_eq!(refused, format!("E{id} is closed: reopen it first"));
+    let refused = act(EpicAction::StartAll).await.unwrap_err();
+    assert!(refused.contains("is closed: reopen it first"), "{refused}");
+    // Nor moved out as it starts, to no epic or an open one.
+    let open = epic(&state, "").await;
+    for to in [None, Some(open)] {
+        let moving = TaskAction::Start {
+            request: None,
+            epic: Some(to),
+        };
+        let refused = task_act(moving).await.unwrap_err();
+        assert_eq!(refused, format!("E{id} is closed: reopen it first"));
+        let task = state.read().await.tasks.get(draft).unwrap();
+        assert_eq!((task.phase, task.epic), (Phase::Draft, Some(id)));
+    }
+    let mut request = spec();
+    request.title = "Later".into();
+    task_act(TaskAction::UpdateDraft {
+        request: Box::new(crate::tasks::TaskRequest::Explicit(request)),
+        epic: None,
+    })
+    .await
+    .unwrap();
+    let task = state.read().await.tasks.get(draft).unwrap();
+    assert_eq!((task.phase, task.title.as_str()), (Phase::Draft, "Later"));
+
+    act(EpicAction::Reopen).await.unwrap();
+    assert_eq!(
+        control::detail(&state, id).await.unwrap().status,
+        EpicStatus::Open
+    );
+    task_act(start()).await.unwrap();
+    let task = state.read().await.tasks.get(draft).unwrap();
+    assert_ne!(task.phase, Phase::Draft);
+    assert_eq!(task.epic, Some(id));
+}
+
+#[tokio::test]
+async fn a_close_that_canceled_refuses_drafts_joining_after() {
+    let (state, _scratch) = app().await;
+    let id = epic(&state, "").await;
+    // As if it joined after `cancel_all` listed the epic's tasks.
+    let late = task_in(&state, Some(id)).await;
+    let refused = control::close(&state, id, true).await.unwrap_err();
+    assert!(refused.contains(&format!("task {late}")), "{refused}");
+    assert_eq!(
+        state.read().await.epics.get(id).unwrap().state,
+        super::EpicState::Open
+    );
+    // Without canceling, a draft stays as the epic closes.
+    control::close(&state, id, false).await.unwrap();
+    assert_eq!(
+        state.read().await.epics.get(id).unwrap().state,
+        super::EpicState::Closed
+    );
 }
 
 #[tokio::test]

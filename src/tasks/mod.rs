@@ -1437,7 +1437,8 @@ pub enum TaskAction {
         epic: Option<Option<EpicId>>,
     },
     /// Start a draft, keeping its number. An optional request replaces its
-    /// settings as part of the same action. With dependencies not yet
+    /// settings as part of the same action. Refused while its epic is
+    /// closed, even when moving out of it. With dependencies not yet
     /// merged, it waits, blocked, until they are.
     Start {
         #[serde(default)]
@@ -3202,12 +3203,23 @@ async fn act_inner(
                     .or_else(|| task.request.clone())
                     .ok_or_else(|| "The draft has no request".to_string())?;
                 // Checked with the rest, so a refusal changes nothing.
+                // A closed epic keeps its drafts parked, even from moving
+                // out as they start.
+                if let Some(current) = task.epic {
+                    if mgr
+                        .epics
+                        .get(current)
+                        .is_some_and(|e| e.state == crate::epics::EpicState::Closed)
+                    {
+                        return Err(format!("E{current} is closed: reopen it first"));
+                    }
+                }
                 let epic = epic.unwrap_or(task.epic);
                 if let Some(within) = within.filter(|w| epic != Some(w.epic)) {
                     return Err(format!("It would leave epic E{}", within.epic));
                 }
-                if let Some(joined) = epic.filter(|e| task.epic != Some(*e)) {
-                    mgr.epics.check_joinable(joined)?;
+                if let Some(epic) = epic {
+                    mgr.epics.check_joinable(epic)?;
                 }
                 // Profiles may have changed since it was saved.
                 let started = checked(request.clone().resolve(profiles)?, config)?;

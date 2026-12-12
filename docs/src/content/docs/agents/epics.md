@@ -67,7 +67,7 @@ Select an epic to show its page (`/agents/epics/3`):
   past twice it, since every agent of every task pays for them. **Start
   all**, **Cancel all**, **Close**, **Reopen**, and **Delete** act on the
   group. Close asks whether to cancel its unfinished tasks first; without,
-  it's refused while any is unfinished.
+  it's refused while a started task is unfinished, and drafts stay drafts.
 - **Planner**: where the planner works, with links to its workspace and
   pane, whether its agent is running, and whether it may start tasks.
   Without one, **Start planner** starts it in the epic's primary
@@ -342,15 +342,20 @@ An epic is **open** while a task in it is unfinished (a draft, blocked,
 running, or ready), **idle** once all its tasks are finished, and **closed**
 once you close it.
 
+An epic can close with drafts left: work you parked for later doesn't have
+to be canceled. They stay drafts in the closed epic, and you can still edit
+them, but starting one is refused until you reopen the epic. Deleting an
+epic is still refused while it has drafts, since its tasks would leave it.
+
 | Shell                       | Does                                                              |
 | --------------------------- | ----------------------------------------------------------------- |
 | `oodi epic start-all E3`   | Starts every draft; dependencies still hold                       |
 | `oodi epic cancel-all E3`  | Cancels every unfinished task, drafts too                         |
-| `oodi epic close E3`       | Closes it, keeping its docs. Refused while a task is unfinished   |
-| `oodi epic close E3 --cancel-tasks` | Cancels its unfinished tasks, then closes it             |
+| `oodi epic close E3`       | Closes it, keeping its docs and drafts. Refused while a started task is unfinished |
+| `oodi epic close E3 --cancel-tasks` | Cancels its unfinished tasks, drafts too, then closes it |
 | `oodi epic close E3 --force` | Closes it, cleaning up its planner's workspace even if that would lose work |
-| `oodi epic reopen E3`      | Opens it again                                                    |
-| `oodi epic delete E3`      | Moves its folder to the trash and kills [its session](#the-epics-session); its tasks stay and leave it. Refused while a task is unfinished |
+| `oodi epic reopen E3`      | Opens it again, so its drafts can start                           |
+| `oodi epic delete E3`      | Moves its folder to the trash and kills [its session](#the-epics-session); its tasks stay and leave it. Refused while a task, even a draft, is unfinished |
 
 Starting, canceling, closing, and deleting are refused from the panes of an
 unfinished task, as [creating tasks](tasks.md#tasks-cant-create-tasks) is.

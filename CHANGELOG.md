@@ -25,6 +25,9 @@ actions, saved state, and API types can change in any release.
 
 ### Changed
 
+- An epic can close with drafts left: they stay drafts, editable but not
+  startable until the epic is reopened. Only started tasks that haven't
+  finished refuse a close.
 - The Epics page lists epics in Open and Closed sections, like the Tasks
   page's groups; Closed collapses from its header, remembered per browser tab,
   replacing the Show closed epics button.
