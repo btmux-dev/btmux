@@ -720,27 +720,49 @@ try {
     await page.locator('[data-epic-row="1"]').waitFor({ state: 'hidden' });
     assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
     assert.equal(await section.locator('[data-epic-section-count]').textContent(), '1');
-    await go(page, '/agents/epics');
+    await page.reload();
     await page.locator('[data-epic-page="2"]').waitFor();
     assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
     assert.equal(await page.locator('[data-epic-row="1"]').isVisible(), false);
+    // The choice is this tab's: another keeps its own, across reloads.
+    const other = await context.newPage();
+    await other.goto(`${url}/agents/epics`);
+    const otherToggle = other.locator('[data-epic-section="closed"] button[aria-expanded]');
+    await other.locator('[data-epic-list="closed"] [data-epic-row="1"]').waitFor();
+    assert.equal(await otherToggle.getAttribute('aria-expanded'), 'true');
+    await other.reload();
+    await other.locator('[data-epic-list="closed"] [data-epic-row="1"]').waitFor();
+    assert.equal(await otherToggle.getAttribute('aria-expanded'), 'true');
+    await other.close();
     // A filter expands it.
     const filter = page.getByRole('searchbox', { name: 'Filter epics' });
     await filter.fill('stor');
     await closed.locator('[data-epic-row="1"]').waitFor();
+    assert.equal(await toggle.isDisabled(), true);
     await filter.fill('');
     await page.locator('[data-epic-row="1"]').waitFor({ state: 'hidden' });
-    // So does a selected closed epic; collapsing then leaves it.
+    // So does a selected closed epic, which stays selected and listed.
     await go(page, '/agents/epics/1');
     await page1.waitFor();
     await closed.locator('[data-epic-row="1"]').waitFor();
-    await toggle.click();
-    await page.waitForURL(/\/agents\/epics$/);
+    assert.equal(await toggle.isDisabled(), true);
+    await toggle.click({ force: true });
+    await settled(page);
+    assert.match(page.url(), /\/agents\/epics\/1$/);
+    await page1.waitFor();
+    assert.equal(await closed.locator('[data-epic-row="1"]').isVisible(), true);
+    // Selecting an open epic collapses it again, and keys skip its epics.
+    await open.locator('[data-epic-row="2"]').getByText('Search').click();
+    await page.waitForURL(/\/agents\/epics\/2$/);
     await page.locator('[data-epic-row="1"]').waitFor({ state: 'hidden' });
+    await page.keyboard.press('ArrowDown');
+    await settled(page);
+    assert.match(page.url(), /\/agents\/epics\/2$/);
     await page.locator('[data-epic-page="2"]').waitFor();
     // Expanded again, keys walk open epics, then closed ones.
     await toggle.click();
-    await closed.locator('[data-epic-row="1"]').getByText('Storage').click();
+    await closed.locator('[data-epic-row="1"]').waitFor();
+    await page.keyboard.press('ArrowDown');
     await page.waitForURL(/\/agents\/epics\/1$/);
     await page1.waitFor();
     await page.keyboard.press('k');

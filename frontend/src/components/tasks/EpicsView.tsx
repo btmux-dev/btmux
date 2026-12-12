@@ -51,12 +51,12 @@ export interface EpicsKeys {
   keyDown: (e: KeyboardEvent<HTMLElement>) => boolean;
 }
 
-// Whether the Closed section is collapsed, per browser.
+// Whether the Closed section is collapsed, per browser tab.
 const CLOSED_COLLAPSED_KEY = 'oodi-epics-closed-collapsed';
 
 function loadClosedCollapsed(): boolean {
   try {
-    return localStorage.getItem(CLOSED_COLLAPSED_KEY) === '1';
+    return sessionStorage.getItem(CLOSED_COLLAPSED_KEY) === '1';
   } catch {
     return false;
   }
@@ -64,8 +64,8 @@ function loadClosedCollapsed(): boolean {
 
 function saveClosedCollapsed(collapsed: boolean) {
   try {
-    if (collapsed) localStorage.setItem(CLOSED_COLLAPSED_KEY, '1');
-    else localStorage.removeItem(CLOSED_COLLAPSED_KEY);
+    if (collapsed) sessionStorage.setItem(CLOSED_COLLAPSED_KEY, '1');
+    else sessionStorage.removeItem(CLOSED_COLLAPSED_KEY);
   } catch {
     // Storage may be unavailable; collapsing still works for this page.
   }
@@ -96,14 +96,13 @@ export function EpicsView({ send, request, onGoToPane, keys, selectedId, onSelec
   const openEpics = matching.filter((epic) => epic.state !== 'closed');
   const closedEpics = matching.filter((epic) => epic.state === 'closed');
   const selectedClosed = closedEpics.some((epic) => epic.id === selectedId);
-  // A filter or a selected closed epic expands the Closed section.
-  const closedShown = !closedCollapsed || filtering || selectedClosed;
+  // A filter or a selected closed epic holds the Closed section open.
+  const closedForced = filtering || selectedClosed;
+  const closedShown = !closedCollapsed || closedForced;
   const ordered = closedShown ? [...openEpics, ...closedEpics] : openEpics;
   const toggleClosed = (open: boolean) => {
     setClosedCollapsed(!open);
     saveClosedCollapsed(!open);
-    // Collapsing hides the selected closed epic too.
-    if (!open && selectedClosed && !filtering) onSelect(null, true);
   };
   const narrow = useMediaQuery(NARROW_QUERY);
   const selectedEpic = epics.find((epic) => epic.id === selectedId);
@@ -210,7 +209,7 @@ export function EpicsView({ send, request, onGoToPane, keys, selectedId, onSelec
       {closedEpics.length > 0 && (
         <Collapsible
           isOpen={closedShown}
-          isDisabled={filtering}
+          isDisabled={closedForced}
           onOpenChange={toggleClosed}
           chevronPosition="start"
           data-epic-section="closed"
@@ -281,7 +280,7 @@ export function EpicsView({ send, request, onGoToPane, keys, selectedId, onSelec
 /** A section's header: its label and count. */
 function SectionHeader({ label, count }: { label: string; count: number }) {
   return (
-    <HStack gap={2} vAlign="center">
+    <HStack as="span" gap={2} vAlign="center">
       <Text type="label">{label}</Text>
       <Text type="supporting" color="secondary" hasTabularNumbers data-epic-section-count>
         {count}
