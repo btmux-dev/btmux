@@ -20,6 +20,10 @@ case "$command" in
   --version)
     echo "multipass   0.0.0+fake"
     ;;
+  version)
+    echo "multipass   1.17.2+fake"
+    echo "multipassd  1.17.2+fake"
+    ;;
   info)
     instance="$1"
     if [ ! -d "$state/instances/$instance" ]; then
@@ -39,6 +43,7 @@ case "$command" in
     fi
     ;;
   launch)
+    image="$1"
     instance=""
     while [ $# -gt 0 ]; do
       [ "$1" = --name ] && instance="$2"
@@ -46,6 +51,13 @@ case "$command" in
       shift
     done
     mkdir -p "$state/instances/$instance"
+    # An image named in fail-image doesn't boot, leaving its instance, as
+    # Multipass does when the VM fails before SSH answers.
+    if [ -f "$state/fail-image" ] && [ "$image" = "$(cat "$state/fail-image")" ]; then
+      echo "Creating $instance"
+      echo "launch failed: Instance shutdown during start" >&2
+      exit 2
+    fi
     echo "Creating $instance"
     echo "Waiting for initialization to complete"
     sleep 2

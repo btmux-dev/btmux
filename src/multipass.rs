@@ -501,7 +501,31 @@ fn stdin_of(bytes: &[u8]) -> Result<Stdio, String> {
 
 /// `multipass launch`, showing its progress until it waits for cloud-init, then
 /// cloud-init's log, where the minutes go.
-fn launch(instance: &str, args: &[&str], input: Stdio) -> Result<(), String> {
+/// A failed `multipass launch`.
+#[derive(Debug)]
+struct LaunchFailure {
+    error: String,
+    /// Multipass reached the instance and waited for cloud-init: the VM
+    /// booted, and a failure is a slow or failed initialization.
+    initializing: bool,
+}
+
+impl From<String> for LaunchFailure {
+    fn from(error: String) -> Self {
+        Self {
+            error,
+            initializing: false,
+        }
+    }
+}
+
+impl From<LaunchFailure> for String {
+    fn from(failure: LaunchFailure) -> Self {
+        failure.error
+    }
+}
+
+fn launch(instance: &str, args: &[&str], input: Stdio) -> Result<(), LaunchFailure> {
     use std::io::{Read, Write};
     let started = Instant::now();
     let mut child = multipass()?
@@ -541,17 +565,21 @@ fn launch(instance: &str, args: &[&str], input: Stdio) -> Result<(), String> {
         let _ = stderr.read_to_string(&mut text);
         text
     });
-    let tail = LogTail::start(instance, waiting);
+    let tail = LogTail::start(instance, waiting.clone());
     let status = child.wait().map_err(|e| e.to_string())?;
     tail.stop(!status.success());
     let _ = forward.join();
     let errors = errors.join().unwrap_or_default();
     if !status.success() {
         let error = errors.trim();
-        return Err(if error.is_empty() {
-            format!("multipass launch failed ({status})")
-        } else {
-            format!("multipass launch: {error}")
+        return Err(LaunchFailure {
+            error: if error.is_empty() {
+                format!("multipass launch failed ({status})")
+            } else {
+                format!("multipass launch: {error}")
+            },
+            // Multipass says so only once SSH answers.
+            initializing: waiting.load(Ordering::Relaxed),
         });
     }
     say(&format!(
@@ -872,7 +900,7 @@ fn say(message: &str) {
 }
 
 /// `multipass launch` of a new instance from `image`.
-fn create(args: &GuestShellArgs, image: &str) -> Result<(), String> {
+fn create(args: &GuestShellArgs, image: &str) -> Result<(), LaunchFailure> {
     let instance = args.instance.as_str();
     // On stdin: snap Multipass can't read the host's /tmp or hidden
     // directories.
@@ -913,6 +941,28 @@ fn create(args: &GuestShellArgs, image: &str) -> Result<(), String> {
 
 /// The image `[multipass] image` defaults to without the agent image.
 const STOCK_IMAGE: &str = "26.04";
+
+/// The image a new instance launches, unless oodi picks its agent image
+/// (`None`): `[multipass] image`, else the stock one under a custom
+/// cloud-init, whose user-data may not write firstboot.disabled, without
+/// which the agent image runs a server of its own.
+fn configured_image(args: &GuestShellArgs) -> Option<&str> {
+    match (&args.image, &args.cloud_init) {
+        (Some(image), _) => Some(image),
+        (None, Some(_)) => Some(STOCK_IMAGE),
+        (None, None) => None,
+    }
+}
+
+/// Whether a failed launch of `image` is retried on the stock image: only
+/// oodi's own choice of the agent image, and only before the VM booted, as
+/// a slow cloud-init keeps its instance.
+fn retries_stock(args: &GuestShellArgs, image: &str, failure: &LaunchFailure) -> bool {
+    args.image.is_none()
+        && args.cloud_init.is_none()
+        && image != STOCK_IMAGE
+        && !failure.initializing
+}
 
 /// The first Multipass that launches `https://` images on macOS.
 const MIN_URL_IMAGE_VERSION: (u32, u32) = (1, 16);
@@ -1031,19 +1081,28 @@ fn prepare(args: &GuestShellArgs) -> Result<(), String> {
             say(&format!(
                 "creating the Multipass instance {instance}; the first one downloads an image and takes a few minutes"
             ));
-            let image = match &args.image {
-                Some(image) => image.clone(),
+            let image = match configured_image(args) {
+                Some(image) => {
+                    if args.image.is_none() {
+                        say(&format!(
+                            "your [multipass] cloud-init runs on the stock {STOCK_IMAGE} image; set image to use oodi's agent image"
+                        ));
+                    }
+                    image.to_string()
+                }
                 None => agent_image(),
             };
             match create(args, &image) {
-                // Nothing was created: the download or the image failed.
-                Err(error)
-                    if args.image.is_none()
-                        && image != STOCK_IMAGE
-                        && info(instance)?.is_none() =>
-                {
+                // A download or boot that failed: anything there is this
+                // attempt's, as the lock is held and there was none.
+                Err(failure) if retries_stock(args, &image, &failure) => {
+                    if info(instance)?.is_some() {
+                        say(&format!("deleting {instance}, which didn't start"));
+                        run(&["delete", "--purge", instance])?;
+                    }
                     say(&format!(
-                        "couldn't launch oodi's agent image ({error}); using the stock {STOCK_IMAGE} image, which takes a few minutes longer"
+                        "couldn't launch oodi's agent image ({}); using the stock {STOCK_IMAGE} image, which takes a few minutes longer",
+                        failure.error
                     ));
                     create(args, STOCK_IMAGE)?;
                 }
@@ -2267,6 +2326,49 @@ mod tests {
         run("1.1");
         assert_eq!(setups(), 3);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Only oodi's own choice of the agent image falls back, and only before
+    /// the VM booted; a custom cloud-init never gets the agent image.
+    #[test]
+    fn retries_only_its_own_image_before_boot() {
+        use clap::Parser;
+        #[derive(Parser)]
+        struct Cli {
+            #[command(flatten)]
+            args: GuestShellArgs,
+        }
+        let args = |image: Option<&str>, cloud_init: Option<&str>| {
+            let mut guest = guest(&["/src/app"]);
+            guest.config.image = image.map(Into::into);
+            guest.config.cloud_init = cloud_init.map(Into::into);
+            let argv = guest.wrapper_args(None, true);
+            Cli::try_parse_from(
+                std::iter::once("guest-shell".to_string()).chain(argv[1..].iter().cloned()),
+            )
+            .unwrap()
+            .args
+        };
+        let url = "https://example.com/oodi-agent.qcow2";
+        let failed = |initializing| LaunchFailure {
+            error: "launch failed".into(),
+            initializing,
+        };
+        let automatic = args(None, None);
+        assert_eq!(configured_image(&automatic), None);
+        assert!(retries_stock(&automatic, url, &failed(false)));
+        assert!(
+            !retries_stock(&automatic, url, &failed(true)),
+            "a slow cloud-init keeps its instance"
+        );
+        assert!(!retries_stock(&automatic, STOCK_IMAGE, &failed(false)));
+        let chosen = args(Some(url), Some("~/cloud-init.yaml"));
+        assert_eq!(configured_image(&chosen), Some(url));
+        assert!(!retries_stock(&chosen, url, &failed(false)));
+        // Not the agent image, whose server it may not turn off.
+        let custom = args(None, Some("~/cloud-init.yaml"));
+        assert_eq!(configured_image(&custom), Some(STOCK_IMAGE));
+        assert!(!retries_stock(&custom, url, &failed(false)));
     }
 
     #[test]
