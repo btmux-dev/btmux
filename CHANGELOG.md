@@ -8,6 +8,12 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Added
+
+- `OODI_PUBLIC_URLS` in the agent VM image's `/etc/oodi/firstboot.env`
+  allows extra browser addresses, such as `http://localhost:18004` for an
+  `ssh -L 18004:localhost:8004` forward when your own oodi uses port 8004.
+
 ### Changed
 
 - The agent VM image serves oodi over HTTPS on your tailnet once you log

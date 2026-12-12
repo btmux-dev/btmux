@@ -3,8 +3,9 @@
 # service (reinstalled when the VM's address changed) and prints where it
 # serves, then installs the agents until that succeeds once. Does nothing with
 # /etc/oodi/firstboot.disabled (sandboxes, `just vm`). /etc/oodi/firstboot.env
-# may set TAILSCALE_AUTHKEY (join the tailnet) and OODI_CONNECT_INVITE
-# (register with oodi connect). On the tailnet, by the key or a `sudo
+# may set TAILSCALE_AUTHKEY (join the tailnet), OODI_CONNECT_INVITE
+# (register with oodi connect), and OODI_PUBLIC_URLS (space-separated extra
+# browser addresses, such as a forwarded port's). On the tailnet, by the key or a `sudo
 # tailscale up`, oodi serves only there.
 set -uo pipefail
 
@@ -20,6 +21,7 @@ if [[ -e /etc/oodi/firstboot.disabled ]]; then
 fi
 TAILSCALE_AUTHKEY=''
 OODI_CONNECT_INVITE=''
+OODI_PUBLIC_URLS=''
 if [[ -r /etc/oodi/firstboot.env ]]; then
     set -a
     # shellcheck disable=SC1091
@@ -131,6 +133,10 @@ else
         args+=(--public-url "$url")
     done
 fi
+read -ra extra <<<"$OODI_PUBLIC_URLS"
+for url in "${extra[@]}"; do
+    args+=(--public-url "$url")
+done
 
 # (Re)install and restart the service when its arguments changed (a new
 # address), unless someone replaced the unit this script wrote: `oodi
@@ -210,6 +216,7 @@ if [[ -n "$OODI_CONNECT_INVITE" && ! -e "$oodi_state/state.connect" ]]; then
         say "oodi connect failed; it's tried again at the next boot"
 fi
 
+urls+=("${extra[@]}")
 # No address yet (no network); a forwarded port still reaches it.
 ((${#urls[@]})) || urls=("http://localhost:$port (with port $port forwarded)")
 
