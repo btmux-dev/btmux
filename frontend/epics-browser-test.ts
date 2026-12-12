@@ -922,7 +922,12 @@ try {
     assert(await focused('[data-agent-section="detail"]'));
     assert((await hinted()).includes('p: start planner'));
 
-    // x closes (after asking) and reopens.
+    // x closes (after asking) and reopens. Refused, focus goes back to the detail it came from.
+    await press('x');
+    await confirm.getByText('Close E3?').waitFor();
+    await press('Escape');
+    await confirm.waitFor({ state: 'hidden' });
+    assert(await focused('[data-agent-section="detail"]'), 'Escape gives focus back to the detail');
     await press('x');
     await confirm.getByText('Close E3?').waitFor();
     await press('y');

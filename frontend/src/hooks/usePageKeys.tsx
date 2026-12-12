@@ -79,6 +79,8 @@ export function usePageKeys<C>(
   const [asking, setAsking] = useState<Asking<C> | null>(null);
   // What had focus when the confirmation opened.
   const opener = useRef<HTMLElement | null>(null);
+  // Whether a confirmation is open and not yet closed.
+  const asked = useRef(false);
   const fallbackRef = useRef(fallback);
   fallbackRef.current = fallback;
 
@@ -89,6 +91,7 @@ export function usePageKeys<C>(
     if (!entry || !applies(entry, scoped)) return false;
     if (entry.confirm) {
       opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      asked.current = true;
       setAsking({ action, overrides, subject: entry.confirm(scoped).subject });
       return true;
     }
@@ -116,9 +119,15 @@ export function usePageKeys<C>(
   const spec = entry?.confirm && scoped && applies(entry, scoped) ? entry.confirm(scoped) : null;
   const shownSpec = spec && spec.subject === asking?.subject ? spec : null;
   useEffect(() => {
-    if (asking && !shownSpec) setAsking(null);
+    if (!asking || shownSpec) return;
+    // Its subject went away.
+    asked.current = false;
+    setAsking(null);
   }, [asking, shownSpec]);
   const close = useCallback(() => {
+    // Once: Escape may close it both by key and by the dialog's cancel.
+    if (!asked.current) return;
+    asked.current = false;
     setAsking(null);
     const was = opener.current;
     opener.current = null;
