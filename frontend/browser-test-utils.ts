@@ -105,6 +105,55 @@ export async function settled(page: Page, timeout = 30_000) {
   );
 }
 
+/** Buttons that aren't actions anywhere: info tips, form fields, and what an agent's terminal, chat, or an editor holds. */
+const NOT_ACTIONS = [
+  'button[aria-label^="About "]',
+  '[role="combobox"]',
+  // Selectors' triggers.
+  'button[aria-haspopup="listbox"]',
+  'button[aria-haspopup="dialog"]',
+  '[role="switch"]',
+  '[data-agent-filter] button',
+  '[data-task-agent] button',
+  '[data-page-editor] button',
+];
+
+/**
+ * Assert that every visible button in the Agents view's shown page carries
+ * `data-agent-action` (on itself or the row around it) naming an action in
+ * the page's key table (`lib/agentKeys.ts`, through the test hook), so every
+ * button has a key. Buttons matching `exempt` (CSS selectors), and those
+ * that are never actions, are skipped. Returns the actions found.
+ */
+export async function expectActionKeys(page: Page, { exempt = [] }: { exempt?: string[] } = {}) {
+  const result = await page.evaluate(
+    (skip) => {
+      const table = (window as { __oodiPageKeys?: () => { action: string }[] | null }).__oodiPageKeys?.();
+      if (!table) return { error: 'the shown page has no key table' };
+      const actions = new Set(table.map((entry) => entry.action));
+      const panel = [...document.querySelectorAll<HTMLElement>('[data-agents-view] [data-tab-panel]')].find((el) =>
+        el.checkVisibility(),
+      );
+      if (!panel) return { error: 'no page is shown' };
+      const found = new Set<string>();
+      const problems: string[] = [];
+      for (const button of panel.querySelectorAll<HTMLElement>('button, [role="button"]')) {
+        if (!button.checkVisibility() || skip.some((selector) => button.matches(selector))) continue;
+        const name = button.getAttribute('aria-label') || button.textContent?.trim() || button.outerHTML.slice(0, 80);
+        const action = button.closest('[data-agent-action]')?.getAttribute('data-agent-action');
+        if (!action) problems.push(`"${name}" has no data-agent-action`);
+        else if (!actions.has(action)) problems.push(`"${name}"'s action ${action} isn't in the page's key table`);
+        else found.add(action);
+      }
+      return { problems, found: [...found] };
+    },
+    [...NOT_ACTIONS, ...exempt],
+  );
+  if ('error' in result) throw new Error(`expectActionKeys: ${result.error}`);
+  if (result.problems.length) throw new Error(`expectActionKeys:\n${result.problems.join('\n')}`);
+  return result.found;
+}
+
 /**
  * Send a control command on the page's socket and wait for its result, whose
  * broadcasts the page has applied by then. Throws the command's error.
