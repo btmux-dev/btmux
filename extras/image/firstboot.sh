@@ -3,8 +3,9 @@
 # service (reinstalled when the VM's address changed) and prints where it
 # serves, then installs the agents until that succeeds once. Does nothing with
 # /etc/oodi/firstboot.disabled (sandboxes, `just vm`). /etc/oodi/firstboot.env
-# may set TAILSCALE_AUTHKEY (serve on the tailnet only) and
-# OODI_CONNECT_INVITE (register with oodi connect).
+# may set TAILSCALE_AUTHKEY (join the tailnet) and OODI_CONNECT_INVITE
+# (register with oodi connect). On the tailnet, by the key or a `sudo
+# tailscale up`, oodi serves only there.
 set -uo pipefail
 
 user=ubuntu
@@ -75,10 +76,31 @@ if [[ -n "$TAILSCALE_AUTHKEY" && ! -e "$state/tailscale.done" ]]; then
     fi
 fi
 
+# Logged in to a tailnet, by the key or an interactive `tailscale up`.
+# tailscaled starts in NoState or Starting while it reaches the control
+# server; NeedsLogin, NeedsMachineAuth, and Stopped won't change by
+# themselves.
+tailnet=''
+if [[ -n "$TAILSCALE_AUTHKEY" ]]; then
+    tailnet=1
+elif command -v tailscale >/dev/null; then
+    for _ in $(seq 30); do
+        backend="$(tailscale status --json 2>/dev/null | jq -r '.BackendState // empty' 2>/dev/null)"
+        [[ "$backend" == Running ]] && { tailnet=1; break; }
+        [[ -z "$backend" || "$backend" == NoState || "$backend" == Starting ]] || break
+        sleep 1
+    done
+    if [[ -n "$tailnet" ]]; then
+        # oodi runs `tailscale serve` as the user, which needs the operator.
+        tailscale set --operator="$user" ||
+            say "couldn't make $user Tailscale's operator; oodi may not serve on the tailnet"
+    fi
+fi
+
 # Where oodi listens and which origins it allows: loopback, served on the
 # tailnet with --tailscale, else every IPv4 address of the machine.
 lan=()
-if [[ -n "$TAILSCALE_AUTHKEY" ]]; then
+if [[ -n "$tailnet" ]]; then
     args=(--host 127.0.0.1 --port "$port" --tailscale)
 else
     args=(--host 0.0.0.0 --port "$port")
@@ -132,7 +154,7 @@ fi
 [[ -z "$changed" ]] || printf '%s' "${args[*]}" >"$state/args"
 
 urls=("${lan[@]}")
-if [[ -n "$TAILSCALE_AUTHKEY" ]]; then
+if [[ -n "$tailnet" ]]; then
     # Serving once Tailscale has a certificate for the machine.
     serving=''
     for _ in $(seq 60); do

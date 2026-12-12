@@ -88,6 +88,25 @@ allows that one instead.
 
 Log in to each agent from an oodi pane.
 
+### Serve it over HTTPS
+
+Browsers block the clipboard, notifications, and WebGPU on a plain
+`http://` address other than `localhost`, so copy and paste, agent
+notifications, and shader wallpapers don't work over the VM's LAN address.
+Serve oodi over HTTPS with Tailscale instead, either way:
+
+- **Log in from the VM.** In an oodi pane (or over `ssh`), run
+  `sudo tailscale up --operator=ubuntu` and open the link it prints. Then
+  run `sudo systemctl restart oodi-firstboot`, or reboot.
+- **Give an auth key** in `TAILSCALE_AUTHKEY` (see [Options](#options)), so
+  the VM joins your tailnet on its first boot.
+
+Either way, oodi then serves only on your tailnet, at
+`https://<machine>.<tailnet>.ts.net:8004`, which the console and message of
+the day show. Your tailnet needs HTTPS certificates turned on.
+[oodi connect](../features/remote-access.mdx) and a port forward to
+`localhost` give a secure context too.
+
 ### QEMU
 
 QEMU's user networking hides the VM's address, so forward port 8004 and
@@ -128,20 +147,36 @@ slow.
 
 ### Multipass
 
+The VM's Multipass address is plain HTTP, so serve it
+[over HTTPS](#serve-it-over-https) with Tailscale: put your auth key in
+user-data (see [Options](#options)) and add `--cloud-init user-data.yaml`,
+or once it's up, run `multipass exec agents -- sudo tailscale up
+--operator=ubuntu`, open the link it prints, and restart
+`oodi-firstboot` as below.
+
 ```sh
 multipass launch file://$PWD/oodi-agent-ubuntu-26.04-arm64.qcow2 \
   --name agents --cpus 4 --memory 8G --disk 40G
 ```
 
 `multipass launch` returns once cloud-init is done, before oodi has started.
-This waits up to two minutes for the address and token:
+This waits up to two minutes for the address and token, retrying while the
+VM isn't reachable yet:
 
 ```sh
-multipass exec agents -- sudo sh -c \
-  'for i in $(seq 60); do [ -s /etc/issue.d/oodi.issue ] && exec cat /etc/issue.d/oodi.issue; sleep 2; done; exit 1'
+for i in $(seq 60); do
+  multipass exec agents -- sudo cat /etc/issue.d/oodi.issue 2>/dev/null |
+    grep . && break
+  sleep 2
+done
 ```
 
-To set [options](#options), add `--cloud-init user-data.yaml`.
+After `tailscale up`, switch oodi to the tailnet and show its new address:
+
+```sh
+multipass exec agents -- sudo systemctl restart oodi-firstboot
+multipass exec agents -- sudo cat /etc/issue.d/oodi.issue
+```
 
 ### Proxmox
 
@@ -205,7 +240,7 @@ write_files:
 
 | Variable | Effect |
 | --- | --- |
-| `TAILSCALE_AUTHKEY` | Joins your tailnet and serves oodi only there, over HTTPS (`--tailscale`), at `https://<machine>.<tailnet>.ts.net:8004`. Your tailnet needs HTTPS certificates turned on. If joining fails, oodi serves only inside the VM; fix the key and reboot. |
+| `TAILSCALE_AUTHKEY` | Joins your tailnet and serves oodi only there, over HTTPS (`--tailscale`), at `https://<machine>.<tailnet>.ts.net:8004`. Your tailnet needs HTTPS certificates turned on. If joining fails, oodi serves only inside the VM; fix the key and reboot. Without it, a VM you log in with `sudo tailscale up` serves there too. |
 | `OODI_CONNECT_INVITE` | Registers the machine with [oodi connect](../features/remote-access.mdx). Setting it agrees to Let's Encrypt's Subscriber Agreement for the machine's certificate. The console then shows a link to enroll a passkey, valid for 5 minutes; run `oodi connect-enroll` in the VM for another. |
 
 To use the image without oodi's server, such as for your own setup, create
@@ -214,10 +249,10 @@ nothing. Sandboxed sessions and `just vm` do this.
 
 ## Limits
 
-- Over plain HTTP on an address other than `localhost`, VS Code's webviews
-  (Markdown preview, extension pages) don't load, as browsers allow them only
-  in secure contexts. Use Tailscale, oodi connect, or a port forward to
-  `localhost`.
+- Over plain HTTP on an address other than `localhost`, the clipboard,
+  notifications, WebGPU, and VS Code's webviews (Markdown preview, extension
+  pages) don't work, as browsers allow them only in secure contexts.
+  [Serve it over HTTPS](#serve-it-over-https).
 - Chromium has no CJK fonts.
 
 ## Internals
@@ -239,7 +274,11 @@ boot, after cloud-init if it runs; it works with cloud-init disabled, as it
 is when a hypervisor gives no datasource. Each time, it grows the root
 partition, makes missing SSH host keys, turns on linger for `ubuntu`, and
 reinstalls and restarts oodi's user service (`oodi install`) when its
-addresses changed, unless you replaced that service. Once oodi answers, it
+addresses changed, unless you replaced that service. It serves with
+`--tailscale` on loopback when `TAILSCALE_AUTHKEY` is set or `tailscale
+status` reports the machine logged in (`BackendState` `Running`, waiting up
+to 30 s while tailscaled starts), and then makes `ubuntu` Tailscale's
+operator, so oodi can run `tailscale serve`. Once oodi answers, it
 writes the address and token to the console, `/etc/issue.d/oodi.issue`, and
 `/var/lib/oodi/urls`, which `/etc/update-motd.d/90-oodi` reads. Then it
 installs the agents (`install-agents.sh`) and oodi's agent hooks, at every
