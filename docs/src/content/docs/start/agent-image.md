@@ -121,8 +121,9 @@ the day show. Your tailnet needs HTTPS certificates turned on.
 ### QEMU
 
 QEMU's user networking hides the VM's address, so forward port 8004 and
-open `http://localhost:8004`. The forwarded port must be 8004, as oodi
-checks the browser's address.
+open `http://localhost:8004`. To forward another port, add its address to
+`OODI_PUBLIC_URLS` (see [Options](#options)), as oodi checks the browser's
+address.
 
 ```sh
 qemu-img create -f qcow2 -F qcow2 -b oodi-agent-ubuntu-26.04-arm64.qcow2 vm.qcow2 60G
@@ -251,12 +252,14 @@ write_files:
     content: |
       TAILSCALE_AUTHKEY=tskey-auth-…
       OODI_CONNECT_INVITE=…
+      OODI_PUBLIC_URLS=http://localhost:18004
 ```
 
 | Variable | Effect |
 | --- | --- |
 | `TAILSCALE_AUTHKEY` | Joins your tailnet and serves oodi only there, over HTTPS (`--tailscale`), at `https://<machine>.<tailnet>.ts.net:8004`. Your tailnet needs HTTPS certificates turned on. If joining fails, oodi serves only inside the VM; fix the key and reboot. Without it, a VM you log in with `sudo tailscale up` serves there too. |
 | `OODI_CONNECT_INVITE` | Registers the machine with [oodi connect](../features/remote-access.mdx). Setting it agrees to Let's Encrypt's Subscriber Agreement for the machine's certificate. The console then shows a link to enroll a passkey, valid for 5 minutes; run `oodi connect-enroll` in the VM for another. |
+| `OODI_PUBLIC_URLS` | Extra browser addresses for oodi to allow (`--public-url`); quote several, separated by spaces: `OODI_PUBLIC_URLS="http://localhost:18004 http://vm.example:8004"`. Each must be an `http://` or `https://` origin without a path; others are skipped. oodi allows only the addresses it serves at, so a port forwarded to another port needs one: with `OODI_PUBLIC_URLS=http://localhost:18004`, `ssh -L 18004:localhost:8004 ubuntu@<vm>` lets you open `http://localhost:18004` while your own oodi uses 8004, also when oodi serves on your tailnet. Both oodis name their sign-in cookie after port 8004, and browsers share cookies across a host's ports, so signing in to one signs you out of the other; to use both in one browser, open the VM's at another host name, such as `http://127.0.0.1:18004` (with that in `OODI_PUBLIC_URLS`). After changing it in the VM, run `sudo systemctl restart oodi-firstboot`. The console shows these addresses only once oodi's service runs with them, not when you replaced the service. |
 
 To use the image without oodi's server, such as for your own setup, create
 `/etc/oodi/firstboot.disabled` in user-data; the first boot then does
@@ -290,7 +293,7 @@ boot, after cloud-init if it runs; it works with cloud-init disabled, as it
 is when a hypervisor gives no datasource. Each time, it grows the root
 partition, makes missing SSH host keys, turns on linger for `ubuntu`, and
 reinstalls and restarts oodi's user service (`oodi install`) when its
-addresses changed, unless you replaced that service. It serves with
+addresses (including `OODI_PUBLIC_URLS`) changed, unless you replaced that service, and again at the next boot when that server didn't answer. It serves with
 `--tailscale` on loopback when `TAILSCALE_AUTHKEY` is set or `tailscale
 status` reports the machine logged in (`BackendState` `Running`, waiting up
 to 30 s while tailscaled starts), and then makes `ubuntu` Tailscale's
