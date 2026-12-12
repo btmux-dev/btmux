@@ -97,7 +97,8 @@ elif command -v tailscale >/dev/null; then
     Running) tailnet=1 ;;
     NeedsLogin | NeedsMachineAuth | Stopped) ;;
     *)
-        if [[ "$(cat "$state/args" 2>/dev/null)" == *--tailscale* ]]; then
+        # The unit's arguments, joined by spaces, which URLs lack.
+        if [[ " $(cat "$state/installed" 2>/dev/null) " == *" --tailscale "* ]]; then
             say "Tailscale's state is ${backend:-unknown}; keeping oodi on the tailnet"
             tailnet=1
         fi
@@ -133,9 +134,17 @@ else
         args+=(--public-url "$url")
     done
 fi
-read -ra extra <<<"$OODI_PUBLIC_URLS"
-for url in "${extra[@]}"; do
-    args+=(--public-url "$url")
+# An origin oodi refuses would stop it from starting, so skip those (as
+# oodi's parse_origin: no credentials, path, query, or fragment).
+extra=()
+read -ra configured <<<"$OODI_PUBLIC_URLS"
+for url in "${configured[@]}"; do
+    if [[ "$url" =~ ^https?://[^/?#@]+/?$ ]]; then
+        extra+=("$url")
+        args+=(--public-url "$url")
+    else
+        say "ignoring $url in OODI_PUBLIC_URLS: not an http(s) origin without a path"
+    fi
 done
 
 # (Re)install and restart the service when its arguments changed (a new
@@ -151,6 +160,10 @@ if [[ ! -e "$state/service" || "$(exec_start)" == "$(cat "$state/service")" ]]; 
         if as_user "oodi ${args[*]@Q} install >/dev/null"; then
             # This script's unit now, even if it fails to start.
             exec_start >"$state/service"
+            # Applied ($state/args) only once the new server answers, so a
+            # failed start is retried even with the last working arguments.
+            printf '%s' "${args[*]}" >"$state/installed"
+            rm -f "$state/args"
             if ! as_user "systemctl --user restart oodi.service"; then
                 say "couldn't restart oodi's service; see journalctl --user -u oodi as $user"
                 exit 1
@@ -216,7 +229,16 @@ if [[ -n "$OODI_CONNECT_INVITE" && ! -e "$oodi_state/state.connect" ]]; then
         say "oodi connect failed; it's tried again at the next boot"
 fi
 
-urls+=("${extra[@]}")
+# The extra addresses only when the running unit is this script's with
+# these arguments, not one replaced or left by a failed install.
+if ((${#extra[@]})); then
+    if [[ "$(cat "$state/args" 2>/dev/null)" == "${args[*]}" &&
+        "$(exec_start)" == "$(cat "$state/service" 2>/dev/null)" ]]; then
+        urls+=("${extra[@]}")
+    else
+        say "oodi's service doesn't run with OODI_PUBLIC_URLS; not showing them"
+    fi
+fi
 # No address yet (no network); a forwarded port still reaches it.
 ((${#urls[@]})) || urls=("http://localhost:$port (with port $port forwarded)")
 
