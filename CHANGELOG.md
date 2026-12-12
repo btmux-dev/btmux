@@ -25,6 +25,9 @@ actions, saved state, and API types can change in any release.
 
 ### Changed
 
+- The Epics page lists epics in Open and Closed sections, like the Tasks
+  page's groups; Closed collapses from its header, remembered per browser tab,
+  replacing the Show closed epics button.
 - The side nav's tailnet button is now an icon among those at its
   bottom, between Pause animations and Settings, with no text beside it;
   a dimmed icon, a warning dot, and its tooltip show its state
