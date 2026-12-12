@@ -1433,10 +1433,7 @@ try {
       await settled(page);
       const room = await navBody.evaluate((el) => el.clientHeight);
       const least = collapsedNav && tailscale ? 88 : 120;
-      assert(
-        room >= least,
-        `the nav body has ${room}px at 1000x320 (collapsed: ${collapsedNav}, tailnet: ${!!tailscale})`,
-      );
+      assert(room >= least, `the nav body has ${room}px at 1000x320 (collapsed: ${collapsedNav}, tailnet: ${!!tailscale})`);
     }
     await page.setViewportSize({ width: 1440, height: 900 });
     await waitForAsync(page, () => {
@@ -1505,15 +1502,11 @@ try {
     return {
       bars: bars.length,
       right: Math.max(...bars.map((bar) => bar.right)),
-      memory: document.querySelector('[role="meter"][aria-label="Memory"] div[aria-hidden]')!.getBoundingClientRect()
-        .right,
+      memory: document.querySelector('[role="meter"][aria-label="Memory"] div[aria-hidden]')!.getBoundingClientRect().right,
     };
   });
   assert.equal(fewPlot.bars, 8);
-  assert(
-    Math.abs(fewPlot.right - fewPlot.memory) <= 2,
-    `the CPU plot ends short of the memory meter: ${JSON.stringify(fewPlot)}`,
-  );
+  assert(Math.abs(fewPlot.right - fewPlot.memory) <= 2, `the CPU plot ends short of the memory meter: ${JSON.stringify(fewPlot)}`);
   await few.close();
 
   // On narrow screens the nav is a drawer: a page picked there takes the keyboard
@@ -1526,11 +1519,7 @@ try {
   const drawer = page.locator('dialog.btm-side-nav');
   await menu.click();
   await drawer.locator('[data-frame-status]').waitFor();
-  assert.equal(
-    await drawer.locator('[data-frame-status] + .btm-nav-body, .btm-nav-body ~ [data-frame-status]').count(),
-    0,
-    'the drawer scrolls the status',
-  );
+  assert.equal(await drawer.locator('[data-frame-status] + .btm-nav-body, .btm-nav-body ~ [data-frame-status]').count(), 0, 'the drawer scrolls the status');
   await drawer.locator('a[data-agents-page="epics"]').focus();
   await page.keyboard.press('Enter');
   await page.waitForURL(/\/agents\/epics$/);
