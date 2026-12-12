@@ -28,7 +28,7 @@ Later panes reuse the VM and start it if needed.
 The image is this oodi release's, or the latest release's when this one has
 none (a development build, or a release whose images aren't uploaded yet).
 When Multipass can't launch it (Multipass before 1.16 on macOS) or the
-download fails, the pane says so and oodi uses Ubuntu's stock 26.04 image
+download or boot fails, the pane says so and oodi uses Ubuntu's stock 26.04 image
 instead, installing everything, which takes a few minutes longer. Claude
 Code, Antigravity CLI, and Grok Build install when the VM is created either
 way, as they aren't in the image.
@@ -114,7 +114,7 @@ instance lacks (like `starship init`) fails there; install them with your own
 ```toml
 [multipass]
 instance = "oodi-sandbox"   # default; other profiles append "-<profile>"
-image = "26.04"    # default: oodi's agent image
+# image = "26.04"  # uncomment for Ubuntu's stock image; default: oodi's agent image
 cpus = 4
 memory = "8G"
 disk = "40G"
@@ -130,9 +130,10 @@ oodi-sandbox`); the next sandboxed pane creates it again.
 A `cloud-init` of your own replaces oodi's, which runs
 [`provision.sh` and `install-agents.sh`](https://github.com/oodi-dev/oodi/tree/main/extras/image)
 as root; run them from yours to keep the tools above.
-On the agent image (the default `image`), write
-`/etc/oodi/firstboot.disabled` from yours too, so the instance doesn't run
-an oodi server of its own.
+With a `cloud-init` of your own, the default `image` is Ubuntu's stock 26.04,
+not the agent image. To use the agent image with it, set `image` to its URL
+and write `/etc/oodi/firstboot.disabled` from yours, so the instance doesn't
+run an oodi server of its own.
 
 An `image` of your own (a release like `24.04`, a `file://` or `https://`
 URL) is launched as it is, with no fallback.
