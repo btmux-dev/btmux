@@ -74,6 +74,8 @@ const UNAVAILABLE_EDITOR: Record<string, (config: ClientConfig | null) => boolea
   'shut-down-neovim': (config) => !config?.editors.includes('neovim'),
   'shut-down-vscode': (config) => !config?.editors.includes('vscode'),
   browser: (config) => !config?.browser,
+  // Only members sign in; elsewhere the token does.
+  'sign-out': (config) => !config?.team_url,
 };
 
 /** A palette entry, with the keys that run it without the prefix. */

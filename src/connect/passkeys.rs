@@ -569,10 +569,11 @@ fn too_many_passkeys() -> Refusal {
 }
 
 /// A refused ceremony step, with a message the page shows.
-pub struct Refusal(StatusCode, String);
+#[derive(Debug)]
+pub struct Refusal(pub StatusCode, pub String);
 
 impl Refusal {
-    fn unauthorized(message: &str) -> Self {
+    pub fn unauthorized(message: &str) -> Self {
         Self(StatusCode::UNAUTHORIZED, message.into())
     }
 }
@@ -593,7 +594,7 @@ impl IntoResponse for Refusal {
     }
 }
 
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -604,13 +605,18 @@ const PAGE_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'uns
     connect-src 'self'; img-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'";
 
 /// A sign-in page: no inline script, nothing framed, nothing cached.
-fn page(title: &str, body: &str) -> Response {
+pub(crate) fn page(title: &str, body: &str) -> Response {
+    page_with(title, "", body)
+}
+
+/// `page`, with attributes on `<main>` (`data-*` endpoints for `signin.js`).
+pub(crate) fn page_with(title: &str, main: &str, body: &str) -> Response {
     let html = format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
          <title>{title} · oodi</title><style>{STYLE}</style>\
          <script src=\"/connect/signin.js\" defer></script></head>\
-         <body><main>{body}<p id=\"status\" role=\"status\"></p></main></body></html>"
+         <body><main{main}>{body}<p id=\"status\" role=\"status\"></p></main></body></html>"
     );
     (
         [
@@ -630,7 +636,10 @@ const STYLE: &str = "body{font:16px/1.5 system-ui,sans-serif;margin:0;min-height
     main{max-width:26rem;padding:1.5rem}h1{font-size:1.4rem;margin:0 0 .5rem}\
     button{font:inherit;padding:.6rem 1.1rem;border-radius:.5rem;border:0;\
     background:#3b6fd8;color:#fff;cursor:pointer}button:disabled{opacity:.6}\
-    #status{min-height:1.5em;opacity:.8}code{font-size:.9em}";
+    #status{min-height:1.5em;opacity:.8}code{font-size:.9em}\
+    label{display:block;margin:0 0 .8rem}input{display:block;width:100%;box-sizing:border-box;\
+    font:inherit;margin-top:.25rem;padding:.45rem .6rem;border-radius:.4rem;border:1px solid #8888;\
+    background:transparent;color:inherit}[hidden]{display:none}";
 
 /// Paths a relayed browser reaches before signing in.
 pub fn public_route(method: &axum::http::Method, path: &str) -> bool {
@@ -653,6 +662,14 @@ pub fn public_route(method: &axum::http::Method, path: &str) -> bool {
 }
 
 fn passkeys(auth: &Auth) -> Result<&Arc<Passkeys>, Refusal> {
+    // Members have passkeys of their own there. Signing out everywhere would
+    // also rotate `state.session-key`, which team sessions are signed under.
+    if crate::team::get().is_some() {
+        return Err(Refusal(
+            StatusCode::CONFLICT,
+            "Team mode is on: members sign in with their own passkeys at the team URL.".into(),
+        ));
+    }
     auth.passkeys()
         .ok_or_else(|| Refusal(StatusCode::NOT_FOUND, "oodi connect isn't set up.".into()))
 }
@@ -687,7 +704,7 @@ fn require_fresh(session: Option<Extension<RelayedSession>>) -> Result<(), Refus
 }
 
 /// A short name for the device a passkey was made on.
-fn device_label(headers: &HeaderMap) -> String {
+pub(crate) fn device_label(headers: &HeaderMap) -> String {
     let agent = headers
         .get(header::USER_AGENT)
         .and_then(|v| v.to_str().ok())
@@ -781,6 +798,10 @@ pub fn routes(auth: Arc<Auth>) -> Router {
         .route(
             "/connect/login",
             get(|State(auth): State<Arc<Auth>>| async move {
+                // Team mode signs members in here instead.
+                if let Some(team) = crate::team::get() {
+                    return Ok(team.login_page());
+                }
                 Ok::<_, Refusal>(passkeys(&auth)?.login_page())
             }),
         )

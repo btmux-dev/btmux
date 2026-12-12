@@ -65,6 +65,15 @@ export default defineConfig({
         target: backend,
         changeOrigin: true,
       },
+      // Passkey sign-in pages and ceremonies (oodi connect, team mode).
+      '/connect': {
+        target: backend,
+        changeOrigin: true,
+      },
+      '/team/': {
+        target: backend,
+        changeOrigin: true,
+      },
       // Exactly the pairing links of the tailnet QR code.
       '^/pair(\\?|$)': {
         target: backend,

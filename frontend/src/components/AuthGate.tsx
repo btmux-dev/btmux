@@ -5,6 +5,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Layout, LayoutContent } from '@astryxdesign/core/Layout';
+import { signInPath } from '../lib/signIn';
 
 // auth.rs answers 403 when Host/Origin isn't an allowed authority.
 function failureMessage(status: number) {
@@ -14,12 +15,12 @@ function failureMessage(status: number) {
 }
 
 /**
- * Over an oodi connect relay the token doesn't work; the server answers a page
- * load with its passkey sign-in page instead, so reload into it.
+ * Over an oodi connect relay, and in team mode, browsers sign in with a
+ * passkey on the server's own page, which comes back here after.
  */
 export function needsPasskey(response: Response): boolean {
   if (response.status !== 401 || response.headers.get('x-oodi-login') !== 'passkey') return false;
-  location.reload();
+  location.replace(signInPath());
   return true;
 }
 

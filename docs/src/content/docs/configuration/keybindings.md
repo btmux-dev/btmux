@@ -48,7 +48,7 @@ modifiers. Setting a key replaces the action's default binding.
 | `m`                     | `toggle-latex`                         |
 | `?` `:`                 | `list-keys`, `command-palette`         |
 
-`panes` (back to the Panes view from the Agents view), `new-workspace`, `new-epic`, `editor-native`, `editor-neovim`, `editor-vscode`, `toggle-chat`, `dismiss-notifications`, and `toggle-key-overlay`
+`panes` (back to the Panes view from the Agents view), `new-workspace`, `new-epic`, `editor-native`, `editor-neovim`, `editor-vscode`, `toggle-chat`, `dismiss-notifications`, `toggle-key-overlay`, and `sign-out` (team mode)
 (the [key overlay](../features/key-overlay.md)) are unbound, as are the
 [native editor](../features/native-editor.md#actions)'s `editor-*` actions.
 Every action is also in the command palette. An action oodi doesn't know

@@ -18,7 +18,7 @@ const help = (...args) =>
 
 // Sections in reading order; a command not listed here fails the run.
 const groups = {
-  "Service and upgrades": ["install", "uninstall", "restart", "upgrade", "connect", "version"],
+  "Service and upgrades": ["install", "uninstall", "restart", "upgrade", "connect", "team-setup", "version"],
   "Agents": ["claude", "codex", "grok", "chat", "skill", "agents", "wait", "prompt", "task", "workspace", "epic", "events"],
   "From a pane": ["open-editor", "popup", "pick", "fzf", "confirm", "input", "send-notification"],
   "Sessions, windows, and panes": [

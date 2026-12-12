@@ -177,6 +177,7 @@ const UNBOUND_ACTIONS: &[&str] = &[
     "shut-down-vscode",
     "toggle-chat",
     "dismiss-notifications",
+    "sign-out",
     "new-workspace",
     "new-epic",
     // The native editor's commands (`EDITOR_COMMANDS` in `registry.ts`).
@@ -702,6 +703,13 @@ pub enum SubCommand {
     /// List oodi connect passkeys, remove one, or sign out every relayed browser.
     #[command(hide = true)]
     ConnectPasskeys(crate::connect::passkeys::PasskeysArgs),
+    /// Print a one-time link that sets up team mode's first admin at the
+    /// team URL, where the access token can't be used (oodi connect).
+    TeamSetup,
+    /// Add team members whose passkeys an authenticator already holds, read
+    /// as JSON from stdin, before the server starts (browser tests).
+    #[command(hide = true)]
+    TeamSeed(crate::team::SeedArgs),
 }
 
 /// The oodi version, taken from `Cargo.toml` at compile time. Shown by the
@@ -1585,6 +1593,8 @@ pub struct FileConfig {
     pub log: LogConfig,
     /// OS notification preferences.
     pub notifications: NotificationConfig,
+    /// Team mode: members sign in with passkeys at `url`.
+    pub team: TeamConfig,
 }
 
 impl Default for FileConfig {
@@ -1650,8 +1660,113 @@ impl Default for FileConfig {
             resolved_colors_light: None,
             log: LogConfig::default(),
             notifications: NotificationConfig::default(),
+            team: TeamConfig::default(),
         }
     }
+}
+
+/// `[team]`: team mode, where each member signs in as themselves with a
+/// passkey. On when `url` is set; read when oodi starts.
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
+pub struct TeamConfig {
+    /// The team's address, which passkeys are bound to: an `https://`
+    /// origin, or `http://localhost` (tests).
+    #[serde(deserialize_with = "team_url")]
+    pub url: Option<String>,
+}
+
+fn team_url<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    let url = String::deserialize(deserializer)?;
+    parse_team_url(&url)
+        .map(Some)
+        .map_err(serde::de::Error::custom)
+}
+
+/// Reads config.toml once at startup: the config, and `[team] url`, which
+/// decides how browsers sign in, so it fails closed. A file that won't load
+/// still yields its team URL when it parses as TOML; an invalid team URL is
+/// an error. When it exists but can't be read or parsed and `team_was_on` (a
+/// users store exists), it's an error too, so a mistake elsewhere can't turn team mode off
+/// and let the token sign browsers in again; oodi must not start.
+pub async fn load_at_startup(
+    path: &std::path::Path,
+    team_was_on: bool,
+) -> (Result<FileConfig, String>, Result<Option<String>, String>) {
+    let fail_closed = |error: String| {
+        if team_was_on {
+            Err(error)
+        } else {
+            Ok(None)
+        }
+    };
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        // No file sets no team URL. This writes the commented defaults.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let config = match load(path) {
+                Ok(config) => resolve_remote_colors(config).await,
+                Err(error) => Err(error),
+            };
+            return (config, Ok(None));
+        }
+        Err(e) => {
+            let error = format!("{}: {e}", path.display());
+            return (Err(e.to_string()), fail_closed(error));
+        }
+    };
+    match toml::from_str::<FileConfig>(&text) {
+        Ok(config) => {
+            let team = Ok(config.team.url.clone());
+            (resolve_remote_colors(config).await, team)
+        }
+        Err(error) => (
+            Err(error.to_string()),
+            team_url_of(&text, path, team_was_on),
+        ),
+    }
+}
+
+/// `[team] url` from config text that didn't load as a config.
+fn team_url_of(
+    text: &str,
+    path: &std::path::Path,
+    team_was_on: bool,
+) -> Result<Option<String>, String> {
+    let table = match toml::from_str::<toml::Table>(text) {
+        Ok(table) => table,
+        Err(error) if team_was_on => return Err(format!("{}: {error}", path.display())),
+        Err(_) => return Ok(None),
+    };
+    match table.get("team") {
+        None => Ok(None),
+        Some(toml::Value::Table(team)) => match team.get("url") {
+            None => Ok(None),
+            Some(toml::Value::String(url)) => parse_team_url(url).map(Some),
+            Some(_) => Err("[team] url must be a string".into()),
+        },
+        Some(_) => Err("team must be a table, like [team]".into()),
+    }
+}
+
+/// The team URL as an origin: `https://`, or `http://localhost` for tests.
+pub fn parse_team_url(url: &str) -> Result<String, String> {
+    let origin = crate::auth::parse_origin(url.trim_end_matches('/')).map_err(|_| {
+        format!("[team] url {url:?} must be an origin, like https://oodi.example.com")
+    })?;
+    let parsed = reqwest::Url::parse(&origin).map_err(|e| e.to_string())?;
+    let local = parsed.scheme() == "http" && parsed.host_str() == Some("localhost");
+    if parsed.scheme() != "https" && !local {
+        return Err(format!(
+            "[team] url {url:?} must use https:// (or be http://localhost)"
+        ));
+    }
+    if parsed.domain().is_none() {
+        return Err(format!(
+            "[team] url {url:?} must name a host, not an IP address"
+        ));
+    }
+    Ok(origin)
 }
 
 /// Terminal emulator options; the frontend owns the grid size. All optional: an
@@ -2195,6 +2310,8 @@ pub struct ClientConfig {
     /// Whether this tab reaches the server through an oodi connect relay;
     /// set per control socket (`connect::relay_event`).
     pub relayed: bool,
+    /// The team's URL in team mode (`[team] url`, as read at startup).
+    pub team_url: Option<String>,
     /// Where the browser's address bar searches; `%s` is the text.
     pub browser_search_url: Option<String>,
     /// Whether the server found Multipass for sandboxed sessions.
@@ -2916,6 +3033,13 @@ pub fn generate_config_toml() -> String {
 # os = true
 # os-level = "attention"   # lowest level shown: "info", "success", "attention", or "error"
 
+# Team mode: each member signs in as themselves with a passkey at the team's
+# address, which passkeys are bound to; changing it means every member enrolls
+# again. Read when oodi starts. Members share one Unix account, so they can
+# read each other's files and processes.
+# [team]
+# url = "https://oodi.example.com"   # https://, or http://localhost for testing
+
 # Wallpaper shader layers, bottom first (at most {MAX_WALLPAPER_SHADER_LAYERS}). A generator draws
 # new content; an effect processes every layer beneath it. Use Settings >
 # Wallpaper to explore shaders and parameters and copy the full TOML.
@@ -3261,6 +3385,7 @@ pub fn resolve_binds(file: &FileConfig, system: ColorMode) -> ClientConfig {
         .collect(),
         browser: crate::browser::available(),
         relayed: false,
+        team_url: crate::team::url().map(str::to_owned),
         browser_search_url: file.browser.search_url.clone(),
         multipass: crate::multipass::available(),
         multipass_shell: file
@@ -4064,6 +4189,95 @@ palette:
             file.vscode.keybindings.as_deref(),
             Some("~/.config/Code/User/keybindings.json")
         );
+    }
+
+    #[tokio::test]
+    async fn startup_fails_closed_when_it_cannot_tell_team_mode() {
+        let dir = std::env::temp_dir().join(format!("oodi-team-config-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        let team = |text: &str, was_on: bool| {
+            std::fs::write(&path, text).unwrap();
+            let path = path.clone();
+            async move { load_at_startup(&path, was_on).await }
+        };
+        let url = Some("https://oodi.example.com".to_owned());
+        // Any TOML spelling of the table, even when the config doesn't load.
+        for text in [
+            "[team]\nurl = \"https://oodi.example.com\"\nbogus = 1\n",
+            "[\"team\"]\nurl = \"https://oodi.example.com\"\nbogus = 1\n",
+            "team.url = \"https://oodi.example.com\"\nbogus = 1\n",
+            "team = { url = \"https://oodi.example.com\" }\nbogus = 1\n",
+            "[ team ]\n'url' = \"https://oodi.example.com\"\n",
+        ] {
+            for was_on in [false, true] {
+                let (_, found) = team(text, was_on).await;
+                assert_eq!(found, Ok(url.clone()), "{text}");
+            }
+        }
+        let (config, found) = team("[team]\nurl = \"https://oodi.example.com\"\n", false).await;
+        assert!(config.is_ok());
+        assert_eq!(found, Ok(url.clone()));
+        // An invalid team URL never starts.
+        assert!(team("[team]\nurl = \"http://oodi.example.com\"\n", false)
+            .await
+            .1
+            .is_err());
+        assert!(team("team = { url = 5 }\n", false).await.1.is_err());
+        assert!(team("team = \"https://oodi.example.com\"\n", true)
+            .await
+            .1
+            .is_err());
+        // Unparsable: fatal once team mode was on, else the defaults as before.
+        let broken = "[\"team\"]\nurl = \"https://oodi.example.com\"\n[unclosed\n";
+        assert!(team(broken, true).await.1.is_err());
+        assert_eq!(team(broken, false).await.1, Ok(None));
+        // Unreadable likewise (a directory in its place).
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(load_at_startup(&path, true).await.1.is_err());
+        assert_eq!(load_at_startup(&path, false).await.1, Ok(None));
+        std::fs::remove_dir(&path).unwrap();
+        // No file at all: no team URL; the defaults are written.
+        assert_eq!(load_at_startup(&path, true).await.1, Ok(None));
+        assert!(path.is_file());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn team_urls_are_https_or_localhost_origins() {
+        let parse = |url: &str| {
+            toml::from_str::<FileConfig>(&format!("[team]\nurl = \"{url}\"\n"))
+                .map(|file| file.team.url)
+                .map_err(|e| e.to_string())
+        };
+        assert_eq!(
+            parse("https://oodi.example.com/").unwrap().as_deref(),
+            Some("https://oodi.example.com")
+        );
+        assert_eq!(
+            parse("http://localhost:5173").unwrap().as_deref(),
+            Some("http://localhost:5173")
+        );
+        for bad in [
+            "http://oodi.example.com",
+            "https://oodi.example.com/team",
+            "https://10.0.0.1",
+            "oodi.example.com",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+        assert_eq!(FileConfig::default().team.url, None);
+        let example = generate_config_toml();
+        let table = example
+            .lines()
+            .skip_while(|line| *line != "# [team]")
+            .take_while(|line| line.starts_with('#'))
+            .map(|line| line.trim_start_matches('#').trim_start())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let file: FileConfig = toml::from_str(&table).unwrap();
+        assert!(file.team.url.is_some());
     }
 
     #[test]

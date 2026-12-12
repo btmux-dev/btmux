@@ -31,6 +31,8 @@ pub struct Auth {
     relayed_origin: RwLock<Option<String>>,
     /// Passkey sign-in for relayed requests.
     passkeys: OnceLock<Arc<crate::connect::passkeys::Passkeys>>,
+    /// Team mode's members, when on.
+    team: OnceLock<Arc<crate::team::Team>>,
 }
 
 // Browsers keep cookies at most 400 days.
@@ -103,7 +105,15 @@ impl Auth {
             pairing_codes: Mutex::new(Vec::new()),
             relayed_origin: RwLock::new(None),
             passkeys: OnceLock::new(),
+            team: OnceLock::new(),
         })
+    }
+
+    /// Turns team mode on: members sign in, and the token only as Bearer.
+    pub fn set_team(&self, team: Arc<crate::team::Team>) -> Result<(), String> {
+        self.allow(team.origin())?;
+        let _ = self.team.set(team);
+        Ok(())
     }
 
     pub fn set_passkeys(&self, passkeys: crate::connect::passkeys::Passkeys) {
@@ -201,6 +211,15 @@ impl Auth {
         }
     }
 
+    /// The token as Bearer, the only form team mode accepts.
+    fn bearer(&self, headers: &HeaderMap) -> bool {
+        headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "))
+            .is_some_and(|token| constant_time_eq(token.as_bytes(), self.token.as_bytes()))
+    }
+
     fn authenticated(&self, headers: &HeaderMap) -> bool {
         if let Some(value) = headers
             .get(header::AUTHORIZATION)
@@ -251,16 +270,62 @@ pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     a.iter().zip(b).fold(0u8, |diff, (a, b)| diff | (a ^ b)) == 0
 }
 
+/// Who a request acts as, resolved by `protect` and put in its extensions.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Principal {
+    /// A team member, by their session cookie.
+    Member(uuid::Uuid),
+    /// A pane token: acts as the pane's owner.
+    // Issued once panes have owners.
+    #[allow(dead_code)]
+    Pane {
+        pane: uuid::Uuid,
+        owner: Option<uuid::Uuid>,
+    },
+    /// The profile token (outside team mode, every browser; in team mode,
+    /// Bearer only), or the owner's passkey over oodi connect.
+    Admin,
+    /// The guest token, and the pane its route names.
+    Guest(Option<uuid::Uuid>),
+}
+
+/// The refusal for a request that isn't an admin's; in team mode a member's
+/// role decides.
+pub fn refuse_non_admin(principal: Option<&Principal>) -> Option<Response> {
+    let allowed = match (crate::team::get(), principal) {
+        (_, Some(Principal::Admin)) => true,
+        (Some(team), Some(principal)) => team.is_admin(principal),
+        // Outside team mode, only guests are limited.
+        (None, Some(principal)) => !matches!(principal, Principal::Guest(_)),
+        (Some(_), None) => false,
+        (None, None) => true,
+    };
+    (!allowed).then(|| (StatusCode::FORBIDDEN, "Only an admin can do this.").into_response())
+}
+
 pub async fn protect(State(auth): State<Arc<Auth>>, request: Request, next: Next) -> Response {
     if request
         .extensions()
         .get::<crate::connect::Tunneled>()
         .is_some()
     {
+        if let Some(team) = auth.team.get() {
+            // The members store only signs in at the team's URL.
+            let relayed = auth.relayed_origin.read().unwrap().clone();
+            if relayed.as_deref() != Some(team.origin())
+                || !relayed_request_permitted(team.origin(), request.method(), request.headers())
+            {
+                return StatusCode::FORBIDDEN.into_response();
+            }
+            return protect_team(team, &auth, request, next, true).await;
+        }
         return protect_relayed(&auth, request, next).await;
     }
     if !auth.permitted_request(request.headers()) {
         return StatusCode::FORBIDDEN.into_response();
+    }
+    if let Some(team) = auth.team.get() {
+        return protect_team(team, &auth, request, next, false).await;
     }
     if request.uri().path() == "/pair" {
         match *request.method() {
@@ -273,11 +338,7 @@ pub async fn protect(State(auth): State<Arc<Auth>>, request: Request, next: Next
         let Some(pane) = guest_route(request.method(), request.uri().path()) else {
             return StatusCode::FORBIDDEN.into_response();
         };
-        let mut request = request;
-        // Guest pids name no host process.
-        request.headers_mut().remove("x-oodi-agent-pid");
-        request.extensions_mut().insert(GuestRequest(pane));
-        return next.run(request).await;
+        return next.run(guest_request(request, pane)).await;
     }
     if !auth.authenticated(request.headers()) {
         if let Some(response) = return_same_site(&request) {
@@ -299,10 +360,67 @@ pub async fn protect(State(auth): State<Arc<Auth>>, request: Request, next: Next
         .headers()
         .contains_key(header::AUTHORIZATION)
         .then(|| auth.cookie(request.headers()));
+    let mut request = request;
+    request.extensions_mut().insert(Principal::Admin);
     let mut response = next.run(request).await;
     if let Some(cookie) = cookie {
         response.headers_mut().append(header::SET_COOKIE, cookie);
     }
+    response
+}
+
+fn guest_request(mut request: Request, pane: Option<uuid::Uuid>) -> Request {
+    // Guest pids name no host process.
+    request.headers_mut().remove("x-oodi-agent-pid");
+    request.extensions_mut().insert(GuestRequest(pane));
+    request.extensions_mut().insert(Principal::Guest(pane));
+    request
+}
+
+/// Team mode: browsers sign in as members with passkeys (`crate::team`);
+/// the token works only as Bearer, for the CLI and automation, never over a
+/// relay. Pairing links are refused.
+async fn protect_team(
+    team: &crate::team::Team,
+    auth: &Auth,
+    request: Request,
+    next: Next,
+    relayed: bool,
+) -> Response {
+    let path = request.uri().path();
+    if path == "/pair" || path == "/api/pair" {
+        return (
+            StatusCode::FORBIDDEN,
+            "Pairing links are off in team mode; sign in with a passkey.",
+        )
+            .into_response();
+    }
+    if crate::team::public_route(request.method(), path) {
+        return next.run(request).await;
+    }
+    if !relayed && is_guest(request.headers()) {
+        let Some(pane) = guest_route(request.method(), path) else {
+            return StatusCode::FORBIDDEN.into_response();
+        };
+        return next.run(guest_request(request, pane)).await;
+    }
+    let principal = if !relayed && auth.bearer(request.headers()) {
+        Some(Principal::Admin)
+    } else {
+        team.session(request.headers()).map(Principal::Member)
+    };
+    if let Some(principal) = principal {
+        let mut request = request;
+        request.extensions_mut().insert(principal);
+        return next.run(request).await;
+    }
+    let mut response = if is_navigation(&request) {
+        team.login_page()
+    } else {
+        "Sign in with your passkey.".into_response()
+    };
+    *response.status_mut() = StatusCode::UNAUTHORIZED;
+    mark_relayed_unauthorized(response.headers_mut());
     response
 }
 
@@ -334,6 +452,7 @@ async fn protect_relayed(auth: &Auth, mut request: Request, next: Next) -> Respo
         request
             .extensions_mut()
             .insert(crate::connect::passkeys::RelayedSession(session));
+        request.extensions_mut().insert(Principal::Admin);
         return next.run(request).await;
     }
     let mut response = if is_navigation(&request) {
@@ -903,6 +1022,165 @@ mod middleware_tests {
                 && cookie.contains("Secure")
                 && cookie.contains("Max-Age=")
         );
+    }
+
+    /// Team mode: members by passkey session; the token only as Bearer.
+    #[tokio::test]
+    async fn team_mode_takes_members_and_the_token_only_as_bearer() {
+        let dir = std::env::temp_dir().join(format!("oodi-team-auth-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let token = "a".repeat(64);
+        let team = Arc::new(
+            crate::team::Team::new("http://localhost:5173", &dir.join("state.json"), &token)
+                .unwrap(),
+        );
+        let (member, member_cookie) = team.add_test_member(crate::team::users::Role::Member);
+        let auth = Arc::new(Auth::new(token.clone(), "127.0.0.1", 8004, &[]).unwrap());
+        auth.set_team(team.clone()).unwrap();
+        let app = routes(auth.clone())
+            .route(
+                "/api/whoami",
+                axum::routing::get(|p: Option<axum::Extension<Principal>>| async move {
+                    format!("{:?}", p.map(|p| p.0))
+                }),
+            )
+            .fallback(|| async { "ok" })
+            .layer(axum::middleware::from_fn_with_state(auth.clone(), protect));
+        let relayed = crate::connect::app(app.clone());
+        let request = |method: &str, path: &str, headers: &[(&str, &str)]| {
+            let mut request = Request::builder().method(method).uri(path);
+            for (name, value) in headers {
+                request = request.header(*name, *value);
+            }
+            request.body(axum::body::Body::empty()).unwrap()
+        };
+        let send = |app: &Router, request: Request| {
+            let app = app.clone();
+            async move {
+                let response = app.oneshot(request).await.unwrap();
+                let status = response.status();
+                let headers = response.headers().clone();
+                let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                (status, headers, String::from_utf8_lossy(&body).into_owned())
+            }
+        };
+        let host = ("host", "localhost:5173");
+        let bearer = format!("Bearer {token}");
+        let basic = format!(
+            "Basic {}",
+            base64::engine::general_purpose::STANDARD.encode(format!("oodi:{token}"))
+        );
+        let token_cookie = format!("oodi_auth_8004={token}");
+        let member_cookie = format!("{}={member_cookie}", crate::team::MEMBER_COOKIE);
+
+        // The token as Bearer acts as Admin, and sets no cookie.
+        let (status, headers, body) = send(
+            &app,
+            request("GET", "/api/whoami", &[host, ("authorization", &bearer)]),
+        )
+        .await;
+        assert_eq!((status, body.as_str()), (StatusCode::OK, "Some(Admin)"));
+        assert!(!headers.contains_key(header::SET_COOKIE));
+        // A member's session acts as that member.
+        let (status, _, body) = send(
+            &app,
+            request("GET", "/api/whoami", &[host, ("cookie", &member_cookie)]),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, format!("Some(Member({member}))"));
+        // The token signs no browser in: not Basic, not its cookie.
+        for credential in [
+            ("authorization", basic.as_str()),
+            ("cookie", token_cookie.as_str()),
+        ] {
+            let (status, headers, _) =
+                send(&app, request("GET", "/api/sessions", &[host, credential])).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{credential:?}");
+            assert_eq!(headers["x-oodi-login"], "passkey");
+            assert!(!headers.contains_key(header::WWW_AUTHENTICATE));
+        }
+        // A page load gets the sign-in page: here the first admin's setup.
+        let (status, _, body) = send(
+            &app,
+            request("GET", "/s/0", &[host, ("sec-fetch-dest", "document")]),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert!(body.contains("id=\"bootstrap\""), "{body}");
+        // Sign-in pages and ceremonies need no session.
+        let (status, _, _) = send(&app, request("GET", "/connect/signin.js", &[host])).await;
+        assert_eq!(status, StatusCode::OK);
+        // Pairing is off, even with the token.
+        for (method, path) in [
+            ("GET", "/pair?code=x"),
+            ("POST", "/pair"),
+            ("POST", "/api/pair"),
+        ] {
+            let (status, _, _) = send(
+                &app,
+                request(
+                    method,
+                    path,
+                    &[
+                        host,
+                        ("authorization", &bearer),
+                        ("origin", "http://localhost:5173"),
+                    ],
+                ),
+            )
+            .await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path}");
+        }
+        // Relayed: refused unless the connect registration's URL is the team's.
+        let relay_host = ("host", "localhost:5173");
+        let (status, _, _) = send(
+            &relayed,
+            request(
+                "GET",
+                "/api/whoami",
+                &[relay_host, ("cookie", &member_cookie)],
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        auth.set_relayed_origin("https://laptop.oodi.test").unwrap();
+        let (status, _, _) = send(
+            &relayed,
+            request(
+                "GET",
+                "/api/whoami",
+                &[("host", "laptop.oodi.test"), ("cookie", &member_cookie)],
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        auth.set_relayed_origin("http://localhost:5173").unwrap();
+        let (status, _, body) = send(
+            &relayed,
+            request(
+                "GET",
+                "/api/whoami",
+                &[relay_host, ("cookie", &member_cookie)],
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, format!("Some(Member({member}))"));
+        // Over the relay, the token never works.
+        let (status, _, _) = send(
+            &relayed,
+            request(
+                "GET",
+                "/api/whoami",
+                &[relay_host, ("authorization", &bearer)],
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]

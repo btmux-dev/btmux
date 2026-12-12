@@ -12,7 +12,11 @@
  * (`browser-test-utils.ts`), which keeps that. Vite gets `VITE_OODI_TEST`, which
  * installs the page's test hook (`settled`, `command`). A file with a
  * `// browser-test-stack: restarts` line (and the chat test) gets its backend
- * started again after `POST /api/server/shutdown`.
+ * started again after `POST /api/server/shutdown`. A file with a
+ * `// browser-test-stack: team` line gets team mode at the Vite origin with
+ * two members, Ada (admin) and Bob (member), whose passkeys tests put in
+ * Chromium's virtual authenticator (`signInAs` in `browser-test-utils.ts`);
+ * `team bootstrap` makes both plain members, so no admin can sign in yet.
  *
  * Usage: bun browser-test-stack.ts [--jobs N] [--shard I/N] [--repeat N] <test.ts>...
  * `--jobs` runs that many files at once (default `OODI_TEST_JOBS`, else 1 in
@@ -27,8 +31,8 @@
  * last `STEP <name>` (`step()`) without its `PASS <name>`, else the step after
  * the last `PASS <name>`.
  */
-import { spawn, type ChildProcess } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import {
   createWriteStream,
   existsSync,
@@ -165,18 +169,52 @@ function baseEnv() {
   return env;
 }
 
+type Team = 'admin' | 'bootstrap' | undefined;
+type StackRun = (url: string, backendUrl: string, token: string, configHome: string, team?: string) => Promise<number>;
+
+/**
+ * Team members for a stack at `url`: each a P-256 key pair whose public half
+ * `oodi team-seed` enrolls and whose private half tests give the virtual
+ * authenticator, with the member's ID as the credential's user handle.
+ */
+function teamMembers(url: string, team: 'admin' | 'bootstrap') {
+  return [
+    { name: 'Ada', role: team === 'admin' ? 'admin' : 'member' },
+    { name: 'Bob', role: 'member' },
+  ].map(({ name, role }) => {
+    const id = randomUUID();
+    const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+    const jwk = publicKey.export({ format: 'jwk' });
+    const credentialId = randomBytes(16);
+    return {
+      seed: { id, name, role, credential_id: credentialId.toString('base64url'), x: jwk.x, y: jwk.y },
+      // CDP's WebAuthn.addCredential, which takes standard base64.
+      test: {
+        name,
+        role,
+        id,
+        rpId: new URL(url).hostname,
+        credentialId: credentialId.toString('base64'),
+        privateKey: privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64'),
+        userHandle: Buffer.from(id.replaceAll('-', ''), 'hex').toString('base64'),
+      },
+    };
+  });
+}
+
 async function withStack(
   dir: string,
-  run: (url: string, backendUrl: string, token: string, configHome: string) => Promise<number>,
+  run: StackRun,
   chatTest: boolean,
   baseConfig: string,
   /** Start the backend again after it exits cleanly (`POST /api/server/shutdown`). */
   restarts: boolean,
+  team: Team,
 ) {
   const backendPort = await claimPort();
   const vitePort = await claimPort();
   try {
-    return await withPorts(dir, run, chatTest, baseConfig, restarts, backendPort, vitePort);
+    return await withPorts(dir, run, chatTest, baseConfig, restarts, backendPort, vitePort, team);
   } finally {
     claimed.delete(backendPort);
     claimed.delete(vitePort);
@@ -185,12 +223,13 @@ async function withStack(
 
 async function withPorts(
   dir: string,
-  run: (url: string, backendUrl: string, token: string, configHome: string) => Promise<number>,
+  run: StackRun,
   chatTest: boolean,
   baseConfig: string,
   restarts: boolean,
   backendPort: number,
   vitePort: number,
+  team: Team,
 ) {
   const token = randomBytes(18).toString('base64url');
   const url = `http://localhost:${vitePort}`;
@@ -221,10 +260,20 @@ async function withPorts(
     writeFileSync(shrc, `if [ "$TERM_PROGRAM" = oodi ]; then export PATH="${shellBin}:$PATH"; fi\n`);
   }
   mkdirSync(path.join(xdg.XDG_CONFIG_HOME, 'oodi'));
+  const teamConfig = team ? `[team]\nurl = "${url}"\n` : '';
   writeFileSync(
     path.join(xdg.XDG_CONFIG_HOME, 'oodi', 'config.toml'),
-    chatTest ? `${baseConfig}[chat]\ndefault-agent = "codex"\n` : baseConfig,
+    (chatTest ? `${baseConfig}[chat]\ndefault-agent = "codex"\n` : baseConfig) + teamConfig,
   );
+  const members = team ? teamMembers(url, team) : [];
+  if (team) {
+    const seeded = spawnSync(binary, ['team-seed', '--url', url], {
+      env: { ...baseEnv(), ...xdg },
+      input: JSON.stringify(members.map((member) => member.seed)),
+      encoding: 'utf8',
+    });
+    if (seeded.status !== 0) throw new Error(`oodi team-seed: ${seeded.stderr}`);
+  }
   // Release assets for the sandbox's agent image: files a test writes under
   // `releases` exist; other paths 404. So no stack asks GitHub.
   const releasesDir = path.join(dir, 'releases');
@@ -312,7 +361,8 @@ async function withPorts(
       if (interrupted) return 130;
       await Bun.sleep(200);
     }
-    return await run(url, `http://127.0.0.1:${backendPort}`, token, xdg.XDG_CONFIG_HOME);
+    const teamJson = team ? JSON.stringify(members.map((member) => member.test)) : undefined;
+    return await run(url, `http://127.0.0.1:${backendPort}`, token, xdg.XDG_CONFIG_HOME, teamJson);
   } finally {
     stopping = true;
     await Promise.all([stop(vite), stop(backend)]);
@@ -390,12 +440,14 @@ async function runFile(index: number, entry: Run) {
   const source = readFileSync(path.resolve(frontend, test), 'utf8');
   const animations = process.env.OODI_TEST_ANIMATIONS === '1' || /^\/\/ browser-test-stack: animations$/m.test(source);
   const baseConfig = animations ? '' : 'animations = false\n';
+  const teamLine = /^\/\/ browser-test-stack: team( bootstrap)?$/m.exec(source);
+  const team: Team = teamLine ? (teamLine[1] ? 'bootstrap' : 'admin') : undefined;
   let code: number;
   let error = '';
   try {
     code = await withStack(
       dir,
-      async (url, backendUrl, token, configHome) => {
+      async (url, backendUrl, token, configHome, teamJson) => {
         const child = spawn('bun', [test], {
           cwd: frontend,
           detached: true,
@@ -417,6 +469,7 @@ async function runFile(index: number, entry: Run) {
             OODI_TEST_LSP: path.join(dir, 'lsp'),
             OODI_TEST_TRACES: path.join(dir, 'traces'),
             OODI_TEST_BASE_CONFIG: baseConfig,
+            ...(teamJson ? { OODI_TEST_TEAM: teamJson } : {}),
           },
         });
         live.add(child);
@@ -447,6 +500,7 @@ async function runFile(index: number, entry: Run) {
       path.basename(test) === 'chat-browser-test.ts',
       baseConfig,
       path.basename(test) === 'chat-browser-test.ts' || /^\/\/ browser-test-stack: restarts$/m.test(source),
+      team,
     );
   } catch (caught) {
     error = String(caught);

@@ -1892,6 +1892,37 @@ the tunnel, the ACME maintainer, and `Passkeys`, and pushed as
 `ServerMessage::Connect` on connect and on change. The tab manages passkeys
 through the `/api/connect/*` routes the CLI uses; over the relay, a 403 asking
 for a fresh sign-in shows a link to `/connect/login?reauth`.
+Team mode (`src/team/`, on when `[team] url` is set, read once at startup
+by `config::load_at_startup`: config that fails to load still yields it, and
+once `state.users` exists, a config it can't read or tell `[team]` from
+stops startup, so a typo can't turn it off) signs members in with discoverable passkeys at that
+URL (RP ID its host): `/connect/login` serves its page, `signin.js` reads the
+endpoints from `data-*` on `<main>`, ceremonies are under `/team/` (sealed
+state, the start rate limit), and the session is `__Host-oodi_member` under
+`state.session-key` with the label `team:<host>`, naming a random session ID
+that `state.users` (`users.rs`: members, roles, a list of sign-in methods,
+their sessions, invites) maps to an enabled member whose passkey is still
+enrolled; signing out (`/team/logout`) removes that session first. Team mode
+turns off oodi connect's owner passkeys (409), since signing out everywhere
+rotates `state.session-key`, which must never rotate in team mode. `protect_team` resolves each request to
+an `auth::Principal` in its extensions: `Member` by that cookie, `Admin` by
+the token only as Bearer (never relayed), `Guest` as before; Basic and the
+token cookie fail, `/pair` and `/api/pair` are refused, and others get 401
+with `X-Oodi-Login: passkey` (page loads, the sign-in page). Outside team
+mode every signed-in request is `Admin`. `auth::refuse_non_admin` guards
+admin-only routes (upgrade, shutdown). While no enabled admin has a passkey,
+the sign-in page is the bootstrap form: the token (never relayed) or a setup
+code from `oodi team-setup` (`POST /api/team/setup`, Bearer only; single
+use, 15 min, in the link's fragment), a name, and a passkey make the first
+admin. Relayed requests reach team sign-in only when the connect
+registration's URL is the team URL. `oodi team-seed` (hidden) enrolls
+members whose keys tests hold; `// browser-test-stack: team` seeds Ada
+(admin) and Bob, `team bootstrap` both as members, and `signInAs` in
+`browser-test-utils.ts` signs one in with a virtual authenticator. The app
+sends passkey 401s to `/connect/login?then=<path>` (`lib/signIn.ts`), which
+Vite proxies with `/team/`; `signin.js` follows `then` only to its own
+origin, judged from the parsed URL.
+
 Only one running server may own a persistence profile (held OS file lock).
 
 Control commands may carry `request_id`; each gets a `command_result` with the

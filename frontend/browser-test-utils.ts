@@ -219,3 +219,65 @@ export async function step<T>(name: string, run: () => Promise<T> | T): Promise<
   console.log(`PASS ${name}`);
   return value;
 }
+
+/** A team member a `// browser-test-stack: team` stack seeded. */
+export type TeamMember = {
+  name: string;
+  role: 'admin' | 'member';
+  id: string;
+  rpId: string;
+  credentialId: string;
+  privateKey: string;
+  userHandle: string;
+};
+
+/** The stack's team members, by name (Ada, Bob). */
+export function teamMembers(): Record<string, TeamMember> {
+  const json = process.env.OODI_TEST_TEAM;
+  if (!json) throw new Error('OODI_TEST_TEAM is not set: add a `// browser-test-stack: team` line');
+  return Object.fromEntries((JSON.parse(json) as TeamMember[]).map((member) => [member.name, member]));
+}
+
+/**
+ * Gives `page` a virtual authenticator (Chromium only), holding `member`'s
+ * passkey if given; returns its ID.
+ */
+export async function addAuthenticator(page: Page, member?: TeamMember): Promise<string> {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('WebAuthn.enable');
+  const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: {
+      protocol: 'ctap2',
+      transport: 'internal',
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  });
+  if (member) {
+    await cdp.send('WebAuthn.addCredential', {
+      authenticatorId,
+      credential: {
+        credentialId: member.credentialId,
+        isResidentCredential: true,
+        rpId: member.rpId,
+        privateKey: member.privateKey,
+        userHandle: member.userHandle,
+        signCount: 0,
+      },
+    });
+  }
+  return authenticatorId;
+}
+
+/** A new page signed in as `member` with their passkey, showing the app at `url`. */
+export async function signInAs(browser: Browser, url: string, member: TeamMember): Promise<Page> {
+  const context = await browser.newContext({ viewport: { width: 1200, height: 800 } });
+  const page = await context.newPage();
+  await addAuthenticator(page, member);
+  await page.goto(url);
+  await page.getByRole('button', { name: 'Sign in with a passkey' }).click();
+  await page.getByLabel('Terminal').first().waitFor({ state: 'attached', timeout: 15_000 });
+  return page;
+}
