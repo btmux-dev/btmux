@@ -180,7 +180,7 @@ try {
     // A failed sign-out says so and stays signed in.
     await ada.route('**/team/logout', (route) => route.fulfill({ status: 503, body: 'Unavailable' }));
     await signOut();
-    await ada.getByText("Couldn't sign out; try again").waitFor();
+    await ada.getByText("Couldn't sign out; try again", { exact: true }).waitFor();
     assert.equal(await status(ada, '/api/sessions'), 200);
     await ada.unroute('**/team/logout');
 
