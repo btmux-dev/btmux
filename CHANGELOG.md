@@ -8,6 +8,14 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Added
+
+- Team mode: with `[team] url` set, each member signs in at that address
+  with a passkey, the access token sets up the first admin and then works
+  only as `Bearer` for the CLI and automation, pairing links are off, and
+  only admins can upgrade or shut down the server. See the trust model in
+  Access tokens → Team mode first.
+
 ## [0.0.249] - 2026-12-12
 
 ### Added

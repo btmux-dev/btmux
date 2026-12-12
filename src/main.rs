@@ -56,6 +56,7 @@ mod smart_case;
 mod system_info;
 mod tailscale;
 mod tasks;
+mod team;
 mod telemetry;
 mod tmux_cli;
 mod update_check;
@@ -205,6 +206,9 @@ async fn main() {
         }
         Some(config::SubCommand::ConnectEnroll) => {
             std::process::exit(connect::passkeys::enroll_cli(args.profile.as_deref()).await)
+        }
+        Some(config::SubCommand::TeamSeed(seed)) => {
+            std::process::exit(team::seed_cli(seed, args.profile.as_deref()))
         }
         Some(config::SubCommand::ConnectPasskeys(passkeys)) => std::process::exit(
             connect::passkeys::passkeys_cli(passkeys, args.profile.as_deref()).await,
@@ -454,6 +458,18 @@ async fn main() {
         }
     };
 
+    let team_url = match (&file_config.team.url, &config_error, &config_path) {
+        (Some(url), _, _) => Some(url.clone()),
+        (None, Some(_), Some(path)) => config::team_url_despite_errors(path).unwrap_or_else(|e| {
+            eprintln!("oodi: team mode: {e}");
+            std::process::exit(2);
+        }),
+        _ => None,
+    };
+    if let Some(url) = &team_url {
+        team::set_url(url);
+    }
+
     // CLI `--shell` wins over config.toml `shell`, which wins over $SHELL, then
     // the configured default shell.
     let shell = args
@@ -512,6 +528,18 @@ async fn main() {
             eprintln!("oodi: {error}");
             std::process::exit(2);
         });
+    if let Some(url) = &team_url {
+        team::init(
+            state_file.as_deref(),
+            auth::shell_token().unwrap_or_default(),
+        )
+        .and_then(|team| team.map_or(Ok(()), |team| auth.set_team(team)))
+        .unwrap_or_else(|error| {
+            eprintln!("oodi: team mode: {error}");
+            std::process::exit(2);
+        });
+        tracing::info!("team mode at {url}");
+    }
     let auth = Arc::new(auth);
     auth::load_guest_token(state_file.as_deref()).unwrap_or_else(|error| {
         eprintln!("oodi: {error}");
@@ -627,6 +655,7 @@ async fn main() {
         .merge(auth::routes(auth.clone()))
         .merge(connect::passkeys::routes(auth.clone()))
         .merge(connect::routes())
+        .merge(team::routes())
         .layer(axum::middleware::from_fn_with_state(
             auth.clone(),
             auth::protect,

@@ -907,6 +907,10 @@ browser: boolean,
  */
 relayed: boolean,
 /**
+ * The team's URL in team mode (`[team] url`, as read at startup).
+ */
+team_url: string | null,
+/**
  * Where the browser's address bar searches; `%s` is the text.
  */
 browser_search_url: string | null,
@@ -1206,6 +1210,16 @@ export type PasskeySummary = { id: string, label: string,
  * Unix seconds.
  */
 created: number, last_used: number | null, };
+
+// prettier-ignore
+export type TeamMe = {
+/**
+ * `null` for the access token.
+ */
+id: string | null, name: string, email: string | null, role: Role, };
+
+// prettier-ignore
+export type Role = "admin" | "member";
 
 // prettier-ignore
 export type PickItem = { label: string, description: string | null, };

@@ -181,26 +181,41 @@ pub fn random_id() -> String {
 
 /// The cookie header for a new session.
 pub fn session_cookie(value: &str) -> String {
-    format!(
-        "{SESSION_COOKIE}={value}; Path=/; Max-Age={}; HttpOnly; Secure; SameSite=Strict",
-        SESSION_LIFETIME.as_secs()
-    )
+    named_cookie(SESSION_COOKIE, value)
 }
 
 pub fn clear_session_cookie() -> String {
-    format!("{SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict")
+    clear_named_cookie(SESSION_COOKIE)
 }
 
 /// The session cookie's value from a request, if sent.
 pub fn session_from(headers: &axum::http::HeaderMap) -> Option<&str> {
+    cookie_from(headers, SESSION_COOKIE)
+}
+
+/// A `__Host-` session cookie named `name`: browsers accept its `Secure` on
+/// HTTPS and on `http://localhost`.
+pub fn named_cookie(name: &str, value: &str) -> String {
+    format!(
+        "{name}={value}; Path=/; Max-Age={}; HttpOnly; Secure; SameSite=Strict",
+        SESSION_LIFETIME.as_secs()
+    )
+}
+
+pub fn clear_named_cookie(name: &str) -> String {
+    format!("{name}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict")
+}
+
+/// The value of the cookie `name` from a request, if sent.
+pub fn cookie_from<'a>(headers: &'a axum::http::HeaderMap, name: &str) -> Option<&'a str> {
     headers
         .get_all(axum::http::header::COOKIE)
         .iter()
         .filter_map(|h| h.to_str().ok())
         .flat_map(|h| h.split(';'))
         .find_map(|cookie| {
-            let (name, value) = cookie.trim().split_once('=')?;
-            (name == SESSION_COOKIE).then_some(value)
+            let (key, value) = cookie.trim().split_once('=')?;
+            (key == name).then_some(value)
         })
 }
 

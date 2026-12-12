@@ -294,15 +294,20 @@ pub(crate) struct UpgradeRequest {
     description = "Re-executes the server as another oodi binary, as `oodi upgrade` does, keeping sessions, shells, and scrollback. `GET /api/info` then reports the new version, or `upgrade_error` if the exec failed.",
     responses(
         (status = 202, description = "Upgrading; clients reconnect to the new binary"),
+        (status = 403, description = "In team mode, only admins may upgrade", body = String, content_type = "text/plain"),
         (status = 409, description = "This server can't hand off to that binary; only a restart can", body = String, content_type = "text/plain"),
         (status = 423, description = "An upgrade is in progress, or the built-in Neovim has unsaved changes", body = String, content_type = "text/plain"),
     ),
 ))]
 pub(crate) async fn api_upgrade(
     State(state): State<AppState>,
+    principal: Option<axum::Extension<crate::auth::Principal>>,
     Json(request): Json<UpgradeRequest>,
 ) -> impl IntoResponse {
     use crate::handoff::Refusal;
+    if let Some(refused) = crate::auth::refuse_non_admin(principal.as_deref()) {
+        return refused;
+    }
     match crate::handoff::upgrade(state, request.executable).await {
         Ok(()) => StatusCode::ACCEPTED.into_response(),
         Err(Refusal::Incompatible(error)) => (StatusCode::CONFLICT, error).into_response(),
@@ -326,12 +331,18 @@ pub async fn shutdown_requested() {
     summary = "Shut down the server",
     responses(
         (status = 202, description = "Stopping; every shell closes"),
+        (status = 403, description = "In team mode, only admins may shut the server down", body = String, content_type = "text/plain"),
     ),
 ))]
-pub(crate) async fn api_shutdown() -> StatusCode {
+pub(crate) async fn api_shutdown(
+    principal: Option<axum::Extension<crate::auth::Principal>>,
+) -> Response {
+    if let Some(refused) = crate::auth::refuse_non_admin(principal.as_deref()) {
+        return refused;
+    }
     tracing::info!("shutdown requested over the API");
     SHUTDOWN.notify_one();
-    StatusCode::ACCEPTED
+    StatusCode::ACCEPTED.into_response()
 }
 
 #[derive(Deserialize)]

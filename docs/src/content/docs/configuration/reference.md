@@ -369,6 +369,13 @@ Every option with its default, as `oodi generate-config` prints it. Uncomment a 
 # os = true
 # os-level = "attention"   # lowest level shown: "info", "success", "attention", or "error"
 
+# Team mode: each member signs in as themselves with a passkey at the team's
+# address, which passkeys are bound to; changing it means every member enrolls
+# again. Read when oodi starts. Members share one Unix account, so they can
+# read each other's files and processes.
+# [team]
+# url = "https://oodi.example.com"   # https://, or http://localhost for testing
+
 # Wallpaper shader layers, bottom first (at most 8). A generator draws
 # new content; an effect processes every layer beneath it. Use Settings >
 # Wallpaper to explore shaders and parameters and copy the full TOML.
