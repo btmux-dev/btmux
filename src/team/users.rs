@@ -190,14 +190,26 @@ impl Store {
         Some(id)
     }
 
-    /// Ends session `id`; false if no member had it.
-    pub fn end_session(&mut self, id: &[u8; 16]) -> bool {
+    /// Ends session `id`, returning it and its member to put back if the
+    /// store can't be saved.
+    pub fn end_session(&mut self, id: &[u8; 16]) -> Option<(Uuid, MemberSession)> {
         let id = b64().encode(id);
-        self.members.iter_mut().any(|m| {
-            let before = m.sessions.len();
-            m.sessions.retain(|s| s.id != id);
-            m.sessions.len() != before
+        self.members.iter_mut().find_map(|m| {
+            let index = m.sessions.iter().position(|s| s.id == id)?;
+            Some((m.id, m.sessions.remove(index)))
         })
+    }
+
+    /// Drops session `id`, or puts one `end_session` took back.
+    pub fn restore_session(&mut self, member: Uuid, session: MemberSession) {
+        if let Some(member) = self.member_mut(member) {
+            member.sessions.push(session);
+        }
+    }
+
+    /// Forgets a session `start_session` just recorded.
+    pub fn forget_session(&mut self, id: &[u8; 16]) {
+        self.end_session(id);
     }
 
     /// Whether a credential ID is enrolled for anyone.
@@ -293,8 +305,8 @@ mod tests {
         let passkey = b64().encode(b"credential");
         let laptop = store.start_session(id, &passkey, 1_000).unwrap();
         let phone = store.start_session(id, &passkey, 1_000).unwrap();
-        assert!(store.end_session(&laptop));
-        assert!(!store.end_session(&laptop));
+        assert!(store.end_session(&laptop).is_some());
+        assert!(store.end_session(&laptop).is_none());
         assert!(store.signed_in(&laptop, 1_000).is_none());
         assert!(store.signed_in(&phone, 1_000).is_some());
         // Expired, or its passkey removed.

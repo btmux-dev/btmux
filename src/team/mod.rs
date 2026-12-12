@@ -181,15 +181,18 @@ impl Team {
             return Ok(());
         };
         let mut store = self.store.lock().unwrap();
-        if store.end_session(&id) {
-            self.save(&store)
-                .map_err(|e| Refusal(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        if let Some((member, ended)) = store.end_session(&id) {
+            // Unsaved, it would come back after a restart: keep it, and fail.
+            if let Err(error) = self.save(&store) {
+                store.restore_session(member, ended);
+                return Err(Refusal(StatusCode::INTERNAL_SERVER_ERROR, error));
+            }
         }
         Ok(())
     }
 
-    /// Records a session for `member` and returns its cookie's value; the
-    /// caller saves the store.
+    /// Records a session for `member`, saves the store, and returns the
+    /// session cookie's value. A session that can't be saved is dropped.
     fn new_session(
         &self,
         store: &mut Store,
@@ -203,6 +206,10 @@ impl Team {
                 "Couldn't start a session.".into(),
             )
         })?;
+        if let Err(error) = self.save(store) {
+            store.forget_session(&id);
+            return Err(Refusal(StatusCode::INTERNAL_SERVER_ERROR, error));
+        }
         Ok(self.keys.sign(id, now))
     }
 
@@ -354,9 +361,6 @@ impl Team {
         entry.passkey.update_credential(&result);
         entry.last_used = Some(now);
         let cookie = self.new_session(&mut store, member, &credential_id, now)?;
-        // The session must be saved to outlive a restart.
-        self.save(&store)
-            .map_err(|e| Refusal(StatusCode::INTERNAL_SERVER_ERROR, e))?;
         drop(store);
         tracing::info!(%member, "team: signed in");
         Ok(cookie)
@@ -519,13 +523,7 @@ impl Team {
                 })],
                 sessions: Vec::new(),
             });
-            let saved = self
-                .new_session(&mut store, enrollment.member, &id, now)
-                .and_then(|cookie| {
-                    self.save(&store)
-                        .map(|()| cookie)
-                        .map_err(|e| Refusal(StatusCode::INTERNAL_SERVER_ERROR, e))
-                });
+            let saved = self.new_session(&mut store, enrollment.member, &id, now);
             if saved.is_err() {
                 store.members.pop();
             }
@@ -1012,6 +1010,46 @@ mod tests {
             team.login_start().err().unwrap().0,
             StatusCode::TOO_MANY_REQUESTS
         );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn sessions_change_only_once_saved() {
+        let dir = temp();
+        let team = team(&dir);
+        let (ada, cookie) = team.add_test_member(Role::Member);
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::COOKIE,
+            format!("{MEMBER_COOKIE}={cookie}").parse().unwrap(),
+        );
+        // A store that can't be written: a directory in its place.
+        std::fs::remove_file(&team.path).unwrap();
+        std::fs::create_dir(&team.path).unwrap();
+        assert!(team.sign_out(&headers).is_err());
+        assert_eq!(
+            team.session(&headers),
+            Some(ada),
+            "an unsaved sign-out held"
+        );
+        let mut store = team.store.lock().unwrap();
+        let passkey = store
+            .member(ada)
+            .unwrap()
+            .passkeys()
+            .next()
+            .unwrap()
+            .id
+            .clone();
+        let sessions = store.member(ada).unwrap().sessions.len();
+        assert!(team
+            .new_session(&mut store, ada, &passkey, session::now())
+            .is_err());
+        assert_eq!(store.member(ada).unwrap().sessions.len(), sessions);
+        drop(store);
+        std::fs::remove_dir(&team.path).unwrap();
+        team.sign_out(&headers).unwrap();
+        assert_eq!(team.session(&headers), None);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
