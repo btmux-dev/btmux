@@ -6,6 +6,16 @@ const WORDS: Record<string, string> = {
   vscode: 'VS Code',
 };
 
+/** The Agents view's page actions. */
+const AGENTS_PAGE_LABELS: Record<string, string> = {
+  'agents-needs-you': 'Needs you page',
+  'agents-epics': 'Epics page',
+  'agents-tasks': 'Tasks page',
+  'agents-workspaces': 'Workspaces page',
+  'agents-live': 'Live panes page',
+  'agents-usage': 'Usage page',
+};
+
 /** The `[[popup]]` binding a `popup-<index>` action runs. */
 export function popupIndex(action: string): number | null {
   const match = /^popup-(\d+)$/.exec(action);
@@ -19,6 +29,8 @@ export function actionLabel(action: string, popups?: PopupBinding[]): string {
     const binding = popups?.[popup];
     return binding ? `Popup: ${binding.title ?? binding.command}` : 'Popup';
   }
+  const page = AGENTS_PAGE_LABELS[action];
+  if (page) return page;
   const text = action
     .split('-')
     .map((word) => WORDS[word] ?? word)

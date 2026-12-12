@@ -56,7 +56,16 @@ import { keyCaster } from '../lib/keyCast';
 import { chatAgents, newChat, noChatAgents } from '../lib/chat/agents';
 import { cliLabel } from '../lib/tasks';
 import { OPEN_SETTINGS, workbenchKey, type WorkbenchKey } from '../lib/workbenchKeys';
-import { agentsTabPath, isAgentsPath, lastAgentsPath, parseAgentsPath, showPanes } from '../lib/views';
+import {
+  agentsPagePath,
+  agentsTabPath,
+  isAgentsPath,
+  lastAgentsPath,
+  parseAgentsPath,
+  showPanes,
+  type AgentsTab,
+} from '../lib/views';
+import { agentsViewBinds, runsInAgents } from '../lib/viewKeys';
 import { routeEpic } from '../lib/newItem';
 
 /** How long the display-panes (prefix + q) number overlay stays up, in ms. */
@@ -256,6 +265,12 @@ export function useKeybindings(
     for (const b of config?.binds ?? []) map.set(b.key, b.action);
     return map;
   }, [config?.binds]);
+  const agentsBinds = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const b of agentsViewBinds(config)) map.set(b.key, b.action);
+    return map;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [config?.agents_binds]);
   const rootBinds = useMemo(
     () =>
       (config?.root_binds ?? []).flatMap(({ action, key }) => {
@@ -278,6 +293,7 @@ export function useKeybindings(
   const repeatTimeRef = useRef(getRepeatTime(config));
   const macosEditKeysRef = useRef(getMacosEditKeys(config));
   const bindsRef = useRef(binds);
+  const agentsBindsRef = useRef(agentsBinds);
   const rootBindsRef = useRef(rootBinds);
   const sessionIdRef = useRef(sessionId);
   const sendRef = useRef(send);
@@ -294,6 +310,7 @@ export function useKeybindings(
   repeatTimeRef.current = getRepeatTime(config);
   macosEditKeysRef.current = getMacosEditKeys(config);
   bindsRef.current = binds;
+  agentsBindsRef.current = agentsBinds;
   rootBindsRef.current = rootBinds;
   sessionIdRef.current = sessionId;
   sendRef.current = send;
@@ -311,6 +328,18 @@ export function useKeybindings(
       repeatTimerRef.current = window.setTimeout(endRepeat, repeatTimeRef.current);
     };
 
+    // The shown view's binds after the prefix, for a key aimed at `target`.
+    const viewBinds = (target: EventTarget | null) =>
+      isAgentsPath(window.location.pathname) ? agentsViewMap(target) : bindsRef.current;
+    // An epic page's editor with focus also takes `[keys]`' editor commands, as a pane's does.
+    const agentsViewMap = (target: EventTarget | null) => {
+      if (!(target instanceof Element && target.closest('[data-page-editor]'))) return agentsBindsRef.current;
+      const map = new Map(agentsBindsRef.current);
+      for (const [key, action] of bindsRef.current)
+        if (EDITOR_COMMANDS.includes(action) && !map.has(key)) map.set(key, action);
+      return map;
+    };
+
     const handler = (e: KeyboardEvent) => {
       if (forwarding) return;
       const isFKey = e.key.startsWith('F') && e.key.length >= 2 && e.key.length <= 3 && !isNaN(Number(e.key.slice(1)));
@@ -319,9 +348,12 @@ export function useKeybindings(
       const fromSurface =
         dataset?.nvimInput !== undefined || dataset?.browserInput !== undefined || dataset?.nativeEditor !== undefined;
       // The prefix, and a binding after it, outrank these keys; prefixes never take Cmd.
+      // In Agents, an armed prefix takes any key: a miss must not run a chord that leaves for Panes.
       const prefixKey =
         matchesPrefix(e, prefixRef.current) ||
-        (prefixActiveRef.current && !e.metaKey && bindFor(e, bindsRef.current) !== undefined);
+        (prefixActiveRef.current &&
+          !e.metaKey &&
+          (isAgentsPath(window.location.pathname) || bindFor(e, viewBinds(e.target)) !== undefined));
       // Like VS Code's keys, but they yield while a modal or overlay owns input,
       // and an armed prefix takes the next key, as in tmux.
       const root = prefixKey || prefixActiveRef.current ? undefined : rootBindFor(e, rootBindsRef.current);
@@ -388,7 +420,7 @@ export function useKeybindings(
         }
         return;
       }
-      if ((e.metaKey || isFKey) && !fromSurface) {
+      if ((e.metaKey || (isFKey && !prefixKey)) && !fromSurface) {
         // PaneTerminal translates Cmd editing chords; other surfaces never see them.
         if (macosEditKeysRef.current && macEditKey(e) !== null && inPaneTerminal(e.target)) return;
         e.stopPropagation();
@@ -416,7 +448,7 @@ export function useKeybindings(
             return;
           }
           if (!matchesPrefix(e, prefixRef.current)) return;
-        } else if (!MODIFIER_KEYS.has(e.key) && bindFor(e, bindsRef.current) !== 'recent-windows') {
+        } else if (!MODIFIER_KEYS.has(e.key) && bindFor(e, viewBinds(e.target)) !== 'recent-windows') {
           e.preventDefault();
           e.stopPropagation();
           clearTimeout(timeoutRef.current);
@@ -460,7 +492,7 @@ export function useKeybindings(
       // ends the window and reaches the terminal as normal typing.
       if (repeatActiveRef.current && !prefixActiveRef.current) {
         if (e.key === 'Shift' || e.key === 'Control' || e.key === 'Alt' || e.key === 'Meta') return;
-        const action = bindFor(e, bindsRef.current);
+        const action = bindFor(e, viewBinds(e.target));
         if (action && isRepeatable(action)) {
           e.preventDefault();
           e.stopPropagation();
@@ -487,18 +519,15 @@ export function useKeybindings(
         if (matchesPrefix(e, prefixRef.current)) {
           keyCaster.note(e, { kind: 'binding', label: 'Send prefix' });
           if (sendPrefixToTaskAgent(e.target, prefixRef.current, sendRef.current)) return;
-          leaveAgents();
+          // The Agents view has no pane to send it to, and never leaves for Panes.
+          if (isAgentsPath(window.location.pathname)) return;
           sendPrefix(sessionIdRef.current, prefixRef.current, sendRef.current);
           return;
         }
-        keyCaster.note(e, { kind: 'binding', label: bindingLabel(e, sessionIdRef.current, bindsRef.current) });
-        const action = dispatch(
-          e,
-          sessionIdRef.current,
-          bindsRef.current,
-          sendRef.current,
-          onSwitchToSessionRef.current,
-        );
+        const agents = isAgentsPath(window.location.pathname);
+        const binds = agents ? agentsViewMap(e.target) : bindsRef.current;
+        keyCaster.note(e, { kind: 'binding', label: bindingLabel(e, sessionIdRef.current, binds, agents) });
+        const action = dispatch(e, sessionIdRef.current, binds, agents, sendRef.current, onSwitchToSessionRef.current);
         if (action && isRepeatable(action)) armRepeat();
         return;
       }
@@ -519,8 +548,8 @@ function castLabel(action: string): string {
 }
 
 /** What a key after the prefix does, for the key overlay. */
-function bindingLabel(e: KeyboardEvent, sessionId: string, binds: Map<string, string>): string | null {
-  if (selectsWindow(e, binds))
+function bindingLabel(e: KeyboardEvent, sessionId: string, binds: Map<string, string>, agents: boolean): string | null {
+  if (!agents && selectsWindow(e, binds))
     return windowIndexAtDisplayPos(sessionId, parseInt(e.key, 10)) === null ? null : `Select window ${e.key}`;
   const action = bindFor(e, binds);
   return action ? castLabel(action) : null;
@@ -535,10 +564,12 @@ function dispatch(
   e: KeyboardEvent,
   sessionId: string,
   binds: Map<string, string>,
+  agents: boolean,
   send: (msg: ClientMessage) => void,
   onSwitchToSession: (sessionName: string) => void,
 ): string | null {
-  if (selectsWindow(e, binds)) {
+  // Windows are the Panes view's.
+  if (!agents && selectsWindow(e, binds)) {
     // The digit is a *display* position; map it to the backend window index so
     // the hotkey matches the (possibly sorted) status-bar numbering.
     const target = windowIndexAtDisplayPos(sessionId, parseInt(e.key, 10));
@@ -550,37 +581,21 @@ function dispatch(
   }
 
   const action = bindFor(e, binds);
-  if (!action) return null;
+  if (!action) {
+    // Esc just cancels the prefix.
+    if (agents && e.key !== 'Escape') {
+      const p = useStore.getState().config?.prefix ?? CONFIG_DEFAULTS.prefix;
+      // In config notation, as bindings name keys.
+      const key = (e.ctrlKey ? 'C-' : '') + (e.altKey ? 'M-' : '') + (e.key === ' ' ? 'Space' : e.key);
+      useStore.getState().showToast(`${p} ${key} isn’t bound in the Agents view`, 'info');
+    }
+    return null;
+  }
   runAction(action, sessionId, send, onSwitchToSession);
   return action;
 }
 
 const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta']);
-
-/** Actions that run in either view; the rest act on panes, so they show the Panes view first. */
-const EITHER_VIEW = new Set([
-  'agents',
-  'panes',
-  'new-task',
-  'new-workspace',
-  'new-epic',
-  'command-palette',
-  'list-keys',
-  'toggle-key-overlay',
-  'dismiss-notifications',
-  'choose-session',
-  'choose-tree',
-  'choose-colors',
-  'choose-appearance',
-  'choose-font',
-  'choose-font-weight',
-  'new-session',
-  'next-session',
-  'prev-session',
-  'last-session',
-  'shut-down-neovim',
-  'shut-down-vscode',
-]);
 
 /** Dialogs over the Agents view, such as the new task form, keep their keys. */
 function inAgentsDialog(e: KeyboardEvent): boolean {
@@ -618,7 +633,7 @@ export function runAction(
     runEditorCommandWhenShown(pageEditor, action, () => editorCommandFailed(action));
     return;
   }
-  if (!EITHER_VIEW.has(action)) leaveAgents();
+  if (!runsInAgents(action, useStore.getState().config)) leaveAgents();
   const store = useStore.getState();
   const paneId = target?.paneId ?? store.getActivePaneId(sessionId);
   // A shown popup's terminal gets what goes to a terminal; its pane, structural actions.
@@ -788,6 +803,18 @@ export function runAction(
     case 'panes':
       leaveAgents();
       break;
+    case 'agents-needs-you':
+    case 'agents-epics':
+    case 'agents-tasks':
+    case 'agents-workspaces':
+    case 'agents-live':
+    case 'agents-usage': {
+      // A page's own key goes back to its list; another page's restores what that page showed.
+      const tab = action.slice('agents-'.length) as AgentsTab;
+      const route = parseAgentsPath(window.location.pathname);
+      store.navigateFn?.(route?.tab === tab ? agentsTabPath(tab) : agentsPagePath(tab));
+      break;
+    }
     case 'new-task':
     case 'new-workspace':
     case 'new-epic': {
@@ -1030,7 +1057,11 @@ export function runAction(
         title: 'New chat',
         items: agents.map((agent) => ({ id: agent, label: cliLabel(agent) })),
         pickLabel: 'start',
-        onSelect: (id) => newChat(sessionId, id as AgentCli),
+        onSelect: (id) => {
+          newChat(sessionId, id as AgentCli);
+          // From Agents, it shows among the live panes.
+          if (isAgentsPath(window.location.pathname)) store.navigateFn?.(agentsTabPath('live'));
+        },
       });
       break;
     }

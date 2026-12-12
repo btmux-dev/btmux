@@ -1,4 +1,4 @@
-/** `[root-keys]`: keys without the prefix (`rootBindFor` in `useKeybindings.ts`). */
+/** `[root-keys]`: keys without the prefix (`rootBindFor` in `useKeybindings.ts`), and `[agents-keys]`. */
 import assert from 'node:assert/strict';
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -194,6 +194,119 @@ try {
     await page.keyboard.press('1');
     await settled(page);
     assert.equal((await windows()).active, 0);
+  });
+
+  const path = () => page.evaluate(() => location.pathname);
+  const prefixKey = async (key: string) => {
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press(key);
+    await settled(page);
+  };
+  const editorsShown = () =>
+    page.evaluate(async () => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      const state = useStore.getState();
+      const panes = state.allSessions.flatMap((s: any) => s.windows.flatMap((w: any) => w.panes));
+      return panes.some((pane: any) => pane.editor?.shown) || state.nvimOpen || state.vscodeOpen;
+    });
+
+  await step('the Agents view has its own prefix keys', async () => {
+    writeConfig('');
+    await waitForAsync(page, async () => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      return useStore.getState().config?.root_binds.length === 0;
+    });
+    await terminal(left).click();
+    await prefixKey('a');
+    await poll(async () => (await path()).startsWith('/agents'));
+    await prefixKey('t');
+    assert.equal(await path(), '/agents/tasks');
+    await prefixKey('Shift+T');
+    const form = page.getByRole('dialog', { name: 'New task' });
+    await form.waitFor();
+    await page.keyboard.press('Escape');
+    await form.waitFor({ state: 'detached' });
+    // Panes' editor key goes to Epics here, and opens no editor.
+    await prefixKey('e');
+    assert.equal(await path(), '/agents/epics');
+    assert.equal(await editorsShown(), false);
+    // A Panes key bound nowhere here stays in Agents.
+    await prefixKey('f');
+    assert.equal(await path(), '/agents/epics');
+    assert.equal((await windows()).fileBrowser, false);
+    // So does a digit.
+    await prefixKey('1');
+    assert.equal(await path(), '/agents/epics');
+    // And a VS Code chord after the prefix: the armed prefix takes it.
+    await prefixKey('Control+Shift+G');
+    assert.equal(await path(), '/agents/epics');
+    await page
+      .getByRole('region', { name: 'Notifications' })
+      .getByText('C-a C-G isn’t bound in the Agents view')
+      .waitFor();
+    assert.equal((await windows()).fileBrowser, false);
+    assert.equal(await page.evaluate(async () => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      return useStore.getState().prefixActive;
+    }), false);
+    // The shared key goes back to Panes.
+    await prefixKey('a');
+    assert(!(await path()).startsWith('/agents'), await path());
+  });
+
+  await step('overrides apply in their views', async () => {
+    writeConfig('[keys]\nagents-epics = "e"\nagents-tasks = "F2"\n\n[agents-keys]\nnew-epic = "T"\nnew-task = "Space"\n');
+    await waitForAsync(page, async () => {
+      const { useStore } = await import('/src/state/store.tsx' as string);
+      return useStore
+        .getState()
+        .config?.agents_binds.some((bind: any) => bind.key === 'T' && bind.action === 'new-epic');
+    });
+    await terminal(left).click();
+    // A shared action set in [keys] takes its key from the Panes default (the editor).
+    await prefixKey('e');
+    assert.equal(await path(), '/agents/epics');
+    assert.equal(await editorsShown(), false);
+    // A named key from either view.
+    await prefixKey('F2');
+    assert.equal(await path(), '/agents/tasks');
+    await prefixKey('u');
+    assert.equal(await path(), '/agents/usage');
+    // An [agents-keys] override, on Space, opens over the page.
+    await prefixKey('Space');
+    const taskForm = page.getByRole('dialog', { name: 'New task' });
+    await taskForm.waitFor();
+    assert.equal(await path(), '/agents/usage');
+    await page.keyboard.press('Escape');
+    await taskForm.waitFor({ state: 'detached' });
+    await prefixKey('Shift+T');
+    const epicForm = page.getByRole('dialog', { name: 'New epic' });
+    await epicForm.waitFor();
+    await page.keyboard.press('Escape');
+    await epicForm.waitFor({ state: 'detached' });
+    // New task lost its default key, but stays an Agents action: the palette runs it over Usage.
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press(':');
+    await page.keyboard.type('New task');
+    await page.keyboard.press('Enter');
+    await taskForm.waitFor();
+    assert.equal(await path(), '/agents/usage');
+    await page.keyboard.press('Escape');
+    await taskForm.waitFor({ state: 'detached' });
+    await prefixKey('a');
+    assert(!(await path()).startsWith('/agents'), await path());
+    await terminal(left).click();
+    await prefixKey('F2');
+    assert.equal(await path(), '/agents/tasks');
+    await prefixKey('a');
+    assert(!(await path()).startsWith('/agents'), await path());
+  });
+
+  await step('a VS Code chord alone still runs in Agents', async () => {
+    await prefixKey('a');
+    await poll(async () => (await path()).startsWith('/agents'));
+    await page.keyboard.press('Control+Shift+G');
+    await poll(async () => (await windows()).fileBrowser);
   });
 
   assert.deepEqual(errors, []);

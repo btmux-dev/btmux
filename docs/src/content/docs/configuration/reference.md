@@ -140,7 +140,10 @@ Every option with its default, as `oodi generate-config` prints it. Uncomment a 
 # colors-dark = "catppuccin-mocha"
 # colors-light = "https://example.com/theme.yml"
 
-# Per-action key overrides. Uncomment a line to rebind that action.
+# Per-action key overrides. Uncomment a line to rebind that action. These are
+# the Panes view's keys, and the keys of actions shared by both views (views,
+# sessions, the command palette, key help, colors, and fonts), which the
+# Agents view looks up after its own.
 # [keys]
 # agents = "a"
 # browser = "b"
@@ -194,6 +197,25 @@ Every option with its default, as `oodi generate-config` prints it. Uncomment a 
 # swap-pane-forward = "}"
 # toggle-latex = "m"
 # zoom-pane = "z"
+
+# The Agents view's pages are shared actions, unbound in the Panes view. In
+# the Agents view they default to these keys; setting one in [keys] moves it
+# in both views.
+# agents-epics = "e"
+# agents-live = "l"
+# agents-needs-you = "n"
+# agents-tasks = "t"
+# agents-usage = "u"
+# agents-workspaces = "w"
+
+# The Agents view's own actions, after the prefix. In the Agents view, keys
+# set here come first, then keys of shared actions set in [keys], then the
+# defaults. A key bound to nothing does nothing in the Agents view.
+# [agents-keys]
+# new-chat = "A"
+# new-epic = "E"
+# new-task = "T"
+# new-workspace = "W"
 
 # Keys that run an action without the prefix, like tmux's `bind -n`, in the
 # same notation as the prefix. None by default: these keys never reach programs

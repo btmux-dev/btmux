@@ -256,6 +256,14 @@ try {
     await page.keyboard.press('Control+a');
     await page.keyboard.press('Shift+P');
     await searchesTheFolder();
+    // Only while the editor has focus: elsewhere on the page, [keys]' Panes binds don't apply.
+    await page.evaluate(() => (document.querySelector('[data-agents-view]') as HTMLElement).focus());
+    assert(await page.evaluate(() => !document.activeElement?.closest('[data-page-editor]')));
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Shift+P');
+    await settled(page);
+    assert.equal(await goToFile.count(), 0);
+    assert.match(new URL(page.url()).pathname, /^\/agents\/epics\/1$/);
     await closeEditor();
     const gone = await fetch(`${url}/api/panes/${kept}`, { method: 'DELETE', headers });
     assert.equal(gone.status, 204, await gone.text());

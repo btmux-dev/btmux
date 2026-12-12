@@ -21,7 +21,19 @@ import { cycleTabs, enterTabPanel } from '../lib/tabKeys';
 export const KEY_SECTIONS: { title: string; actions: string[] }[] = [
   {
     title: 'Views',
-    actions: ['agents', 'panes', 'new-task', 'new-workspace', 'new-epic'],
+    actions: [
+      'agents',
+      'panes',
+      'agents-needs-you',
+      'agents-epics',
+      'agents-tasks',
+      'agents-workspaces',
+      'agents-live',
+      'agents-usage',
+      'new-task',
+      'new-workspace',
+      'new-epic',
+    ],
   },
   {
     title: 'Panes',
