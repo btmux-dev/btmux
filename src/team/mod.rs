@@ -39,6 +39,8 @@ const CEREMONY_TTL: u64 = 2 * 60;
 const STARTS_PER_MINUTE: u32 = 60;
 const BODY_LIMIT: usize = 64 * 1024;
 const MAX_NAME: usize = 100;
+const SETUP_CODE_TTL: Duration = Duration::from_secs(15 * 60);
+const MAX_SETUP_CODES: usize = 16;
 const MAX_EMAIL: usize = 254;
 
 static URL: OnceLock<String> = OnceLock::new();
@@ -82,6 +84,9 @@ pub struct Team {
     /// Ceremonies already finished, until they expire.
     used: Mutex<HashMap<String, u64>>,
     starts: Mutex<(Instant, u32)>,
+    /// Single-use setup codes (`oodi team-setup`), which stand in for the
+    /// token where it can't be used: at a relayed team URL.
+    setup_codes: Mutex<Vec<(String, Instant)>>,
 }
 
 fn b64() -> base64::engine::GeneralPurpose {
@@ -104,6 +109,8 @@ struct Enrollment {
     member: Uuid,
     name: String,
     email: Option<String>,
+    /// The setup code it started with, spent when it finishes.
+    setup: Option<String>,
     state: PasskeyRegistration,
 }
 
@@ -145,6 +152,7 @@ impl Team {
             keys,
             used: Mutex::default(),
             starts: Mutex::new((Instant::now(), 0)),
+            setup_codes: Mutex::default(),
         })
     }
 
@@ -152,12 +160,50 @@ impl Team {
         &self.origin
     }
 
-    /// The enabled member a request's session cookie names.
-    pub fn session(&self, headers: &HeaderMap) -> Option<Uuid> {
+    /// The session ID a request's cookie signs. Member cookies sign a
+    /// session ID where connect's sign a credential digest.
+    fn session_id(&self, headers: &HeaderMap) -> Option<[u8; 16]> {
         let cookie = session::cookie_from(headers, MEMBER_COOKIE)?;
-        let session = self.keys.verify(cookie, session::now())?;
+        Some(self.keys.verify(cookie, session::now())?.credential)
+    }
+
+    /// The enabled member whose live session a request's cookie names.
+    pub fn session(&self, headers: &HeaderMap) -> Option<Uuid> {
+        let id = self.session_id(headers)?;
         let store = self.store.lock().unwrap();
-        store.signed_in(&session.credential).map(|m| m.id)
+        store.signed_in(&id, session::now()).map(|m| m.id)
+    }
+
+    /// Ends the request's session, if it has one; other browsers stay
+    /// signed in.
+    fn sign_out(&self, headers: &HeaderMap) -> Result<(), Refusal> {
+        let Some(id) = self.session_id(headers) else {
+            return Ok(());
+        };
+        let mut store = self.store.lock().unwrap();
+        if store.end_session(&id) {
+            self.save(&store)
+                .map_err(|e| Refusal(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        }
+        Ok(())
+    }
+
+    /// Records a session for `member` and returns its cookie's value; the
+    /// caller saves the store.
+    fn new_session(
+        &self,
+        store: &mut Store,
+        member: Uuid,
+        passkey: &str,
+        now: u64,
+    ) -> Result<String, Refusal> {
+        let id = store.start_session(member, passkey, now).ok_or_else(|| {
+            Refusal(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Couldn't start a session.".into(),
+            )
+        })?;
+        Ok(self.keys.sign(id, now))
     }
 
     /// Whether `principal` may administer the server.
@@ -307,25 +353,75 @@ impl Team {
             .ok_or_else(unknown)?;
         entry.passkey.update_credential(&result);
         entry.last_used = Some(now);
-        // A failed write keeps the old counter, which only makes the next
-        // check stricter.
-        if let Err(error) = self.save(&store) {
-            tracing::warn!("team: {error}");
-        }
+        let cookie = self.new_session(&mut store, member, &credential_id, now)?;
+        // The session must be saved to outlive a restart.
+        self.save(&store)
+            .map_err(|e| Refusal(StatusCode::INTERNAL_SERVER_ERROR, e))?;
         drop(store);
         tracing::info!(%member, "team: signed in");
-        Ok(self
-            .keys
-            .sign(session::credential_digest(result.cred_id()), now))
+        Ok(cookie)
     }
 
+    /// A setup link for the first admin, to open at the team URL. Only the
+    /// token (locally) gets one, and only while no admin can sign in.
+    pub fn issue_setup_link(&self) -> Result<String, Refusal> {
+        if !self.needs_bootstrap() {
+            return Err(already_set_up());
+        }
+        let code = session::random_id();
+        let mut codes = self.setup_codes.lock().unwrap();
+        codes.retain(|(_, issued)| issued.elapsed() < SETUP_CODE_TTL);
+        if codes.len() >= MAX_SETUP_CODES {
+            codes.remove(0);
+        }
+        codes.push((code.clone(), Instant::now()));
+        Ok(format!("{}/connect/login#setup={code}", self.origin))
+    }
+
+    /// Whether `code` is a pending setup code; spent if `redeem`.
+    fn setup_code(&self, code: &str, redeem: bool) -> bool {
+        let mut codes = self.setup_codes.lock().unwrap();
+        codes.retain(|(_, issued)| issued.elapsed() < SETUP_CODE_TTL);
+        let Some(index) = codes.iter().position(|(valid, _)| {
+            crate::auth::constant_time_eq(valid.as_bytes(), code.as_bytes())
+        }) else {
+            return false;
+        };
+        if redeem {
+            codes.swap_remove(index);
+        }
+        true
+    }
+
+    /// Starts the first admin's enrollment, for the token or a setup code.
+    /// The code is checked here and spent when enrollment finishes, so a
+    /// failed attempt can start again.
     fn bootstrap_start(
         &self,
         request: BootstrapStart,
+        relayed: bool,
     ) -> Result<(String, serde_json::Value), Refusal> {
         self.admit()?;
-        if !crate::auth::constant_time_eq(request.token.as_bytes(), self.token.as_bytes()) {
-            return Err(Refusal::unauthorized("The access token is incorrect."));
+        match (&request.setup, request.token.is_empty()) {
+            (Some(code), _) => {
+                if !self.setup_code(code, false) {
+                    return Err(Refusal::unauthorized(
+                        "This setup link was used or has expired. Run `oodi team-setup` for a new one.",
+                    ));
+                }
+            }
+            // The token never works over a relay.
+            (None, _) if relayed => {
+                return Err(Refusal(
+                    StatusCode::FORBIDDEN,
+                    "Use a setup link here: run `oodi team-setup` on the server.".into(),
+                ))
+            }
+            (None, _) => {
+                if !crate::auth::constant_time_eq(request.token.as_bytes(), self.token.as_bytes()) {
+                    return Err(Refusal::unauthorized("The access token is incorrect."));
+                }
+            }
         }
         if !self.needs_bootstrap() {
             return Err(already_set_up());
@@ -359,6 +455,7 @@ impl Team {
                 member,
                 name,
                 email,
+                setup: request.setup,
                 state,
             })
             .unwrap(),
@@ -384,9 +481,18 @@ impl Team {
         if !self.spend(enrollment.id, enrollment.expires) {
             return Err(expired());
         }
+        if enrollment
+            .setup
+            .as_ref()
+            .is_some_and(|code| !self.setup_code(code, true))
+        {
+            return Err(Refusal::unauthorized(
+                "This setup link was used or has expired. Run `oodi team-setup` for a new one.",
+            ));
+        }
         let id = b64().encode(passkey.cred_id());
         let now = session::now();
-        {
+        let cookie = {
             let mut store = self.store.lock().unwrap();
             // Another browser may have finished first.
             if !store.needs_bootstrap() {
@@ -405,22 +511,28 @@ impl Team {
                 last_sign_in: Some(now),
                 disabled: false,
                 sign_in: vec![SignInMethod::Passkey(MemberPasskey {
-                    id,
+                    id: id.clone(),
                     label,
                     created: now,
                     last_used: Some(now),
                     passkey: passkey.clone(),
                 })],
+                sessions: Vec::new(),
             });
-            if let Err(error) = self.save(&store) {
+            let saved = self
+                .new_session(&mut store, enrollment.member, &id, now)
+                .and_then(|cookie| {
+                    self.save(&store)
+                        .map(|()| cookie)
+                        .map_err(|e| Refusal(StatusCode::INTERNAL_SERVER_ERROR, e))
+                });
+            if saved.is_err() {
                 store.members.pop();
-                return Err(Refusal(StatusCode::INTERNAL_SERVER_ERROR, error));
             }
-        }
+            saved?
+        };
         tracing::info!(name = enrollment.name, "team: first admin enrolled");
-        Ok(self
-            .keys
-            .sign(session::credential_digest(passkey.cred_id()), now))
+        Ok(cookie)
     }
 
     /// The sign-in page: the first admin's setup until one can sign in.
@@ -437,9 +549,10 @@ impl Team {
                 &format!(
                     "<h1>Set up team mode for {host}</h1>\
                      <p>No admin can sign in yet. Enter the access token from the server \
-                     (the file <code>oodi</code> names when it starts), name the first admin, \
-                     and create their passkey. After this, the token no longer signs \
-                     browsers in.</p>\
+                     (the file <code>oodi</code> names when it starts), or open a setup \
+                     link from <code>oodi team-setup</code>, then name the first admin and \
+                     create their passkey. After this, the token no longer signs browsers \
+                     in.</p>\
                      <form id=\"bootstrap\">\
                      <label>Access token<input name=\"token\" type=\"password\" \
                      autocomplete=\"current-password\" required></label>\
@@ -488,10 +601,12 @@ impl Team {
                 last_used: None,
                 passkey: users::passkey_from_p256(credential, &[1; 32], &[2; 32]).unwrap(),
             })],
+            sessions: Vec::new(),
         });
+        let mut store = self.store.lock().unwrap();
         let cookie = self
-            .keys
-            .sign(session::credential_digest(credential), session::now());
+            .new_session(&mut store, id, &b64().encode(credential), session::now())
+            .unwrap();
         (id, cookie)
     }
 }
@@ -556,7 +671,11 @@ fn signed_in(cookie: String) -> Response {
 
 #[derive(Deserialize)]
 struct BootstrapStart {
+    #[serde(default)]
     token: String,
+    /// A setup code, instead of the token.
+    #[serde(default)]
+    setup: Option<String>,
     name: String,
     #[serde(default)]
     email: String,
@@ -597,14 +716,7 @@ pub fn routes() -> Router {
             post(
                 |tunneled: Option<Extension<crate::connect::Tunneled>>,
                  Json(body): Json<BootstrapStart>| async move {
-                    // The token never works over a relay.
-                    if tunneled.is_some() {
-                        return Err(Refusal(
-                            StatusCode::FORBIDDEN,
-                            "Set up team mode on the server's own address.".into(),
-                        ));
-                    }
-                    let (ceremony, options) = team()?.bootstrap_start(body)?;
+                    let (ceremony, options) = team()?.bootstrap_start(body, tunneled.is_some())?;
                     Ok::<_, Refusal>(Json(
                         serde_json::json!({ "ceremony": ceremony, "options": options }),
                     ))
@@ -636,8 +748,10 @@ pub fn routes() -> Router {
         )
         .route(
             "/team/logout",
-            post(|| async {
-                (
+            post(|headers: HeaderMap| async move {
+                // Revoked first: a cleared cookie alone could be replayed.
+                team()?.sign_out(&headers)?;
+                Ok::<_, Refusal>((
                     StatusCode::NO_CONTENT,
                     [
                         (
@@ -646,7 +760,24 @@ pub fn routes() -> Router {
                         ),
                         (header::CACHE_CONTROL, "no-store".to_owned()),
                     ],
-                )
+                ))
+            }),
+        )
+        .route(
+            "/api/team/setup",
+            post(|principal: Option<Extension<Principal>>| async move {
+                // The token's holder only: the link stands in for it.
+                if principal.as_deref() != Some(&Principal::Admin) {
+                    return Err(Refusal(
+                        StatusCode::FORBIDDEN,
+                        "Only the access token can make a setup link.".into(),
+                    ));
+                }
+                let url = team()?.issue_setup_link()?;
+                Ok::<_, Refusal>(Json(serde_json::json!({
+                    "url": url,
+                    "expires_in": SETUP_CODE_TTL.as_secs(),
+                })))
             }),
         )
         .route(
@@ -660,6 +791,35 @@ pub fn routes() -> Router {
             }),
         )
         .merge(ceremonies)
+}
+
+/// `oodi team-setup`: print a one-time link that sets up the first admin at
+/// the team URL, for when the token can't be used there (oodi connect).
+pub async fn setup_cli(profile: Option<&str>) -> i32 {
+    let response = crate::api_client::request(
+        profile,
+        reqwest::Method::POST,
+        "/api/team/setup",
+        None,
+        Duration::from_secs(5),
+    )
+    .await
+    .and_then(|body| serde_json::from_str::<serde_json::Value>(&body).map_err(|e| e.to_string()));
+    match response {
+        Ok(body) => {
+            println!("{}", body["url"].as_str().unwrap_or_default());
+            eprintln!(
+                "Open it within {} minutes to name the first admin and create their passkey. \
+                 It works once; anyone with it becomes this team's admin.",
+                body["expires_in"].as_u64().unwrap_or(0) / 60
+            );
+            0
+        }
+        Err(error) => {
+            eprintln!("oodi: {error}");
+            1
+        }
+    }
 }
 
 /// `oodi team-seed`: adds members with passkeys an authenticator already
@@ -721,6 +881,7 @@ pub fn seed_cli(args: &SeedArgs, profile: Option<&str>) -> i32 {
                     last_used: None,
                     passkey,
                 })],
+                sessions: Vec::new(),
             });
         }
         store.save(&path)
@@ -758,11 +919,15 @@ mod tests {
         let dir = temp();
         let team = team(&dir);
         let start = |token: &str, name: &str, email: &str| {
-            team.bootstrap_start(BootstrapStart {
-                token: token.into(),
-                name: name.into(),
-                email: email.into(),
-            })
+            team.bootstrap_start(
+                BootstrapStart {
+                    token: token.into(),
+                    setup: None,
+                    name: name.into(),
+                    email: email.into(),
+                },
+                false,
+            )
         };
         assert_eq!(
             start("wrong", "Ada", "").err().unwrap().0,
@@ -794,6 +959,44 @@ mod tests {
     }
 
     #[test]
+    fn setup_links_stand_in_for_the_token_over_a_relay() {
+        let dir = temp();
+        let team = team(&dir);
+        let start = |token: &str, setup: Option<&str>, relayed| {
+            team.bootstrap_start(
+                BootstrapStart {
+                    token: token.into(),
+                    setup: setup.map(str::to_owned),
+                    name: "Ada".into(),
+                    email: String::new(),
+                },
+                relayed,
+            )
+            .map(|(sealed, _)| sealed)
+        };
+        let token = "t".repeat(32);
+        // The token, but never relayed.
+        assert!(start(&token, None, false).is_ok());
+        assert_eq!(
+            start(&token, None, true).err().unwrap().0,
+            StatusCode::FORBIDDEN
+        );
+        let link = team.issue_setup_link().unwrap();
+        let code = link
+            .strip_prefix("http://localhost:5173/connect/login#setup=")
+            .unwrap();
+        assert!(start("", Some("guess"), true).is_err());
+        // Starting doesn't spend it, so a failed attempt can start again.
+        let sealed = start("", Some(code), true).unwrap();
+        assert!(start("", Some(code), true).is_ok());
+        let enrollment: Enrollment = team.open(&sealed).unwrap();
+        assert_eq!(enrollment.setup.as_deref(), Some(code));
+        assert!(team.setup_code(code, true));
+        assert!(start("", Some(code), true).is_err(), "a spent code worked");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn sign_in_names_no_credential_and_is_rate_limited() {
         let dir = temp();
         let team = team(&dir);
@@ -816,32 +1019,8 @@ mod tests {
     fn sessions_name_enabled_members_and_admins_administer() {
         let dir = temp();
         let team = team(&dir);
-        let credential = b"credential";
-        let ada = Uuid::new_v4();
-        {
-            let mut store = team.store.lock().unwrap();
-            store.members.push(Member {
-                id: ada,
-                name: "Ada".into(),
-                email: None,
-                role: Role::Member,
-                created: 0,
-                invited_by: None,
-                last_sign_in: None,
-                disabled: false,
-                sign_in: vec![SignInMethod::Passkey(MemberPasskey {
-                    id: b64().encode(credential),
-                    label: "Seeded".into(),
-                    created: 0,
-                    last_used: None,
-                    passkey: users::passkey_from_p256(credential, &[1; 32], &[2; 32]).unwrap(),
-                })],
-            });
-        }
+        let (ada, cookie) = team.add_test_member(Role::Member);
         let mut headers = HeaderMap::new();
-        let cookie = team
-            .keys
-            .sign(session::credential_digest(credential), session::now());
         headers.insert(
             header::COOKIE,
             format!("{MEMBER_COOKIE}={cookie}").parse().unwrap(),
@@ -853,9 +1032,24 @@ mod tests {
         team.store.lock().unwrap().members[0].role = Role::Admin;
         assert!(team.is_admin(&Principal::Member(ada)));
         assert!(!team.needs_bootstrap());
-        team.store.lock().unwrap().members[0].disabled = true;
+        // Signing out ends this session; the store keeps that.
+        let (_, other) = team.add_test_member(Role::Member);
+        let mut elsewhere = HeaderMap::new();
+        elsewhere.insert(
+            header::COOKIE,
+            format!("{MEMBER_COOKIE}={other}").parse().unwrap(),
+        );
+        team.sign_out(&headers).unwrap();
         assert_eq!(team.session(&headers), None);
+        assert!(team.session(&elsewhere).is_some());
+        let reloaded = Team::new("http://localhost:5173", &dir.join("state.json"), "t").unwrap();
+        assert_eq!(reloaded.session(&headers), None);
+        assert!(reloaded.session(&elsewhere).is_some());
+        // Disabled: no session, no admin.
+        team.store.lock().unwrap().members[0].disabled = true;
         assert!(!team.is_admin(&Principal::Member(ada)));
+        team.store.lock().unwrap().members[1].disabled = true;
+        assert_eq!(team.session(&elsewhere), None);
         // A connect session cookie under the same secret isn't a member's.
         let mut connect = HeaderMap::new();
         connect.insert(

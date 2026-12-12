@@ -110,9 +110,18 @@ function proceed() {
     location.reload();
     return;
   }
-  const then = new URLSearchParams(location.search).get('then') ?? '/';
-  // Only a path on this site.
-  location.replace(/^\/(?![/\\])/.test(then) ? then : '/');
+  location.replace(returnTo(new URLSearchParams(location.search).get('then')));
+}
+
+// Where `?then=` leads, resolved as the browser would, if on this site;
+// else home. Checking the parsed URL, not the text, is what catches values
+// the parser rewrites (tabs and newlines dropped, backslashes as slashes).
+function returnTo(then) {
+  try {
+    const target = new URL(then ?? '/', location.origin);
+    if (target.origin === location.origin && /^https?:$/.test(target.protocol)) return target.href;
+  } catch {}
+  return new URL('/', location.origin).href;
 }
 
 async function login(button) {
@@ -141,10 +150,19 @@ async function login(button) {
   });
 }
 
-// Team mode's first admin: the access token, a name, and a new passkey.
+// Team mode's first admin: the access token (or a setup link from
+// `oodi team-setup`, whose code is in the fragment), a name, and a passkey.
 function bootstrap(form) {
   const api = endpoints();
   const button = form.querySelector('button');
+  // Like enrollment codes, kept out of servers and logs, and the address bar.
+  const setup = new URLSearchParams(location.hash.slice(1)).get('setup');
+  if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+  const token = form.elements.namedItem('token');
+  if (setup) {
+    token.required = false;
+    token.closest('label').hidden = true;
+  }
   let started;
   let sent;
   form.addEventListener('submit', async (event) => {
@@ -152,19 +170,27 @@ function bootstrap(form) {
     button.disabled = true;
     showStatus('');
     const fields = {
-      token: form.elements.namedItem('token').value.trim(),
+      ...(setup ? { setup } : { token: token.value.trim() }),
       name: form.elements.namedItem('display-name').value.trim(),
       email: form.elements.namedItem('email').value.trim(),
     };
     try {
-      // A dismissed prompt keeps the started enrollment for a retry, unless
-      // the form changed.
       const key = JSON.stringify(fields);
       if (sent !== key) started = undefined;
       started ??= await post(api.bootstrapStart, fields);
       sent = key;
-      const credential = await navigator.credentials.create({ publicKey: creationOptions(started.options.publicKey) });
-      await post(api.bootstrapFinish, { ceremony: started.ceremony, credential: credentialJSON(credential) });
+      let credential;
+      try {
+        credential = await navigator.credentials.create({ publicKey: creationOptions(started.options.publicKey) });
+      } catch (error) {
+        // Only a dismissed prompt keeps the enrollment for a retry.
+        if (error.name !== 'NotAllowedError') started = undefined;
+        throw error;
+      }
+      // Finishing spends it, whatever the answer: a retry starts afresh.
+      const { ceremony } = started;
+      started = undefined;
+      await post(api.bootstrapFinish, { ceremony, credential: credentialJSON(credential) });
       showStatus('Passkey added. Opening oodi…');
       proceed();
     } catch (error) {

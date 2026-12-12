@@ -639,7 +639,7 @@ const STYLE: &str = "body{font:16px/1.5 system-ui,sans-serif;margin:0;min-height
     #status{min-height:1.5em;opacity:.8}code{font-size:.9em}\
     label{display:block;margin:0 0 .8rem}input{display:block;width:100%;box-sizing:border-box;\
     font:inherit;margin-top:.25rem;padding:.45rem .6rem;border-radius:.4rem;border:1px solid #8888;\
-    background:transparent;color:inherit}";
+    background:transparent;color:inherit}[hidden]{display:none}";
 
 /// Paths a relayed browser reaches before signing in.
 pub fn public_route(method: &axum::http::Method, path: &str) -> bool {
@@ -662,6 +662,14 @@ pub fn public_route(method: &axum::http::Method, path: &str) -> bool {
 }
 
 fn passkeys(auth: &Auth) -> Result<&Arc<Passkeys>, Refusal> {
+    // Members have passkeys of their own there. Signing out everywhere would
+    // also rotate `state.session-key`, which team sessions are signed under.
+    if crate::team::get().is_some() {
+        return Err(Refusal(
+            StatusCode::CONFLICT,
+            "Team mode is on: members sign in with their own passkeys at the team URL.".into(),
+        ));
+    }
     auth.passkeys()
         .ok_or_else(|| Refusal(StatusCode::NOT_FOUND, "oodi connect isn't set up.".into()))
 }

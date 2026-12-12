@@ -207,6 +207,9 @@ async fn main() {
         Some(config::SubCommand::ConnectEnroll) => {
             std::process::exit(connect::passkeys::enroll_cli(args.profile.as_deref()).await)
         }
+        Some(config::SubCommand::TeamSetup) => {
+            std::process::exit(team::setup_cli(args.profile.as_deref()).await)
+        }
         Some(config::SubCommand::TeamSeed(seed)) => {
             std::process::exit(team::seed_cli(seed, args.profile.as_deref()))
         }
@@ -430,8 +433,25 @@ async fn main() {
 
     let config_path = config::config_path();
     let mut config_error = None;
-    let file_config = match &config_path {
-        Some(path) => match config::load_with_colors(path).await {
+    // A users store means team mode was on: doubt about it stops startup.
+    let team_was_on = match persistence::state_path(args.profile.as_deref()) {
+        Ok(Some(state)) => !matches!(
+            std::fs::symlink_metadata(team::users::path(&state)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound
+        ),
+        _ => false,
+    };
+    let mut team_url = Ok(None);
+    let loaded = match &config_path {
+        Some(path) => {
+            let (config, team) = config::load_at_startup(path, team_was_on).await;
+            team_url = team;
+            Some((path, config))
+        }
+        None => None,
+    };
+    let file_config = match loaded {
+        Some((path, loaded)) => match loaded {
             Ok(cfg) => {
                 if path.exists() {
                     tracing::info!("loaded config from {}", path.display());
@@ -458,14 +478,14 @@ async fn main() {
         }
     };
 
-    let team_url = match (&file_config.team.url, &config_error, &config_path) {
-        (Some(url), _, _) => Some(url.clone()),
-        (None, Some(_), Some(path)) => config::team_url_despite_errors(path).unwrap_or_else(|e| {
-            eprintln!("oodi: team mode: {e}");
-            std::process::exit(2);
-        }),
-        _ => None,
-    };
+    let team_url = team_url.unwrap_or_else(|e: String| {
+        eprintln!("oodi: team mode: can't tell whether it's on, so not starting: {e}");
+        std::process::exit(2);
+    });
+    if team_url.is_none() && team_was_on && config_path.is_none() {
+        eprintln!("oodi: team mode: no config directory to read [team] url from; not starting");
+        std::process::exit(2);
+    }
     if let Some(url) = &team_url {
         team::set_url(url);
     }
@@ -539,6 +559,12 @@ async fn main() {
             std::process::exit(2);
         });
         tracing::info!("team mode at {url}");
+        if team::get().is_some_and(|team| team.needs_bootstrap()) {
+            eprintln!(
+                "oodi: team mode has no admin yet: open {url} with the access token, \
+                 or run `oodi team-setup` for a one-time setup link"
+            );
+        }
     }
     let auth = Arc::new(auth);
     auth::load_guest_token(state_file.as_deref()).unwrap_or_else(|error| {

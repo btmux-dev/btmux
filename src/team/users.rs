@@ -33,7 +33,24 @@ pub struct Member {
     /// A list, so SSO identities can join passkeys later.
     #[serde(default)]
     pub sign_in: Vec<SignInMethod>,
+    /// Signed-in browsers; a session cookie names one, so signing out ends
+    /// only that browser's.
+    #[serde(default)]
+    pub sessions: Vec<MemberSession>,
 }
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct MemberSession {
+    /// Random, base64url; what the cookie signs.
+    pub id: String,
+    /// The passkey it signed in with: removing that ends it.
+    pub passkey: String,
+    pub created: u64,
+    pub expires: u64,
+}
+
+/// Sessions kept per member; the oldest go first.
+const MAX_SESSIONS: usize = 32;
 
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -92,15 +109,6 @@ impl Member {
             SignInMethod::Passkey(passkey) => passkey,
         })
     }
-
-    /// Whether a session naming `digest` belongs to one of this member's passkeys.
-    pub fn holds(&self, digest: &[u8; 16]) -> bool {
-        self.passkeys().any(|p| {
-            b64()
-                .decode(&p.id)
-                .is_ok_and(|id| &session::credential_digest(&id) == digest)
-        })
-    }
 }
 
 impl Store {
@@ -151,9 +159,45 @@ impl Store {
         self.members.iter_mut().find(|m| m.id == id)
     }
 
-    /// The enabled member a session's credential digest belongs to.
-    pub fn signed_in(&self, digest: &[u8; 16]) -> Option<&Member> {
-        self.members.iter().find(|m| !m.disabled && m.holds(digest))
+    /// The enabled member whose live session `id` is, while its passkey
+    /// stays enrolled.
+    pub fn signed_in(&self, id: &[u8; 16], now: u64) -> Option<&Member> {
+        let id = b64().encode(id);
+        self.members.iter().find(|m| {
+            !m.disabled
+                && m.sessions.iter().any(|s| {
+                    s.id == id && s.expires > now && m.passkeys().any(|p| p.id == s.passkey)
+                })
+        })
+    }
+
+    /// Records a new session for `member`, signed in with `passkey`; its ID
+    /// goes in the cookie.
+    pub fn start_session(&mut self, member: Uuid, passkey: &str, now: u64) -> Option<[u8; 16]> {
+        let member = self.member_mut(member)?;
+        let mut id = [0u8; 16];
+        aws_lc_rs::rand::fill(&mut id).ok()?;
+        member.sessions.retain(|s| s.expires > now);
+        if member.sessions.len() >= MAX_SESSIONS {
+            member.sessions.remove(0);
+        }
+        member.sessions.push(MemberSession {
+            id: b64().encode(id),
+            passkey: passkey.to_owned(),
+            created: now,
+            expires: now + session::SESSION_LIFETIME.as_secs(),
+        });
+        Some(id)
+    }
+
+    /// Ends session `id`; false if no member had it.
+    pub fn end_session(&mut self, id: &[u8; 16]) -> bool {
+        let id = b64().encode(id);
+        self.members.iter_mut().any(|m| {
+            let before = m.sessions.len();
+            m.sessions.retain(|s| s.id != id);
+            m.sessions.len() != before
+        })
     }
 
     /// Whether a credential ID is enrolled for anyone.
@@ -221,6 +265,7 @@ mod tests {
             } else {
                 Vec::new()
             },
+            sessions: Vec::new(),
         }
     }
 
@@ -240,20 +285,54 @@ mod tests {
     }
 
     #[test]
+    fn signing_out_ends_one_session() {
+        let mut store = Store::empty("oodi.example.com");
+        let ada = member(Role::Member, true);
+        let id = ada.id;
+        store.members.push(ada);
+        let passkey = b64().encode(b"credential");
+        let laptop = store.start_session(id, &passkey, 1_000).unwrap();
+        let phone = store.start_session(id, &passkey, 1_000).unwrap();
+        assert!(store.end_session(&laptop));
+        assert!(!store.end_session(&laptop));
+        assert!(store.signed_in(&laptop, 1_000).is_none());
+        assert!(store.signed_in(&phone, 1_000).is_some());
+        // Expired, or its passkey removed.
+        let lifetime = session::SESSION_LIFETIME.as_secs();
+        assert!(store.signed_in(&phone, 1_000 + lifetime).is_none());
+        store.members[0].sign_in.clear();
+        assert!(store.signed_in(&phone, 1_000).is_none());
+        // Bounded, oldest first.
+        let mut store = Store::empty("oodi.example.com");
+        store.members.push(member(Role::Member, true));
+        let id = store.members[0].id;
+        let first = store.start_session(id, &passkey, 1_000).unwrap();
+        for _ in 0..MAX_SESSIONS {
+            store.start_session(id, &passkey, 1_000).unwrap();
+        }
+        assert_eq!(store.members[0].sessions.len(), MAX_SESSIONS);
+        assert!(store.signed_in(&first, 1_000).is_none());
+    }
+
+    #[test]
     fn stores_round_trip_and_drop_passkeys_of_another_host() {
         let dir = std::env::temp_dir().join(format!("oodi-users-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = path(&dir.join("state.json"));
         let mut store = Store::empty("oodi.example.com");
-        store.members.push(member(Role::Admin, true));
+        let admin = member(Role::Admin, true);
+        let id = admin.id;
+        store.members.push(admin);
+        let session = store
+            .start_session(id, &b64().encode(b"credential"), 1_000)
+            .unwrap();
         store.save(&file).unwrap();
-        let digest = session::credential_digest(b"credential");
         let loaded = Store::load(&file, "oodi.example.com").unwrap();
-        assert!(loaded.signed_in(&digest).is_some());
+        assert!(loaded.signed_in(&session, 1_000).is_some());
         assert!(loaded.enrolled(&b64().encode(b"credential")));
         let moved = Store::load(&file, "team.example.com").unwrap();
         assert_eq!(moved.members.len(), 1);
-        assert!(moved.signed_in(&digest).is_none());
+        assert!(moved.signed_in(&session, 1_000).is_none());
         assert!(moved.needs_bootstrap());
         std::fs::remove_dir_all(dir).unwrap();
     }

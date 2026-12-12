@@ -703,6 +703,9 @@ pub enum SubCommand {
     /// List oodi connect passkeys, remove one, or sign out every relayed browser.
     #[command(hide = true)]
     ConnectPasskeys(crate::connect::passkeys::PasskeysArgs),
+    /// Print a one-time link that sets up team mode's first admin at the
+    /// team URL, where the access token can't be used (oodi connect).
+    TeamSetup,
     /// Add team members whose passkeys an authenticator already holds, read
     /// as JSON from stdin, before the server starts (browser tests).
     #[command(hide = true)]
@@ -1680,27 +1683,64 @@ fn team_url<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<
         .map_err(serde::de::Error::custom)
 }
 
-/// `[team] url` from a config file that didn't load, so a mistake elsewhere
-/// can't turn team mode off and let the token sign browsers in again. An
-/// error means oodi can't tell, or the URL is invalid: it must not start.
-pub fn team_url_despite_errors(path: &std::path::Path) -> Result<Option<String>, String> {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return Ok(None);
-    };
-    let table = match toml::from_str::<toml::Table>(&text) {
-        Ok(table) => table,
-        Err(_)
-            if !text
-                .lines()
-                .any(|line| line.trim_start().starts_with("[team")) =>
-        {
-            return Ok(None)
+/// Reads config.toml once at startup: the config, and `[team] url`, which
+/// decides how browsers sign in, so it fails closed. A file that won't load
+/// still yields its team URL when it parses as TOML; an invalid team URL is
+/// an error. When it exists but can't be read or parsed and `team_was_on` (a
+/// users store exists), it's an error too, so a mistake elsewhere can't turn team mode off
+/// and let the token sign browsers in again; oodi must not start.
+pub async fn load_at_startup(
+    path: &std::path::Path,
+    team_was_on: bool,
+) -> (Result<FileConfig, String>, Result<Option<String>, String>) {
+    let fail_closed = |error: String| {
+        if team_was_on {
+            Err(error)
+        } else {
+            Ok(None)
         }
-        Err(error) => return Err(format!("{}: {error}", path.display())),
     };
-    match table.get("team").and_then(|team| team.get("url")) {
-        None => Ok(None),
-        Some(toml::Value::String(url)) => parse_team_url(url).map(Some),
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        // No file sets no team URL. This writes the commented defaults.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let config = match load(path) {
+                Ok(config) => resolve_remote_colors(config).await,
+                Err(error) => Err(error),
+            };
+            return (config, Ok(None));
+        }
+        Err(e) => {
+            let error = format!("{}: {e}", path.display());
+            return (Err(e.to_string()), fail_closed(error));
+        }
+    };
+    match toml::from_str::<FileConfig>(&text) {
+        Ok(config) => {
+            let team = Ok(config.team.url.clone());
+            (resolve_remote_colors(config).await, team)
+        }
+        Err(error) => (
+            Err(error.to_string()),
+            team_url_of(&text, path, team_was_on),
+        ),
+    }
+}
+
+/// `[team] url` from config text that didn't load as a config.
+fn team_url_of(
+    text: &str,
+    path: &std::path::Path,
+    team_was_on: bool,
+) -> Result<Option<String>, String> {
+    let table = match toml::from_str::<toml::Table>(text) {
+        Ok(table) => table,
+        Err(error) if team_was_on => return Err(format!("{}: {error}", path.display())),
+        Err(_) => return Ok(None),
+    };
+    match table.get("team").map(|team| team.get("url")) {
+        None | Some(None) => Ok(None),
+        Some(Some(toml::Value::String(url))) => parse_team_url(url).map(Some),
         Some(_) => Err("[team] url must be a string".into()),
     }
 }
@@ -4145,6 +4185,55 @@ palette:
             file.vscode.keybindings.as_deref(),
             Some("~/.config/Code/User/keybindings.json")
         );
+    }
+
+    #[tokio::test]
+    async fn startup_fails_closed_when_it_cannot_tell_team_mode() {
+        let dir = std::env::temp_dir().join(format!("oodi-team-config-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        let team = |text: &str, was_on: bool| {
+            std::fs::write(&path, text).unwrap();
+            let path = path.clone();
+            async move { load_at_startup(&path, was_on).await }
+        };
+        let url = Some("https://oodi.example.com".to_owned());
+        // Any TOML spelling of the table, even when the config doesn't load.
+        for text in [
+            "[team]\nurl = \"https://oodi.example.com\"\nbogus = 1\n",
+            "[\"team\"]\nurl = \"https://oodi.example.com\"\nbogus = 1\n",
+            "team.url = \"https://oodi.example.com\"\nbogus = 1\n",
+            "team = { url = \"https://oodi.example.com\" }\nbogus = 1\n",
+            "[ team ]\n'url' = \"https://oodi.example.com\"\n",
+        ] {
+            for was_on in [false, true] {
+                let (_, found) = team(text, was_on).await;
+                assert_eq!(found, Ok(url.clone()), "{text}");
+            }
+        }
+        let (config, found) = team("[team]\nurl = \"https://oodi.example.com\"\n", false).await;
+        assert!(config.is_ok());
+        assert_eq!(found, Ok(url.clone()));
+        // An invalid team URL never starts.
+        assert!(team("[team]\nurl = \"http://oodi.example.com\"\n", false)
+            .await
+            .1
+            .is_err());
+        assert!(team("team = { url = 5 }\n", false).await.1.is_err());
+        // Unparsable: fatal once team mode was on, else the defaults as before.
+        let broken = "[\"team\"]\nurl = \"https://oodi.example.com\"\n[unclosed\n";
+        assert!(team(broken, true).await.1.is_err());
+        assert_eq!(team(broken, false).await.1, Ok(None));
+        // Unreadable likewise (a directory in its place).
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(load_at_startup(&path, true).await.1.is_err());
+        assert_eq!(load_at_startup(&path, false).await.1, Ok(None));
+        std::fs::remove_dir(&path).unwrap();
+        // No file at all: no team URL; the defaults are written.
+        assert_eq!(load_at_startup(&path, true).await.1, Ok(None));
+        assert!(path.is_file());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

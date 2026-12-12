@@ -309,6 +309,7 @@ const UNDOCUMENTED: &[&str] = &[
     "/api/connect/sign-out-everywhere",
     // Team mode: who is signed in.
     "/api/team/me",
+    "/api/team/setup",
 ];
 
 #[test]

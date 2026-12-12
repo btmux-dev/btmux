@@ -95,6 +95,14 @@ Options:
       --accept-acme-terms  Agree to Let's Encrypt's Subscriber Agreement (https://letsencrypt.org/repository/), which issues this machine's certificate, without being asked
 ```
 
+### `oodi team-setup`
+
+Print a one-time link that sets up team mode's first admin at the team URL, where the access token can't be used (oodi connect)
+
+```text
+Usage: oodi team-setup
+```
+
 ### `oodi version`
 
 Print the oodi version and exit

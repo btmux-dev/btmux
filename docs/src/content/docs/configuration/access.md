@@ -80,6 +80,10 @@ allows it as an origin, as `--public-url` does; put a reverse proxy with
 HTTPS in front of oodi at that address. Changing the URL later means every
 member enrolls a passkey again.
 
+Once a member has signed in, oodi refuses to start if it can't read
+`config.toml` or tell whether `[team]` is still set, rather than start with
+team mode off. Removing `[team]`, or the file, turns it off.
+
 ### The first admin
 
 Until an admin can sign in, opening the team URL shows a setup page. Enter
@@ -87,11 +91,17 @@ the access token from the token file, your name, and optionally your email,
 then create a passkey. You are now the first admin. After that, the token no
 longer signs browsers in.
 
+When the team URL is reached through oodi connect, the token isn't accepted
+there. Run `oodi team-setup` on the server instead: it prints a setup link,
+good once and for 15 minutes, that takes the token's place on the setup page.
+
 ### Signing in and out
 
 Members sign in at the team URL with their passkey; the browser or password
 manager offers the right one. The session lasts 7 days. To sign out, run
-**Sign out** from the command palette (`<prefix> + :`). On a phone, use a
+**Sign out** from the command palette (`<prefix> + :`). This ends the
+session on the server, so a copy of its cookie no longer works; your other
+browsers stay signed in. On a phone, use a
 synced passkey, or the QR code the browser offers to use one from another
 device.
 
@@ -103,7 +113,7 @@ device.
 | CLI, REST, MCP | Access token as `Authorization: Bearer` | Unchanged, acting as an admin; shells get the token, so `oodi` in any pane does too |
 | Pairing links (`/pair`) | Sign a device in | Refused |
 | Upgrade and shut down over the API | Anyone signed in | Admins, and the token |
-| oodi connect | Your passkeys for the machine | Members sign in there only when its address is the team URL; otherwise relayed requests are refused |
+| oodi connect | Your passkeys for the machine | Members sign in there only when its address is the team URL; otherwise relayed requests are refused. The machine's own passkeys can't be enrolled, listed, or removed |
 
 Members, their passkeys, and pending invites are kept in `state.users`
 beside `state.json`, readable only by the server's account.

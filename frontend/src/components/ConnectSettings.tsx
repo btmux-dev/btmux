@@ -185,6 +185,7 @@ function EnrollmentLink({ url, expires, onExpired }: { url: string; expires: num
 export function ConnectSettings({ status }: { status: ConnectStatus }) {
   const alertWidth = useAlertWidth();
   const relayed = useStore((s) => s.config?.relayed ?? false);
+  const teamUrl = useStore((s) => s.config?.team_url ?? null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reauth, setReauth] = useState(false);
@@ -248,72 +249,84 @@ export function ConnectSettings({ status }: { status: ConnectStatus }) {
         <Certificate status={status} />
       </MetadataList>
 
-      <VStack gap={3}>
-        <HStack gap={1} vAlign="center">
-          <Heading level={3}>Passkeys</Heading>
-          <InfoTip
-            label="About passkeys"
-            content="Browsers reaching this machine through the relay sign in with one of these."
-          />
-        </HStack>
-        {reauth && (
-          <Banner
-            status="warning"
-            title="Sign in again to change passkeys"
-            description="Over the relay, changes take a sign-in from the last 5 minutes."
-            endContent={<Button label="Sign in again" href="/connect/login?reauth" />}
-          />
-        )}
-        {error && <Banner status="error" title={error} />}
-        {status.passkeys.length ? (
-          <List hasDividers edge="flush">
-            {status.passkeys.map((passkey) => (
-              <ListItem
-                key={passkey.id}
-                label={passkey.label}
-                description={
-                  <Text type="supporting" color="secondary">
-                    Added <Timestamp value={passkey.created} format="date" type="inherit" color="inherit" />
-                    {passkey.last_used !== null && (
-                      <>
-                        {' · last used '}
-                        <LiveTimestamp value={passkey.last_used} format="auto" />
-                      </>
-                    )}
-                  </Text>
-                }
-                endContent={
-                  <IconButton
-                    label={`Remove ${passkey.label}`}
-                    tooltip="Remove"
-                    variant="ghost"
-                    size="sm"
-                    icon={<Trash2 />}
-                    isDisabled={!!busy}
-                    onClick={() => setRemoving(passkey)}
-                  />
-                }
-              />
-            ))}
-          </List>
-        ) : (
-          <EmptyState
-            isCompact
-            title="No passkeys yet"
-            description="Add one to sign in to this machine from anywhere."
-          />
-        )}
-        <HStack gap={2}>
-          <Button label="Add a passkey" variant="primary" isLoading={busy === 'enroll'} onClick={() => void enroll()} />
-          <Button
-            label="Sign out everywhere"
-            variant="destructive"
-            isDisabled={!!busy}
-            onClick={() => setSigningOut(true)}
-          />
-        </HStack>
-        {link && <EnrollmentLink url={link.url} expires={link.expires} onExpired={() => setLink(null)} />}
-      </VStack>
+      {teamUrl ? (
+        // Members' own passkeys sign in there; the machine's aren't used.
+        <Text type="supporting" color="secondary">
+          Team mode is on: members sign in at {teamUrl} with their own passkeys.
+        </Text>
+      ) : (
+        <VStack gap={3}>
+          <HStack gap={1} vAlign="center">
+            <Heading level={3}>Passkeys</Heading>
+            <InfoTip
+              label="About passkeys"
+              content="Browsers reaching this machine through the relay sign in with one of these."
+            />
+          </HStack>
+          {reauth && (
+            <Banner
+              status="warning"
+              title="Sign in again to change passkeys"
+              description="Over the relay, changes take a sign-in from the last 5 minutes."
+              endContent={<Button label="Sign in again" href="/connect/login?reauth" />}
+            />
+          )}
+          {error && <Banner status="error" title={error} />}
+          {status.passkeys.length ? (
+            <List hasDividers edge="flush">
+              {status.passkeys.map((passkey) => (
+                <ListItem
+                  key={passkey.id}
+                  label={passkey.label}
+                  description={
+                    <Text type="supporting" color="secondary">
+                      Added <Timestamp value={passkey.created} format="date" type="inherit" color="inherit" />
+                      {passkey.last_used !== null && (
+                        <>
+                          {' · last used '}
+                          <LiveTimestamp value={passkey.last_used} format="auto" />
+                        </>
+                      )}
+                    </Text>
+                  }
+                  endContent={
+                    <IconButton
+                      label={`Remove ${passkey.label}`}
+                      tooltip="Remove"
+                      variant="ghost"
+                      size="sm"
+                      icon={<Trash2 />}
+                      isDisabled={!!busy}
+                      onClick={() => setRemoving(passkey)}
+                    />
+                  }
+                />
+              ))}
+            </List>
+          ) : (
+            <EmptyState
+              isCompact
+              title="No passkeys yet"
+              description="Add one to sign in to this machine from anywhere."
+            />
+          )}
+          <HStack gap={2}>
+            <Button
+              label="Add a passkey"
+              variant="primary"
+              isLoading={busy === 'enroll'}
+              onClick={() => void enroll()}
+            />
+            <Button
+              label="Sign out everywhere"
+              variant="destructive"
+              isDisabled={!!busy}
+              onClick={() => setSigningOut(true)}
+            />
+          </HStack>
+          {link && <EnrollmentLink url={link.url} expires={link.expires} onExpired={() => setLink(null)} />}
+        </VStack>
+      )}
 
       <AlertDialog
         isOpen={removing !== null}

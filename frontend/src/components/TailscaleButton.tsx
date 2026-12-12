@@ -100,6 +100,7 @@ function PairingQr({ url }: { url: string }) {
 
 // Popover content stays mounted while closed; codes are issued only while open.
 function Details({ status, open }: { status: TailscaleStatus; open: boolean }) {
+  const teamUrl = useStore((s) => s.config?.team_url ?? null);
   if (status.state === 'starting')
     return (
       <Text color="secondary" className="btm-sans">
@@ -130,9 +131,18 @@ function Details({ status, open }: { status: TailscaleStatus; open: boolean }) {
           }
         />
       </HStack>
-      {/* Relayed tabs can't issue pairing codes, which sign in with the token. */}
-      {open && !useStore.getState().config?.relayed && <PairingQr url={status.url} />}
-      <Text type="supporting">Or open the address and sign in with this server's access token.</Text>
+      {teamUrl ? (
+        // Pairing codes sign in with the token, which team mode refuses.
+        <Text type="supporting">
+          Members sign in with their passkeys at <span className="select-text break-all">{teamUrl}</span>, not here.
+        </Text>
+      ) : (
+        <>
+          {/* Relayed tabs can't issue pairing codes, which sign in with the token. */}
+          {open && !useStore.getState().config?.relayed && <PairingQr url={status.url} />}
+          <Text type="supporting">Or open the address and sign in with this server's access token.</Text>
+        </>
+      )}
     </VStack>
   );
 }
