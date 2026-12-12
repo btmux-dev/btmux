@@ -102,7 +102,8 @@ instead, either way:
   run `sudo systemctl restart oodi-firstboot`, or reboot. This restarts
   oodi, ending the programs in its panes, and the LAN address stops
   working: open the tailnet address below instead, with the machine name
-  `tailscale status --json | jq -r .Self.DNSName` prints, without its final dot.
+  `tailscale status --json | jq -r .Self.DNSName` prints, without its
+  final dot.
 - **Give an auth key** in `TAILSCALE_AUTHKEY` (see [Options](#options)), so
   the VM joins your tailnet on its first boot.
 
