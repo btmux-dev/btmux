@@ -499,8 +499,6 @@ fn stdin_of(bytes: &[u8]) -> Result<Stdio, String> {
     Ok(reader.into())
 }
 
-/// `multipass launch`, showing its progress until it waits for cloud-init, then
-/// cloud-init's log, where the minutes go.
 /// A failed `multipass launch`.
 #[derive(Debug)]
 struct LaunchFailure {
@@ -525,6 +523,8 @@ impl From<LaunchFailure> for String {
     }
 }
 
+/// `multipass launch`, showing its progress until it waits for cloud-init, then
+/// cloud-init's log, where the minutes go.
 fn launch(instance: &str, args: &[&str], input: Stdio) -> Result<(), LaunchFailure> {
     use std::io::{Read, Write};
     let started = Instant::now();
