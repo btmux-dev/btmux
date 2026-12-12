@@ -25,6 +25,9 @@ actions, saved state, and API types can change in any release.
 
 ### Changed
 
+- An epic can close with drafts left: they stay drafts, editable but not
+  startable until the epic is reopened. Only started tasks that haven't
+  finished refuse a close.
 - The side nav's tailnet button is now an icon among those at its
   bottom, between Pause animations and Settings, with no text beside it;
   a dimmed icon, a warning dot, and its tooltip show its state

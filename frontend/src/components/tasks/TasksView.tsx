@@ -757,6 +757,9 @@ function TaskDetail({
   const agentPane = !finished && paneExists(pane) ? pane : null;
   const attention = task.attention;
   const prOpen = task.pr?.status === 'draft' || task.pr?.status === 'open';
+  const epicClosed = useStore(
+    (s) => task.epic != null && s.epics.some((e) => e.id === task.epic && e.state === 'closed'),
+  );
 
   const actions = isDraft ? (
     <HStack gap={2} wrap="wrap">
@@ -764,7 +767,8 @@ function TaskDetail({
         label="Start"
         size="sm"
         variant="primary"
-        isDisabled={isBusy('start')}
+        tooltip={epicClosed ? `E${task.epic} is closed: reopen it first` : undefined}
+        isDisabled={isBusy('start') || epicClosed}
         onClick={() => void act({ type: 'start' })}
       />
       <Button label="Edit draft" size="sm" variant="secondary" onClick={onEdit} />

@@ -552,8 +552,9 @@ TASK...`) in this epic, and turn a blocked task back into a draft (`oodi task ba
 N`). You can't cancel or delete tasks, nor change tasks outside this epic: ask the user.\n\
 - When a task finishes, oodi sends you its log entry and the epic's tasks. Then update the \
 docs and the plan.\n\
-- Once the goal is met and every task has finished, close the epic with `oodi epic close \
-E{id}`. That also cleans up this workspace, ending this conversation.\n"
+- Once the goal is met and every started task has finished, close the epic with `oodi epic \
+close E{id}`. Drafts left then stay parked as drafts until the epic is reopened. That also \
+cleans up this workspace, ending this conversation.\n"
     )
 }
 
@@ -615,8 +616,8 @@ pub(crate) async fn news(state: &AppState, id: EpicId, unheard: &[Heard]) -> Str
     }
     text.push_str(&format!(
         "\nUpdate the docs with what these tasks decided, and the plan: create the tasks the work \
-now needs and edit drafts, or, once the goal is met and every task has finished, close the epic \
-(`oodi epic close E{id}`)."
+now needs and edit drafts, or, once the goal is met and every started task has finished, close \
+the epic (`oodi epic close E{id}`); drafts left stay parked."
     ));
     text
 }

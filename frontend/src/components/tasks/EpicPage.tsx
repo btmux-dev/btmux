@@ -206,6 +206,7 @@ export function EpicPage({ epic, tasks, now, request, send, taskRow, onNewTask, 
 
   const open = mine.filter(unfinished);
   const drafts = mine.filter((t) => t.phase === 'draft');
+  const started = open.filter((t) => t.phase !== 'draft');
   const closed = epic.state === 'closed';
   const actions = (
     <HStack gap={2} wrap="wrap" data-epic-actions>
@@ -244,14 +245,16 @@ export function EpicPage({ epic, tasks, now, request, send, taskRow, onNewTask, 
           onClick={() =>
             setConfirm({
               title: `Close E${epic.id}?`,
-              description: open.length
-                ? `It has ${open.length} unfinished ${open.length === 1 ? 'task' : 'tasks'}, so it can't close unless they're canceled. Its docs stay, and you can reopen it.`
-                : 'No task can join it until you reopen it. Its docs stay.',
+              description: started.length
+                ? `It has ${started.length} unfinished ${started.length === 1 ? 'task' : 'tasks'}, so it can't close unless they're canceled. Its docs stay, and you can reopen it.`
+                : drafts.length
+                  ? `Its ${drafts.length} ${drafts.length === 1 ? 'draft stays a draft' : 'drafts stay drafts'}, which can't start until you reopen it. No task can join it meanwhile. Its docs stay.`
+                  : 'No task can join it until you reopen it. Its docs stay.',
               actionLabel: 'Close epic',
               option: open.length
                 ? {
                     label: 'Cancel its unfinished tasks',
-                    tip: 'Cancels them first, as Cancel all does, then closes the epic.',
+                    tip: 'Cancels them first, drafts included, as Cancel all does, then closes the epic.',
                   }
                 : undefined,
               action: (cancel_tasks) => ({ type: 'close', cancel_tasks }),

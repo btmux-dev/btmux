@@ -122,13 +122,13 @@ pub enum EpicCommand {
         id: EpicId,
     },
     /// Close an epic, keeping its docs, and clean up its planner's
-    /// workspace. Refused while a task is unfinished, or the workspace has
-    /// uncommitted changes, unpushed commits, or programs running but the
-    /// planner.
+    /// workspace. Drafts stay drafts, startable once it's reopened. Refused
+    /// while a started task is unfinished, or the workspace has uncommitted
+    /// changes, unpushed commits, or programs running but the planner.
     Close {
         #[arg(value_parser = parse_epic)]
         id: EpicId,
-        /// Cancel unfinished tasks first.
+        /// Cancel unfinished tasks, drafts too, first.
         #[arg(long)]
         cancel_tasks: bool,
         /// Clean up the planner's workspace whatever it would lose.
@@ -142,7 +142,7 @@ pub enum EpicCommand {
         #[command(subcommand)]
         command: PlannerCommand,
     },
-    /// Open a closed epic again.
+    /// Open a closed epic again, so its drafts can start.
     Reopen {
         #[arg(value_parser = parse_epic)]
         id: EpicId,

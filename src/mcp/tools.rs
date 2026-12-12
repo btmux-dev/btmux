@@ -73,7 +73,7 @@ struct CompactEpicParams {
 struct CloseEpicParams {
     /// The epic's number (E3 is 3).
     epic_id: crate::epics::EpicId,
-    /// Cancel its unfinished tasks first, rather than being refused.
+    /// Cancel its unfinished tasks, drafts too, first, rather than being refused.
     cancel_tasks: Option<bool>,
     /// Clean up its planner's workspace even with uncommitted changes,
     /// unpushed commits, or programs running there.
@@ -1082,7 +1082,7 @@ impl OodiMcpServer {
     }
 
     #[tool(
-        description = "Close an epic once its goal is met, keeping its docs. Refused while a task is unfinished (draft, blocked, running, or ready), unless cancel_tasks cancels them first. Its planner's workspace is cleaned up, which is refused while it has uncommitted changes, unpushed commits, or programs running but the planner, unless force. Close only when the user asked for it, or as the epic's planner once its goal is met."
+        description = "Close an epic once its goal is met, keeping its docs. Refused while a started task is unfinished (blocked, running, or ready), unless cancel_tasks cancels them, drafts too, first; otherwise drafts stay drafts and can't start until the epic is reopened. Its planner's workspace is cleaned up, which is refused while it has uncommitted changes, unpushed commits, or programs running but the planner, unless force. Close only when the user asked for it, or as the epic's planner once its goal is met."
     )]
     async fn close_epic(
         &self,

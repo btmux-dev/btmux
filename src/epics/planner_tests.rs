@@ -263,12 +263,18 @@ async fn planners_edit_and_close_their_epic_only() {
         .await
         .is_err());
 
-    // Closing waits for its tasks, then cleans its workspace up.
+    // Closing waits for its started tasks, then cleans its workspace up.
     let task = draft(&state, Some(mine)).await;
+    let set = |phase| {
+        let state = state.clone();
+        async move { state.read().await.tasks.update(task, |t| t.phase = phase) }
+    };
+    set(crate::tasks::Phase::Blocked).await;
     let refused = epic_act(&state, planner, mine, close(false))
         .await
         .unwrap_err();
     assert!(refused.contains(&format!("task {task}")), "{refused}");
+    set(crate::tasks::Phase::Draft).await;
     let user = TaskCaller::default();
     task_act(&state, user, task, TaskAction::Delete)
         .await

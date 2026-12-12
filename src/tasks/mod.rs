@@ -3206,8 +3206,9 @@ async fn act_inner(
                 if let Some(within) = within.filter(|w| epic != Some(w.epic)) {
                     return Err(format!("It would leave epic E{}", within.epic));
                 }
-                if let Some(joined) = epic.filter(|e| task.epic != Some(*e)) {
-                    mgr.epics.check_joinable(joined)?;
+                // Its own epic too: a closed epic keeps its drafts parked.
+                if let Some(epic) = epic {
+                    mgr.epics.check_joinable(epic)?;
                 }
                 // Profiles may have changed since it was saved.
                 let started = checked(request.clone().resolve(profiles)?, config)?;
