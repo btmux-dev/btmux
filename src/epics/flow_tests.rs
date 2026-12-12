@@ -662,19 +662,6 @@ async fn closing_keeps_drafts_parked_until_reopened() {
         let task = state.read().await.tasks.get(draft).unwrap();
         assert_eq!((task.phase, task.epic), (Phase::Draft, Some(id)));
     }
-    // A close that canceled its tasks refuses a draft that joined after.
-    let refused = control::close(&state, open, true).await;
-    assert!(refused.is_ok(), "{refused:?}");
-    control::act(&state, caller, open, EpicAction::Reopen)
-        .await
-        .unwrap();
-    let late = task_in(&state, Some(open)).await;
-    let refused = control::close(&state, open, true).await.unwrap_err();
-    assert!(refused.contains(&format!("task {late}")), "{refused}");
-    assert_eq!(
-        state.read().await.epics.get(open).unwrap().state,
-        super::EpicState::Open
-    );
     let mut request = spec();
     request.title = "Later".into();
     task_act(TaskAction::UpdateDraft {
@@ -695,6 +682,26 @@ async fn closing_keeps_drafts_parked_until_reopened() {
     let task = state.read().await.tasks.get(draft).unwrap();
     assert_ne!(task.phase, Phase::Draft);
     assert_eq!(task.epic, Some(id));
+}
+
+#[tokio::test]
+async fn a_close_that_canceled_refuses_drafts_joining_after() {
+    let (state, _scratch) = app().await;
+    let id = epic(&state, "").await;
+    // As if it joined after `cancel_all` listed the epic's tasks.
+    let late = task_in(&state, Some(id)).await;
+    let refused = control::close(&state, id, true).await.unwrap_err();
+    assert!(refused.contains(&format!("task {late}")), "{refused}");
+    assert_eq!(
+        state.read().await.epics.get(id).unwrap().state,
+        super::EpicState::Open
+    );
+    // Without canceling, a draft stays as the epic closes.
+    control::close(&state, id, false).await.unwrap();
+    assert_eq!(
+        state.read().await.epics.get(id).unwrap().state,
+        super::EpicState::Closed
+    );
 }
 
 #[tokio::test]
