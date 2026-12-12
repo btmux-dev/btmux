@@ -61,6 +61,8 @@ export const OWN_KEYS =
 export const FILTER_FIELD = '[data-agent-filter]';
 /** Where keys belong to an agent's terminal or chat, or an editor. */
 const OTHERS = '[data-task-agent], [data-page-editor]';
+/** Dialogs a page renders inside itself (New doc, confirmations) keep their keys. */
+const DIALOGS = 'dialog, [role="dialog"], [role="alertdialog"]';
 
 /** Whether the event is the key `name` (`shift+tab`, `D`, `space`). */
 export function matchesKey(e: KeyboardEvent<HTMLElement>, name: string): boolean {
@@ -81,7 +83,7 @@ export const applies = <C>(entry: PageKey<C>, ctx: C) => !entry.when || entry.wh
 /** The entries the key may run, in order; a field keeps its keys but for entries that run there. */
 export function entriesFor<C>(table: PageKeyTable<C>, ctx: C, e: KeyboardEvent<HTMLElement>): PageKey<C>[] {
   const target = e.target as Element;
-  if (target.closest(OTHERS)) return [];
+  if (target.closest(OTHERS) || target.closest(DIALOGS)) return [];
   const field = target.closest(OWN_KEYS);
   const filter = !!field && !!target.closest(FILTER_FIELD);
   return table.filter(
