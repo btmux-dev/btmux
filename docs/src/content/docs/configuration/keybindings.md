@@ -13,7 +13,7 @@ own table, and some actions are shared: they mean the same in both views.
 | Table            | Holds                                                  |
 | ---------------- | ------------------------------------------------------ |
 | `[keys]`         | The Panes view's actions, and the shared actions       |
-| `[agents-keys]`  | The Agents view's actions                              |
+| `[agents-keys]`  | The Agents view's actions: `new-task`, `new-epic`, `new-workspace`, `new-chat` |
 
 ```toml
 prefix = "C-a"   # the default: Ctrl+A
@@ -25,17 +25,22 @@ resize-pane-left = "M-ArrowLeft"
 agents-tasks = "F2"   # shared: opens Tasks from either view
 
 [agents-keys]
-agents-epics = "p"
+new-task = "n"
 ```
 
 A key is one character or a name such as `Space`, `Enter`, `Tab`, `Escape`,
 `ArrowLeft`, or `F1`-`F12`, with optional `C-` (Ctrl) and `M-` (Alt)
 modifiers. Setting a key replaces the action's default binding.
 
-In the Agents view, oodi looks a key up in `[agents-keys]` first, then in
-`[keys]` for shared actions only. A key bound in neither shows a short hint
-and does nothing; it never switches to the Panes view. A Panes action picked
-from the command palette shows the Panes view first, then runs.
+In the Agents view, a key set in `[agents-keys]` comes first, then a shared
+action's key set in `[keys]`, then the defaults. A key bound to nothing there
+shows a short hint and does nothing; it never switches to the Panes view, not
+even for a VS Code key pressed after the prefix. A Panes action picked from
+the command palette shows the Panes view first, then runs.
+
+A key you set takes the key from any default bound to it. If two actions you
+set share a key, `[agents-keys]` wins in the Agents view, and otherwise the
+action first in alphabetical order.
 
 ## Panes
 
@@ -70,7 +75,9 @@ are unbound.
 
 ## Agents
 
-Lowercase keys go to a page, uppercase ones create something.
+Lowercase keys go to a page, uppercase ones create something. The pages are
+shared actions: they have these keys only in the Agents view, and setting one
+in `[keys]` moves it in both views.
 
 | Key                     | Action                                 |
 | ----------------------- | -------------------------------------- |
@@ -82,9 +89,8 @@ Lowercase keys go to a page, uppercase ones create something.
 | `u`                     | `agents-usage`                         |
 | `A`                     | `new-chat`                             |
 
-A page's key on that page goes back to its list. `[agents-keys]` takes only
-these actions; `<prefix> <prefix>` sends the prefix to a task's terminal or
-chat, or to the epic page's editor, when it has focus.
+A page's key on that page goes back to its list. While the epic page's
+editor has focus, keys `[keys]` gives `editor-*` actions work there too.
 
 ## Shared
 
@@ -97,13 +103,12 @@ These are set in `[keys]` and work in both views.
 | `(` `)` `L`             | `prev-session`, `next-session`, `last-session` |
 | `?` `:`                 | `list-keys`, `command-palette`         |
 
-`panes` (back to the Panes view), the pages (`agents-needs-you`,
-`agents-epics`, `agents-tasks`, `agents-workspaces`, `agents-live`,
-`agents-usage`), `choose-tree`, `choose-colors`, `choose-appearance`,
+The pages (`agents-needs-you`, `agents-epics`, `agents-tasks`,
+`agents-workspaces`, `agents-live`, `agents-usage`) are unbound in the Panes
+view. `panes` (back to the Panes view), `choose-tree`, `choose-colors`, `choose-appearance`,
 `choose-font`, `choose-font-weight`, `dismiss-notifications`,
 `toggle-key-overlay` (the [key overlay](../features/key-overlay.md)),
-`shut-down-neovim`, and `shut-down-vscode` are unbound. Bound in `[keys]`, a
-page opens directly from the Panes view too.
+`shut-down-neovim`, and `shut-down-vscode` are unbound.
 
 Every action is also in the command palette. An action oodi doesn't know in
 `[keys]` or `[root-keys]`, or one `[agents-keys]` doesn't take, is a config

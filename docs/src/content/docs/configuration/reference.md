@@ -198,15 +198,20 @@ Every option with its default, as `oodi generate-config` prints it. Uncomment a 
 # toggle-latex = "m"
 # zoom-pane = "z"
 
-# The Agents view's keys after the prefix. A key bound neither here nor to a
-# shared action in [keys] does nothing in the Agents view.
-# [agents-keys]
+# The Agents view's pages are shared actions, unbound in the Panes view. In
+# the Agents view they default to these keys; setting one in [keys] moves it
+# in both views.
 # agents-epics = "e"
 # agents-live = "l"
 # agents-needs-you = "n"
 # agents-tasks = "t"
 # agents-usage = "u"
 # agents-workspaces = "w"
+
+# The Agents view's own actions, after the prefix. In the Agents view, keys
+# set here come first, then keys of shared actions set in [keys], then the
+# defaults. A key bound to nothing does nothing in the Agents view.
+# [agents-keys]
 # new-chat = "A"
 # new-epic = "E"
 # new-task = "T"

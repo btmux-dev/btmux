@@ -267,10 +267,10 @@ export function useKeybindings(
   }, [config?.binds]);
   const agentsBinds = useMemo(() => {
     const map = new Map<string, string>();
-    for (const b of agentsViewBinds(config)) if (!map.has(b.key)) map.set(b.key, b.action);
+    for (const b of agentsViewBinds(config)) map.set(b.key, b.action);
     return map;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [config?.binds, config?.agents_binds, config?.shared_actions]);
+  }, [config?.agents_binds]);
   const rootBinds = useMemo(
     () =>
       (config?.root_binds ?? []).flatMap(({ action, key }) => {
@@ -328,11 +328,12 @@ export function useKeybindings(
       repeatTimerRef.current = window.setTimeout(endRepeat, repeatTimeRef.current);
     };
 
-    // The shown view's binds after the prefix.
-    const viewBinds = () => (isAgentsPath(window.location.pathname) ? agentsViewMap() : bindsRef.current);
-    // An epic's page showing an editor also takes the editor's commands.
-    const agentsViewMap = () => {
-      if (!useStore.getState().pageEditorPaneId) return agentsBindsRef.current;
+    // The shown view's binds after the prefix, for a key aimed at `target`.
+    const viewBinds = (target: EventTarget | null) =>
+      isAgentsPath(window.location.pathname) ? agentsViewMap(target) : bindsRef.current;
+    // An epic page's editor with focus also takes `[keys]`' editor commands, as a pane's does.
+    const agentsViewMap = (target: EventTarget | null) => {
+      if (!(target instanceof Element && target.closest('[data-page-editor]'))) return agentsBindsRef.current;
       const map = new Map(agentsBindsRef.current);
       for (const [key, action] of bindsRef.current)
         if (EDITOR_COMMANDS.includes(action) && !map.has(key)) map.set(key, action);
@@ -347,9 +348,12 @@ export function useKeybindings(
       const fromSurface =
         dataset?.nvimInput !== undefined || dataset?.browserInput !== undefined || dataset?.nativeEditor !== undefined;
       // The prefix, and a binding after it, outrank these keys; prefixes never take Cmd.
+      // In Agents, an armed prefix takes any key: a miss must not run a chord that leaves for Panes.
       const prefixKey =
         matchesPrefix(e, prefixRef.current) ||
-        (prefixActiveRef.current && !e.metaKey && bindFor(e, viewBinds()) !== undefined);
+        (prefixActiveRef.current &&
+          !e.metaKey &&
+          (isAgentsPath(window.location.pathname) || bindFor(e, viewBinds(e.target)) !== undefined));
       // Like VS Code's keys, but they yield while a modal or overlay owns input,
       // and an armed prefix takes the next key, as in tmux.
       const root = prefixKey || prefixActiveRef.current ? undefined : rootBindFor(e, rootBindsRef.current);
@@ -416,7 +420,7 @@ export function useKeybindings(
         }
         return;
       }
-      if ((e.metaKey || isFKey) && !fromSurface) {
+      if ((e.metaKey || (isFKey && !prefixKey)) && !fromSurface) {
         // PaneTerminal translates Cmd editing chords; other surfaces never see them.
         if (macosEditKeysRef.current && macEditKey(e) !== null && inPaneTerminal(e.target)) return;
         e.stopPropagation();
@@ -444,7 +448,7 @@ export function useKeybindings(
             return;
           }
           if (!matchesPrefix(e, prefixRef.current)) return;
-        } else if (!MODIFIER_KEYS.has(e.key) && bindFor(e, viewBinds()) !== 'recent-windows') {
+        } else if (!MODIFIER_KEYS.has(e.key) && bindFor(e, viewBinds(e.target)) !== 'recent-windows') {
           e.preventDefault();
           e.stopPropagation();
           clearTimeout(timeoutRef.current);
@@ -488,7 +492,7 @@ export function useKeybindings(
       // ends the window and reaches the terminal as normal typing.
       if (repeatActiveRef.current && !prefixActiveRef.current) {
         if (e.key === 'Shift' || e.key === 'Control' || e.key === 'Alt' || e.key === 'Meta') return;
-        const action = bindFor(e, viewBinds());
+        const action = bindFor(e, viewBinds(e.target));
         if (action && isRepeatable(action)) {
           e.preventDefault();
           e.stopPropagation();
@@ -521,7 +525,7 @@ export function useKeybindings(
           return;
         }
         const agents = isAgentsPath(window.location.pathname);
-        const binds = agents ? agentsViewMap() : bindsRef.current;
+        const binds = agents ? agentsViewMap(e.target) : bindsRef.current;
         keyCaster.note(e, { kind: 'binding', label: bindingLabel(e, sessionIdRef.current, binds, agents) });
         const action = dispatch(e, sessionIdRef.current, binds, agents, sendRef.current, onSwitchToSessionRef.current);
         if (action && isRepeatable(action)) armRepeat();

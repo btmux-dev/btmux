@@ -639,16 +639,19 @@ export type ShaderLayers = Array<ShaderLayer>;
 // prettier-ignore
 export type ClientConfig = { prefix: string, binds: Array<Bind>,
 /**
- * The Agents view's second-key binds (`[agents-keys]` over the defaults).
- * In Agents, a key is looked up here first, then in `binds` for
- * `shared_actions` only.
+ * The Agents view's whole second-key table: `[agents-keys]` and the
+ * shared actions of `[keys]` over the defaults. `binds` is the Panes view's.
  */
 agents_binds: Array<Bind>,
 /**
- * Actions that mean the same in both views; the rest of `binds` are the
- * Panes view's, and running one from Agents shows Panes first.
+ * Actions that mean the same in both views, bound in `[keys]`.
  */
 shared_actions: Array<string>,
+/**
+ * Actions of the Agents view (`[agents-keys]`). Others, but shared ones,
+ * are the Panes view's: running one from Agents shows Panes first.
+ */
+agents_actions: Array<string>,
 /**
  * `[root-keys]`: keys that run their action without the prefix.
  */
