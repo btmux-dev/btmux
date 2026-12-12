@@ -3202,11 +3202,21 @@ async fn act_inner(
                     .or_else(|| task.request.clone())
                     .ok_or_else(|| "The draft has no request".to_string())?;
                 // Checked with the rest, so a refusal changes nothing.
+                // A closed epic keeps its drafts parked, even from moving
+                // out as they start.
+                if let Some(current) = task.epic {
+                    if mgr
+                        .epics
+                        .get(current)
+                        .is_some_and(|e| e.state == crate::epics::EpicState::Closed)
+                    {
+                        return Err(format!("E{current} is closed: reopen it first"));
+                    }
+                }
                 let epic = epic.unwrap_or(task.epic);
                 if let Some(within) = within.filter(|w| epic != Some(w.epic)) {
                     return Err(format!("It would leave epic E{}", within.epic));
                 }
-                // Its own epic too: a closed epic keeps its drafts parked.
                 if let Some(epic) = epic {
                     mgr.epics.check_joinable(epic)?;
                 }

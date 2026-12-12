@@ -656,6 +656,10 @@ export function NewTaskForm({
   const [epic, setEpic] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState<'start' | 'draft' | null>(null);
   const [error, setError] = useState<{ title: string; description: string } | null>(null);
+  // A closed epic keeps its drafts parked: edited, not started.
+  const parkedIn = useStore((s) =>
+    draft?.epic != null && s.epics.some((e) => e.id === draft.epic && e.state === 'closed') ? draft.epic : null,
+  );
   const titleRef = useRef<HTMLDivElement>(null);
   const defaultInterface = useStore((s) => s.config?.task_interface ?? 'chat');
   const defaultPermissions = useStore((s) => s.config?.task_permissions ?? 'auto');
@@ -757,7 +761,7 @@ export function NewTaskForm({
   };
 
   const submit = async (mode: 'start' | 'draft') => {
-    if (!canSubmit) return;
+    if (!canSubmit || (mode === 'start' && parkedIn != null)) return;
     setSubmitting(mode);
     setError(null);
     const task = { ...spec, base: spec.base?.trim() || null };
@@ -1188,7 +1192,8 @@ export function NewTaskForm({
                 <Button
                   label={draft ? 'Start' : promote ? 'Make task' : 'Create task'}
                   variant="primary"
-                  isDisabled={!canSubmit}
+                  tooltip={parkedIn != null ? `E${parkedIn} is closed: reopen it first` : undefined}
+                  isDisabled={!canSubmit || parkedIn != null}
                   isLoading={submitting === 'start'}
                   onClick={() => void submit('start')}
                 />

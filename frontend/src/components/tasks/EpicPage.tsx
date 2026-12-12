@@ -276,7 +276,12 @@ export function EpicPage({ epic, tasks, now, request, send, taskRow, onNewTask, 
           label="Delete"
           size="sm"
           variant="ghost"
-          isDisabled={isBusy('delete')}
+          tooltip={
+            open.length
+              ? `Cancel or delete its ${open.length === 1 ? 'draft' : `${open.length} drafts`} first: deleting the epic would let ${open.length === 1 ? 'it' : 'them'} start outside it.`
+              : undefined
+          }
+          isDisabled={isBusy('delete') || open.length > 0}
           onClick={() => {
             const session = useStore
               .getState()

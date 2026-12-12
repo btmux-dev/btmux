@@ -653,7 +653,7 @@ async fn act_inner(
                     if cancel_tasks {
                         cancel_all(&closing_state, id).await?;
                     }
-                    close(&closing_state, id).await
+                    close(&closing_state, id, cancel_tasks).await
                 })
             });
             planner::close(state, id, cleanup, force, closing).await?;
@@ -843,10 +843,21 @@ async fn refuse_in_progress(state: &AppState, id: EpicId) -> Result<(), String> 
 }
 
 /// Closes epic `id`, refused while a started task is unfinished; checked
-/// under the tasks' lock, so none joins or starts meanwhile. Drafts stay.
-pub async fn close(state: &AppState, id: EpicId) -> Result<(), String> {
+/// under the tasks' lock, so none joins or starts meanwhile. Drafts stay,
+/// unless `canceled`: then any task left unfinished (one that joined after
+/// the cancel) refuses it, for the caller to retry.
+pub async fn close(state: &AppState, id: EpicId, canceled: bool) -> Result<(), String> {
     let mgr = state.read().await;
     mgr.tasks.with_tasks(|tasks| {
+        if canceled {
+            let open = listed(tasks, id, unfinished);
+            if !open.is_empty() {
+                return Err(format!(
+                    "E{id} has unfinished tasks ({}) that joined as it closed: close it again",
+                    names(&open)
+                ));
+            }
+        }
         refuse_close(tasks, id)?;
         mgr.epics
             .update(id, |epic| {

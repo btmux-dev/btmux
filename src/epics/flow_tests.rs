@@ -650,6 +650,31 @@ async fn closing_keeps_drafts_parked_until_reopened() {
     assert_eq!(refused, format!("E{id} is closed: reopen it first"));
     let refused = act(EpicAction::StartAll).await.unwrap_err();
     assert!(refused.contains("is closed: reopen it first"), "{refused}");
+    // Nor moved out as it starts, to no epic or an open one.
+    let open = epic(&state, "").await;
+    for to in [None, Some(open)] {
+        let moving = TaskAction::Start {
+            request: None,
+            epic: Some(to),
+        };
+        let refused = task_act(moving).await.unwrap_err();
+        assert_eq!(refused, format!("E{id} is closed: reopen it first"));
+        let task = state.read().await.tasks.get(draft).unwrap();
+        assert_eq!((task.phase, task.epic), (Phase::Draft, Some(id)));
+    }
+    // A close that canceled its tasks refuses a draft that joined after.
+    let refused = control::close(&state, open, true).await;
+    assert!(refused.is_ok(), "{refused:?}");
+    control::act(&state, caller, open, EpicAction::Reopen)
+        .await
+        .unwrap();
+    let late = task_in(&state, Some(open)).await;
+    let refused = control::close(&state, open, true).await.unwrap_err();
+    assert!(refused.contains(&format!("task {late}")), "{refused}");
+    assert_eq!(
+        state.read().await.epics.get(open).unwrap().state,
+        super::EpicState::Open
+    );
     let mut request = spec();
     request.title = "Later".into();
     task_act(TaskAction::UpdateDraft {
