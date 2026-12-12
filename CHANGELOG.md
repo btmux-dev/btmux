@@ -10,12 +10,23 @@ actions, saved state, and API types can change in any release.
 
 ### Added
 
+- The agent VM image, sandboxed sessions, and `just vm` have the GitHub,
+  GitLab, and Gitea CLIs (`gh`, `glab`, `gt`), so agents there can open pull
+  requests ([#377](https://github.com/oodi-dev/oodi/pull/377)).
+- They also have Rust and Go, and the native editor's language servers for
+  Rust, Go, C and C++, shell, YAML, JSON, CSS, HTML, Lua, TOML, justfiles,
+  and Markdown ([#377](https://github.com/oodi-dev/oodi/pull/377)).
+- `OODI_PUBLIC_URLS` in the agent VM image's `/etc/oodi/firstboot.env`
+  allows extra browser addresses, such as `http://localhost:18004` for an
+  `ssh -L 18004:localhost:8004` forward when your own oodi uses port 8004
+  ([#378](https://github.com/oodi-dev/oodi/pull/378)).
 - The Agents view's Epics page works from the keyboard: `n` creates an
   epic, `/` filters, `v` shows closed epics, and `s`, `c`, `x`, `d`, `p`,
   and `g` start, cancel, close or reopen, and delete the selected epic and
   start or go to its planner. Tab moves between the list and the epic, and
   the footer lists the keys that apply to the selected epic. Deleting and
-  canceling ask first, answered with `y` or `n`.
+  canceling ask first, answered with `y` or `n`
+  ([#381](https://github.com/oodi-dev/oodi/pull/381)).
 
 ### Changed
 
