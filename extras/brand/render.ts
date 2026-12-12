@@ -75,6 +75,11 @@ try {
   ] as const)
     writeFileSync(path.join(pub, name), await render(appIcon, size));
 
+  // Avatars (GitHub org and the like): light on dark, as the app icon, and inverted.
+  writeFileSync(path.join(here, 'avatar-dark.png'), await render(appIcon, 1024));
+  const inverted = appIcon.replace('#14110b', '#ink').replace('#efebe1', '#14110b').replace('#ink', '#efebe1');
+  writeFileSync(path.join(here, 'avatar-light.png'), await render(inverted, 1024));
+
   // The desktop app's icons, from one master through the Tauri CLI.
   const scratch = mkdtempSync(path.join(tmpdir(), 'oodi-icons-'));
   try {

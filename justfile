@@ -162,7 +162,7 @@ setup:
 sync-shaders:
     bun scripts/sync-shaders.mjs
 
-# Render the favicons and app icons from the SVG masters in extras/brand.
+# Render the favicons, app icons, and avatars from the SVG masters in extras/brand.
 icons:
     cd frontend && bun install --frozen-lockfile && bunx playwright install chromium
     cd desktop && bun install --frozen-lockfile
