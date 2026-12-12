@@ -7,6 +7,14 @@ sidebar:
 Press and release the prefix, then press the bound key. Use
 `<prefix> + ?` to see your current bindings.
 
+Keys depend on the view. The Panes view and the Agents view each have their
+own table, and some actions are shared: they mean the same in both views.
+
+| Table            | Holds                                                  |
+| ---------------- | ------------------------------------------------------ |
+| `[keys]`         | The Panes view's actions, and the shared actions       |
+| `[agents-keys]`  | The Agents view's actions                              |
+
 ```toml
 prefix = "C-a"   # the default: Ctrl+A
 
@@ -14,13 +22,22 @@ prefix = "C-a"   # the default: Ctrl+A
 split-vertical = "|"
 split-horizontal = "-"
 resize-pane-left = "M-ArrowLeft"
+agents-tasks = "F2"   # shared: opens Tasks from either view
+
+[agents-keys]
+agents-epics = "p"
 ```
 
 A key is one character or a name such as `Space`, `Enter`, `Tab`, `Escape`,
 `ArrowLeft`, or `F1`-`F12`, with optional `C-` (Ctrl) and `M-` (Alt)
 modifiers. Setting a key replaces the action's default binding.
 
-## Defaults
+In the Agents view, oodi looks a key up in `[agents-keys]` first, then in
+`[keys]` for shared actions only. A key bound in neither shows a short hint
+and does nothing; it never switches to the Panes view. A Panes action picked
+from the command palette shows the Panes view first, then runs.
+
+## Panes
 
 | Key                     | Action                                 |
 | ----------------------- | -------------------------------------- |
@@ -38,21 +55,59 @@ modifiers. Setting a key replaces the action's default binding.
 | `0`-`9`                 | Select a window (not rebindable)       |
 | `,` `&`                 | `rename-window`, `kill-window`         |
 | `w`                     | `recent-windows`                       |
-| `C` `s` `$`             | `new-session`, `choose-session`, `rename-session` |
-| `(` `)` `L`             | `prev-session`, `next-session`, `last-session` |
+| `$`                     | `rename-session`                       |
 | `W` `X`                 | `new-worktree`, `remove-worktree`      |
 | `f` `g` `t`             | `file-browser`, `git-view`, `process-view` |
-| `e` `b` `a`             | `editor`, `browser`, `agents`          |
+| `e` `b`                 | `editor`, `browser`                    |
 | `T`                     | `new-task`                             |
 | `A`                     | `new-chat`                             |
 | `m`                     | `toggle-latex`                         |
+
+`new-workspace`, `new-epic`, `kill-session`, `last-window`, `editor-native`,
+`editor-neovim`, `editor-vscode`, `toggle-chat`, and the
+[native editor](../features/native-editor.md#actions)'s `editor-*` actions
+are unbound.
+
+## Agents
+
+Lowercase keys go to a page, uppercase ones create something.
+
+| Key                     | Action                                 |
+| ----------------------- | -------------------------------------- |
+| `n`                     | `agents-needs-you`                     |
+| `e` `E`                 | `agents-epics`, `new-epic`             |
+| `t` `T`                 | `agents-tasks`, `new-task`             |
+| `w` `W`                 | `agents-workspaces`, `new-workspace`   |
+| `l`                     | `agents-live`                          |
+| `u`                     | `agents-usage`                         |
+| `A`                     | `new-chat`                             |
+
+A page's key on that page goes back to its list. `[agents-keys]` takes only
+these actions; `<prefix> <prefix>` sends the prefix to a task's terminal or
+chat, or to the epic page's editor, when it has focus.
+
+## Shared
+
+These are set in `[keys]` and work in both views.
+
+| Key                     | Action                                 |
+| ----------------------- | -------------------------------------- |
+| `a`                     | `agents` (toggles between the views)   |
+| `C` `s`                 | `new-session`, `choose-session`        |
+| `(` `)` `L`             | `prev-session`, `next-session`, `last-session` |
 | `?` `:`                 | `list-keys`, `command-palette`         |
 
-`panes` (back to the Panes view from the Agents view), `new-workspace`, `new-epic`, `editor-native`, `editor-neovim`, `editor-vscode`, `toggle-chat`, `dismiss-notifications`, and `toggle-key-overlay`
-(the [key overlay](../features/key-overlay.md)) are unbound, as are the
-[native editor](../features/native-editor.md#actions)'s `editor-*` actions.
-Every action is also in the command palette. An action oodi doesn't know
-in `[keys]` or `[root-keys]` is a config error.
+`panes` (back to the Panes view), the pages (`agents-needs-you`,
+`agents-epics`, `agents-tasks`, `agents-workspaces`, `agents-live`,
+`agents-usage`), `choose-tree`, `choose-colors`, `choose-appearance`,
+`choose-font`, `choose-font-weight`, `dismiss-notifications`,
+`toggle-key-overlay` (the [key overlay](../features/key-overlay.md)),
+`shut-down-neovim`, and `shut-down-vscode` are unbound. Bound in `[keys]`, a
+page opens directly from the Panes view too.
+
+Every action is also in the command palette. An action oodi doesn't know in
+`[keys]` or `[root-keys]`, or one `[agents-keys]` doesn't take, is a config
+error.
 
 ## Keys without the prefix
 
@@ -114,7 +169,8 @@ Each key follows the prefix and replaces any existing binding.
 ## Prefix twice
 
 `<prefix> <prefix>` sends the prefix key itself to the pane, so `C-a C-a`
-reaches a nested tmux or readline's beginning-of-line.
+reaches a nested tmux or readline's beginning-of-line. In the Agents view, it
+goes to the task terminal, chat, or epic editor that has focus, else nowhere.
 
 ## Resizing
 

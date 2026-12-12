@@ -10,6 +10,14 @@ actions, saved state, and API types can change in any release.
 
 ### Changed
 
+- Prefix keys are per view. In the Agents view, `[agents-keys]` binds its
+  own keys (`<prefix> + t` Tasks, `T` new task, `e`/`E` epics, `w`/`W`
+  workspaces, `n` Needs you, `l` Live, `u` Usage, `A` new chat), and
+  `[keys]` adds only shared actions such as `agents`, sessions, and the
+  command palette. Other keys no longer switch to the Panes view. New
+  `agents-needs-you`, `agents-epics`, `agents-tasks`, `agents-workspaces`,
+  `agents-live`, and `agents-usage` actions open a page from either view.
+
 - The agent VM image serves oodi over HTTPS on your tailnet once you log
   in with `sudo tailscale up`, not only with an auth key: restart
   `oodi-firstboot` or reboot, and the console shows the new address. The

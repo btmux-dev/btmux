@@ -1007,10 +1007,15 @@ a drawer (`navDrawer`, landscape phones too); pressing one focuses the view
 first, so its handler gets the key. Needs you is the Tasks page filtered
 to `attention` and `ready` (`waitsOnUser`, `isTasksTab`), counting only
 tasks, and a task that leaves it moves its route to Tasks. On short windows the shared status
-scrolls with the nav body instead of staying above the footer icons. `useKeybindings` runs in `App.tsx` for this tab's last session, and
-actions outside `EITHER_VIEW` first leave Agents with `showPanes`, which
-navigates in `flushSync` (the router runs without transitions) so they find
-their panes shown. `start-view` picks what `/` opens.
+scrolls with the nav body instead of staying above the footer icons. `useKeybindings` runs in `App.tsx` for this tab's last session. Keys
+after the prefix are per view: in Agents, `ClientConfig.agents_binds`
+(`[agents-keys]`) first, then `binds` (`[keys]`) for `shared_actions` only
+(`lib/viewKeys.ts`); an unbound key toasts and never leaves Agents, and the
+digit window-select is Panes'. `runAction` runs Panes actions (those neither
+shared nor in `agents_binds`, as from the palette) after leaving Agents with
+`showPanes`, which navigates in `flushSync` (the router runs without
+transitions) so they find their panes shown. `config.rs` keeps the views'
+lists (`SHARED_ACTIONS`, `AGENTS_BINDS`). `start-view` picks what `/` opens.
 
 The file browser has a separate `fileStore` for directory/search/Git selection
 state. It can mutate files, so changes to its WebSocket protocol or path
