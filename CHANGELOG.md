@@ -8,6 +8,13 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Changed
+
+- The agent VM image serves oodi over HTTPS on your tailnet once you log
+  in with `sudo tailscale up`, not only with an auth key: restart
+  `oodi-firstboot` or reboot, and the console shows the new address. The
+  docs explain why HTTPS matters and lead the Multipass steps with it.
+
 ## [0.0.249] - 2026-12-12
 
 ### Added
