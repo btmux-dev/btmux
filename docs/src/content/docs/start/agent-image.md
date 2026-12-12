@@ -19,8 +19,13 @@ in QEMU, UTM, Multipass, Proxmox, and other hypervisors that read qcow2.
   [VS Code](../features/vscode.md), and Neovim 0.12+;
 - Git, ripgrep, fd, fzf, jq, lsof, build tools, Node, Bun, and the bash,
   zsh, and fish shells;
-- language servers for the native editor: typescript-language-server, ty,
-  ruff, and basedpyright;
+- Rust (through rustup, for the `ubuntu` user) and Go;
+- the GitHub, GitLab, and Gitea CLIs (`gh`, `glab`, `gt`);
+- language servers for the native editor: rust-analyzer, gopls, clangd,
+  typescript-language-server, ty, ruff, basedpyright, bash-language-server,
+  yaml-language-server, the JSON, CSS, and HTML servers from
+  vscode-langservers-extracted, lua-language-server, taplo, just-lsp,
+  rumdl, and harper-ls;
 - Codex, and Tailscale.
 
 The first boot installs Claude Code, Antigravity CLI (`agy`), and Grok Build

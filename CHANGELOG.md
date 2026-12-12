@@ -8,6 +8,15 @@ actions, saved state, and API types can change in any release.
 
 ## [Unreleased]
 
+### Added
+
+- The agent VM image, sandboxed sessions, and `just vm` have the GitHub,
+  GitLab, and Gitea CLIs (`gh`, `glab`, `gt`), so agents there can open pull
+  requests ([#377](https://github.com/oodi-dev/oodi/pull/377)).
+- They also have Rust and Go, and the native editor's language servers for
+  Rust, Go, C and C++, shell, YAML, JSON, CSS, HTML, Lua, TOML, justfiles,
+  and Markdown ([#377](https://github.com/oodi-dev/oodi/pull/377)).
+
 ## [0.0.249] - 2026-12-12
 
 ### Added
