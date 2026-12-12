@@ -1738,10 +1738,14 @@ fn team_url_of(
         Err(error) if team_was_on => return Err(format!("{}: {error}", path.display())),
         Err(_) => return Ok(None),
     };
-    match table.get("team").map(|team| team.get("url")) {
-        None | Some(None) => Ok(None),
-        Some(Some(toml::Value::String(url))) => parse_team_url(url).map(Some),
-        Some(_) => Err("[team] url must be a string".into()),
+    match table.get("team") {
+        None => Ok(None),
+        Some(toml::Value::Table(team)) => match team.get("url") {
+            None => Ok(None),
+            Some(toml::Value::String(url)) => parse_team_url(url).map(Some),
+            Some(_) => Err("[team] url must be a string".into()),
+        },
+        Some(_) => Err("team must be a table, like [team]".into()),
     }
 }
 
@@ -4220,6 +4224,10 @@ palette:
             .1
             .is_err());
         assert!(team("team = { url = 5 }\n", false).await.1.is_err());
+        assert!(team("team = \"https://oodi.example.com\"\n", true)
+            .await
+            .1
+            .is_err());
         // Unparsable: fatal once team mode was on, else the defaults as before.
         let broken = "[\"team\"]\nurl = \"https://oodi.example.com\"\n[unclosed\n";
         assert!(team(broken, true).await.1.is_err());
