@@ -5,8 +5,8 @@
 # /etc/oodi/firstboot.disabled (sandboxes, `just vm`). /etc/oodi/firstboot.env
 # may set TAILSCALE_AUTHKEY (join the tailnet), OODI_CONNECT_INVITE
 # (register with oodi connect), and OODI_PUBLIC_URLS (space-separated extra
-# browser addresses, such as a forwarded port's). On the tailnet, by the key or a `sudo
-# tailscale up`, oodi serves only there.
+# browser addresses, such as a forwarded port's). On the tailnet, by the key
+# or a `sudo tailscale up`, oodi serves only there.
 set -uo pipefail
 
 user=ubuntu
@@ -97,8 +97,10 @@ elif command -v tailscale >/dev/null; then
     Running) tailnet=1 ;;
     NeedsLogin | NeedsMachineAuth | Stopped) ;;
     *)
-        # The unit's arguments, joined by spaces, which URLs lack.
-        if [[ " $(cat "$state/installed" 2>/dev/null) " == *" --tailscale "* ]]; then
+        # The unit's arguments, joined by spaces, which URLs lack; `args`
+        # for a VM whose unit predates `installed`.
+        installed="$(cat "$state/installed" 2>/dev/null || cat "$state/args" 2>/dev/null)"
+        if [[ " $installed " == *" --tailscale "* ]]; then
             say "Tailscale's state is ${backend:-unknown}; keeping oodi on the tailnet"
             tailnet=1
         fi
@@ -135,11 +137,13 @@ else
     done
 fi
 # An origin oodi refuses would stop it from starting, so skip those (as
-# oodi's parse_origin: no credentials, path, query, or fragment).
+# oodi's parse_origin: no credentials, path, query, or fragment; URL
+# parsers take a backslash for a slash).
+origin='^https?://[^/?#@\]+/?$'
 extra=()
 read -ra configured <<<"$OODI_PUBLIC_URLS"
 for url in "${configured[@]}"; do
-    if [[ "$url" =~ ^https?://[^/?#@]+/?$ ]]; then
+    if [[ "$url" =~ $origin ]]; then
         extra+=("$url")
         args+=(--public-url "$url")
     else
