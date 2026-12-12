@@ -151,6 +151,7 @@ Past the last section, it goes on to the next page.
 | `Enter` | Open the selected epic |
 | `n` | New epic |
 | `/` | Filter the list |
+| `Down`, `Enter`, `Tab` in the filter | Go to the matching epics, keeping the filter |
 | `Esc` | Clear the filter (in the empty filter, go to the list); on narrow screens, go back to the list |
 | `v` | Show or hide closed epics |
 | `s` | Start all of the epic's drafts |
