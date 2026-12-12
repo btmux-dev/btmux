@@ -7,7 +7,7 @@ ConditionPathExists=!/etc/oodi/firstboot.disabled
 DefaultDependencies=no
 Requires=sysinit.target
 Wants=network-online.target
-After=sysinit.target basic.target network-online.target cloud-final.service systemd-logind.service
+After=sysinit.target basic.target network-online.target cloud-final.service systemd-logind.service tailscaled.service
 Conflicts=shutdown.target
 Before=shutdown.target
 

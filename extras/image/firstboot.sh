@@ -3,8 +3,9 @@
 # service (reinstalled when the VM's address changed) and prints where it
 # serves, then installs the agents until that succeeds once. Does nothing with
 # /etc/oodi/firstboot.disabled (sandboxes, `just vm`). /etc/oodi/firstboot.env
-# may set TAILSCALE_AUTHKEY (serve on the tailnet only) and
-# OODI_CONNECT_INVITE (register with oodi connect).
+# may set TAILSCALE_AUTHKEY (join the tailnet) and OODI_CONNECT_INVITE
+# (register with oodi connect). On the tailnet, by the key or a `sudo
+# tailscale up`, oodi serves only there.
 set -uo pipefail
 
 user=ubuntu
@@ -75,13 +76,43 @@ if [[ -n "$TAILSCALE_AUTHKEY" && ! -e "$state/tailscale.done" ]]; then
     fi
 fi
 
+# Logged in to a tailnet, by the key or an interactive `tailscale up`.
+# tailscaled is NoState or Starting until it reaches the control server and
+# DERP; NeedsLogin, NeedsMachineAuth, and Stopped mean off the tailnet until
+# someone acts. Anything else (no daemon, a hung CLI, still starting after
+# 30 s) keeps the last binding, so a slow tailnet never opens oodi on the LAN.
+tailnet=''
+if [[ -n "$TAILSCALE_AUTHKEY" ]]; then
+    tailnet=1
+elif command -v tailscale >/dev/null; then
+    backend=''
+    for _ in $(seq 30); do
+        backend="$(timeout 5 tailscale status --json 2>/dev/null | jq -r '.BackendState // empty' 2>/dev/null)"
+        [[ -z "$backend" || "$backend" == NoState || "$backend" == Starting ]] || break
+        sleep 1
+    done
+    case "$backend" in
+    Running) tailnet=1 ;;
+    NeedsLogin | NeedsMachineAuth | Stopped) ;;
+    *)
+        if [[ "$(cat "$state/args" 2>/dev/null)" == *--tailscale* ]]; then
+            say "Tailscale's state is ${backend:-unknown}; keeping oodi on the tailnet"
+            tailnet=1
+        fi
+        ;;
+    esac
+    if [[ -n "$tailnet" ]]; then
+        # oodi runs `tailscale serve` as the user, which needs the operator.
+        timeout 10 tailscale set --operator="$user" ||
+            say "couldn't make $user Tailscale's operator; oodi may not serve on the tailnet"
+    fi
+fi
+
 # Where oodi listens and which origins it allows: loopback, served on the
 # tailnet with --tailscale, else every IPv4 address of the machine.
 lan=()
-if [[ -n "$TAILSCALE_AUTHKEY" ]]; then
-    args=(--host 127.0.0.1 --port "$port" --tailscale)
-else
-    args=(--host 0.0.0.0 --port "$port")
+lan_urls() {
+    local addresses address
     for _ in $(seq 30); do
         mapfile -t addresses < <(ip -4 -o addr show scope global | awk '{split($4, a, "/"); print a[1]}')
         ((${#addresses[@]})) && break
@@ -89,7 +120,15 @@ else
     done
     for address in "${addresses[@]}"; do
         lan+=("http://$address:$port")
-        args+=(--public-url "http://$address:$port")
+    done
+}
+if [[ -n "$tailnet" ]]; then
+    args=(--host 127.0.0.1 --port "$port" --tailscale)
+else
+    args=(--host 0.0.0.0 --port "$port")
+    lan_urls
+    for url in "${lan[@]}"; do
+        args+=(--public-url "$url")
     done
 fi
 
@@ -103,9 +142,13 @@ changed=''
 if [[ ! -e "$state/service" || "$(exec_start)" == "$(cat "$state/service")" ]]; then
     if [[ "$(cat "$state/args" 2>/dev/null)" != "${args[*]}" || ! -e "$unit" ]]; then
         say "starting oodi's service: oodi ${args[*]}"
-        if as_user "oodi ${args[*]@Q} install >/dev/null && systemctl --user restart oodi.service"; then
-            # This script's unit now, even if the server fails to come up.
+        if as_user "oodi ${args[*]@Q} install >/dev/null"; then
+            # This script's unit now, even if it fails to start.
             exec_start >"$state/service"
+            if ! as_user "systemctl --user restart oodi.service"; then
+                say "couldn't restart oodi's service; see journalctl --user -u oodi as $user"
+                exit 1
+            fi
             changed=1
         else
             say "oodi install failed"
@@ -131,8 +174,18 @@ if [[ -z "$info" ]]; then
 fi
 [[ -z "$changed" ]] || printf '%s' "${args[*]}" >"$state/args"
 
+# Show where the server that answered serves, as someone may have replaced
+# its unit: on the tailnet when it has a Tailscale status (--tailscale).
+on_tailnet=''
+jq -e '.tailscale' <<<"$info" >/dev/null 2>&1 && on_tailnet=1
+if [[ -n "$on_tailnet" ]]; then
+    lan=()
+elif [[ -n "$tailnet" ]]; then
+    say "oodi's service isn't run with --tailscale; showing its LAN addresses"
+    lan_urls
+fi
 urls=("${lan[@]}")
-if [[ -n "$TAILSCALE_AUTHKEY" ]]; then
+if [[ -n "$on_tailnet" ]]; then
     # Serving once Tailscale has a certificate for the machine.
     serving=''
     for _ in $(seq 60); do
