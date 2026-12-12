@@ -44,7 +44,7 @@ then it counts as running. A task done without a pull request counts as
 ready. The list has two sections, **Open** and **Closed**; click
 **Closed** to collapse it, which the browser tab remembers. The filter
 matches titles and numbers (`E3`), and shows matching closed epics even
-when collapsed. Up and Down (or `j` and `k`) move through the shown
+when collapsed, as does a closed epic you open from a link. Up and Down (or `j` and `k`) move through the shown
 epics. The page remembers the epic you last selected.
 
 **New epic** in the page's header, the **+** beside the side nav's
