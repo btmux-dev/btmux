@@ -67,16 +67,21 @@ case "$command" in
     end_shells "$state/instances/$1"
     rm -f "$state/instances/$1/stopped"
     ;;
+  # Stopped or gone before the shells end, as a dying shell's guest-shell
+  # checks the instance at once.
   stop)
     instance="${*: -1}"
-    end_shells "$state/instances/$instance"
     rm -f "$state/instances/$instance/crashed"
     touch "$state/instances/$instance/stopped"
+    end_shells "$state/instances/$instance"
     ;;
   delete)
     instance="${*: -1}"
-    end_shells "$state/instances/$instance"
-    rm -rf "$state/instances/$instance"
+    [ -d "$state/instances/$instance" ] || exit 0
+    gone="$(mktemp -d "$state/deleted.XXXXXX")"
+    mv "$state/instances/$instance" "$gone/"
+    end_shells "$gone/$instance"
+    rm -rf "$gone"
     ;;
   mount)
     target="${2#*:}"
