@@ -19,7 +19,6 @@ packages=(
     fd-find
     fish
     fzf
-    gh
     git
     jq
     lsof
@@ -45,6 +44,9 @@ for package in "${packages[@]}"; do
     dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -q 'ok installed' ||
         missing+=("$package")
 done
+# Ubuntu's own build of gh is replaced too.
+[[ "$(dpkg-query -W -f='${Status} ${Maintainer}' gh 2>/dev/null)" == *"ok installed GitHub" ]] ||
+    missing+=(gh/stable)
 if ((${#missing[@]})); then
     retry "${apt[@]}" update
     retry "${apt[@]}" install -y "${missing[@]}"
@@ -229,7 +231,26 @@ fi
 # install crates; rustup puts ~/.cargo/bin on bash's, zsh's, and fish's PATH.
 # Minimal, as the default profile's offline docs are 1 GB. Its errors go to
 # stderr; stdout ends with a page of the cc crate's build output.
-if ! su - ubuntu -c '~/.cargo/bin/rust-analyzer --version' >/dev/null 2>&1; then
+as_ubuntu() { su - ubuntu -c "$1"; }
+rust_components=(clippy rustfmt rust-analyzer rust-src)
+if ! as_ubuntu '~/.cargo/bin/rustup --version' >/dev/null 2>&1; then
     retry timeout 900 su - ubuntu -c "set -o pipefail; curl -fsSL --proto '=https' --tlsv1.2 https://sh.rustup.rs |
-        sh -s -- -y --quiet --profile minimal --component clippy,rustfmt,rust-analyzer,rust-src >/dev/null"
+        sh -s -- -y --quiet --profile minimal --component $(IFS=,; echo "${rust_components[*]}") >/dev/null"
 fi
+# An existing rustup may lack a default toolchain or some components.
+if ! as_ubuntu '~/.cargo/bin/rustc --version' >/dev/null 2>&1; then
+    retry timeout 900 su - ubuntu -c '~/.cargo/bin/rustup --quiet toolchain install stable --profile minimal >/dev/null'
+    as_ubuntu '~/.cargo/bin/rustup --quiet default stable >/dev/null'
+fi
+# Installed components are named with the host (rust-src without).
+host="$(as_ubuntu '~/.cargo/bin/rustc -vV' | sed -n 's/^host: //p')"
+installed="$(as_ubuntu '~/.cargo/bin/rustup component list --installed')"
+rust_missing=()
+for component in "${rust_components[@]}"; do
+    grep -qxE "$component(-$host)?" <<<"$installed" || rust_missing+=("$component")
+done
+if ((${#rust_missing[@]})); then
+    retry timeout 900 su - ubuntu -c "~/.cargo/bin/rustup --quiet component add ${rust_missing[*]} >/dev/null"
+fi
+as_ubuntu 'cd ~/.cargo/bin && ./cargo clippy --version && ./rustfmt --version && ./rust-analyzer --version &&
+    test -d "$(./rustc --print sysroot)/lib/rustlib/src/rust/library"' >/dev/null
