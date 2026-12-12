@@ -37,6 +37,8 @@ interface Props {
   send: (msg: ClientMessage) => void;
   /** Shows the pane in the Panes view. */
   onGoToPane: (paneId: string) => void;
+  /** The page key table's action for Open in Panes (`data-agent-action`). */
+  openAction?: string;
 }
 
 /**
@@ -44,7 +46,7 @@ interface Props {
  * ordinary viewer of the pane, or its chat. Keys go to it while it has focus;
  * the Agents view leaves keys from `[data-task-agent]` alone.
  */
-export function TaskAgent({ role, agent, paneId, send, onGoToPane }: Props) {
+export function TaskAgent({ role, agent, paneId, send, onGoToPane, openAction }: Props) {
   const sessions = useStore((s) => s.allSessions);
   const place = panePlace(sessions, paneId);
   const chatHidden = useStore((s) => s.chatHidden.has(paneId));
@@ -111,7 +113,13 @@ export function TaskAgent({ role, agent, paneId, send, onGoToPane }: Props) {
               onClick={claim.fit}
             />
           )}
-          <Button label="Open in Panes" size="sm" variant="secondary" onClick={() => onGoToPane(paneId)} />
+          <Button
+            label="Open in Panes"
+            size="sm"
+            variant="secondary"
+            data-agent-action={openAction}
+            onClick={() => onGoToPane(paneId)}
+          />
         </HStack>
       </HStack>
       <div

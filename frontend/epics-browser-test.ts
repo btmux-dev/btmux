@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Page } from 'playwright';
-import { launchBrowser, poll, settled, step, waitForAsync, writeConfig } from './browser-test-utils';
+import { expectActionKeys, launchBrowser, poll, settled, step, waitForAsync, writeConfig } from './browser-test-utils';
 import type { EpicView, SessionSnapshot, TaskView } from './src/generated/protocol';
 
 const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
@@ -438,7 +438,7 @@ try {
     await row.click();
     await page1.locator(`[data-epic-diff="${edit.id}"]`).getByText(DECISION).waitFor();
     await row.getByRole('button', { name: 'Revert' }).click();
-    const confirm = page.getByRole('dialog', { name: /Revert/ });
+    const confirm = page.getByRole('alertdialog', { name: /Revert/ });
     await confirm.getByRole('button', { name: 'Revert' }).click();
     await poll(async () => (await history())[0].summary === 'Revert "Edit design.md"', {
       message: 'no revert commit',
@@ -497,7 +497,7 @@ try {
   await step('a revert from history undoes the compaction', async () => {
     const row = page1.locator(`[data-epic-commit="${compactCommit}"]`);
     await row.getByRole('button', { name: 'Revert' }).click();
-    const confirm = page.getByRole('dialog', { name: /Revert/ });
+    const confirm = page.getByRole('alertdialog', { name: /Revert/ });
     await confirm.getByRole('button', { name: 'Revert' }).click();
     await poll(async () => (await history())[0].summary === 'Revert "Compact design.md (compact-1)"', {
       message: 'no revert commit',
@@ -518,7 +518,7 @@ try {
     head = (await history())[0].id;
     await page1.getByRole('tab', { name: /Docs/ }).click();
     await page1.getByRole('button', { name: 'Compact all' }).click();
-    const confirm = page.getByRole('dialog', { name: "Compact E1's docs?" });
+    const confirm = page.getByRole('alertdialog', { name: "Compact E1's docs?" });
     await confirm.getByText('docs people wrote too').waitFor();
     await confirm.getByRole('button', { name: 'Compact' }).click();
     const card = page1.locator('[data-epic-compaction="2"][data-compaction-phase="review"]');
@@ -600,7 +600,7 @@ try {
     await page1.getByRole('tab', { name: /Docs/ }).click();
     await page1.locator('[data-epic-compaction-link]').click();
     await card.getByRole('button', { name: 'Discard' }).click();
-    await page.getByRole('dialog', { name: 'Discard compact-2?' }).getByRole('button', { name: 'Discard' }).click();
+    await page.getByRole('alertdialog', { name: 'Discard compact-2?' }).getByRole('button', { name: 'Discard' }).click();
     await poll(async () => (await epic(page))!.compaction === null, { message: 'never discarded' });
     assert.equal((await history())[0].id, head);
     assert.equal(readFileSync(path.join(await dir(), 'design.md'), 'utf8'), LONG);
@@ -662,7 +662,7 @@ try {
   await step('closing with unfinished tasks is refused, and cancels them when asked', async () => {
     const actions = page1.locator('[data-epic-actions]');
     await actions.getByRole('button', { name: 'Close', exact: true }).click();
-    let confirm = page.getByRole('dialog', { name: 'Close E1?' });
+    let confirm = page.getByRole('alertdialog', { name: 'Close E1?' });
     await confirm.getByRole('button', { name: 'Close epic' }).click();
     await page1
       .locator('[data-epic-error]')
@@ -674,7 +674,7 @@ try {
     await refusal.getByRole('button', { name: 'Dismiss notification' }).click();
     await refusal.waitFor({ state: 'detached' });
     await actions.getByRole('button', { name: 'Close', exact: true }).click();
-    confirm = page.getByRole('dialog', { name: 'Close E1?' });
+    confirm = page.getByRole('alertdialog', { name: 'Close E1?' });
     await confirm.getByRole('switch', { name: 'Cancel its unfinished tasks' }).click();
     await confirm.getByRole('button', { name: 'Close epic' }).click();
     await poll(async () => (await epic(page))!.state === 'closed', { message: 'never closed' });
@@ -780,6 +780,270 @@ try {
     await closed.locator('[data-epic-row="1"]').waitFor();
     await page.locator('[data-epic-row="2"]').waitFor({ state: 'detached' });
     await filter.fill('');
+  });
+
+  await step('keys run the Epics list and the selected epic, as its buttons do', async () => {
+    const created = await fetch(`${url}/api/epics`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Keys' }),
+    });
+    assert.equal(created.status, 200, await created.text());
+    const draft = async (title: string) => {
+      const response = await fetch(`${url}/api/tasks`, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title,
+          body: '',
+          repo,
+          implementer: { cli: 'claude', model: null, effort: null },
+          draft: true,
+          epic: 3,
+        }),
+      });
+      assert(response.ok, await response.text());
+    };
+    await draft('Key one');
+    await draft('Key two');
+    await go(page, '/agents/epics/2');
+    await page.locator('[data-epic-page="2"]').waitFor();
+    await page.locator('[data-agents-view]').focus();
+    const press = async (key: string) => {
+      await page.keyboard.press(key);
+      await settled(page);
+    };
+    const page3 = page.locator('[data-epic-page="3"]');
+    const hints = page.locator('[data-agents-view] [data-agents-hints]');
+    const hinted = () =>
+      hints.locator('button').evaluateAll((keys) => keys.map((key) => key.getAttribute('aria-label')));
+    const focused = (selector: string) =>
+      page.evaluate((selector) => !!document.activeElement?.matches(selector), selector);
+    const epic3 = async () => (await store<EpicView[]>(page, 'epics')).find((e) => e.id === 3);
+    const epic3Tasks = async () => (await store<TaskView[]>(page, 'tasks')).filter((t) => t.epic === 3);
+    // Not keyed until their tasks: the epic page's sections, docs, history, and its rows' buttons.
+    const notYet = {
+      exempt: [
+        '[data-epic-page] [role="tab"]',
+        '[data-epic-page] [role="tabpanel"] button',
+        '[data-epic-compaction-link]',
+      ],
+    };
+    const confirm = page.getByRole('alertdialog');
+
+    // Up selects the newest open epic, with focus on its row.
+    await press('k');
+    await page.waitForURL(/\/agents\/epics\/3$/);
+    await page3.waitFor();
+    assert(await focused('[data-epic-row="3"] button'), 'focus follows the selection');
+    // Drafts: start all and cancel all, not delete.
+    let keys = await hinted();
+    for (const key of [
+      'up: select epic',
+      'enter: open',
+      'n: new epic',
+      '/: filter',
+      'v: hide closed',
+      's: start all',
+      'c: cancel all',
+      'x: close',
+    ])
+      assert(keys.includes(key), `${key} in ${keys}`);
+    assert(!keys.some((key) => key?.startsWith('d:')), `no delete with drafts: ${keys}`);
+    assert.deepEqual((await expectActionKeys(page, notYet)).sort(), [
+      'epic-cancel-all',
+      'epic-close',
+      'epic-open',
+      'epic-start-all',
+      'epic-start-planner',
+      'epics-toggle-closed',
+    ]);
+
+    // Tab goes from the list to the detail, Shift+Tab back to the row.
+    await press('Tab');
+    assert(await focused('[data-agent-section="detail"]:focus-visible'), 'Tab focuses the detail, visibly');
+    assert((await hinted()).includes('tab: next control'));
+    await press('Shift+Tab');
+    assert(await focused('[data-epic-row="3"] button'), 'Shift+Tab goes back to the row');
+    assert((await hinted()).includes('tab: next section'));
+    // Tapping the Tab hint does the same, from the section that has focus, and then moves between the detail's controls.
+    await hints.getByRole('button', { name: 'tab: next section' }).click();
+    await settled(page);
+    assert(await focused('[data-agent-section="detail"]'), 'the hint moves to the detail');
+    assert.match(page.url(), /\/agents\/epics\/3$/);
+    await hints.getByRole('button', { name: 'tab: next control' }).click();
+    await settled(page);
+    assert(await focused('[data-agent-section="detail"] button'), 'the hint moves to the detail’s first control');
+    await press('Shift+Tab');
+    assert(await focused('[data-epic-row="3"] button'), 'Shift+Tab from the first control goes to the row');
+
+    // s starts every draft.
+    await press('s');
+    await poll(async () => (await epic3Tasks()).every((t) => t.phase !== 'draft'), {
+      timeout: 30_000,
+      message: 'start all',
+    });
+    // c asks first; n and Escape refuse, as does Enter, on the safe choice.
+    for (const refuse of ['n', 'Escape', 'Enter']) {
+      await press('c');
+      await confirm.getByText("Cancel E3's tasks?").waitFor();
+      // Its explanation is its description.
+      assert.match(
+        await confirm.evaluate((dialog) => {
+          const id = dialog.getAttribute('aria-describedby');
+          return (id && document.getElementById(id)?.textContent) ?? '';
+        }),
+        /^Cancels its 2 unfinished tasks/,
+      );
+      await press(refuse);
+      await confirm.waitFor({ state: 'hidden' });
+      assert(await focused('[data-epic-row="3"] button'), `${refuse} gives focus back to the row`);
+    }
+    assert(
+      (await epic3Tasks()).every((t) => t.phase !== 'canceled'),
+      'nothing canceled',
+    );
+    await press('c');
+    await confirm.waitFor();
+    await press('y');
+    await poll(async () => (await epic3Tasks()).every((t) => t.phase === 'canceled'), {
+      timeout: 30_000,
+      message: 'cancel all',
+    });
+    await settled(page);
+    keys = await hinted();
+    assert(keys.includes('d: delete') && !keys.includes('s: start all') && !keys.includes('c: cancel all'), `${keys}`);
+
+    // p asks for the planner's repository, and Escape leaves the field for the detail.
+    await press('p');
+    assert(await focused('[data-epic-planner] input'), 'p focuses the repository');
+    await page.keyboard.type(repo);
+    await press('Escape');
+    assert(await focused('[data-agent-section="detail"]'));
+    assert((await hinted()).includes('p: start planner'));
+
+    // x closes (after asking) and reopens. Refused, focus goes back to the detail it came from.
+    await press('x');
+    await confirm.getByText('Close E3?').waitFor();
+    await press('Escape');
+    await confirm.waitFor({ state: 'hidden' });
+    assert(await focused('[data-agent-section="detail"]'), 'Escape gives focus back to the detail');
+    await press('x');
+    await confirm.getByText('Close E3?').waitFor();
+    await press('y');
+    await poll(async () => (await epic3())?.state === 'closed', { message: 'never closed' });
+    await settled(page);
+    assert((await hinted()).includes('x: reopen'));
+    await expectActionKeys(page, notYet);
+    await press('x');
+    await poll(async () => (await epic3())?.state === 'open', { message: 'never reopened' });
+    await settled(page);
+
+    // v shows and hides closed epics.
+    const toggle = page.locator('[data-epic-section="closed"] button[aria-expanded]');
+    await press('v');
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    assert((await hinted()).includes('v: show closed'));
+    await press('v');
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+
+    // / filters; Down goes into the results with the query kept, and Enter opens the match.
+    const search = page.getByRole('searchbox', { name: 'Filter epics' });
+    await press('/');
+    assert(await focused('[data-agent-filter] input'));
+    await page.keyboard.type('E2');
+    await settled(page);
+    await page.locator('[data-epic-row="3"]').waitFor({ state: 'detached' });
+    assert((await hinted()).includes('down: results'));
+    await expectActionKeys(page, notYet);
+    await press('ArrowDown');
+    await page.waitForURL(/\/agents\/epics\/2$/);
+    assert(await focused('[data-epic-row="2"] button'), 'Down goes to the match');
+    assert.equal(await search.inputValue(), 'E2');
+    await press('Enter');
+    assert(await focused('[data-agent-section="detail"]'), 'Enter opens the match');
+    assert.equal(await search.inputValue(), 'E2');
+    // Tab, too, goes from the filter to the results; Escape clears it from there.
+    await press('/');
+    await press('Tab');
+    assert(await focused('[data-epic-row="2"] button'), 'Tab goes to the match');
+    assert((await hinted()).includes('esc: clear filter'));
+    await press('Escape');
+    await page.locator('[data-epic-row="3"]').waitFor();
+    // In the filter, Escape clears it, then goes to the list.
+    await press('/');
+    await page.keyboard.type('Keys');
+    await press('Escape');
+    assert.equal(await search.inputValue(), '');
+    await press('Escape');
+    assert(await focused('[data-epic-row="2"] button'), 'Escape goes from the empty filter to the list');
+
+    // Enter opens the selected epic: its detail takes the keys.
+    await press('Enter');
+    assert(await focused('[data-agent-section="detail"]'));
+    await press('Shift+Tab');
+    assert(await focused('[data-epic-row="2"] button'));
+    // Shift+Tab from the list, and Tab from the view, move between pages.
+    await press('Shift+Tab');
+    await page.waitForURL(/\/agents\/needs-you$/);
+    await press('Tab');
+    await page.waitForURL(/\/agents\/epics\/2$/);
+
+    // n opens the New dialog on an epic.
+    await press('n');
+    const form = page.getByRole('dialog', { name: 'New epic' });
+    await form.waitFor();
+    await press('Escape');
+    await form.waitFor({ state: 'hidden' });
+
+    // d deletes after asking; selection and focus go to the neighbor.
+    await press('k');
+    await page.waitForURL(/\/agents\/epics\/3$/);
+    await press('d');
+    await confirm.getByText('Delete E3?').waitFor();
+    await press('y');
+    await poll(async () => !(await epic3()), { message: 'never deleted' });
+    await page.waitForURL(/\/agents\/epics\/2$/);
+    await settled(page);
+    await page.locator('[data-epic-page="2"]').waitFor();
+    assert(await focused('[data-epic-row="2"] button'), 'focus goes to the neighbor');
+    await expectActionKeys(page, notYet);
+
+    // p starts the planner once it has a repository, and g goes to its pane.
+    const planned = await fetch(`${url}/api/epics`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Planned' }),
+    });
+    assert.equal(planned.status, 200, await planned.text());
+    const page4 = page.locator('[data-epic-page="4"]');
+    await page.locator('[data-epic-row="4"]').waitFor();
+    await press('k');
+    await page.waitForURL(/\/agents\/epics\/4$/);
+    await page4.waitFor();
+    assert((await hinted()).includes("p: planner's repository"));
+    await press('p');
+    assert(await focused('[data-epic-planner] input'), 'p focuses the repository');
+    await page.keyboard.type(repo);
+    await press('Escape');
+    assert((await hinted()).includes('p: start planner'));
+    await press('p');
+    await page4.locator('[data-epic-planner="running"]').waitFor({ timeout: 60_000 });
+    await settled(page);
+    assert((await hinted()).includes("g: planner's pane"));
+    assert((await expectActionKeys(page, notYet)).includes('epic-planner-pane'));
+    const plannerPane = await page4.locator('[data-epic-planner-pane]').getAttribute('data-epic-planner-pane');
+    await press('g');
+    await page.waitForURL(/\/s\//);
+    await waitForAsync(
+      page,
+      async (pane) => {
+        const { useStore } = await import('/src/state/store.tsx' as string);
+        const state = useStore.getState();
+        return state.allSessions.some((s: SessionSnapshot) => state.getActivePaneId(s.id) === pane);
+      },
+      plannerPane,
+    );
   });
 
   await step('an epic route naming no epic says so', async () => {

@@ -116,6 +116,52 @@ Each key follows the prefix and replaces any existing binding.
 `<prefix> <prefix>` sends the prefix key itself to the pane, so `C-a C-a`
 reaches a nested tmux or readline's beginning-of-line.
 
+## Agents view
+
+The Agents view's pages take keys without the prefix while the page has
+focus, not a text field, a task's terminal or chat, or an editor. The footer
+lists the keys that work right now, for the selected item in its state, and
+tapping one presses it. Actions that can't be undone, like deleting, ask
+first: `y` confirms, and `n` or `Esc` goes back, as does `Enter`.
+
+Tab moves to the next page from the view itself, and between a page's
+sections (its list and the selected item's details) once one has focus.
+Past the last section, it goes on to the next page.
+
+### Live
+
+| Key | Action |
+| --- | --- |
+| `Up`/`Down`, `j`/`k` | Select an agent |
+| `Left`/`Right`, `h`/`l` | Select the previous or next tile |
+| `1`–`9` | Select an agent by number |
+| `Enter` | Go to the agent's pane |
+| `Space` | Show or hide its live pane |
+| `o` | Show only its live pane, or all again |
+| `s` | List the next session's agents |
+| `b` | Send a prompt to several agents |
+| `r` | Reset the agent's state |
+| `x` | Kill the agent's session (asks first) |
+
+### Epics
+
+| Key | Action |
+| --- | --- |
+| `Up`/`Down`, `j`/`k` | Select an epic |
+| `Enter` | Open the selected epic |
+| `n` | New epic |
+| `/` | Filter the list |
+| `Down`, `Enter`, `Tab` in the filter | Go to the matching epics, keeping the filter |
+| `Esc` | Clear the filter (in the empty filter, go to the list); on narrow screens, go back to the list |
+| `v` | Show or hide closed epics |
+| `s` | Start all of the epic's drafts |
+| `c` | Cancel all of its unfinished tasks (asks first) |
+| `x` | Close the epic (asks first), or reopen it |
+| `d` | Delete the epic (asks first) |
+| `p` | Start its planner, after typing its repository if it needs one |
+| `g` | Go to the planner's pane |
+| `Tab`/`Shift+Tab` | Move between the list and the epic |
+
 ## Resizing
 
 `resize-pane-<direction>` moves the pane's edge in that direction by one cell.

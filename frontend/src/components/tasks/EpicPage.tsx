@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
 import { HStack, VStack, Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import { List, ListItem } from '@astryxdesign/core/List';
@@ -16,7 +16,7 @@ import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { Link } from '@astryxdesign/core/Link';
 import { FileText, ListTodo, Plus } from 'lucide-react';
-import type { Doc, EpicAction, EpicView, PaneSnapshot, TaskView as Task } from '../../generated/protocol';
+import type { Doc, EpicAction, EpicView, TaskView as Task } from '../../generated/protocol';
 import type { GitCommitDiffResult, GitLogCommit, GitLogResult } from '../../protocol/file-messages';
 import type { ClientMessage } from '../../protocol/messages';
 import { useStore } from '../../state/store';
@@ -37,19 +37,16 @@ import {
   docName,
   docsPane,
   epicProgress,
-  epicStatus,
-  epicTasks,
   formatTokens,
-  plannerState,
-  plannerWorkspace,
   progressText,
   tokenLevel,
-  unfinished,
   type EpicStatus,
   type PlannerState,
 } from '../../lib/epics';
 import { CompactionCard, DiffFiles, fetchJson } from './EpicCompaction';
 import { AgentSplit } from './AgentSplit';
+import { ConfirmDialog } from '../ConfirmDialog';
+import type { EpicActions } from './epicActions';
 import { TaskAgent } from './TaskAgent';
 import { TaskGroups } from './TaskGroups';
 import { groupTasks } from '../../lib/tasks';
@@ -78,33 +75,6 @@ export const PLANNER_TIP =
 export const PLANNER_STARTS_TIP =
   'Lets the planner start the tasks it creates. Otherwise they wait as drafts for you to start.';
 
-/** Every pane by id. */
-function usePanes(): Map<string, PaneSnapshot> {
-  const allSessions = useStore((s) => s.allSessions);
-  return useMemo(
-    () => new Map(allSessions.flatMap((s) => s.windows.flatMap((w) => w.panes.map((p) => [p.id, p] as const)))),
-    [allSessions],
-  );
-}
-
-/** The epic's planner's workspace and where the planner stands. */
-export function usePlannerState(epic: EpicView) {
-  const workspaces = useStore((s) => s.workspaces);
-  const ws = useMemo(() => plannerWorkspace(epic.id, workspaces), [epic.id, workspaces]);
-  return { ws, state: plannerState(epic, ws) };
-}
-
-/** The epic's planner: its workspace, its agent's pane while that exists, and where it stands. */
-function usePlanner(epic: EpicView) {
-  const { ws, state } = usePlannerState(epic);
-  const panes = usePanes();
-  const paneId = epic.planner_pane ?? ws?.agent?.pane_id;
-  const pane = paneId ? panes.get(paneId) : undefined;
-  return { ws, pane, state };
-}
-
-type Planner = ReturnType<typeof usePlanner>;
-
 interface Confirm {
   title: string;
   description: string;
@@ -118,8 +88,6 @@ interface Confirm {
 
 interface Props {
   epic: EpicView;
-  /** Every task, for the epic's. */
-  tasks: Task[];
   now: number;
   request: (msg: ClientMessage) => Promise<string | null>;
   send: (msg: ClientMessage) => void;
@@ -127,8 +95,10 @@ interface Props {
   taskRow: (task: Task) => ReactNode;
   /** Opens the New task form, preset to this epic. */
   onNewTask: () => void;
-  /** Called once the epic is deleted. */
-  onDeleted: () => void;
+  /** Its group actions, shared with the Epics list's keys. */
+  actions: EpicActions;
+  /** Runs a key table action, confirming first as its key does. */
+  run: (action: string) => void;
   /** Leads back to the list, where it doesn't show beside it. */
   back: ReactNode;
   /** Shows a pane in the Panes view. */
@@ -149,40 +119,25 @@ export function EpicTokens({ tokens, label }: { tokens: number; label?: string }
 }
 
 /** An epic's page: where it stands, its group actions, its tasks, its docs, and their history. */
-export function EpicPage({ epic, tasks, now, request, send, taskRow, onNewTask, onDeleted, back, onGoToPane }: Props) {
-  const mine = useMemo(() => epicTasks(epic.id, tasks), [tasks, epic.id]);
+export function EpicPage({
+  epic,
+  now,
+  request,
+  send,
+  taskRow,
+  onNewTask,
+  actions: epicActions,
+  run,
+  back,
+  onGoToPane,
+}: Props) {
+  const { mine, status, closed, planner, act, isBusy, error } = epicActions;
   // In plan order within each group: a planner creates tasks in the order they run.
   const groups = useMemo(() => groupTasks(mine, { order: 'oldest' }), [mine]);
   const progress = epicProgress(mine);
-  const status = epicStatus(epic, mine);
   const [section, setSection] = useState<Section>('tasks');
   const panel = useId();
   const [confirm, setConfirm] = useState<Confirm | null>(null);
-  const [error, setError] = useState<{ title: string; description: string } | null>(null);
-  const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
-  const sent = useRef(new Set<string>());
-
-  /** Runs an action once at a time per kind; true if it succeeded. */
-  const act = async (action: EpicAction, failure: string): Promise<boolean> => {
-    const key = action.type;
-    if (sent.current.has(key)) return false;
-    sent.current.add(key);
-    setBusy(new Set(sent.current));
-    try {
-      const refused = await request({ type: 'epic_action', id: epic.id, action });
-      if (refused) {
-        setError({ title: failure, description: refused });
-        return false;
-      }
-      setError(null);
-      if (action.type === 'delete') onDeleted();
-      return true;
-    } finally {
-      sent.current.delete(key);
-      setBusy(new Set(sent.current));
-    }
-  };
-  const isBusy = (type: EpicAction['type']) => busy.has(type);
   const compaction = epic.compaction;
   const compact = async (doc?: string) => {
     if (await act({ type: 'compact', doc }, "Can't start compacting")) setSection('history');
@@ -199,41 +154,31 @@ export function EpicPage({ epic, tasks, now, request, send, taskRow, onNewTask, 
   };
 
   const editor = useDocsEditor(epic.id);
-  const planner = usePlanner(epic);
   const openDoc = async (doc: string) => {
     if (await act({ type: 'open_doc', doc }, `Can't open ${doc}`)) editor.open();
   };
 
-  const open = mine.filter(unfinished);
-  const drafts = mine.filter((t) => t.phase === 'draft');
-  const started = open.filter((t) => t.phase !== 'draft');
-  const closed = epic.state === 'closed';
   const actions = (
     <HStack gap={2} wrap="wrap" data-epic-actions>
-      {!closed && drafts.length > 0 && (
+      {!closed && epicActions.drafts.length > 0 && (
         <Button
           label="Start all"
           size="sm"
           variant="primary"
           tooltip="Starts every draft. Tasks waiting for others stay blocked until those merge."
-          isDisabled={isBusy('start_all')}
-          onClick={() => void act({ type: 'start_all' }, "Can't start every draft")}
+          isDisabled={!epicActions.canStartAll}
+          data-agent-action="epic-start-all"
+          onClick={() => run('epic-start-all')}
         />
       )}
-      {!closed && open.length > 0 && (
+      {!closed && epicActions.open.length > 0 && (
         <Button
           label="Cancel all"
           size="sm"
           variant="secondary"
-          isDisabled={isBusy('cancel_all')}
-          onClick={() =>
-            setConfirm({
-              title: `Cancel E${epic.id}'s tasks?`,
-              description: `Cancels its ${open.length} unfinished ${open.length === 1 ? 'task' : 'tasks'}, drafts included, one at a time. Running tasks stop their agents; their worktrees, branches, and pull requests stay until you clean up.`,
-              actionLabel: 'Cancel all',
-              action: () => ({ type: 'cancel_all' }),
-            })
-          }
+          isDisabled={!epicActions.canCancelAll}
+          data-agent-action="epic-cancel-all"
+          onClick={() => run('epic-cancel-all')}
         />
       )}
       {!closed && (
@@ -241,25 +186,9 @@ export function EpicPage({ epic, tasks, now, request, send, taskRow, onNewTask, 
           label="Close"
           size="sm"
           variant="secondary"
-          isDisabled={isBusy('close')}
-          onClick={() =>
-            setConfirm({
-              title: `Close E${epic.id}?`,
-              description: started.length
-                ? `It has ${started.length} unfinished ${started.length === 1 ? 'task' : 'tasks'}, so it can't close unless they're canceled. Its docs stay, and you can reopen it.`
-                : drafts.length
-                  ? `Its ${drafts.length} ${drafts.length === 1 ? 'draft stays a draft' : 'drafts stay drafts'}, which can't start until you reopen it. No task can join it meanwhile. Its docs stay.`
-                  : 'No task can join it until you reopen it. Its docs stay.',
-              actionLabel: 'Close epic',
-              option: open.length
-                ? {
-                    label: 'Cancel its unfinished tasks',
-                    tip: 'Cancels them first, drafts included, as Cancel all does, then closes the epic.',
-                  }
-                : undefined,
-              action: (cancel_tasks) => ({ type: 'close', cancel_tasks }),
-            })
-          }
+          isDisabled={!epicActions.canClose}
+          data-agent-action="epic-close"
+          onClick={() => run('epic-close')}
         />
       )}
       {closed && (
@@ -267,36 +196,24 @@ export function EpicPage({ epic, tasks, now, request, send, taskRow, onNewTask, 
           label="Reopen"
           size="sm"
           variant="secondary"
-          isDisabled={isBusy('reopen')}
-          onClick={() => void act({ type: 'reopen' }, "Can't reopen the epic")}
+          isDisabled={!epicActions.canReopen}
+          data-agent-action="epic-reopen"
+          onClick={() => run('epic-reopen')}
         />
       )}
-      {status !== 'open' && (
+      {epicActions.deleteShown && (
         <Button
           label="Delete"
           size="sm"
           variant="ghost"
           tooltip={
-            open.length
-              ? `Cancel or delete its ${open.length === 1 ? 'draft' : `${open.length} drafts`} first: deleting the epic would let ${open.length === 1 ? 'it' : 'them'} start outside it.`
+            epicActions.open.length
+              ? `Cancel or delete its ${epicActions.open.length === 1 ? 'draft' : `${epicActions.open.length} drafts`} first: deleting the epic would let ${epicActions.open.length === 1 ? 'it' : 'them'} start outside it.`
               : undefined
           }
-          isDisabled={isBusy('delete') || open.length > 0}
-          onClick={() => {
-            const session = useStore
-              .getState()
-              .allSessions.find((s) => s.owner?.type === 'epic' && s.owner.id === epic.id);
-            const windows = session?.windows.length ?? 0;
-            const closes = session
-              ? ` Closes its session, ${session.name}, with ${windows === 1 ? 'its window' : `all ${windows} windows`}, including any you added.`
-              : '';
-            setConfirm({
-              title: `Delete E${epic.id}?`,
-              description: `Moves its docs folder to the trash.${closes} Its ${mine.length === 1 ? 'task stays and leaves' : 'tasks stay and leave'} the epic.`,
-              actionLabel: 'Delete',
-              action: () => ({ type: 'delete' }),
-            });
-          }}
+          isDisabled={!epicActions.canDelete}
+          data-agent-action="epic-delete"
+          onClick={() => run('epic-delete')}
         />
       )}
     </HStack>
@@ -360,6 +277,7 @@ export function EpicPage({ epic, tasks, now, request, send, taskRow, onNewTask, 
             paneId={planner.pane.id}
             send={send}
             onGoToPane={onGoToPane}
+            openAction="epic-planner-pane"
           />
         )
       }
@@ -373,12 +291,7 @@ export function EpicPage({ epic, tasks, now, request, send, taskRow, onNewTask, 
             void compact(action.doc);
             return;
           }
-          const failure =
-            action.type === 'close'
-              ? "Can't close the epic"
-              : action.type === 'discard'
-                ? "Can't discard the compaction"
-                : "Can't change the epic";
+          const failure = action.type === 'discard' ? "Can't discard the compaction" : "Can't change the epic";
           void act(action, failure);
         }}
       />
@@ -407,17 +320,16 @@ export function EpicPage({ epic, tasks, now, request, send, taskRow, onNewTask, 
       </VStack>
       {error && (
         <div data-epic-error>
-          <Banner status="error" title={error.title} description={error.description} onDismiss={() => setError(null)} />
+          <Banner
+            status="error"
+            title={error.title}
+            description={error.description}
+            onDismiss={epicActions.clearError}
+          />
         </div>
       )}
       {actions}
-      <PlannerSection
-        epic={epic}
-        planner={planner}
-        busy={isBusy('start_planner')}
-        onStart={(start) => void act({ type: 'start_planner', ...start }, "Can't start the planner")}
-        onGoToPane={onGoToPane}
-      />
+      <PlannerSection epic={epic} actions={epicActions} run={run} />
       {/* After the planner while stacked. */}
       <div className="order-2 grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
         <TabList
@@ -503,30 +415,17 @@ export function EpicPage({ epic, tasks, now, request, send, taskRow, onNewTask, 
 /** Where the epic's planner works and whether its agent runs, or a form to start one. */
 function PlannerSection({
   epic,
-  planner,
-  busy,
-  onStart,
-  onGoToPane,
+  actions,
+  run,
 }: {
   epic: EpicView;
-  planner: Planner;
-  busy: boolean;
-  onStart: (start: { repo?: string; planner_starts: boolean }) => void;
-  onGoToPane: (paneId: string) => void;
+  actions: EpicActions;
+  run: (action: string) => void;
 }) {
-  const { ws, pane, state } = planner;
-  const [repo, setRepo] = useState('');
-  const [starts, setStarts] = useState(epic.planner_starts);
-  // Follows the epic until changed here.
-  const [startsFor, setStartsFor] = useState(epic.planner_starts);
-  if (startsFor !== epic.planner_starts) {
-    setStartsFor(epic.planner_starts);
-    setStarts(epic.planner_starts);
-  }
+  const { ws, pane, state } = actions.planner;
   const closed = epic.state === 'closed';
-  // A new planner needs a repository; one in a workspace starts there.
-  const needsRepo = !ws && !epic.repo;
-  const canStart = !closed && (state === 'none' || state === 'stopped' || state === 'failed');
+  const { needsRepo, repo, starts } = actions;
+  const busy = actions.isBusy('start_planner');
   const facts: [string, React.ReactNode][] = ws
     ? [
         [
@@ -553,7 +452,8 @@ function PlannerSection({
                 size="sm"
                 variant="ghost"
                 data-epic-planner-pane={pane.id}
-                onClick={() => onGoToPane(pane.id)}
+                data-agent-action="epic-planner-pane"
+                onClick={() => run('epic-planner-pane')}
               />
             )}
           </HStack>,
@@ -590,12 +490,12 @@ function PlannerSection({
           Reopen the epic to start a planner.
         </Text>
       )}
-      {canStart && (
+      {actions.plannerStartable && (
         <VStack gap={2}>
           {needsRepo && (
             <RepoField
               value={repo}
-              onChange={setRepo}
+              onChange={actions.setRepo}
               label="Primary repository"
               tooltip="Where the planner works: a new workspace there. It becomes the epic's primary repository."
             />
@@ -606,7 +506,7 @@ function PlannerSection({
               labelTooltip={PLANNER_STARTS_TIP}
               size="sm"
               value={starts}
-              onChange={setStarts}
+              onChange={actions.setStarts}
             />
             <Button
               label={state === 'none' ? 'Start planner' : state === 'failed' ? 'Retry setup' : 'Start new agent'}
@@ -619,9 +519,10 @@ function PlannerSection({
                     ? `Sets up W${ws?.id} again, with a new planner.`
                     : `Starts a new planner agent in W${ws?.id}.`
               }
-              isDisabled={busy || (needsRepo && !repo.trim())}
+              isDisabled={!actions.canStartPlanner}
               isLoading={busy}
-              onClick={() => onStart({ ...(needsRepo && { repo: repo.trim() }), planner_starts: starts })}
+              data-agent-action="epic-start-planner"
+              onClick={() => run('epic-start-planner')}
             />
           </HStack>
         </VStack>
@@ -640,58 +541,7 @@ function EpicConfirm({
   onClose: () => void;
   onAction: (action: EpicAction) => void;
 }) {
-  const [on, setOn] = useState(false);
-  useEffect(() => setOn(false), [confirm]);
-  return (
-    <Dialog
-      isOpen={confirm !== null}
-      onOpenChange={(value) => {
-        if (!value) onClose();
-      }}
-      {...dialogSize('S')}
-      onKeyDown={(e: React.KeyboardEvent) => {
-        if (layerTakesEscape(e)) return;
-        // React bubbles portal events to the Agents view's handler.
-        e.stopPropagation();
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          onClose();
-        }
-      }}
-    >
-      <Layout
-        header={<DialogHeader title={confirm?.title ?? ''} onOpenChange={(value) => !value && onClose()} />}
-        content={
-          <LayoutContent padding={4}>
-            <VStack gap={3} data-epic-confirm>
-              <Text>{confirm?.description}</Text>
-              {confirm?.option && (
-                <Switch
-                  label={confirm.option.label}
-                  labelTooltip={confirm.option.tip}
-                  size="sm"
-                  value={on}
-                  onChange={setOn}
-                />
-              )}
-            </VStack>
-          </LayoutContent>
-        }
-        footer={
-          <LayoutFooter hasDivider>
-            <HStack gap={2} hAlign="end">
-              <Button label="Back" variant="secondary" onClick={onClose} />
-              <Button
-                label={confirm?.actionLabel ?? ''}
-                variant={confirm?.actionVariant ?? 'destructive'}
-                onClick={() => confirm && onAction(confirm.action(on))}
-              />
-            </HStack>
-          </LayoutFooter>
-        }
-      />
-    </Dialog>
-  );
+  return <ConfirmDialog spec={confirm} onClose={onClose} onConfirm={(on) => confirm && onAction(confirm.action(on))} />;
 }
 
 /**

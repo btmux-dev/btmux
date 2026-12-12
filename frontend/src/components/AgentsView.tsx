@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import {
   Layout,
   LayoutContent,
@@ -47,7 +46,9 @@ import {
   type TasksLayout,
 } from './tasks/TasksView';
 import { WorkspacesView, type WorkspacesKeys } from './tasks/WorkspacesView';
-import { EpicsView, type EpicsKeys } from './tasks/EpicsView';
+import { EpicsView } from './tasks/EpicsView';
+import { PageKeysContext, usePageKeys, type PageKeysHost, type ShownPageKeys } from '../hooks/usePageKeys';
+import type { PageHint, PageKeyTable } from '../lib/agentKeys';
 import { layerTakesEscape } from '../lib/layerEscape';
 import { AgentBroadcastDialog, type BroadcastTarget } from './AgentBroadcastDialog';
 import { NewDialog } from './tasks/NewDialog';
@@ -457,7 +458,6 @@ export function AgentsView({ route, send, request }: Props) {
     [area, shown, placed, naturals, timedOutPanes],
   );
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [killing, setKilling] = useState<AgentPaneEntry | null>(null);
   const [broadcasting, setBroadcasting] = useState(false);
   const broadcastTargets = useMemo<BroadcastTarget[]>(
     () =>
@@ -473,24 +473,18 @@ export function AgentsView({ route, send, request }: Props) {
   const dialogRef = useRef<HTMLDivElement>(null);
   // A synthetic Tab moves no focus, so hints must reach the view's handler.
   const focusDialog = useCallback(() => dialogRef.current?.focus(), []);
-  const pressHint = usePressHint(dialogRef, focusDialog);
-  const hints =
-    view === 'epics'
-      ? EPIC_HINTS
-      : isTasksTab(view)
-        ? TASK_HINTS
-        : view === 'workspaces'
-          ? WORKSPACE_HINTS
-          : view !== 'live' || !allEntries.length
-            ? TAB_HINTS
-            : entries.length
-              ? HINTS
-              : SESSION_HINTS;
+  // Whether the page's sections take Tab, which then starts from the focused section.
+  const pageTakesTab = useRef(false);
+  const beforePress = useCallback(() => {
+    if (!pageTakesTab.current || !dialogRef.current?.contains(document.activeElement)) focusDialog();
+  }, [focusDialog]);
+  const pressHint = usePressHint(dialogRef, beforePress);
   const tasksKeys = useRef<TasksKeys>(null);
   // The header shows these on the Tasks and Needs you pages.
   const [tasksLayout, setTasksLayout] = useTasksLayout();
   const [taskFilter, setTaskFilter] = useState('');
-  const epicsKeys = useRef<EpicsKeys>(null);
+  // The shown page's key table (`usePageKeys`), while it has one.
+  const [pageKeys, setPageKeys] = useState<ShownPageKeys | null>(null);
   const workspacesKeys = useRef<WorkspacesKeys>(null);
   // The New dialog, while it's open; leaving the view closes it.
   const [creating, setCreating] = useState<NewRequest | null>(null);
@@ -608,25 +602,11 @@ export function AgentsView({ route, send, request }: Props) {
     if (entry) send({ type: 'reset_agent', pane_id: entry.paneId });
   };
 
-  const confirmKill = (entry: AgentPaneEntry | undefined) => {
-    if (entry?.agentId != null) setKilling(entry);
-  };
-
-  // The agent the confirmation names, while it still runs.
-  const killTarget =
-    open && killing ? allEntries.find((e) => e.paneId === killing.paneId && e.agentId === killing.agentId) : undefined;
-  useEffect(() => {
-    if (killing && !killTarget) setKilling(null);
-  }, [killing, killTarget]);
-
-  const closeKill = (confirmed: boolean) => {
-    // The server sends both Ctrl-Cs, only to this agent instance.
-    if (confirmed && killTarget?.agentId != null)
-      send({ type: 'kill_agent', pane_id: killTarget.paneId, agent_id: killTarget.agentId });
-    setKilling(null);
-    // After the alert returns focus to its trigger, so the view keeps its keys.
-    requestAnimationFrame(() => dialogRef.current?.focus());
-  };
+  // The running agent an entry names, as it is now.
+  const running = (entry: AgentPaneEntry | undefined) =>
+    entry && entry.agentId != null
+      ? allEntries.find((e) => e.paneId === entry.paneId && e.agentId === entry.agentId)
+      : undefined;
 
   const closeBroadcast = () => {
     setBroadcasting(false);
@@ -700,6 +680,135 @@ export function AgentsView({ route, send, request }: Props) {
     if (!isTasksTab(view) && view !== 'epics') navigate(agentsTabPath('tasks'));
   }, [view, navigate]);
 
+  const liveCtx: LiveCtx = { open, entries, selected };
+  const someSelected = (ctx: LiveCtx) => ctx.entries.length > 0 && !!ctx.selected;
+  /** Enter and Space: a focused control activates itself, and Space on a focused row shows or hides it. */
+  const press = (space: boolean) => (ctx: LiveCtx, e: React.KeyboardEvent<HTMLElement> | null) => {
+    const target = e?.target as Element | undefined;
+    // The row's button would go to the pane.
+    const row = space && target && !target.closest('[aria-pressed]') && target.closest('[data-agent-row]');
+    const rowEntry = row && ordered.find((entry) => entry.paneId === row.getAttribute('data-agent-row'));
+    if (rowEntry) return toggleShown(rowEntry);
+    if (target?.closest('button, a[href], input')) return false;
+    if (space) toggleShown(ctx.selected!);
+    else select(ctx.selected);
+  };
+  const step = (by: number) => () => {
+    const next = ordered[selectedIdx + by];
+    if (next) setSelectedId(next.paneId);
+  };
+  // Left and right move between tiles; from a hidden agent, to the first or last.
+  const tile = (right: boolean) => (ctx: LiveCtx) => {
+    const pos = shown.indexOf(ctx.selected!);
+    const next = pos < 0 ? shown[right ? 0 : shown.length - 1] : shown[pos + (right ? 1 : -1)];
+    if (next) setSelectedId(next.paneId);
+  };
+  const liveTable: PageKeyTable<LiveCtx> = [
+    { action: 'agent-previous', keys: ['up', 'k'], label: 'list', hidden: true, when: someSelected, run: step(-1) },
+    {
+      action: 'agent-next',
+      keys: ['down', 'j'],
+      hintKeys: ['up', 'down'],
+      label: 'list',
+      when: someSelected,
+      run: step(1),
+    },
+    {
+      action: 'agent-tile-left',
+      keys: ['left', 'h'],
+      label: 'tiles',
+      hidden: true,
+      when: someSelected,
+      run: tile(false),
+    },
+    {
+      action: 'agent-tile-right',
+      keys: ['right', 'l'],
+      hintKeys: ['left', 'right'],
+      label: 'tiles',
+      when: someSelected,
+      run: tile(true),
+    },
+    {
+      action: 'agent-number',
+      keys: ['1', '2', '3', '4', '5', '6', '7', '8', '9'],
+      hintKeys: ['1', '9'],
+      label: 'select agent',
+      when: someSelected,
+      run: (_ctx, e) => {
+        const entry = ordered[Number(e?.key) - 1];
+        if (!entry) return false;
+        setSelectedId(entry.paneId);
+      },
+    },
+    { action: 'agent-go-to-pane', keys: ['enter'], label: 'go to pane', when: someSelected, run: press(false) },
+    { action: 'agent-show', keys: ['space'], label: 'show/hide', when: someSelected, run: press(true) },
+    { action: 'agent-only', keys: ['o'], label: 'only', when: someSelected, run: (ctx) => toggleOnly(ctx.selected!) },
+    {
+      action: 'agent-next-session',
+      keys: ['s'],
+      label: 'next session',
+      when: () => allEntries.length > 0,
+      run: cycleSession,
+    },
+    {
+      action: 'agent-broadcast',
+      keys: ['b'],
+      label: 'broadcast prompt',
+      when: someSelected,
+      run: () => setBroadcasting(true),
+    },
+    {
+      action: 'agent-reset',
+      keys: ['r'],
+      label: 'reset agent state',
+      when: someSelected,
+      run: (ctx) => reset(ctx.selected),
+    },
+    {
+      action: 'agent-kill',
+      keys: ['x'],
+      label: 'kill agent session',
+      // While its agent runs.
+      when: (ctx) => ctx.open && someSelected(ctx) && !!running(ctx.selected),
+      confirm: (ctx) => {
+        const target = running(ctx.selected)!;
+        return {
+          title: 'Kill agent session?',
+          description: `Sends Ctrl-C twice to ${target.sessionName} › ${target.windowName} › ${paneLabel(target)}, which exits Claude Code and Codex.`,
+          actionLabel: 'Kill session',
+          subject: `${target.paneId}:${target.agentId}`,
+        };
+      },
+      // The server sends both Ctrl-Cs, only to this agent instance.
+      run: (ctx) => {
+        const target = running(ctx.selected)!;
+        send({ type: 'kill_agent', pane_id: target.paneId, agent_id: target.agentId! });
+      },
+    },
+  ];
+
+  const pageHost = useMemo<PageKeysHost>(
+    () => ({
+      register: setPageKeys,
+      cyclePage: (by) => {
+        const index = AGENTS_TABS.indexOf(view);
+        const next = AGENTS_TABS[(index + by + AGENTS_TABS.length) % AGENTS_TABS.length];
+        // The page unmounts, which would drop focus out of the view.
+        dialogRef.current?.focus();
+        navigate(agentsPagePath(next));
+      },
+      focusView: () => dialogRef.current?.focus(),
+    }),
+    [view, navigate],
+  );
+
+  const liveKeys = usePageKeys(liveTable, liveCtx, {
+    publish: open && view === 'live',
+    host: pageHost,
+    refocus: 'view',
+  });
+
   const onKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
     if (layerTakesEscape(e)) return;
     // Keys from dialogs over the view are theirs, as are a task's terminal's and chat's, and an epic's editor's.
@@ -708,81 +817,23 @@ export function AgentsView({ route, send, request }: Props) {
       (e.target as Element).closest('[data-task-agent], [data-page-editor]')
     )
       return;
-    const n = entries.length;
+    const target = e.target as Element;
     // The session menu keeps its keys.
-    if ((e.target as Element).closest('[role="combobox"], [role="listbox"]')) return;
+    if (target.closest('[role="combobox"], [role="listbox"]')) return;
+    // From a page's own tab strip, Down still enters the panel.
+    const inTabs = !!target.closest(TABLIST);
+    // A page's table takes keys from the view and its panel, before Tab cycles pages: its sections take Tab.
+    const inPage = target === e.currentTarget || !!target.closest('[data-tab-panel]');
+    if (view !== 'live' && pageKeys && inPage && !inTabs && pageKeys.keyDown(e)) return;
     if (cycleTabs(e, AGENTS_TABS, view, changeView)) return;
     if (view !== 'live') {
-      // From a page's own tab strip, Down still enters the panel.
-      const inTabs = !!(e.target as Element).closest(TABLIST);
-      if (view === 'epics' && !inTabs && epicsKeys.current?.keyDown(e)) return;
       if (isTasksTab(view) && !inTabs && tasksKeys.current?.keyDown(e)) return;
       if (view === 'workspaces' && !inTabs && workspacesKeys.current?.keyDown(e)) return;
       enterTabPanel(e);
       return;
     }
     if (TAB_KEYS.has(e.key) && (e.target as Element).closest(TABLIST)) return;
-    if (e.key === 's' && !e.metaKey && !e.ctrlKey && !e.altKey && allEntries.length) {
-      e.preventDefault();
-      cycleSession();
-      return;
-    }
-    if (n === 0 || !selected) return;
-    if (e.key === 'b' && !e.metaKey && !e.ctrlKey && !e.altKey) {
-      e.preventDefault();
-      setBroadcasting(true);
-      return;
-    }
-    if (e.key === 'Enter' || e.key === ' ') {
-      const target = e.target as Element;
-      // Space on a focused row shows or hides it; the row's button would go to the pane.
-      const row = e.key === ' ' && !target.closest('[aria-pressed]') && target.closest('[data-agent-row]');
-      const rowEntry = row && ordered.find((entry) => entry.paneId === row.getAttribute('data-agent-row'));
-      if (rowEntry) {
-        e.preventDefault();
-        toggleShown(rowEntry);
-        return;
-      }
-      // A focused control activates itself.
-      if (target.closest('button, a[href], input')) return;
-      e.preventDefault();
-      if (e.key === ' ') toggleShown(selected);
-      else select(selected);
-      return;
-    }
-    const right = e.key === 'ArrowRight' || e.key === 'l';
-    const left = e.key === 'ArrowLeft' || e.key === 'h';
-    const down = e.key === 'ArrowDown' || e.key === 'j';
-    const up = e.key === 'ArrowUp' || e.key === 'k';
-    if (down || up) {
-      e.preventDefault();
-      const next = ordered[selectedIdx + (down ? 1 : -1)];
-      if (next) setSelectedId(next.paneId);
-      return;
-    }
-    if (left || right) {
-      e.preventDefault();
-      // Left and right move between tiles; from a hidden agent, to the first or last.
-      const pos = shown.indexOf(selected);
-      const next = pos < 0 ? shown[right ? 0 : shown.length - 1] : shown[pos + (right ? 1 : -1)];
-      if (next) setSelectedId(next.paneId);
-      return;
-    }
-    if (!e.metaKey && !e.ctrlKey && !e.altKey) {
-      const action = { r: reset, o: toggleOnly, x: confirmKill }[e.key];
-      if (action) {
-        e.preventDefault();
-        action(selected);
-        return;
-      }
-    }
-    if (e.key >= '1' && e.key <= '9') {
-      const idx = Number(e.key) - 1;
-      if (idx < n) {
-        e.preventDefault();
-        setSelectedId(ordered[idx].paneId);
-      }
-    }
+    liveKeys.keyDown(e);
   };
 
   const allShown = shown.length === entries.length;
@@ -884,6 +935,7 @@ export function AgentsView({ route, send, request }: Props) {
               <ListItem
                 key={entry.paneId}
                 data-agent-row={entry.paneId}
+                data-agent-action="agent-go-to-pane"
                 data-shown={isShown || undefined}
                 isSelected={entry === selected}
                 align="start"
@@ -931,6 +983,7 @@ export function AgentsView({ route, send, request }: Props) {
                       size="sm"
                       isPressed={isShown}
                       data-agent-eye
+                      data-agent-action="agent-show"
                       onPressedChange={(_, e) => {
                         e.stopPropagation();
                         setSelectedId(entry.paneId);
@@ -1042,6 +1095,7 @@ export function AgentsView({ route, send, request }: Props) {
                       <IconButton
                         label="Reset agent state"
                         tooltip="Reset agent state (r)"
+                        data-agent-action="agent-reset"
                         icon={<RotateCcw />}
                         variant="ghost"
                         size="sm"
@@ -1057,6 +1111,7 @@ export function AgentsView({ route, send, request }: Props) {
                         label="Hide live pane"
                         tooltip="Hide live pane (space)"
                         icon={<EyeOff />}
+                        data-agent-action="agent-show"
                         variant="ghost"
                         size="sm"
                         onClick={(e) => {
@@ -1069,13 +1124,14 @@ export function AgentsView({ route, send, request }: Props) {
                       <IconButton
                         label="Kill agent session"
                         tooltip="Kill agent session (x)"
+                        data-agent-action="agent-kill"
                         icon={<X />}
                         variant="ghost"
                         size="sm"
                         onClick={(e) => {
                           e.preventDefault();
                           e.stopPropagation();
-                          confirmKill(entry);
+                          liveKeys.run('agent-kill', { selected: entry });
                         }}
                       />
                     </HStack>
@@ -1134,6 +1190,17 @@ export function AgentsView({ route, send, request }: Props) {
   );
 
   const hasSidebar = view === 'live' && allEntries.length > 0;
+  const pageHints =
+    view === 'live'
+      ? liveKeys.hints
+      : isTasksTab(view)
+        ? TASK_HINTS
+        : view === 'workspaces'
+          ? WORKSPACE_HINTS
+          : (pageKeys?.hints ?? []);
+  // Tab goes to the next page unless the page's sections take it.
+  pageTakesTab.current = pageHints.some((h) => h.keys.includes('tab'));
+  const hints = pageTakesTab.current ? pageHints : [TAB_HINT, ...pageHints];
 
   return (
     <Card
@@ -1152,194 +1219,174 @@ export function AgentsView({ route, send, request }: Props) {
         if ((e.target as Element).closest('[data-agent-mirror]')) dialogRef.current?.focus();
       }}
     >
-      <AlertDialog
-        isOpen={killTarget !== undefined}
-        onOpenChange={(value) => {
-          if (!value) closeKill(false);
-        }}
-        title="Kill agent session?"
-        description={
-          killTarget
-            ? `Sends Ctrl-C twice to ${killTarget.sessionName} › ${killTarget.windowName} › ${paneLabel(killTarget)}, which exits Claude Code and Codex.`
-            : ''
-        }
-        actionLabel="Kill session"
-        onAction={() => closeKill(true)}
-        onKeyDown={(e) => {
-          // React bubbles portal events to the view's handler.
-          e.stopPropagation();
-          if (e.key === 'y' || e.key === 'n') {
-            e.preventDefault();
-            closeKill(e.key === 'y');
-          }
-        }}
-      />
-      <AgentBroadcastDialog
-        isOpen={open && broadcasting}
-        targets={broadcastTargets}
-        scope={sessionFilter}
-        onClose={closeBroadcast}
-      />
-      <Layout
-        header={
-          <LayoutHeader padding={3} hasDivider>
-            <HStack gap={3} vAlign="center">
-              {navDrawer && (
-                <IconButton
-                  ref={menuRef}
-                  label="Menu"
-                  tooltip="Menu"
-                  icon={<Menu />}
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => useStore.getState().setMobileNavOpen(true)}
-                />
-              )}
-              <Heading level={4} accessibilityLevel={2} className="shrink-0" data-agents-title>
-                {AGENTS_PAGE_TITLES[view]}
-              </Heading>
-              {navDrawer && <ReconnectingIndicator />}
-              <HStack gap={2} vAlign="center" hAlign="end" className="min-w-0 flex-1">
-                {/* Narrow screens filter and switch the layout above the list. */}
-                {isTasksTab(view) && !isNarrow && (
-                  <>
-                    <div className="max-w-md min-w-0 flex-1">
-                      <TasksFilter filter={taskFilter} onChange={setTaskFilter} />
-                    </div>
-                    <TasksLayoutSwitch
-                      layout={tasksLayout}
-                      onChange={(layout) => {
-                        changeTasksLayout(layout);
-                        // A focused control in the header would take the view's keys.
-                        focusDialog();
-                      }}
-                    />
-                  </>
-                )}
-                {isTasksTab(view) && <NewButton kind="task" iconOnly={isNarrow} onClick={create} />}
-                {view === 'epics' && <NewButton kind="epic" iconOnly={isNarrow} onClick={create} />}
-                {view === 'workspaces' && <NewButton kind="workspace" iconOnly={isNarrow} onClick={create} />}
-              </HStack>
-            </HStack>
-          </LayoutHeader>
-        }
-        start={
-          hasSidebar && !isNarrow ? (
-            <LayoutPanel width={SIDEBAR_WIDTH} label="Agent list">
-              <div className="pt-4 pl-4">{sidebar}</div>
-            </LayoutPanel>
-          ) : undefined
-        }
-        content={
-          <LayoutContent padding={4}>
-            <VStack
-              id="agents-live"
-              data-tab-panel
-              role="region"
-              aria-label="Live panes"
-              gap={2}
-              className={view === 'live' ? 'h-full min-h-0' : 'hidden'}
-            >
-              {allEntries.length === 0 ? (
-                <VStack hAlign="center" vAlign="center" className="h-full">
-                  <EmptyState
-                    icon={<Icon icon={Bot} size="lg" color="secondary" />}
-                    title="No agents detected"
-                    description="Start Claude Code, Codex, Gemini, Antigravity, Grok, or OpenCode in a pane."
+      {liveKeys.confirm}
+      <PageKeysContext.Provider value={pageHost}>
+        <AgentBroadcastDialog
+          isOpen={open && broadcasting}
+          targets={broadcastTargets}
+          scope={sessionFilter}
+          onClose={closeBroadcast}
+        />
+        <Layout
+          header={
+            <LayoutHeader padding={3} hasDivider>
+              <HStack gap={3} vAlign="center">
+                {navDrawer && (
+                  <IconButton
+                    ref={menuRef}
+                    label="Menu"
+                    tooltip="Menu"
+                    icon={<Menu />}
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => useStore.getState().setMobileNavOpen(true)}
                   />
-                </VStack>
-              ) : (
-                <>
-                  {/* Narrow screens stack the list above the tiles; without tiles, it takes the height. */}
-                  {isNarrow && (
-                    <VStack
-                      className={shown.length ? 'max-h-1/3 shrink-0 overflow-auto' : 'min-h-0 flex-1 overflow-auto'}
-                    >
-                      {sidebar}
-                    </VStack>
+                )}
+                <Heading level={4} accessibilityLevel={2} className="shrink-0" data-agents-title>
+                  {AGENTS_PAGE_TITLES[view]}
+                </Heading>
+                {navDrawer && <ReconnectingIndicator />}
+                <HStack gap={2} vAlign="center" hAlign="end" className="min-w-0 flex-1">
+                  {/* Narrow screens filter and switch the layout above the list. */}
+                  {isTasksTab(view) && !isNarrow && (
+                    <>
+                      <div className="max-w-md min-w-0 flex-1">
+                        <TasksFilter filter={taskFilter} onChange={setTaskFilter} />
+                      </div>
+                      <TasksLayoutSwitch
+                        layout={tasksLayout}
+                        onChange={(layout) => {
+                          changeTasksLayout(layout);
+                          // A focused control in the header would take the view's keys.
+                          focusDialog();
+                        }}
+                      />
+                    </>
                   )}
-                  {(shown.length > 0 || !isNarrow) && tiles}
-                </>
-              )}
-            </VStack>
-            {view === 'epics' && open && (
-              <VStack id="agents-epics" data-tab-panel role="region" aria-label="Epics" className="h-full">
-                <EpicsView
-                  send={send}
-                  request={request}
-                  onGoToPane={goToPane}
-                  keys={epicsKeys}
-                  selectedId={epicId}
-                  onSelect={selectEpic}
-                  onNew={create}
-                />
-              </VStack>
-            )}
-            {isTasksTab(view) && open && (
+                  {isTasksTab(view) && <NewButton kind="task" iconOnly={isNarrow} onClick={create} />}
+                  {view === 'epics' && <NewButton kind="epic" iconOnly={isNarrow} onClick={create} />}
+                  {view === 'workspaces' && <NewButton kind="workspace" iconOnly={isNarrow} onClick={create} />}
+                </HStack>
+              </HStack>
+            </LayoutHeader>
+          }
+          start={
+            hasSidebar && !isNarrow ? (
+              <LayoutPanel width={SIDEBAR_WIDTH} label="Agent list">
+                <div className="pt-4 pl-4">{sidebar}</div>
+              </LayoutPanel>
+            ) : undefined
+          }
+          content={
+            <LayoutContent padding={4}>
               <VStack
-                id="agents-tasks"
+                id="agents-live"
                 data-tab-panel
                 role="region"
-                aria-label={AGENTS_PAGE_TITLES[view]}
-                className="h-full"
+                aria-label="Live panes"
+                gap={2}
+                className={view === 'live' ? 'h-full min-h-0' : 'hidden'}
               >
-                <TasksView
-                  send={send}
-                  request={request}
-                  onGoToPane={goToPane}
-                  keys={tasksKeys}
-                  selectedId={taskId}
-                  onSelect={selectTask}
-                  layout={tasksLayout}
-                  onLayoutChange={changeTasksLayout}
-                  onNew={create}
-                  filter={taskFilter}
-                  onFilterChange={setTaskFilter}
-                  needsYou={view === 'needs-you'}
-                />
+                {allEntries.length === 0 ? (
+                  <VStack hAlign="center" vAlign="center" className="h-full">
+                    <EmptyState
+                      icon={<Icon icon={Bot} size="lg" color="secondary" />}
+                      title="No agents detected"
+                      description="Start Claude Code, Codex, Gemini, Antigravity, Grok, or OpenCode in a pane."
+                    />
+                  </VStack>
+                ) : (
+                  <>
+                    {/* Narrow screens stack the list above the tiles; without tiles, it takes the height. */}
+                    {isNarrow && (
+                      <VStack
+                        className={shown.length ? 'max-h-1/3 shrink-0 overflow-auto' : 'min-h-0 flex-1 overflow-auto'}
+                      >
+                        {sidebar}
+                      </VStack>
+                    )}
+                    {(shown.length > 0 || !isNarrow) && tiles}
+                  </>
+                )}
               </VStack>
-            )}
-            {view === 'workspaces' && open && (
-              <VStack id="agents-workspaces" data-tab-panel role="region" aria-label="Workspaces" className="h-full">
-                <WorkspacesView
-                  send={send}
-                  request={request}
-                  onGoToPane={goToPane}
-                  keys={workspacesKeys}
-                  selectedId={workspaceId}
-                  onSelect={selectWorkspace}
-                  onNew={create}
-                />
-              </VStack>
-            )}
-            {view === 'usage' && open && (
-              <VStack id="agents-usage" data-tab-panel role="region" aria-label="Usage" className="h-full">
-                <AgentUsageView />
-              </VStack>
-            )}
-          </LayoutContent>
-        }
-        footer={
-          <LayoutFooter
-            hasDivider
-            padding={2}
-            // Clear the home indicator; none above the keyboard. Its inner element pads too.
-            style={{ paddingBottom: 'var(--btm-safe-bottom, env(safe-area-inset-bottom, 0px))' }}
-          >
-            {/* Hints wrap in tight rows; with the nav a drawer (phones, narrow screens), one row scrolls, its scrollbar thin for mice. */}
-            <HStack
-              gap={4}
-              wrap={navDrawer ? 'nowrap' : 'wrap'}
-              className={navDrawer ? 'overflow-x-auto overscroll-x-contain [scrollbar-width:thin]' : 'gap-y-1'}
-              data-agents-hints
+              {view === 'epics' && open && (
+                <VStack id="agents-epics" data-tab-panel role="region" aria-label="Epics" className="h-full">
+                  <EpicsView
+                    send={send}
+                    request={request}
+                    onGoToPane={goToPane}
+                    selectedId={epicId}
+                    onSelect={selectEpic}
+                    onNew={create}
+                  />
+                </VStack>
+              )}
+              {isTasksTab(view) && open && (
+                <VStack
+                  id="agents-tasks"
+                  data-tab-panel
+                  role="region"
+                  aria-label={AGENTS_PAGE_TITLES[view]}
+                  className="h-full"
+                >
+                  <TasksView
+                    send={send}
+                    request={request}
+                    onGoToPane={goToPane}
+                    keys={tasksKeys}
+                    selectedId={taskId}
+                    onSelect={selectTask}
+                    layout={tasksLayout}
+                    onLayoutChange={changeTasksLayout}
+                    onNew={create}
+                    filter={taskFilter}
+                    onFilterChange={setTaskFilter}
+                    needsYou={view === 'needs-you'}
+                  />
+                </VStack>
+              )}
+              {view === 'workspaces' && open && (
+                <VStack id="agents-workspaces" data-tab-panel role="region" aria-label="Workspaces" className="h-full">
+                  <WorkspacesView
+                    send={send}
+                    request={request}
+                    onGoToPane={goToPane}
+                    keys={workspacesKeys}
+                    selectedId={workspaceId}
+                    onSelect={selectWorkspace}
+                    onNew={create}
+                  />
+                </VStack>
+              )}
+              {view === 'usage' && open && (
+                <VStack id="agents-usage" data-tab-panel role="region" aria-label="Usage" className="h-full">
+                  <AgentUsageView />
+                </VStack>
+              )}
+            </LayoutContent>
+          }
+          footer={
+            <LayoutFooter
+              hasDivider
+              padding={2}
+              // Clear the home indicator; none above the keyboard. Its inner element pads too.
+              style={{ paddingBottom: 'var(--btm-safe-bottom, env(safe-area-inset-bottom, 0px))' }}
             >
-              {hints.map(([keys, label]) => (
-                <KeyHint key={label} keys={keys} label={label} onPress={pressHint} />
-              ))}
-            </HStack>
-          </LayoutFooter>
-        }
-      />
+              {/* Hints wrap in tight rows; with the nav a drawer (phones, narrow screens), one row scrolls, its scrollbar thin for mice. */}
+              <HStack
+                gap={4}
+                wrap={navDrawer ? 'nowrap' : 'wrap'}
+                className={navDrawer ? 'overflow-x-auto overscroll-x-contain [scrollbar-width:thin]' : 'gap-y-1'}
+                data-agents-hints
+              >
+                {hints.map((h) => (
+                  <KeyHint key={h.action} keys={h.keys} label={h.label} onPress={pressHint} />
+                ))}
+              </HStack>
+            </LayoutFooter>
+          }
+        />
+      </PageKeysContext.Provider>
       {/* After the page, whose controls come first in the document. */}
       <NewDialog
         opened={creating}
@@ -1378,39 +1425,16 @@ function NewButton({
   );
 }
 
-const HINTS: [string[], string][] = [
-  [['tab'], 'next page'],
-  [['up', 'down'], 'list'],
-  [['left', 'right'], 'tiles'],
-  [['1', '9'], 'select agent'],
-  [['enter'], 'go to pane'],
-  [['space'], 'show/hide'],
-  [['o'], 'only'],
-  [['s'], 'next session'],
-  [['b'], 'broadcast prompt'],
-  [['r'], 'reset agent state'],
-  [['x'], 'kill agent session'],
-];
+interface LiveCtx {
+  open: boolean;
+  entries: AgentPaneEntry[];
+  selected: AgentPaneEntry | undefined;
+}
 
-const TASK_HINTS: [string[], string][] = [
-  [['tab'], 'next page'],
-  [['up', 'down'], 'select task'],
-];
+const hint = (action: string, keys: string[], label: string): PageHint => ({ action, keys, label });
 
-const EPIC_HINTS: [string[], string][] = [
-  [['tab'], 'next page'],
-  [['up', 'down'], 'select epic'],
-];
+const TAB_HINT = hint('next-page', ['tab'], 'next page');
 
-const WORKSPACE_HINTS: [string[], string][] = [
-  [['tab'], 'next page'],
-  [['up', 'down'], 'select workspace'],
-];
+const TASK_HINTS = [hint('task-select', ['up', 'down'], 'select task')];
 
-const TAB_HINTS: [string[], string][] = [[['tab'], 'next page']];
-
-// A chosen session without agents.
-const SESSION_HINTS: [string[], string][] = [
-  [['tab'], 'next page'],
-  [['s'], 'next session'],
-];
+const WORKSPACE_HINTS = [hint('workspace-select', ['up', 'down'], 'select workspace')];

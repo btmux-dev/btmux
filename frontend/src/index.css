@@ -773,3 +773,10 @@ dialog.btm-side-nav > .astryx-mobile-nav-drawer {
 :root[data-no-animations] [role='progressbar'] > span[aria-hidden='true'] {
   animation: none !important;
 }
+
+/* An Agents view page's section (list, detail) with the keyboard. */
+[data-agent-section]:focus-visible {
+  outline: 2px solid var(--color-text-primary);
+  outline-offset: -2px;
+  border-radius: 4px;
+}
