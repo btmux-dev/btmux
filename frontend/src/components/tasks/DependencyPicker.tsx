@@ -9,7 +9,7 @@ import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Text } from '@astryxdesign/core/Text';
 import { X } from 'lucide-react';
 import type { Dependency, OnCancel, TaskView as Task } from '../../generated/protocol';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { dependencyCandidates, dependencyLinks, dependencyStatus, type DependencyLink } from '../../lib/tasks';
 import { taskPath } from '../../lib/views';
 import { isDesktopApp } from '../../lib/desktopApp';
@@ -163,6 +163,20 @@ export function DependencyPicker({
   // Remounts the add menu empty after each pick, even one the server refuses.
   const [picks, setPicks] = useState(0);
   const candidates = dependencyCandidates(tasks, self).filter((t) => !value.some((d) => d.task === t.id));
+  // A pick remounts the menu, and a removal takes its row's button: focus goes back to the menu.
+  const addRef = useRef<HTMLDivElement>(null);
+  const refocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!refocus.current) return;
+    refocus.current = false;
+    const active = document.activeElement;
+    if (!active || active === document.body || !active.isConnected)
+      addRef.current?.querySelector<HTMLElement>('button[aria-haspopup]')?.focus();
+  });
+  const change = (next: Dependency[]) => {
+    refocus.current = true;
+    onChange(next);
+  };
   return (
     <VStack gap={2} data-task-dependencies>
       {isInForm && links.length > 0 && (
@@ -173,22 +187,25 @@ export function DependencyPicker({
           <InfoTip label="About waiting for tasks" content={WAIT_TIP} />
         </HStack>
       )}
-      <DependencyList links={links} onChange={onChange} newTab={isInForm} />
-      <Selector
-        label="Wait for"
-        isLabelHidden={links.length > 0}
-        labelTooltip={WAIT_TIP}
-        placeholder="Add a task to wait for"
-        hasSearch={candidates.length > 8}
-        emptyText="No unfinished tasks"
-        width={320}
-        options={candidates.map((t) => ({ value: String(t.id), label: `#${t.id} ${t.title}` }))}
-        key={picks}
-        onChange={(id) => {
-          setPicks((n) => n + 1);
-          if (id) onChange([...value, { task: Number(id), on_cancel: 'cancel' }]);
-        }}
-      />
+      <DependencyList links={links} onChange={change} newTab={isInForm} />
+      <VStack ref={addRef} data-dependency-add>
+        <Selector
+          label="Wait for"
+          isLabelHidden={links.length > 0}
+          labelTooltip={WAIT_TIP}
+          placeholder="Add a task to wait for"
+          // Typing filters, rather than picking the first match.
+          hasSearch={candidates.length > 0}
+          emptyText="No unfinished tasks"
+          width={320}
+          options={candidates.map((t) => ({ value: String(t.id), label: `#${t.id} ${t.title}` }))}
+          key={picks}
+          onChange={(id) => {
+            setPicks((n) => n + 1);
+            if (id) change([...value, { task: Number(id), on_cancel: 'cancel' }]);
+          }}
+        />
+      </VStack>
     </VStack>
   );
 }

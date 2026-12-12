@@ -10,10 +10,20 @@ actions, saved state, and API types can change in any release.
 
 ### Changed
 
+- The New dialog and **Add review** work by keyboard alone: `Cmd+Enter`
+  (`Ctrl+Enter`) submits from any field, menus included, and the footer
+  shows it; the **Wait for** menu searches as you type; and focus starts in
+  the first field and stays in the form after adding or removing a
+  dependency or a review stage.
 - The agent VM image serves oodi over HTTPS on your tailnet once you log
   in with `sudo tailscale up`, not only with an auth key: restart
   `oodi-firstboot` or reboot, and the console shows the new address. The
   docs explain why HTTPS matters and lead the Multipass steps with it.
+
+### Fixed
+
+- `Cmd+Enter` creates an epic or a workspace on macOS, as `Ctrl+Enter` does
+  elsewhere.
 
 ## [0.0.249] - 2026-12-12
 

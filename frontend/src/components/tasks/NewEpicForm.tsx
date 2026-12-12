@@ -9,7 +9,7 @@ import type { EpicView, NewEpic } from '../../generated/protocol';
 import { useStore } from '../../state/store';
 import { RepoField } from './NewTaskDialog';
 import { PLANNER_STARTS_TIP, PLANNER_TIP } from './EpicPage';
-import { submitKey, type NewFormProps } from './newForm';
+import { SubmitHint, submitKey, type NewFormProps } from './newForm';
 
 interface Props extends NewFormProps {
   /** The primary repository to start from, such as the active pane's. */
@@ -108,7 +108,7 @@ export function NewEpicForm({ isOpen, isActive, repo: initialRepo, onClose, onBu
   };
 
   return (
-    <VStack className="h-full min-h-0" onKeyDown={submitKey(submit)}>
+    <VStack className="h-full min-h-0" onKeyDownCapture={submitKey(submit)}>
       <Layout
         content={
           <LayoutContent padding={4}>
@@ -161,15 +161,18 @@ export function NewEpicForm({ isOpen, isActive, repo: initialRepo, onClose, onBu
         }
         footer={
           <LayoutFooter hasDivider>
-            <HStack gap={2} hAlign="end">
-              <Button label="Cancel" variant="secondary" isDisabled={submitting} onClick={close} />
-              <Button
-                label="Create epic"
-                variant="primary"
-                isDisabled={!canSubmit}
-                isLoading={submitting}
-                onClick={() => void submit()}
-              />
+            <HStack gap={2} hAlign="end" vAlign="center">
+              <SubmitHint label="create epic" />
+              <HStack gap={2} className="ml-auto">
+                <Button label="Cancel" variant="secondary" isDisabled={submitting} onClick={close} />
+                <Button
+                  label="Create epic"
+                  variant="primary"
+                  isDisabled={!canSubmit}
+                  isLoading={submitting}
+                  onClick={() => void submit()}
+                />
+              </HStack>
             </HStack>
           </LayoutFooter>
         }

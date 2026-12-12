@@ -388,7 +388,8 @@ export function useKeybindings(
         }
         return;
       }
-      if ((e.metaKey || isFKey) && !fromSurface) {
+      // The Agents view's dialogs take Cmd+Enter (`submitKey`).
+      if ((e.metaKey || isFKey) && !fromSurface && !inAgentsDialog(e)) {
         // PaneTerminal translates Cmd editing chords; other surfaces never see them.
         if (macosEditKeysRef.current && macEditKey(e) !== null && inPaneTerminal(e.target)) return;
         e.stopPropagation();

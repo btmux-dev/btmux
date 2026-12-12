@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { dialogSize } from '../../lib/dialogSize';
 import { Layout, LayoutContent, LayoutFooter, HStack, VStack } from '@astryxdesign/core/Layout';
@@ -9,6 +9,7 @@ import type { ReviewStage, TaskView as Task } from '../../generated/protocol';
 import { layerTakesEscape } from '../../lib/layerEscape';
 import { defaultAgent } from '../../lib/tasks';
 import { StageFields, useAgentModels } from './NewTaskDialog';
+import { SubmitHint, submitKey } from './newForm';
 
 interface Props {
   /** Open while set. */
@@ -34,11 +35,14 @@ export function AddReviewDialog({ task, onClose, add }: Props) {
   const [stage, setStage] = useState<ReviewStage>(() => defaultStage(task));
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const fieldsRef = useRef<HTMLDivElement>(null);
   const taskId = task?.id;
   useEffect(() => {
     if (!task) return;
     setStage(defaultStage(task));
     setError(null);
+    // The first field: the reviewer's agent.
+    requestAnimationFrame(() => fieldsRef.current?.querySelector<HTMLElement>('[role="combobox"]')?.focus());
     // Only when opened for a task, not on each of its updates.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [taskId]);
@@ -72,6 +76,7 @@ export function AddReviewDialog({ task, onClose, add }: Props) {
           onClose();
         }
       }}
+      onKeyDownCapture={submitKey(submit)}
     >
       <Layout
         header={
@@ -82,7 +87,7 @@ export function AddReviewDialog({ task, onClose, add }: Props) {
         }
         content={
           <LayoutContent padding={4}>
-            <VStack gap={4}>
+            <VStack gap={4} ref={fieldsRef}>
               <Text type="supporting" color="secondary">
                 {ready
                   ? 'The task goes back to review. If oodi marked its pull request ready, it becomes a draft again until the review is done.'
@@ -103,15 +108,18 @@ export function AddReviewDialog({ task, onClose, add }: Props) {
         }
         footer={
           <LayoutFooter hasDivider>
-            <HStack gap={2} hAlign="end">
-              <Button label="Cancel" variant="secondary" onClick={onClose} />
-              <Button
-                label="Add stage"
-                variant="primary"
-                isDisabled={submitting}
-                isLoading={submitting}
-                onClick={() => void submit()}
-              />
+            <HStack gap={2} hAlign="end" vAlign="center">
+              <SubmitHint label="add stage" />
+              <HStack gap={2} className="ml-auto">
+                <Button label="Cancel" variant="secondary" onClick={onClose} />
+                <Button
+                  label="Add stage"
+                  variant="primary"
+                  isDisabled={submitting}
+                  isLoading={submitting}
+                  onClick={() => void submit()}
+                />
+              </HStack>
             </HStack>
           </LayoutFooter>
         }
