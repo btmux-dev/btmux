@@ -16,6 +16,10 @@ actions, saved state, and API types can change in any release.
 - They also have Rust and Go, and the native editor's language servers for
   Rust, Go, C and C++, shell, YAML, JSON, CSS, HTML, Lua, TOML, justfiles,
   and Markdown ([#377](https://github.com/oodi-dev/oodi/pull/377)).
+- `OODI_PUBLIC_URLS` in the agent VM image's `/etc/oodi/firstboot.env`
+  allows extra browser addresses, such as `http://localhost:18004` for an
+  `ssh -L 18004:localhost:8004` forward when your own oodi uses port 8004
+  ([#378](https://github.com/oodi-dev/oodi/pull/378)).
 - Team mode: with `[team] url` set, each member signs in at that address
   with a passkey, the access token (or an `oodi team-setup` link) sets up
   the first admin and then works only as `Bearer` for the CLI and
