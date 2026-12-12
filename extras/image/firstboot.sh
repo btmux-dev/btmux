@@ -77,22 +77,33 @@ if [[ -n "$TAILSCALE_AUTHKEY" && ! -e "$state/tailscale.done" ]]; then
 fi
 
 # Logged in to a tailnet, by the key or an interactive `tailscale up`.
-# tailscaled starts in NoState or Starting while it reaches the control
-# server; NeedsLogin, NeedsMachineAuth, and Stopped won't change by
-# themselves.
+# tailscaled is NoState or Starting until it reaches the control server and
+# DERP; NeedsLogin, NeedsMachineAuth, and Stopped mean off the tailnet until
+# someone acts. Anything else (no daemon, a hung CLI, still starting after
+# 30 s) keeps the last binding, so a slow tailnet never opens oodi on the LAN.
 tailnet=''
 if [[ -n "$TAILSCALE_AUTHKEY" ]]; then
     tailnet=1
 elif command -v tailscale >/dev/null; then
+    backend=''
     for _ in $(seq 30); do
-        backend="$(tailscale status --json 2>/dev/null | jq -r '.BackendState // empty' 2>/dev/null)"
-        [[ "$backend" == Running ]] && { tailnet=1; break; }
+        backend="$(timeout 5 tailscale status --json 2>/dev/null | jq -r '.BackendState // empty' 2>/dev/null)"
         [[ -z "$backend" || "$backend" == NoState || "$backend" == Starting ]] || break
         sleep 1
     done
+    case "$backend" in
+    Running) tailnet=1 ;;
+    NeedsLogin | NeedsMachineAuth | Stopped) ;;
+    *)
+        if [[ "$(cat "$state/args" 2>/dev/null)" == *--tailscale* ]]; then
+            say "Tailscale's state is ${backend:-unknown}; keeping oodi on the tailnet"
+            tailnet=1
+        fi
+        ;;
+    esac
     if [[ -n "$tailnet" ]]; then
         # oodi runs `tailscale serve` as the user, which needs the operator.
-        tailscale set --operator="$user" ||
+        timeout 10 tailscale set --operator="$user" ||
             say "couldn't make $user Tailscale's operator; oodi may not serve on the tailnet"
     fi
 fi
@@ -125,9 +136,13 @@ changed=''
 if [[ ! -e "$state/service" || "$(exec_start)" == "$(cat "$state/service")" ]]; then
     if [[ "$(cat "$state/args" 2>/dev/null)" != "${args[*]}" || ! -e "$unit" ]]; then
         say "starting oodi's service: oodi ${args[*]}"
-        if as_user "oodi ${args[*]@Q} install >/dev/null && systemctl --user restart oodi.service"; then
-            # This script's unit now, even if the server fails to come up.
+        if as_user "oodi ${args[*]@Q} install >/dev/null"; then
+            # This script's unit now, even if it fails to start.
             exec_start >"$state/service"
+            if ! as_user "systemctl --user restart oodi.service"; then
+                say "couldn't restart oodi's service; see journalctl --user -u oodi as $user"
+                exit 1
+            fi
             changed=1
         else
             say "oodi install failed"

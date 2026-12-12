@@ -90,10 +90,12 @@ Log in to each agent from an oodi pane.
 
 ### Serve it over HTTPS
 
-Browsers block the clipboard, notifications, and WebGPU on a plain
-`http://` address other than `localhost`, so copy and paste, agent
-notifications, and shader wallpapers don't work over the VM's LAN address.
-Serve oodi over HTTPS with Tailscale instead, either way:
+On a plain `http://` address other than `localhost`, browsers don't give
+pages the clipboard API, OS notifications, or WebGPU. Over the VM's LAN
+address, oodi's paste action and copy buttons, desktop notifications from
+agents, and shader wallpapers don't work; pasting with `Ctrl+V` or `Cmd+V`
+and the alerts inside oodi still do. Serve oodi over HTTPS with Tailscale
+instead, either way:
 
 - **Log in from the VM.** In an oodi pane (or over `ssh`), run
   `sudo tailscale up --operator=ubuntu` and open the link it prints. Then
@@ -160,13 +162,17 @@ multipass launch file://$PWD/oodi-agent-ubuntu-26.04-arm64.qcow2 \
 ```
 
 `multipass launch` returns once cloud-init is done, before oodi has started.
-This waits up to two minutes for the address and token, retrying while the
-VM isn't reachable yet:
+This waits about two minutes for the address and token, retrying while the
+VM isn't reachable yet; `perl` stops a `multipass exec` that hangs:
 
 ```sh
-for i in $(seq 60); do
-  multipass exec agents -- sudo cat /etc/issue.d/oodi.issue 2>/dev/null |
-    grep . && break
+SECONDS=0
+until perl -e 'alarm 10; exec @ARGV' multipass exec agents -- \
+  sudo cat /etc/issue.d/oodi.issue 2>/dev/null | grep .; do
+  if [ "$SECONDS" -ge 120 ]; then
+    echo "oodi didn't show its address; try again, or read the console" >&2
+    break
+  fi
   sleep 2
 done
 ```
@@ -249,9 +255,10 @@ nothing. Sandboxed sessions and `just vm` do this.
 
 ## Limits
 
-- Over plain HTTP on an address other than `localhost`, the clipboard,
-  notifications, WebGPU, and VS Code's webviews (Markdown preview, extension
-  pages) don't work, as browsers allow them only in secure contexts.
+- Over plain HTTP on an address other than `localhost`, the clipboard API
+  (oodi's paste action and copy buttons), OS notifications, WebGPU, and VS
+  Code's webviews (Markdown preview, extension pages) don't work, as
+  browsers allow them only in secure contexts.
   [Serve it over HTTPS](#serve-it-over-https).
 - Chromium has no CJK fonts.
 
@@ -278,7 +285,9 @@ addresses changed, unless you replaced that service. It serves with
 `--tailscale` on loopback when `TAILSCALE_AUTHKEY` is set or `tailscale
 status` reports the machine logged in (`BackendState` `Running`, waiting up
 to 30 s while tailscaled starts), and then makes `ubuntu` Tailscale's
-operator, so oodi can run `tailscale serve`. Once oodi answers, it
+operator, so oodi can run `tailscale serve`. It goes back to the LAN only
+once Tailscale is logged out or stopped; when Tailscale doesn't answer or is
+still starting, oodi keeps serving where it last did. Once oodi answers, it
 writes the address and token to the console, `/etc/issue.d/oodi.issue`, and
 `/var/lib/oodi/urls`, which `/etc/update-motd.d/90-oodi` reads. Then it
 installs the agents (`install-agents.sh`) and oodi's agent hooks, at every
