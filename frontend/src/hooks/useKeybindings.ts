@@ -585,7 +585,9 @@ function dispatch(
     // Esc just cancels the prefix.
     if (agents && e.key !== 'Escape') {
       const p = useStore.getState().config?.prefix ?? CONFIG_DEFAULTS.prefix;
-      useStore.getState().showToast(`${p} ${e.key === ' ' ? 'Space' : e.key} isn’t bound in the Agents view`, 'info');
+      // In config notation, as bindings name keys.
+      const key = (e.ctrlKey ? 'C-' : '') + (e.altKey ? 'M-' : '') + (e.key === ' ' ? 'Space' : e.key);
+      useStore.getState().showToast(`${p} ${key} isn’t bound in the Agents view`, 'info');
     }
     return null;
   }

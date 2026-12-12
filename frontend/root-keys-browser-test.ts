@@ -240,6 +240,10 @@ try {
     // And a VS Code chord after the prefix: the armed prefix takes it.
     await prefixKey('Control+Shift+G');
     assert.equal(await path(), '/agents/epics');
+    await page
+      .getByRole('region', { name: 'Notifications' })
+      .getByText('C-a C-G isn’t bound in the Agents view')
+      .waitFor();
     assert.equal((await windows()).fileBrowser, false);
     assert.equal(await page.evaluate(async () => {
       const { useStore } = await import('/src/state/store.tsx' as string);
