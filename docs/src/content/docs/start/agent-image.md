@@ -99,7 +99,10 @@ instead, either way:
 
 - **Log in from the VM.** In an oodi pane (or over `ssh`), run
   `sudo tailscale up --operator=ubuntu` and open the link it prints. Then
-  run `sudo systemctl restart oodi-firstboot`, or reboot.
+  run `sudo systemctl restart oodi-firstboot`, or reboot. This restarts
+  oodi, ending the programs in its panes, and the LAN address stops
+  working: open the tailnet address below instead, with the machine name
+  `tailscale status --json | jq -r .Self.DNSName` prints, without its final dot.
 - **Give an auth key** in `TAILSCALE_AUTHKEY` (see [Options](#options)), so
   the VM joins your tailnet on its first boot.
 
@@ -287,7 +290,8 @@ status` reports the machine logged in (`BackendState` `Running`, waiting up
 to 30 s while tailscaled starts), and then makes `ubuntu` Tailscale's
 operator, so oodi can run `tailscale serve`. It goes back to the LAN only
 once Tailscale is logged out or stopped; when Tailscale doesn't answer or is
-still starting, oodi keeps serving where it last did. Once oodi answers, it
+still starting, oodi keeps serving where it last did. The addresses it shows are
+those of the server that answered, so a service you replaced shows its own. Once oodi answers, it
 writes the address and token to the console, `/etc/issue.d/oodi.issue`, and
 `/var/lib/oodi/urls`, which `/etc/update-motd.d/90-oodi` reads. Then it
 installs the agents (`install-agents.sh`) and oodi's agent hooks, at every

@@ -111,10 +111,8 @@ fi
 # Where oodi listens and which origins it allows: loopback, served on the
 # tailnet with --tailscale, else every IPv4 address of the machine.
 lan=()
-if [[ -n "$tailnet" ]]; then
-    args=(--host 127.0.0.1 --port "$port" --tailscale)
-else
-    args=(--host 0.0.0.0 --port "$port")
+lan_urls() {
+    local addresses address
     for _ in $(seq 30); do
         mapfile -t addresses < <(ip -4 -o addr show scope global | awk '{split($4, a, "/"); print a[1]}')
         ((${#addresses[@]})) && break
@@ -122,7 +120,15 @@ else
     done
     for address in "${addresses[@]}"; do
         lan+=("http://$address:$port")
-        args+=(--public-url "http://$address:$port")
+    done
+}
+if [[ -n "$tailnet" ]]; then
+    args=(--host 127.0.0.1 --port "$port" --tailscale)
+else
+    args=(--host 0.0.0.0 --port "$port")
+    lan_urls
+    for url in "${lan[@]}"; do
+        args+=(--public-url "$url")
     done
 fi
 
@@ -168,8 +174,18 @@ if [[ -z "$info" ]]; then
 fi
 [[ -z "$changed" ]] || printf '%s' "${args[*]}" >"$state/args"
 
+# Show where the server that answered serves, as someone may have replaced
+# its unit: on the tailnet when it has a Tailscale status (--tailscale).
+on_tailnet=''
+jq -e '.tailscale' <<<"$info" >/dev/null 2>&1 && on_tailnet=1
+if [[ -n "$on_tailnet" ]]; then
+    lan=()
+elif [[ -n "$tailnet" ]]; then
+    say "oodi's service isn't run with --tailscale; showing its LAN addresses"
+    lan_urls
+fi
 urls=("${lan[@]}")
-if [[ -n "$tailnet" ]]; then
+if [[ -n "$on_tailnet" ]]; then
     # Serving once Tailscale has a certificate for the machine.
     serving=''
     for _ in $(seq 60); do
