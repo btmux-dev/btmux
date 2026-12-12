@@ -34,7 +34,8 @@ actions, saved state, and API types can change in any release.
   "running", and say when one needs you; a ready task whose merge was
   requested reads "merging" ([#365](https://github.com/oodi-dev/oodi/pull/365)).
 - A new sandbox VM starts from the release's agent image, with the tools
-  already installed, so its first pane is ready minutes sooner; it falls
+  already installed, so its first pane is ready in about a minute once the
+  image is downloaded, rather than four; it falls
   back to Ubuntu's stock image when Multipass is older than 1.16 on macOS
   or the download fails. `[multipass] image` no longer defaults to `26.04`.
 

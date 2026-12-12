@@ -227,7 +227,9 @@ which boots the cloud image with a NoCloud seed served over HTTP and runs, as
 root, `provision.sh` (shared with sandboxes and `just vm`),
 `provision-image.sh` (Chromium from the xtradeb PPA, since Ubuntu's is a
 snap that can't write oodi's hidden profile directory; openvscode-server;
-Tailscale; oodi; and `oodi-firstboot.service`), and `clean-image.sh`
+Tailscale; oodi; `oodi-firstboot.service`; and `net.ifnames=0`, so the
+network interface is `eth0` from the start, as Multipass's network config
+names it), and `clean-image.sh`
 (`cloud-init clean`, machine ID, SSH host keys and authorized keys, the
 password, apt lists, logs; then `fstrim`). Packer's `qemu-img convert -c`
 then writes the compressed disk.
