@@ -5,6 +5,7 @@ import { List, ListItem } from '@astryxdesign/core/List';
 import { Button } from '@astryxdesign/core/Button';
 import { Text } from '@astryxdesign/core/Text';
 import { Badge } from '@astryxdesign/core/Badge';
+import { Collapsible } from '@astryxdesign/core/Collapsible';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Icon } from '@astryxdesign/core/Icon';
 import { TextInput } from '@astryxdesign/core/TextInput';
@@ -50,6 +51,26 @@ export interface EpicsKeys {
   keyDown: (e: KeyboardEvent<HTMLElement>) => boolean;
 }
 
+// Whether the Closed section is collapsed, per browser.
+const CLOSED_COLLAPSED_KEY = 'oodi-epics-closed-collapsed';
+
+function loadClosedCollapsed(): boolean {
+  try {
+    return localStorage.getItem(CLOSED_COLLAPSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function saveClosedCollapsed(collapsed: boolean) {
+  try {
+    if (collapsed) localStorage.setItem(CLOSED_COLLAPSED_KEY, '1');
+    else localStorage.removeItem(CLOSED_COLLAPSED_KEY);
+  } catch {
+    // Storage may be unavailable; collapsing still works for this page.
+  }
+}
+
 // Controls that take these keys themselves.
 const OWN_KEYS =
   'input, textarea, select, [contenteditable="true"], [role="combobox"], [role="listbox"], [role="menu"]';
@@ -69,15 +90,21 @@ export function EpicsView({ send, request, onGoToPane, keys, selectedId, onSelec
   );
   const now = useNow(15_000);
   const [filter, setFilter] = useState('');
-  const [showClosed, setShowClosed] = useState(false);
+  const [closedCollapsed, setClosedCollapsed] = useState(loadClosedCollapsed);
   const filtering = filter.trim() !== '';
   const matching = useMemo(() => sortEpics(epics).filter((epic) => matchesEpicFilter(epic, filter)), [epics, filter]);
-  // Closed epics wait behind a button, unless filtered for or selected.
-  const ordered = matching.filter(
-    (epic) => epic.state !== 'closed' || showClosed || filtering || epic.id === selectedId,
-  );
-  const closedHidden = matching.length - ordered.length;
-  const anyClosed = matching.some((epic) => epic.state === 'closed');
+  const openEpics = matching.filter((epic) => epic.state !== 'closed');
+  const closedEpics = matching.filter((epic) => epic.state === 'closed');
+  const selectedClosed = closedEpics.some((epic) => epic.id === selectedId);
+  // A filter or a selected closed epic expands the Closed section.
+  const closedShown = !closedCollapsed || filtering || selectedClosed;
+  const ordered = closedShown ? [...openEpics, ...closedEpics] : openEpics;
+  const toggleClosed = (open: boolean) => {
+    setClosedCollapsed(!open);
+    saveClosedCollapsed(!open);
+    // Collapsing hides the selected closed epic too.
+    if (!open && selectedClosed && !filtering) onSelect(null, true);
+  };
   const narrow = useMediaQuery(NARROW_QUERY);
   const selectedEpic = epics.find((epic) => epic.id === selectedId);
   // A route naming no epic (deleted, or a stale link) says so rather than showing another.
@@ -141,6 +168,16 @@ export function EpicsView({ send, request, onGoToPane, keys, selectedId, onSelec
     </VStack>
   );
 
+  const row = (epic: EpicView) => (
+    <EpicRow
+      key={epic.id}
+      epic={epic}
+      tasks={tasks.filter((t) => t.epic === epic.id)}
+      isSelected={epic === selected}
+      onSelect={() => onSelect(epic.id)}
+    />
+  );
+
   const list = (
     <VStack gap={3}>
       <TextInput
@@ -165,28 +202,24 @@ export function EpicsView({ send, request, onGoToPane, keys, selectedId, onSelec
           No epics match the filter.
         </Text>
       )}
-      {ordered.length > 0 && (
-        <List density="compact" data-epic-list>
-          {ordered.map((epic) => (
-            <EpicRow
-              key={epic.id}
-              epic={epic}
-              tasks={tasks.filter((t) => t.epic === epic.id)}
-              isSelected={epic === selected}
-              onSelect={() => onSelect(epic.id)}
-            />
-          ))}
+      {openEpics.length > 0 && (
+        <List density="compact" data-epic-list="open" header={<SectionHeader label="Open" count={openEpics.length} />}>
+          {openEpics.map(row)}
         </List>
       )}
-      {(closedHidden > 0 || (showClosed && anyClosed)) && !filtering && (
-        <div>
-          <Button
-            label={showClosed ? 'Hide closed epics' : `Show closed epics (${closedHidden})`}
-            variant="ghost"
-            size="sm"
-            onClick={() => setShowClosed(!showClosed)}
-          />
-        </div>
+      {closedEpics.length > 0 && (
+        <Collapsible
+          isOpen={closedShown}
+          isDisabled={filtering}
+          onOpenChange={toggleClosed}
+          chevronPosition="start"
+          data-epic-section="closed"
+          trigger={<SectionHeader label="Closed" count={closedEpics.length} />}
+        >
+          <List density="compact" data-epic-list="closed" aria-label="Closed epics">
+            {closedEpics.map(row)}
+          </List>
+        </Collapsible>
       )}
     </VStack>
   );
@@ -241,6 +274,18 @@ export function EpicsView({ send, request, onGoToPane, keys, selectedId, onSelec
           )}
         </div>
       )}
+    </HStack>
+  );
+}
+
+/** A section's header: its label and count. */
+function SectionHeader({ label, count }: { label: string; count: number }) {
+  return (
+    <HStack gap={2} vAlign="center">
+      <Text type="label">{label}</Text>
+      <Text type="supporting" color="secondary" hasTabularNumbers data-epic-section-count>
+        {count}
+      </Text>
     </HStack>
   );
 }

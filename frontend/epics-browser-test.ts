@@ -696,7 +696,7 @@ try {
     await page.waitForFunction(() => !document.querySelector('.astryx-toast'));
   });
 
-  await step('the Epics tab hides closed epics behind a button, and keys move through the list', async () => {
+  await step('the Epics tab lists Open and Closed sections, Closed collapsible, and keys move through both', async () => {
     const created = await fetch(`${url}/api/epics`, {
       method: 'POST',
       headers: { ...headers, 'Content-Type': 'application/json' },
@@ -704,32 +704,59 @@ try {
     });
     assert.equal(created.status, 200, await created.text());
     await go(page, '/agents/epics');
-    const list = page.locator('[data-epic-list]');
+    const open = page.locator('[data-epic-list="open"]');
+    const closed = page.locator('[data-epic-list="closed"]');
+    const section = page.locator('[data-epic-section="closed"]');
+    const toggle = section.locator('button[aria-expanded]');
     // The first open epic shows until one is selected.
     await page.locator('[data-epic-page="2"]').waitFor();
-    assert.equal(await list.locator('[data-epic-row="1"]').count(), 0);
-    await page.getByRole('button', { name: 'Show closed epics (1)' }).click();
-    await list.locator('[data-epic-row="1"]').getByText('Storage').click();
+    // Closed starts expanded.
+    await open.locator('[data-epic-row="2"]').waitFor();
+    await closed.locator('[data-epic-row="1"]').waitFor();
+    assert.equal(await open.locator('[data-epic-row="1"]').count(), 0);
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    // Collapsed, it keeps its count, and the choice outlives a reload.
+    await toggle.click();
+    await page.locator('[data-epic-row="1"]').waitFor({ state: 'hidden' });
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(await section.locator('[data-epic-section-count]').textContent(), '1');
+    await go(page, '/agents/epics');
+    await page.locator('[data-epic-page="2"]').waitFor();
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(await page.locator('[data-epic-row="1"]').isVisible(), false);
+    // A filter expands it.
+    const filter = page.getByRole('searchbox', { name: 'Filter epics' });
+    await filter.fill('stor');
+    await closed.locator('[data-epic-row="1"]').waitFor();
+    await filter.fill('');
+    await page.locator('[data-epic-row="1"]').waitFor({ state: 'hidden' });
+    // So does a selected closed epic; collapsing then leaves it.
+    await go(page, '/agents/epics/1');
+    await page1.waitFor();
+    await closed.locator('[data-epic-row="1"]').waitFor();
+    await toggle.click();
+    await page.waitForURL(/\/agents\/epics$/);
+    await page.locator('[data-epic-row="1"]').waitFor({ state: 'hidden' });
+    await page.locator('[data-epic-page="2"]').waitFor();
+    // Expanded again, keys walk open epics, then closed ones.
+    await toggle.click();
+    await closed.locator('[data-epic-row="1"]').getByText('Storage').click();
     await page.waitForURL(/\/agents\/epics\/1$/);
     await page1.waitFor();
-    // Open epics come first.
     await page.keyboard.press('k');
     await page.waitForURL(/\/agents\/epics\/2$/);
     await page.locator('[data-epic-page="2"]').waitFor();
     await page.keyboard.press('ArrowDown');
     await page.waitForURL(/\/agents\/epics\/1$/);
     await page1.waitFor();
-    await page.getByRole('button', { name: 'Hide closed epics' }).click();
-    // The selected epic stays listed.
-    await list.locator('[data-epic-row="1"]').waitFor();
     // The filter matches titles and numbers.
-    const filter = page.getByRole('searchbox', { name: 'Filter epics' });
     await filter.fill('E2');
-    await list.locator('[data-epic-row="1"]').waitFor({ state: 'detached' });
-    await list.locator('[data-epic-row="2"]').waitFor();
+    await page.locator('[data-epic-row="1"]').waitFor({ state: 'detached' });
+    await open.locator('[data-epic-row="2"]').waitFor();
+    assert.equal(await section.count(), 0);
     await filter.fill('stor');
-    await list.locator('[data-epic-row="1"]').waitFor();
-    await list.locator('[data-epic-row="2"]').waitFor({ state: 'detached' });
+    await closed.locator('[data-epic-row="1"]').waitFor();
+    await page.locator('[data-epic-row="2"]').waitFor({ state: 'detached' });
     await filter.fill('');
   });
 

@@ -41,9 +41,11 @@ merged, 1 running, 1 draft"), its planner, and the estimated tokens of its
 included docs. A task with a pull request counts as ready only once it can
 be merged (checks passed, no conflicts, not a draft) or is merging; until
 then it counts as running. A task done without a pull request counts as
-ready. Closed epics wait behind **Show closed epics**. The filter
-matches titles and numbers (`E3`), and Up and Down (or `j` and `k`) move
-through the list. The page remembers the epic you last selected.
+ready. The list has two sections, **Open** and **Closed**; click
+**Closed** to collapse it, which the browser remembers. The filter
+matches titles and numbers (`E3`), and shows matching closed epics even
+when collapsed. Up and Down (or `j` and `k`) move through the shown
+epics. The page remembers the epic you last selected.
 
 **New epic** in the page's header, the **+** beside the side nav's
 **Agents** heading on the Epics page (on an epic's page, it opens a task in
