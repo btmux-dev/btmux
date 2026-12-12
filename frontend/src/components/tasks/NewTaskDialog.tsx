@@ -18,7 +18,7 @@ import { layerTakesEscape } from '../../lib/layerEscape';
 import { Plus, Trash2, X } from 'lucide-react';
 import { STAGE_ICONS } from './stageIcons';
 import { DependencyPicker } from './DependencyPicker';
-import type { NewFormProps } from './newForm';
+import { SubmitHint, submitKey, type NewFormProps } from './newForm';
 import type {
   Interface,
   Permissions,
@@ -661,6 +661,7 @@ export function NewTaskForm({
     draft?.epic != null && s.epics.some((e) => e.id === draft.epic && e.state === 'closed') ? draft.epic : null,
   );
   const titleRef = useRef<HTMLDivElement>(null);
+  const addStageRef = useRef<HTMLButtonElement>(null);
   const defaultInterface = useStore((s) => s.config?.task_interface ?? 'chat');
   const defaultPermissions = useStore((s) => s.config?.task_permissions ?? 'auto');
   const workspaceAgent = useWorkspaceAgent(promote);
@@ -875,9 +876,12 @@ export function NewTaskForm({
     useStore.getState().showToast(`Task profile deleted: ${name}`, 'info');
   };
   const pickedProfile = profiles.some((p) => p.name === profileName) ? profileName : undefined;
+  // What Mod+Enter does: the primary button's, else, in a closed epic, saving the draft.
+  const keyMode = parkedIn != null ? 'draft' : 'start';
+  const keyLabel = keyMode === 'draft' ? 'save draft' : draft ? 'start' : promote ? 'make task' : 'create task';
 
   return (
-    <VStack className="h-full min-h-0">
+    <VStack className="h-full min-h-0" onKeyDownCapture={submitKey(() => submit(keyMode))}>
       <Layout
         content={
           <LayoutContent padding={4}>
@@ -1102,6 +1106,7 @@ export function NewTaskForm({
                 tip="Stages run one at a time, each reviewing everything since the base branch. Reviewer fixes: it fixes what it finds. Implementer fixes: it reports findings, and the implementer fixes them. With the implementer as reviewer, its session is asked to review its own work and fix what it finds."
                 end={
                   <Button
+                    ref={addStageRef}
                     label="Add stage"
                     variant="ghost"
                     size="sm"
@@ -1131,7 +1136,11 @@ export function NewTaskForm({
                     implementer={implementer}
                     models={models}
                     onChange={(change) => setStage(index, change)}
-                    onRemove={() => update({ stages: spec.stages.filter((_, i) => i !== index) })}
+                    onRemove={() => {
+                      update({ stages: spec.stages.filter((_, i) => i !== index) });
+                      // Its remove button goes with it.
+                      requestAnimationFrame(() => addStageRef.current?.focus());
+                    }}
                   />
                 ))}
                 {hasReviewers && (
@@ -1171,7 +1180,10 @@ export function NewTaskForm({
         footer={
           <LayoutFooter hasDivider>
             <HStack gap={2} hAlign="between" wrap="wrap">
-              <SaveProfileButton spec={spec} initialName={profileName} request={request} onSaved={setProfileName} />
+              <HStack gap={4} vAlign="center">
+                <SaveProfileButton spec={spec} initialName={profileName} request={request} onSaved={setProfileName} />
+                <SubmitHint label={keyLabel} />
+              </HStack>
               <HStack gap={2} wrap="wrap">
                 {draft && onDelete && (
                   <Button label="Delete" variant="ghost" isDisabled={!!submitting} onClick={onDelete} />

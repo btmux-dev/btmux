@@ -9,7 +9,7 @@ import type { AgentSpec, NewWorkspace, Workspace, WorkspaceInterface } from '../
 import { useStore } from '../../state/store';
 import { AGENT_CLIS, defaultAgent } from '../../lib/tasks';
 import { AgentFields, RepoField, useAgentModels } from './NewTaskDialog';
-import { submitKey, type NewFormProps } from './newForm';
+import { SubmitHint, submitKey, type NewFormProps } from './newForm';
 
 interface Props extends NewFormProps {
   /** The repository to start from, such as the active pane's. */
@@ -64,6 +64,8 @@ export function NewWorkspaceForm({ isOpen, isActive, repo: initialRepo, onClose,
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const promptRef = useRef<HTMLDivElement>(null);
+  const repoRef = useRef<HTMLDivElement>(null);
+  const titleRef = useRef<HTMLDivElement>(null);
   const models = useAgentModels(isOpen && isActive && iface !== 'none', [agent.cli]);
 
   const wasOpen = useRef(false);
@@ -71,7 +73,9 @@ export function NewWorkspaceForm({ isOpen, isActive, repo: initialRepo, onClose,
   useLayoutEffect(() => {
     if (isOpen && !wasOpen.current) {
       const saved = loadDefaults();
-      setRepo(initialRepo || saved.repo);
+      const startRepo = initialRepo || saved.repo;
+      const startIface = saved.interface ?? config?.workspace_interface ?? 'chat';
+      setRepo(startRepo);
       setPrompt('');
       setTitle('');
       setStart('new');
@@ -79,9 +83,18 @@ export function NewWorkspaceForm({ isOpen, isActive, repo: initialRepo, onClose,
       setBranch('');
       setRef('');
       setAgent(saved.agent ?? defaultAgent(config?.chat_default_agent ?? 'claude'));
-      setIface(saved.interface ?? config?.workspace_interface ?? 'chat');
+      setIface(startIface);
       setError(null);
-      if (isActive) requestAnimationFrame(() => promptRef.current?.querySelector('textarea')?.focus());
+      // The first field left to fill: the repository, else the prompt, else the title.
+      if (isActive)
+        requestAnimationFrame(() => {
+          const field = !startRepo
+            ? repoRef.current?.querySelector('input')
+            : startIface !== 'none'
+              ? promptRef.current?.querySelector('textarea')
+              : titleRef.current?.querySelector('input');
+          field?.focus();
+        });
     }
     wasOpen.current = isOpen;
   }, [isOpen, isActive, initialRepo, config?.chat_default_agent, config?.workspace_interface]);
@@ -135,12 +148,14 @@ export function NewWorkspaceForm({ isOpen, isActive, repo: initialRepo, onClose,
   };
 
   return (
-    <VStack className="h-full min-h-0" onKeyDown={submitKey(submit)}>
+    <VStack className="h-full min-h-0" onKeyDownCapture={submitKey(submit)}>
       <Layout
         content={
           <LayoutContent padding={4}>
             <VStack gap={4}>
-              <RepoField value={repo} onChange={setRepo} />
+              <VStack ref={repoRef}>
+                <RepoField value={repo} onChange={setRepo} />
+              </VStack>
               <HStack gap={2} vAlign="end" wrap="wrap">
                 <Selector
                   label="Check out"
@@ -218,29 +233,34 @@ export function NewWorkspaceForm({ isOpen, isActive, repo: initialRepo, onClose,
                   />
                 </VStack>
               )}
-              <TextInput
-                label="Title"
-                isOptional
-                labelTooltip="How the Workspaces page lists it. Empty: the prompt's first line, else the branch."
-                value={title}
-                onChange={setTitle}
-                placeholder={prompt.trim().split('\n', 1)[0] || branch.trim() || ref.trim() || 'ws-N'}
-              />
+              <VStack ref={titleRef}>
+                <TextInput
+                  label="Title"
+                  isOptional
+                  labelTooltip="How the Workspaces page lists it. Empty: the prompt's first line, else the branch."
+                  value={title}
+                  onChange={setTitle}
+                  placeholder={prompt.trim().split('\n', 1)[0] || branch.trim() || ref.trim() || 'ws-N'}
+                />
+              </VStack>
               {error && <Banner status="error" title="Can't create the workspace" description={error} />}
             </VStack>
           </LayoutContent>
         }
         footer={
           <LayoutFooter hasDivider>
-            <HStack gap={2} hAlign="end">
-              <Button label="Cancel" variant="secondary" isDisabled={submitting} onClick={close} />
-              <Button
-                label="Create workspace"
-                variant="primary"
-                isDisabled={!canSubmit}
-                isLoading={submitting}
-                onClick={() => void submit()}
-              />
+            <HStack gap={2} hAlign="end" vAlign="center">
+              <SubmitHint label="create workspace" />
+              <HStack gap={2} className="ml-auto">
+                <Button label="Cancel" variant="secondary" isDisabled={submitting} onClick={close} />
+                <Button
+                  label="Create workspace"
+                  variant="primary"
+                  isDisabled={!canSubmit}
+                  isLoading={submitting}
+                  onClick={() => void submit()}
+                />
+              </HStack>
             </HStack>
           </LayoutFooter>
         }

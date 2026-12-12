@@ -190,6 +190,21 @@ workspace** buttons in the page headers, `<prefix> + T` (`new-task`), and
 the unbound `new-epic` and `new-workspace` actions open it on their kind.
 From Panes, the actions first show that kind's page.
 
+The dialog works without the mouse, as do **Add review** and a draft's
+dependency picker:
+
+| Key                           | What it does                                                         |
+| ----------------------------- | -------------------------------------------------------------------- |
+| `Cmd+Enter` (`Ctrl+Enter`)    | Submit: create, start a draft, or add the stage. The footer shows it |
+| `Tab`, `Shift+Tab`            | Next or previous field, button, or menu                              |
+| `Left`, `Right`, then `Enter` | On the Task, Epic, and Workspace tabs: switch forms                  |
+| `Down`, `Up`                  | On a menu: open it, then move                                        |
+| `Enter`, `Space`              | On a menu: pick. In a menu with a search field, `Space` types        |
+| `Esc`                         | Close a menu, else the dialog                                        |
+
+Each form starts in its first field, a workspace's in the first one left
+to fill. Typing on the **Wait for** menu searches the tasks it lists.
+
 Below, **Recent** lists the last tasks and epics you opened in this
 browser, with a dot for their state and their number, such as `#12` or
 `E3`.
