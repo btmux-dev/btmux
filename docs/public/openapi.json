@@ -13311,7 +13311,7 @@
           },
           {
             "type": "object",
-            "description": "Start a draft, keeping its number. An optional request replaces its\nsettings as part of the same action. With dependencies not yet\nmerged, it waits, blocked, until they are.",
+            "description": "Start a draft, keeping its number. An optional request replaces its\nsettings as part of the same action. Refused while its epic is\nclosed, even when moving out of it. With dependencies not yet\nmerged, it waits, blocked, until they are.",
             "required": [
               "type"
             ],

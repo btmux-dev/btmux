@@ -1437,7 +1437,8 @@ pub enum TaskAction {
         epic: Option<Option<EpicId>>,
     },
     /// Start a draft, keeping its number. An optional request replaces its
-    /// settings as part of the same action. With dependencies not yet
+    /// settings as part of the same action. Refused while its epic is
+    /// closed, even when moving out of it. With dependencies not yet
     /// merged, it waits, blocked, until they are.
     Start {
         #[serde(default)]

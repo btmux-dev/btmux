@@ -846,7 +846,7 @@ Usage: oodi task <COMMAND>
 Commands:
   create             Create a task and print its number. Refused in the panes of an unfinished task, except with `--draft`
   edit               Replace a draft's title, description, and settings with these, as `create` takes them. Without `--repo`, the draft keeps its repository
-  start              Start a draft. Refused in the panes of an unfinished task. With dependencies not yet merged, it waits, blocked, until they are
+  start              Start a draft. Refused in the panes of an unfinished task, and while its epic is closed. With dependencies not yet merged, it waits, blocked, until they are
   deps               Replace the tasks a draft or blocked task waits for; none clears them. Refused for a blocked task in the panes of an unfinished task
   back-to-draft      Turn a blocked task back into a draft
   duplicate          Save a new draft with a finished task's title, description, and settings as it ran, and print its number
@@ -1066,7 +1066,7 @@ Options:
 
 #### `oodi task start`
 
-Start a draft. Refused in the panes of an unfinished task. With dependencies not yet merged, it waits, blocked, until they are
+Start a draft. Refused in the panes of an unfinished task, and while its epic is closed. With dependencies not yet merged, it waits, blocked, until they are
 
 ```text
 Usage: oodi task start <ID>

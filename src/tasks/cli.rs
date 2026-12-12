@@ -29,8 +29,9 @@ pub enum TaskCommand {
         #[arg(long, value_parser = parse_epic_or_none)]
         epic: Option<EpicChoice>,
     },
-    /// Start a draft. Refused in the panes of an unfinished task. With
-    /// dependencies not yet merged, it waits, blocked, until they are.
+    /// Start a draft. Refused in the panes of an unfinished task, and while
+    /// its epic is closed. With dependencies not yet merged, it waits,
+    /// blocked, until they are.
     Start { id: TaskId },
     /// Replace the tasks a draft or blocked task waits for; none clears
     /// them. Refused for a blocked task in the panes of an unfinished task.
