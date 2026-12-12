@@ -10,6 +10,7 @@ const url = process.env.OODI_TEST_URL ?? 'http://localhost:5173';
 const backendUrl = process.env.OODI_TEST_BACKEND_URL;
 const token = process.env.OODI_AUTH_TOKEN;
 const fake = process.env.OODI_TEST_MULTIPASS;
+const releases = process.env.OODI_TEST_RELEASES;
 assert(token && backendUrl && fake, 'run through browser-test-stack.ts');
 
 const parent = realpathSync(mkdtempSync(path.join(tmpdir(), 'oodi-sandbox-')));
@@ -85,6 +86,10 @@ try {
   mkdirSync(guestBin, { recursive: true });
   writeFileSync(path.join(guestBin, 'agy'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   writeFileSync(path.join(guestBin, 'codex'), '#!/bin/sh\nexit 0\n');
+  // The agent image only the latest release has (this version's 404s).
+  const imageName = `oodi-agent-ubuntu-26.04-${process.arch === 'x64' ? 'amd64' : 'arm64'}.qcow2`;
+  mkdirSync(path.join(releases!, 'latest', 'download'), { recursive: true });
+  writeFileSync(path.join(releases!, 'latest', 'download', imageName), '');
   await dialog.getByRole('button', { name: 'Create' }).click();
   const sandboxed = await until('the sandboxed session', async () =>
     (await sessions()).find((s) => s.name === 'sandboxed'),
@@ -97,7 +102,11 @@ try {
   const launches = calls().filter((args) => args[0] === 'launch');
   assert.equal(launches.length, 1);
   assert.equal(launches[0][launches[0].indexOf('--cloud-init') + 1], '-', 'cloud-init comes on stdin');
-  assert.match(readFileSync(path.join(fake, 'cloud-init.yaml'), 'utf8'), /^#cloud-config/);
+  const image = launches[0][1];
+  assert.match(image, new RegExp(`^http://127\\.0\\.0\\.1:\\d+/latest/download/${imageName.replaceAll('.', '\\.')}$`));
+  const cloudInit = readFileSync(path.join(fake, 'cloud-init.yaml'), 'utf8');
+  assert.match(cloudInit, /^#cloud-config/);
+  assert.match(cloudInit, /path: \/etc\/oodi\/firstboot\.disabled/, "the image's own server stays off");
   for (const mount of [feat, path.join(repo, '.git')]) {
     assert(
       calls().some((args) => args[0] === 'mount' && args[1] === mount && args[2] === `oodi-sandbox:${mount}`),
@@ -121,6 +130,7 @@ try {
   assert(!calls().some((args) => args.some((arg) => arg.includes(guestToken))), 'in a file, not arguments');
   const screen = await (await api(`/api/panes/${paneId}/capture?scrollback=true`)).text();
   assert.match(screen, /creating the Multipass instance oodi-sandbox/);
+  assert.match(screen, /launching oodi's agent image, http:\/\/127\.0\.0\.1:\d+\/latest\/download\//);
   assert.match(screen, /oodi-sandbox is ready after \d+s/);
   assert.doesNotMatch(screen, /fake cloud-init|Waiting for initialization/, 'the log window clears');
   assert.doesNotMatch(screen, /cloud-init ended/);
@@ -226,10 +236,31 @@ try {
     (await sessions()).some((s) => s.name === 'sandboxed'),
     'the session survives',
   );
+  // This time the agent image doesn't boot, leaving its instance behind.
+  writeFileSync(path.join(fake, 'fail-image'), image);
   await api(`/api/panes/${paneId}/input`, { method: 'POST', body: JSON.stringify({ keys: ['Enter'] }) });
   await until('the shell in a new instance', async () => shellExecs().length === 4, 30_000);
-  assert.equal(calls().filter((args) => args[0] === 'launch').length, 2);
-  console.log('PASS the status bar deletes the instance, and panes create it again');
+  const relaunches = calls().filter((args) => args[0] === 'launch');
+  assert.deepEqual(
+    relaunches.slice(1).map((args) => args[1]),
+    [image, '26.04'],
+    'falls back to the stock image',
+  );
+  const log = calls();
+  const launchAt = log.flatMap((args, i) => (args[0] === 'launch' ? [i] : []));
+  assert(
+    log
+      .slice(launchAt[1], launchAt[2])
+      .some((args) => args[0] === 'delete' && args.includes('--purge') && args.at(-1) === 'oodi-sandbox'),
+    'deletes the instance that never booted before the stock launch',
+  );
+  assert.match(
+    await (await api(`/api/panes/${paneId}/capture?scrollback=true`)).text(),
+    /couldn't launch oodi's agent image \(multipass launch: launch failed: Instance shutdown/,
+  );
+  console.log(
+    'PASS the status bar deletes the instance, and panes create it again, on the stock image if the agent image fails',
+  );
 
   // A popup runs in the guest, in the directory asked for even outside the mounts.
   const otherPane = (await snapshot(sandboxed.id)).windows.find((w: { name: string }) => w.name === 'other').panes[0]

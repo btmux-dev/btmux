@@ -31,6 +31,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import {
   createWriteStream,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -224,6 +225,19 @@ async function withPorts(
     path.join(xdg.XDG_CONFIG_HOME, 'oodi', 'config.toml'),
     chatTest ? `${baseConfig}[chat]\ndefault-agent = "codex"\n` : baseConfig,
   );
+  // Release assets for the sandbox's agent image: files a test writes under
+  // `releases` exist; other paths 404. So no stack asks GitHub.
+  const releasesDir = path.join(dir, 'releases');
+  mkdirSync(releasesDir);
+  const releases = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch(request) {
+      const file = path.join(releasesDir, decodeURIComponent(new URL(request.url).pathname));
+      const found = file.startsWith(releasesDir + path.sep) && existsSync(file);
+      return new Response(null, { status: found ? 200 : 404 });
+    },
+  });
   const launchBackend = () =>
     start(
       binary,
@@ -257,6 +271,7 @@ async function withPorts(
           OODI_AUTH_TOKEN: token,
           // Never ask GitHub for releases; tests fake update status.
           OODI_NO_UPDATE_CHECK: '1',
+          OODI_AGENT_IMAGE_RELEASES: `http://127.0.0.1:${releases.port}`,
           ENV: shrc,
           GIT_CONFIG_GLOBAL: '/dev/null',
           GIT_CONFIG_NOSYSTEM: '1',
@@ -301,6 +316,7 @@ async function withPorts(
   } finally {
     stopping = true;
     await Promise.all([stop(vite), stop(backend)]);
+    releases.stop(true);
   }
 }
 
@@ -391,6 +407,7 @@ async function runFile(index: number, entry: Run) {
             OODI_AUTH_TOKEN: token,
             OODI_TEST_CONFIG_HOME: configHome,
             OODI_TEST_MULTIPASS: path.join(dir, 'multipass'),
+            OODI_TEST_RELEASES: path.join(dir, 'releases'),
             OODI_TEST_GH: path.join(dir, 'gh'),
             OODI_TEST_GLAB: path.join(dir, 'glab'),
             OODI_TEST_GT: path.join(dir, 'gt'),

@@ -234,8 +234,6 @@ impl Guest {
             self.instance.clone(),
             "--shell".into(),
             self.shell.name().into(),
-            "--image".into(),
-            self.config.image.clone(),
             "--cpus".into(),
             self.config.cpus.to_string(),
             "--memory".into(),
@@ -243,6 +241,9 @@ impl Guest {
             "--disk".into(),
             self.config.disk.clone(),
         ];
+        if let Some(image) = &self.config.image {
+            args.extend(["--image".into(), image.clone()]);
+        }
         if let Some(cloud_init) = &self.config.cloud_init {
             args.extend(["--cloud-init".into(), cloud_init.clone()]);
         }
@@ -273,8 +274,9 @@ pub struct GuestShellArgs {
     mounts: Vec<String>,
     #[arg(long)]
     cwd: Option<String>,
+    /// Unset: oodi's agent image (`agent_image`).
     #[arg(long)]
-    image: String,
+    image: Option<String>,
     #[arg(long)]
     cpus: u32,
     #[arg(long)]
@@ -497,9 +499,33 @@ fn stdin_of(bytes: &[u8]) -> Result<Stdio, String> {
     Ok(reader.into())
 }
 
+/// A failed `multipass launch`.
+#[derive(Debug)]
+struct LaunchFailure {
+    error: String,
+    /// Multipass reached the instance and waited for cloud-init: the VM
+    /// booted, and a failure is a slow or failed initialization.
+    initializing: bool,
+}
+
+impl From<String> for LaunchFailure {
+    fn from(error: String) -> Self {
+        Self {
+            error,
+            initializing: false,
+        }
+    }
+}
+
+impl From<LaunchFailure> for String {
+    fn from(failure: LaunchFailure) -> Self {
+        failure.error
+    }
+}
+
 /// `multipass launch`, showing its progress until it waits for cloud-init, then
 /// cloud-init's log, where the minutes go.
-fn launch(instance: &str, args: &[&str], input: Stdio) -> Result<(), String> {
+fn launch(instance: &str, args: &[&str], input: Stdio) -> Result<(), LaunchFailure> {
     use std::io::{Read, Write};
     let started = Instant::now();
     let mut child = multipass()?
@@ -539,17 +565,21 @@ fn launch(instance: &str, args: &[&str], input: Stdio) -> Result<(), String> {
         let _ = stderr.read_to_string(&mut text);
         text
     });
-    let tail = LogTail::start(instance, waiting);
+    let tail = LogTail::start(instance, waiting.clone());
     let status = child.wait().map_err(|e| e.to_string())?;
     tail.stop(!status.success());
     let _ = forward.join();
     let errors = errors.join().unwrap_or_default();
     if !status.success() {
         let error = errors.trim();
-        return Err(if error.is_empty() {
-            format!("multipass launch failed ({status})")
-        } else {
-            format!("multipass launch: {error}")
+        return Err(LaunchFailure {
+            error: if error.is_empty() {
+                format!("multipass launch failed ({status})")
+            } else {
+                format!("multipass launch: {error}")
+            },
+            // Multipass says so only once SSH answers.
+            initializing: waiting.load(Ordering::Relaxed),
         });
     }
     say(&format!(
@@ -869,6 +899,176 @@ fn say(message: &str) {
     eprintln!("\x1b[2moodi: {message}\x1b[0m");
 }
 
+/// `multipass launch` of a new instance from `image`.
+fn create(args: &GuestShellArgs, image: &str) -> Result<(), LaunchFailure> {
+    let instance = args.instance.as_str();
+    // On stdin: snap Multipass can't read the host's /tmp or hidden
+    // directories.
+    let (cloud_init, input) = match args.cloud_init.as_deref() {
+        Some(url) if url.starts_with("http://") || url.starts_with("https://") => {
+            (url, Stdio::null())
+        }
+        Some(path) => {
+            let path = crate::config::expand_home(path);
+            let file =
+                std::fs::File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            ("-", file.into())
+        }
+        None => ("-", stdin_of(cloud_init().as_bytes())?),
+    };
+    let cpus = args.cpus.to_string();
+    launch(
+        instance,
+        &[
+            "launch",
+            image,
+            "--name",
+            instance,
+            "--cpus",
+            &cpus,
+            "--memory",
+            &args.memory,
+            "--disk",
+            &args.disk,
+            "--cloud-init",
+            cloud_init,
+            "--timeout",
+            "1800",
+        ],
+        input,
+    )
+}
+
+/// The image `[multipass] image` defaults to without the agent image.
+const STOCK_IMAGE: &str = "26.04";
+
+/// The image a new instance launches, unless oodi picks its agent image
+/// (`None`): `[multipass] image`, else the stock one under a custom
+/// cloud-init, whose user-data may not write firstboot.disabled, without
+/// which the agent image runs a server of its own.
+fn configured_image(args: &GuestShellArgs) -> Option<&str> {
+    match (&args.image, &args.cloud_init) {
+        (Some(image), _) => Some(image),
+        (None, Some(_)) => Some(STOCK_IMAGE),
+        (None, None) => None,
+    }
+}
+
+/// Whether a failed launch of `image` is retried on the stock image: only
+/// oodi's own choice of the agent image, and only before the VM booted, as
+/// a slow cloud-init keeps its instance.
+fn retries_stock(args: &GuestShellArgs, image: &str, failure: &LaunchFailure) -> bool {
+    args.image.is_none()
+        && args.cloud_init.is_none()
+        && image != STOCK_IMAGE
+        && !failure.initializing
+}
+
+/// The first Multipass that launches `https://` images on macOS.
+const MIN_URL_IMAGE_VERSION: (u32, u32) = (1, 16);
+
+/// Where releases are, overridable for tests.
+fn releases() -> String {
+    std::env::var("OODI_AGENT_IMAGE_RELEASES")
+        .unwrap_or_else(|_| "https://github.com/oodi-dev/oodi/releases".into())
+}
+
+/// The published agent image for the host's architecture (the guest's): this
+/// version's release asset, else the latest release's, else the stock image.
+/// Says which in the pane.
+fn agent_image() -> String {
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        "x86_64" => "amd64",
+        _ => return STOCK_IMAGE.into(),
+    };
+    // Linux Multipass has long launched URLs; macOS from 1.16.
+    if cfg!(target_os = "macos") {
+        let version = run(&["version"]).unwrap_or_default();
+        let version = parse_multipass_version(&version);
+        if version.is_none_or(|v| v < MIN_URL_IMAGE_VERSION) {
+            let (major, minor) = MIN_URL_IMAGE_VERSION;
+            say(&format!(
+                "Multipass {} can't launch oodi's agent image ({major}.{minor} or newer can); using the stock {STOCK_IMAGE} image, which takes a few minutes longer",
+                version.map_or("of this version".into(), |(a, b)| format!("{a}.{b}"))
+            ));
+            return STOCK_IMAGE.into();
+        }
+    }
+    let name = format!("oodi-agent-ubuntu-26.04-{arch}.qcow2");
+    let base = releases();
+    let candidates = [
+        format!("{base}/download/v{}/{name}", crate::config::VERSION),
+        format!("{base}/latest/download/{name}"),
+    ];
+    let runtime = tokio::runtime::Handle::current();
+    for url in &candidates {
+        match runtime.block_on(published(&base, url)) {
+            Ok(Some(url)) => {
+                say(&format!("launching oodi's agent image, {url}"));
+                return url;
+            }
+            Ok(None) => {}
+            Err(error) => {
+                say(&format!(
+                    "can't reach oodi's agent image ({error}); using the stock {STOCK_IMAGE} image"
+                ));
+                return STOCK_IMAGE.into();
+            }
+        }
+    }
+    say(&format!(
+        "no release has oodi's agent image yet; using the stock {STOCK_IMAGE} image"
+    ));
+    STOCK_IMAGE.into()
+}
+
+/// `url`, or the release URL it redirects to (`latest` names a version), if
+/// it exists; `None` if it doesn't.
+async fn published(base: &str, url: &str) -> Result<Option<String>, String> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(format!("oodi/{}", crate::config::VERSION))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut url = url.to_string();
+    for _ in 0..5 {
+        let response = client.head(&url).send().await.map_err(|e| e.to_string())?;
+        let status = response.status();
+        if status.is_success() {
+            return Ok(Some(url));
+        }
+        if status == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let location = status
+            .is_redirection()
+            .then(|| response.headers().get(reqwest::header::LOCATION))
+            .flatten()
+            .and_then(|location| location.to_str().ok())
+            .and_then(|location| response.url().join(location).ok());
+        let Some(location) = location else {
+            return Err(format!("{url}: {status}"));
+        };
+        // Another release keeps the stable URL Multipass caches by; the
+        // asset's storage URL is signed and short-lived.
+        if !location.as_str().starts_with(&format!("{base}/")) {
+            return Ok(Some(url));
+        }
+        url = location.into();
+    }
+    Err(format!("{url}: too many redirects"))
+}
+
+/// Major and minor from `multipass version`'s first line
+/// (`multipass   1.17.2+mac`).
+fn parse_multipass_version(output: &str) -> Option<(u32, u32)> {
+    let version = output.lines().next()?.split_whitespace().nth(1)?;
+    let mut parts = version.split(['.', '+', '-']);
+    Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+}
+
 /// Create or start the instance, mount, and install oodi and the shell
 /// integration.
 fn prepare(args: &GuestShellArgs) -> Result<(), String> {
@@ -881,41 +1081,33 @@ fn prepare(args: &GuestShellArgs) -> Result<(), String> {
             say(&format!(
                 "creating the Multipass instance {instance}; the first one downloads an image and takes a few minutes"
             ));
-            // On stdin: snap Multipass can't read the host's /tmp or hidden
-            // directories.
-            let (cloud_init, input) = match args.cloud_init.as_deref() {
-                Some(url) if url.starts_with("http://") || url.starts_with("https://") => {
-                    (url, Stdio::null())
+            let image = match configured_image(args) {
+                Some(image) => {
+                    if args.image.is_none() {
+                        say(&format!(
+                            "your [multipass] cloud-init runs on the stock {STOCK_IMAGE} image; set image to use oodi's agent image"
+                        ));
+                    }
+                    image.to_string()
                 }
-                Some(path) => {
-                    let path = crate::config::expand_home(path);
-                    let file = std::fs::File::open(&path)
-                        .map_err(|e| format!("{}: {e}", path.display()))?;
-                    ("-", file.into())
-                }
-                None => ("-", stdin_of(cloud_init().as_bytes())?),
+                None => agent_image(),
             };
-            let cpus = args.cpus.to_string();
-            launch(
-                instance,
-                &[
-                    "launch",
-                    &args.image,
-                    "--name",
-                    instance,
-                    "--cpus",
-                    &cpus,
-                    "--memory",
-                    &args.memory,
-                    "--disk",
-                    &args.disk,
-                    "--cloud-init",
-                    cloud_init,
-                    "--timeout",
-                    "1800",
-                ],
-                input,
-            )?;
+            match create(args, &image) {
+                // A download or boot that failed: anything there is this
+                // attempt's, as the lock is held and there was none.
+                Err(failure) if retries_stock(args, &image, &failure) => {
+                    if info(instance)?.is_some() {
+                        say(&format!("deleting {instance}, which didn't start"));
+                        run(&["delete", "--purge", instance])?;
+                    }
+                    say(&format!(
+                        "couldn't launch oodi's agent image ({}); using the stock {STOCK_IMAGE} image, which takes a few minutes longer",
+                        failure.error
+                    ));
+                    create(args, STOCK_IMAGE)?;
+                }
+                result => result?,
+            }
             created = true;
             info(instance)?.ok_or("the new instance is missing")?
         }
@@ -2134,6 +2326,95 @@ mod tests {
         run("1.1");
         assert_eq!(setups(), 3);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Only oodi's own choice of the agent image falls back, and only before
+    /// the VM booted; a custom cloud-init never gets the agent image.
+    #[test]
+    fn retries_only_its_own_image_before_boot() {
+        use clap::Parser;
+        #[derive(Parser)]
+        struct Cli {
+            #[command(flatten)]
+            args: GuestShellArgs,
+        }
+        let args = |image: Option<&str>, cloud_init: Option<&str>| {
+            let mut guest = guest(&["/src/app"]);
+            guest.config.image = image.map(Into::into);
+            guest.config.cloud_init = cloud_init.map(Into::into);
+            let argv = guest.wrapper_args(None, true);
+            Cli::try_parse_from(
+                std::iter::once("guest-shell".to_string()).chain(argv[1..].iter().cloned()),
+            )
+            .unwrap()
+            .args
+        };
+        let url = "https://example.com/oodi-agent.qcow2";
+        let failed = |initializing| LaunchFailure {
+            error: "launch failed".into(),
+            initializing,
+        };
+        let automatic = args(None, None);
+        assert_eq!(configured_image(&automatic), None);
+        assert!(retries_stock(&automatic, url, &failed(false)));
+        assert!(
+            !retries_stock(&automatic, url, &failed(true)),
+            "a slow cloud-init keeps its instance"
+        );
+        assert!(!retries_stock(&automatic, STOCK_IMAGE, &failed(false)));
+        let chosen = args(Some(url), Some("~/cloud-init.yaml"));
+        assert_eq!(configured_image(&chosen), Some(url));
+        assert!(!retries_stock(&chosen, url, &failed(false)));
+        // Not the agent image, whose server it may not turn off.
+        let custom = args(None, Some("~/cloud-init.yaml"));
+        assert_eq!(configured_image(&custom), Some(STOCK_IMAGE));
+        assert!(!retries_stock(&custom, url, &failed(false)));
+    }
+
+    #[test]
+    fn parses_multipass_versions() {
+        let output = "multipass   1.17.2+mac\nmultipassd  1.17.2+mac\n";
+        assert_eq!(parse_multipass_version(output), Some((1, 17)));
+        assert_eq!(parse_multipass_version("multipass 1.9.0"), Some((1, 9)));
+        assert!(Some((1, 9)) < Some(MIN_URL_IMAGE_VERSION));
+        assert_eq!(parse_multipass_version(""), None);
+    }
+
+    /// `latest` resolves to its release's URL, never the asset's storage.
+    #[tokio::test]
+    async fn finds_published_images() {
+        use axum::{http::header::LOCATION, routing::any};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let redirect =
+            |to: &'static str| move || async move { (StatusCode::FOUND, [(LOCATION, to)]) };
+        let app = axum::Router::new()
+            .route(
+                "/releases/latest/download/a.qcow2",
+                any(redirect("/releases/download/v1/a.qcow2")),
+            )
+            .route("/releases/download/v1/a.qcow2", any(redirect("/storage/a")))
+            .route("/releases/download/v2/b.qcow2", any(|| async { "" }))
+            .route(
+                "/releases/download/v3/c.qcow2",
+                any(|| async { StatusCode::FORBIDDEN }),
+            );
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let base = format!("http://{address}/releases");
+        let found = |path: &str| {
+            let (base, url) = (base.clone(), format!("{base}/{path}"));
+            async move { published(&base, &url).await }
+        };
+        assert_eq!(
+            found("latest/download/a.qcow2").await,
+            Ok(Some(format!("{base}/download/v1/a.qcow2")))
+        );
+        assert_eq!(
+            found("download/v2/b.qcow2").await,
+            Ok(Some(format!("{base}/download/v2/b.qcow2")))
+        );
+        assert_eq!(found("download/v9/a.qcow2").await, Ok(None));
+        assert!(found("download/v3/c.qcow2").await.is_err());
     }
 
     #[test]

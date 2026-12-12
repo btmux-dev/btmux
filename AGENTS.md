@@ -1461,6 +1461,13 @@ the filesystem, so it runs off the lock. A guest pane's PTY runs the
 hidden `oodi guest-shell` (`multipass.rs`), which under a file lock creates
 (cloud-init generated from `extras/image/provision.sh` and
 `install-agents.sh`, shared with `just vm` and the agent image) or starts the instance,
+launching, without `[multipass] image` or `cloud-init`, the release's agent
+image for the host's architecture (`agent_image`: this version's asset, else
+`latest`'s, resolved to its release URL; `OODI_AGENT_IMAGE_RELEASES`
+overrides the releases URL, which browser test stacks serve from loopback),
+else the stock `26.04`, also after a launch that failed before cloud-init
+(`retries_stock`, deleting the instance it left), with the same cloud-init
+either way,
 mounts, installs this version's Linux binary at `GUEST_BIN` (copied from a Linux
 host if the copy runs there, else the matching release, or the latest, recorded
 in `INSTALLED_FOR` so it isn't fetched again) with agent hooks, writes the bash/zsh/fish

@@ -66,6 +66,15 @@ mkdir -p "$lib"
 /usr/local/bin/oodi version | awk '{print $NF}' >"$lib/installed-for"
 cat "$lib/installed-for"
 
+# Keep the kernel's NIC name (eth0). Otherwise the initramfs renames it
+# (enp0s1) and brings it up, so on first boot cloud-init can't rename it to
+# the eth0 Multipass's network config names, and systemd-networkd-wait-online
+# waits its full 2 minutes for eth0.
+cat >/etc/default/grub.d/60-oodi-ifnames.cfg <<'EOF'
+GRUB_CMDLINE_LINUX="${GRUB_CMDLINE_LINUX:+$GRUB_CMDLINE_LINUX }net.ifnames=0"
+EOF
+update-grub
+
 # The first-boot service and what it runs.
 install -m 0755 "$here/provision.sh" "$here/install-agents.sh" "$here/firstboot.sh" "$lib/"
 install -m 0644 "$here/oodi-firstboot.service" /etc/systemd/system/

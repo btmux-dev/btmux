@@ -262,7 +262,7 @@ Every option with its default, as `oodi generate-config` prints it. Uncomment a 
 # when oodi creates it.
 # [multipass]
 # instance = "oodi-sandbox"   # default; other profiles append "-<profile>"
-# image = "26.04"
+# image = "26.04"   # default: oodi's agent image for this release (else the latest); 26.04 if Multipass can't launch it, or with your own cloud-init
 # cpus = 4
 # memory = "8G"
 # disk = "40G"
