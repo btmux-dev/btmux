@@ -839,7 +839,9 @@ pub struct VscodeConfig {
 pub struct MultipassConfig {
     /// Defaults to `oodi-sandbox`, suffixed with the profile.
     pub instance: Option<String>,
-    pub image: String,
+    /// What `multipass launch` starts from. Unset: oodi's agent image for
+    /// this release (else the latest), falling back to the stock `26.04`.
+    pub image: Option<String>,
     pub cpus: u32,
     pub memory: String,
     pub disk: String,
@@ -856,7 +858,7 @@ impl Default for MultipassConfig {
     fn default() -> Self {
         Self {
             instance: None,
-            image: "26.04".into(),
+            image: None,
             cpus: 4,
             memory: "8G".into(),
             disk: "40G".into(),
@@ -2807,7 +2809,7 @@ pub fn generate_config_toml() -> String {
 # when oodi creates it.
 # [multipass]
 # instance = "oodi-sandbox"   # default; other profiles append "-<profile>"
-# image = "26.04"
+# image = "26.04"   # default: oodi's agent image for this release (else the latest), or 26.04 if Multipass can't launch it
 # cpus = 4
 # memory = "8G"
 # disk = "40G"

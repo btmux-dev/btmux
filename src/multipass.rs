@@ -234,8 +234,6 @@ impl Guest {
             self.instance.clone(),
             "--shell".into(),
             self.shell.name().into(),
-            "--image".into(),
-            self.config.image.clone(),
             "--cpus".into(),
             self.config.cpus.to_string(),
             "--memory".into(),
@@ -243,6 +241,9 @@ impl Guest {
             "--disk".into(),
             self.config.disk.clone(),
         ];
+        if let Some(image) = &self.config.image {
+            args.extend(["--image".into(), image.clone()]);
+        }
         if let Some(cloud_init) = &self.config.cloud_init {
             args.extend(["--cloud-init".into(), cloud_init.clone()]);
         }
@@ -273,8 +274,9 @@ pub struct GuestShellArgs {
     mounts: Vec<String>,
     #[arg(long)]
     cwd: Option<String>,
+    /// Unset: oodi's agent image (`agent_image`).
     #[arg(long)]
-    image: String,
+    image: Option<String>,
     #[arg(long)]
     cpus: u32,
     #[arg(long)]
@@ -869,6 +871,154 @@ fn say(message: &str) {
     eprintln!("\x1b[2moodi: {message}\x1b[0m");
 }
 
+/// `multipass launch` of a new instance from `image`.
+fn create(args: &GuestShellArgs, image: &str) -> Result<(), String> {
+    let instance = args.instance.as_str();
+    // On stdin: snap Multipass can't read the host's /tmp or hidden
+    // directories.
+    let (cloud_init, input) = match args.cloud_init.as_deref() {
+        Some(url) if url.starts_with("http://") || url.starts_with("https://") => {
+            (url, Stdio::null())
+        }
+        Some(path) => {
+            let path = crate::config::expand_home(path);
+            let file =
+                std::fs::File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            ("-", file.into())
+        }
+        None => ("-", stdin_of(cloud_init().as_bytes())?),
+    };
+    let cpus = args.cpus.to_string();
+    launch(
+        instance,
+        &[
+            "launch",
+            image,
+            "--name",
+            instance,
+            "--cpus",
+            &cpus,
+            "--memory",
+            &args.memory,
+            "--disk",
+            &args.disk,
+            "--cloud-init",
+            cloud_init,
+            "--timeout",
+            "1800",
+        ],
+        input,
+    )
+}
+
+/// The image `[multipass] image` defaults to without the agent image.
+const STOCK_IMAGE: &str = "26.04";
+
+/// The first Multipass that launches `https://` images on macOS.
+const MIN_URL_IMAGE_VERSION: (u32, u32) = (1, 16);
+
+/// Where releases are, overridable for tests.
+fn releases() -> String {
+    std::env::var("OODI_AGENT_IMAGE_RELEASES")
+        .unwrap_or_else(|_| "https://github.com/oodi-dev/oodi/releases".into())
+}
+
+/// The published agent image for the host's architecture (the guest's): this
+/// version's release asset, else the latest release's, else the stock image.
+/// Says which in the pane.
+fn agent_image() -> String {
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        "x86_64" => "amd64",
+        _ => return STOCK_IMAGE.into(),
+    };
+    // Linux Multipass has long launched URLs; macOS from 1.16.
+    if cfg!(target_os = "macos") {
+        let version = run(&["version"]).unwrap_or_default();
+        let version = parse_multipass_version(&version);
+        if version.is_none_or(|v| v < MIN_URL_IMAGE_VERSION) {
+            let (major, minor) = MIN_URL_IMAGE_VERSION;
+            say(&format!(
+                "Multipass {} can't launch oodi's agent image ({major}.{minor} or newer can); using the stock {STOCK_IMAGE} image, which takes a few minutes longer",
+                version.map_or("of this version".into(), |(a, b)| format!("{a}.{b}"))
+            ));
+            return STOCK_IMAGE.into();
+        }
+    }
+    let name = format!("oodi-agent-ubuntu-26.04-{arch}.qcow2");
+    let base = releases();
+    let candidates = [
+        format!("{base}/download/v{}/{name}", crate::config::VERSION),
+        format!("{base}/latest/download/{name}"),
+    ];
+    let runtime = tokio::runtime::Handle::current();
+    for url in &candidates {
+        match runtime.block_on(published(&base, url)) {
+            Ok(Some(url)) => {
+                say(&format!("launching oodi's agent image, {url}"));
+                return url;
+            }
+            Ok(None) => {}
+            Err(error) => {
+                say(&format!(
+                    "can't reach oodi's agent image ({error}); using the stock {STOCK_IMAGE} image"
+                ));
+                return STOCK_IMAGE.into();
+            }
+        }
+    }
+    say(&format!(
+        "no release has oodi's agent image yet; using the stock {STOCK_IMAGE} image"
+    ));
+    STOCK_IMAGE.into()
+}
+
+/// `url`, or the release URL it redirects to (`latest` names a version), if
+/// it exists; `None` if it doesn't.
+async fn published(base: &str, url: &str) -> Result<Option<String>, String> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(format!("oodi/{}", crate::config::VERSION))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut url = url.to_string();
+    for _ in 0..5 {
+        let response = client.head(&url).send().await.map_err(|e| e.to_string())?;
+        let status = response.status();
+        if status.is_success() {
+            return Ok(Some(url));
+        }
+        if status == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let location = status
+            .is_redirection()
+            .then(|| response.headers().get(reqwest::header::LOCATION))
+            .flatten()
+            .and_then(|location| location.to_str().ok())
+            .and_then(|location| response.url().join(location).ok());
+        let Some(location) = location else {
+            return Err(format!("{url}: {status}"));
+        };
+        // Another release keeps the stable URL Multipass caches by; the
+        // asset's storage URL is signed and short-lived.
+        if !location.as_str().starts_with(&format!("{base}/")) {
+            return Ok(Some(url));
+        }
+        url = location.into();
+    }
+    Err(format!("{url}: too many redirects"))
+}
+
+/// Major and minor from `multipass version`'s first line
+/// (`multipass   1.17.2+mac`).
+fn parse_multipass_version(output: &str) -> Option<(u32, u32)> {
+    let version = output.lines().next()?.split_whitespace().nth(1)?;
+    let mut parts = version.split(['.', '+', '-']);
+    Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+}
+
 /// Create or start the instance, mount, and install oodi and the shell
 /// integration.
 fn prepare(args: &GuestShellArgs) -> Result<(), String> {
@@ -881,41 +1031,24 @@ fn prepare(args: &GuestShellArgs) -> Result<(), String> {
             say(&format!(
                 "creating the Multipass instance {instance}; the first one downloads an image and takes a few minutes"
             ));
-            // On stdin: snap Multipass can't read the host's /tmp or hidden
-            // directories.
-            let (cloud_init, input) = match args.cloud_init.as_deref() {
-                Some(url) if url.starts_with("http://") || url.starts_with("https://") => {
-                    (url, Stdio::null())
-                }
-                Some(path) => {
-                    let path = crate::config::expand_home(path);
-                    let file = std::fs::File::open(&path)
-                        .map_err(|e| format!("{}: {e}", path.display()))?;
-                    ("-", file.into())
-                }
-                None => ("-", stdin_of(cloud_init().as_bytes())?),
+            let image = match &args.image {
+                Some(image) => image.clone(),
+                None => agent_image(),
             };
-            let cpus = args.cpus.to_string();
-            launch(
-                instance,
-                &[
-                    "launch",
-                    &args.image,
-                    "--name",
-                    instance,
-                    "--cpus",
-                    &cpus,
-                    "--memory",
-                    &args.memory,
-                    "--disk",
-                    &args.disk,
-                    "--cloud-init",
-                    cloud_init,
-                    "--timeout",
-                    "1800",
-                ],
-                input,
-            )?;
+            match create(args, &image) {
+                // Nothing was created: the download or the image failed.
+                Err(error)
+                    if args.image.is_none()
+                        && image != STOCK_IMAGE
+                        && info(instance)?.is_none() =>
+                {
+                    say(&format!(
+                        "couldn't launch oodi's agent image ({error}); using the stock {STOCK_IMAGE} image, which takes a few minutes longer"
+                    ));
+                    create(args, STOCK_IMAGE)?;
+                }
+                result => result?,
+            }
             created = true;
             info(instance)?.ok_or("the new instance is missing")?
         }
@@ -2134,6 +2267,52 @@ mod tests {
         run("1.1");
         assert_eq!(setups(), 3);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn parses_multipass_versions() {
+        let output = "multipass   1.17.2+mac\nmultipassd  1.17.2+mac\n";
+        assert_eq!(parse_multipass_version(output), Some((1, 17)));
+        assert_eq!(parse_multipass_version("multipass 1.9.0"), Some((1, 9)));
+        assert!(Some((1, 9)) < Some(MIN_URL_IMAGE_VERSION));
+        assert_eq!(parse_multipass_version(""), None);
+    }
+
+    /// `latest` resolves to its release's URL, never the asset's storage.
+    #[tokio::test]
+    async fn finds_published_images() {
+        use axum::{http::header::LOCATION, routing::any};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let redirect =
+            |to: &'static str| move || async move { (StatusCode::FOUND, [(LOCATION, to)]) };
+        let app = axum::Router::new()
+            .route(
+                "/releases/latest/download/a.qcow2",
+                any(redirect("/releases/download/v1/a.qcow2")),
+            )
+            .route("/releases/download/v1/a.qcow2", any(redirect("/storage/a")))
+            .route("/releases/download/v2/b.qcow2", any(|| async { "" }))
+            .route(
+                "/releases/download/v3/c.qcow2",
+                any(|| async { StatusCode::FORBIDDEN }),
+            );
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let base = format!("http://{address}/releases");
+        let found = |path: &str| {
+            let (base, url) = (base.clone(), format!("{base}/{path}"));
+            async move { published(&base, &url).await }
+        };
+        assert_eq!(
+            found("latest/download/a.qcow2").await,
+            Ok(Some(format!("{base}/download/v1/a.qcow2")))
+        );
+        assert_eq!(
+            found("download/v2/b.qcow2").await,
+            Ok(Some(format!("{base}/download/v2/b.qcow2")))
+        );
+        assert_eq!(found("download/v9/a.qcow2").await, Ok(None));
+        assert!(found("download/v3/c.qcow2").await.is_err());
     }
 
     #[test]
